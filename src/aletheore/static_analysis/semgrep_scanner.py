@@ -426,7 +426,7 @@ def _semgrep_command(binary: str, configs: list[str], targets: list[str], repo_p
 def _include_fixpoint_timeouts_as_errors(payload: dict) -> None:
     """Promote Semgrep's profile-only taint timeouts into visible omissions.
 
-    Semgrep 1.177.0 records some taint fixpoint timeouts only under
+    Semgrep versions including 1.177.0 record some taint fixpoint timeouts only under
     ``time.fixpoint_timeouts`` and omits them from the normal ``errors`` list.
     Those files are incomplete and must be reported and excluded from the
     per-file result cache just like ordinary per-rule timeout errors.

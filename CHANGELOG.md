@@ -5,6 +5,8 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Fixed: the Semgrep lock now satisfies its declared minimum and pins 1.190.0, including the newer JavaScript/TypeScript parser fallback. A replay of the four previously partial-parsed Vue files still reports those same four syntax gaps; this update corrects the toolchain mismatch but does not claim those files are fully parsed.
+- Fixed: the C# BinaryFormatter rule now recognizes `scoped` formatter parameters (including scoped `ref`/`in`/`out` forms); a fixture that stopped matching under Semgrep 1.190.0 is retained as a positive regression case.
 - Improved: conventional test-source detection now has positive path and filename cases plus `contest` false controls across all 13 supported languages; findings remain visible but are marked as collapsed hints.
 - Improved: unbounded-pagination fixtures now mark capped page loops as explicit quiet controls in all 13 supported languages; the full deterministic Semgrep gate verifies the bound does not trigger the hint.
 - Improved: dependency lockfile consistency checks now compare exact declarations in Pipenv, Dart, Elixir, and CocoaPods manifests against their resolved package versions, with both mismatch and matching controls. Maven POM dependencies continue through the advisory scanner because Maven has no standard lockfile.

@@ -72,7 +72,7 @@ rules:
                             $RET $METHOD(..., $T $FMT = ..., ...) => ...;
                   where:
                     - metavariable: $T
-                      regex: ^((ref|in|out)\s+)?(System\.Runtime\.Serialization\.Formatters\.Binary\.)?BinaryFormatter\??$
+                      regex: ^(?:(?:scoped\s+)?(?:ref|in|out)\s+|scoped\s+)?(System\.Runtime\.Serialization\.Formatters\.Binary\.)?BinaryFormatter\??$
         # Constructor parameters have no return type, so the method patterns
         # above skip them. The constructor name has to be the enclosing class
         # or struct. A field or property is reported only when it is declared as
@@ -98,7 +98,7 @@ rules:
                     }
           where:
             - metavariable: $T
-              regex: ^((ref|in|out)\s+)?(System\.Runtime\.Serialization\.Formatters\.Binary\.)?BinaryFormatter\??$
+              regex: ^(?:(?:scoped\s+)?(?:ref|in|out)\s+|scoped\s+)?(System\.Runtime\.Serialization\.Formatters\.Binary\.)?BinaryFormatter\??$
         # `var $LOCAL = $FMT` also matches an explicitly typed local
         # (`BinaryFormatter local = formatter`) in this grammar.
         - all:
@@ -126,7 +126,7 @@ rules:
                     }
           where:
             - metavariable: $T
-              regex: ^((ref|in|out)\s+)?(System\.Runtime\.Serialization\.Formatters\.Binary\.)?BinaryFormatter\??$
+              regex: ^(?:(?:scoped\s+)?(?:ref|in|out)\s+|scoped\s+)?(System\.Runtime\.Serialization\.Formatters\.Binary\.)?BinaryFormatter\??$
         - all:
             - any:
                 - pattern: $FIELD.Deserialize(...)
@@ -160,7 +160,7 @@ rules:
                             }
                   where:
                     - metavariable: $TFIELD
-                      regex: ^((ref|in|out)\s+)?(System\.Runtime\.Serialization\.Formatters\.Binary\.)?BinaryFormatter\??$
+                      regex: ^(?:(?:scoped\s+)?(?:ref|in|out)\s+|scoped\s+)?(System\.Runtime\.Serialization\.Formatters\.Binary\.)?BinaryFormatter\??$
             - any:
                 - inside: |
                     class $C {
@@ -206,7 +206,7 @@ rules:
             - metavariable: $FIELD
               regex: ^[A-Za-z_][A-Za-z0-9_]*$
             - metavariable: $T
-              regex: ^((ref|in|out)\s+)?(System\.Runtime\.Serialization\.Formatters\.Binary\.)?BinaryFormatter\??$
+              regex: ^(?:(?:scoped\s+)?(?:ref|in|out)\s+|scoped\s+)?(System\.Runtime\.Serialization\.Formatters\.Binary\.)?BinaryFormatter\??$
         # A formatter reached through another object (`obj.Formatter.Deserialize(...)`
         # or `var h = new Holder(); h.Formatter.Deserialize(...)`). Semgrep's C#
         # naming pass resolves the type of `obj` / `h` to `$H`, but does not

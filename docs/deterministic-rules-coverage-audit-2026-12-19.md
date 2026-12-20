@@ -482,6 +482,22 @@ measure scan reliability and test the timeout fix; they are not held-out
 precision evidence. The four TypeScript parse gaps remain visible and the
 scanner records them as incomplete coverage.
 
+### Semgrep lock/version alignment and parser replay
+
+The requirements file declared Semgrep `>=1.189.0,<2.0`, while its hashed
+lockfile installed 1.188.0 and the local real-Semgrep run used 1.177.0. The
+lock was regenerated from the declared range at 1.190.0, and the requirement
+minimum was raised to match. A focused replay of the four recorded Vue
+TypeScript partial-parse files with 1.190.0 still reported the same four
+partial parses and zero fixpoint timeouts. The newer CLI therefore does not
+close those syntax gaps; they remain visible coverage omissions. Full
+deterministic fixture validation against the exact lock passed (**13 tests**)
+after fixing the scoped C# BinaryFormatter parameter gap exposed by 1.190.0.
+The first 1.190.0 fixture run also exposed a C# rule gap: the typed parameter
+matcher did not accept the `scoped` modifier. Its type filter now handles
+`scoped`, `scoped ref`, `scoped in`, and `scoped out`; the existing
+`ConstructorScopedParameter` fixture remains a positive regression case.
+
 ### Current PR-head Vue timeout replay (2026-12-20)
 
 Repeated the full-catalog replay against the same pinned Vue snapshot at PR
