@@ -1729,16 +1729,18 @@ and function; it does not provide cross-file interprocedural taint ([engine
 scope](https://docs.semgrep.dev/semgrep-code/semgrep-pro-engine-intro)). Aletheore's
 code graph is used for bounded route reachability annotations and for marking
 findings in graph-unreachable modules as hints. Those features provide context
-for findings but do not propagate taint across calls.
+for findings; the opt-in Joern adapters now add a separate bounded cross-file
+candidate-flow layer.
 
 Joern script execution fails before query code runs in this environment, so
-the scanner instead uses Joern's working parse/export commands and reads the
-CSV CPG directly. Python cross-file route-to-SQL checks are covered below;
-Java servlet-to-SQL coverage is now implemented as well. Both remain opt-in,
-bounded, LOW-confidence hints and require real-project held-out evaluation
-before any promotion. Go continues to use its custom Joern query. The
-supported-language frontend list alone does not establish cross-file coverage
-for the other supported languages.
+the scanner uses Joern's parse/export commands and reads the CSV CPG directly.
+Go retains its HTTP-to-command query. C, C++, C#, Java, JavaScript/TypeScript,
+Kotlin, PHP, Python, Ruby, Rust, and Swift now have request-to-SQL candidate
+adapters with real cross-file fixtures. These adapters require uniquely
+resolved local helper calls, exclude test paths, keep findings LOW-confidence,
+and report unsupported or failed language frontends as skipped. The current
+suite verifies framework-specific positive paths and selected parameterized
+SQL controls; it does not establish broad precision on held-out repositories.
 
 Rule maturity remains a separate requirement. LOW-confidence INFO hints stay
 non-blocking; neither planted vulnerability corpora nor development snapshots
@@ -1990,7 +1992,10 @@ Swift frontend and models Vapor request query, parameter, and content access
 into Fluent/raw SQL calls. Live two-file fixtures passed for both languages.
 These flows remain LOW-confidence candidates; framework coverage and precision
 need held-out measurement. Rust fixtures must use a Cargo project layout for
-Joern to include module files in the CPG.
+Joern to include module files in the CPG. The complete Joern scanner suite
+passed 36 tests in 191.06 seconds. The broader deterministic, taint, Java
+precision, path-containment, Joern, and dependency regression selection passed
+187 tests in 344.59 seconds.
 
 ### OWASP Java SQL precision after proof-based filtering (2026-12-20)
 
