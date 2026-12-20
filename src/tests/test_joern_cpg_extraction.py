@@ -537,13 +537,17 @@ def test_swift_cpg_extracts_vapor_request_to_darwin_system_across_files(tmp_path
         ("8", "IDENTIFIER", "command", "command", "Sources/App/Commands.swift", "2", "", "1"),
         ("9", "CALL", "system", "custom.system(command)", "Sources/App/Commands.swift", "3", "Example.system(Int32)", ""),
         ("10", "IDENTIFIER", "command", "command", "Sources/App/Commands.swift", "3", "", "1"),
+        ("11", "CALL", "data", "URLSession.shared.data(from: command)", "Sources/App/Commands.swift", "4", "FoundationNetworking.URLSession.data(from:URL)", ""),
+        ("12", "IDENTIFIER", "command", "command", "Sources/App/Commands.swift", "4", "", "1"),
+        ("13", "CALL", "data", "custom.data(from: command)", "Sources/App/Commands.swift", "5", "Example.Client.data(from:URL)", ""),
+        ("14", "IDENTIFIER", "command", "command", "Sources/App/Commands.swift", "5", "", "1"),
     ]
     header = [":ID", ":LABEL", "NAME", "CODE", "FILENAME", "LINE_NUMBER", "FULL_NAME", "INDEX", "METHOD_FULL_NAME", "ARGUMENT_INDEX"]
     rows = [
         (node_id, label, name, code, filename, line, full, index,
          full if label == "CALL" else "", arg_index)
         for node_id, label, name, code, filename, line, full, index in nodes
-        for arg_index in (["1"] if node_id in {"4", "8", "10"} else [""])
+        for arg_index in (["1"] if node_id in {"4", "8", "10", "12", "14"} else [""])
     ]
     _write_csv_pair(export, "nodes_all", header, rows)
     _write_csv_pair(export, "nodes_METHOD", [":ID", "FILENAME", "FULL_NAME"], [
@@ -551,22 +555,27 @@ def test_swift_cpg_extracts_vapor_request_to_darwin_system_across_files(tmp_path
         ("5", "Sources/App/Commands.swift", "Commands.launch"),
     ])
     _write_csv_pair(export, "edges_AST", [":START_ID", ":END_ID"], [
-        ("1", "2"), ("1", "3"), ("5", "6"), ("5", "7"), ("5", "9"),
+        ("1", "2"), ("1", "3"), ("5", "6"), ("5", "7"), ("5", "9"), ("5", "11"), ("5", "13"),
     ])
     _write_csv_pair(export, "edges_ARGUMENT", [":START_ID", ":END_ID"], [
-        ("3", "4"), ("7", "8"), ("9", "10"),
+        ("3", "4"), ("7", "8"), ("9", "10"), ("11", "12"), ("13", "14"),
     ])
     _write_csv_pair(export, "edges_REACHING_DEF", [":START_ID", ":END_ID"], [
-        ("2", "4"), ("6", "8"), ("6", "10"),
+        ("2", "4"), ("6", "8"), ("6", "10"), ("6", "12"), ("6", "14"),
     ])
 
     paths = extract_swift_request_sql_flows(export, repo)
 
-    assert len(paths) == 1
-    assert paths[0]["rule_id"] == "swift-cross-file-command-injection"
-    assert paths[0]["cwe"] == "CWE-78"
-    assert paths[0]["source"]["file"] == "Sources/App/Routes.swift"
-    assert paths[0]["sink"]["file"] == "Sources/App/Commands.swift"
+    assert {path["rule_id"] for path in paths} == {
+        "swift-cross-file-command-injection", "swift-cross-file-ssrf",
+    }
+    command_path, = [path for path in paths if path["rule_id"] == "swift-cross-file-command-injection"]
+    ssrf_path, = [path for path in paths if path["rule_id"] == "swift-cross-file-ssrf"]
+    assert command_path["cwe"] == "CWE-78"
+    assert ssrf_path["cwe"] == "CWE-918"
+    for path in paths:
+        assert path["source"]["file"] == "Sources/App/Routes.swift"
+        assert path["sink"]["file"] == "Sources/App/Commands.swift"
 
 
 def test_python_cpg_extracts_cross_file_os_command_and_keeps_sql_cwe(tmp_path):

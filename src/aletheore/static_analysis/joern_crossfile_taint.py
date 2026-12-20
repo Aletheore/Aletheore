@@ -869,7 +869,7 @@ def extract_rust_request_sql_flows(export_dir: Path, repo_path: Path) -> list[di
 
 
 def extract_swift_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dict]:
-    """Extract Vapor request values into SQL and POSIX shell sinks."""
+    """Extract Vapor request values into SQL, POSIX shell, and URLSession sinks."""
     return _extract_request_sql_flows(
         export_dir,
         repo_path,
@@ -879,10 +879,9 @@ def extract_swift_request_sql_flows(export_dir: Path, repo_path: Path) -> list[d
             r"|\breq\s*\.\s*content\s*\.\s*decode\s*\(",
             re.IGNORECASE,
         ),
-        sink_names={"raw", "query", "all", "run", "execute", "sql", "system", "popen"},
+        sink_names={"raw", "query", "all", "run", "execute", "sql", "system", "popen", "data"},
         rule_id="swift-cross-file-sql-injection",
         rule_name="Swift Vapor request input may reach raw SQL across files",
-        sink_argument_indexes={"system": {"1"}, "popen": {"1"}},
         sink_kinds={
             name: (
                 "command",
@@ -891,6 +890,17 @@ def extract_swift_request_sql_flows(export_dir: Path, repo_path: Path) -> list[d
                 "CWE-78",
             )
             for name in ("system", "popen")
+        } | {
+            "data": (
+                "ssrf",
+                "swift-cross-file-ssrf",
+                "Vapor request input may reach a URLSession URL across files",
+                "CWE-918",
+            ),
+        },
+        sink_argument_indexes={"system": {"1"}, "popen": {"1"}, "data": {"1"}},
+        sink_full_name_patterns={
+            "data": re.compile(r"^(?:(?:Foundation|FoundationNetworking)\.)?URLSession\.data(?:\(|$|:)", re.IGNORECASE),
         },
         require_sql_keyword=False,
     )

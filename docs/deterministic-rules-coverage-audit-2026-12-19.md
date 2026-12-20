@@ -2267,3 +2267,11 @@ The Rust CPG adapter now recognizes request values reaching URL arguments in
 fixture checks a `reqwest::get` flow and excludes an unrelated same-named
 method. Findings carry candidate CWE-918; validation with live Joern and
 held-out repositories is still required.
+
+### Swift Joern cross-file request-to-URLSession URL flows (2026-12-20)
+
+The Swift CPG adapter now traces Vapor request values passed to the URL
+argument of `URLSession.data(from:)` across a uniquely resolved helper. The
+synthetic fixture verifies the framework sink and excludes a custom `data`
+method. Findings are candidate CWE-918 paths, pending live Joern and
+held-out-repository validation.
