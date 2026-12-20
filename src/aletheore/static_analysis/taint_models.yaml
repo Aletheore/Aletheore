@@ -167,3 +167,16 @@ models:
           - pattern: process.argv[$INDEX]
           - pattern: process.env.$FIELD
           - pattern: process.env[$FIELD]
+  c.external_input:
+    pattern-sources:
+      - pattern-either:
+          - pattern: $ARGV[$INDEX]
+          - pattern: getenv($KEY)
+      - patterns:
+          - pattern-either:
+              - pattern: recv(..., $BUFFER, ...)
+              - pattern: read(..., $BUFFER, ...)
+              - pattern: fgets($BUFFER, ...)
+              - pattern: fread($BUFFER, ...)
+          - focus-metavariable: $BUFFER
+        by-side-effect: true

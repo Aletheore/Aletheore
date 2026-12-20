@@ -1633,8 +1633,10 @@ injection, open redirect, template injection, and JavaScript command injection
 now share declarative request and process-environment models. Generic Express
 request parameters are scoped to route callbacks to avoid treating ordinary
 objects with `query` or `body` properties as untrusted. Framework-source and
-sanitizer assertions inspect compiled rules. Other languages still have
-independent models.
+sanitizer assertions inspect compiled rules. C buffer-overflow taint now uses
+a shared `c.external_input` model for argv, environment, socket, descriptor,
+line, and file input; its existing positive controls cover `recv`, `read`,
+`fgets`, and `fread`. Other languages still have independent models.
 
 ### Cross-file taint and rule maturity status
 

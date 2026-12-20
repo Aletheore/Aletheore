@@ -7,23 +7,13 @@ rules:
       category: security
       confidence: MEDIUM
       cwe: "CWE-120"
+      taint_source_models:
+        - c.external_input
       references:
         - https://cwe.mitre.org/data/definitions/120.html
         - https://owasp.org/www-community/vulnerabilities/Buffer_Overflow
       fix: "Use snprintf with the actual destination capacity, or a dynamically sized string, and validate input length before appending."
     message: External data reaches an unbounded C buffer append or formatting operation; use a capacity-aware API.
-    pattern-sources:
-      - pattern-either:
-          - pattern: $ARGV[$INDEX]
-          - pattern: getenv($KEY)
-      - patterns:
-          - pattern-either:
-              - pattern: recv(..., $BUFFER, ...)
-              - pattern: read(..., $BUFFER, ...)
-              - pattern: fgets($BUFFER, ...)
-              - pattern: fread($BUFFER, ...)
-          - focus-metavariable: $BUFFER
-        by-side-effect: true
     pattern-sinks:
       - pattern-either:
           - pattern: strcat($DEST, $SOURCE)
