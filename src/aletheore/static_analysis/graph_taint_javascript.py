@@ -27,7 +27,7 @@ from aletheore.static_analysis.graph_taint import (
     _text,
     _walk,
 )
-from aletheore.static_analysis.graph_taint_models import is_numeric_sanitizer, request_source_text
+from aletheore.static_analysis.graph_taint_models import is_numeric_sanitizer, is_path_sanitizer, request_source_text
 
 _JS_EXTENSIONS = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"}
 _HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "options"}
@@ -235,6 +235,46 @@ def _js_command_injection_sink(function: _Function, call, tainted: set[str]) -> 
     )
 
 
+def _js_path_tainted_names_at(function: _Function, seeds: set[str], before_byte: int) -> set[str]:
+    names = set(seeds)
+    for assignment, left, right in _js_assignments(function):
+        if assignment.start_byte >= before_byte:
+            break
+        name = _text(function.source, left)
+        if right.type == "call_expression":
+            callee = _text(function.source, right.child_by_field_name("function")).rsplit(".", 1)[-1]
+            if is_path_sanitizer("javascript", callee):
+                names.discard(name)
+                continue
+        if _js_is_source(right, function.source) or _contains_identifier(right, function.source, names):
+            names.add(name)
+        else:
+            names.discard(name)
+    return names
+
+
+def _js_path_traversal_sink(function: _Function, call, tainted: set[str]) -> bool:
+    qualified = _text(function.source, call.child_by_field_name("function")).casefold()
+    name = qualified.rsplit(".", 1)[-1]
+    if name not in {
+        "readfile", "readfilesync", "writefile", "writefilesync", "appendfile",
+        "appendfilesync", "unlink", "unlinksync", "readdir", "readdirsync",
+        "createreadstream", "createwritestream", "stat", "statsync", "access", "accesssync",
+    }:
+        return False
+    if not any(prefix in qualified for prefix in ("fs.", "filesystem.", "file.", "readfile", "writefile")):
+        return False
+    positional, keywords = _call_arguments(call, function.source)
+    path = positional[0] if positional else keywords.get("path")
+    return path is not None and not (
+        path.type == "call_expression"
+        and is_path_sanitizer(
+            "javascript",
+            _text(function.source, path.child_by_field_name("function")).rsplit(".", 1)[-1],
+        )
+    ) and (_js_is_source(path, function.source) or _contains_identifier(path, function.source, tainted))
+
+
 def find_javascript_graph_sql_candidates(
     repo_path: Path,
     call_graph: CallGraph | None,
@@ -276,13 +316,16 @@ def find_javascript_graph_sql_candidates(
                     sql_flow = _js_sql_sink(current, sink, tainted)
                     ssrf_flow = _js_ssrf_sink(current, sink, tainted)
                     command_flow = _js_command_injection_sink(current, sink, tainted)
-                    if not sql_flow and not ssrf_flow and not command_flow:
+                    path_tainted = _js_path_tainted_names_at(current, set(seeds), sink.start_byte)
+                    path_flow = _js_path_traversal_sink(current, sink, path_tainted)
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow:
                         continue
                     sink_line = sink.start_point[0] + 1
                     rule_id = (
                         "javascript-graph-cross-file-ssrf"
                         if ssrf_flow else "javascript-graph-cross-file-command-injection"
-                        if command_flow else "javascript-graph-cross-file-sql-injection"
+                        if command_flow else "javascript-graph-cross-file-path-traversal"
+                        if path_flow else "javascript-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, sink_line, root.path, source_line, rule_id)
                     if identity in seen:
@@ -294,15 +337,17 @@ def find_javascript_graph_sql_candidates(
                             "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
                             if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
                             if command_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                            if not path_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-89"], "confidence": "LOW", "hint": True,
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-89"], "confidence": "LOW", "hint": True,
                         "evidence_type": "internal_graph_taint_candidate", "request_input_flow": True,
                         "path": current.path, "line": sink_line,
                         "message": (
                             "Request-derived JavaScript/TypeScript input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
                             if ssrf_flow else "Request-derived JavaScript/TypeScript input reaches shell execution through Aletheore's resolved cross-file call graph; use execFile with an argument array and no shell."
                             if command_flow else "Request-derived JavaScript/TypeScript input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters."
+                            if not path_flow else "Request-derived JavaScript/TypeScript input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
                         ),
                         "flow_source": {"file": root.path, "line": source_line}, "flow_hops": list(path),
                     })

@@ -444,6 +444,43 @@ def test_javascript_graph_taint_follows_route_input_to_cross_file_shell_command(
     assert finding["path"] == "db.js" and finding["line"] == 2
 
 
+def test_javascript_graph_taint_follows_request_input_to_cross_file_file_read(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { runQuery } = require("./db");\nfunction handler(req) { runQuery(req.query.name); }\n',
+        'const fs = require("fs");\nfunction runQuery(file) { return fs.readFileSync(file); }\nmodule.exports = { runQuery };\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/files/:name"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "javascript-graph-cross-file-path-traversal"
+    assert finding["cwe"] == ["CWE-22"]
+    assert finding["path"] == "db.js" and finding["line"] == 2
+
+
+def test_javascript_graph_taint_keeps_basename_control_quiet(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { runQuery } = require("./db");\nfunction handler(req) { runQuery(req.query.name); }\n',
+        'const fs = require("fs");\nconst path = require("path");\n'
+        'function runQuery(file) { const safe = path.basename(file); return fs.readFileSync(safe); }\n'
+        'module.exports = { runQuery };\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/files/:name"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
 def test_javascript_graph_taint_keeps_exec_file_arguments_quiet(tmp_path):
     repo = _js_repo(
         tmp_path, ".js",
@@ -492,6 +529,42 @@ def test_typescript_graph_taint_keeps_fixed_fetch_url_quiet(tmp_path):
 
     assert findings == []
     assert skipped == []
+
+
+def test_typescript_graph_taint_follows_request_input_to_cross_file_file_read(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".ts",
+        'import { runQuery } from "./db";\nexport function handler(req: RequestLike) { runQuery(req.query.name); }\n',
+        'import * as fs from "fs";\nexport function runQuery(file: string) { return fs.readFileSync(file); }\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["typescript"]),
+        [{"file": "app.ts", "handler": "handler", "path": "/files/:name"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "javascript-graph-cross-file-path-traversal"
+    assert finding["cwe"] == ["CWE-22"]
+
+
+def test_javascript_native_path_flow_is_mapped_into_cli_dataflow(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { runQuery } = require("./db");\nfunction handler(req) { runQuery(req.query.name); }\n',
+        'const fs = require("fs");\nfunction runQuery(file) { return fs.readFileSync(file); }\nmodule.exports = { runQuery };\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, [{"file": "app.js", "handler": "handler", "path": "/files/:name"}],
+        repo, build_call_graph(repo, ["javascript"]),
+    )
+
+    assert evidence["findings"][0]["rule_id"] == "javascript-graph-cross-file-path-traversal"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-path-traversal"
 
 
 def test_typescript_graph_taint_keeps_parameterized_sql_quiet(tmp_path):

@@ -2830,3 +2830,17 @@ CLI integration tests passed with the graph-taint and shared-model suites
 currently Python-only. General `commonpath` and guarded
 `relative_to` containment proofs, aliases, and complete path normalization are
 not yet modeled, so this candidate should remain a low-confidence hint.
+
+### Aletheore-native JavaScript and TypeScript cross-file path candidates (2026-12-21)
+
+The native JavaScript/TypeScript route graph now follows request-derived
+values over resolved call edges into common Node filesystem read, write,
+metadata, and directory APIs. Findings carry CWE-22 and map to the CLI
+`request-input-to-path-traversal` dataflow category. Assignments through
+`path.basename` use the shared sanitizer registry; `path.join` and
+`path.resolve` alone do not suppress taint because neither proves containment.
+JavaScript and TypeScript positives, the basename safe control, CLI dataflow,
+shared taint models, and the existing graph suite passed (**146 passed**);
+Ruff, YAML parsing, and `git diff --check` passed. The model does not yet
+resolve filesystem aliases or prove containment through custom helpers, and
+the path analysis remains a low-confidence candidate.

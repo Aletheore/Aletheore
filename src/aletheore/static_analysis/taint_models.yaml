@@ -1117,6 +1117,7 @@ runtime_models:
     lambda: ['\b(?:event|evt)\s*\.\s*(?:queryStringParameters|pathParameters|body)\b']
     nextjs: ['\b(?:request|req)\s*\.\s*(?:nextUrl\s*\.\s*searchParams|url\s*\.\s*searchParams)\b']
     numeric-sanitizers: [Number, parseInt, parseFloat, BigInt]
+    path-sanitizers: [basename]
   java:
     common: ['\b(?:request|req|httpRequest)\s*\.\s*(?:getParameter|getParameterValues|getHeader|getQueryString|getInputStream|getReader|getParameterMap)\s*\(', '\b(?:request|req)\s*\.\s*(?:queryParams|pathParams)\b']
     jaxrs: ['@(?:QueryParam|PathParam|FormParam|HeaderParam)\b']
