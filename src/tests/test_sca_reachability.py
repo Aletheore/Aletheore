@@ -286,3 +286,146 @@ def test_npm_dynamic_computed_or_side_effect_package_use_stays_unknown(tmp_path,
     reachability = result["findings"][0]["reachability"]
     assert reachability["status"] == "unknown"
     assert "outside the direct-call model" in reachability["basis"]
+
+
+def _cargo_finding(package="example-vuln"):
+    return {"ecosystem": "crates.io", "package": package, "advisory_id": "RUSTSEC-2026-1234"}
+
+
+def test_cargo_alias_calls_use_internal_route_graph(tmp_path):
+    (tmp_path / "Cargo.toml").write_text(
+        '[workspace]\nmembers = ["crates/app"]\nresolver = "2"\n',
+        encoding="utf-8",
+    )
+    member = tmp_path / "crates" / "app"
+    (member / "src").mkdir(parents=True)
+    (member / "Cargo.toml").write_text(
+        '[package]\nname = "sample"\nversion = "0.1.0"\n'
+        '[dependencies]\nvuln_alias = { package = "example-vuln", version = "1" }\n',
+        encoding="utf-8",
+    )
+    (member / "src" / "lib.rs").write_text(
+        'use vuln_alias::parser::parse as parse_input;\npub fn handler() { parse_input(); }\n',
+        encoding="utf-8",
+    )
+    result = {"findings": [_cargo_finding()]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(),
+        [{"file": "crates/app/src/lib.rs", "handler": "handler", "path": "/parse"}],
+    )
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "package_call_reachable"
+    assert reachability["calls"] == [{"path": "crates/app/src/lib.rs", "line": 2}]
+    assert "does not identify an advisory-vulnerable symbol" in reachability["basis"]
+
+
+def test_cargo_package_call_follows_resolved_rust_cross_file_edge(tmp_path):
+    (tmp_path / "Cargo.toml").write_text(
+        '[package]\nname = "sample"\nversion = "0.1.0"\n'
+        '[dependencies]\nexample-vuln = "1"\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "lib.rs").write_text("pub fn handler() { helper::run(); }\n", encoding="utf-8")
+    (tmp_path / "src" / "helper.rs").write_text(
+        'use example_vuln::parse;\npub fn run() { parse(); }\n',
+        encoding="utf-8",
+    )
+    graph = CallGraph(edges={CallEdge(
+        caller_file="src/lib.rs", caller="handler", line=1,
+        callee_file="src/helper.rs", callee="run", confidence="resolved", callee_line=2,
+    )})
+    result = {"findings": [_cargo_finding()]}
+
+    annotate_sca_reachability(
+        result, tmp_path, graph,
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/run"}],
+    )
+
+    assert result["findings"][0]["reachability"]["status"] == "package_call_reachable"
+    assert result["findings"][0]["reachability"]["calls"] == [{"path": "src/helper.rs", "line": 2}]
+
+
+def test_cargo_indirect_crate_use_stays_unknown(tmp_path):
+    (tmp_path / "Cargo.toml").write_text(
+        '[package]\nname = "sample"\nversion = "0.1.0"\n'
+        '[dependencies]\nexample-vuln = "1"\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "lib.rs").write_text(
+        'use example_vuln::parse;\npub fn handler() { let f = parse; f(); }\n',
+        encoding="utf-8",
+    )
+    result = {"findings": [_cargo_finding()]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/run"}],
+    )
+
+    assert result["findings"][0]["reachability"]["status"] == "unknown"
+
+
+def test_cargo_macro_crate_use_stays_unknown(tmp_path):
+    (tmp_path / "Cargo.toml").write_text(
+        '[package]\nname = "sample"\nversion = "0.1.0"\n'
+        '[dependencies]\nexample-vuln = "1"\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "lib.rs").write_text(
+        'pub fn handler() { example_vuln::run_macro!(); }\n',
+        encoding="utf-8",
+    )
+    result = {"findings": [_cargo_finding()]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/run"}],
+    )
+
+    assert result["findings"][0]["reachability"]["status"] == "unknown"
+
+
+def test_cargo_workspace_members_cannot_escape_repository(tmp_path):
+    (tmp_path / "Cargo.toml").write_text(
+        '[workspace]\nmembers = ["../outside"]\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "lib.rs").write_text("pub fn handler() {}\n", encoding="utf-8")
+    result = {"findings": [_cargo_finding()]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/run"}],
+    )
+
+    assert result["findings"][0]["reachability"]["status"] == "unknown"
+    assert result["findings"][0]["reachability_scan_skips"][0] == {
+        "path": "../outside", "reason": "Cargo workspace member path escaped the repository"
+    }
+
+
+def test_cargo_root_manifest_symlink_is_not_followed(tmp_path):
+    manifest = tmp_path / "manifest-source.toml"
+    manifest.write_text(
+        '[package]\nname = "sample"\nversion = "0.1.0"\n'
+        '[dependencies]\nexample-vuln = "1"\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Cargo.toml").symlink_to(manifest)
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "lib.rs").write_text("pub fn handler() {}\n", encoding="utf-8")
+    result = {"findings": [_cargo_finding()]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/run"}],
+    )
+
+    assert result["findings"][0]["reachability"]["status"] == "unknown"
+    assert result["findings"][0]["reachability_scan_skips"][0]["reason"] == "Cargo root manifest symlinks are not followed"

@@ -2409,3 +2409,22 @@ dependency, Go/TypeScript call-edge, route-orchestrator, CLI, and evidence
 selection passed (**293 tests**). Ruff and `git diff --check` passed. This
 does not establish that a reachable package call invokes the vulnerable
 functionality or that package usage analysis is complete.
+
+### Cargo package-call route reachability (2026-12-21)
+
+Cargo findings now also receive package-call reachability from Rust source.
+The adapter maps package names to normalized crate identifiers, reads aliases
+from the root manifest and literal/glob workspace-member manifests, recognizes
+Rust `use` aliases and direct crate-qualified calls, and follows only resolved
+Aletheore call edges from uniquely mapped route handlers. It has explicit
+source/manifest bounds and records skips; manifest symlinks are not followed,
+and workspace paths cannot escape the repository. Indirect crate values and function pointers remain unknown, while
+macro calls without a resolved direct call are not treated as proof. Calls
+without a unique route mapping stay unknown or unresolved. As with npm, package-call reachability
+does not prove that the advisory-vulnerable symbol was called. The normal CLI
+reports Cargo counts. Focused SCA, CLI, and evidence tests passed (**63
+tests**); the broader SCA, Go/Rust/TypeScript graph, dependency,
+route-orchestrator, CLI, and evidence selection passed (**306 tests**).
+Ruff and `git diff --check` passed. This does not establish that reachable
+package calls invoke vulnerable functionality or that package-use mapping is
+complete.

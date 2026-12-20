@@ -1,19 +1,21 @@
-"""Attach conservative vulnerable-symbol reachability evidence to SCA findings.
+"""Attach conservative package/symbol reachability evidence to SCA findings.
 
 OSV's Go database can name affected package symbols. For those advisories,
 this module matches direct imported calls and uses Aletheore's own call graph
 to check whether the caller is reachable from a Go main or a mapped route.
-Other ecosystems and advisories without symbol metadata remain explicitly
-unknown; reachability never suppresses the package advisory finding.
+For npm and Cargo, it matches direct package calls against the route graph.
+Reachability never suppresses the package advisory finding.
 """
 
 from __future__ import annotations
 
 import re
+import tomllib
 from collections import deque
 from pathlib import Path
 
 import tree_sitter_go
+import tree_sitter_rust
 from tree_sitter import Language, Node, Parser
 
 from aletheore.call_edges.model import CallGraph
@@ -204,15 +206,17 @@ def _js_imported_packages(repo_path: Path) -> tuple[list[dict], list[dict], set[
     return calls, skips, uncertain_packages
 
 
-def _reachable_js_callers(
+def _reachable_import_callers(
     graph: CallGraph | None,
     calls: list[dict],
     endpoints: list[dict],
+    languages: set[str],
+    label: str,
 ) -> tuple[set[tuple[str, str]], str | None]:
     if graph is None:
         return set(), "Aletheore call graph is unavailable"
-    if set(getattr(graph, "failed_languages", ())) & {"javascript", "typescript"}:
-        return set(), "Aletheore JavaScript/TypeScript call-graph extraction failed"
+    if set(getattr(graph, "failed_languages", ())) & languages:
+        return set(), f"Aletheore {label} call-graph extraction failed"
     known = {(call["file"], call["caller"]) for call in calls}
     adjacency: dict[tuple[str, str], set[tuple[str, str]]] = {}
     graph_nodes: set[tuple[str, str]] = set(known)
@@ -230,7 +234,10 @@ def _reachable_js_callers(
         if not isinstance(file_path, str) or not isinstance(handler, str):
             continue
         terminal = re.split(r"[.#:]", handler)[-1]
-        matches = {node for node in graph_nodes if node[0] == file_path and node[1].split(".")[-1] == terminal}
+        matches = {
+            node for node in graph_nodes
+            if node[0] == file_path and re.split(r"[.:]", node[1])[-1] == terminal
+        }
         if len(matches) == 1:
             roots.update(matches)
     if not roots:
@@ -246,6 +253,246 @@ def _reachable_js_callers(
     if pending:
         return set(), f"JavaScript/TypeScript SCA reachability exceeded its {_MAX_GRAPH_NODES}-node limit"
     return reached, None
+
+
+def _rust_imported_packages(repo_path: Path, package_names: set[str]) -> tuple[list[dict], list[dict], set[str]]:
+    """Collect direct Cargo crate calls and their enclosing Rust functions."""
+    parser = Parser(Language(tree_sitter_rust.language()))
+    calls: list[dict] = []
+    skips: list[dict] = []
+    uncertain_packages: set[str] = set()
+    crate_to_package: dict[str, str] = {}
+
+    manifest_path = repo_path / "Cargo.toml"
+    if manifest_path.is_symlink():
+        skips.append({"path": "Cargo.toml", "reason": "Cargo root manifest symlinks are not followed"})
+    elif manifest_path.is_file():
+        manifest = read_bytes_or_none(manifest_path, max_bytes=_MAX_SOURCE_FILE_BYTES)
+        if manifest is None:
+            skips.append({"path": "Cargo.toml", "reason": "Cargo manifest was unreadable or exceeded the analysis size limit"})
+        else:
+            try:
+                root_document = tomllib.loads(manifest.decode("utf-8"))
+            except (UnicodeDecodeError, tomllib.TOMLDecodeError, RecursionError):
+                skips.append({"path": "Cargo.toml", "reason": "Cargo manifest did not parse cleanly"})
+            else:
+                documents = [("Cargo.toml", root_document)]
+                workspace = root_document.get("workspace")
+                members = workspace.get("members", []) if isinstance(workspace, dict) else []
+                if isinstance(members, list):
+                    manifest_paths: set[Path] = set()
+                    for member in members:
+                        if not isinstance(member, str):
+                            continue
+                        member_path = Path(member)
+                        if member_path.is_absolute() or ".." in member_path.parts:
+                            skips.append({"path": member, "reason": "Cargo workspace member path escaped the repository"})
+                            continue
+                        try:
+                            candidates = repo_path.glob(f"{member.rstrip('/')}/Cargo.toml")
+                            for candidate in candidates:
+                                if len(manifest_paths) >= 2_000:
+                                    if not any("2,000-file limit" in str(skip.get("reason")) for skip in skips):
+                                        skips.append({"reason": "Cargo workspace manifest scan reached its 2,000-file limit"})
+                                    break
+                                if (
+                                    not candidate.is_symlink()
+                                    and candidate.resolve().is_relative_to(repo_path.resolve())
+                                    and candidate.is_file()
+                                ):
+                                    manifest_paths.add(candidate)
+                        except (OSError, ValueError):
+                            skips.append({"path": member, "reason": "Cargo workspace member path could not be resolved"})
+                    for candidate in sorted(manifest_paths):
+                        rel = candidate.relative_to(repo_path).as_posix()
+                        raw = read_bytes_or_none(candidate, max_bytes=_MAX_SOURCE_FILE_BYTES)
+                        if raw is None:
+                            skips.append({"path": rel, "reason": "Cargo workspace manifest was unreadable or exceeded the analysis size limit"})
+                            continue
+                        try:
+                            documents.append((rel, tomllib.loads(raw.decode("utf-8"))))
+                        except (UnicodeDecodeError, tomllib.TOMLDecodeError, RecursionError):
+                            skips.append({"path": rel, "reason": "Cargo workspace manifest did not parse cleanly"})
+                for rel, document in documents:
+                    dependency_tables = [document.get(key, {}) for key in (
+                        "dependencies", "dev-dependencies", "build-dependencies",
+                    )]
+                    local_workspace = document.get("workspace")
+                    if isinstance(local_workspace, dict):
+                        dependency_tables.append(local_workspace.get("dependencies", {}))
+                    targets = document.get("target")
+                    if isinstance(targets, dict):
+                        dependency_tables.extend(
+                            value.get(key, {})
+                            for value in targets.values() if isinstance(value, dict)
+                            for key in ("dependencies", "dev-dependencies", "build-dependencies")
+                        )
+                    for table in dependency_tables:
+                        if not isinstance(table, dict):
+                            continue
+                        for alias, value in table.items():
+                            actual = value.get("package") if isinstance(value, dict) else alias
+                            if isinstance(actual, str) and actual in package_names:
+                                crate_to_package[alias.replace("-", "_")] = actual
+    else:
+        skips.append({"path": "Cargo.toml", "reason": "Cargo root manifest was not found"})
+
+    files_seen = 0
+    for path in _iter_source_files(repo_path):
+        if path.suffix != ".rs":
+            continue
+        files_seen += 1
+        relative = path.relative_to(repo_path).as_posix()
+        if files_seen > _MAX_SOURCE_FILES:
+            skips.append({"reason": f"Rust source scan reached its {_MAX_SOURCE_FILES}-file limit"})
+            break
+        source = read_bytes_or_none(path, max_bytes=_MAX_SOURCE_FILE_BYTES)
+        if source is None:
+            skips.append({"path": relative, "reason": "Rust source was unreadable or exceeded the analysis size limit"})
+            continue
+        tree = parser.parse(source)
+        if tree.root_node.has_error:
+            skips.append({"path": relative, "reason": "Rust source did not parse cleanly"})
+            continue
+
+        bindings: dict[str, str] = {}
+
+        def bind_use(node: Node, inherited_root: str | None = None) -> None:
+            if node.type == "scoped_use_list":
+                base = node.child_by_field_name("path")
+                root = _text(source, base).split("::", 1)[0] if base is not None else inherited_root
+                listing = node.child_by_field_name("list")
+                if listing is not None:
+                    for child in listing.named_children:
+                        bind_use(child, root)
+                return
+            if node.type == "use_as_clause":
+                alias = node.child_by_field_name("alias")
+                target = node.child_by_field_name("path")
+                root = inherited_root
+                if root is None and target is not None:
+                    root = _text(source, target).split("::", 1)[0]
+                if alias is not None and root:
+                    package = crate_to_package.get(root)
+                    if package:
+                        bindings[_text(source, alias)] = package
+                return
+            if node.type == "use_list":
+                for child in node.named_children:
+                    bind_use(child, inherited_root)
+                return
+            if node.type == "scoped_identifier":
+                root = _text(source, node).split("::", 1)[0]
+                leaf = node.child_by_field_name("name")
+                package = crate_to_package.get(root)
+                if package and leaf is not None:
+                    bindings[_text(source, leaf)] = package
+                return
+            if node.type == "identifier":
+                package = crate_to_package.get(inherited_root or _text(source, node))
+                if package:
+                    bindings[_text(source, node)] = package
+            for child in node.named_children:
+                bind_use(child, inherited_root)
+
+        for top in tree.root_node.named_children:
+            if top.type == "use_declaration":
+                argument = top.child_by_field_name("argument")
+                if argument is not None:
+                    bind_use(argument)
+            elif top.type == "extern_crate_declaration":
+                name = top.child_by_field_name("name")
+                alias = top.child_by_field_name("alias") or name
+                if alias is not None:
+                    package = crate_to_package.get(_text(source, name)) if name is not None else None
+                    if package:
+                        bindings[_text(source, alias)] = package
+
+        def enclosing_function(node: Node) -> tuple[str, Node] | None:
+            current = node.parent
+            while current is not None:
+                if current.type == "function_item":
+                    name = current.child_by_field_name("name")
+                    if name is None:
+                        return None
+                    function_name = _text(source, name)
+                    impl_item = current.parent.parent if current.parent is not None and current.parent.parent is not None else None
+                    if impl_item is not None and impl_item.type == "impl_item":
+                        owner = impl_item.child_by_field_name("type")
+                        if owner is not None:
+                            function_name = f"{_text(source, owner)}::{function_name}"
+                    return function_name, current
+                current = current.parent
+            return None
+
+        def shadowed(local: str, function: Node) -> bool:
+            parameters = function.child_by_field_name("parameters")
+            stack = [parameters] if parameters is not None else []
+            while stack:
+                item = stack.pop()
+                if item.type == "identifier" and _text(source, item) == local:
+                    return True
+                stack.extend(item.named_children)
+            body = function.child_by_field_name("body")
+            stack = [body] if body is not None else []
+            while stack:
+                item = stack.pop()
+                if item.type == "function_item":
+                    continue
+                if item.type == "let_declaration":
+                    pattern = item.child_by_field_name("pattern")
+                    if pattern is not None and any(
+                        child.type == "identifier" and _text(source, child) == local
+                        for child in _walk_nodes(pattern)
+                    ):
+                        return True
+                stack.extend(item.named_children)
+            return False
+
+        stack = [tree.root_node]
+        while stack:
+            node = stack.pop()
+            if node.type == "call_expression":
+                function = node.child_by_field_name("function")
+                if function is not None:
+                    expression = _text(source, function)
+                    root = re.split(r"::|\.", expression, maxsplit=1)[0]
+                    package = crate_to_package.get(root) or bindings.get(root)
+                    if package:
+                        context = enclosing_function(node)
+                        if context and not shadowed(root, context[1]):
+                            calls.append({"file": relative, "caller": context[0], "line": node.start_point[0] + 1, "package": package})
+            elif node.type == "identifier" and _text(source, node) in bindings:
+                current = node.parent
+                under_use = False
+                while current is not None:
+                    if current.type in {"use_declaration", "extern_crate_declaration"}:
+                        under_use = True
+                        break
+                    current = current.parent
+                if not under_use:
+                    uncertain_packages.add(bindings[_text(source, node)])
+            elif node.type == "scoped_identifier":
+                current = node.parent
+                under_use = False
+                while current is not None:
+                    if current.type in {"use_declaration", "extern_crate_declaration"}:
+                        under_use = True
+                        break
+                    current = current.parent
+                root = _text(source, node).split("::", 1)[0]
+                if not under_use and root in crate_to_package:
+                    uncertain_packages.add(crate_to_package[root])
+            stack.extend(reversed(node.named_children))
+    return calls, skips, uncertain_packages
+
+
+def _walk_nodes(root: Node):
+    stack = [root]
+    while stack:
+        current = stack.pop()
+        yield current
+        stack.extend(current.named_children)
 
 
 def _go_function_name(node, source: bytes) -> str | None:
@@ -410,7 +657,7 @@ def annotate_sca_reachability(
     call_graph: CallGraph | None,
     endpoints: list[dict] | None = None,
 ) -> None:
-    """Add Go vulnerable-symbol reachability while retaining every SCA finding."""
+    """Add conservative ecosystem reachability while retaining every SCA finding."""
     findings = result.get("findings")
     if not isinstance(findings, list):
         return
@@ -439,9 +686,28 @@ def annotate_sca_reachability(
     npm_skips: list[dict] = []
     if npm_findings:
         npm_calls, npm_skips, npm_uncertain_packages = _js_imported_packages(repo_path)
-        npm_reachable, npm_graph_reason = _reachable_js_callers(call_graph, npm_calls, endpoints or [])
+        npm_reachable, npm_graph_reason = _reachable_import_callers(
+            call_graph, npm_calls, endpoints or [], {"javascript", "typescript"}, "JavaScript/TypeScript"
+        )
     else:
         npm_reachable, npm_graph_reason, npm_uncertain_packages = set(), None, set()
+
+    cargo_findings = [
+        finding for finding in findings
+        if isinstance(finding, dict) and _ecosystem(finding) == "crates.io"
+    ]
+    if cargo_findings:
+        cargo_names = {
+            finding["package"] for finding in cargo_findings
+            if isinstance(finding.get("package"), str)
+        }
+        cargo_calls, cargo_skips, cargo_uncertain_packages = _rust_imported_packages(repo_path, cargo_names)
+        cargo_reachable, cargo_graph_reason = _reachable_import_callers(
+            call_graph, cargo_calls, endpoints or [], {"rust"}, "Rust"
+        )
+    else:
+        cargo_calls, cargo_skips, cargo_uncertain_packages = [], [], set()
+        cargo_reachable, cargo_graph_reason = set(), None
 
     for finding in findings:
         if not isinstance(finding, dict):
@@ -450,6 +716,8 @@ def annotate_sca_reachability(
             finding.setdefault("reachability_scan_skips", scan_skips[:20])
         if npm_skips and _ecosystem(finding) == "npm":
             finding.setdefault("reachability_scan_skips", npm_skips[:20])
+        if cargo_skips and _ecosystem(finding) == "crates.io":
+            finding.setdefault("reachability_scan_skips", cargo_skips[:20])
         affected = finding.get("go_affected_imports")
         if _ecosystem(finding) == "npm":
             package_name = finding.get("package")
@@ -485,13 +753,50 @@ def annotate_sca_reachability(
             else:
                 finding["reachability"] = {
                     "status": "no_static_package_call",
-                    "basis": "no direct call through a matching npm import or require was found; dynamic imports and computed property dispatch are not modeled",
+                    "basis": "no direct call through a matching npm import or require was found, and no supported indirect or dynamic use was detected",
+                }
+            continue
+        if _ecosystem(finding) == "crates.io":
+            package_name = finding.get("package")
+            matches = [call for call in cargo_calls if call.get("package") == package_name]
+            if matches and cargo_graph_reason is None:
+                reached_calls = [call for call in matches if (call["file"], call["caller"]) in cargo_reachable]
+                if reached_calls:
+                    finding["reachability"] = {
+                        "status": "package_call_reachable",
+                        "basis": "a direct call through a Cargo crate import is on an Aletheore route-reachable call path; this does not identify an advisory-vulnerable symbol",
+                        "calls": [{"path": call["file"], "line": call["line"]} for call in reached_calls[:10]],
+                    }
+                else:
+                    finding["reachability"] = {
+                        "status": "package_call_unresolved",
+                        "basis": "a direct call through a Cargo crate import was found, but no route-reachable graph path was resolved",
+                        "calls": [{"path": call["file"], "line": call["line"]} for call in matches[:10]],
+                    }
+            elif matches:
+                finding["reachability"] = {"status": "unknown", "basis": cargo_graph_reason}
+            elif cargo_skips:
+                finding["reachability"] = {
+                    "status": "unknown",
+                    "basis": "the bounded Rust source or manifest pass skipped files, so absence of a direct crate call is inconclusive",
+                }
+            elif package_name in cargo_uncertain_packages:
+                finding["reachability"] = {
+                    "status": "unknown",
+                    "basis": "the Cargo crate binding is used indirectly or through macro dispatch, outside the direct-call model",
+                }
+            elif cargo_graph_reason is not None:
+                finding["reachability"] = {"status": "unknown", "basis": cargo_graph_reason}
+            else:
+                finding["reachability"] = {
+                    "status": "no_static_package_call",
+                    "basis": "no direct call through a matching declared Cargo crate import was found, and no supported indirect crate use was detected",
                 }
             continue
         if _ecosystem(finding) != "go" or not isinstance(affected, list):
             finding["reachability"] = {
                 "status": "unknown",
-                "basis": "the advisory does not provide Go vulnerable-symbol metadata",
+                "basis": "no vulnerable-symbol or package-call adapter is available for this ecosystem",
             }
             continue
         matching_entries = [

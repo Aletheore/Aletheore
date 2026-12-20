@@ -832,7 +832,7 @@ def _sca_reachability_summary(evidence: dict) -> str | None:
             continue
         ecosystem = str(item.get("ecosystem") or "unknown").casefold()
         status = str(item["reachability"].get("status") or "unknown")
-        if ecosystem in {"go", "npm"}:
+        if ecosystem in {"go", "npm", "crates.io"}:
             groups.setdefault(ecosystem, []).append(status)
     if not groups:
         return None
@@ -850,9 +850,15 @@ def _sca_reachability_summary(evidence: dict) -> str | None:
             ("no_static_package_call", "no direct package call found"),
             ("unknown", "unknown"),
         ),
+        "crates.io": (
+            ("package_call_reachable", "route-reachable package calls"),
+            ("package_call_unresolved", "package calls with unresolved route reachability"),
+            ("no_static_package_call", "no direct package call found"),
+            ("unknown", "unknown"),
+        ),
     }
     parts = []
-    for ecosystem in ("go", "npm"):
+    for ecosystem in ("go", "npm", "crates.io"):
         statuses = groups.get(ecosystem, [])
         if not statuses:
             continue
@@ -3334,7 +3340,7 @@ def audit(
         None,
         "--check-vulnerabilities/--no-check-vulnerabilities",
         help="Dependency-vulnerability check (on by default, or set by "
-        ".aletheore.json's disabled_checks); Go symbol reachability is added when OSV provides it",
+        ".aletheore.json's disabled_checks); Go symbol and npm/Cargo package-call reachability are added when supported",
     ),
     scan_git_history: Optional[bool] = typer.Option(
         None,
@@ -3444,7 +3450,7 @@ def scan(
         None,
         "--check-vulnerabilities/--no-check-vulnerabilities",
         help="Dependency-vulnerability check (on by default, or set by "
-        ".aletheore.json's disabled_checks); Go symbol reachability is added when OSV provides it",
+        ".aletheore.json's disabled_checks); Go symbol and npm/Cargo package-call reachability are added when supported",
     ),
     scan_git_history: Optional[bool] = typer.Option(
         None,
