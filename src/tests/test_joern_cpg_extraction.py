@@ -641,26 +641,34 @@ def test_python_cpg_extracts_cross_file_os_command_and_keeps_sql_cwe(tmp_path):
         ("14", "CALL", "get", "unrelated.get(command)", "helper.py", "6", "unrelated.get"),
         ("15", "IDENTIFIER", "command", "command", "helper.py", "5", ""),
         ("16", "IDENTIFIER", "command", "command", "helper.py", "6", ""),
+        ("17", "CALL", "open", "open(command)", "helper.py", "7", "builtins.open"),
+        ("18", "IDENTIFIER", "command", "command", "helper.py", "7", ""),
+        ("19", "CALL", "open", "unrelated.open(command)", "helper.py", "8", "example.unrelated.open"),
+        ("20", "IDENTIFIER", "command", "command", "helper.py", "8", ""),
     ]
     header = [":ID", ":LABEL", "NAME", "CODE", "FILENAME", "LINE_NUMBER", "FULL_NAME", "INDEX", "METHOD_FULL_NAME", "ARGUMENT_INDEX"]
     rows = [(i, label, name, code, file, line, full, "1" if label == "METHOD_PARAMETER_IN" else "", full if label == "CALL" else "", "1" if label == "IDENTIFIER" else "") for i, label, name, code, file, line, full in nodes]
     _write_csv_pair(export, "nodes_all", header, rows)
     _write_csv_pair(export, "nodes_METHOD", [":ID", "FILENAME", "LINE_NUMBER", "LINE_NUMBER_END", "FULL_NAME"], [
-        ("1", "app.py", "2", "3", "handler"), ("5", "helper.py", "1", "6", "helper"),
+        ("1", "app.py", "2", "3", "handler"), ("5", "helper.py", "1", "8", "helper"),
     ])
-    _write_csv_pair(export, "edges_AST", [":START_ID", ":END_ID"], [("1", "2"), ("1", "3"), ("5", "6"), ("5", "7"), ("5", "8"), ("5", "9"), ("5", "13"), ("5", "14")])
-    _write_csv_pair(export, "edges_ARGUMENT", [":START_ID", ":END_ID"], [("3", "4"), ("7", "10"), ("8", "11"), ("9", "12"), ("13", "15"), ("14", "16")])
-    _write_csv_pair(export, "edges_REACHING_DEF", [":START_ID", ":END_ID"], [("2", "4"), ("6", "10"), ("6", "11"), ("6", "12"), ("6", "15"), ("6", "16")])
+    _write_csv_pair(export, "edges_AST", [":START_ID", ":END_ID"], [("1", "2"), ("1", "3"), ("5", "6"), ("5", "7"), ("5", "8"), ("5", "9"), ("5", "13"), ("5", "14"), ("5", "17"), ("5", "19")])
+    _write_csv_pair(export, "edges_ARGUMENT", [":START_ID", ":END_ID"], [("3", "4"), ("7", "10"), ("8", "11"), ("9", "12"), ("13", "15"), ("14", "16"), ("17", "18"), ("19", "20")])
+    _write_csv_pair(export, "edges_REACHING_DEF", [":START_ID", ":END_ID"], [("2", "4"), ("6", "10"), ("6", "11"), ("6", "12"), ("6", "15"), ("6", "16"), ("6", "18"), ("6", "20")])
 
     paths = extract_python_request_flows(export, repo)
     assert {path["rule_id"] for path in paths} == {
         "python-cross-file-command-injection", "python-cross-file-sql-injection", "python-cross-file-ssrf",
+        "python-cross-file-path-traversal",
     }
-    assert {path["cwe"] for path in paths} == {"CWE-78", "CWE-89", "CWE-918"}
+    assert {path["cwe"] for path in paths} == {"CWE-22", "CWE-78", "CWE-89", "CWE-918"}
     ssrf_path, = [path for path in paths if path["rule_id"] == "python-cross-file-ssrf"]
     assert ssrf_path["source"]["file"] == "app.py"
     assert ssrf_path["sink"]["file"] == "helper.py"
     assert "HTTP client URL" in ssrf_path["message"]
+    path_path, = [path for path in paths if path["rule_id"] == "python-cross-file-path-traversal"]
+    assert path_path["source"]["file"] == "app.py"
+    assert path_path["sink"]["file"] == "helper.py"
 
 
 def test_java_cpg_extracts_runtime_exec_but_ignores_unrelated_exec(tmp_path):

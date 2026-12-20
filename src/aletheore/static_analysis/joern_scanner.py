@@ -56,7 +56,7 @@ def _store_dataflow_paths(repo_path: Path, paths: list[dict]) -> None:
         "coverage": {
             **data.get("coverage", {}),
             "joern_paths_imported": len(paths),
-            "joern_scope": "Go HTTP-to-command and net/http URL; JavaScript/TypeScript request-to-shell and HTTP-client URLs; Java servlet request-to-URL construction, Spring RestTemplate URLs, SQL and process execution; PHP request-to-cURL/Guzzle URLs and shell functions; Ruby request-to-Net::HTTP/URI URLs and Kernel/IO shell functions; C/C++ request-to-libcurl URLs and system/popen; Swift Vapor request-to-URLSession URLs and Darwin/Glibc shell functions; C# request-to-HttpClient URLs and Process.Start arguments; Kotlin Ktor request-to-HttpClient URLs and Runtime.exec/ProcessBuilder; Rust request-to-reqwest URLs and process executable selection; Python request-to-HTTP-client URLs, shell and SQL; and C/C++/C#/Python/Java/JavaScript/TypeScript/Kotlin/PHP/Ruby/Rust/Swift request-to-SQL graph-reachable candidate flows",
+            "joern_scope": "Go HTTP-to-command and net/http URL; JavaScript/TypeScript request-to-shell and HTTP-client URLs; Java servlet request-to-URL construction, Spring RestTemplate URLs, SQL and process execution; PHP request-to-cURL/Guzzle URLs and shell functions; Ruby request-to-Net::HTTP/URI URLs and Kernel/IO shell functions; C/C++ request-to-libcurl URLs and system/popen; Swift Vapor request-to-URLSession URLs and Darwin/Glibc shell functions; C# request-to-HttpClient URLs and Process.Start arguments; Kotlin Ktor request-to-HttpClient URLs and Runtime.exec/ProcessBuilder; Rust request-to-reqwest URLs and process executable selection; Python request-to-file paths, HTTP-client URLs, shell and SQL; and C/C++/C#/Python/Java/JavaScript/TypeScript/Kotlin/PHP/Ruby/Rust/Swift request-to-SQL graph-reachable candidate flows",
         },
     }
     temporary = target.with_suffix(".json.tmp")
@@ -299,7 +299,7 @@ def _check_joern_go(repo_path: Path, timeout: int) -> dict:
 
 
 def _check_joern_python(repo_path: Path, timeout: int) -> dict:
-    """Run the bounded Python CPG export flow without the broken script runner."""
+    """Run bounded Python CPG flows to SQL, command, URL, and file sinks."""
     joern_parse = shutil.which("joern-parse")
     joern_export = shutil.which("joern-export")
     if joern_parse is None or joern_export is None:

@@ -43,7 +43,7 @@ def _property_name(name: str) -> str:
 
 
 def extract_python_request_flows(export_dir: Path, repo_path: Path) -> list[dict]:
-    """Return request-to-SQL, command, and HTTP-client paths proved by CPG.
+    """Return request-to-SQL, command, HTTP-client, and file-path CPG paths.
 
     Intraprocedural REACHING_DEF edges are combined with argument-to-formal
     parameter edges only for a uniquely resolved internal method and matching
@@ -261,6 +261,11 @@ def extract_python_request_flows(export_dir: Path, repo_path: Path) -> list[dict
                 "ssrf", "python-cross-file-ssrf",
                 "Request input reaches an HTTP client URL across files", "CWE-918",
             )
+        elif name in {"open", "os.open"} and full_name in {"open", "builtins.open", "io.open", "os.open"}:
+            sink_type, rule_id, rule_name, cwe = (
+                "path", "python-cross-file-path-traversal",
+                "Request input reaches a filesystem path across files", "CWE-22",
+            )
         else:
             continue
         for argument_id in set(arguments.get(call_id, ())):
@@ -354,6 +359,8 @@ def extract_python_request_flows(export_dir: Path, repo_path: Path) -> list[dict
                     if sink_type == "command"
                     else "Request input reaches an HTTP client URL through a resolved cross-file call path."
                     if sink_type == "ssrf"
+                    else "Request input reaches a filesystem path through a resolved cross-file call path."
+                    if sink_type == "path"
                     else "Request input reaches the SQL text argument through a resolved cross-file call path."
                 ),
                 "source": locations[0],

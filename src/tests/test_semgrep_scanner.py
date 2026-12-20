@@ -902,7 +902,13 @@ def test_semgrep_scans_source_larger_than_default_target_limit(tmp_path):
 
     result = subprocess.run(
         [binary, "scan", "--config", str(rules), "--max-target-bytes", "0", "--metrics=off", "--json", str(target)],
-        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        env={
+            **os.environ,
+            "SEMGREP_LOG_FILE": str(tmp_path / "semgrep.log"),
+            "SEMGREP_SETTINGS_FILE": str(tmp_path / "semgrep-settings.yaml"),
+            "SEMGREP_VERSION_CACHE_PATH": str(tmp_path / "semgrep-version-cache"),
+        },
     )
 
     assert result.returncode == 0, result.stderr

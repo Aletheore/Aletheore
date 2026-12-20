@@ -1869,7 +1869,10 @@ Semgrep's default 1 MB file target limit remains disabled (`--max-target-bytes
 continues scaling with file count. Per-rule deadlines and explicit timeout
 omissions remain active. Pytest's configured per-test deadline is already
 disabled (`timeout = 0`); a regression test verifies a 100,000-file estimate
-exceeds the former ceiling.
+exceeds the former ceiling. The real-engine 1.1 MB source regression also has
+no outer subprocess timeout and redirects Semgrep's log, settings, and version
+cache into pytest's temporary directory. With the system CA bundle provided,
+that test passed in 105.04 seconds on this macOS environment.
 
 ### Shared native C/C++ high-traffic taint models (2026-12-20)
 
@@ -2294,3 +2297,15 @@ synthetic C++ CPG test follows an HTTP request value through a uniquely
 resolved helper into `CURLOPT_URL` and confirms that a same-value
 `CURLOPT_TIMEOUT_MS` control stays quiet. Findings carry candidate CWE-918;
 live Joern validation remains necessary.
+
+### Python Joern cross-file request-to-file paths (2026-12-20)
+
+The Python CPG adapter now reports request-derived values reaching the path
+argument of the built-in `open`, `io.open`, or `os.open` across a uniquely
+resolved helper, as candidate CWE-22 findings. A CPG fixture verifies the
+cross-file built-in `open` flow and keeps a custom method also named `open`
+quiet. This CPG candidate does not prove path normalization or containment;
+route reachability can raise it to a medium-confidence hint, and live Joern
+validation remains necessary. The combined Joern extraction/scanner, query
+shape, shared-model, and Semgrep scanner suite passed (**87 tests**, 311.60
+seconds), including the uncapped 1.1 MB source regression.
