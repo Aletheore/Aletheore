@@ -12,6 +12,7 @@ from aletheore.static_analysis.graph_taint_go import find_go_graph_sql_candidate
 from aletheore.static_analysis.graph_taint_php import find_php_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_ruby import find_ruby_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_rust import find_rust_graph_sql_candidates
+from aletheore.static_analysis.graph_taint_kotlin import find_kotlin_graph_sql_candidates
 import aletheore.static_analysis.graph_taint as graph_taint
 
 
@@ -667,4 +668,61 @@ def test_rust_graph_taint_is_integrated_into_route_dataflow(tmp_path):
 
     finding, = evidence["findings"]
     assert finding["rule_id"] == "rust-graph-cross-file-sql-injection"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-sql"
+
+
+def _kotlin_repo(tmp_path: Path, handler: str, helper: str) -> Path:
+    (tmp_path / "Controller.kt").write_text(handler, encoding="utf-8")
+    (tmp_path / "Db.kt").write_text(helper, encoding="utf-8")
+    return tmp_path
+
+
+def test_kotlin_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(itemId: String) { Db.run(itemId) } }\n',
+        'object Db { fun run(value: String) { database.execSQL("SELECT * FROM items WHERE id=" + value) } }\n',
+    )
+
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        repo, build_call_graph(repo, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/items/{itemId}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "kotlin-graph-cross-file-sql-injection"
+    assert finding["path"] == "Db.kt"
+
+
+def test_kotlin_graph_taint_keeps_bound_raw_query_quiet(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(itemId: String) { Db.run(itemId) } }\n',
+        'object Db { fun run(value: String) { database.rawQuery("SELECT * FROM items WHERE id = ?", arrayOf(value)) } }\n',
+    )
+
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        repo, build_call_graph(repo, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/items/{itemId}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_kotlin_graph_taint_is_integrated_into_route_dataflow(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(itemId: String) { Db.run(itemId) } }\n',
+        'object Db { fun run(value: String) { database.execSQL("SELECT * FROM items WHERE id=" + value) } }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/items/{itemId}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["kotlin"]))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "kotlin-graph-cross-file-sql-injection"
     assert evidence["dataflow_paths"][0]["category"] == "request-input-to-sql"

@@ -1,0 +1,231 @@
+"""Bounded Aletheore-native Kotlin cross-file SQL candidates."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from aletheore.call_edges.model import CallEdge, CallGraph
+from aletheore.call_edges.kotlin import _parse_kotlin
+from aletheore.safe_io import read_bytes_or_none
+from aletheore.scanner.graph import _iter_source_files
+from aletheore.static_analysis.graph_taint import (
+    _Function,
+    _MAX_AST_NODES_PER_FILE,
+    _MAX_CALL_EDGES,
+    _MAX_FLOW_STATES,
+    _MAX_PYTHON_FILE_BYTES,
+    _MAX_PYTHON_FILES,
+    _SQL_LITERAL,
+    _contains_identifier,
+    _route_parameter_names,
+    _route_functions,
+    _text,
+    _walk,
+)
+
+_KOTLIN_SOURCE = re.compile(
+    r"(?:\b(?:call|request)\s*\.\s*(?:request\s*\.\s*)?(?:queryParameters|pathParameters|headers|receive)\b"
+    r"|@(?:RequestParam|PathVariable|RequestBody|QueryParam|HeaderParam)\b"
+    r"|\bintent\s*\.\s*(?:getStringExtra|getIntExtra|getData)\s*\()",
+    re.IGNORECASE,
+)
+_KOTLIN_SQL_SINKS = {"execSQL", "rawQuery", "query", "executeQuery", "executeUpdate", "prepareStatement", "exec", "createQuery"}
+
+
+def _kotlin_functions(repo_path: Path):
+    indexed: dict[tuple[str, str], list[_Function]] = {}
+    skipped: list[dict] = []
+    files_seen = 0
+    for path in _iter_source_files(repo_path):
+        if path.suffix != ".kt":
+            continue
+        files_seen += 1
+        relative = path.relative_to(repo_path).as_posix()
+        if files_seen > _MAX_PYTHON_FILES:
+            skipped.append({"reason": f"Kotlin graph-taint pass reached its {_MAX_PYTHON_FILES}-file limit"})
+            break
+        source = read_bytes_or_none(path, max_bytes=_MAX_PYTHON_FILE_BYTES)
+        if source is None:
+            skipped.append({"path": relative, "reason": "Kotlin file was unreadable or exceeded the graph-taint size limit"})
+            continue
+        source, root = _parse_kotlin(source)
+        if sum(1 for _ in _walk(root)) > _MAX_AST_NODES_PER_FILE:
+            skipped.append({"path": relative, "reason": f"Kotlin AST exceeded its {_MAX_AST_NODES_PER_FILE}-node graph-taint limit"})
+            continue
+        for node in _walk(root):
+            if node.type != "function_declaration":
+                continue
+            if node.has_error:
+                skipped.append({"path": relative, "line": node.start_point[0] + 1, "reason": "Kotlin function did not parse cleanly for graph-taint analysis"})
+                continue
+            name = node.child_by_field_name("name")
+            if name is None:
+                continue
+            owner = node.parent
+            while owner is not None and owner.type not in {"class_declaration", "object_declaration", "source_file"}:
+                owner = owner.parent
+            function_name = _text(source, name)
+            if owner is not None and owner.type in {"class_declaration", "object_declaration"}:
+                owner_name = owner.child_by_field_name("name")
+                if owner_name is not None:
+                    function_name = f"{_text(source, owner_name)}.{function_name}"
+            params = next((child for child in node.children if child.type == "function_value_parameters"), None)
+            parameters = []
+            if params is not None:
+                for parameter in params.named_children:
+                    ident = next((item for item in parameter.children if item.type == "identifier"), None)
+                    if ident is not None:
+                        parameters.append(_text(source, ident))
+            body = next((child for child in node.children if child.type == "function_body"), None)
+            scoped = tuple(_walk(body)) if body is not None else ()
+            fn = _Function(
+                relative, function_name, node.start_point[0] + 1, node, source, tuple(parameters),
+                tuple(sorted((item for item in scoped if item.type in {"property_declaration", "assignment"}), key=lambda item: item.start_byte)),
+                tuple(sorted((item for item in scoped if item.type == "call_expression"), key=lambda item: item.start_byte)),
+            )
+            indexed.setdefault(fn.key, []).append(fn)
+    return indexed, skipped
+
+
+def _kotlin_is_source(node, source: bytes) -> bool:
+    return bool(_KOTLIN_SOURCE.search(_text(source, node)))
+
+
+def _kotlin_call_name(call, source: bytes) -> str:
+    function = call.child_by_field_name("function") or (call.named_children[0] if call.named_children else None)
+    if function is None:
+        return ""
+    for item in reversed(list(_walk(function))):
+        if item.type == "identifier":
+            return _text(source, item)
+    return _text(source, function).rsplit(".", 1)[-1]
+
+
+def _kotlin_arguments(call):
+    args = call.child_by_field_name("arguments") or next((item for item in call.named_children if item.type == "value_arguments"), None)
+    return list(args.named_children) if args is not None else []
+
+
+def _kotlin_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None) -> set[str]:
+    names = set(seeds)
+    for assignment in function.assignments:
+        if before_byte is not None and assignment.start_byte >= before_byte:
+            break
+        left = assignment.child_by_field_name("left") or assignment.child_by_field_name("name")
+        right = assignment.child_by_field_name("right") or assignment.child_by_field_name("value")
+        if left is None or right is None:
+            continue
+        if left.type != "identifier":
+            left = next((item for item in _walk(left) if item.type == "identifier"), None)
+        if left is None:
+            continue
+        name = _text(function.source, left)
+        if _kotlin_is_source(right, function.source) or _contains_identifier(right, function.source, names):
+            names.add(name)
+        else:
+            names.discard(name)
+    return names
+
+
+def _kotlin_edge_call(function: _Function, edge: CallEdge):
+    possible = []
+    for call in function.calls:
+        if call.start_point[0] + 1 != edge.line or _kotlin_call_name(call, function.source) != edge.callee.rsplit(".", 1)[-1]:
+            continue
+        fn = call.child_by_field_name("function") or (call.named_children[0] if call.named_children else None)
+        leaf = next((item for item in reversed(list(_walk(fn))) if item.type == "identifier"), None) if fn is not None else None
+        if edge.col and leaf is not None and leaf.start_point[1] != edge.col:
+            continue
+        possible.append(call)
+    return possible[0] if len(possible) == 1 else None
+
+
+def _kotlin_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
+    if _kotlin_call_name(call, function.source) not in _KOTLIN_SQL_SINKS:
+        return False
+    args = _kotlin_arguments(call)
+    if not args or not _contains_identifier(args[0], function.source, tainted):
+        return False
+    return any(node.type in {"string_literal", "line_string_literal", "multiline_string_literal", "string_content"} and _SQL_LITERAL.search(_text(function.source, node)) for node in _walk(args[0]))
+
+
+def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, endpoints: list[dict]) -> tuple[list[dict], list[dict]]:
+    if call_graph is None:
+        return [], [{"reason": "Aletheore call graph is unavailable for Kotlin graph-taint analysis"}]
+    if "kotlin" in set(getattr(call_graph, "failed_languages", ())):
+        return [], [{"reason": "Aletheore Kotlin call-graph extraction failed"}]
+    edges = [edge for edge in call_graph.edges if edge.confidence == "resolved"]
+    if len(edges) > _MAX_CALL_EDGES:
+        return [], [{"reason": f"Kotlin graph-taint pass exceeded its {_MAX_CALL_EDGES}-edge limit"}]
+    functions, skipped = _kotlin_functions(repo_path)
+    unique = {key: values[0] for key, values in functions.items() if len(values) == 1}
+    outgoing: dict[tuple[str, str], list[CallEdge]] = {}
+    for edge in edges:
+        outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
+    findings: list[dict] = []
+    seen = set()
+    states_seen = set()
+    for root in _route_functions(functions, endpoints):
+        body = next((child for child in root.node.children if child.type == "function_body"), None)
+        sources = [node for node in _walk(body) if node.type in {"call_expression", "navigation_expression", "identifier"} and _kotlin_is_source(node, root.source)] if body is not None else []
+        route_params = _route_parameter_names(root, endpoints)
+        annotated = set()
+        params = next((child for child in root.node.children if child.type == "function_value_parameters"), None)
+        if params is not None:
+            for parameter in params.named_children:
+                ident = next((item for item in parameter.children if item.type == "identifier"), None)
+                if ident is not None and _KOTLIN_SOURCE.search(_text(root.source, parameter)):
+                    annotated.add(_text(root.source, ident))
+        seeds = route_params | annotated
+        if not sources and not seeds:
+            continue
+        source_line = min((node.start_point[0] + 1 for node in sources), default=root.line)
+        pending: list[tuple[_Function, frozenset[str], tuple[dict, ...]]] = [(root, frozenset(seeds), ())]
+        while pending and len(states_seen) < _MAX_FLOW_STATES:
+            current, seed_names, hops = pending.pop()
+            state = (current.key, seed_names, root.path, source_line)
+            if state in states_seen:
+                continue
+            states_seen.add(state)
+            if current.path != root.path or any(hop["file"] != root.path for hop in hops):
+                for sink in current.calls:
+                    tainted = _kotlin_tainted_names_at(current, set(seed_names), sink.start_byte)
+                    if not _kotlin_is_sql_sink(current, sink, tainted):
+                        continue
+                    line = sink.start_point[0] + 1
+                    identity = (current.path, line, root.path, source_line)
+                    if identity in seen:
+                        continue
+                    seen.add(identity)
+                    findings.append({
+                        "tool": "aletheore_graph", "rule_id": "kotlin-graph-cross-file-sql-injection",
+                        "rule_name": "Request input may reach dynamic SQL through a resolved cross-file call path",
+                        "severity": "info", "type": "vulnerability", "category": "security", "cwe": ["CWE-89"],
+                        "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
+                        "request_input_flow": True, "path": current.path, "line": line,
+                        "message": "Request-derived Kotlin input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as SQL parameters.",
+                        "flow_source": {"file": root.path, "line": source_line}, "flow_hops": list(hops),
+                    })
+            for edge in outgoing.get(current.key, ()):
+                target = unique.get((edge.callee_file, edge.callee))
+                if target is None:
+                    matches = [item for (path, name), item in unique.items() if path == edge.callee_file and name.rsplit(".", 1)[-1] == edge.callee.rsplit(".", 1)[-1]]
+                    target = matches[0] if len(matches) == 1 else None
+                if target is None or target.line != edge.callee_line:
+                    continue
+                call = _kotlin_edge_call(current, edge)
+                if call is None:
+                    continue
+                args = _kotlin_arguments(call)
+                tainted = _kotlin_tainted_names_at(current, set(seed_names), call.start_byte)
+                transferred = {
+                    parameter for index, parameter in enumerate(target.parameters)
+                    if index < len(args) and (_kotlin_is_source(args[index], current.source) or _contains_identifier(args[index], current.source, tainted))
+                }
+                if transferred:
+                    pending.append((target, frozenset(transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
+        if len(states_seen) >= _MAX_FLOW_STATES:
+            skipped.append({"reason": f"Kotlin graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
+            break
+    return findings, skipped

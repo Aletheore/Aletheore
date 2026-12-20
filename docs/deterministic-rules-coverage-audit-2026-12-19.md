@@ -2527,3 +2527,9 @@ complete.
 - Added a Rust adapter over resolved module/impl call edges. It seeds route-template handler arguments and tracks explicit values into SQL query calls, including formatted SQL string arguments.
 - Tests cover cross-module flow, an impl method used as a route handler, a bound-query control, and orchestrator dataflow. The graph-taint, orchestrator, and Rust call-edge selection passes 76 tests.
 - Rust macro-driven SQL APIs, trait-object dispatch, aliases/field flow, framework-specific request extractors, and sanitizer semantics remain incomplete. C/C++, Kotlin, and Swift native adapters and held-out precision validation are outstanding.
+
+### Aletheore-native Kotlin cross-file SQL candidates (2026-12-21)
+
+- Added Kotlin graph taint over resolved class/object method edges. It seeds route-template arguments and common Ktor/Spring/Android request sources, then transfers explicit arguments into common database SQL calls.
+- Tests cover a cross-file dynamic SQL flow, Android raw-query parameter control, and orchestrator dataflow. The graph-taint, orchestrator, and Kotlin call-edge selection passes 93 tests.
+- Kotlin custom framework wrappers, alias/field flow, database-specific parameterization semantics, and held-out precision remain open. C/C++, Swift, and the remaining backlog items still need work.
