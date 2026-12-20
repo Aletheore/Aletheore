@@ -558,6 +558,24 @@ def extract_kotlin_request_sql_flows(export_dir: Path, repo_path: Path) -> list[
     )
 
 
+def extract_php_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dict]:
+    """Extract PHP superglobal/request input into SQL sinks across local calls."""
+    return _extract_request_sql_flows(
+        export_dir,
+        repo_path,
+        request_source=re.compile(
+            r"^\s*(?:\$_(?:GET|POST|REQUEST|COOKIE)\s*\["
+            r"|\$?(?:request|req)\s*->\s*(?:input|query|post|all)\b"
+            r"|request\s*\()",
+            re.IGNORECASE,
+        ),
+        sink_names={"query", "exec", "execute", "prepare", "raw", "mysqli_query", "pg_query"},
+        rule_id="php-cross-file-sql-injection",
+        rule_name="Request input may reach dynamic SQL across files",
+        sql_argument_indexes={"1", "2"},
+    )
+
+
 def _extract_request_sql_flows(
     export_dir: Path,
     repo_path: Path,
@@ -567,6 +585,7 @@ def _extract_request_sql_flows(
     rule_id: str,
     rule_name: str,
     bound_argument: re.Pattern[str] | None = None,
+    sql_argument_indexes: set[str] | None = None,
 ) -> list[dict]:
     nodes: dict[str, dict] = {}
     edges: dict[str, list[tuple[str, str]]] = defaultdict(list)
@@ -654,7 +673,7 @@ def _extract_request_sql_flows(
             continue
         for argument_id in set(arguments.get(call_id, ())):
             argument = nodes.get(argument_id, {})
-            if argument.get("ARGUMENT_INDEX") != "1" or not sql_operation.search(argument.get("CODE", "")):
+            if argument.get("ARGUMENT_INDEX") not in (sql_argument_indexes or {"1"}) or not sql_operation.search(argument.get("CODE", "")):
                 continue
             if bound_argument and bound_argument.search(argument.get("CODE", "")):
                 continue

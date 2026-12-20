@@ -343,6 +343,43 @@ def test_joern_kotlin_ktor_request_reaches_cross_file_sql_but_not_bound_query(tm
     assert "SELECT" in path["sink"]["message"]
 
 
+def test_joern_php_superglobal_reaches_cross_file_sql_but_not_prepared_query(tmp_path):
+    repo = tmp_path / "php-cross-file"
+    repo.mkdir()
+    (repo / "controller.php").write_text(
+        "<?php\n"
+        "require_once 'search.php';\n"
+        "function show() {\n"
+        "  UserSearch::run($_GET['name']);\n"
+        "  UserSearch::fetch($_GET['id']);\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (repo / "search.php").write_text(
+        "<?php\n"
+        "class UserSearch {\n"
+        "  public static function run($name) {\n"
+        "    $pdo->query('SELECT * FROM users WHERE name = ' . $name);\n"
+        "  }\n"
+        "  public static function fetch($id) {\n"
+        "    $statement = $pdo->prepare('SELECT * FROM users WHERE id = ?');\n"
+        "    $statement->execute([$id]);\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+
+    result = check_joern(repo, timeout=120)
+
+    assert result["checked"], result["reason"]
+    assert result["analyzed_languages"] == ["PHP"]
+    assert len(result["dataflow_paths"]) == 1
+    path = result["dataflow_paths"][0]
+    assert path["source"]["file"] == "controller.php"
+    assert path["sink"]["file"] == "search.php"
+    assert "SELECT" in path["sink"]["message"]
+
+
 def test_joern_dispatches_each_supported_adapter_in_mixed_go_and_javascript_repo(tmp_path, monkeypatch):
     import aletheore.static_analysis.joern_scanner as joern_scanner
 

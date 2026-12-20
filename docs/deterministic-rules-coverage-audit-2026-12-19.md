@@ -1946,6 +1946,20 @@ held-out precision claim is made. The focused live Kotlin test passed.
 The complete Joern/scanner suite passed 31 tests in 166.24 seconds after the
 deduplication change.
 
+### PHP Joern cross-file request-to-SQL flows (2026-12-20)
+
+The shared extractor models PHP `$_GET`, `$_POST`, `$_REQUEST`, and
+`$_COOKIE` sources plus common request-object accessors. It follows values
+through a uniquely resolved local method into PDO/query and common SQL
+function sinks. SQL function arguments can occur at either argument index 1
+or 2, covering both object methods and procedural query APIs. The live fixture
+detects a superglobal value concatenated into a PDO query and keeps a prepared
+statement plus bind-array control quiet. The rule remains a LOW-confidence
+candidate pending held-out evaluation. The complete focused Joern/scanner
+suite passed 32 tests in 152.58 seconds. The broader deterministic, taint,
+path-containment, Java precision, Joern, and dependency regression set passed
+183 tests in 312.84 seconds.
+
 ### OWASP Java SQL precision after proof-based filtering (2026-12-20)
 
 A fresh Semgrep 1.190.0 single-rule replay on OWASP Benchmark commit
