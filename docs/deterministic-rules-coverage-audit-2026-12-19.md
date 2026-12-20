@@ -1655,7 +1655,11 @@ command-line, process environment, Vapor query fields, raw body text, and
 decoded body fields; the guard checks all four rules retain the model sources.
 Rust SQL injection, SSRF, and path traversal now share `rust.cli_and_query_input`
 for `std::env::args()` and HTTP URI query values; Axum typed extractors remain
-rule-local where source matching needs handler type context.
+rule-local where source matching needs handler type context. Kotlin SQL
+injection, SSRF, and path traversal now share `kotlin.web_request_fields` for
+Ktor request bodies/parameters and String-valued Spring `@RequestBody` and
+`@RequestParam` handler parameters; the high-traffic source guard checks the
+compiled models for all three rules.
 
 ### Cross-file taint and rule maturity status
 

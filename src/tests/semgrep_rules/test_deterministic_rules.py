@@ -1738,6 +1738,13 @@ def test_high_traffic_rules_keep_the_named_framework_request_sources(tmp_path):
             ],
             "sources": ["std::env::args", ".uri().query()"],
         },
+        "Kotlin/Ktor and Spring": {
+            "rules": [
+                "sql-injection-kotlin-hint", "ssrf-kotlin-hint",
+                "path-traversal-kotlin-hint",
+            ],
+            "sources": ["call.receiveText", "@RequestParam", "@RequestBody"],
+        },
         "Gin": {
             "rules": [
                 "sql-injection-go-hint", "command-injection-go-hint",

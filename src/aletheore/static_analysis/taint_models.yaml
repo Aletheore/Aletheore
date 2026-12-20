@@ -234,3 +234,22 @@ models:
       - pattern-either:
           - pattern: std::env::args().$METHOD(...)
           - pattern: $REQ.uri().query()
+  kotlin.web_request_fields:
+    pattern-sources:
+      - pattern-either:
+          - pattern: $REQ.getParameter(...)
+          - pattern: call.receiveText()
+          - pattern: call.receiveParameters()[...]
+          - pattern: call.receive<String>()
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              fun $HANDLER(..., @RequestBody $PARAM: String, ...) { ... }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              fun $HANDLER(..., @RequestParam $PARAM: String, ...) { ... }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              fun $HANDLER(..., @org.springframework.web.bind.annotation.RequestBody $PARAM: String, ...) { ... }

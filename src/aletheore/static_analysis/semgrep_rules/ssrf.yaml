@@ -223,27 +223,12 @@ rules:
       cwe: "CWE-918"
       category: security
       confidence: MEDIUM
+      taint_source_models:
+        - kotlin.web_request_fields
       hint: true
       fix: "Validate destination host and scheme against an allowlist, disable or revalidate redirects, and guard private-network destinations."
       references: ["https://owasp.org/www-community/attacks/Server_Side_Request_Forgery", "https://cwe.mitre.org/data/definitions/918.html"]
     message: Untrusted input may control an outbound URL; validate destinations and redirects against an allowlist.
-    pattern-sources:
-      - pattern: $REQ.getParameter(...)
-      - pattern: call.receiveText()
-      - pattern: call.receiveParameters()[...]
-      - pattern: call.receive<String>()
-      - patterns:
-          - pattern: $PARAM
-          - pattern-inside: |
-              fun $HANDLER(..., @RequestBody $PARAM: String, ...) { ... }
-      - patterns:
-          - pattern: $PARAM
-          - pattern-inside: |
-              fun $HANDLER(..., @RequestParam $PARAM: String, ...) { ... }
-      - patterns:
-          - pattern: $PARAM
-          - pattern-inside: |
-              fun $HANDLER(..., @org.springframework.web.bind.annotation.RequestBody $PARAM: String, ...) { ... }
     pattern-sinks:
       - pattern-either:
           - pattern: URL($URL).openStream(...)

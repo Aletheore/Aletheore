@@ -731,30 +731,16 @@ rules:
       cwe: "CWE-89"
       category: security
       confidence: MEDIUM
+      taint_source_models:
+        - kotlin.web_request_fields
       hint: true
       fix: "Use PreparedStatement parameters; do not concatenate request values into SQL text."
       references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
     message: Untrusted input may reach a SQL execution call; use parameter binding.
     pattern-sources:
       - pattern-either:
-          - pattern: $REQ.getParameter(...)
           - pattern: $REQ.getHeader(...)
           - pattern: $REQ.getQueryString()
-          - pattern: call.receiveText()
-          - pattern: call.receiveParameters()[...]
-          - pattern: call.receive<String>()
-      - patterns:
-          - pattern: $PARAM
-          - pattern-inside: |
-              fun $HANDLER(..., @RequestBody $PARAM: String, ...) { ... }
-      - patterns:
-          - pattern: $PARAM
-          - pattern-inside: |
-              fun $HANDLER(..., @RequestParam $PARAM: String, ...) { ... }
-      - patterns:
-          - pattern: $PARAM
-          - pattern-inside: |
-              fun $HANDLER(..., @org.springframework.web.bind.annotation.RequestBody $PARAM: String, ...) { ... }
       - patterns:
           - pattern: $PARAM.$FIELD
           - pattern-inside: |
