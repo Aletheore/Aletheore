@@ -1409,6 +1409,101 @@ def _endpoint_comment(source: bytes, node: Node) -> str | None:
     return "\n".join(lines).strip() or None
 
 
+_PRIMITIVE_TYPES = frozenset({
+    "int", "integer", "long", "short", "byte", "char", "float", "double", "number", "decimal", "bool", "boolean", "str", "string",
+    "uuid", "bigint", "bigdecimal", "biginteger", "date", "datetime", "localdate", "localdatetime", "instant", "uint", "ulong",
+    "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64", "any", "object", "unknown",
+    "mixed", "array", "list", "map", "dict", "bytes", "uint8", "uint16", "uint32", "uint64", "int8", "int16", "int32", "int64",
+    "float32", "float64", "rune", "ushort", "sbyte", "char", "guid", "datetimeoffset", "timespan",
+})
+_TRANSPORT_TYPES = frozenset({
+    "context", "ctx", "request", "response", "req", "res", "httprequest", "httpresponse", "httpservletrequest", "httpservletresponse",
+    "servletrequest", "servletresponse", "webrequest", "serverrequest", "serverresponse", "serverwebexchange", "nextfunction",
+    "nextrequest", "nextresponse", "principal", "model", "modelmap", "bindingresult", "authentication", "session", "httpsession",
+    "reply", "fastifyrequest", "fastifyreply", "httpcontext", "httprequestmessage", "httpresponsemessage", "pageable", "locale",
+    "uriinfo", "securitycontext", "containerrequestcontext", "responsewriter", "requestcontext", "applicationcall", "routingcall",
+    "call", "next", "error", "void", "unit", "nothing", "actionresult", "iactionresult", "iresult", "task", "valuetask", "mono",
+    "flux", "responseentity", "jsonresponse", "streamedresponse", "redirectresponse", "binaryfileresponse", "htmlresponse",
+    "httpresponseredirect", "jsonresult", "contentresult", "empty", "none", "never", "static", "self", "cls", "this",
+})
+_BODY_WRAPPERS = frozenset({"actionresult", "responseentity", "task", "valuetask", "mono", "flux", "promise", "optional", "option",
+                            "future", "completablefuture", "iactionresult", "callable", "deferredresult", "observable", "single"})
+
+
+def _split_top_level(text: str) -> list[str]:
+    """Split a type list on commas that are not inside <> [] ()."""
+    parts, depth, current = [], 0, []
+    for char in text:
+        if char in "<[(":
+            depth += 1
+        elif char in ">])":
+            depth -= 1
+        if char == "," and depth == 0:
+            parts.append("".join(current).strip())
+            current = []
+        else:
+            current.append(char)
+    parts.append("".join(current).strip())
+    return [part for part in parts if part]
+
+
+def _type_head(type_text: str) -> str:
+    """The lower-cased bare name of a type: `*gin.Context` -> context, `List<Item>` -> list, `Optional[Item]` -> optional."""
+    head = re.split(r"[<\[(]", type_text.strip().lstrip("*&").removeprefix("mut ").removeprefix("final "), maxsplit=1)[0]
+    return head.strip().rstrip("?").rsplit(".", 1)[-1].rsplit("\\", 1)[-1].rsplit("::", 1)[-1].lower()
+
+
+def _generic_argument(type_text: str) -> str | None:
+    match = re.match(r"^[^<\[(]+[<\[](.*)[>\]]\??$", type_text.strip(), re.S)
+    return match.group(1).strip() if match else None
+
+
+def _payload_request_type(value: object) -> str | None:
+    """The request-payload types among a handler's declared parameter types: scalars (path and query values) and framework
+    context/request types are not payloads, so a handler that takes only those has no request type."""
+    if not value:
+        return None
+    kept = []
+    for part in _split_top_level(str(value)):
+        part = re.sub(r"^(?:\.\.\.|\*\*?)", "", part).strip()
+        head = _type_head(part)
+        if not head or head in _TRANSPORT_TYPES:
+            continue
+        if head in _PRIMITIVE_TYPES and not _generic_argument(part):
+            continue
+        if head in _PRIMITIVE_TYPES:  # List<Item> / Map<String, X>: a collection of payloads is a payload
+            inner = _generic_argument(part)
+            if inner and all(_type_head(piece) in _PRIMITIVE_TYPES | _TRANSPORT_TYPES for piece in _split_top_level(inner)):
+                continue
+        kept.append(part)
+    return ", ".join(dict.fromkeys(kept)) or None
+
+
+def _response_body_type(value: object) -> str | None:
+    """The body type a handler declares it returns. Wrappers (ActionResult<T>, ResponseEntity<T>, Task<T>) are unwrapped; types that
+    carry no body (void, error, IActionResult, ResponseEntity<Void>, framework response classes) give none."""
+    if not value:
+        return None
+    text = str(value).strip().lstrip(": ").strip()
+    for _ in range(4):
+        head = _type_head(text)
+        if head in _BODY_WRAPPERS:
+            inner = _generic_argument(text)
+            if inner is None:
+                return None
+            text = inner.strip()
+            continue
+        break
+    head = _type_head(text)
+    if not text or head in _TRANSPORT_TYPES or head in {"void"}:
+        return None
+    # a Go handler's result list `(Item, error)` states its body type in the first position
+    if text.startswith("(") and text.endswith(")"):
+        first = _split_top_level(text[1:-1])
+        return _response_body_type(first[0]) if first else None
+    return text
+
+
 def _endpoint_handler_metadata(node: Node | None, source: bytes, *, middleware: list[str] | None = None, route_node: Node | None = None) -> dict:
     handler_source = source[node.start_byte:node.end_byte].decode("utf-8", errors="replace") if node is not None else ""
     docstring = _endpoint_comment(source, route_node or node) if (route_node is not None or node is not None) else None
@@ -1418,6 +1513,9 @@ def _endpoint_handler_metadata(node: Node | None, source: bytes, *, middleware: 
         parameters = node.child_by_field_name("parameters")
         if parameters is not None:
             for parameter in parameters.named_children:
+                # a parameter the framework fills in (FastAPI Depends/Security/Header/Query/Path/Cookie) is not the request payload
+                if re.search(r"=\s*(?:Depends|Security|Header|Query|Path|Cookie)\s*\(", source[parameter.start_byte:parameter.end_byte].decode(errors="replace")):
+                    continue
                 type_node = parameter.child_by_field_name("type")
                 if type_node is None and parameter.type == "typed_parameter":
                     type_node = parameter.child_by_field_name("type")
@@ -8345,6 +8443,14 @@ def map_api_endpoints(
         endpoint["is_test"] = _looks_like_test_path(endpoint.get("file", ""))
         endpoint.setdefault("protocol", "http")
         endpoint.setdefault("confidence", "inferred" if endpoint.get("unresolved") or endpoint.get("note") else "matched")
+        for field, normalise in (("request_type", _payload_request_type), ("response_type", _response_body_type)):
+            if endpoint.get(field):
+                cleaned = normalise(endpoint[field])
+                if cleaned:
+                    endpoint[field] = cleaned
+                else:
+                    endpoint.pop(field)
+                    (endpoint.get("field_provenance") or {}).pop(field, None)
         field_provenance = _endpoint_field_provenance(endpoint)
         if field_provenance:
             endpoint["field_provenance"] = field_provenance

@@ -57,7 +57,7 @@ def norm_type(value) -> str:
 def types_match(truth: str, claim: str) -> bool:
     if truth == claim:
         return True
-    base = lambda t: re.split(r"[<\[]", t, 1)[0]  # noqa: E731 - List<Item> and List agree on the container
+    base = lambda t: re.split(r"[<\[]", t, maxsplit=1)[0]  # noqa: E731 - List<Item> and List agree on the container
     return base(truth) == base(claim) and (len(truth) == len(base(truth)) or len(claim) == len(base(claim)))
 
 

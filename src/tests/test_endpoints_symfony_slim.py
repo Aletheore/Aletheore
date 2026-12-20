@@ -40,8 +40,7 @@ def test_symfony_invokable_controller_metadata_is_linked(tmp_path):
     )
     endpoint = next(e for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "symfony")
     assert endpoint["auth"]["evidence"] == ["#[IsGranted('ROLE_USER')]" ]
-    assert endpoint["request_type"] == "Request"
-    assert endpoint["response_type"] == "Response"
+    assert "request_type" not in endpoint and "response_type" not in endpoint
     assert endpoint["status_codes"] == [403]
 
 
@@ -54,8 +53,7 @@ def test_slim_controller_handler_metadata_is_linked(tmp_path):
         "<?php\nclass ArticleController { public function index(Request $request): Response { return $response->withStatus(200); } }\n"
     )
     endpoint = next(e for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "slim")
-    assert endpoint["request_type"] == "Request"
-    assert endpoint["response_type"] == "Response"
+    assert "request_type" not in endpoint and "response_type" not in endpoint
     assert endpoint["status_codes"] == [200]
 
 
