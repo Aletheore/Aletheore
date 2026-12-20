@@ -291,7 +291,9 @@ def _sink_variables(method: Node, source: bytes, line: int) -> set[str]:
         name = _identifier(node.child_by_field_name("name"))
         if name not in {
             "execute", "executeQuery", "executeUpdate", "executeBatch", "addBatch",
-            "prepareStatement", "prepareCall", "batchUpdate",
+            "prepareStatement", "prepareCall", "batchUpdate", "query", "queryForObject",
+            "queryForList", "queryForMap", "queryForRowSet", "queryForLong", "queryForInt",
+            "update", "createNativeQuery", "createQuery",
         }:
             continue
         arguments = node.child_by_field_name("arguments")

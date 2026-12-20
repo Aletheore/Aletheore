@@ -37,6 +37,34 @@ def test_constant_ternary_dead_input_is_recognized(tmp_path):
     )
 
 
+def test_constant_dead_input_is_recognized_at_spring_jdbc_sinks(tmp_path):
+    path = tmp_path / "JdbcExample.java"
+    path.write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "class JdbcExample { void run(HttpServletRequest request, org.springframework.jdbc.core.JdbcTemplate jdbc) {\n"
+        'String input = request.getParameter("q");\n'
+        'String query;\n'
+        'if (false) query = input; else query = "fixed";\n'
+        'jdbc.queryForObject(query, String.class);\n'
+        "} }\n",
+        encoding="utf-8",
+    )
+    assert finding_uses_only_proven_dead_java_input(path, 6)
+
+
+def test_live_input_at_spring_jdbc_sink_remains_a_finding(tmp_path):
+    path = tmp_path / "JdbcExample.java"
+    path.write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "class JdbcExample { void run(HttpServletRequest request, org.springframework.jdbc.core.JdbcTemplate jdbc) {\n"
+        'String query = request.getParameter("q");\n'
+        'jdbc.queryForObject(query, String.class);\n'
+        "} }\n",
+        encoding="utf-8",
+    )
+    assert not finding_uses_only_proven_dead_java_input(path, 4)
+
+
 def test_constant_switch_and_char_at_dead_input_are_recognized(tmp_path):
     assert _check(
         tmp_path,

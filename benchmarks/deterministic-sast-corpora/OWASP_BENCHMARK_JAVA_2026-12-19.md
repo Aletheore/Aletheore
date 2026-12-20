@@ -397,6 +397,32 @@ the structural filter SHA-256 is
 `4c869bab79b6266ba8487a67649b72b119cfac9a7a9c58f2345e1b87600f7f42`. The
 Java branch tests and Semgrep scanner regression tests passed (52 tests).
 
+## Spring JDBC constant-branch filter coverage — 2026-12-20
+
+The structural Java SQL filter now extracts SQL arguments from Spring
+`JdbcTemplate` sinks (`query`, `queryForObject`, `queryForList`, `queryForMap`,
+`queryForRowSet`, `queryForLong`, `queryForInt`, and `update`) and native JPA
+query sinks, in addition to JDBC `Statement` methods. This lets the existing
+constant-branch proof apply to Spring SQL calls rather than leaving their
+tainted local assignments outside the dependency walk.
+
+A focused Semgrep 1.177.0 scan ran the custom SQL rule on all 2,740 Java test
+files with four jobs, a 10-second rule timeout, and no scan errors. It returned
+364 findings. Applying the scanner's structural filter reduced the SQL-CWE
+cases to 227 vulnerable matches and 90 safe-case alerts, with 45 false
+negatives and 142 true negatives (71.6% precision, 83.5% recall). The preceding
+filter produced 97 SQL safe-case alerts on the same raw scan; this sink
+inventory change removed seven additional safe cases and did not remove any
+vulnerable-labeled case. Raw and filtered JSON SHA-256 values:
+`152bce8f9fb3a74ba9ef9fa881df3fa346da8d569a95e2ee82812e4e7a825a84` and
+`45eed602c71864114864d852553bbd2aab711f9bb919ff66fda30cd1791d647a`.
+Focused Java constant-branch and Semgrep scanner tests passed (59 tests).
+
+This remains development evidence from the inspected planted corpus, not a
+held-out precision result. Most remaining safe SQL alerts involve helper
+returns and collection operations; those remain unproven by the structural
+filter and should stay visible as hints.
+
 ## Limits
 
 This is a controlled, planted benchmark, not a representative production-repository precision score. Its labels are per test case and CWE; a case-level label cannot establish that every individual alert on a vulnerable file is exploitable. Results for other CWEs, rules without CWE metadata, and non-security checks were excluded rather than guessed. The revised cookie rule was changed after inspecting this benchmark's safe cases, so the revised score is development evidence, not a held-out result. The precision target in the backlog still requires manually reviewed hits from public repositories; this score does not meet or claim that target.
