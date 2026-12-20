@@ -191,6 +191,10 @@ rules:
     metadata:
       category: security
       confidence: MEDIUM
+      taint_source_models:
+        - csharp.aspnet_request
+      taint_sanitizer_models:
+        - csharp.numeric_scalar
       hint: true
       cwe: "CWE-78"
       fix: "Do not pass request data as an executable or to cmd.exe. Use a fixed executable with validated arguments."
@@ -198,8 +202,6 @@ rules:
     message: Request data may control a process executable or cmd.exe command; use a fixed executable and validated arguments.
     pattern-sources:
       - pattern-either:
-          - pattern: Request.Query[$KEY]
-          - pattern: Request.Form[$KEY]
           - pattern: Environment.GetEnvironmentVariable(...)
           - pattern: System.Environment.GetEnvironmentVariable(...)
     pattern-sinks:
@@ -207,13 +209,6 @@ rules:
           - pattern: Process.Start($CMD)
           - pattern: Process.Start("cmd.exe", $CMD)
           - pattern: new ProcessStartInfo("cmd.exe", $CMD)
-    # Numeric parsing removes shell metacharacters by producing a number.
-    pattern-sanitizers:
-      - pattern-either:
-          - pattern: int.Parse($VALUE)
-          - pattern: long.Parse($VALUE)
-          - pattern: Convert.ToInt32($VALUE)
-          - pattern: Convert.ToInt64($VALUE)
   - id: command-injection-swift-hint
     languages: [swift]
     mode: taint

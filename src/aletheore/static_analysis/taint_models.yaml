@@ -321,6 +321,71 @@ models:
       - pattern-either:
           - pattern: Integer.parseInt($VALUE)
           - pattern: Long.parseLong($VALUE)
+  csharp.aspnet_request:
+    pattern-sources:
+      - pattern-either:
+          - pattern: Request.Query[$KEY]
+          - pattern: Request.Form[$KEY]
+          - pattern: $REQ.QueryString[$KEY]
+          - pattern: $REQ.HttpContext.Request.Query[$KEY]
+          - pattern: $REQ.HttpContext.Request.Form[$KEY]
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.Query[$KEY]
+              - pattern: $REQ.Form[$KEY]
+          - pattern-inside: |
+              $RET $HANDLER(..., HttpRequest $REQ, ...) {
+                ...
+              }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $HANDLER(..., [FromQuery] $TYPE $PARAM, ...) {
+                ...
+              }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $HANDLER(..., [FromRoute] $TYPE $PARAM, ...) {
+                ...
+              }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $HANDLER(..., [FromHeader] $TYPE $PARAM, ...) {
+                ...
+              }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $HANDLER(..., [FromForm] $TYPE $PARAM, ...) {
+                ...
+              }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $HANDLER(..., [FromBody] $TYPE $PARAM, ...) {
+                ...
+              }
+      - patterns:
+          - pattern: $PARAM.$FIELD
+          - pattern-inside: |
+              $RET $HANDLER(..., [FromBody] $TYPE $PARAM, ...) {
+                ...
+              }
+  csharp.numeric_scalar:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: int.Parse($VALUE)
+          - pattern: long.Parse($VALUE)
+          - pattern: Convert.ToInt32($VALUE)
+          - pattern: Convert.ToInt64($VALUE)
+  csharp.html_encode:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: System.Net.WebUtility.HtmlEncode(...)
+          - pattern: System.Web.HttpUtility.HtmlEncode(...)
+          - pattern: System.Text.Encodings.Web.HtmlEncoder.Default.Encode(...)
   ruby.rails_request_params:
     pattern-sources:
       - pattern-either:

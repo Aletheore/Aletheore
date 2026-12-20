@@ -870,34 +870,20 @@ rules:
       cwe: "CWE-89"
       category: security
       confidence: MEDIUM
+      taint_source_models:
+        - csharp.aspnet_request
+      taint_sanitizer_models:
+        - csharp.numeric_scalar
       hint: true
       fix: "Use parameters with SqlCommand or FromSqlInterpolated rather than concatenating request values."
       references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
     message: Untrusted input may reach a SQL execution call; use parameter binding.
-    pattern-sources:
-      - pattern-either:
-          - pattern: Request.Query[$KEY]
-          - pattern: Request.Form[$KEY]
-          - pattern: $REQ.QueryString[$KEY]
-      - patterns:
-          - pattern: $PARAM.$FIELD
-          - pattern-inside: |
-              $RETURN $HANDLER(..., [FromBody] $TYPE $PARAM, ...) {
-                ...
-              }
     pattern-sinks:
       - pattern-either:
           - pattern: $DB.FromSqlRaw($SQL)
           - pattern: $DB.ExecuteSqlRaw($SQL)
           - pattern: $DB.Database.ExecuteSqlRaw($SQL)
           - pattern: new SqlCommand($SQL, ...)
-    # Numeric parsing removes SQL metacharacters by producing a number.
-    pattern-sanitizers:
-      - pattern-either:
-          - pattern: int.Parse($VALUE)
-          - pattern: long.Parse($VALUE)
-          - pattern: Convert.ToInt32($VALUE)
-          - pattern: Convert.ToInt64($VALUE)
   - id: sql-injection-swift-hint
     languages: [swift]
     mode: taint
