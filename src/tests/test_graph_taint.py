@@ -621,6 +621,85 @@ def test_java_graph_taint_keeps_parameterized_sql_quiet(tmp_path):
     assert skipped == []
 
 
+def test_java_graph_taint_follows_route_parameter_to_cross_file_shell_command(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(String command) { Db.run(command); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static void run(String value) { new ProcessBuilder("sh", "-c", value).start(); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/run/{command}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "java-graph-cross-file-command-injection"
+    assert finding["cwe"] == ["CWE-78"]
+    assert finding["path"] == "Db.java" and finding["line"] == 1
+
+
+def test_java_graph_taint_keeps_direct_process_arguments_quiet(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(String command) { Db.run(command); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static void run(String value) { new ProcessBuilder("tool", value).start(); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/run/{command}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_java_graph_taint_follows_route_parameter_to_runtime_shell_string(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(String command) { Db.run(command); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static void run(String value) throws Exception { Runtime.getRuntime().exec("sh -c " + value); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/run/{command}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "java-graph-cross-file-command-injection"
+    assert finding["cwe"] == ["CWE-78"]
+    assert finding["path"] == "Db.java" and finding["line"] == 1
+
+
+def test_java_native_graph_command_flow_is_mapped_to_cli_dataflow(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(String command) { Db.run(command); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static void run(String value) { new ProcessBuilder("sh", "-c", value).start(); } }\n',
+        encoding="utf-8",
+    )
+    modules, _graph, _warnings = build_module_graph(tmp_path)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.java", "handler": "Controller.handler", "path": "/run/{command}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, tmp_path, build_call_graph(tmp_path, ["java"]))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "java-graph-cross-file-command-injection"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-command-injection"
+
+
 def test_java_graph_taint_is_integrated_into_route_dataflow(tmp_path):
     (tmp_path / "Controller.java").write_text(
         'class Controller { void handler(String itemId) { Db.run(itemId); } }\n', encoding="utf-8"

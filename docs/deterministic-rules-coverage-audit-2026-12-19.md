@@ -2728,3 +2728,15 @@ JavaScript/TypeScript. Positive, safe-control, and CLI-path tests passed
 (**3 passed**); Ruff and `git diff --check` passed. Shell aliases, builder
 chains split across statements, and nonstandard process wrappers are not
 modeled.
+
+### Aletheore-native Java shell-command flow (2026-12-21)
+
+The Java route graph now follows request values through resolved calls into
+`ProcessBuilder("sh", "-c", value).start()` and
+`Runtime.getRuntime().exec("sh -c " + value)`. It requires an explicit shell
+and shell execution flag in the invocation, so direct `ProcessBuilder`
+argument execution stays quiet. Findings carry CWE-78 and use the shared
+`request-input-to-command-injection` CLI path category. The two positive cases,
+safe process-argument control, and CLI integration passed (**4 passed**);
+Ruff and `git diff --check` passed. Builder objects assigned in an earlier
+statement and nonstandard shell wrappers remain outside this bounded pass.

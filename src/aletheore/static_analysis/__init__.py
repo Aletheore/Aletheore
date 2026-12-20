@@ -464,6 +464,7 @@ def annotate_route_reachable_findings(
                         if finding.get("rule_id") in {
                             "python-graph-cross-file-command-injection",
                             "javascript-graph-cross-file-command-injection",
+                            "java-graph-cross-file-command-injection",
                             "rust-graph-cross-file-command-injection",
                         }
                         else "request-input-to-sql"
