@@ -12,7 +12,7 @@ from pathlib import Path
 from aletheore import tree_walk
 from aletheore.git_exec import git_executable
 from aletheore.repo_config import is_ignored, load_repo_config
-from aletheore.safe_io import read_text_or_none
+from aletheore.safe_io import record_unreadable, read_text_or_none
 from aletheore.scanner.detect import IGNORED_DIRS
 
 BINARY_EXTENSIONS = {
@@ -47,6 +47,10 @@ BINARY_EXTENSIONS = {
 # way BINARY_EXTENSIONS files are: silently excluded from the walk, not
 # truncated (a truncated secrets scan could misreport line numbers).
 MAX_SCANNED_FILE_BYTES = 10 * 1024 * 1024
+# Files over the whole-file limit are scanned in bounded windows, never skipped: padding a file past
+# the limit must not hide a secret. There is no upper size cap; memory stays at one window.
+_STREAM_WINDOW_BYTES = 8 * 1024 * 1024
+_STREAM_OVERLAP_LINES = 64
 
 PLACEHOLDER_PATH_MARKERS = ("example", "test", "fixture", "mock")
 
@@ -351,7 +355,7 @@ def _overlaps_a_specific_pattern_match(
     return any(start < claimed_end and claimed_start < end for claimed_start, claimed_end in claimed_spans)
 
 
-def iter_all_files(repo_path: Path, ignored_paths: list[str] | None = None):
+def iter_all_files(repo_path: Path, ignored_paths: list[str] | None = None, include_oversized: bool = False):
     # os.walk(followlinks=False) rather than Path.rglob("*") - a symlinked
     # directory anywhere in the tree (real case: a monorepo tool, or an
     # accidental symlink to something outside the checkout) would otherwise
@@ -386,7 +390,7 @@ def iter_all_files(repo_path: Path, ignored_paths: list[str] | None = None):
             path = Path(full)
             if path.suffix in BINARY_EXTENSIONS:
                 continue
-            if st.st_size > MAX_SCANNED_FILE_BYTES:
+            if st.st_size > MAX_SCANNED_FILE_BYTES and not include_oversized:
                 continue
             rel_path = f"{rel_dir}/{filename}" if rel_dir != "." else filename
             if is_ignored(rel_path, patterns):
@@ -746,6 +750,11 @@ def _scan_file_for_secrets(job: tuple[Path, str]) -> list[dict]:
     path, rel_path = job
     findings: list[dict] = []
     try:
+        if path.stat().st_size > MAX_SCANNED_FILE_BYTES:
+            return _scan_large_file_for_secrets(path, rel_path)
+    except OSError:
+        return findings
+    try:
         text = read_text_or_none(
             path,
             encoding="utf-8",
@@ -762,8 +771,59 @@ def _scan_file_for_secrets(job: tuple[Path, str]) -> list[dict]:
     # on \v, \f, \x1c-\x1e, NEL, LS, and PS, none of which count as a line boundary
     # here, so a file containing one earlier would shift every subsequent match's
     # reported "line" off from its real \n-based line number.
-    lines = text.split("\n")
-    for line_no, line in enumerate(lines, start=1):
+    return _scan_lines_for_secrets(text.split("\n"), rel_path)
+
+
+def _scan_large_file_for_secrets(path: Path, rel_path: str) -> list[dict]:
+    """Scan a file too big to hold in memory, window by window, with the same patterns and line numbers."""
+    findings: list[dict] = []
+    seen: set[tuple] = set()
+    carry: list[str] = []
+    carry_first_line = 1
+    pending = b""
+    try:
+        with path.open("rb") as handle:
+            while True:
+                chunk = handle.read(_STREAM_WINDOW_BYTES)
+                last = not chunk
+                data = pending + chunk
+                if not last:
+                    cut = data.rfind(b"\n")
+                    if cut < 0:
+                        pending = data
+                        continue
+                    data, pending = data[: cut + 1], data[cut + 1:]
+                text = data.decode("utf-8", errors="ignore")
+                lines = carry + (text.split("\n") if text else [])
+                if last:
+                    lines += [pending.decode("utf-8", errors="ignore")] if pending else []
+                    emit_until = len(lines)
+                else:
+                    # The trailing overlap is re-scanned with the next window so a multi-line match
+                    # (a private key header and its body) is never cut by a window boundary.
+                    lines = lines[:-1] if lines and lines[-1] == "" else lines
+                    emit_until = max(len(lines) - _STREAM_OVERLAP_LINES, 0)
+                for finding in _scan_lines_for_secrets(lines, rel_path, carry_first_line, emit_until):
+                    key = (finding["line"], finding["pattern"], finding["match_preview"])
+                    if key not in seen:
+                        seen.add(key)
+                        findings.append(finding)
+                if last:
+                    break
+                carry = lines[emit_until:]
+                carry_first_line += emit_until
+    except OSError:
+        record_unreadable(path, "secrets scan could not read the file")
+    return findings
+
+
+def _scan_lines_for_secrets(
+    lines: list[str], rel_path: str, first_line: int = 1, emit_until: int | None = None,
+) -> list[dict]:
+    """Findings for lines[:emit_until]; later lines are only lookahead context."""
+    findings: list[dict] = []
+    for index, line in enumerate(lines[:emit_until]):
+        line_no = first_line + index
         claimed_spans: list[tuple[int, int]] = []
         for pattern_name, pattern, value_group in SECRET_PATTERNS:
             for match in pattern.finditer(line):
@@ -793,7 +853,7 @@ def _scan_file_for_secrets(job: tuple[Path, str]) -> list[dict]:
                 if (
                     not likely_placeholder
                     and pattern_name == "private_key_header"
-                    and _private_key_header_has_no_body(lines, line_no)
+                    and _private_key_header_has_no_body(lines, index + 1)
                 ):
                     likely_placeholder = True
                 findings.append(
@@ -812,6 +872,49 @@ def _scan_file_for_secrets(job: tuple[Path, str]) -> list[dict]:
     return findings
 
 
+_TRACKED_EXTRA_FILE_LIMIT = 50_000
+
+
+def _tracked_files_in_skipped_dirs(repo_path: Path, ignored_paths: list[str], already: set[str]) -> list[tuple[Path, str]]:
+    """Committed files under directories the walk skips (dist/, build/, node_modules/, .next/, coverage/ ...).
+
+    A skipped directory is only build output when it is untracked. Committed, it is repository content, and a hostile or
+    careless commit can park a live credential there (a bundle that inlines an API key is the usual case) where the
+    walk never looks. Uses `git ls-files` with the config that can run code switched off.
+    """
+    if not (repo_path / ".git").exists():
+        return []
+    try:
+        completed = subprocess.run(  # nosec B603 B607 - fixed argv, no shell
+            ["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", str(repo_path), "ls-files", "-z", "--cached"],
+            capture_output=True, timeout=60, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if completed.returncode != 0:
+        return []
+    extras: list[tuple[Path, str]] = []
+    for raw in completed.stdout.split(b"\0"):
+        if not raw:
+            continue
+        rel = raw.decode("utf-8", "surrogateescape").replace(os.sep, "/")
+        if rel in already or not (set(rel.split("/")[:-1]) & IGNORED_DIRS) or rel.startswith(".git/"):
+            continue
+        if Path(rel).suffix in BINARY_EXTENSIONS or is_ignored(rel, ignored_paths):
+            continue
+        full = repo_path / rel
+        try:
+            if not stat.S_ISREG(os.lstat(full).st_mode):
+                continue
+        except OSError:
+            continue
+        extras.append((full, rel))
+        if len(extras) >= _TRACKED_EXTRA_FILE_LIMIT:
+            record_unreadable(repo_path, f"secrets scan stopped adding committed files from skipped directories after {_TRACKED_EXTRA_FILE_LIMIT}")
+            break
+    return extras
+
+
 def find_secrets(repo_path: Path, baseline: list[dict] | None = None) -> dict:
     from aletheore.file_cache import cached_per_file, code_version
 
@@ -822,7 +925,8 @@ def find_secrets(repo_path: Path, baseline: list[dict] | None = None) -> dict:
     # keys (same fix as detect_languages, scanner/detect.py).
     repo_path = Path(os.path.abspath(repo_path))
     root_len = len(str(repo_path)) + 1
-    jobs = [(path, str(path)[root_len:].replace(os.sep, "/")) for path in iter_all_files(repo_path, ignored_paths)]
+    jobs = [(path, str(path)[root_len:].replace(os.sep, "/")) for path in iter_all_files(repo_path, ignored_paths, include_oversized=True)]
+    jobs += _tracked_files_in_skipped_dirs(repo_path, ignored_paths, {rel for _, rel in jobs})
     # Unchanged files reuse their findings from the last scan (file_cache.py).
     per_file = cached_per_file(repo_path, "secrets", code_version(__file__), jobs, _scan_many_for_secrets)
     findings = _apply_baseline([finding for file_findings in per_file for finding in file_findings], baseline, repo_path)

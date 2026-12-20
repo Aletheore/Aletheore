@@ -597,6 +597,9 @@ def _semgrep_command(binary: str, configs: list[str], targets: list[str], repo_p
         # bound work and make incomplete analysis visible.
         "--max-target-bytes", "0",
         "--json", "--quiet",
+        # The scanned repository must not choose what Semgrep looks at: without these, a hostile .semgrepignore or
+        # .gitignore (`*`, or the vulnerable file's name) silently removes files from a directory scan.
+        "--no-git-ignore", "--x-ignore-semgrepignore-files",
     ]
     # The registry's auto config rejects --metrics=off; local-only runs have
     # no such constraint and should not emit usage metrics.

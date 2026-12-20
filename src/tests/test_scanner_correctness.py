@@ -455,8 +455,10 @@ def test_scan_warns_and_records_config_problems_but_continues(tmp_path):
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         evidence = _quick_scan(tmp_path)
-    assert len(evidence["config_warnings"]) == 2
-    assert sum(".aletheore.json" in str(w.message) for w in caught) == 2
+    # unknown key, bad severity, and the ignored_paths suppression warning (this fixture hides 1 of 2 source files)
+    assert len(evidence["config_warnings"]) == 3
+    assert any("ignored_paths hides" in w for w in evidence["config_warnings"])
+    assert sum(".aletheore.json" in str(w.message) for w in caught) == 3
     assert {m["path"] for m in evidence["repository"]["modules"]} == {"a.py"}  # valid ignored_paths still applied
     assert load_repo_config(tmp_path)["severity_threshold"] is None
 

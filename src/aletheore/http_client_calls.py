@@ -30,7 +30,7 @@ import tree_sitter_javascript as javascript
 import tree_sitter_python as python
 import tree_sitter_typescript as typescript
 
-from aletheore.safe_io import read_bytes_or_none
+from aletheore.safe_io import read_bytes_or_none, record_unreadable
 from aletheore.scanner.detect import _iter_source_files
 from aletheore.trace_evidence.routes import matches, parse_template, path_segments
 
@@ -1929,7 +1929,10 @@ def _repo_url_constants_and_env(repo: Path, source_files):
                 for child in node.named_children:
                     collect_ruby_constants(child, scopes)
 
-            collect_ruby_constants(tree.root_node)
+            try:
+                collect_ruby_constants(tree.root_node)
+            except RecursionError:  # a file nested past the walker's reach keeps the constants found so far
+                record_unreadable(path, 'URL constant collection stopped at the nesting limit')
             ruby_declarations[rel] = scoped_values
         if suffix in {'.c', '.h', '.hh', '.hpp', '.hxx', '.cpp', '.cc', '.cxx'}:
             tree = Parser(_LANGUAGES[suffix][1]).parse(data)
@@ -1947,7 +1950,10 @@ def _repo_url_constants_and_env(repo: Path, source_files):
                 for child in node.named_children:
                     collect_cpp_namespaces(child, scopes)
 
-            collect_cpp_namespaces(tree.root_node)
+            try:
+                collect_cpp_namespaces(tree.root_node)
+            except RecursionError:
+                record_unreadable(path, 'URL constant collection stopped at the nesting limit')
             scoped_values = {}
             for match in _URL_CONSTANT_LITERAL.finditer(text):
                 constant_name, value = match.group(1), match.group(3)
@@ -7151,7 +7157,10 @@ def _cpp_cross_file_wrappers(repo, source_files, external_constants):
             for child in node.named_children:
                 collect_namespaces(child, scopes)
 
-        collect_namespaces(tree.root_node)
+        try:
+            collect_namespaces(tree.root_node)
+        except RecursionError:
+            record_unreadable(path, 'C++ namespace collection stopped at the nesting limit')
         for function in (n for n in _walk_nodes(tree.root_node) if n.type == 'function_definition'):
             declarator = function.child_by_field_name('declarator')
             body = function.child_by_field_name('body')

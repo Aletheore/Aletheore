@@ -5,6 +5,9 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Fixed: a repository can no longer silently hide findings from the scan. `.aletheore.json` suppression (broad `ignored_paths`, disabled security checks, `accepted_secrets` covering live secrets) is reported in `config_warnings` and, for a PR, in a "Scan configuration changed" section; a repo `.semgrepignore` or `.gitignore` no longer removes files from Semgrep directory scans.
+- Fixed: the secrets scan has no file-size cap (large files are streamed in overlapping windows) and now includes committed files under skipped build-output directories such as `dist/`, `build/` and `node_modules/`.
+- Fixed: PR comments neutralise repository-controlled text (links, mentions, HTML, images); Rust, C and C++ sources that read files outside the repository are not handed to the compiler and are reported instead; a source file nested past what an extractor can follow is reported as skipped instead of crashing the scan.
 - Fixed: the Semgrep lock now satisfies its declared minimum and pins 1.190.0, including the newer JavaScript/TypeScript parser fallback. A replay of the four previously partial-parsed Vue files still reports those same four syntax gaps; this update corrects the toolchain mismatch but does not claim those files are fully parsed.
 - Fixed: the C# BinaryFormatter rule now recognizes `scoped` formatter parameters (including scoped `ref`/`in`/`out` forms); a fixture that stopped matching under Semgrep 1.190.0 is retained as a positive regression case.
 - Improved: conventional test-source detection now has positive path and filename cases plus `contest` false controls across all 13 supported languages; findings remain visible but are marked as collapsed hints.
