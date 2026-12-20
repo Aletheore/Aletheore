@@ -211,3 +211,9 @@ models:
       - pattern-either:
           - pattern: params[...]
           - pattern: request.params[...]
+  php.web_request_fields:
+    pattern-sources:
+      - pattern-either:
+          - pattern: $_GET[...]
+          - pattern: $_POST[...]
+          - pattern: $_REQUEST[...]

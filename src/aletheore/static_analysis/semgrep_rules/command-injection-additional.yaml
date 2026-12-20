@@ -118,6 +118,8 @@ rules:
     metadata:
       category: security
       confidence: MEDIUM
+      taint_source_models:
+        - php.web_request_fields
       hint: true
       cwe: "CWE-78"
       fix: "Avoid shell command functions for request data. Use a fixed executable and validated arguments with a safe process API."
@@ -125,9 +127,6 @@ rules:
     message: PHP request data may reach a shell command; avoid shell execution or validate arguments strictly.
     pattern-sources:
       - pattern-either:
-          - pattern: $_GET[...]
-          - pattern: $_POST[...]
-          - pattern: $_REQUEST[...]
           - pattern: $_ENV[...]
     pattern-sinks:
       - pattern-either:

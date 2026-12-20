@@ -242,15 +242,12 @@ rules:
       cwe: [CWE-113, CWE-117]
       category: security
       confidence: MEDIUM
+      taint_source_models:
+        - php.web_request_fields
       hint: true
       fix: "Reject CR and LF characters in values used for HTTP headers and structured logs; rely on framework encoding only after verifying its behavior."
       references: ["https://cwe.mitre.org/data/definitions/113.html", "https://cwe.mitre.org/data/definitions/117.html"]
     message: Request data may reach an HTTP header or log sink; reject control characters and use structured logging.
-    pattern-sources:
-      - pattern-either:
-          - pattern: $_GET[...]
-          - pattern: $_POST[...]
-          - pattern: $_REQUEST[...]
     pattern-sinks:
       - pattern-either:
           - pattern: header($VALUE)

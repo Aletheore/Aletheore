@@ -810,14 +810,13 @@ rules:
       cwe: "CWE-89"
       category: security
       confidence: MEDIUM
+      taint_source_models:
+        - php.web_request_fields
       hint: true
       fix: "Bind request values with the database driver's parameter API; keep SQL structure separate from input."
       references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
     message: A value from a PHP request superglobal may reach a SQL execution call; use parameter binding.
     pattern-sources:
-      - pattern: $_GET[...]
-      - pattern: $_POST[...]
-      - pattern: $_REQUEST[...]
       - patterns:
           - pattern: $BODY->$FIELD
           - pattern-inside: |

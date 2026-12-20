@@ -1647,6 +1647,9 @@ argument and cookie-loop sources remain rule-local because they require
 framework-specific context. Ruby SQL injection, command injection, SSRF, and
 path traversal now share `ruby.rails_request_params` for `params[...]` and
 `request.params[...]`; command injection keeps its separate environment source.
+Eight PHP taint rules now share `php.web_request_fields` for indexed `$_GET`,
+`$_POST`, and `$_REQUEST` values, with a new framework guard checking that
+each rule retains those request sources.
 
 ### Cross-file taint and rule maturity status
 

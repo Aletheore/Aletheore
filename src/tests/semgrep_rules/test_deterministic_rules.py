@@ -1715,6 +1715,15 @@ def test_high_traffic_rules_keep_the_named_framework_request_sources(tmp_path):
             ],
             "sources": ["params["],
         },
+        "PHP": {
+            "rules": [
+                "sql-injection-php-hint", "command-injection-php-hint",
+                "ssrf-php-hint", "path-traversal-php-hint",
+                "header-log-injection-php-hint", "open-redirect-php-hint",
+                "php-ldap-injection", "php-xss-taint",
+            ],
+            "sources": ["$_GET", "$_POST", "$_REQUEST"],
+        },
         "Gin": {
             "rules": [
                 "sql-injection-go-hint", "command-injection-go-hint",
