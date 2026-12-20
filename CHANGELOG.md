@@ -10,6 +10,9 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 - Changed: a function fact's call shows the branch it sits in (`Remove(favorite)  [only if favorite != null]`). Guards record only early exits, so a call under a non-exit `if` used to read as unconditional and a reader claimed a check was missing.
 - Added: configuration, constant and view data in function facts. Top-level values (Kotlin, Python, TypeScript, Go, Rust, Swift, PHP config arrays), Ruby model macros, `Devise.setup`-style blocks and jbuilder views, C and C++ enums, `#define` constants and constant tables, PHP class constants, and the fields of anonymous Go structs with their binding tags are now recorded, and a question about a port, a secret, a password rule or an exit code finds the matching line. Long functions keep four times as many calls and guards, and a card picks the ones that match the question. Stored facts are now versioned, so an upgraded scanner re-reads files that did not change. C#, Kotlin and PHP field extraction had defects (a C# field's default was its own name) that are fixed.
 - Added: `benchmarks/answer-quality/`, a harness that measures how well a model answers questions about a repository from different evidence packs, with 64 questions (56 with verified gold facts) and a model-free pack-recall screen. On that screen the facts pack holds as much of the gold answer as raw source at the same size (0.78 each, against 0.61 for the scan evidence alone). Judged answer quality has not been measured yet.
+- Added: a static analysis rule for Kotlin `ObjectInputStream` reading a Ktor or Spring request body or upload (`kotlin-object-input-stream-untrusted`, [#1922](https://github.com/Aletheore/Aletheore/issues/1922)).
+- Added: a static analysis rule for Ruby request data flowing into `constantize`, `safe_constantize`, or `const_get` (`ruby-constantize-request`).
+- Added: a static analysis rule for PHP request data from superglobals (`$_GET`, `$_POST`, `$_REQUEST`, `$_COOKIE`) flowing into `mysqli_query`, `mysql_query`, or PDO `query`/`exec` SQL calls (`php-sql-user-input`).
 
 ## 0.18.1 - 2026-12-18
 
@@ -30,8 +33,8 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 - Fixed: `aletheore intent`
   - on a shallow clone (the GitHub Action's default checkout) no longer credits every symbol to the one boundary commit; coverage reports `shallow_history`;
   - finds ADRs in `doc/adr`, `docs/decisions` and `docs/architecture-decisions`;
-  - labels classes `class` (it said `classe`);
-  - no longer reads a colour like `#000000` in a commit message as issue 0;
+  - labels classes `class` (correcting the earlier label);
+  - no longer reads a color like `#000000` in a commit message as issue 0;
   - scans the files changed in the last year first, 8 at a time, and prints a "Partial coverage" line when a time or size limit cut it short; `aletheore intent <file>` computes a file the stored scan missed. On Apache Camel (89k commits): 28 s instead of a 60 s time-out, 19,163 symbols linked instead of 1,943. (#1936)
 
 ## 0.18.0 - 2026-12-18
