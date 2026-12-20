@@ -61,6 +61,19 @@ def test_go_symbol_in_unreachable_function_is_reported_without_suppressing_advis
     assert result["findings"][0]["advisory_id"] == "GO-2026-1234"
 
 
+def test_go_sca_does_not_promote_an_inferred_call_edge_to_reachable(tmp_path):
+    repo = _repo(tmp_path)
+    graph = CallGraph(edges={CallEdge(
+        caller_file="main.go", caller="main", line=3,
+        callee_file="main.go", callee="helper", confidence="inferred", callee_line=4,
+    )})
+    result = {"findings": [_finding()]}
+
+    annotate_sca_reachability(result, repo, graph)
+
+    assert result["findings"][0]["reachability"]["status"] == "referenced_unresolved"
+
+
 def test_go_symbol_absence_is_distinguished_from_unknown_entrypoint(tmp_path):
     (tmp_path / "main.go").write_text("package main\nfunc main() {}\n", encoding="utf-8")
     result = {"findings": [_finding()]}
@@ -169,3 +182,89 @@ def test_only_package_main_and_unique_route_handlers_are_graph_roots():
 
     assert reached == set()
     assert reason.startswith("No Go main or uniquely mapped route handler")
+
+
+def _npm_finding(package="@scope/vuln"):
+    return {"ecosystem": "npm", "package": package, "advisory_id": "GHSA-test"}
+
+
+def test_npm_package_call_uses_internal_route_call_graph(tmp_path):
+    (tmp_path / "handler.ts").write_text(
+        'import { parse as parseInput } from "@scope/vuln/parser";\nexport function handler() { parseInput(); }\n',
+        encoding="utf-8",
+    )
+    result = {"findings": [_npm_finding()]}
+    graph = CallGraph()
+
+    annotate_sca_reachability(result, tmp_path, graph, [{"file": "handler.ts", "handler": "handler", "path": "/parse"}])
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "package_call_reachable"
+    assert reachability["calls"] == [{"path": "handler.ts", "line": 2}]
+    assert "does not identify an advisory-vulnerable symbol" in reachability["basis"]
+
+
+def test_npm_package_call_follows_internal_cross_file_edge(tmp_path):
+    (tmp_path / "handler.js").write_text("export function handler() { run(); }\n", encoding="utf-8")
+    (tmp_path / "helper.js").write_text(
+        'const vuln = require("@scope/vuln");\nexport function run() { vuln.parse(); }\n',
+        encoding="utf-8",
+    )
+    graph = CallGraph(edges={CallEdge(
+        caller_file="handler.js", caller="handler", line=1,
+        callee_file="helper.js", callee="run", confidence="resolved", callee_line=2,
+    )})
+    result = {"findings": [_npm_finding()]}
+
+    annotate_sca_reachability(result, tmp_path, graph, [{"file": "handler.js", "handler": "handler", "path": "/run"}])
+
+    assert result["findings"][0]["reachability"]["status"] == "package_call_reachable"
+    assert result["findings"][0]["reachability"]["calls"] == [{"path": "helper.js", "line": 2}]
+
+
+def test_npm_sca_keeps_inferred_cross_file_edge_unresolved(tmp_path):
+    (tmp_path / "handler.js").write_text("export function handler() { run(); }\n", encoding="utf-8")
+    (tmp_path / "helper.js").write_text(
+        'const vuln = require("@scope/vuln");\nexport function run() { vuln.parse(); }\n',
+        encoding="utf-8",
+    )
+    graph = CallGraph(edges={CallEdge(
+        caller_file="handler.js", caller="handler", line=1,
+        callee_file="helper.js", callee="run", confidence="inferred", callee_line=2,
+    )})
+    result = {"findings": [_npm_finding()]}
+
+    annotate_sca_reachability(result, tmp_path, graph, [{"file": "handler.js", "handler": "handler", "path": "/run"}])
+
+    assert result["findings"][0]["reachability"]["status"] == "unknown"
+
+
+def test_npm_package_scan_skip_keeps_absence_unknown(tmp_path):
+    (tmp_path / "handler.js").write_text("export function handler() { run(); }\n", encoding="utf-8")
+    (tmp_path / "broken.ts").write_text("export function broken( {", encoding="utf-8")
+    graph = CallGraph(edges={CallEdge(
+        caller_file="handler.js", caller="handler", line=1,
+        callee_file="handler.js", callee="run", confidence="resolved", callee_line=1,
+    )})
+    result = {"findings": [_npm_finding()]}
+
+    annotate_sca_reachability(result, tmp_path, graph, [{"file": "handler.js", "handler": "handler", "path": "/run"}])
+
+    assert result["findings"][0]["reachability"]["status"] == "unknown"
+    assert result["findings"][0]["reachability_scan_skips"][0]["path"] == "broken.ts"
+
+
+def test_npm_import_binding_shadowed_by_handler_parameter_is_not_counted(tmp_path):
+    (tmp_path / "handler.js").write_text(
+        'import { parse } from "@scope/vuln";\nexport function handler(parse) { parse(); helper(); }\nfunction helper() {}\n',
+        encoding="utf-8",
+    )
+    graph = CallGraph(edges={CallEdge(
+        caller_file="handler.js", caller="handler", line=2,
+        callee_file="handler.js", callee="helper", confidence="resolved", callee_line=3,
+    )})
+    result = {"findings": [_npm_finding()]}
+
+    annotate_sca_reachability(result, tmp_path, graph, [{"file": "handler.js", "handler": "handler", "path": "/run"}])
+
+    assert result["findings"][0]["reachability"]["status"] == "no_static_package_call"

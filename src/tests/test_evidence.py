@@ -230,6 +230,44 @@ def test_scan_repository_enriches_go_sca_with_internal_graph_reachability(tmp_pa
     assert stored["reachability"]["status"] == "reachable"
 
 
+def test_scan_repository_enriches_npm_sca_with_internal_route_graph(tmp_path):
+    repo = make_repo(tmp_path)
+    (repo / "app.js").write_text(
+        'const vulnerable = require("example-vuln");\n'
+        "function handler(req, res) { vulnerable.parse(req.body); }\n",
+        encoding="utf-8",
+    )
+    finding = {
+        "ecosystem": "npm",
+        "package": "example-vuln",
+        "installed_version": "1.2.3",
+        "advisory_id": "GHSA-test",
+    }
+    with (
+        patch("aletheore.evidence.check_dependency_vulnerabilities") as mock_check,
+        patch("aletheore.evidence.map_api_endpoints") as mock_endpoints,
+    ):
+        mock_check.return_value = {"checked": True, "reason": None, "findings": [finding]}
+        mock_endpoints.return_value = {
+            "checked": True,
+            "reason": None,
+            "endpoints": [{"file": "app.js", "handler": "handler", "path": "/v"}],
+        }
+        evidence = scan_repository(
+            repo,
+            check_licenses=False,
+            scan_git_history=False,
+            map_schema=False,
+            check_static_analysis=False,
+            analyze_architecture=False,
+            check_hotspots=False,
+        )
+
+    stored = evidence["security"]["dependency_vulnerabilities"]["findings"][0]
+    assert stored["reachability"]["status"] == "package_call_reachable"
+    assert stored["reachability"]["calls"] == [{"path": "app.js", "line": 2}]
+
+
 def test_scan_repository_reports_the_same_file_count_across_repeated_scans(tmp_path):
     # _ensure_aletheore_dir_gitignored used to run only in write_evidence,
     # after the file-counting walk below had already happened - so the

@@ -22,18 +22,19 @@ def test_scan_help_exposes_cross_file_security_analysis_in_joern_option():
     assert "Go symbol reachability is added when OSV provides it" in result.output
 
 
-def test_scan_summary_surfaces_go_sca_reachability_counts():
-    summary = cli._go_sca_reachability_summary({
+def test_scan_summary_surfaces_graph_backed_sca_reachability_counts():
+    summary = cli._sca_reachability_summary({
         "security": {"dependency_vulnerabilities": {"findings": [
             {"ecosystem": "Go", "reachability": {"status": "reachable"}},
             {"ecosystem": "Go", "reachability": {"status": "no_static_reference"}},
             {"ecosystem": "Go", "reachability": {"status": "unknown"}},
-            {"ecosystem": "npm", "reachability": {"status": "unknown"}},
+            {"ecosystem": "npm", "reachability": {"status": "package_call_reachable"}},
+            {"ecosystem": "npm", "reachability": {"status": "no_static_package_call"}},
         ]}}
     })
     assert summary == (
-        "Go vulnerable-symbol reachability: 1 reachable, 1 no static reference found, "
-        "1 unknown (advisory findings retained)"
+        "SCA reachability: go 1 reachable, 1 no static reference found, 1 unknown; "
+        "npm 1 route-reachable package calls, 1 no direct package call found (advisory findings retained)"
     )
 
 

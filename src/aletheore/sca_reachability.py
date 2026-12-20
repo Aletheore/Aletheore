@@ -14,15 +14,16 @@ from collections import deque
 from pathlib import Path
 
 import tree_sitter_go
-from tree_sitter import Language, Parser
+from tree_sitter import Language, Node, Parser
 
 from aletheore.call_edges.model import CallGraph
 from aletheore.safe_io import read_bytes_or_none
 from aletheore.scanner.graph import _iter_source_files
 
-_MAX_GO_FILES = 20_000
-_MAX_GO_FILE_BYTES = 2 * 1024 * 1024
+_MAX_SOURCE_FILES = 20_000
+_MAX_SOURCE_FILE_BYTES = 2 * 1024 * 1024
 _MAX_GRAPH_NODES = 100_000
+_JS_EXTENSIONS = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"}
 
 
 def _ecosystem(finding: dict) -> str:
@@ -31,6 +32,187 @@ def _ecosystem(finding: dict) -> str:
 
 def _text(source: bytes, node) -> str:
     return source[node.start_byte:node.end_byte].decode("utf-8", errors="replace")
+
+
+def _js_imported_packages(repo_path: Path) -> tuple[list[dict], list[dict]]:
+    """Collect direct npm package calls and their enclosing local functions."""
+    from .scanner import graph as graph_scanner
+
+    calls: list[dict] = []
+    skips: list[dict] = []
+    files_seen = 0
+    for path in _iter_source_files(repo_path):
+        if path.suffix not in _JS_EXTENSIONS:
+            continue
+        files_seen += 1
+        relative = path.relative_to(repo_path).as_posix()
+        if files_seen > _MAX_SOURCE_FILES:
+            skips.append({"reason": f"JavaScript/TypeScript source scan reached its {_MAX_SOURCE_FILES}-file limit"})
+            break
+        source = read_bytes_or_none(path, max_bytes=_MAX_SOURCE_FILE_BYTES)
+        if source is None:
+            skips.append({"path": relative, "reason": "JavaScript/TypeScript source was unreadable or exceeded the analysis size limit"})
+            continue
+        language = graph_scanner.TSX_LANGUAGE if path.suffix == ".tsx" else (
+            graph_scanner.TS_LANGUAGE if path.suffix in {".ts", ".mts", ".cts"} else
+            graph_scanner.JS_LANGUAGE
+        )
+        tree = Parser(language).parse(source)
+        if tree.root_node.has_error:
+            skips.append({"path": relative, "reason": "JavaScript/TypeScript source did not parse cleanly"})
+            continue
+
+        bindings: dict[str, str] = {}
+
+        def add_import(specifier_node: Node | None, locals_by_package: list[str]) -> None:
+            if specifier_node is None:
+                return
+            specifier = _text(source, specifier_node).strip("\\\"'")
+            if not specifier or specifier.startswith((".", "/", "#")):
+                return
+            package = "/".join(specifier.split("/")[:2]) if specifier.startswith("@") else specifier.split("/")[0]
+            for local in locals_by_package:
+                if local:
+                    bindings[local] = package
+
+        for top in tree.root_node.named_children:
+            if top.type == "import_statement":
+                clause = next((child for child in top.named_children if child.type == "import_clause"), None)
+                locals_by_package: list[str] = []
+                if clause is not None:
+                    for child in clause.named_children:
+                        if child.type == "identifier":
+                            locals_by_package.append(_text(source, child))
+                        elif child.type == "namespace_import":
+                            locals_by_package.extend(_text(source, item) for item in child.named_children if item.type == "identifier")
+                        elif child.type == "named_imports":
+                            for item in child.named_children:
+                                if item.type != "import_specifier":
+                                    continue
+                                alias = item.child_by_field_name("alias") or item.child_by_field_name("name")
+                                if alias is not None:
+                                    locals_by_package.append(_text(source, alias))
+                add_import(top.child_by_field_name("source"), locals_by_package)
+            elif top.type in {"lexical_declaration", "variable_declaration"}:
+                for declaration in top.named_children:
+                    if declaration.type != "variable_declarator":
+                        continue
+                    value = declaration.child_by_field_name("value")
+                    name = declaration.child_by_field_name("name")
+                    if value is None or name is None or value.type != "call_expression":
+                        continue
+                    function = value.child_by_field_name("function")
+                    args = value.child_by_field_name("arguments")
+                    if function is None or _text(source, function) != "require" or args is None or not args.named_children:
+                        continue
+                    if name.type == "identifier":
+                        add_import(args.named_children[0], [_text(source, name)])
+                    elif name.type == "object_pattern":
+                        locals_by_package = []
+                        for item in name.named_children:
+                            if item.type == "shorthand_property_identifier_pattern":
+                                locals_by_package.append(_text(source, item))
+                            elif item.type == "pair_pattern":
+                                value_node = item.child_by_field_name("value")
+                                if value_node is not None and value_node.type == "identifier":
+                                    locals_by_package.append(_text(source, value_node))
+                        add_import(args.named_children[0], locals_by_package)
+
+        def enclosing_function(node: Node) -> tuple[str, Node] | None:
+            current = node.parent
+            while current is not None:
+                if current.type in {"function_declaration", "method_definition", "function_expression", "arrow_function"}:
+                    name_node = current.child_by_field_name("name")
+                    if name_node is not None:
+                        return _text(source, name_node), current
+                    parent = current.parent
+                    if parent is not None and parent.type == "variable_declarator":
+                        variable = parent.child_by_field_name("name")
+                        if variable is not None and variable.type == "identifier":
+                            return _text(source, variable), current
+                    return None
+                current = current.parent
+            return None
+
+        def shadowed_in_function(local: str, function: Node) -> bool:
+            params = function.child_by_field_name("parameters")
+            work = [params] if params is not None else []
+            while work:
+                item = work.pop()
+                if item.type == "identifier" and _text(source, item) == local:
+                    return True
+                work.extend(item.named_children)
+            work = list(function.named_children)
+            while work:
+                item = work.pop()
+                if item is not function and item.type in {"function_declaration", "function_expression", "arrow_function", "method_definition"}:
+                    continue
+                if item.type == "variable_declarator":
+                    name = item.child_by_field_name("name")
+                    if name is not None and name.type == "identifier" and _text(source, name) == local:
+                        return True
+                work.extend(item.named_children)
+            return False
+
+        stack = [tree.root_node]
+        while stack:
+            node = stack.pop()
+            if node.type == "call_expression":
+                function = node.child_by_field_name("function")
+                if function is not None:
+                    local = _text(source, function)
+                    if "." in local:
+                        local = local.split(".", 1)[0].strip("() ")
+                    package = bindings.get(local)
+                    context = enclosing_function(node)
+                    if package and context and not shadowed_in_function(local, context[1]):
+                        calls.append({"file": relative, "caller": context[0], "line": node.start_point[0] + 1, "package": package})
+            stack.extend(reversed(node.named_children))
+    return calls, skips
+
+
+def _reachable_js_callers(
+    graph: CallGraph | None,
+    calls: list[dict],
+    endpoints: list[dict],
+) -> tuple[set[tuple[str, str]], str | None]:
+    if graph is None:
+        return set(), "Aletheore call graph is unavailable"
+    if set(getattr(graph, "failed_languages", ())) & {"javascript", "typescript"}:
+        return set(), "Aletheore JavaScript/TypeScript call-graph extraction failed"
+    known = {(call["file"], call["caller"]) for call in calls}
+    adjacency: dict[tuple[str, str], set[tuple[str, str]]] = {}
+    graph_nodes: set[tuple[str, str]] = set(known)
+    for edge in graph.edges:
+        if edge.confidence != "resolved":
+            continue
+        source, target = (edge.caller_file, edge.caller), (edge.callee_file, edge.callee)
+        graph_nodes.update((source, target))
+        adjacency.setdefault(source, set()).add(target)
+    roots: set[tuple[str, str]] = set()
+    for endpoint in endpoints:
+        if not isinstance(endpoint, dict):
+            continue
+        file_path, handler = endpoint.get("file"), endpoint.get("handler")
+        if not isinstance(file_path, str) or not isinstance(handler, str):
+            continue
+        terminal = re.split(r"[.#:]", handler)[-1]
+        matches = {node for node in graph_nodes if node[0] == file_path and node[1].split(".")[-1] == terminal}
+        if len(matches) == 1:
+            roots.update(matches)
+    if not roots:
+        return set(), "No uniquely mapped route handler was found as a graph root"
+    reached = set(roots)
+    pending = deque(roots)
+    while pending and len(reached) <= _MAX_GRAPH_NODES:
+        current = pending.popleft()
+        for target in adjacency.get(current, ()):
+            if target not in reached:
+                reached.add(target)
+                pending.append(target)
+    if pending:
+        return set(), f"JavaScript/TypeScript SCA reachability exceeded its {_MAX_GRAPH_NODES}-node limit"
+    return reached, None
 
 
 def _go_function_name(node, source: bytes) -> str | None:
@@ -58,11 +240,11 @@ def _go_external_calls(repo_path: Path) -> tuple[list[dict], list[dict], list[di
         if path.suffix != ".go":
             continue
         go_files_seen += 1
-        if go_files_seen > _MAX_GO_FILES:
-            scan_skips.append({"reason": f"Go source scan reached its {_MAX_GO_FILES}-file limit"})
+        if go_files_seen > _MAX_SOURCE_FILES:
+            scan_skips.append({"reason": f"Go source scan reached its {_MAX_SOURCE_FILES}-file limit"})
             return calls, scan_skips, functions, unresolved_imports
         relative = path.relative_to(repo_path).as_posix()
-        source = read_bytes_or_none(path, max_bytes=_MAX_GO_FILE_BYTES)
+        source = read_bytes_or_none(path, max_bytes=_MAX_SOURCE_FILE_BYTES)
         if source is None:
             scan_skips.append({"path": relative, "reason": "Go source was unreadable or exceeded the analysis size limit"})
             continue
@@ -149,6 +331,8 @@ def _reachable_functions(
     known = {(row["file"], row["name"]) for row in functions}
     adjacency: dict[tuple[str, str], set[tuple[str, str]]] = {}
     for edge in graph.edges:
+        if edge.confidence != "resolved":
+            continue
         source = (edge.caller_file, edge.caller)
         target = (edge.callee_file, edge.callee)
         if source in known and target in known:
@@ -214,12 +398,58 @@ def annotate_sca_reachability(
     else:
         reachable, graph_reason = set(), None
 
+    npm_findings = [
+        finding for finding in findings
+        if isinstance(finding, dict) and _ecosystem(finding) == "npm"
+    ]
+    npm_calls: list[dict] = []
+    npm_skips: list[dict] = []
+    if npm_findings:
+        npm_calls, npm_skips = _js_imported_packages(repo_path)
+        npm_reachable, npm_graph_reason = _reachable_js_callers(call_graph, npm_calls, endpoints or [])
+    else:
+        npm_reachable, npm_graph_reason = set(), None
+
     for finding in findings:
         if not isinstance(finding, dict):
             continue
         if scan_skips and _ecosystem(finding) == "go":
             finding.setdefault("reachability_scan_skips", scan_skips[:20])
+        if npm_skips and _ecosystem(finding) == "npm":
+            finding.setdefault("reachability_scan_skips", npm_skips[:20])
         affected = finding.get("go_affected_imports")
+        if _ecosystem(finding) == "npm":
+            package_name = finding.get("package")
+            matches = [call for call in npm_calls if call.get("package") == package_name]
+            if matches and npm_graph_reason is None:
+                reached_calls = [call for call in matches if (call["file"], call["caller"]) in npm_reachable]
+                if reached_calls:
+                    finding["reachability"] = {
+                        "status": "package_call_reachable",
+                        "basis": "a direct call through an npm package import or require is on an Aletheore route-reachable call path; this does not identify an advisory-vulnerable symbol",
+                        "calls": [{"path": call["file"], "line": call["line"]} for call in reached_calls[:10]],
+                    }
+                else:
+                    finding["reachability"] = {
+                        "status": "package_call_unresolved",
+                        "basis": "a direct call through an npm package import or require was found, but no route-reachable graph path was resolved",
+                        "calls": [{"path": call["file"], "line": call["line"]} for call in matches[:10]],
+                    }
+            elif matches:
+                finding["reachability"] = {"status": "unknown", "basis": npm_graph_reason}
+            elif npm_skips:
+                finding["reachability"] = {
+                    "status": "unknown",
+                    "basis": "the bounded JavaScript/TypeScript source pass skipped files, so absence of a direct package call is inconclusive",
+                }
+            elif npm_graph_reason is not None:
+                finding["reachability"] = {"status": "unknown", "basis": npm_graph_reason}
+            else:
+                finding["reachability"] = {
+                    "status": "no_static_package_call",
+                    "basis": "no direct call through a matching npm import or require was found; dynamic imports and computed property dispatch are not modeled",
+                }
+            continue
         if _ecosystem(finding) != "go" or not isinstance(affected, list):
             finding["reachability"] = {
                 "status": "unknown",

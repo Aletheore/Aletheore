@@ -800,7 +800,7 @@ def _scan(
         )
         return 1, {}, repo
     result_lines = [f"Evidence written to {evidence_path}", f"Snapshot saved to {snapshot_path}"]
-    reachability_line = _go_sca_reachability_summary(evidence)
+    reachability_line = _sca_reachability_summary(evidence)
     if reachability_line:
         result_lines.append(reachability_line)
     if evidence.get("security", {}).get("secrets", {}).get("history_scan_timed_out"):
@@ -817,36 +817,50 @@ def _scan(
     return 0, evidence, evidence_path
 
 
-def _go_sca_reachability_summary(evidence: dict) -> str | None:
-    """Show the Go vulnerable-symbol analysis counts in the normal scan CLI."""
+def _sca_reachability_summary(evidence: dict) -> str | None:
+    """Show graph-backed SCA usage counts in the normal scan CLI."""
     findings = (
         evidence.get("security", {})
         .get("dependency_vulnerabilities", {})
         .get("findings", [])
     )
-    go_findings = [
-        item for item in findings
-        if isinstance(item, dict) and str(item.get("ecosystem") or "").casefold() == "go"
-    ] if isinstance(findings, list) else []
-    if not go_findings:
+    if not isinstance(findings, list):
         return None
-    statuses = [
-        str(item.get("reachability", {}).get("status") or "unknown")
-        if isinstance(item.get("reachability"), dict) else "unknown"
-        for item in go_findings
-    ]
-    counts = {status: statuses.count(status) for status in (
-        "reachable", "conditionally_reachable", "referenced_unresolved", "no_static_reference", "unknown"
-    )}
-    labels = (
-        ("reachable", "reachable"),
-        ("conditionally_reachable", "conditionally reachable"),
-        ("referenced_unresolved", "referenced; reachability unresolved"),
-        ("no_static_reference", "no static reference found"),
-        ("unknown", "unknown"),
-    )
-    summary = ", ".join(f"{counts[key]} {label}" for key, label in labels if counts[key])
-    return f"Go vulnerable-symbol reachability: {summary} (advisory findings retained)"
+    groups: dict[str, list[str]] = {}
+    for item in findings:
+        if not isinstance(item, dict) or not isinstance(item.get("reachability"), dict):
+            continue
+        ecosystem = str(item.get("ecosystem") or "unknown").casefold()
+        status = str(item["reachability"].get("status") or "unknown")
+        if ecosystem == "go" or (ecosystem == "npm" and status != "unknown"):
+            groups.setdefault(ecosystem, []).append(status)
+    if not groups:
+        return None
+    labels_by_ecosystem = {
+        "go": (
+            ("reachable", "reachable"),
+            ("conditionally_reachable", "conditionally reachable"),
+            ("referenced_unresolved", "referenced; reachability unresolved"),
+            ("no_static_reference", "no static reference found"),
+            ("unknown", "unknown"),
+        ),
+        "npm": (
+            ("package_call_reachable", "route-reachable package calls"),
+            ("package_call_unresolved", "package calls with unresolved route reachability"),
+            ("no_static_package_call", "no direct package call found"),
+        ),
+    }
+    parts = []
+    for ecosystem in ("go", "npm"):
+        statuses = groups.get(ecosystem, [])
+        if not statuses:
+            continue
+        counts = {status: statuses.count(status) for status, _ in labels_by_ecosystem[ecosystem]}
+        summary = ", ".join(
+            f"{counts[key]} {label}" for key, label in labels_by_ecosystem[ecosystem] if counts[key]
+        )
+        parts.append(f"{ecosystem} {summary}")
+    return f"SCA reachability: {'; '.join(parts)} (advisory findings retained)"
 
 
 def _run_scip_indexers(repo: Path, out_dir: Path, scip_auto: bool | None) -> tuple[list[Path], list[str]]:

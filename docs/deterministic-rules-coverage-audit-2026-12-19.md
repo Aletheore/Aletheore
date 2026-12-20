@@ -2388,3 +2388,22 @@ reachability annotation; package advisories remain visible. The focused SCA
 and evidence regression selection passed (11 tests), with Ruff and
 `git diff --check` clean. Reflection and function-value dispatch remain outside
 the direct-call model.
+
+### npm package-call route reachability (2026-12-21)
+
+For npm SCA findings, the scanner now recognizes direct calls through
+JavaScript/TypeScript `import` and literal `require` bindings, including
+scoped package names and named-import aliases. Aletheore's call graph then
+checks whether those calls are reachable from a uniquely mapped API route
+over resolved internal call edges, including across files. Findings use package-call-specific states so this
+evidence is not confused with an advisory-listed vulnerable-symbol match;
+all package advisories remain in the result. Parse/size skips, missing route
+roots, or failed graph extraction leave reachability unknown. Dynamic imports,
+computed property dispatch, shadowed imports (skipped conservatively), and
+ecosystem aliases remain outside this first npm adapter. The regular CLI
+shows npm package-call counts alongside Go vulnerable-symbol counts.
+Focused SCA, CLI, and evidence tests passed (**54 tests**); the broader SCA,
+dependency, Go/TypeScript call-edge, route-orchestrator, CLI, and evidence
+selection passed (**290 tests**). Ruff and `git diff --check` passed. This
+does not establish that a reachable package call invokes the vulnerable
+functionality or that package usage analysis is complete.
