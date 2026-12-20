@@ -244,8 +244,14 @@ rules:
     pattern-sources:
       - pattern-either:
           - pattern: $R.URL.Query().Get(...)
+          - pattern: $R.URL.Query()[$KEY]
           - pattern: $R.FormValue(...)
           - pattern: $R.PostFormValue(...)
+          - pattern: $R.Form.Get(...)
+          - pattern: $R.PostForm.Get(...)
+          - pattern: $R.Form[$KEY]
+          - pattern: $R.PostForm[$KEY]
+          - pattern: $R.PathValue(...)
       # Scope Gin's generic `Query` method to Gin handler parameters: without
       # this type context it also matches the nested net/http `URL.Query()`
       # accessor and taints the query-values container before numeric parsing.

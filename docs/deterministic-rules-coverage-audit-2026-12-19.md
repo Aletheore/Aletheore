@@ -1390,3 +1390,5 @@ GORM `Raw`. The expanded patterns keep the SQL argument distinct from bound
 values. Driver fixtures cover unsafe request-derived query strings and quiet
 placeholder-bound controls. These APIs are documented by [pgxpool](https://pkg.go.dev/github.com/jackc/pgx/v5/pgxpool),
 [SQLX](https://jmoiron.github.io/sqlx/), and [GORM](https://gorm.io/docs/sql_builder.html).
+The Go request-source model also covers `Request.PathValue`, indexed URL query
+values, and `Form`/`PostForm` maps in addition to the existing value getters.

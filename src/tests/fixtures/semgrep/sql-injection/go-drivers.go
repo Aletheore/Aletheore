@@ -2,6 +2,7 @@ package fixtures
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"net/http"
 )
@@ -35,4 +36,29 @@ func gormRaw(r *http.Request, db *gorm.DB) {
 
 	// ok: sql-injection-go-hint
 	db.Raw("SELECT * FROM accounts WHERE name = ?", name).Scan(&rows)
+}
+
+func goRequestValueSources(r *http.Request, db *sql.DB) {
+	name := r.PathValue("name")
+	query := fmt.Sprintf("SELECT * FROM accounts WHERE name = '%s'", name)
+	// ruleid-next-line: sql-injection-go-hint
+	db.Query(query)
+
+	name = r.URL.Query()["name"][0]
+	query = "SELECT * FROM accounts WHERE name = '" + name + "'"
+	// ruleid-next-line: sql-injection-go-hint
+	db.Query(query)
+
+	name = r.Form["name"][0]
+	query = "SELECT * FROM accounts WHERE name = '" + name + "'"
+	// ruleid-next-line: sql-injection-go-hint
+	db.Query(query)
+
+	name = r.PostForm["name"][0]
+	query = "SELECT * FROM accounts WHERE name = '" + name + "'"
+	// ruleid-next-line: sql-injection-go-hint
+	db.Query(query)
+
+	// ok: sql-injection-go-hint
+	db.Query("SELECT * FROM accounts WHERE name = ?", r.PathValue("name"))
 }
