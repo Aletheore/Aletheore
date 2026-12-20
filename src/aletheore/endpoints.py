@@ -1539,12 +1539,12 @@ _AUTH_FALSE_PATTERNS = re.compile(
     r"\bAllowAny\b|\bAllowAnonymous\b|\bPermitAll\b|\bpermitAll\b|\bPUBLIC_ACCESS\b|\bIS_ANONYMOUS\b|\bisAnonymous\b|"
     r"(?:jwt_required|verify_jwt_in_request|jwt_optional)\s*\([^)]*optional\s*=\s*True|\bjwt_optional\b|"
     r"passport\.authenticate\(\s*['\"]anonymous['\"]|credentialsRequired\s*:\s*false|passthrough\s*:\s*true|"
-    r"required\s*=\s*False|^guest\b|:guest\b|\bskip_before_action\s+:authenticate",
+    r"required\s*=\s*False|\bskip_before_action\s+:authenticate|\boptional\s*=\s*true",
 )
 _AUTH_TRUE_PATTERNS = re.compile(
     r"(?<![\w.])(?:login_required|fresh_jwt_required|verify_jwt_in_request|permission_required|staff_member_required|"
     r"superuser_required|user_passes_test)\b|(?<![\w.])jwt_required\b|\bIsAuthenticated\b|\bIsAdminUser\b|\bDjangoModelPermissions\b|"
-    r"\bDjangoObjectPermissions\b|\bAuthGuard\s*\(|^auth(?:$|[:.])|^can:|^password\.confirm\b|\bauthenticate_\w+!|"
+    r"\bDjangoObjectPermissions\b|\bAuthGuard\s*\(|\bauthenticate_\w+!|"
     r"\bdoorkeeper_authorize!|passport\.authenticate\s*\(|(?<![\w.])(?:expressjwt|expressJwt|jwt)\s*\(|"
     r"\bmiddleware\.(?:JWT|JWTWithConfig|BasicAuth|BasicAuthWithConfig|KeyAuth|KeyAuthWithConfig)\b|\bgin\.BasicAuth\b|"
     r"^authenticate\b|\bIsGranted\s*\(\s*['\"](?:ROLE_|IS_AUTHENTICATED)|\bSecurity\s*\(|\bHTTPBearer\b|\bHTTPBasic\b|"
@@ -1552,13 +1552,18 @@ _AUTH_TRUE_PATTERNS = re.compile(
 )
 
 
-def _framework_auth_policy(entries: list) -> tuple[bool | None, list[str]]:
+_LARAVEL_AUTH_TRUE = re.compile(r"^auth(?:$|[:.])|^can:|^password\.confirm\b")
+_LARAVEL_AUTH_FALSE = re.compile(r"^guest(?:$|:)")
+
+
+def _framework_auth_policy(entries: list, framework: str | None = None) -> tuple[bool | None, list[str]]:
     """The auth requirement stated by recognised framework constructs among a route's middleware entries (raw source text), with
     the entries that state it. An explicit allow (AllowAny, AllowAnonymous, optional=True) wins over a requirement."""
-    allowed = [str(e) for e in entries if _AUTH_FALSE_PATTERNS.search(str(e).strip())]
+    laravel = framework in ("laravel", "lumen")  # `auth:sanctum` is a Laravel middleware alias; `auth.optional` elsewhere is just a name
+    allowed = [str(e) for e in entries if _AUTH_FALSE_PATTERNS.search(str(e).strip()) or (laravel and _LARAVEL_AUTH_FALSE.search(str(e).strip()))]
     if allowed:
         return False, allowed
-    required = [str(e) for e in entries if _AUTH_TRUE_PATTERNS.search(str(e).strip())]
+    required = [str(e) for e in entries if _AUTH_TRUE_PATTERNS.search(str(e).strip()) or (laravel and _LARAVEL_AUTH_TRUE.search(str(e).strip()))]
     return (True, required) if required else (None, [])
 
 
@@ -5134,7 +5139,10 @@ def _extract_ktor_routes(root: Node, source: bytes, rel_path: str) -> list[dict]
             if lambda_literal is not None:
                 next_middleware = middleware_stack
                 if name in {"authenticate", "authorize", "requireRole"}:
-                    next_middleware = [*middleware_stack, name + (f"({path})" if path else "")]
+                    # keep every argument: `authenticate("jwt", optional = true)` is optional authentication
+                    header = source[node.start_byte:lambda_literal.start_byte].decode(errors="replace")
+                    arguments = re.search(r"\((.*)\)", header, re.S)
+                    next_middleware = [*middleware_stack, f"{name}({arguments.group(1).strip()})" if arguments and arguments.group(1).strip() else name]
                 stack.append((lambda_literal, prefix_stack, next_middleware))
             continue
         stack.extend((child, prefix_stack, middleware_stack) for child in reversed(node.children))
@@ -7711,7 +7719,12 @@ def _enrich_additional_framework_metadata(endpoints: list[dict], repo_path: Path
                         while owner is not None and owner.type not in ("class_declaration", "program"):
                             owner = owner.parent
                         class_header = handler_source[owner.start_byte:owner.start_byte + (handler_source[owner.start_byte:owner.end_byte].find(b"{") if owner.type == "class_declaration" else 0)] if owner is not None and owner.type == "class_declaration" else b""
-                        annotation_source = (class_header + b"\n" + handler_source[node.start_byte:node.end_byte][:2500]).decode(errors="replace")
+                        def docblock_before(position: int) -> bytes:  # `/** @Security(...) */` directly above a class or method
+                            before = handler_source[:position].rstrip()
+                            return before[before.rfind(b"/**"):] if before.endswith(b"*/") and b"/**" in before else b""
+                        class_docblock = docblock_before(owner.start_byte) if owner is not None and owner.type == "class_declaration" else b""
+                        annotation_source = (class_docblock + b"\n" + class_header + b"\n" + docblock_before(node.start_byte) + b"\n"
+                                             + handler_source[node.start_byte:node.end_byte][:2500]).decode(errors="replace")
                         annotations = re.findall(r"(?:@(?:Secured|RolesAllowed|PreAuthorize|IsGranted|Security)\s*\([^\n]*\)|#\[\s*(?:IsGranted|Security)\s*\([^\n]*\])", annotation_source)
                     policy = [value for value in annotations if re.search(r"Secured|RolesAllowed|PreAuthorize|IsGranted|Security", value)]
                     if policy:
@@ -8677,7 +8690,7 @@ def map_api_endpoints(
         endpoint.setdefault("protocol", "http")
         endpoint.setdefault("confidence", "inferred" if endpoint.get("unresolved") or endpoint.get("note") else "matched")
         if endpoint.get("middleware"):
-            policy, evidence = _framework_auth_policy(endpoint["middleware"])
+            policy, evidence = _framework_auth_policy(endpoint["middleware"], endpoint.get("framework"))
             if policy is not None:
                 auth = endpoint.get("auth")
                 if isinstance(auth, dict):
