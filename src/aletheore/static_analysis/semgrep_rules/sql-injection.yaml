@@ -784,14 +784,12 @@ rules:
       cwe: "CWE-89"
       category: security
       confidence: MEDIUM
+      taint_source_models:
+        - ruby.rails_request_params
       hint: true
       fix: "Pass request values as bind parameters; do not interpolate them into SQL strings."
       references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
     message: Untrusted input may reach a SQL execution call; use parameter binding.
-    pattern-sources:
-      - pattern-either:
-          - pattern: params[...]
-          - pattern: request.params[...]
     pattern-sinks:
       - pattern-either:
           - pattern: $DB.execute($SQL)

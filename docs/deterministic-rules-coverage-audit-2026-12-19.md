@@ -1644,7 +1644,9 @@ still have independent models. Java SQL injection, command injection, SSRF,
 and path traversal now share `java.servlet_request_fields` for servlet
 parameters, headers, request paths, query strings, and cookies; Spring handler
 argument and cookie-loop sources remain rule-local because they require
-framework-specific context.
+framework-specific context. Ruby SQL injection, command injection, SSRF, and
+path traversal now share `ruby.rails_request_params` for `params[...]` and
+`request.params[...]`; command injection keeps its separate environment source.
 
 ### Cross-file taint and rule maturity status
 

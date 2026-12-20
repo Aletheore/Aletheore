@@ -89,6 +89,8 @@ rules:
     metadata:
       category: security
       confidence: MEDIUM
+      taint_source_models:
+        - ruby.rails_request_params
       hint: true
       cwe: "CWE-78"
       fix: "Use a fixed executable and pass user values as separate arguments; avoid interpolated shell command strings."
@@ -96,8 +98,6 @@ rules:
     message: Request input may reach a shell command; pass validated values as separate arguments.
     pattern-sources:
       - pattern-either:
-          - pattern: params[...]
-          - pattern: request.params[...]
           - pattern: ENV[...]
     pattern-sinks:
       - pattern-either:

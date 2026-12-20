@@ -206,3 +206,8 @@ models:
           - pattern: $REQ.getServletPath()
           - pattern: $REQ.getCookies()
           - pattern: $REQ.getQueryString()
+  ruby.rails_request_params:
+    pattern-sources:
+      - pattern-either:
+          - pattern: params[...]
+          - pattern: request.params[...]
