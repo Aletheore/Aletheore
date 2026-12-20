@@ -615,6 +615,40 @@ def extract_csharp_request_sql_flows(export_dir: Path, repo_path: Path) -> list[
     )
 
 
+def extract_rust_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dict]:
+    """Extract Axum/Actix request values into SQLx/Diesel/Rusqlite calls."""
+    return _extract_request_sql_flows(
+        export_dir,
+        repo_path,
+        request_source=re.compile(
+            r"\b(?:Query|Path|Json|Form|web::Query|web::Path|web::Json|web::Form)\s*(?:<[^>]+>)?\s*\("
+            r"|\b(?:query|query_as|query_scalar|sql_query)\s*\(\s*format!\s*\(",
+        ),
+        sink_names={"query", "query_as", "query_scalar", "sql_query", "execute", "load", "get_result", "first", "batch_execute"},
+        rule_id="rust-cross-file-sql-injection",
+        rule_name="Rust web request input may reach dynamic SQL across files",
+        require_sql_keyword=False,
+    )
+
+
+def extract_swift_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dict]:
+    """Extract Vapor request values into Fluent/raw SQL calls across helpers."""
+    return _extract_request_sql_flows(
+        export_dir,
+        repo_path,
+        request_source=re.compile(
+            r"\b(?:req|request)\s*\.\s*(?:query|parameters|content)\b"
+            r"|\b(?:query|parameters)\s*\.\s*(?:get|all)\s*\("
+            r"|\breq\s*\.\s*content\s*\.\s*decode\s*\(",
+            re.IGNORECASE,
+        ),
+        sink_names={"raw", "query", "all", "run", "execute", "sql"},
+        rule_id="swift-cross-file-sql-injection",
+        rule_name="Swift Vapor request input may reach raw SQL across files",
+        require_sql_keyword=False,
+    )
+
+
 def _extract_request_sql_flows(
     export_dir: Path,
     repo_path: Path,
@@ -704,7 +738,8 @@ def _extract_request_sql_flows(
 
     sources = {
         node_id for node_id, node in nodes.items()
-        if node.get(":LABEL") == "CALL" and request_source.search(node.get("CODE", ""))
+        if node.get(":LABEL") in {"CALL", "METHOD_PARAMETER_IN"}
+        and request_source.search(node.get("CODE", ""))
     }
     sql_operation = re.compile(r"\b(?:SELECT|INSERT|UPDATE|DELETE|REPLACE|ALTER|DROP|CREATE)\b", re.IGNORECASE)
     sinks: list[tuple[str, str]] = []

@@ -54,6 +54,36 @@ def test_joern_python_cross_file_sql_flow_and_bound_parameter_control(tmp_path):
     assert result["findings"][0]["confidence"] == "LOW"
 
 
+@pytest.mark.parametrize(
+    ("language", "filename", "handler", "dbfile", "dbcode"),
+    [
+        (
+            "Rust", "src/main.rs",
+            'mod db;\nuse axum::extract::Query;\nasync fn handler(Query(params): Query<Params>) { db::run_query(params.id).await; }\nstruct Params { id: String }\n',
+            "src/db.rs", 'pub async fn run_query(value: String) { sqlx::query(&format!("SELECT * FROM items WHERE id = {}", value)); }\n',
+        ),
+        (
+            "Swift", "main.swift",
+            'import Vapor\nfunc handler(req: Request) async throws { let id = try req.query.get(String.self, at: "id"); try await runQuery(id) }\n',
+            "db.swift", 'func runQuery(_ value: String) async throws { try await db.raw("SELECT * FROM items WHERE id = \\(value)").all() }\n',
+        ),
+    ],
+)
+def test_joern_rust_and_swift_cross_file_request_sql_candidates(tmp_path, language, filename, handler, dbfile, dbcode):
+    repo = tmp_path / f"{language.lower()}-cross-file"
+    repo.mkdir()
+    if language == "Rust":
+        (repo / "Cargo.toml").write_text('[package]\nname = "fixture"\nversion = "0.1.0"\nedition = "2021"\n', encoding="utf-8")
+    (repo / "src").mkdir(exist_ok=True)
+    (repo / filename).write_text(handler, encoding="utf-8")
+    (repo / dbfile).write_text(dbcode, encoding="utf-8")
+
+    result = check_joern(repo, timeout=120)
+    assert result["checked"], result["reason"]
+    assert language in result["analyzed_languages"]
+    assert any(path["source"]["file"] == filename and path["sink"]["file"] == dbfile for path in result["dataflow_paths"]), result["dataflow_paths"]
+
+
 def test_joern_python_route_parameter_reaches_cross_file_sql(tmp_path):
     repo = tmp_path / "python-route-cross-file"
     repo.mkdir()

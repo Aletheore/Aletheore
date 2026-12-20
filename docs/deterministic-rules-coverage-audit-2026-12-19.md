@@ -1981,6 +1981,17 @@ and checks common EF/ADO SQL methods including `ExecuteSqlRaw` and
 keeps a format-parameter query quiet. Findings remain LOW-confidence hints
 pending held-out evaluation.
 
+### Rust and Swift Joern cross-file request-to-SQL flows (2026-12-20)
+
+The Rust adapter uses Joern's Rust frontend and models Axum/Actix typed
+`Query`, `Path`, `Json`, and `Form` handler parameters, following values through
+local functions into SQLx/Diesel-style calls. The Swift adapter uses Joern's
+Swift frontend and models Vapor request query, parameter, and content access
+into Fluent/raw SQL calls. Live two-file fixtures passed for both languages.
+These flows remain LOW-confidence candidates; framework coverage and precision
+need held-out measurement. Rust fixtures must use a Cargo project layout for
+Joern to include module files in the CPG.
+
 ### OWASP Java SQL precision after proof-based filtering (2026-12-20)
 
 A fresh Semgrep 1.190.0 single-rule replay on OWASP Benchmark commit
