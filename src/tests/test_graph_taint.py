@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from aletheore.call_edges import build_call_graph
 from aletheore.call_edges.model import CallEdge, CallGraph
 from aletheore.scanner.graph import build_module_graph
@@ -2656,6 +2658,39 @@ def test_cpp_graph_taint_keeps_fixed_sql_text_with_bound_value_quiet(tmp_path):
     findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
 
     assert findings == []
+    assert skipped == []
+
+
+@pytest.mark.parametrize("suffix,include", [
+    (".c", "#include <stdlib.h>"),
+    (".cpp", "#include <cstdlib>"),
+])
+def test_c_cpp_graph_sql_taint_flows_through_query_string_builder(tmp_path, suffix, include):
+    getenv = "getenv" if suffix == ".c" else "std::getenv"
+    repo = _c_repo(
+        tmp_path, suffix,
+        f'{include}\nvoid run_query(const char *); int main() {{ run_query({getenv}("FILTER")); return 0; }}\n',
+        '#include <stdio.h>\n#include <sqlite3.h>\nvoid run_query(const char *value) { char query[256]; snprintf(query, sizeof(query), "select * from items where name = \'%s\'", value); sqlite3_exec(db, query, 0, 0, 0); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c" if suffix == ".c" else "cpp"]))
+
+    assert skipped == []
+    sql_findings = [finding for finding in findings if finding["rule_id"] == "c-cpp-graph-cross-file-sql-injection"]
+    assert len(sql_findings) == 1
+    assert sql_findings[0]["cwe"] == ["CWE-89"]
+
+
+def test_c_cpp_graph_sql_builder_overwrite_stops_taint(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <stdlib.h>\nvoid run_query(const char *); int main() { run_query(getenv("FILTER")); return 0; }\n',
+        '#include <stdio.h>\n#include <sqlite3.h>\nvoid run_query(const char *value) { char query[256]; snprintf(query, sizeof(query), "select * from items where name = \'%s\'", value); snprintf(query, sizeof(query), "select * from items"); sqlite3_exec(db, query, 0, 0, 0); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    assert not any(finding["rule_id"] == "c-cpp-graph-cross-file-sql-injection" for finding in findings)
     assert skipped == []
 
 

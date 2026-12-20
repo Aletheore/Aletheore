@@ -2552,8 +2552,8 @@ complete.
 
 ### Aletheore-native C/C++ cross-file SQL candidates (2026-12-21)
 
-- Extended the native C/C++ graph pass to follow external input over resolved calls into SQL-text arguments for SQLite, MySQL, PostgreSQL, and ODBC APIs. Findings carry CWE-89 and source/call-hop/sink evidence into CLI `dataflow_paths`.
-- The matcher checks the query-text argument only; a fixed prepared statement with tainted values passed separately to a bind API remains quiet. C and C++ cross-file positive, prepared-value negative, and CLI mapping tests pass. The graph-taint and route-orchestrator selection passed **186 tests**, and Ruff plus `git diff --check` passed.
+- Extended the native C/C++ graph pass to follow external input over resolved calls into SQL-text arguments for SQLite, MySQL, PostgreSQL, and ODBC APIs. It also tracks tainted writes through `sprintf`/`snprintf` and related format/string builders, while respecting a later formatted overwrite of the query buffer. Findings carry CWE-89 and source/call-hop/sink evidence into CLI `dataflow_paths`.
+- The matcher checks the query-text argument only; a fixed prepared statement with tainted values passed separately to a bind API remains quiet. C and C++ cross-file positives, prepared-value and overwrite negatives, and CLI mapping tests pass. The graph-taint and route-orchestrator selection passed **189 tests**, and Ruff plus `git diff --check` passed.
 - This is a bounded direct-argument candidate model. It does not model SQL object state, query-builder semantics, aliases, or general parameterization flows, and it has not had held-out precision validation.
 
 ### Shared source and sanitizer models (2026-12-21)

@@ -31,6 +31,7 @@ _SQL_SINK_ARGUMENTS = {
     "sqlite3_prepare_v3": 1, "mysql_query": 1, "mysql_real_query": 1,
     "PQexec": 1, "PQexecParams": 1, "SQLExecDirect": 1,
 }
+_SQL_STRING_BUILDERS = {"sprintf", "snprintf", "vsprintf", "vsnprintf", "strcat", "strncat"}
 
 
 def _is_external_source(text: str) -> bool:
@@ -166,19 +167,37 @@ def _source_buffers(function: dict) -> tuple[set[str], int | None]:
 
 def _tainted_names(function: dict, seeds: set[str], before: int | None = None) -> set[str]:
     names = set(seeds)
-    for assignment in function["assignments"]:
-        if before is not None and assignment.start_byte >= before:
+    events = [(item.start_byte, "assignment", item) for item in function["assignments"]]
+    events.extend((item.start_byte, "call", item) for item in function["calls"])
+    for position, kind, item in sorted(events, key=lambda event: event[0]):
+        if before is not None and position >= before:
             break
-        left = assignment.child_by_field_name("left") or assignment.child_by_field_name("declarator")
-        right = assignment.child_by_field_name("right") or assignment.child_by_field_name("value")
-        ident = _decl_identifier(left)
-        if ident is None or right is None:
+        if kind == "assignment":
+            left = item.child_by_field_name("left") or item.child_by_field_name("declarator")
+            right = item.child_by_field_name("right") or item.child_by_field_name("value")
+            ident = _decl_identifier(left)
+            if ident is None or right is None:
+                continue
+            name = _text(function["source"], ident)
+            if _is_external_source(_text(function["source"], right)) or _contains(right, function["source"], names):
+                names.add(name)
+            else:
+                names.discard(name)
             continue
-        name = _text(function["source"], ident)
-        if _is_external_source(_text(function["source"], right)) or _contains(right, function["source"], names):
-            names.add(name)
-        else:
-            names.discard(name)
+        builder = _call_name(item, function["source"])
+        if builder not in _SQL_STRING_BUILDERS:
+            continue
+        args = _arguments(item)
+        if len(args) < 2:
+            continue
+        value_args = args[1:] if _call_name(item, function["source"]) in {"strcat", "strncat"} else args[2:]
+        destination = _decl_identifier(args[0])
+        if destination is not None:
+            destination_name = _text(function["source"], destination)
+            if any(_is_external_source(_text(function["source"], arg)) or _contains(arg, function["source"], names) for arg in value_args):
+                names.add(destination_name)
+            elif builder in {"sprintf", "snprintf", "vsprintf", "vsnprintf"}:
+                names.discard(destination_name)
     return names
 
 
