@@ -1,0 +1,29 @@
+rules:
+  - id: python-mutate-set-while-iterating
+    languages: [python]
+    severity: INFO
+    metadata:
+      category: correctness
+      confidence: MEDIUM
+      fix: "Iterate over a snapshot such as list(values) or defer removals until after the loop."
+      references: ["https://docs.python.org/3/library/stdtypes.html#set-types-set-frozenset"]
+    message: >-
+      This loop removes items from the set it iterates over. Structural changes
+      can raise RuntimeError or skip entries; iterate over a snapshot or defer
+      removals until after the loop.
+    pattern-either:
+      - patterns:
+          - pattern: $VALUES.remove(...)
+          - pattern-inside: |
+              for $ITEM in $VALUES:
+                ...
+      - patterns:
+          - pattern: $VALUES.discard(...)
+          - pattern-inside: |
+              for $ITEM in $VALUES:
+                ...
+      - patterns:
+          - pattern: $VALUES.pop()
+          - pattern-inside: |
+              for $ITEM in $VALUES:
+                ...

@@ -106,6 +106,7 @@ AUDITED_SECURITY_RULE_PATTERNS = (
 )
 CASES = [
     ("python-mutate-dict-while-iterating", "python-mutate-dict-while-iterating.py"),
+    ("python-mutate-set-while-iterating", "python-mutate-set-while-iterating.py"),
     ("kotlin-object-input-stream-untrusted", "kotlin-object-input-stream-untrusted.kt"),
     ("ruby-constantize-request", "ruby-constantize-request.rb"),
     ("thymeleaf-unescaped-output", "xss/templates/messages.html"),
@@ -1898,7 +1899,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 465
+    assert len(rules) == 466
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")
