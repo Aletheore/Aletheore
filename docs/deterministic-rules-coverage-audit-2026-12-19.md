@@ -2010,3 +2010,11 @@ Final case-level counts were 227 TP, 0 FP, 45 FN and 232 TN (100% precision,
 keep findings when tainted arguments mutate state used by the returned value,
 or when the return depends on unresolved list/map/builder state. The SQL rule
 remains a hint; these numbers do not establish held-out repository precision.
+
+### C# ADO.NET SQL command property sink (2026-12-20)
+
+The C# SQL taint rule now treats assignments to `SqlCommand.CommandText` as
+sinks, covering commands created first and populated later. A live Semgrep
+fixture finds request-derived SQL assigned through a local variable and keeps
+request data passed only to `Parameters.AddWithValue` quiet. The complete
+deterministic marked-line replay passed (1 test, 73.57 seconds).

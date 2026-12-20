@@ -11,6 +11,13 @@ var rawSql = "SELECT * FROM accounts WHERE name = '" + Request.Query["name"] + "
 db.ExecuteSqlRaw(rawSql);
 // ruleid-next-line: sql-injection-csharp-hint
 db.Database.ExecuteSqlRaw(rawSql);
+var commandText = "SELECT * FROM accounts WHERE name = '" + Request.Query["name"] + "'";
+var command = new SqlCommand();
+// ruleid-next-line: sql-injection-csharp-hint
+command.CommandText = commandText;
+var safeCommand = new SqlCommand("SELECT * FROM accounts WHERE name = @name", connection);
+// ok: sql-injection-csharp-hint
+safeCommand.Parameters.AddWithValue("@name", Request.Query["name"]);
 // ok: sql-injection-csharp-hint
 db.Database.ExecuteSqlRaw("SELECT * FROM accounts WHERE name = {0}", Request.Query["name"]);
 var safeId = int.Parse(Request.Query["id"]);

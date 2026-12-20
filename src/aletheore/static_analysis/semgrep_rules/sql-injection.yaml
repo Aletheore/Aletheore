@@ -632,6 +632,9 @@ rules:
           - pattern: $DB.ExecuteSqlRaw($SQL)
           - pattern: $DB.Database.ExecuteSqlRaw($SQL)
           - pattern: new SqlCommand($SQL, ...)
+          # `SqlCommand.CommandText` is often populated after construction;
+          # tracking the property assignment catches that ADO.NET sink shape.
+          - pattern: $COMMAND.CommandText = $SQL
   - id: sql-injection-swift-hint
     languages: [swift]
     mode: taint
