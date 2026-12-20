@@ -137,6 +137,11 @@ models:
   python.shell_argument:
     pattern-sanitizers:
       - pattern: shlex.quote(...)
+  python.html_escape:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: html.escape(...)
+          - pattern: django.utils.html.escape(...)
   javascript.web_request_fields:
     source_context: request_input
     pattern-sources:
@@ -193,6 +198,25 @@ models:
           - metavariable-regex:
               metavariable: $METHOD
               regex: "(?i)^(get|post|put|patch|delete|all|use)$"
+  javascript.browser_html_sources:
+    source_context: request_input
+    pattern-sources:
+      - pattern-either:
+          - pattern: new URLSearchParams(...).get(...)
+          - pattern: window.location.search
+          - pattern: window.location.hash
+          - pattern: window.location.href
+          - pattern: location.search
+          - pattern: location.hash
+          - pattern: location.href
+          - pattern: document.location.href
+          - pattern: document.URL
+          - pattern: document.documentURI
+          - pattern: document.referrer
+  javascript.html_sanitizer:
+    pattern-sanitizers:
+      - pattern: DOMPurify.sanitize(...)
+      - pattern: 'marked($DATA, {..., sanitize: true, ...})'
   javascript.process_environment:
     pattern-sources:
       - pattern-either:
@@ -232,6 +256,15 @@ models:
       - pattern-either:
           - pattern: atoi($VALUE)
           - pattern: strtol($VALUE, ..., ...)
+  c.cgi_request_fields:
+    source_context: request_input
+    pattern-sources:
+      - pattern-either:
+          - pattern: getenv("QUERY_STRING")
+          - pattern: getenv("REQUEST_URI")
+  c.html_xml_sanitizer:
+    pattern-sanitizers:
+      - pattern: xmlEncodeSpecialChars($DOC, $DATA)
   cpp.command_line_environment:
     pattern-sources:
       - pattern-either:
@@ -247,6 +280,17 @@ models:
           - pattern: std::stoi($VALUE)
           - pattern: std::stol($VALUE)
           - pattern: std::stoll($VALUE)
+  cpp.cgi_request_fields:
+    source_context: request_input
+    pattern-sources:
+      - pattern-either:
+          - pattern: getenv("QUERY_STRING")
+          - pattern: std::getenv("QUERY_STRING")
+          - pattern: getenv("REQUEST_URI")
+          - pattern: std::getenv("REQUEST_URI")
+  cpp.html_xml_sanitizer:
+    pattern-sanitizers:
+      - pattern: xmlEncodeSpecialChars($DOC, $DATA)
   go.net_http_request_fields:
     source_context: request_input
     pattern-sources:
@@ -260,6 +304,33 @@ models:
           - pattern: $REQ.Form[$KEY]
           - pattern: $REQ.PostForm[$KEY]
           - pattern: $REQ.PathValue(...)
+          - pattern: mux.Vars(...)
+          - pattern: chi.URLParam(...)
+      - pattern-either:
+          - pattern: '($REQ : *http.Request).FormValue(...)'
+          - pattern: '($REQ : *http.Request).PostFormValue(...)'
+          - pattern: '($REQ : *http.Request).Form'
+          - pattern: '($REQ : *http.Request).PostForm'
+          - pattern: '($REQ : *http.Request).URL.Query()'
+          - pattern: '($REQ : *http.Request).Header.Get(...)'
+          - pattern: '($REQ : *http.Request).PathValue(...)'
+  go.html_output_sanitizer:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: html.EscapeString(...)
+          - pattern: template.HTMLEscapeString(...)
+          - pattern: template.HTMLEscaper(...)
+          - pattern: url.QueryEscape(...)
+          - pattern: url.PathEscape(...)
+          - pattern: len(...)
+          - pattern: strconv.Atoi(...)
+          - pattern: strconv.ParseInt(...)
+          - pattern: strconv.ParseUint(...)
+          - pattern: strconv.ParseFloat(...)
+          - pattern: strconv.ParseBool(...)
+  go.template_html_sanitizer:
+    pattern-sanitizers:
+      - pattern: template.HTMLEscapeString(...)
   go.gin_request_fields:
     source_context: request_input
     pattern-sources:
@@ -363,6 +434,13 @@ models:
       - pattern-either:
           - pattern: System.getenv(...)
           - pattern: System.getProperty(...)
+  java.html_encoder:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: org.owasp.encoder.Encode.forHtml(...)
+          - pattern: org.springframework.web.util.HtmlUtils.htmlEscape(...)
+          - pattern: org.apache.commons.text.StringEscapeUtils.escapeHtml4(...)
+          - pattern: org.owasp.esapi.ESAPI.encoder().encodeForHTML(...)
   java.spring_handler_parameters:
     source_context: request_input
     pattern-sources:
@@ -537,6 +615,7 @@ models:
     pattern-sources:
       - pattern-either:
           - pattern: params[...]
+          - pattern: params.fetch(...)
           - pattern: request.params[...]
   ruby.process_environment:
     pattern-sources:
@@ -551,6 +630,12 @@ models:
       - pattern-either:
           - pattern: Shellwords.escape(...)
           - pattern: ::Shellwords.escape(...)
+  ruby.html_escape:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: ERB::Util.html_escape(...)
+          - pattern: ERB::Util.html_escape_once(...)
+          - pattern: sanitize(...)
   php.web_request_fields:
     source_context: request_input
     pattern-sources:
@@ -587,6 +672,11 @@ models:
   php.shell_argument:
     pattern-sanitizers:
       - pattern: escapeshellarg(...)
+  php.html_encode:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: htmlspecialchars(...)
+          - pattern: htmlentities(...)
   swift.external_input:
     pattern-sources:
       - pattern-either:
@@ -603,6 +693,9 @@ models:
           - pattern-inside: |
               let $BODY = try $REQ.content.decode($TYPE.self)
               ...
+  swift.html_sanitizer:
+    pattern-sanitizers:
+      - pattern: try SwiftSoup.clean(...)
   swift.numeric_scalar:
     pattern-sanitizers:
       - pattern-either:
@@ -624,6 +717,8 @@ models:
           - pattern: std::env::args().$METHOD(...)
           - pattern: std::env::var(...)
           - pattern: $REQ.uri().query()
+          - pattern: $REQUEST.match_info().get(...)
+          - pattern: $REQUEST.query_string()
       # Axum and Actix bind externally controlled query, path, JSON and form
       # values as handler parameters. Keep these sources in the shared model
       # so all Rust sink rules agree on framework input semantics.
@@ -720,6 +815,9 @@ models:
           - pattern: $VALUE.parse::<u64>().unwrap()
           - pattern: $VALUE.parse::<i64>().expect(...)
           - pattern: $VALUE.parse::<i64>()
+  rust.html_sanitizer:
+    pattern-sanitizers:
+      - pattern: ammonia::clean(...)
   kotlin.web_request_fields:
     source_context: request_input
     pattern-sources:
@@ -730,6 +828,7 @@ models:
           - pattern: call.receiveText()
           - pattern: call.receiveParameters()[...]
           - pattern: call.receive<String>()
+          - pattern: $CALL.request.pathVariables[$KEY]
       - patterns:
           - pattern-either:
               - pattern: $CALL.request.queryParameters[$KEY]
@@ -761,6 +860,11 @@ models:
           - pattern: $PARAM.$FIELD
           - pattern-inside: |
               fun $HANDLER(..., @org.springframework.web.bind.annotation.RequestBody $PARAM: $TYPE, ...) { ... }
+  kotlin.html_encode:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: org.owasp.encoder.Encode.forHtml(...)
+          - pattern: org.springframework.web.util.HtmlUtils.htmlEscape(...)
   kotlin.process_environment:
     pattern-sources:
       - pattern-either:

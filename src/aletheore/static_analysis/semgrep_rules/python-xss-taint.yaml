@@ -10,6 +10,7 @@ rules:
         - python.flask_request
         - python.django_request
         - python.fastapi_request
+      taint_sanitizer_models: [python.html_escape]
       cwe: "CWE-79"
       references:
         - https://cwe.mitre.org/data/definitions/79.html
@@ -22,7 +23,3 @@ rules:
           - pattern: django.utils.safestring.mark_safe($DATA)
           - pattern: Markup($DATA)
           - pattern: markupsafe.Markup($DATA)
-    pattern-sanitizers:
-      - pattern-either:
-          - pattern: html.escape(...)
-          - pattern: django.utils.html.escape(...)

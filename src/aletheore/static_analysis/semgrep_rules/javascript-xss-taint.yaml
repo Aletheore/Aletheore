@@ -7,6 +7,8 @@ rules:
       category: security
       confidence: MEDIUM
       cwe: "CWE-79"
+      taint_source_models: [javascript.web_request_fields, javascript.browser_html_sources]
+      taint_sanitizer_models: [javascript.html_sanitizer]
       references:
         - https://cwe.mitre.org/data/definitions/79.html
         - https://owasp.org/www-community/attacks/xss/
@@ -20,41 +22,6 @@ rules:
         - "**/*_tests/**"
         - "**/*.test.*"
         - "**/*.spec.*"
-    pattern-sources:
-      - pattern-either:
-          - pattern: $REQ.query.$FIELD
-          - pattern: $REQ.params.$FIELD
-          - pattern: $REQ.body.$FIELD
-          - pattern: $REQ.query[$FIELD]
-          - pattern: $REQ.params[$FIELD]
-          - pattern: $REQ.body[$FIELD]
-          - pattern: $CTX.request.query.$FIELD
-          - pattern: $CTX.request.params.$FIELD
-          - pattern: $CTX.request.body.$FIELD
-          - pattern: $CTX.query.$FIELD
-          - pattern: $CTX.params.$FIELD
-          - pattern: $CTX.request.query[$FIELD]
-          - pattern: $CTX.request.params[$FIELD]
-          - pattern: $CTX.request.body[$FIELD]
-          - pattern: $CTX.query[$FIELD]
-          - pattern: $CTX.params[$FIELD]
-          - pattern: new URLSearchParams(...).get(...)
-          - pattern: window.location.search
-          - pattern: window.location.hash
-          - pattern: window.location.href
-          - pattern: location.search
-          - pattern: location.hash
-          - pattern: location.href
-          - pattern: document.location.href
-          - pattern: document.URL
-          - pattern: document.documentURI
-          - pattern: document.referrer
-    pattern-sanitizers:
-      - pattern: DOMPurify.sanitize(...)
-      # marked's sanitize option prevents generated HTML from retaining
-      # scriptable markup. Require the option at the call site; plain marked()
-      # calls remain tainted and report at the sink.
-      - pattern: 'marked($DATA, {..., sanitize: true, ...})'
     pattern-sinks:
       - pattern-either:
           - pattern: $EL.innerHTML = $DATA

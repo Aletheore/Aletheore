@@ -7,8 +7,8 @@ rules:
       category: security
       confidence: MEDIUM
       cwe: "CWE-79"
-      taint_source_models:
-        - swift.external_input
+      taint_source_models: [swift.external_input]
+      taint_sanitizer_models: [swift.html_sanitizer]
       hint: true
       references:
         - https://cwe.mitre.org/data/definitions/79.html
@@ -17,5 +17,3 @@ rules:
     message: Vapor request data reaches a text/html response body; sanitize it for the HTML context.
     pattern-sinks:
       - pattern: 'Response(..., headers: ["Content-Type": "text/html"], body: .init(string: $DATA), ...)'
-    pattern-sanitizers:
-      - pattern: try SwiftSoup.clean(...)

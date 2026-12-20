@@ -7,19 +7,13 @@ rules:
       category: security
       confidence: MEDIUM
       cwe: "CWE-79"
+      taint_source_models: [cpp.cgi_request_fields]
+      taint_sanitizer_models: [cpp.html_xml_sanitizer]
       hint: true
       references:
         - https://cwe.mitre.org/data/definitions/79.html
         - https://owasp.org/www-community/attacks/xss/
       fix: "Encode CGI query data before writing an HTML response body."
     message: CGI query data reaches printf output marked as text/html; encode it for the HTML context.
-    pattern-sources:
-      - pattern-either:
-          - pattern: getenv("QUERY_STRING")
-          - pattern: std::getenv("QUERY_STRING")
-          - pattern: getenv("REQUEST_URI")
-          - pattern: std::getenv("REQUEST_URI")
     pattern-sinks:
       - pattern: 'std::printf("Content-Type: text/html\r\n\r\n%s", $DATA)'
-    pattern-sanitizers:
-      - pattern: xmlEncodeSpecialChars($DOC, $DATA)

@@ -1841,3 +1841,13 @@ quoting, Ruby shell argument escaping, and PHP shell argument escaping are
 named shared sanitizer models rather than rule-local patterns. The marked-line
 replay and scanner tests passed (60 tests); the separate model-catalog guard
 then passed all three tests.
+
+### Shared XSS taint sources and encoders across supported languages (2026-12-20)
+
+All 13 supported-language XSS taint rules now reference shared source and
+sanitizer models, including browser URL/document inputs, framework route
+parameters, request wrappers, CGI query values, and the languages' existing
+HTML encoder/sanitizer patterns. The rule-local source and sanitizer blocks
+were removed while retaining their modeled patterns. A structural test covers
+all 13 rules. The all-language marked-line replay passed, together with the
+model catalog, scanner, and Java branch tests (61 passed).

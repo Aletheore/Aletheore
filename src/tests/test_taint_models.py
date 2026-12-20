@@ -51,6 +51,23 @@ def test_high_traffic_security_rules_use_shared_source_sanitizer_models():
             "java.servlet_request_fields", "java.spring_handler_parameters", "java.numeric_scalar",
         ),
         "sql-injection-rust-hint": ("rust.cli_and_query_input", "rust.numeric_scalar"),
+        "c-xss-taint": ("c.cgi_request_fields", "c.html_xml_sanitizer"),
+        "cpp-xss-taint": ("cpp.cgi_request_fields", "cpp.html_xml_sanitizer"),
+        "csharp-xss-taint": ("csharp.aspnet_request", "csharp.html_encode"),
+        "go-responsewriter-reflected-xss": ("go.net_http_request_fields", "go.html_output_sanitizer"),
+        "go-xss-taint": ("go.net_http_request_fields", "go.template_html_sanitizer"),
+        "java-xss-taint": ("java.servlet_request_fields", "java.html_encoder"),
+        "javascript-xss-taint": (
+            "javascript.web_request_fields", "javascript.browser_html_sources", "javascript.html_sanitizer",
+        ),
+        "kotlin-xss-taint": ("kotlin.web_request_fields", "kotlin.html_encode"),
+        "php-xss-taint": ("php.web_request_fields", "php.html_encode"),
+        "python-xss-taint": (
+            "python.flask_request", "python.django_request", "python.fastapi_request", "python.html_escape",
+        ),
+        "ruby-xss-taint": ("ruby.rails_request_params", "ruby.html_escape"),
+        "rust-xss-taint": ("rust.cli_and_query_input", "rust.html_sanitizer"),
+        "swift-xss-taint": ("swift.external_input", "swift.html_sanitizer"),
     }
     found = {}
     for path in (root / "semgrep_rules").glob("*.yaml"):
@@ -64,7 +81,11 @@ def test_high_traffic_security_rules_use_shared_source_sanitizer_models():
             source_models = metadata.get("taint_source_models") or []
             sanitizer_models = metadata.get("taint_sanitizer_models") or []
             required = expected[rule_id]
-            sanitizer_suffixes = ("numeric_scalar", "shell_argument", "path_containment")
+            sanitizer_suffixes = {
+                "numeric_scalar", "shell_argument", "path_containment", "html_sanitizer",
+                "html_output_sanitizer", "template_html_sanitizer", "html_xml_sanitizer",
+                "html_encoder", "html_encode", "html_escape",
+            }
             assert tuple(source_models) == tuple(
                 item for item in required if item.rsplit(".", 1)[-1] not in sanitizer_suffixes
             )

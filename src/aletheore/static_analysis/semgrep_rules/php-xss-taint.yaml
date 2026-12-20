@@ -9,6 +9,7 @@ rules:
       cwe: "CWE-79"
       taint_source_models:
         - php.web_request_fields
+      taint_sanitizer_models: [php.html_encode]
       hint: true
       references:
         - https://cwe.mitre.org/data/definitions/79.html
@@ -19,7 +20,3 @@ rules:
       - pattern-either:
           - pattern: echo $DATA;
           - pattern: print $DATA;
-    pattern-sanitizers:
-      - pattern-either:
-          - pattern: htmlspecialchars(...)
-          - pattern: htmlentities(...)

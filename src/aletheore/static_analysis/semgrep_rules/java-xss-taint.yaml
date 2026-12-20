@@ -7,17 +7,14 @@ rules:
       category: security
       confidence: MEDIUM
       cwe: "CWE-79"
+      taint_source_models: [java.servlet_request_fields]
+      taint_sanitizer_models: [java.html_encoder]
       hint: true
       references:
         - https://cwe.mitre.org/data/definitions/79.html
         - https://owasp.org/www-community/attacks/xss/
       fix: "HTML-encode servlet request data before writing it into a response body."
     message: Servlet request data reaches a raw response writer; encode it for the HTML context.
-    pattern-sources:
-      - pattern-either:
-          - pattern: $REQUEST.getParameter(...)
-          - pattern: $REQUEST.getHeader(...)
-          - pattern: $REQUEST.getQueryString()
     pattern-sinks:
       - pattern-either:
           - pattern: $RESPONSE.getWriter().write($DATA)
@@ -34,9 +31,3 @@ rules:
           - pattern: $WRITER.append($DATA)
           - pattern: $WRITER.printf(..., $DATA, ...)
           - pattern: $WRITER.format(..., $DATA, ...)
-    pattern-sanitizers:
-      - pattern-either:
-          - pattern: org.owasp.encoder.Encode.forHtml(...)
-          - pattern: org.springframework.web.util.HtmlUtils.htmlEscape(...)
-          - pattern: org.apache.commons.text.StringEscapeUtils.escapeHtml4(...)
-          - pattern: org.owasp.esapi.ESAPI.encoder().encodeForHTML(...)

@@ -10,6 +10,8 @@ rules:
       # or by middleware. It follows a value inside one function only, so a
       # request value returned by a helper is not reported.
       confidence: LOW
+      taint_source_models: [go.net_http_request_fields]
+      taint_sanitizer_models: [go.html_output_sanitizer]
       references:
         - https://pkg.go.dev/html/template
         - https://pkg.go.dev/net/http#DetectContentType
@@ -24,36 +26,6 @@ rules:
       html.EscapeString, or set a Content-Type that is not markup (text/plain,
       application/json) before writing.
     mode: taint
-    pattern-sources:
-      - pattern-either:
-          - pattern: '($R : *http.Request).FormValue(...)'
-          - pattern: '($R : *http.Request).PostFormValue(...)'
-          # The maps behind them, filled by ParseForm.
-          - pattern: '($R : *http.Request).Form'
-          - pattern: '($R : *http.Request).PostForm'
-          # The url.Values itself, so `q := r.URL.Query(); q.Get("x")` and
-          # `r.URL.Query()["x"]` are covered with `r.URL.Query().Get("x")`.
-          - pattern: '($R : *http.Request).URL.Query()'
-          - pattern: '($R : *http.Request).Header.Get(...)'
-          # Route parameters: net/http (Go 1.22), gorilla/mux and chi.
-          - pattern: '($R : *http.Request).PathValue(...)'
-          - pattern: mux.Vars(...)
-          - pattern: chi.URLParam(...)
-    pattern-sanitizers:
-      - pattern-either:
-          - pattern: html.EscapeString(...)
-          - pattern: template.HTMLEscapeString(...)
-          - pattern: template.HTMLEscaper(...)
-          # Percent-encoding leaves no character that can open a tag.
-          - pattern: url.QueryEscape(...)
-          - pattern: url.PathEscape(...)
-          # A length, a parsed number or a boolean cannot carry markup.
-          - pattern: len(...)
-          - pattern: strconv.Atoi(...)
-          - pattern: strconv.ParseInt(...)
-          - pattern: strconv.ParseUint(...)
-          - pattern: strconv.ParseFloat(...)
-          - pattern: strconv.ParseBool(...)
     pattern-sinks:
       - patterns:
           - pattern-either:

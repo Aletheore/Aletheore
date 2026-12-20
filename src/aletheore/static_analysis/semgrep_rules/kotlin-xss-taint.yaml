@@ -7,22 +7,13 @@ rules:
       category: security
       confidence: MEDIUM
       cwe: "CWE-79"
+      taint_source_models: [kotlin.web_request_fields]
+      taint_sanitizer_models: [kotlin.html_encode]
       hint: true
       references:
         - https://cwe.mitre.org/data/definitions/79.html
         - https://owasp.org/www-community/attacks/xss/
       fix: "HTML-encode request values before responding with ContentType.Text.Html."
     message: Ktor request data reaches an HTML response; encode it for the HTML context.
-    pattern-sources:
-      - pattern-either:
-          - pattern: $CALL.request.queryParameters[$KEY]
-          - pattern: $CALL.request.pathVariables[$KEY]
-          - pattern: $CALL.receiveText()
-          - pattern: $CALL.receiveParameters()[$KEY]
-          - pattern: $REQUEST.getParameter(...)
     pattern-sinks:
       - pattern: $CALL.respondText($DATA, ContentType.Text.Html, ...)
-    pattern-sanitizers:
-      - pattern-either:
-          - pattern: org.owasp.encoder.Encode.forHtml(...)
-          - pattern: org.springframework.web.util.HtmlUtils.htmlEscape(...)
