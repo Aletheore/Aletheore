@@ -10,14 +10,14 @@ Measured from `src/aletheore/static_analysis/semgrep_rules/*.yaml`:
 
 | Measure | Current count |
 | --- | ---: |
-| Rules | 462 |
+| Rules | 463 |
 | Security category | 260 |
-| Canonical CWE metadata | 406 |
+| Canonical CWE metadata | 407 |
 | Security rules with canonical CWE metadata | 259 of 260 (one documented broad-hint exception) |
 | Taint-mode rules | 139 |
-| Generic-language rules | 103 |
-| Confidence: HIGH / MEDIUM / LOW | 51 / 189 / 222 |
-| Severity: ERROR / WARNING / INFO | 16 / 206 / 240 |
+| Generic-language rules | 104 |
+| Confidence: HIGH / MEDIUM / LOW | 51 / 189 / 223 |
+| Severity: ERROR / WARNING / INFO | 16 / 206 / 241 |
 
 The earlier PR counts (369 rules, 12 CWE-tagged, 84 taint rules) are stale for
 this branch. Most syntax-only rules remain hints; the scanner must not present
@@ -1269,10 +1269,13 @@ Path objects are resolved.
 
 ### Fixed-count retry loops
 
-The unbounded-retry hint now recognizes common finite attempt bounds in loop
+The unbounded-retry hint recognizes common finite attempt bounds in loop
 headers, including numeric comparisons, Python `range`, Kotlin `until`, Ruby
-exclusive ranges, and Swift half-open ranges. Each of the 13 supported source
-languages has a bounded retry loop marked as a quiet control; the complete
-deterministic fixture/catalog gate passed (13 tests). This remains a lexical
-hint: it does not prove that other loops terminate or that their retry policy
-has appropriate backoff.
+exclusive ranges, and Swift half-open ranges. The paired
+`retry-loop-missing-backoff` INFO hint now flags bounded retry loops without a
+nearby recognized delay call. All 13 supported source languages have
+positive cases for both missing attempt caps and missing backoff, plus bounded
+loops with common delay APIs as quiet controls. This remains lexical: custom
+backoff helpers, branch-sensitive waits, and delays beyond the bounded source
+window are not resolved, and a fixed attempt cap alone does not establish a
+safe retry policy.

@@ -629,6 +629,19 @@ CASES = [
     ("gradle-floating-dependency-version", "floating-dependency-versions/build.gradle"),
     ("nuget-floating-dependency-version", "floating-dependency-versions/Example.csproj"),
     ("swift-package-floating-version", "floating-dependency-versions/Package.swift"),
+    ("retry-loop-missing-backoff", "unbounded-retry/python.py"),
+    ("retry-loop-missing-backoff", "unbounded-retry/javascript.js"),
+    ("retry-loop-missing-backoff", "unbounded-retry/typescript.ts"),
+    ("retry-loop-missing-backoff", "unbounded-retry/go.go"),
+    ("retry-loop-missing-backoff", "unbounded-retry/rust.rs"),
+    ("retry-loop-missing-backoff", "unbounded-retry/java.java"),
+    ("retry-loop-missing-backoff", "unbounded-retry/kotlin.kt"),
+    ("retry-loop-missing-backoff", "unbounded-retry/ruby.rb"),
+    ("retry-loop-missing-backoff", "unbounded-retry/php.php"),
+    ("retry-loop-missing-backoff", "unbounded-retry/c.c"),
+    ("retry-loop-missing-backoff", "unbounded-retry/cpp.cpp"),
+    ("retry-loop-missing-backoff", "unbounded-retry/csharp.cs"),
+    ("retry-loop-missing-backoff", "unbounded-retry/swift.swift"),
     ("unbounded-retry-loop", "unbounded-retry/python.py"),
     ("unbounded-retry-loop", "unbounded-retry/javascript.js"),
     ("unbounded-retry-loop", "unbounded-retry/typescript.ts"),
@@ -1841,7 +1854,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 462
+    assert len(rules) == 463
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")

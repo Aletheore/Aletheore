@@ -11,6 +11,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 - Improved: shared-mutable-state hints now cover Python module-level list append/extend, JavaScript/TypeScript module objects mutated after an `await`, and name-linked Go package maps written inside goroutines; Go fixtures include mutex and unrelated-activity safe controls.
 - Fixed: upload-review hints no longer treat comments as proof of file type, size, or filename validation. Safe filename cues include Go `filepath.Base`, Java `Path.getFileName`, Kotlin `fileName`, and Swift `lastPathComponent`, with positive and safe-handler coverage across all 13 supported languages.
 - Improved: unbounded-retry hints now keep statically fixed-count loops quiet across all 13 supported languages, including Python `range`, Kotlin `until`, Ruby exclusive ranges, and Swift half-open ranges.
+- Added: a separate low-confidence retry-backoff hint flags bounded retry loops without a nearby common delay call; all 13 supported languages include no-backoff positives and delayed safe controls.
 - Added: a low-confidence Kubernetes security hint for container manifests that explicitly set `runAsUser: 0`, with a non-root safe control.
 - Added: a low-confidence Kubernetes security hint for an explicit `seccompProfile.type: Unconfined`, with a `RuntimeDefault` safe control.
 - Added: a low-confidence Kubernetes security hint for manifests that explicitly enable ServiceAccount token automounting, with a `false` safe control.
