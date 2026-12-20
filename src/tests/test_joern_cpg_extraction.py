@@ -326,41 +326,49 @@ def test_cpp_cpg_extracts_request_to_std_system_across_files(tmp_path):
 
 
 def test_c_cpg_extracts_socket_read_to_system_across_files(tmp_path):
-    export = tmp_path / "export"
-    repo = tmp_path / "repo"
-    export.mkdir()
-    repo.mkdir()
-    _write_csv_pair(export, "nodes_all", [
-        ":ID", ":LABEL", "NAME", "CODE", "FILENAME", "LINE_NUMBER", "FULL_NAME", "INDEX", "METHOD_FULL_NAME", "ARGUMENT_INDEX",
-    ], [
-        ("1", "METHOD", "handler", "handler", "server.c", "1", "handler", "", "", ""),
-        ("2", "CALL", "recv", "recv(client, command, sizeof(command), 0)", "server.c", "2", "recv", "", "recv", ""),
-        ("3", "CALL", "launch", "launch(command)", "server.c", "3", "launch", "", "launch", ""),
-        ("4", "IDENTIFIER", "command", "command", "server.c", "3", "", "", "", "1"),
-        ("5", "METHOD", "launch", "launch", "commands.c", "1", "launch", "", "", ""),
-        ("6", "METHOD_PARAMETER_IN", "command", "command", "commands.c", "1", "", "1", "", ""),
-        ("7", "CALL", "system", "system(command)", "commands.c", "2", "system", "", "system", ""),
-        ("8", "IDENTIFIER", "command", "command", "commands.c", "2", "", "", "", "1"),
-    ])
-    _write_csv_pair(export, "nodes_METHOD", [":ID", "FILENAME", "FULL_NAME"], [
-        ("1", "server.c", "handler"), ("5", "commands.c", "launch"),
-    ])
-    _write_csv_pair(export, "edges_AST", [":START_ID", ":END_ID"], [
-        ("1", "2"), ("1", "3"), ("5", "6"), ("5", "7"),
-    ])
-    _write_csv_pair(export, "edges_ARGUMENT", [":START_ID", ":END_ID"], [
-        ("3", "4"), ("7", "8"),
-    ])
-    _write_csv_pair(export, "edges_REACHING_DEF", [":START_ID", ":END_ID"], [
-        ("2", "4"), ("6", "8"),
-    ])
+    for index, (source_name, source_call, buffer_index) in enumerate((
+        ("recv", "recv(client, command, sizeof(command), 0)", "2"),
+        ("read", "read(client, command, sizeof(command))", "2"),
+        ("fgets", "fgets(command, sizeof(command), input)", "1"),
+        ("fread", "fread(command, 1, sizeof(command), input)", "1"),
+    )):
+        export = tmp_path / f"export-{index}"
+        repo = tmp_path / f"repo-{index}"
+        export.mkdir()
+        repo.mkdir()
+        header = [
+            ":ID", ":LABEL", "NAME", "CODE", "FILENAME", "LINE_NUMBER", "FULL_NAME", "INDEX", "METHOD_FULL_NAME", "ARGUMENT_INDEX",
+        ]
+        _write_csv_pair(export, "nodes_all", header, [
+            ("1", "METHOD", "handler", "handler", "server.c", "1", "handler", "", "", ""),
+            ("2", "CALL", source_name, source_call, "server.c", "2", source_name, "", source_name, ""),
+            ("3", "IDENTIFIER", "command", "command", "server.c", "2", "", "", "", buffer_index),
+            ("4", "CALL", "launch", "launch(command)", "server.c", "3", "launch", "", "launch", ""),
+            ("5", "IDENTIFIER", "command", "command", "server.c", "3", "", "", "", "1"),
+            ("6", "METHOD", "launch", "launch", "commands.c", "1", "launch", "", "", ""),
+            ("7", "METHOD_PARAMETER_IN", "command", "command", "commands.c", "1", "", "1", "", ""),
+            ("8", "CALL", "system", "system(command)", "commands.c", "2", "system", "", "system", ""),
+            ("9", "IDENTIFIER", "command", "command", "commands.c", "2", "", "", "", "1"),
+        ])
+        _write_csv_pair(export, "nodes_METHOD", [":ID", "FILENAME", "FULL_NAME"], [
+            ("1", "server.c", "handler"), ("6", "commands.c", "launch"),
+        ])
+        _write_csv_pair(export, "edges_AST", [":START_ID", ":END_ID"], [
+            ("1", "2"), ("1", "4"), ("6", "7"), ("6", "8"),
+        ])
+        _write_csv_pair(export, "edges_ARGUMENT", [":START_ID", ":END_ID"], [
+            ("2", "3"), ("4", "5"), ("8", "9"),
+        ])
+        _write_csv_pair(export, "edges_REACHING_DEF", [":START_ID", ":END_ID"], [
+            ("3", "5"), ("7", "9"),
+        ])
 
-    paths = extract_c_cpp_request_sql_flows(export, repo)
+        paths = extract_c_cpp_request_sql_flows(export, repo)
 
-    assert len(paths) == 1
-    assert paths[0]["rule_id"] == "c-cpp-cross-file-command-injection"
-    assert paths[0]["source"]["file"] == "server.c"
-    assert paths[0]["sink"]["file"] == "commands.c"
+        assert len(paths) == 1
+        assert paths[0]["rule_id"] == "c-cpp-cross-file-command-injection"
+        assert paths[0]["source"]["file"] == "server.c"
+        assert paths[0]["sink"]["file"] == "commands.c"
 
 
 def test_ruby_cpg_extracts_interpolated_shell_command_but_not_separate_argv(tmp_path):

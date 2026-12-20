@@ -679,6 +679,7 @@ def extract_c_cpp_request_sql_flows(export_dir: Path, repo_path: Path) -> list[d
         rule_name="HTTP request input may reach raw SQL across files",
         sql_argument_indexes={"1", "2"},
         sink_argument_indexes={"system": {"1"}, "popen": {"1"}},
+        source_argument_indexes={"recv": {"2"}, "read": {"2"}, "fgets": {"1"}, "fread": {"1"}},
         sink_kinds={
             name: (
                 "command",
@@ -785,6 +786,7 @@ def _extract_request_sql_flows(
     require_sql_keyword: bool = True,
     sink_kinds: dict[str, tuple[str, str, str, str]] | None = None,
     sink_argument_indexes: dict[str, set[str]] | None = None,
+    source_argument_indexes: dict[str, set[str]] | None = None,
 ) -> list[dict]:
     nodes: dict[str, dict] = {}
     edges: dict[str, list[tuple[str, str]]] = defaultdict(list)
@@ -861,11 +863,22 @@ def _extract_request_sql_flows(
             if len(matches) == 1:
                 flow_edges.append((argument_id, next(iter(matches))))
 
-    sources = {
-        node_id for node_id, node in nodes.items()
-        if node.get(":LABEL") in {"CALL", "METHOD_PARAMETER_IN"}
-        and request_source.search(node.get("CODE", ""))
-    }
+    sources: set[str] = set()
+    for node_id, node in nodes.items():
+        if node.get(":LABEL") not in {"CALL", "METHOD_PARAMETER_IN"}:
+            continue
+        if not request_source.search(node.get("CODE", "")):
+            continue
+        call_name = node.get("NAME", "").casefold() if node.get(":LABEL") == "CALL" else ""
+        argument_indexes = (source_argument_indexes or {}).get(call_name)
+        if argument_indexes:
+            sources.update(
+                argument_id
+                for argument_id in arguments.get(node_id, ())
+                if nodes.get(argument_id, {}).get("ARGUMENT_INDEX") in argument_indexes
+            )
+        else:
+            sources.add(node_id)
     sql_operation = re.compile(r"\b(?:SELECT|INSERT|UPDATE|DELETE|REPLACE|ALTER|DROP|CREATE)\b", re.IGNORECASE)
     sinks: list[tuple[str, str, str, str, str, str]] = []
     for call_id, call in nodes.items():
