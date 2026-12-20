@@ -2571,3 +2571,17 @@ pass together (**8 passed**), as do Ruff and `git diff --check`. The full broad
 static-analysis, graph-taint, Joern, SCA-reachability, and evidence selection
 was rerun after the change and passed (**280 passed, 17 skipped in 201.29
 seconds**).
+
+### Node-SAML response correlation setting (2026-12-21)
+
+Added a JavaScript/TypeScript SAML configuration hint for an explicit
+`validateInResponseTo: "never"`. Node-SAML documents that this skips matching
+responses to generated requests, allowing unsolicited or replayed responses
+until other validation or expiry rejects them. The rule deliberately ignores
+`"ifPresent"`, `"always"`, and boolean lookalikes; IdP-initiated flows can
+require different policy, so the finding stays LOW-confidence and hint-only.
+Positive and safe-control fixtures cover JavaScript and TypeScript. The full
+marked-line Semgrep catalog, shared Semgrep model tests, and graph-model tests
+pass (**43 passed**); Ruff and `git diff --check` pass. The catalog is now 467
+rules. This adds one Node-SAML configuration pattern, not comprehensive SAML
+coverage across protocols, libraries, or supported languages.

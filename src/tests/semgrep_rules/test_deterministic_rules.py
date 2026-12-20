@@ -47,6 +47,7 @@ AUDITED_SECURITY_RULE_PATTERNS = (
     "session-cookie-insecure-setting",
     "x-frame-options-protection-disabled",
     "java-saml-signature-validation-disabled",
+    "javascript-saml-inresponse-to-disabled",
     "trojan-source-control-character",
     "world-writable-permissions",
     "bind-all-interfaces",
@@ -1335,6 +1336,10 @@ CASES = [
     ("java-saml-signature-validation-disabled", "saml/safe.kt"),
     ("java-saml-signature-validation-disabled", "saml/unsafe.kt"),
     ("java-saml-signature-validation-disabled", "saml/safe.java"),
+    ("javascript-saml-inresponse-to-disabled", "saml/unsafe.js"),
+    ("javascript-saml-inresponse-to-disabled", "saml/safe.js"),
+    ("javascript-saml-inresponse-to-disabled", "saml/unsafe.ts"),
+    ("javascript-saml-inresponse-to-disabled", "saml/safe.ts"),
     ("cpp-use-after-free-hint", "use-after-free/unsafe.cpp"),
     ("cpp-use-after-free-hint", "use-after-free/safe.cpp"),
     ("c-toctou-path-hint", "toctou/unsafe.c"),
@@ -1941,7 +1946,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 466
+    assert len(rules) == 467
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")
