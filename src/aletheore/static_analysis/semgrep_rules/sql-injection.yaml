@@ -735,6 +735,8 @@ rules:
       confidence: MEDIUM
       taint_source_models:
         - ruby.rails_request_params
+      taint_sanitizer_models:
+        - ruby.numeric_scalar
       hint: true
       fix: "Pass request values as bind parameters; do not interpolate them into SQL strings."
       references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
@@ -746,11 +748,6 @@ rules:
           - pattern: $DB.find_by_sql($SQL)
           - pattern: $DB.connection.execute($SQL)
           - pattern: ActiveRecord::Base.connection.execute($SQL)
-    # Numeric parsing removes SQL metacharacters by producing a number.
-    pattern-sanitizers:
-      - pattern-either:
-          - pattern: Integer($VALUE)
-          - pattern: Float($VALUE)
   - id: sql-injection-php-hint
     languages: [php]
     mode: taint

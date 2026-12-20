@@ -1663,7 +1663,11 @@ Positive and unbound-helper controls for all five rules pass in the full
 deterministic fixture replay.
 Ruby SQL injection, command injection, SSRF, and
 path traversal now share `ruby.rails_request_params` for `params[...]` and
-`request.params[...]`; command injection keeps its separate environment source.
+`request.params[...]`; Ruby command injection also shares the process
+environment model, and SQL plus command injection share `ruby.numeric_scalar`
+for integer/float parsing. `Shellwords.escape` remains a command-specific
+sanitizer. The existing positive, bound-query, fixed-argument, and numeric safe
+fixtures pass in the full catalog replay.
 Eight PHP taint rules now share `php.web_request_fields` for indexed `$_GET`,
 `$_POST`, and `$_REQUEST` values, with a new framework guard checking that
 each rule retains those request sources. Four Swift SQL injection, command

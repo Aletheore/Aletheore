@@ -77,14 +77,14 @@ rules:
       confidence: MEDIUM
       taint_source_models:
         - ruby.rails_request_params
+        - ruby.process_environment
+      taint_sanitizer_models:
+        - ruby.numeric_scalar
       hint: true
       cwe: "CWE-78"
       fix: "Use a fixed executable and pass user values as separate arguments; avoid interpolated shell command strings."
       references: ["https://owasp.org/www-community/attacks/Command_Injection"]
     message: Request input may reach a shell command; pass validated values as separate arguments.
-    pattern-sources:
-      - pattern-either:
-          - pattern: ENV[...]
     pattern-sinks:
       - pattern-either:
           - pattern: system($CMD)
@@ -94,9 +94,6 @@ rules:
           - pattern: IO.popen($CMD)
     pattern-sanitizers:
       - pattern: Shellwords.escape(...)
-      - pattern-either:
-          - pattern: Integer($VALUE)
-          - pattern: Float($VALUE)
   - id: command-injection-php-hint
     languages: [php]
     mode: taint

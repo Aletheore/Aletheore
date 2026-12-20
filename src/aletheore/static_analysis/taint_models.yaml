@@ -397,6 +397,14 @@ models:
       - pattern-either:
           - pattern: params[...]
           - pattern: request.params[...]
+  ruby.process_environment:
+    pattern-sources:
+      - pattern: ENV[...]
+  ruby.numeric_scalar:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: Integer($VALUE)
+          - pattern: Float($VALUE)
   php.web_request_fields:
     pattern-sources:
       - pattern-either:
