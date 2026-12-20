@@ -662,6 +662,24 @@ def annotate_route_reachable_findings(
             finding["routes"] = matches[:5]
             confidence = str(finding.get("confidence", "")).upper()
             if (
+                finding.get("tool") == "joern"
+                and finding.get("evidence_type") == "cross_file_candidate"
+                and finding.get("request_input_flow") is True
+                and finding.get("category") == "security"
+                and bool(finding.get("cwe"))
+                and confidence == "LOW"
+                and finding.get("test_code") is not True
+                and finding.get("unreachable_module") is not True
+            ):
+                finding["confidence"] = "MEDIUM"
+                finding["hint"] = True
+                finding["route_taint_candidate"] = True
+                finding["confidence_basis"] = (
+                    "Joern request-to-sink CPG path is reachable from a uniquely mapped HTTP route; "
+                    "sanitizer and framework coverage remain bounded"
+                )
+                promoted = True
+            if (
                 finding.get("evidence_type") == "confirmed_flow"
                 and finding.get("request_input_flow") is True
                 and finding.get("category") == "security"

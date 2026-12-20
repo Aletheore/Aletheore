@@ -2080,3 +2080,15 @@ command-injection runners to scan the materialized rule. Both jobs' complete
 positive, safe-control, and parser-shape tests now pass locally (**7 tests**
 total, 4.80 seconds). The helper supports the isolated Semgrep environment's
 `ruamel.yaml` package as well as the application's PyYAML dependency.
+
+### Route-aware confidence for Joern cross-file candidates (2026-12-20)
+
+Joern findings now retain their modeled request-source and intermediate CPG
+locations and explicitly identify the request-to-sink flow. When the sink is
+inside a uniquely mapped route handler or bounded call path from one, its
+confidence advances from LOW to MEDIUM and remains an INFO hint. Syntax-only
+hits, test-code hits, findings from graph-unreachable modules, and flows
+without CWE metadata do not receive this route-aware confidence adjustment.
+The focused route/orchestrator and Joern scanner tests passed (**51 tests**);
+Ruff and `git diff --check` passed. Live Joern integration remains unavailable
+locally because Joern is not installed.

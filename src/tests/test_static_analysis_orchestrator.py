@@ -153,8 +153,14 @@ def test_route_reachable_confirmed_request_flow_is_promoted_and_summary_refreshe
                 "confidence": "MEDIUM", "hint": True, "evidence_type": "confirmed_flow",
                 "request_input_flow": True, "test_code": True,
             },
+            {
+                "tool": "joern", "path": "src/routes.py", "line": 5,
+                "rule_id": "joern-sql", "confidence": "LOW", "hint": True,
+                "evidence_type": "cross_file_candidate", "request_input_flow": True,
+                "category": "security", "cwe": ["CWE-89"],
+            },
         ],
-        "tier_counts": {"HIGH": 0, "MEDIUM": 0, "INFO": 4},
+        "tier_counts": {"HIGH": 0, "MEDIUM": 0, "INFO": 5},
     }
     modules = [{
         "path": "src/routes.py", "imports": [],
@@ -167,7 +173,7 @@ def test_route_reachable_confirmed_request_flow_is_promoted_and_summary_refreshe
 
     annotate_route_reachable_findings(result, modules, endpoints)
 
-    promoted, syntax, environment, test_code = result["findings"]
+    promoted, syntax, environment, test_code, joern = result["findings"]
     assert promoted["route_confirmed_flow"] is True
     assert promoted["confidence"] == "HIGH"
     assert promoted["hint"] is False
@@ -175,14 +181,16 @@ def test_route_reachable_confirmed_request_flow_is_promoted_and_summary_refreshe
     assert syntax["hint"] is True and "route_confirmed_flow" not in syntax
     assert environment["hint"] is True and "route_confirmed_flow" not in environment
     assert test_code["hint"] is True and "route_confirmed_flow" not in test_code
-    assert result["tier_counts"] == {"HIGH": 1, "MEDIUM": 0, "INFO": 3}
+    assert joern["confidence"] == "MEDIUM" and joern["hint"] is True
+    assert joern["route_taint_candidate"] is True and joern["confidence_basis"]
+    assert result["tier_counts"] == {"HIGH": 1, "MEDIUM": 0, "INFO": 4}
 
     downrank_findings_in_unreachable_modules(
         result, {"unreachable_modules": [{"path": "src/routes.py"}]}
     )
     assert promoted["unreachable_module"] is True
     assert promoted["hint"] is True
-    assert result["tier_counts"] == {"HIGH": 0, "MEDIUM": 0, "INFO": 4}
+    assert result["tier_counts"] == {"HIGH": 0, "MEDIUM": 0, "INFO": 5}
 
 
 def test_route_handler_context_uses_real_endpoint_and_import_graph(tmp_path):
