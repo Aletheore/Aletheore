@@ -56,11 +56,11 @@ RealWorld spec routes (44 implementations, 776 routes found), auth only:
 
 | | Start | Framework constructs | + named-middleware resolution | + per-framework enrichers |
 |---|---|---|---|---|
-| Recall on routes that require auth | 7.5% | 14.9% | 22.4% (108 of 483) | 89.9% (434 of 483) |
-| Precision of claims | 97.7% | 97.7% | 98.4% | 98.6% |
+| Recall on routes that require auth | 7.5% | 14.9% | 22.4% (108 of 483) | 94.8% (458 of 483) |
+| Precision of claims | 97.7% | 97.7% | 98.4% | 98.5% |
 | False "required" claims | 0 | 0 | 0 | 1 (Spring app whose config contradicts the spec) |
 
-Still unknown (49 routes): CakePHP, Thorntail, OpenLiberty and UtilMeta declare auth where static reading cannot see it, and Echo's JWT skipper is only read in its method-and-path shape. The 6 true claims on optional routes are implementations that require auth where the spec says optional.
+Still unknown (25 routes): 12 CakePHP routes (auth comes from the CakeDC Api plugin's defaults, not from the repository), and 13 routes where the implementation does not enforce what the spec requires (Drash 5, gominchao 3, Phoenix 2, Slim 1, UtilMeta feed 2). The wrong claims on optional routes are implementations that require auth where the spec says optional.
 
 The remaining unmarked routes mostly list no middleware: auth comes from global security configuration (Spring family), route groups
 or controller constructors (PHP frameworks), router-level wrappers (Axum, Actix, Rocket, Gin, Echo) or factories that return one of

@@ -8889,7 +8889,7 @@ def _enrich_play_action_builders(endpoints: list[dict], repo_path: Path, source_
         controller = controllers.get(call.group(1)[:1].upper() + call.group(1)[1:])
         if not controller:
             continue
-        definition = re.search(r"def\s+" + re.escape(call.group(2)) + r"\b[^=]*=\s*(\w+)\s*\.\s*(?:async|apply)\b", controller)
+        definition = re.search(r"def\s+" + re.escape(call.group(2)) + r"\b[^=]*=\s*\{?\s*(\w+)\s*\.\s*(?:async|apply)\b", controller)
         if not definition:
             continue
         builder = re.search(r"\b" + re.escape(definition.group(1)) + r"\s*:\s*(\w+)", controller)
@@ -8992,6 +8992,107 @@ def _enrich_http4s_authed_routes(endpoints: list[dict], repo_path: Path, source_
             if block.end() - 1 <= offset <= block.end() - 1 + len(end):
                 endpoint["auth"] = {"evidence": ["AuthedRoutes.of"], "source": "http4s AuthedRoutes block", "required": True}
                 break
+
+
+def _enrich_python_decorator_security(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """Python route decorators that carry an OpenAPI-style `security=[{"jwt": [..]}]` argument (UtilMeta and generated clients): a
+    non-empty list means the operation needs credentials, `security=[]` means none. UtilMeta handlers whose signature takes the
+    configured user (`user: User = API.user_config`) require that user unless the annotation is `Optional`."""
+    wanted = [e for e in endpoints if str(e.get("file", "")).endswith(".py") and (e.get("auth") or {}).get("required") is None
+              and e.get("framework") in ("flask", "flask_or_fastapi", "fastapi")]
+    if not wanted:
+        return
+    files: dict[str, list[str]] = {}
+    for endpoint in wanted:
+        rel = endpoint["file"]
+        if rel not in files:
+            data = read_bytes_or_none(repo_path / rel)
+            files[rel] = data.decode(errors="replace").splitlines() if data else []
+        lines = files[rel]
+        start = max(0, int(endpoint.get("line") or 1) - 1)
+        statement = _statement_text(lines, start + 1, 8)
+        head = re.split(r"\n\s*(?:async\s+)?def\s", statement, maxsplit=1)
+        security = re.search(r"\bsecurity\s*=\s*\[(.*?)\]\s*[,)]", head[0], re.S)
+        if security:
+            endpoint["auth"] = {"evidence": [f"security=[{security.group(1).strip()}]"], "source": "decorator security requirement", "required": bool(security.group(1).strip())}
+            continue
+        signature = ""
+        first = next((i for i in range(start, min(len(lines), start + 6)) if re.match(r"\s*(?:async\s+)?def\s", lines[i])), None)
+        for index in range(first if first is not None else start, min(len(lines), (first or start) + 6)):
+            signature += lines[index] + "\n"
+            if re.search(r"\)\s*(?:->[^:]+)?:\s*(?:#.*)?$", lines[index]):
+                break
+        if first is None:
+            signature = ""
+        configured = re.search(r"\b\w+\s*:\s*([^=,]+?)\s*=\s*\w+\.user_config\b", signature)
+        if configured:
+            endpoint["auth"] = {"evidence": [configured.group(0).strip()], "source": "handler requires the configured user", "required": False if re.match(r"Optional\b|.*\|\s*None", configured.group(1).strip()) else True}
+
+
+_JAVA_METHOD = re.compile(r"(?:^|\n)[ \t]*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|protected|private|static|final|synchronized|override|open|suspend)\s+)*(?:fun\s+|[\w<>\[\],.? ]+?\s+)(\w+)\s*\([^;{}]*?\)\s*(?:throws\s+[\w., ]+)?(?::\s*[\w<>?.]+\s*)?\{")
+_AUTH_GATE_THROW = re.compile(r"throw\s+(?:new\s+)?\w*(?:NotAuthenticated|Unauthenticated|Unauthorized|AuthenticationRequired|NotLoggedIn)\w*", re.I)
+
+
+def _enrich_java_gate_calls(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """A JVM handler (or the class implementing its interface) that calls, within three hops through uniquely named methods, a
+    "gate" method (`authorization.requireLogin()`) which throws a not-authenticated exception when there is no principal."""
+    wanted = [e for e in endpoints if str(e.get("file", "")).endswith((".java", ".kt")) and (e.get("auth") or {}).get("required") is None
+              and e.get("handler") and e.get("handler") != "unknown" and e.get("framework") in ("jaxrs", "spring", "micronaut", "javalin", "quarkus", "helidon")]
+    if not wanted:
+        return
+    methods: dict[str, list[tuple[str, str]]] = {}
+    texts: dict[str, str] = {}
+    for path in source_paths:
+        if path.suffix not in (".java", ".kt") or "/test/" in str(path):
+            continue
+        data = read_bytes_or_none(path)
+        if not data or len(data) > 400_000:
+            continue
+        text = data.decode(errors="replace")
+        rel = _rel(repo_path, path)
+        texts[rel] = text
+        for match in _JAVA_METHOD.finditer(text):
+            if match.group(1) in ("if", "for", "while", "switch", "catch", "synchronized", "return", "new"):
+                continue
+            methods.setdefault(match.group(1), []).append((rel, _matching_brace_text(text, match.end() - 1)))
+    gates = {name for name, defs in methods.items() if defs and all(_AUTH_GATE_THROW.search(body) and re.search(r"null|principal|authenticated|loggedIn|token|user", body, re.I) for _, body in defs)}
+    if not gates:
+        return
+    for endpoint in wanted:
+        handler = str(endpoint["handler"])
+        iface = Path(endpoint["file"]).stem
+        starts = [body for rel, body in methods.get(handler, []) if rel == endpoint["file"] or re.search(r"(?:implements|extends|:)\s*[\w, .<>]*\b" + re.escape(iface) + r"\b", texts.get(rel, ""))]
+        seen: set[tuple[str, str]] = set()
+        frontier = [(body, texts.get(rel, "")) for rel, body in methods.get(handler, []) if rel == endpoint["file"] or re.search(r"(?:implements|extends|:)\s*[\w, .<>]*\b" + re.escape(iface) + r"\b", texts.get(rel, ""))]
+        found = False
+        for _ in range(4):
+            nxt: list[tuple[str, str]] = []
+            for body, owner_text in frontier:
+                for receiver, name in re.findall(r"\b(?:(\w+)\.)?(\w+)\s*\(", body):
+                    if name in gates:
+                        endpoint["auth"] = {"evidence": [f"{name}() throws when unauthenticated"], "source": "handler reaches an authentication gate", "required": True}
+                        found = True
+                        break
+                    candidates: list[tuple[str, str]] = []
+                    declared = re.search(r"\b([A-Z]\w*)(?:<[^>]*>)?\s+" + re.escape(receiver) + r"\b", owner_text) if receiver else None
+                    if declared:
+                        kind = declared.group(1)
+                        for rel, body2 in methods.get(name, []):
+                            if re.search(r"(?:implements|extends|:)\s*[\w, .<>]*\b" + re.escape(kind) + r"\b", texts.get(rel, "")) or Path(rel).stem == kind:
+                                candidates.append((body2, texts.get(rel, "")))
+                    elif not receiver and len(methods.get(name, [])) == 1 and name != handler:
+                        rel, body2 = methods[name][0]
+                        candidates.append((body2, texts.get(rel, "")))
+                    for candidate in candidates:
+                        key = (name, candidate[0][:80])
+                        if key not in seen:
+                            seen.add(key)
+                            nxt.append(candidate)
+                if found:
+                    break
+            if found or not nxt:
+                break
+            frontier = nxt
 
 
 def _enrich_spring_advice_statuses(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
@@ -9816,6 +9917,8 @@ def map_api_endpoints(
     _enrich_vapor_middlewares(endpoints, repo_path, source_paths)
     _enrich_http4s_authed_routes(endpoints, repo_path, source_paths)
     _enrich_moleculer_action_auth(endpoints, repo_path, source_paths)
+    _enrich_python_decorator_security(endpoints, repo_path, source_paths)
+    _enrich_java_gate_calls(endpoints, repo_path, source_paths)
 
     named_candidates: list[str] = []
     for endpoint in endpoints:
