@@ -2729,6 +2729,17 @@ JavaScript/TypeScript. Positive, safe-control, and CLI-path tests passed
 chains split across statements, and nonstandard process wrappers are not
 modeled.
 
+### Aletheore-native Go shell-command flow (2026-12-21)
+
+The Go route graph now follows handler parameters across resolved package
+calls into `os/exec.Command` and `CommandContext` when the executable and shell
+mode are explicit (`sh`/`bash`/`zsh`/`cmd`/`powershell` with `-c`, `/c`, or
+`-Command`). Direct execution of a fixed program with a tainted argument
+remains quiet. Findings carry CWE-78 and export under
+`request-input-to-command-injection`. Positive, direct-argument safe-control,
+and CLI integration tests passed (**3 passed**); Ruff and `git diff --check`
+passed. Aliased exec packages and nonstandard shell wrappers are not modeled.
+
 ### Aletheore-native Java shell-command flow (2026-12-21)
 
 The Java route graph now follows request values through resolved calls into

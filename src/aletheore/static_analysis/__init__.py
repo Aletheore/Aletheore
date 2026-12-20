@@ -465,6 +465,7 @@ def annotate_route_reachable_findings(
                             "python-graph-cross-file-command-injection",
                             "javascript-graph-cross-file-command-injection",
                             "java-graph-cross-file-command-injection",
+                            "go-graph-cross-file-command-injection",
                             "rust-graph-cross-file-command-injection",
                         }
                         else "request-input-to-sql"

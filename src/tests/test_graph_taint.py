@@ -890,6 +890,58 @@ def test_go_graph_taint_keeps_parameterized_query_quiet(tmp_path):
     assert skipped == []
 
 
+def test_go_graph_taint_follows_route_parameter_to_cross_file_shell_command(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(command string) { db.Run(command) }\n',
+        'import "os/exec"\nfunc Run(value string) { exec.Command("sh", "-c", value).Run() }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/run/{command}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "go-graph-cross-file-command-injection"
+    assert finding["cwe"] == ["CWE-78"]
+    assert finding["path"] == "db/db.go" and finding["line"] == 3
+
+
+def test_go_graph_taint_keeps_direct_exec_command_arguments_quiet(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(command string) { db.Run(command) }\n',
+        'import "os/exec"\nfunc Run(value string) { exec.Command("tool", value).Run() }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/run/{command}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_go_native_graph_command_flow_is_mapped_to_cli_dataflow(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(command string) { db.Run(command) }\n',
+        'import "os/exec"\nfunc Run(value string) { exec.Command("sh", "-c", value).Run() }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "api.go", "handler": "Handler", "path": "/run/{command}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["go"]))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "go-graph-cross-file-command-injection"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-command-injection"
+
+
 def test_go_graph_taint_follows_query_context_sql_argument(tmp_path):
     repo = _go_repo(
         tmp_path,

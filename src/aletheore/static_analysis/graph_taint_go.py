@@ -194,6 +194,21 @@ def _go_is_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
     )
 
 
+def _go_is_command_sink(function: _Function, call, tainted: set[str]) -> bool:
+    qualified = _text(function.source, call.child_by_field_name("function"))
+    if qualified not in {"exec.Command", "exec.CommandContext"}:
+        return False
+    args = _go_arguments(call)
+    offset = 1 if qualified.endswith("CommandContext") else 0
+    if len(args) <= offset + 2:
+        return False
+    executable = _text(function.source, args[offset]).strip().strip('`"\'').casefold()
+    shell_flag = _text(function.source, args[offset + 1]).strip().strip('`"\'').casefold()
+    return executable in {"sh", "bash", "zsh", "cmd", "powershell"} and shell_flag in {"-c", "/c", "-command"} and any(
+        _contains_identifier(arg, function.source, tainted) for arg in args[offset + 2:]
+    )
+
+
 def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, endpoints: list[dict]) -> tuple[list[dict], list[dict]]:
     if call_graph is None:
         return [], [{"reason": "Aletheore call graph is unavailable for Go graph-taint analysis"}]
@@ -229,10 +244,15 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
                     tainted = _go_tainted_names_at(current, set(seed_names), sink.start_byte)
                     sql_flow = _go_is_sql_sink(current, sink, tainted)
                     ssrf_flow = _go_is_ssrf_sink(current, sink, tainted)
-                    if not sql_flow and not ssrf_flow:
+                    command_flow = _go_is_command_sink(current, sink, tainted)
+                    if not sql_flow and not ssrf_flow and not command_flow:
                         continue
                     line = sink.start_point[0] + 1
-                    rule_id = "go-graph-cross-file-ssrf" if ssrf_flow else "go-graph-cross-file-sql-injection"
+                    rule_id = (
+                        "go-graph-cross-file-ssrf" if ssrf_flow else
+                        "go-graph-cross-file-command-injection" if command_flow else
+                        "go-graph-cross-file-sql-injection"
+                    )
                     identity = (current.path, line, root.path, source_line, rule_id)
                     if identity in seen:
                         continue
@@ -241,15 +261,17 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
                         "tool": "aletheore_graph", "rule_id": rule_id,
                         "rule_name": (
                             "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
-                            if ssrf_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                            if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
+                            if command_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-89"],
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "message": (
                             "Request-derived Go input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
-                            if ssrf_flow else "Request-derived Go input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
+                            if ssrf_flow else "Request-derived Go input reaches shell execution through Aletheore's resolved cross-file call graph; avoid shell interpreters or pass validated arguments separately."
+                            if command_flow else "Request-derived Go input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
                         ),
                         "flow_source": {"file": root.path, "line": source_line}, "flow_hops": list(hops),
                     })
