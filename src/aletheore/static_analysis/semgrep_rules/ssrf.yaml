@@ -11,33 +11,15 @@ rules:
       cwe: "CWE-918"
       category: security
       confidence: MEDIUM
+      taint_source_models:
+        - python.flask_request
+        - python.django_request
+        - python.fastapi_request
+        - python.interactive_input
       hint: true
       fix: "Validate destination host and scheme against an allowlist, disable or revalidate redirects, and guard private-network destinations."
       references: ["https://owasp.org/www-community/attacks/Server_Side_Request_Forgery", "https://cwe.mitre.org/data/definitions/918.html"]
     message: Untrusted input may control an outbound URL; validate destinations and redirects against an allowlist.
-    pattern-sources:
-      - pattern-either:
-          - pattern: request.args.get(...)
-          - pattern: request.args[...]
-          - pattern: request.form.get(...)
-          - pattern: request.form[...]
-          - pattern: request.values.get(...)
-          - pattern: request.values[...]
-          - pattern: request.json[...]
-          - pattern: request.get_json(...)
-          - pattern: request.data.get(...)
-          - pattern: request.data[...]
-          - pattern: $REQ.data.get(...)
-          - pattern: $REQ.data[...]
-          - pattern: request.GET.get(...)
-          - pattern: request.POST.get(...)
-          - pattern: request.GET[...]
-          - pattern: request.POST[...]
-          - pattern: $REQ.query_params.get(...)
-          - pattern: $REQ.path_params.get(...)
-          - pattern: $REQ.query_params[...]
-          - pattern: $REQ.path_params[...]
-          - pattern: input(...)
     pattern-sinks:
       - pattern-either:
           - pattern: requests.$METHOD($URL, ...)

@@ -149,6 +149,7 @@ aletheore = [
     "manual/*.md",
     "data/*.json",
     "static_analysis/semgrep_rules/*.yaml",
+    "static_analysis/taint_models.yaml",
     "static_analysis/joern_queries/*.sc",
     "skills/**/*",
     "scip/locks/*/*.json",

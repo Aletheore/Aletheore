@@ -6,6 +6,14 @@ rules:
     metadata:
       category: security
       confidence: MEDIUM
+      taint_source_models:
+        - python.flask_request
+        - python.django_request
+        - python.fastapi_request
+        - python.interactive_input
+        - python.process_environment
+      taint_sanitizer_models:
+        - python.numeric_scalar
       cwe: "CWE-78"
       references:
         - https://owasp.org/www-community/attacks/Command_Injection
@@ -13,32 +21,6 @@ rules:
     message: >
       Untrusted input reaches a shell command. Use a fixed executable with
       separately validated arguments, and avoid shell=True.
-    pattern-sources:
-      - pattern-either:
-          - pattern: input(...)
-          - pattern: request.args.get(...)
-          - pattern: request.form.get(...)
-          - pattern: request.values.get(...)
-          - pattern: request.values[...]
-          - pattern: request.json[...]
-          - pattern: request.data.get(...)
-          - pattern: request.data[...]
-          - pattern: $REQ.data.get(...)
-          - pattern: $REQ.data[...]
-          - pattern: request.GET.get(...)
-          - pattern: request.POST.get(...)
-          - pattern: request.GET[...]
-          - pattern: request.POST[...]
-          - pattern: $REQ.query_params.get(...)
-          - pattern: $REQ.path_params.get(...)
-          - pattern: $REQ.query_params[...]
-          - pattern: $REQ.path_params[...]
-          - pattern: request.args[...]
-          - pattern: request.form[...]
-          - pattern: sys.argv[...]
-          - pattern: os.environ.get(...)
-          - pattern: os.environ[...]
-          - pattern: os.getenv(...)
     pattern-sinks:
       - pattern-either:
           - pattern: os.system($CMD)
@@ -47,6 +29,3 @@ rules:
           - pattern: asyncio.create_subprocess_shell($CMD, ...)
     pattern-sanitizers:
       - pattern: shlex.quote(...)
-      - pattern-either:
-          - pattern: int($VALUE)
-          - pattern: float($VALUE)

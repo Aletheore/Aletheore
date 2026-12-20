@@ -26,6 +26,7 @@ from aletheore.static_analysis._exclusions import count_real_files, excluded_dir
 logger = logging.getLogger(__name__)
 
 _CUSTOM_RULES_DIR = Path(__file__).parent / "semgrep_rules"
+_TAINT_MODELS_PATH = Path(__file__).with_name("taint_models.yaml")
 
 # Real bug found by an independent benchmark run the same night: a flat
 # 180s (this package's original default) was fast enough for this repo's
@@ -153,6 +154,8 @@ def _semgrep_cache_version(binary: str, repo_path: Path) -> str | None:
         Path(__file__).with_name("_exclusions.py"),
         Path(__file__).parents[1] / "repo_config.py",
         Path(__file__).parents[1] / "file_cache.py",
+        Path(__file__).with_name("taint_models.py"),
+        _TAINT_MODELS_PATH,
         *_CUSTOM_RULES_DIR.glob("*.yaml"),
     ]
     for path in code_dependencies:
@@ -614,7 +617,7 @@ def _run_incremental_semgrep(binary: str, repo_path: Path, timeout: int, plan: d
         targets = [str(path) for path, _relative in local_targets]
         local_payload, error = _run_semgrep_payload(
             binary,
-            [str(_CUSTOM_RULES_DIR)],
+            [str(plan.get("custom_rules_dir") or _CUSTOM_RULES_DIR)],
             targets,
             repo_path,
             remaining,
@@ -658,11 +661,24 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
         logger.warning("semgrep custom rules not found at %s; running registry rules only", _CUSTOM_RULES_DIR)
     custom_rule_metadata = _custom_rule_metadata()
     custom_rule_ids = set(custom_rule_metadata)
+    custom_rules_dir = _CUSTOM_RULES_DIR
+    if has_custom_rules:
+        from aletheore.static_analysis.taint_models import materialize_semgrep_rules
+
+        try:
+            custom_rules_dir = materialize_semgrep_rules(_CUSTOM_RULES_DIR, _TAINT_MODELS_PATH)
+        except (OSError, ValueError, yaml.YAMLError) as exc:
+            return {
+                "checked": False,
+                "reason": f"Semgrep taint model compilation failed: {exc}",
+                "findings": [],
+            }
     cache_plan = _prepare_semgrep_cache(repo_path, binary) if has_custom_rules else None
     if cache_plan and cache_plan["incremental"]:
+        cache_plan["custom_rules_dir"] = custom_rules_dir
         payload, error = _run_incremental_semgrep(binary, repo_path, timeout, cache_plan)
     else:
-        configs = ["auto", str(_CUSTOM_RULES_DIR)] if has_custom_rules else ["auto"]
+        configs = ["auto", str(custom_rules_dir)] if has_custom_rules else ["auto"]
         payload, error = _run_semgrep_payload(binary, configs, [str(repo_path)], repo_path, timeout)
     if error:
         return {

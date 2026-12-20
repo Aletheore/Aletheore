@@ -1604,6 +1604,25 @@ hint and does not prove that the parsed value is deeply nested or untrusted.
 The full Semgrep fixture replay passed (**1 passed**) with all marked lines
 matching. The full 13-test deterministic catalog module is being rerun.
 
+### Shared Python source and sanitizer models
+
+Added a declarative per-framework Python taint model registry and a compiler
+that expands model references before Semgrep runs. Python path traversal, SQL
+injection, command injection, SSRF, and header/log injection now share Flask,
+Django/DRF, and FastAPI request sources; SQL and command injection share the
+explicit integer/float scalar sanitizer. Command injection retains its
+rule-specific `shlex.quote` sanitizer. The deterministic fixture runner uses
+the same compiled catalog as the scanner, and the local cache fingerprint
+includes both the model registry and compiler. The model registry is included
+in wheel package data.
+
+The model compiler has deterministic output and rejects unknown model names.
+Targeted scanner/model and package-data tests passed (**49 tests**). The full
+deterministic Semgrep catalog passed (**13 tests**) with compiled rules,
+including framework-source and sanitizer assertions. This centralizes only
+the migrated Python rule families; other languages and Python rules remain
+independently modeled and are not covered by this change.
+
 ### Cross-file taint and rule maturity status
 
 The shipped Semgrep OSS engine performs taint analysis within a single file

@@ -1,0 +1,72 @@
+models:
+  python.flask_request:
+    pattern-sources:
+      - pattern-either:
+          - pattern: request.args.get(...)
+          - pattern: request.args[...]
+          - pattern: request.form.get(...)
+          - pattern: request.form[...]
+          - pattern: request.values.get(...)
+          - pattern: request.values[...]
+          - pattern: request.json[...]
+          - pattern: request.get_json(...)
+          - pattern: request.headers.get(...)
+          - pattern: request.data.get(...)
+          - pattern: request.data[...]
+  python.django_request:
+    pattern-sources:
+      - pattern-either:
+          - pattern: request.GET.get(...)
+          - pattern: request.POST.get(...)
+          - pattern: request.GET[...]
+          - pattern: request.POST[...]
+          - pattern: $REQ.data.get(...)
+          - pattern: $REQ.data[...]
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              def $HANDLER($REQUEST, ..., $PARAM, ...):
+                ...
+          - metavariable-regex:
+              metavariable: $REQUEST
+              regex: "^(?:request|req)$"
+  python.fastapi_request:
+    pattern-sources:
+      - pattern-either:
+          - pattern: $REQ.query_params.get(...)
+          - pattern: $REQ.path_params.get(...)
+          - pattern: $REQ.query_params[...]
+          - pattern: $REQ.path_params[...]
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              @$APP.$METHOD(...)
+              def $HANDLER(..., $PARAM, ...):
+                ...
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: "^(?:route|get|post|put|patch|delete|api_route)$"
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              @$APP.$METHOD(...)
+              async def $HANDLER(..., $PARAM, ...):
+                ...
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: "^(?:route|get|post|put|patch|delete|api_route)$"
+  python.interactive_input:
+    pattern-sources:
+      - pattern: input(...)
+  python.process_environment:
+    pattern-sources:
+      - pattern-either:
+          - pattern: sys.argv[...]
+          - pattern: os.environ.get(...)
+          - pattern: os.environ[...]
+          - pattern: os.getenv(...)
+  python.numeric_scalar:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: int($VALUE)
+          - pattern: float($VALUE)

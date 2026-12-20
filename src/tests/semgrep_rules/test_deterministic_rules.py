@@ -12,6 +12,7 @@ import pytest
 import yaml
 
 from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION
+from aletheore.static_analysis.taint_models import materialize_semgrep_rules
 
 ROOT = Path(__file__).resolve().parents[2]
 RULES = ROOT / "aletheore" / "static_analysis" / "semgrep_rules"
@@ -1676,10 +1677,13 @@ def test_high_traffic_taint_classes_cover_every_supported_source_language():
     )
 
 
-def test_high_traffic_rules_keep_the_named_framework_request_sources():
+def test_high_traffic_rules_keep_the_named_framework_request_sources(tmp_path):
+    compiled = materialize_semgrep_rules(
+        RULES, ROOT / "aletheore" / "static_analysis" / "taint_models.yaml", tmp_path / "compiled-rules"
+    )
     rules = {
         rule["id"]: rule
-        for rule_file in RULES.glob("*.yaml")
+        for rule_file in compiled.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     }
     framework_rules = {
@@ -1767,10 +1771,13 @@ def test_high_traffic_rules_keep_the_named_framework_request_sources():
     assert "@RequestBody" in spring_ssrf_sources
 
 
-def test_sql_taint_rules_declare_numeric_sanitizers():
+def test_sql_taint_rules_declare_numeric_sanitizers(tmp_path):
+    compiled = materialize_semgrep_rules(
+        RULES, ROOT / "aletheore" / "static_analysis" / "taint_models.yaml", tmp_path / "compiled-rules"
+    )
     rules = {
         rule["id"]: rule
-        for rule_file in RULES.glob("*.yaml")
+        for rule_file in compiled.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
         if rule.get("mode") == "taint"
         and rule["id"].startswith("sql-injection-")
@@ -1985,6 +1992,9 @@ def test_rules_without_flow_proof_are_classified_as_review_hints():
 def test_all_deterministic_rules_match_only_their_marked_lines(tmp_path):
     scan_fixtures = tmp_path / "fixtures"
     shutil.copytree(FIXTURES, scan_fixtures)
+    compiled_rules = materialize_semgrep_rules(
+        RULES, ROOT / "aletheore" / "static_analysis" / "taint_models.yaml", tmp_path / "compiled-rules"
+    )
     env = dict(os.environ)
     env.pop("SEMGREP_APP_TOKEN", None)
     env.update(
@@ -2004,7 +2014,7 @@ def test_all_deterministic_rules_match_only_their_marked_lines(tmp_path):
             shutil.which("semgrep"),
             "scan",
             "--config",
-            str(RULES),
+            str(compiled_rules),
             "--metrics=off",
             "--disable-version-check",
             "--strict",
