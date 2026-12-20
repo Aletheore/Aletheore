@@ -2509,3 +2509,9 @@ complete.
 - Added a Go adapter using Aletheore's resolved package and method call edges, complementing the existing Go deep-analysis path. It seeds route-template parameters and common net/http/Gin/Echo/Fiber request-value patterns, then follows explicit argument transfers into SQL calls.
 - Supports `database/sql` query/exec/prepare forms including context variants, and GORM-style `Raw`. Tests cover cross-file route input, context-query argument position, a bound-parameter control, and CLI dataflow integration. The combined graph-taint and orchestrator selection passes 60 tests.
 - Go coverage remains bounded to direct argument and simple assignment flow; receiver/field aliases, broader framework sources/sanitizers, and held-out precision are open. Native adapters for the remaining supported languages are still required.
+
+### Aletheore-native PHP cross-file SQL candidates (2026-12-21)
+
+- Added PHP graph taint over resolved function and method edges. It recognizes request superglobals and request-object input patterns, seeds route-template handler arguments, and follows explicit PHP variable arguments into SQL query APIs.
+- Positive route-to-query, prepared-query control, and CLI dataflow integration tests were added. The PHP target lookup accounts for the extractor's unqualified method callee names while requiring a unique same-file definition.
+- This adapter does not yet model framework-specific request wrappers, query builders, aliases, prepared-statement execution sequences, or broad sanitizer behavior. The remaining supported languages and held-out validation remain outstanding.

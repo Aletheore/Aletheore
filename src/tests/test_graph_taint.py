@@ -9,6 +9,7 @@ from aletheore.static_analysis.graph_taint_javascript import find_javascript_gra
 from aletheore.static_analysis.graph_taint_java import find_java_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_csharp import find_csharp_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_go import find_go_graph_sql_candidates
+from aletheore.static_analysis.graph_taint_php import find_php_graph_sql_candidates
 import aletheore.static_analysis.graph_taint as graph_taint
 
 
@@ -475,3 +476,60 @@ def test_go_graph_taint_is_integrated_into_route_dataflow(tmp_path):
     finding, = evidence["findings"]
     assert finding["rule_id"] == "go-graph-cross-file-sql-injection"
     assert evidence["dataflow_paths"][0]["sink"] == {"file": "db/db.go", "line": 2}
+
+
+def _php_repo(tmp_path: Path, handler: str, helper: str) -> Path:
+    (tmp_path / "Controller.php").write_text("<?php\n" + handler, encoding="utf-8")
+    (tmp_path / "Db.php").write_text("<?php\n" + helper, encoding="utf-8")
+    return tmp_path
+
+
+def test_php_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($itemId) { Db::run($itemId); } }\n',
+        'class Db { public static function run($value) { $pdo->query("SELECT * FROM items WHERE id=" . $value); } }\n',
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/items/{itemId}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "php-graph-cross-file-sql-injection"
+    assert finding["path"] == "Db.php"
+
+
+def test_php_graph_taint_keeps_prepared_query_quiet(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($itemId) { Db::run($itemId); } }\n',
+        'class Db { public static function run($value) { $pdo->prepare("SELECT * FROM items WHERE id = ?"); } }\n',
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/items/{itemId}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_php_graph_taint_is_integrated_into_route_dataflow(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($itemId) { Db::run($itemId); } }\n',
+        'class Db { public static function run($value) { $pdo->query("SELECT * FROM items WHERE id=" . $value); } }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.php", "handler": "Controller::handler", "path": "/items/{itemId}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["php"]))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "php-graph-cross-file-sql-injection"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-sql"

@@ -239,10 +239,10 @@ def _route_functions(
         path, handler = endpoint.get("file"), endpoint.get("handler")
         if not isinstance(path, str) or not isinstance(handler, str):
             continue
-        terminal = re.split(r"[.#:]", handler)[-1]
+        terminal = re.split(r"[.#:\\\\]", handler)[-1]
         matches = [
             item for (file_path, name), values in functions.items()
-            if file_path == path and name.rsplit(".", 1)[-1] == terminal
+            if file_path == path and re.split(r"[.#:\\\\]", name)[-1] == terminal
             for item in values
         ]
         if len(matches) == 1:
@@ -260,7 +260,7 @@ def _route_parameter_names(function: _Function, endpoints: list[dict]) -> set[st
         route = endpoint.get("path")
         if not isinstance(handler, str) or not isinstance(route, str):
             continue
-        if re.split(r"[.#:]", handler)[-1] != function.name.rsplit(".", 1)[-1]:
+        if re.split(r"[.#:\\\\]", handler)[-1] != re.split(r"[.#:\\\\]", function.name)[-1]:
             continue
         route_names = {next(group for group in match.groups() if group) for match in _ROUTE_PARAMETER.finditer(route)}
         names.update(route_names.intersection(function.parameters))

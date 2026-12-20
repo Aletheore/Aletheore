@@ -1,0 +1,250 @@
+"""Bounded Aletheore-native PHP cross-file SQL candidates."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from tree_sitter import Parser
+
+from aletheore.call_edges.model import CallEdge, CallGraph
+from aletheore.safe_io import read_bytes_or_none
+from aletheore.scanner.graph import PHP_LANGUAGE, _iter_source_files
+from aletheore.static_analysis.graph_taint import (
+    _Function,
+    _MAX_AST_NODES_PER_FILE,
+    _MAX_CALL_EDGES,
+    _MAX_FLOW_STATES,
+    _MAX_PYTHON_FILE_BYTES,
+    _MAX_PYTHON_FILES,
+    _SQL_LITERAL,
+    _route_parameter_names,
+    _route_functions,
+    _text,
+    _walk,
+)
+
+_PHP_FUNCTIONS = {"function_definition", "method_declaration"}
+_PHP_CALLS = {"function_call_expression", "member_call_expression", "nullsafe_member_call_expression", "scoped_call_expression"}
+_PHP_SOURCE = re.compile(
+    r"(?:\$_(?:GET|POST|REQUEST|COOKIE|FILES)\b|\bfilter_input\s*\(\s*INPUT_(?:GET|POST|COOKIE)\b"
+    r"|\b(?:request|req)\s*(?:->|\.)\s*(?:query|request|input|all|get)\b)",
+    re.IGNORECASE,
+)
+_PHP_SQL_SINKS = {"query", "exec", "prepare", "mysqli_query", "pg_query", "sqlite_query", "select"}
+
+
+def _php_name(node, source: bytes) -> str:
+    name = node.child_by_field_name("name")
+    if name is None:
+        function = node.child_by_field_name("function")
+        name = function
+    if name is None:
+        return ""
+    raw = _text(source, name).lstrip("\\")
+    return raw.rsplit("\\", 1)[-1].rsplit("->", 1)[-1].rsplit("::", 1)[-1].lstrip("$")
+
+
+def _php_qualified_name(node, source: bytes) -> str:
+    simple = _php_name(node, source)
+    if node.type != "method_declaration":
+        return simple
+    current = node.parent
+    while current is not None:
+        if current.type in {"class_declaration", "trait_declaration", "enum_declaration"}:
+            name = current.child_by_field_name("name")
+            if name is not None:
+                return f"{_text(source, name)}.{simple}"
+        current = current.parent
+    return simple
+
+
+def _php_parameters(node, source: bytes) -> tuple[str, ...]:
+    params = node.child_by_field_name("parameters")
+    if params is None:
+        return ()
+    names = []
+    for parameter in params.named_children:
+        name = parameter.child_by_field_name("name")
+        if name is not None:
+            names.append(_text(source, name).lstrip("$"))
+    return tuple(names)
+
+
+def _php_functions(repo_path: Path):
+    indexed: dict[tuple[str, str], list[_Function]] = {}
+    skipped: list[dict] = []
+    parser = Parser(PHP_LANGUAGE)
+    files_seen = 0
+    for path in _iter_source_files(repo_path):
+        if path.suffix != ".php":
+            continue
+        files_seen += 1
+        relative = path.relative_to(repo_path).as_posix()
+        if files_seen > _MAX_PYTHON_FILES:
+            skipped.append({"reason": f"PHP graph-taint pass reached its {_MAX_PYTHON_FILES}-file limit"})
+            break
+        source = read_bytes_or_none(path, max_bytes=_MAX_PYTHON_FILE_BYTES)
+        if source is None:
+            skipped.append({"path": relative, "reason": "PHP file was unreadable or exceeded the graph-taint size limit"})
+            continue
+        tree = parser.parse(source)
+        if tree.root_node.has_error:
+            skipped.append({"path": relative, "reason": "PHP file did not parse cleanly for graph-taint analysis"})
+            continue
+        if sum(1 for _ in _walk(tree.root_node)) > _MAX_AST_NODES_PER_FILE:
+            skipped.append({"path": relative, "reason": f"PHP AST exceeded its {_MAX_AST_NODES_PER_FILE}-node graph-taint limit"})
+            continue
+        for node in _walk(tree.root_node):
+            if node.type not in _PHP_FUNCTIONS:
+                continue
+            body = node.child_by_field_name("body")
+            scoped = tuple(_walk(body)) if body is not None else ()
+            fn = _Function(
+                relative, _php_qualified_name(node, source), node.start_point[0] + 1,
+                node, source, _php_parameters(node, source),
+                tuple(sorted((item for item in scoped if item.type == "assignment_expression"), key=lambda item: item.start_byte)),
+                tuple(sorted((item for item in scoped if item.type in _PHP_CALLS), key=lambda item: item.start_byte)),
+            )
+            indexed.setdefault(fn.key, []).append(fn)
+    return indexed, skipped
+
+
+def _php_is_source(node, source: bytes) -> bool:
+    return bool(_PHP_SOURCE.search(_text(source, node)))
+
+
+def _php_contains(node, source: bytes, names: set[str]) -> bool:
+    for current in _walk(node):
+        if current.type == "variable_name" and _text(source, current).lstrip("$") in names:
+            return True
+    return False
+
+
+def _php_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None) -> set[str]:
+    names = set(seeds)
+    for assignment in function.assignments:
+        if before_byte is not None and assignment.start_byte >= before_byte:
+            break
+        left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
+        if left is None or right is None or left.type != "variable_name":
+            continue
+        name = _text(function.source, left).lstrip("$")
+        if _php_is_source(right, function.source) or _php_contains(right, function.source, names):
+            names.add(name)
+        else:
+            names.discard(name)
+    return names
+
+
+def _php_arguments(call):
+    args = call.child_by_field_name("arguments")
+    return list(args.named_children) if args is not None else []
+
+
+def _php_call_name(call, source: bytes) -> str:
+    name = call.child_by_field_name("name")
+    if name is not None:
+        return _text(source, name).lstrip("$")
+    function = call.child_by_field_name("function")
+    return _text(source, function).lstrip("\\").rsplit("\\", 1)[-1].lstrip("$") if function is not None else ""
+
+
+def _php_edge_call(function: _Function, edge: CallEdge):
+    possible = []
+    for call in function.calls:
+        name_node = call.child_by_field_name("name") or call.child_by_field_name("function")
+        if name_node is None or name_node.start_point[0] + 1 != edge.line or _php_call_name(call, function.source).lower() != edge.callee.rsplit(".", 1)[-1].lower():
+            continue
+        if edge.col and name_node.start_point[1] != edge.col:
+            continue
+        possible.append(call)
+    return possible[0] if len(possible) == 1 else None
+
+
+def _php_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
+    if _php_call_name(call, function.source).lower() not in _PHP_SQL_SINKS:
+        return False
+    args = _php_arguments(call)
+    if not args:
+        return False
+    query = args[0]
+    if not (_php_is_source(query, function.source) or _php_contains(query, function.source, tainted)):
+        return False
+    return any(node.type in {"string", "encapsed_string", "string_content"} and _SQL_LITERAL.search(_text(function.source, node)) for node in _walk(query))
+
+
+def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, endpoints: list[dict]) -> tuple[list[dict], list[dict]]:
+    if call_graph is None:
+        return [], [{"reason": "Aletheore call graph is unavailable for PHP graph-taint analysis"}]
+    if "php" in set(getattr(call_graph, "failed_languages", ())):
+        return [], [{"reason": "Aletheore PHP call-graph extraction failed"}]
+    edges = [edge for edge in call_graph.edges if edge.confidence == "resolved"]
+    if len(edges) > _MAX_CALL_EDGES:
+        return [], [{"reason": f"PHP graph-taint pass exceeded its {_MAX_CALL_EDGES}-edge limit"}]
+    functions, skipped = _php_functions(repo_path)
+    unique = {key: values[0] for key, values in functions.items() if len(values) == 1}
+    outgoing: dict[tuple[str, str], list[CallEdge]] = {}
+    for edge in edges:
+        outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
+    findings: list[dict] = []
+    seen = set()
+    states_seen = set()
+    for root in _route_functions(functions, endpoints):
+        body = root.node.child_by_field_name("body")
+        sources = [node for node in _walk(body) if node.type in _PHP_CALLS | {"variable_name", "member_access_expression"} and _php_is_source(node, root.source)] if body is not None else []
+        route_params = _route_parameter_names(root, endpoints)
+        if not sources and not route_params:
+            continue
+        source_line = min((node.start_point[0] + 1 for node in sources), default=root.line)
+        pending: list[tuple[_Function, frozenset[str], tuple[dict, ...]]] = [(root, frozenset(route_params), ())]
+        while pending and len(states_seen) < _MAX_FLOW_STATES:
+            current, seed_names, hops = pending.pop()
+            state = (current.key, seed_names, root.path, source_line)
+            if state in states_seen:
+                continue
+            states_seen.add(state)
+            if current.path != root.path or any(hop["file"] != root.path for hop in hops):
+                for sink in current.calls:
+                    tainted = _php_tainted_names_at(current, set(seed_names), sink.start_byte)
+                    if not _php_is_sql_sink(current, sink, tainted):
+                        continue
+                    line = sink.start_point[0] + 1
+                    identity = (current.path, line, root.path, source_line)
+                    if identity in seen:
+                        continue
+                    seen.add(identity)
+                    findings.append({
+                        "tool": "aletheore_graph", "rule_id": "php-graph-cross-file-sql-injection",
+                        "rule_name": "Request input may reach dynamic SQL through a resolved cross-file call path",
+                        "severity": "info", "type": "vulnerability", "category": "security", "cwe": ["CWE-89"],
+                        "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
+                        "request_input_flow": True, "path": current.path, "line": line,
+                        "message": "Request-derived PHP input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters.",
+                        "flow_source": {"file": root.path, "line": source_line}, "flow_hops": list(hops),
+                    })
+            for edge in outgoing.get(current.key, ()):
+                target = unique.get((edge.callee_file, edge.callee))
+                if target is None:
+                    candidates = [
+                        item for (file_path, name), item in unique.items()
+                        if file_path == edge.callee_file and name.rsplit(".", 1)[-1].lower() == edge.callee.rsplit(".", 1)[-1].lower()
+                    ]
+                    target = candidates[0] if len(candidates) == 1 else None
+                if target is None or target.line != edge.callee_line:
+                    continue
+                call = _php_edge_call(current, edge)
+                if call is None:
+                    continue
+                args = _php_arguments(call)
+                tainted = _php_tainted_names_at(current, set(seed_names), call.start_byte)
+                transferred = {
+                    parameter for index, parameter in enumerate(target.parameters)
+                    if index < len(args) and (_php_is_source(args[index], current.source) or _php_contains(args[index], current.source, tainted))
+                }
+                if transferred:
+                    pending.append((target, frozenset(transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
+        if len(states_seen) >= _MAX_FLOW_STATES:
+            skipped.append({"reason": f"PHP graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
+            break
+    return findings, skipped
