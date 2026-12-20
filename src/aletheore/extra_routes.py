@@ -187,6 +187,15 @@ def _fs_segments(parts: list[str]) -> list[str]:
     return out
 
 
+_SESSION_GATE = re.compile(r"if\s*\(\s*!\s*(?:await\s+)?(?:[\w$.?]*\(\s*['\"])?[\w$.?]*?(?<![A-Za-z])(?:session|user|currentUser|email|token|jwt|userId|auth)\w*(?:['\"]\s*\))?(?:\([^()]*\))?(?:\.\w+)?\s*\)\s*\{?[^}]{0,160}?(?:redirect|error|fail|writeHead\(\s*40[13]|status\(\s*40[13]|json\(\s*40[13]|\b40[13]\b)", re.I)
+
+
+def _session_gate(body: str) -> bool:
+    """`if (!session) throw redirect(..)` / `if (!user) return 401`: the handler turns away a caller with no session. A test that
+    only *reads* an authentication helper (`if (await isUserAuthenticated()) redirect(..)`) is the opposite and does not match."""
+    return bool(_SESSION_GATE.search(re.sub(r"//[^\n]*|/\*.*?\*/", "", body, flags=re.S)))
+
+
 def qwik(text: str, rel: str) -> list[dict]:
     p = PurePosixPath(rel)
     if "routes" not in p.parts or p.stem not in ("index",) or p.suffix not in (".ts", ".tsx", ".js"):
@@ -200,7 +209,7 @@ def qwik(text: str, rel: str) -> list[dict]:
         nxt = _QWIK.search(body)
         body = body[: nxt.start()] if nxt else body
         out.append(_e("qwik", _QV[m.group(1)], "/" + "/".join(_fs_segments(list(p.parts[root + 1:-1]))), rel, text, m.start(), m.group(1),
-                      auth=_auth(True, "handler rejects unauthenticated requests", "Qwik City handler") if classify_body(m.group(1), body) else None))
+                      auth=_auth(True, "handler rejects unauthenticated requests", "Qwik City handler") if _session_gate(body) else None))
     return out
 
 
@@ -259,7 +268,7 @@ def sapper(text: str, rel: str) -> list[dict]:
     for m in re.finditer(r"export\s+(?:async\s+)?function\s+(get|post|put|del|patch)\s*\(\s*req\s*,\s*res", text):
         body = text[m.end(): _block_end(text, m.end())]
         out.append(_e("sapper", verbs[m.group(1)], "/" + "/".join(segs), rel, text, m.start(), m.group(1),
-                      auth=_auth(True, "handler rejects unauthenticated requests", "Sapper handler") if classify_body(m.group(1), body) else None))
+                      auth=_auth(True, "handler rejects unauthenticated requests", "Sapper handler") if _session_gate(body) else None))
     return out
 
 
@@ -402,12 +411,15 @@ def finatra(text: str, rel: str) -> list[dict]:
     return out
 
 
+_TAPIR_AUTH_ARG = r'(?=\s*(?:auth\.|[^)]{0,80}?(?i:bearer|basic|apikey|oauth2|authorization|x-api-key)))'
+
+
 def tapir(text: str, rel: str) -> list[dict]:
     if "sttp.tapir" not in text:
         return []
     out = []
-    secured_bases = {m.group(1) for m in re.finditer(r"\b(?:val|def|lazy val)\s+(\w+)\s*(?::[^=\n]+)?=\s*(?:\w+\s*\.\s*)*endpoint\b[^\n]*?\.(?:securityIn|auth)\b|\b(?:val|def)\s+(\w+)\s*=\s*endpoint[\s\S]{0,200}?\.securityIn\(", text)}
-    secured_bases |= {m.group(1) for m in re.finditer(r"\b(?:val|def)\s+(\w+)\s*=\s*endpoint(?:\s*\.[^\n]*)*\n?(?:\s*\.[^\n]*\n?)*?\s*\.securityIn\(", text)}
+    secured_bases = {m.group(1) for m in re.finditer(r"\b(?:val|def|lazy val)\s+(\w+)\s*(?::[^=\n]+)?=\s*(?:\w+\s*\.\s*)*endpoint\b[^\n]*?\.(?:securityIn\((?=\s*(?:auth\.|[^)]{0,80}?(?i:bearer|basic|apikey|oauth2|authorization|x-api-key)))|auth\b)|\b(?:val|def)\s+(\w+)\s*=\s*endpoint[\s\S]{0,200}?\.securityIn\((?=\s*(?:auth\.|[^)]{0,80}?(?i:bearer|basic|apikey|oauth2|authorization|x-api-key)))", text)}
+    secured_bases |= {m.group(1) for m in re.finditer(r"\b(?:val|def)\s+(\w+)\s*=\s*endpoint(?:\s*\.[^\n]*)*\n?(?:\s*\.[^\n]*\n?)*?\s*\.securityIn\((?=\s*(?:auth\.|[^)]{0,80}?(?i:bearer|basic|apikey|oauth2|authorization|x-api-key)))", text)}
     for m in re.finditer(r"\b(endpoint|\w+)((?:\s*\.\s*\w+(?:\[[^\]]*\])?(?:\([^()]*(?:\([^()]*\)[^()]*)*\))?)+)", text):
         base, chain = m.group(1), m.group(2)
         if base != "endpoint" and base not in secured_bases and not re.search(r"\.(get|post|put|delete|patch)\b", chain) or not re.search(r"\.(get|post|put|delete|patch|head|options)\b(?!\()", chain):
@@ -416,12 +428,32 @@ def tapir(text: str, rel: str) -> list[dict]:
             continue
         verb = re.search(r"\.(get|post|put|delete|patch|head|options)\b(?!\()", chain)
         segs = []
-        for part in re.finditer(r"\.in\(\s*(?:\"([^\"]*)\"|path\[[^\]]*\]\(\s*\"(\w+)\"\s*\)|paths\b)", chain):
-            if part.group(1) is not None:
-                segs.extend(x for x in part.group(1).split("/") if x)
-            elif part.group(2):
-                segs.append("{" + part.group(2) + "}")
-        secured = base in secured_bases or ".securityIn(" in chain
+        for part in re.finditer(r"\.in\(", chain):
+            depth, k = 1, part.end()
+            while k < len(chain) and depth:
+                depth += (chain[k] == "(") - (chain[k] == ")")
+                k += 1
+            args = chain[part.end(): k - 1]
+            pieces, level, cur = [], 0, ""
+            for ch in args:  # split `"a" / "b" / path[Int]("id")` on the `/` operators outside brackets and quotes
+                level += (ch in "([") - (ch in ")]")
+                if ch == "/" and level == 0 and cur.count('"') % 2 == 0:
+                    pieces.append(cur)
+                    cur = ""
+                else:
+                    cur += ch
+            pieces.append(cur)
+            for piece in pieces:
+                piece = piece.strip()
+                literal = re.fullmatch(r'"([^"]*)"', piece)
+                variable = re.match(r'path\[[^\]]*\]\(\s*"(\w+)"\s*\)', piece)
+                if literal:
+                    segs.extend(x for x in literal.group(1).split("/") if x)
+                elif variable:
+                    segs.append("{" + variable.group(1) + "}")
+                elif piece.startswith("paths"):
+                    segs.append("{path...}")
+        secured = base in secured_bases or bool(re.search(r"\.securityIn\(" + _TAPIR_AUTH_ARG, chain))
         out.append(_e("tapir", verb.group(1).upper(), "/" + "/".join(segs), rel, text, m.start(), note=None if segs else "the endpoint has no path input",
                       auth=_auth(True, ".securityIn(...)", "Tapir security input") if secured else None))
     return out
@@ -769,10 +801,10 @@ def padrino(text: str, rel: str) -> list[dict]:
     if "controllers" not in text and "controller " not in text:
         return []
     out = []
-    for blk in re.finditer(r"\.?controllers?\s+(?::(\w+)|['\"]([^'\"]*)['\"])?[^\n]*\bdo\b(.*?)^end\b", text, re.S | re.M):
-        name = blk.group(1) or (blk.group(2) or "").strip("/")
+    for blk in re.finditer(r"^([ \t]*)(?:[\w:]+)?\.?controllers?\s+(?::(\w+)|['\"]([^'\"]*)['\"])?[^\n]*\bdo\b(.*?)^\1end\b", text, re.S | re.M):
+        name = blk.group(2) or (blk.group(3) or "").strip("/")
         base = "/" + name if name else ""
-        body = blk.group(3)
+        body = blk.group(4)
         filters = []  # (only set | None, except set, guarded)
         for f in re.finditer(r"^[ \t]+before\b([^\n]*?)\bdo\b(.*?)^[ \t]+end\b", body, re.S | re.M):
             if _RUBY_AUTH_CALL.search(f.group(2)) or re.search(r"redirect\s+['\"]?/?login|redirect\s+url\(\s*:session|halt\s+401", f.group(2)):
@@ -795,7 +827,7 @@ def padrino(text: str, rel: str) -> list[dict]:
                 path += "/{" + w + "}"
             action = m.group(2)
             guarded = any((only is None or action in only) and action not in exc for only, exc in filters) if filters else False
-            out.append(_e("padrino", m.group(1).upper(), path or "/", rel, text, blk.start(3) + m.start(),
+            out.append(_e("padrino", m.group(1).upper(), path or "/", rel, text, blk.start(4) + m.start(),
                           auth=_auth(True, "before filter that requires login", "Padrino before filter") if guarded else None))
     return out
 

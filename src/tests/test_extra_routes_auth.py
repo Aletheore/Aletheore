@@ -190,3 +190,42 @@ def test_qwik_layout_on_request_guards_routes_beneath_it(tmp_path):
     (tmp_path / "package.json").write_text('{"dependencies": {"@builder.io/qwik-city": "1"}}')
     found = {e["path"]: (e.get("auth") or {}).get("required") for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "qwik"}
     assert found.get("/app/me") is True and found.get("/open") is None, found
+
+
+def test_tapir_security_input_must_be_a_credential_and_paths_are_joined(tmp_path):
+    (tmp_path / "A.scala").write_text('import sttp.tapir._\nval body = endpoint.post.in("a").securityIn(stringBody).in(stringBody)\nval me = endpoint.get\n  .in("api" / "users" / path[Int]("id"))\n  .securityIn(auth.bearer[String]())\n')
+    found = {(e["method"], e["path"]): (e.get("auth") or {}).get("required") for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "tapir"}
+    assert found == {("POST", "/a"): None, ("GET", "/api/users/{id}"): True}
+
+
+def test_qwik_handler_that_sends_signed_in_users_away_is_not_a_guard(tmp_path):
+    d = tmp_path / "src/routes/sign-in"
+    d.mkdir(parents=True)
+    (d / "index.tsx").write_text("import type { RequestHandler } from '@builder.io/qwik-city';\nexport const onGet: RequestHandler = async ({ redirect, cookie }) => {\n  if (await isUserAuthenticated(cookie)) {\n    throw redirect(302, '/dashboard/');\n  }\n};\n")
+    found = [(e.get("auth") or {}).get("required") for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "qwik"]
+    assert found == [None]
+
+
+def test_padrino_filter_in_one_block_does_not_guard_routes_in_another(tmp_path):
+    (tmp_path / "t.rb").write_text("""describe 'x' do
+  it 'a' do
+    mock_app do
+      before { halt 401, 'go' }
+      get :other do
+        'x'
+      end
+    end
+  end
+  it 'b' do
+    mock_app do
+      controllers :posts do
+        get :index do
+          'y'
+        end
+      end
+    end
+  end
+end
+""")
+    found = {e["path"]: (e.get("auth") or {}).get("required") for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "padrino"}
+    assert found.get("/posts") is None, found

@@ -9231,6 +9231,7 @@ def _enrich_extra_framework_auth(endpoints: list[dict], repo_path: Path, source_
     """Auth that lives outside the route's own file for the frameworks added in `extra_routes`: tRPC procedure bases, Dart Frog
     `_middleware.dart` files, and Silex access rules."""
     from .auth_resolver import classify_body
+    from .extra_routes import _session_gate
     texts: dict[str, str] = {}
 
     def read(rel: str) -> str:
@@ -9300,7 +9301,7 @@ def _enrich_extra_framework_auth(endpoints: list[dict], repo_path: Path, source_
                     body = text[hit.end(): hit.end() + 1500]
                     nxt = re.search(r"\n(?:export\s|const\s|function\s)", body)
                     body = body[: nxt.start()] if nxt else body
-                    redirected = re.search(r"if\s*\(\s*!\s*(?:[\w$]+\??\.)*(?:session|user|currentUser|email|token|jwt|userId|auth\w*)\s*\)\s*\{?\s*(?:throw\s+|return\s+)?\w*\.?(?:redirect|error|fail)\s*\(", body, re.I)
+                    redirected = _session_gate(body)
                     if redirected:
                         verdicts[rel] = "onRequest rejects callers without a session"
             return verdicts[rel]
