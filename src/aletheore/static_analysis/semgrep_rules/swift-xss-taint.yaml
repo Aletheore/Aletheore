@@ -18,6 +18,11 @@ rules:
           - pattern: 'try $REQUEST.query.get(String.self, at: ...)'
           - pattern: try $REQUEST.parameters.get(...)
           - pattern: try $REQUEST.content.decode(String.self)
+      - patterns:
+          - pattern: $BODY.$FIELD
+          - pattern-inside: |
+              let $BODY = try $REQUEST.content.decode($TYPE.self)
+              ...
     pattern-sinks:
       - pattern: 'Response(..., headers: ["Content-Type": "text/html"], body: .init(string: $DATA), ...)'
     pattern-sanitizers:

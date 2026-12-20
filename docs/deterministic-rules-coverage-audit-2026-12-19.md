@@ -1423,3 +1423,10 @@ assigned by `json_decode(file_get_contents("php://input"), ...)`. Both decoded
 forms reaching dynamic `query` calls are positive; a literal prepared query is
 quiet. The focused real-engine scan reported exactly the two unsafe flows with
 no errors, and the full deterministic catalog passed (13 tests).
+
+Swift Vapor rules for SQL injection, SSRF, path traversal, and XSS now track a
+property read from a typed request value decoded with `req.content.decode(Type.self)`.
+Fixtures pair each unsafe use with a bound SQL query, fixed URL/path, or cleaned
+HTML response. The complete catalog passed (13 tests). Its outer Semgrep
+subprocess budget is now 120 seconds because repeated full-catalog runs varied
+from about 38 to 74 seconds locally; the per-rule timeout remains 10 seconds.

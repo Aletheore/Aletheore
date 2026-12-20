@@ -430,6 +430,11 @@ rules:
           - pattern: CommandLine.arguments[$INDEX]
           - pattern: $REQ.queryParameters[$KEY]
           - pattern: try $REQ.content.decode(String.self)
+      - patterns:
+          - pattern: $BODY.$FIELD
+          - pattern-inside: |
+              let $BODY = try $REQ.content.decode($TYPE.self)
+              ...
     pattern-sinks:
       - pattern-either:
           - pattern: 'URLSession.shared.dataTask(with: URL(string: $URL)!, ...)'

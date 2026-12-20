@@ -2005,7 +2005,10 @@ def test_all_deterministic_rules_match_only_their_marked_lines(tmp_path):
         env=env,
         capture_output=True,
         text=True,
-        timeout=60,
+        # The catalog now scans more than 1,300 marked rule/fixture pairs;
+        # allow slower CI hosts twice the former wall-time budget while each
+        # individual rule still has its own 10-second timeout below.
+        timeout=120,
         check=False,
     )
     try:
