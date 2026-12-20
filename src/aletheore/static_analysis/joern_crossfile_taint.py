@@ -612,7 +612,7 @@ def extract_kotlin_request_sql_flows(export_dir: Path, repo_path: Path) -> list[
 
 
 def extract_php_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dict]:
-    """Extract PHP superglobal/request input into SQL sinks across local calls."""
+    """Extract PHP request input into SQL and process sinks across local calls."""
     return _extract_request_sql_flows(
         export_dir,
         repo_path,
@@ -622,10 +622,22 @@ def extract_php_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dic
             r"|request\s*\()",
             re.IGNORECASE,
         ),
-        sink_names={"query", "exec", "execute", "prepare", "raw", "mysqli_query", "pg_query"},
+        sink_names={
+            "query", "exec", "execute", "prepare", "raw", "mysqli_query", "pg_query",
+            "system", "shell_exec", "passthru", "popen", "proc_open",
+        },
         rule_id="php-cross-file-sql-injection",
         rule_name="Request input may reach dynamic SQL across files",
         sql_argument_indexes={"1", "2"},
+        sink_kinds={
+            name: (
+                "command",
+                "php-cross-file-command-injection",
+                "PHP request input may reach shell execution across files",
+                "CWE-78",
+            )
+            for name in ("exec", "system", "shell_exec", "passthru", "popen", "proc_open")
+        },
     )
 
 
@@ -828,7 +840,8 @@ def _extract_request_sql_flows(
             r"(?:^|[.:/])(?:child_process|node:child_process)\.exec(?:sync)?$|"
             r"(?:^|[.:/])(?:System\.Diagnostics\.)?Process\.Start(?:$|[:(])|"
             r"(?:^|[.:/])(?:std::process::)?Command(?:::|\.)new(?:$|[:(])|"
-            r"(?:^|[.:/])(?:java\.lang\.)?Runtime\.exec(?:$|[:(])",
+            r"(?:^|[.:/])(?:java\.lang\.)?Runtime\.exec(?:$|[:(])|"
+            r"^(?:php::|\\)?(?:system|exec|shell_exec|passthru|popen|proc_open)(?:$|[:(])",
             call.get("METHOD_FULL_NAME", ""),
             re.IGNORECASE,
         ))

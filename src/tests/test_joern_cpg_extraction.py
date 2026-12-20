@@ -6,6 +6,7 @@ from aletheore.static_analysis.joern_crossfile_taint import (
     extract_java_request_sql_flows,
     extract_kotlin_request_sql_flows,
     extract_python_request_sql_flows,
+    extract_php_request_sql_flows,
     extract_rust_request_sql_flows,
 )
 
@@ -215,6 +216,53 @@ def test_kotlin_cpg_extracts_ktor_request_to_runtime_exec_across_files(tmp_path)
     assert paths[0]["cwe"] == "CWE-78"
     assert paths[0]["source"]["file"] == "Routes.kt"
     assert paths[0]["sink"]["file"] == "Commands.kt"
+
+
+def test_php_cpg_extracts_superglobal_to_shell_function_across_files(tmp_path):
+    export = tmp_path / "export"
+    repo = tmp_path / "repo"
+    export.mkdir()
+    repo.mkdir()
+    nodes = [
+        ("1", "METHOD", "handler", "handler", "Controller.php", "1", "handler", ""),
+        ("2", "CALL", "indexAccess", "$_GET[\"command\"]", "Controller.php", "2", "<operator>.indexAccess", ""),
+        ("3", "CALL", "launch", "Commands::launch($_GET[\"command\"])", "Controller.php", "3", "Commands::launch", ""),
+        ("4", "IDENTIFIER", "command", "$_GET[\"command\"]", "Controller.php", "3", "", "1"),
+        ("5", "METHOD", "launch", "launch", "Commands.php", "1", "Commands::launch", ""),
+        ("6", "METHOD_PARAMETER_IN", "command", "$command", "Commands.php", "1", "", "1"),
+        ("7", "CALL", "system", "system($command)", "Commands.php", "2", "php::system:void(string)", ""),
+        ("8", "IDENTIFIER", "command", "$command", "Commands.php", "2", "", "1"),
+        ("9", "CALL", "system", "$service->system($command)", "Commands.php", "3", "Example\\Service.system:void(string)", ""),
+        ("10", "IDENTIFIER", "command", "$command", "Commands.php", "3", "", "1"),
+    ]
+    header = [":ID", ":LABEL", "NAME", "CODE", "FILENAME", "LINE_NUMBER", "FULL_NAME", "INDEX", "METHOD_FULL_NAME", "ARGUMENT_INDEX"]
+    rows = [
+        (node_id, label, name, code, filename, line, full, index,
+         full if label == "CALL" else "", arg_index)
+        for node_id, label, name, code, filename, line, full, index in nodes
+        for arg_index in (["1"] if node_id in {"4", "8", "10"} else [""])
+    ]
+    _write_csv_pair(export, "nodes_all", header, rows)
+    _write_csv_pair(export, "nodes_METHOD", [":ID", "FILENAME", "FULL_NAME"], [
+        ("1", "Controller.php", "Controller::handler"), ("5", "Commands.php", "Commands::launch"),
+    ])
+    _write_csv_pair(export, "edges_AST", [":START_ID", ":END_ID"], [
+        ("1", "2"), ("1", "3"), ("5", "6"), ("5", "7"), ("5", "9"),
+    ])
+    _write_csv_pair(export, "edges_ARGUMENT", [":START_ID", ":END_ID"], [
+        ("3", "4"), ("7", "8"), ("9", "10"),
+    ])
+    _write_csv_pair(export, "edges_REACHING_DEF", [":START_ID", ":END_ID"], [
+        ("2", "4"), ("6", "8"), ("6", "10"),
+    ])
+
+    paths = extract_php_request_sql_flows(export, repo)
+
+    assert len(paths) == 1
+    assert paths[0]["rule_id"] == "php-cross-file-command-injection"
+    assert paths[0]["cwe"] == "CWE-78"
+    assert paths[0]["source"]["file"] == "Controller.php"
+    assert paths[0]["sink"]["file"] == "Commands.php"
 
 
 def test_python_cpg_extracts_cross_file_os_command_and_keeps_sql_cwe(tmp_path):

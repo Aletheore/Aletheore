@@ -56,7 +56,7 @@ def _store_dataflow_paths(repo_path: Path, paths: list[dict]) -> None:
         "coverage": {
             **data.get("coverage", {}),
             "joern_paths_imported": len(paths),
-            "joern_scope": "Go HTTP-to-command; JavaScript/TypeScript request-to-shell; C# request-to-Process.Start arguments; Kotlin request-to-Runtime.exec; Rust request-to-process executable selection; and C/C++/C#/Python/Java/JavaScript/TypeScript/Kotlin/PHP/Ruby/Rust/Swift request-to-SQL graph-reachable candidate flows",
+            "joern_scope": "Go HTTP-to-command; JavaScript/TypeScript request-to-shell; PHP request-to-shell functions; C# request-to-Process.Start arguments; Kotlin request-to-Runtime.exec; Rust request-to-process executable selection; and C/C++/C#/Python/Java/JavaScript/TypeScript/Kotlin/PHP/Ruby/Rust/Swift request-to-SQL graph-reachable candidate flows",
         },
     }
     temporary = target.with_suffix(".json.tmp")
@@ -426,7 +426,7 @@ def _check_joern_kotlin(repo_path: Path, timeout: int) -> dict:
 
 
 def _check_joern_php(repo_path: Path, timeout: int) -> dict:
-    """Run PHP CPG export and expose request-to-SQL hints."""
+    """Run PHP CPG export and expose request-to-SQL/command hints."""
     from aletheore.static_analysis.joern_crossfile_taint import extract_php_request_sql_flows
 
     return _check_joern_export(

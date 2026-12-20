@@ -1992,6 +1992,12 @@ suite passed 32 tests in 152.58 seconds. The broader deterministic, taint,
 path-containment, Java precision, Joern, and dependency regression set passed
 183 tests in 312.84 seconds.
 
+The PHP adapter now follows request data through local helpers into the
+qualified global `system`, `exec`, `shell_exec`, `passthru`, `popen`, and
+`proc_open` functions as CWE-78 candidates. It keeps an unrelated object method
+named `system` quiet. The synthetic exported-CPG module passed seven tests;
+live PHP Joern integration remains unverified without the optional toolchain.
+
 ### C and C++ Joern cross-file request-to-SQL flows (2026-12-20)
 
 Joern's `newc` frontend handles the C and C++ files together. The extractor
