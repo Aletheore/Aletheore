@@ -1344,7 +1344,8 @@ The Rust SQL taint rule now treats typed Axum and Actix Web `Query`, `Path`,
 from those values and sent to SQLx is covered, while the same values passed
 through SQLx bind parameters remain quiet. The source patterns are scoped to
 async handler arguments with the framework's typed extractor, reducing matches
-on unrelated structs with similar names. The real-engine fixture verifies
-positive and bound-query controls for each modeled extractor. This remains a
-taint hint and does not model arbitrary wrapper types or establish route
-reachability.
+on unrelated structs with similar names. Fully qualified forms and common
+Axum `Query`/`Json` and Actix Web `web::Query`/`web::Json` imports are covered.
+The real-engine fixtures verify positive flows and bound-query controls for
+each modeled extractor. This remains a taint hint and does not model arbitrary
+wrapper types or establish route reachability.

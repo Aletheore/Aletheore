@@ -208,6 +208,7 @@ CASES = [
     ("sql-injection-go-hint", "sql-injection/go-gin-context.go"),
     ("sql-injection-rust-hint", "sql-injection/rust.rs"),
     ("sql-injection-rust-hint", "sql-injection/rust-web-frameworks.rs"),
+    ("sql-injection-rust-hint", "sql-injection/rust-imported-extractors.rs"),
     ("sql-injection-java-hint", "sql-injection/java.java"),
     ("sql-injection-java-hint", "sql-injection/java-overloaded-sinks.java"),
     ("sql-injection-java-hint", "sql-injection/java-servlet-cookie-sources.java"),

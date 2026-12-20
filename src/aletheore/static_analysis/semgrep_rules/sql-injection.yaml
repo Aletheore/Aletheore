@@ -391,11 +391,25 @@ rules:
       - patterns:
           - pattern: $VALUE
           - pattern-inside: |
+              async fn $HANDLER(..., Query($VALUE): Query<$TYPE>, ...) { ... }
+          - pattern-inside: |
+              use axum::extract::Query;
+              ...
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
               async fn $HANDLER(..., axum::extract::Path($VALUE): axum::extract::Path<$TYPE>, ...) { ... }
       - patterns:
           - pattern: $VALUE
           - pattern-inside: |
               async fn $HANDLER(..., axum::Json($VALUE): axum::Json<$TYPE>, ...) { ... }
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., Json($VALUE): Json<$TYPE>, ...) { ... }
+          - pattern-inside: |
+              use axum::Json;
+              ...
       - patterns:
           - pattern: $VALUE
           - pattern-inside: |
@@ -407,11 +421,25 @@ rules:
       - patterns:
           - pattern: $VALUE
           - pattern-inside: |
+              async fn $HANDLER(..., web::Query($VALUE): web::Query<$TYPE>, ...) { ... }
+          - pattern-inside: |
+              use actix_web::web;
+              ...
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
               async fn $HANDLER(..., actix_web::web::Path($VALUE): actix_web::web::Path<$TYPE>, ...) { ... }
       - patterns:
           - pattern: $VALUE
           - pattern-inside: |
               async fn $HANDLER(..., actix_web::web::Json($VALUE): actix_web::web::Json<$TYPE>, ...) { ... }
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., web::Json($VALUE): web::Json<$TYPE>, ...) { ... }
+          - pattern-inside: |
+              use actix_web::web;
+              ...
       - patterns:
           - pattern: $VALUE
           - pattern-inside: |
