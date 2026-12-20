@@ -68,6 +68,12 @@ def is_path_sanitizer(language: str, name: str) -> bool:
     return name.casefold() in {item.casefold() for item in models.get("path-sanitizers", [])}
 
 
+def is_html_sanitizer(language: str, name: str) -> bool:
+    """Return whether a fully qualified call is a modeled HTML sanitizer."""
+    models = _runtime_models().get(_language_key(language), {})
+    return name.casefold() in {item.casefold() for item in models.get("html-sanitizers", [])}
+
+
 def is_path_containment_guard(language: str, name: str) -> bool:
     """Check a modeled branch-sensitive path containment primitive."""
     models = _runtime_models().get(_language_key(language), {})

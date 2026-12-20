@@ -492,6 +492,8 @@ def annotate_route_reachable_findings(
                             "swift-graph-cross-file-path-traversal",
                             "csharp-graph-cross-file-path-traversal",
                         }
+                        else "request-input-to-xss"
+                        if finding.get("rule_id") == "javascript-graph-cross-file-reflected-xss"
                         else "request-input-to-sql"
                     ),
                     "source": finding["flow_source"],

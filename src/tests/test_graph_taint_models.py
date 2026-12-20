@@ -1,6 +1,7 @@
 import pytest
 
 from aletheore.static_analysis.graph_taint_models import (
+    is_html_sanitizer,
     is_numeric_sanitizer,
     is_path_containment_guard,
     is_path_sanitizer,
@@ -63,6 +64,12 @@ def test_shared_python_path_sanitizer_models(name):
 
 def test_unknown_path_helper_is_not_a_sanitizer():
     assert not is_path_sanitizer("python", "normalize")
+
+
+def test_html_sanitizer_model_is_exact_and_language_scoped():
+    assert is_html_sanitizer("javascript", "DOMPurify.sanitize")
+    assert not is_html_sanitizer("javascript", "sanitize")
+    assert not is_html_sanitizer("python", "DOMPurify.sanitize")
 
 
 @pytest.mark.parametrize("name", ["is_relative_to", "commonpath"])

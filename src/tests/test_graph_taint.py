@@ -496,6 +496,62 @@ def test_javascript_graph_taint_follows_request_input_to_cross_file_dynamic_sql(
     assert finding["path"] == "db.js" and finding["line"] == 1
 
 
+def test_javascript_graph_taint_follows_request_input_to_cross_file_html_response(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { sendName } = require("./db");\nfunction handler(req, res) { sendName(res, req.query.name); }\n',
+        'function sendName(res, name) { res.send("<p>" + name + "</p>"); }\nmodule.exports = { sendName };\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/hello"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "javascript-graph-cross-file-reflected-xss"
+    assert finding["cwe"] == ["CWE-79"]
+    assert finding["flow_source"] == {"file": "app.js", "line": 2}
+    assert finding["path"] == "db.js" and finding["line"] == 1
+
+
+@pytest.mark.parametrize("route_value,sink", [
+    ('DOMPurify.sanitize(req.query.name)', 'res.send("<p>" + name + "</p>")'),
+    ('req.query.name', 'res.json(name)'),
+])
+def test_javascript_graph_taint_keeps_sanitized_html_and_json_responses_quiet(tmp_path, route_value, sink):
+    repo = _js_repo(
+        tmp_path, ".js",
+        f'const {{ sendName }} = require("./db");\nfunction handler(req, res) {{ sendName(res, {route_value}); }}\n',
+        f'function sendName(res, name) {{ {sink}; }}\nmodule.exports = {{ sendName }};\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/hello"}],
+    )
+
+    assert skipped == []
+    assert findings == []
+
+
+def test_javascript_html_sanitizer_does_not_hide_a_separate_sql_flow(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { runQuery } = require("./db");\nfunction handler(req) { runQuery(DOMPurify.sanitize(req.query.name)); }\n',
+        'function runQuery(value) { db.execute("SELECT * FROM users WHERE name = \'" + value + "\'"); }\nmodule.exports = { runQuery };\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/search"}],
+    )
+
+    assert skipped == []
+    assert [finding["rule_id"] for finding in findings] == ["javascript-graph-cross-file-sql-injection"]
+
+
 def test_javascript_graph_taint_follows_request_input_to_cross_file_fetch_url(tmp_path):
     repo = _js_repo(
         tmp_path, ".js",
@@ -713,6 +769,27 @@ def test_javascript_graph_ssrf_is_integrated_into_dataflow_paths(tmp_path):
     assert finding["rule_id"] == "javascript-graph-cross-file-ssrf"
     path, = evidence["dataflow_paths"]
     assert path["category"] == "request-input-to-ssrf"
+
+
+def test_javascript_graph_xss_is_integrated_into_cli_dataflow_paths(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { sendName } = require("./db");\nfunction handler(req, res) { sendName(res, req.query.name); }\n',
+        'function sendName(res, name) { res.send("<p>" + name + "</p>"); }\nmodule.exports = { sendName };\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, [{"file": "app.js", "handler": "handler", "path": "/hello"}],
+        repo, build_call_graph(repo, ["javascript"]),
+    )
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "javascript-graph-cross-file-reflected-xss"
+    assert finding["cwe"] == ["CWE-79"]
+    path, = evidence["dataflow_paths"]
+    assert path["category"] == "request-input-to-xss"
 
 
 def test_python_graph_taint_seeds_framework_path_parameter_handler_argument(tmp_path):
