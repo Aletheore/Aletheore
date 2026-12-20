@@ -3008,3 +3008,16 @@ cross-class sanitizer, and CLI dataflow tests passed with the complete
 graph-taint and graph-model suites (**207 passed**); Ruff and
 `git diff --check` passed. Framework-specific source/sink models beyond these
 Express and browser DOM patterns remain to be added and validated.
+
+### Aletheore-native Go cross-file raw HTML flow (2026-12-21)
+
+The Go route graph now follows request-derived values across resolved package
+calls into `template.HTML`, where the standard `html/template` autoescaping is
+explicitly bypassed. It emits CWE-79 and maps to CLI `request-input-to-xss`.
+`template.HTMLEscapeString` and `html.EscapeString` are modeled as HTML-only
+sanitizers, so they suppress the raw-HTML candidate without clearing taint for
+SQL or other sinks. Positive, escaped controls, cross-class taint, and CLI
+dataflow checks passed with the complete deterministic Semgrep fixture,
+shared-model, and graph suites (**218 passed**). Ruff and `git diff --check`
+passed. Import aliases and other Go HTML output APIs remain outside this
+model.

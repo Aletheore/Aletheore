@@ -500,7 +500,9 @@ models:
           - pattern: strconv.ParseBool(...)
   go.template_html_sanitizer:
     pattern-sanitizers:
-      - pattern: template.HTMLEscapeString(...)
+      - pattern-either:
+          - pattern: template.HTMLEscapeString(...)
+          - pattern: html.EscapeString(...)
   archive.go_member_name:
     pattern-sources:
       - pattern: $HEADER.Name
@@ -1178,6 +1180,7 @@ runtime_models:
     net_http: ['\b(?:r|req|request)\s*\.\s*(?:URL\s*\.\s*(?:Query|RawQuery)|Form|PostForm|PathValue)\b']
     numeric-sanitizers: [Atoi, ParseInt, ParseUint, ParseFloat]
     path-sanitizers: [Base]
+    html-sanitizers: [template.HTMLEscapeString, html.EscapeString]
   php:
     common: ['\$_(?:GET|POST|REQUEST|COOKIE|FILES)\b', '\bfilter_input\s*\(\s*INPUT_(?:GET|POST|COOKIE)\b', '\b(?:request|req)\s*(?:->|\.)\s*(?:query|request|input|all|get)\b']
     laravel: ['\b(?:request|req)\s*->\s*(?:input|query|all|get)\b']

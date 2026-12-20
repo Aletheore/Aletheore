@@ -1366,6 +1366,61 @@ def test_go_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     assert finding["path"] == "db/db.go"
 
 
+def test_go_graph_taint_follows_request_input_to_cross_file_raw_html_type(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import ("net/http"; "example.test/app/db")\nfunc Handler(w http.ResponseWriter, r *http.Request) { db.Render(r.URL.Query().Get("name")) }\n',
+        'import "html/template"\nfunc Render(name string) template.HTML { return template.HTML("<b>" + name + "</b>") }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/hello"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "go-graph-cross-file-reflected-xss"
+    assert finding["cwe"] == ["CWE-79"]
+    assert finding["path"] == "db/db.go"
+
+
+@pytest.mark.parametrize("value", [
+    'template.HTMLEscapeString(r.URL.Query().Get("name"))',
+    'html.EscapeString(r.URL.Query().Get("name"))',
+])
+def test_go_graph_taint_keeps_escaped_cross_file_raw_html_quiet(tmp_path, value):
+    repo = _go_repo(
+        tmp_path,
+        'import ("net/http"; "example.test/app/db"; "html/template"; "html")\nfunc Handler(w http.ResponseWriter, r *http.Request) { db.Render(' + value + ') }\n',
+        'import "html/template"\nfunc Render(name string) template.HTML { return template.HTML("<b>" + name + "</b>") }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/hello"}],
+    )
+
+    assert skipped == []
+    assert findings == []
+
+
+def test_go_html_escaping_does_not_hide_separate_cross_file_sql_taint(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import ("net/http"; "example.test/app/db"; "html/template")\nfunc Handler(w http.ResponseWriter, r *http.Request) { db.Run(template.HTMLEscapeString(r.URL.Query().Get("name"))) }\n',
+        'func Run(value string) { conn.Query(`SELECT * FROM users WHERE name = "` + value + `"`) }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/search"}],
+    )
+
+    assert skipped == []
+    assert [finding["rule_id"] for finding in findings] == ["go-graph-cross-file-sql-injection"]
+
+
 def test_go_graph_taint_follows_route_parameter_to_cross_file_ssrf(tmp_path):
     repo = _go_repo(
         tmp_path,
@@ -1553,6 +1608,26 @@ def test_go_graph_taint_is_integrated_into_route_dataflow(tmp_path):
     finding, = evidence["findings"]
     assert finding["rule_id"] == "go-graph-cross-file-sql-injection"
     assert evidence["dataflow_paths"][0]["sink"] == {"file": "db/db.go", "line": 2}
+
+
+def test_go_graph_xss_is_integrated_into_cli_dataflow(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import ("net/http"; "example.test/app/db")\nfunc Handler(w http.ResponseWriter, r *http.Request) { db.Render(r.URL.Query().Get("name")) }\n',
+        'import "html/template"\nfunc Render(name string) template.HTML { return template.HTML("<b>" + name + "</b>") }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, [{"file": "api.go", "handler": "Handler", "path": "/hello"}],
+        repo, build_call_graph(repo, ["go"]),
+    )
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "go-graph-cross-file-reflected-xss"
+    path, = evidence["dataflow_paths"]
+    assert path["category"] == "request-input-to-xss"
 
 
 def _php_repo(tmp_path: Path, handler: str, helper: str) -> Path:

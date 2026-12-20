@@ -70,6 +70,8 @@ def test_unknown_path_helper_is_not_a_sanitizer():
 
 def test_html_sanitizer_model_is_exact_and_language_scoped():
     assert is_html_sanitizer("javascript", "DOMPurify.sanitize")
+    assert is_html_sanitizer("go", "template.HTMLEscapeString")
+    assert is_html_sanitizer("go", "html.EscapeString")
     assert not is_html_sanitizer("javascript", "sanitize")
     assert not is_html_sanitizer("python", "DOMPurify.sanitize")
 
