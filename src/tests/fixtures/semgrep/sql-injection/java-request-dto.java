@@ -26,4 +26,12 @@ class SpringTypedBodySql {
         // ok: sql-injection-java-hint
         prepared.executeQuery();
     }
+
+    void unsafeQualified(
+        @org.springframework.web.bind.annotation.RequestBody SearchRequest request
+    ) throws Exception {
+        String query = "SELECT * FROM accounts WHERE name = '" + request.name + "'";
+        // ruleid-next-line: sql-injection-java-hint
+        connection.prepareStatement(query);
+    }
 }

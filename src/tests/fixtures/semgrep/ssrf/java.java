@@ -19,6 +19,11 @@ class SpringProxyController {
         return new URL(target).openStream();
     }
 
+    public InputStream fetchHeader(@RequestHeader("url") String target) throws Exception {
+        // ruleid-next-line: ssrf-java-hint
+        return new URL(target).openStream();
+    }
+
     public InputStream fetchHeader(@RequestHeader("X-Target") String target) throws Exception {
         // ruleid-next-line: ssrf-java-hint
         return new URL(target).openStream();

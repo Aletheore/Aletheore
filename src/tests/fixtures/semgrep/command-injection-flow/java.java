@@ -9,6 +9,11 @@ class SpringCommandController {
         // ruleid-next-line: command-injection-java-taint-hint
         new ProcessBuilder("sh", "-c", "echo " + command).start();
     }
+
+    public void runUnconfigured(@RequestParam String command) throws Exception {
+        // ruleid-next-line: command-injection-java-taint-hint
+        new ProcessBuilder("sh", "-c", "echo " + command).start();
+    }
 }
 class NumericCommandController {
     void run() throws Exception {

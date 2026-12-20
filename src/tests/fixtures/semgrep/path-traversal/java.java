@@ -8,4 +8,9 @@ class SpringDownloadController {
         // ruleid-next-line: path-traversal-java-hint
         return new FileInputStream(filename);
     }
+
+    public FileInputStream downloadUnconfigured(@PathVariable String filename) throws Exception {
+        // ruleid-next-line: path-traversal-java-hint
+        return new FileInputStream(filename);
+    }
 }

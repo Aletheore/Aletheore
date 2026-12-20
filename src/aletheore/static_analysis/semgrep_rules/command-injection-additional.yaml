@@ -8,6 +8,7 @@ rules:
       confidence: MEDIUM
       taint_source_models:
         - java.servlet_request_fields
+        - java.spring_handler_parameters
       hint: true
       cwe: "CWE-78"
       fix: "Do not pass request data to a shell interpreter. Use a fixed executable and validated arguments."
@@ -17,18 +18,6 @@ rules:
       - pattern-either:
           - pattern: System.getenv(...)
           - pattern: System.getProperty(...)
-      - patterns:
-          - pattern: $PARAM
-          - pattern-inside: |
-              $RET $FUNC(..., @RequestParam(...) $TYPE $PARAM, ...) {
-                ...
-              }
-      - patterns:
-          - pattern: $PARAM
-          - pattern-inside: |
-              $RET $FUNC(..., @PathVariable(...) $TYPE $PARAM, ...) {
-                ...
-              }
     pattern-sinks:
       - pattern-either:
           - pattern: new ProcessBuilder("sh", "-c", $CMD, ...)

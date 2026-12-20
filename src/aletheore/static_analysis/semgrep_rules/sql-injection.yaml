@@ -478,6 +478,7 @@ rules:
       confidence: MEDIUM
       taint_source_models:
         - java.servlet_request_fields
+        - java.spring_handler_parameters
       hint: true
       fix: "Use PreparedStatement parameters; do not concatenate request values into SQL text."
       references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
@@ -507,32 +508,6 @@ rules:
                 for (Cookie $COOKIE : $COOKIES) {
                   ...
                 }
-                ...
-              }
-      # Spring MVC binds attacker-controlled query and path values directly
-      # into handler parameters rather than requiring a servlet accessor.
-      - patterns:
-          - pattern: $PARAM
-          - pattern-inside: |
-              $RET $FUNC(..., @RequestParam(...) $TYPE $PARAM, ...) {
-                ...
-              }
-      - patterns:
-          - pattern: $PARAM
-          - pattern-inside: |
-              $RET $FUNC(..., @PathVariable(...) $TYPE $PARAM, ...) {
-                ...
-              }
-      - patterns:
-          - pattern: $PARAM.$FIELD
-          - pattern-inside: |
-              $RET $FUNC(..., @RequestBody $TYPE $PARAM, ...) {
-                ...
-              }
-      - patterns:
-          - pattern: $PARAM.$FIELD
-          - pattern-inside: |
-              $RET $FUNC(..., @org.springframework.web.bind.annotation.RequestBody $TYPE $PARAM, ...) {
                 ...
               }
     # Deliberately do not add a global SQL-escaping sanitizer here: escaping

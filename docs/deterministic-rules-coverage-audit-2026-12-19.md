@@ -1643,8 +1643,13 @@ rules, and the all-language high-traffic source guard passes. Other languages
 still have independent models. Java SQL injection, command injection, SSRF,
 and path traversal now share `java.servlet_request_fields` for servlet
 parameters, headers, request paths, query strings, and cookies; Spring handler
-argument and cookie-loop sources remain rule-local because they require
-framework-specific context. Ruby SQL injection, command injection, SSRF, and
+arguments for `@RequestParam`, `@PathVariable`, `@RequestBody`, and
+`@CookieValue` plus `@RequestHeader` now share
+`java.spring_handler_parameters`. Cookie-loop extraction remains rule-local
+because it requires loop context. The Java SQL, command-injection, SSRF, and
+path-traversal fixture families pass against the compiled models, including
+no-argument and fully qualified request-body annotation forms.
+Ruby SQL injection, command injection, SSRF, and
 path traversal now share `ruby.rails_request_params` for `params[...]` and
 `request.params[...]`; command injection keeps its separate environment source.
 Eight PHP taint rules now share `php.web_request_fields` for indexed `$_GET`,
