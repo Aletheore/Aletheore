@@ -1103,7 +1103,7 @@ runtime_models:
   python:
     common: ['\b(?:request|req)\s*\.\s*(?:args|form|values|json|data|GET|POST|FILES|COOKIES|query|params|body|query_params|path_params|view_args)\b', '\b(?:request|req)\s*\.\s*get_json\s*\(']
     django: ['\brequest\s*\.\s*(?:GET|POST|FILES|COOKIES|body)\b', '\bkwargs\s*\[']
-    fastapi: ['\b(?:request|req)\s*\.\s*(?:query_params|path_params|headers|stream|json)\b']
+    fastapi: ['\b(?:request|req)\s*\.\s*(?:query_params|path_params|headers|stream|json)\b', '\b(?:Query|Path|Header|Cookie|Body|Form|File)\s*\(']
     flask: ['\brequest\s*\.\s*(?:args|form|values|view_args|files|json)\b']
     starlette: ['\brequest\s*\.\s*(?:query_params|path_params|headers|stream|json)\b']
     numeric-sanitizers: [int, float, decimal, Decimal]

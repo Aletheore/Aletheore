@@ -265,6 +265,37 @@ def _route_parameter_names(function: _Function, endpoints: list[dict]) -> set[st
     return names
 
 
+def _framework_parameter_sources(function: _Function, endpoints: list[dict]) -> tuple[set[str], list[int]]:
+    """Find handler parameters explicitly modeled as request input by a framework."""
+    parameters = function.node.child_by_field_name("parameters")
+    if parameters is None:
+        return set(), []
+    names = set(function.parameters)
+    sources: set[str] = set()
+    lines: list[int] = []
+    for endpoint in endpoints:
+        if not isinstance(endpoint, dict) or endpoint.get("file") != function.path:
+            continue
+        handler = endpoint.get("handler")
+        framework = endpoint.get("framework")
+        if not isinstance(handler, str) or not isinstance(framework, str):
+            continue
+        if re.split(r"[.#:\\\\]", handler)[-1] != re.split(r"[.#:\\\\]", function.name)[-1]:
+            continue
+        for parameter in parameters.named_children:
+            parameter_name = next(
+                (_text(function.source, item) for item in _walk(parameter)
+                 if item.type == "identifier" and _text(function.source, item) in names),
+                None,
+            )
+            if parameter_name and request_source_text(
+                "python", _text(function.source, parameter), framework
+            ):
+                sources.add(parameter_name)
+                lines.append(parameter.start_point[0] + 1)
+    return sources, lines
+
+
 def _sql_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
     if _call_function_name(call, function.source).casefold() not in _SQL_SINKS:
         return False
@@ -324,13 +355,18 @@ def find_python_graph_sql_candidates(
     for root in _route_functions(functions, endpoints):
         root_body = root.node.child_by_field_name("body")
         route_parameters = _route_parameter_names(root, endpoints)
+        framework_parameters, parameter_source_lines = _framework_parameter_sources(root, endpoints)
+        route_parameters.update(framework_parameters)
         root_sources = [
             node for node in _walk_scope(root_body)
             if node.type in {"call", "attribute", "subscript"} and _is_request_source(node, root.source)
         ] if root_body is not None else []
         if not root_sources and not route_parameters:
             continue
-        source_line = min((node.start_point[0] + 1 for node in root_sources), default=root.line)
+        source_line = min(
+            [node.start_point[0] + 1 for node in root_sources] + parameter_source_lines,
+            default=root.line,
+        )
         pending: list[tuple[_Function, frozenset[str], tuple[dict, ...]]] = [(root, frozenset(route_parameters), ())]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
             current, current_names_frozen, path = pending.pop()

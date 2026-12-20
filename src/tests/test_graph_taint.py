@@ -51,6 +51,46 @@ def test_internal_graph_taint_follows_request_input_to_cross_file_dynamic_sql(tm
     assert finding["path"] == "db.py" and finding["line"] == 2
 
 
+def test_internal_graph_taint_seeds_fastapi_query_handler_parameter(tmp_path):
+    (tmp_path / "app.py").write_text(
+        "from fastapi import FastAPI, Query\nfrom db import run_query\n"
+        "app = FastAPI()\n@app.get('/items')\n"
+        "def handler(item: str = Query(...)):\n    run_query(item)\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "db.py").write_text(
+        'def run_query(value):\n    cursor.execute("SELECT * FROM items WHERE id=" + value)\n',
+        encoding="utf-8",
+    )
+    endpoint = [{"file": "app.py", "handler": "handler", "path": "/items", "framework": "fastapi"}]
+
+    findings, skipped = find_python_graph_sql_candidates(tmp_path, build_call_graph(tmp_path), endpoint)
+
+    assert skipped == []
+    finding, = findings
+    assert finding["flow_source"] == {"file": "app.py", "line": 5}
+    assert finding["path"] == "db.py" and finding["line"] == 2
+
+
+def test_internal_graph_taint_does_not_seed_unmarked_fastapi_parameter(tmp_path):
+    (tmp_path / "app.py").write_text(
+        "from fastapi import FastAPI\nfrom db import run_query\n"
+        "app = FastAPI()\n@app.get('/items')\n"
+        "def handler(item: str):\n    run_query(item)\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "db.py").write_text(
+        'def run_query(value):\n    cursor.execute("SELECT * FROM items WHERE id=" + value)\n',
+        encoding="utf-8",
+    )
+    endpoint = [{"file": "app.py", "handler": "handler", "path": "/items", "framework": "fastapi"}]
+
+    findings, skipped = find_python_graph_sql_candidates(tmp_path, build_call_graph(tmp_path), endpoint)
+
+    assert findings == []
+    assert skipped == []
+
+
 def test_internal_graph_taint_keeps_parameterized_sql_quiet(tmp_path):
     repo = _repo(
         tmp_path,
