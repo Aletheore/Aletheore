@@ -1820,10 +1820,15 @@ def test_sql_taint_rules_declare_numeric_sanitizers(tmp_path):
     assert not missing, f"SQL taint rules need explicit numeric sanitizer models: {missing}"
 
 
-def test_command_taint_rules_declare_numeric_sanitizers():
+def test_command_taint_rules_materialize_numeric_sanitizers(tmp_path):
+    compiled = materialize_semgrep_rules(
+        RULES,
+        ROOT / "aletheore" / "static_analysis" / "taint_models.yaml",
+        tmp_path / "compiled-rules",
+    )
     rules = {
         rule["id"]: rule
-        for rule_file in RULES.glob("*.yaml")
+        for rule_file in compiled.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
         if rule.get("mode") == "taint" and "command-injection" in rule["id"]
     }
