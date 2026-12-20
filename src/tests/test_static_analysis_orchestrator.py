@@ -60,6 +60,34 @@ def test_cross_engine_dedup_keeps_distinct_locations_and_cwes():
     assert len(_deduplicate_graph_candidates(candidates)) == 3
 
 
+def test_check_static_analysis_merges_same_sink_joern_candidate_into_primary_finding(tmp_path, monkeypatch):
+    semgrep = {
+        "tool": "semgrep", "rule_id": "sql-injection-python", "severity": "major",
+        "type": "vulnerability", "category": "security", "cwe": ["CWE-89"],
+        "path": "app.py", "line": 18, "message": "SQL input reaches execute",
+    }
+    joern = {
+        "tool": "joern", "rule_id": "python-cross-file-sql-injection", "severity": "minor",
+        "type": "vulnerability", "category": "security", "cwe": ["CWE-89"],
+        "path": "app.py", "line": 18, "message": "Cross-file flow reaches SQL",
+        "evidence_type": "cross_file_candidate", "flow_source": {"file": "route.py", "line": 9},
+        "flow_hops": [{"file": "db.py", "line": 4}],
+    }
+    _patch_required_scanners(monkeypatch, semgrep=lambda repo_path: _checked([semgrep]))
+    _patch_optional_scanners(monkeypatch, joern=lambda repo_path: {
+        "checked": True, "reason": None, "findings": [joern],
+        "dataflow_paths": [{"rule_id": joern["rule_id"]}],
+    })
+
+    result = check_static_analysis(tmp_path, run_joern=True)
+
+    finding, = result["findings"]
+    assert finding["tool"] == "semgrep"
+    assert finding["also_matched_by"] == [joern["rule_id"]]
+    assert finding["corroborating_evidence"][0]["flow_source"] == joern["flow_source"]
+    assert result["dataflow_paths"] == [{"rule_id": joern["rule_id"]}]
+
+
 def test_dead_module_findings_remain_visible_as_hints_and_tier_counts_refresh():
     result = {
         "checked": True,
