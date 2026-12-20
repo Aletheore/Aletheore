@@ -588,15 +588,18 @@ def annotate_route_reachable_findings(
         # language constructs the bounded local AST resolver cannot follow.
         # The graph proves reachability only; it does not by itself prove that
         # request data is passed through the call.
+        def terminal_symbol(name: str) -> str:
+            return re.split(r"(?:\.|::|#|->)", name)[-1]
+
         for edge in getattr(call_graph, "edges", ()):
             caller_matches = functions_at_line(edge.caller_file, edge.line)
             if not caller_matches:
                 continue
-            caller_name = str(edge.caller).split(".")[-1]
+            caller_name = terminal_symbol(str(edge.caller))
             caller_matches = [item for item in caller_matches if item.get("name") == caller_name] or caller_matches
             if len(caller_matches) != 1:
                 continue
-            callee_matches = functions_by_name.get(edge.callee_file, {}).get(str(edge.callee).split(".")[-1], [])
+            callee_matches = functions_by_name.get(edge.callee_file, {}).get(terminal_symbol(str(edge.callee)), [])
             if edge.callee_line:
                 exact = [item for item in callee_matches if item.get("start_line") == edge.callee_line]
                 callee_matches = exact or [item for item in callee_matches if item.get("start_line", 0) <= edge.callee_line <= item.get("end_line", 0)]

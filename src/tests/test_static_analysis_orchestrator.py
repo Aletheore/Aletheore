@@ -246,6 +246,34 @@ def test_route_handler_context_uses_real_endpoint_and_import_graph(tmp_path):
     assert "route_call_context" not in result["findings"][1]
 
 
+def test_route_reachability_uses_internal_graph_for_typed_receiver_calls(tmp_path):
+    from aletheore.call_edges import CallEdge, CallGraph
+
+    (tmp_path / "routes.py").write_text(
+        "def handler(request):\n    service.run(request.args['q'])\n", encoding="utf-8"
+    )
+    (tmp_path / "sink.py").write_text("def run(value):\n    execute(value)\n", encoding="utf-8")
+    modules, _graph, _unparseable = build_module_graph(tmp_path)
+    call_graph = CallGraph(edges={CallEdge(
+        caller_file="routes.py", caller="web.handler", line=2,
+        callee_file="sink.py", callee="pkg::run", confidence="inferred", callee_line=1,
+    )})
+    result = {"findings": [{"path": "sink.py", "line": 2, "rule_id": "sql-injection-python-hint"}]}
+
+    annotate_route_reachable_findings(
+        result,
+        modules,
+        [{"file": "routes.py", "handler": "handler", "method": "GET", "path": "/search"}],
+        tmp_path,
+        call_graph=call_graph,
+    )
+
+    finding = result["findings"][0]
+    assert finding["route_call_context"] is True
+    assert finding["routes"][0]["call_path"] == ["handler", "run"]
+    assert "route_confirmed_flow" not in finding
+
+
 def test_route_call_context_resolves_self_calls_within_class_scope(tmp_path):
     source = tmp_path / "Controller.java"
     source.write_text(

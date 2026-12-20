@@ -2331,6 +2331,9 @@ so it cannot alone promote a finding to a confirmed flow. The full-repo CLI
 scan path supplies the uncapped graph to this annotation step; results remain
 available through ordinary scan output and AIR. Focused static-analysis,
 Joern-adapter, and CLI tests passed (**81 tests**, 6.57 seconds).
+An additional synthetic route fixture verifies the internal graph connects a
+typed-receiver call that the local AST resolver leaves unknown, while keeping
+the result at reachability context rather than confirmed taint.
 
 ### Python path-containment sanitizer model (2026-12-20)
 
