@@ -137,6 +137,36 @@ def test_csharp_cpg_extracts_request_to_process_start_arguments_across_files(tmp
     assert command_paths[0]["sink"]["file"] == "Commands.cs"
 
 
+def test_csharp_cpg_extracts_cross_file_httpclient_url_but_ignores_unrelated_getasync(tmp_path):
+    export, repo = tmp_path / "export", tmp_path / "repo"
+    export.mkdir()
+    repo.mkdir()
+    nodes = [
+        ("1", "METHOD", "Handle", "Handle", "Controller.cs", "1", "Controller.Handle", ""),
+        ("2", "CALL", "Query", "Request.Query[\"url\"]", "Controller.cs", "1", "HttpRequest.Query", ""),
+        ("3", "CALL", "Run", "Commands.Run(Request.Query[\"url\"])", "Controller.cs", "1", "Commands.Run", ""),
+        ("4", "IDENTIFIER", "url", "Request.Query[\"url\"]", "Controller.cs", "1", "", "1"),
+        ("5", "METHOD", "Run", "Run", "Commands.cs", "1", "Commands.Run", ""),
+        ("6", "METHOD_PARAMETER_IN", "url", "url", "Commands.cs", "1", "", "1"),
+        ("7", "CALL", "GetAsync", "client.GetAsync(url)", "Commands.cs", "2", "System.Net.Http.HttpClient.GetAsync:System.Threading.Tasks.Task(System.String)", ""),
+        ("8", "IDENTIFIER", "url", "url", "Commands.cs", "2", "", "1"),
+        ("9", "CALL", "GetAsync", "custom.GetAsync(url)", "Commands.cs", "3", "Example.Client.GetAsync:System.Threading.Tasks.Task(System.String)", ""),
+        ("10", "IDENTIFIER", "url", "url", "Commands.cs", "3", "", "1"),
+    ]
+    header = [":ID", ":LABEL", "NAME", "CODE", "FILENAME", "LINE_NUMBER", "FULL_NAME", "INDEX", "METHOD_FULL_NAME", "ARGUMENT_INDEX"]
+    rows = [(node_id, label, name, code, filename, line, full, index, full if label == "CALL" else "", "1" if label in {"IDENTIFIER", "METHOD_PARAMETER_IN"} else "") for node_id, label, name, code, filename, line, full, index in nodes]
+    _write_csv_pair(export, "nodes_all", header, rows)
+    _write_csv_pair(export, "nodes_METHOD", [":ID", "FILENAME", "FULL_NAME"], [("1", "Controller.cs", "Controller.Handle"), ("5", "Commands.cs", "Commands.Run")])
+    _write_csv_pair(export, "edges_AST", [":START_ID", ":END_ID"], [("1", "2"), ("1", "3"), ("5", "6"), ("5", "7"), ("5", "9")])
+    _write_csv_pair(export, "edges_ARGUMENT", [":START_ID", ":END_ID"], [("3", "4"), ("7", "8"), ("9", "10")])
+    _write_csv_pair(export, "edges_REACHING_DEF", [":START_ID", ":END_ID"], [("2", "4"), ("6", "8"), ("6", "10")])
+
+    paths = extract_csharp_request_sql_flows(export, repo)
+    assert len(paths) == 1
+    assert paths[0]["rule_id"] == "csharp-cross-file-ssrf"
+    assert paths[0]["cwe"] == "CWE-918"
+
+
 def test_rust_cpg_extracts_request_controlled_executable_across_files(tmp_path):
     export = tmp_path / "export"
     repo = tmp_path / "repo"

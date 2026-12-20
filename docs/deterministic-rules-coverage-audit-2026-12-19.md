@@ -2205,6 +2205,15 @@ A synthetic CPG regression covers a `params` source through a helper into
 `Net::HTTP.get` and an unrelated `get` control. Live Joern behavior and
 held-out precision still require validation with Joern and repository runs.
 
+### C# Joern cross-file request-to-HttpClient URL flows (2026-12-20)
+
+The C# CPG adapter now recognizes ASP.NET request values reaching URL-taking
+`HttpClient.GetAsync`, `GetStringAsync`, `GetByteArrayAsync`, and
+`GetStreamAsync` calls across uniquely resolved helpers. Full method names
+limit matches to the framework client APIs, and the synthetic CPG regression
+keeps a custom `GetAsync` method quiet. Findings are candidate CWE-918 paths;
+live Joern and held-out precision remain to be measured.
+
 ### C/C++ socket and stream buffer input to cross-file command sinks (2026-12-20)
 
 The bounded C/C++ CPG model now treats `recv`, `read`, `fgets`, and `fread`

@@ -768,6 +768,7 @@ def extract_csharp_request_sql_flows(export_dir: Path, repo_path: Path) -> list[
         sink_names={
             "executesqlraw", "executesqlinterpolated", "fromsqlraw", "fromsqlinterpolated",
             "sqlqueryraw", "execute", "executereader", "executenonquery", "query", "raw", "start",
+            "getasync", "getstringasync", "getbytearrayasync", "getstreamasync",
         },
         rule_id="csharp-cross-file-sql-injection",
         rule_name="ASP.NET request input may reach dynamic SQL across files",
@@ -779,6 +780,19 @@ def extract_csharp_request_sql_flows(export_dir: Path, repo_path: Path) -> list[
                 "ASP.NET request input may reach process arguments across files",
                 "CWE-78",
             ),
+            **{
+                name: (
+                    "ssrf",
+                    "csharp-cross-file-ssrf",
+                    "ASP.NET request input may reach an HttpClient URL across files",
+                    "CWE-918",
+                )
+                for name in ("getasync", "getstringasync", "getbytearrayasync", "getstreamasync")
+            },
+        },
+        sink_full_name_patterns={
+            name: re.compile(r"^System\.Net\.Http\.HttpClient\." + name + r"(?:$|:)", re.IGNORECASE)
+            for name in ("getasync", "getstringasync", "getbytearrayasync", "getstreamasync")
         },
     )
 
