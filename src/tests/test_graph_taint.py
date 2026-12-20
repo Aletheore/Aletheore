@@ -112,6 +112,96 @@ def test_python_graph_taint_keeps_safe_join_path_quiet(tmp_path):
     assert skipped == []
 
 
+def test_python_graph_taint_keeps_resolved_relative_to_guard_quiet(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("name"))\n',
+        'from pathlib import Path\n'
+        'def run_query(name):\n'
+        '    root = Path("/srv/items").resolve()\n'
+        '    candidate = (root / name).resolve()\n'
+        '    if candidate.is_relative_to(root):\n'
+        '        return open(candidate).read()\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_python_graph_taint_keeps_realpath_commonpath_guard_quiet(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("name"))\n',
+        'import os\n'
+        'def run_query(name):\n'
+        '    root = os.path.realpath("/srv/items")\n'
+        '    candidate = os.path.realpath(name)\n'
+        '    if os.path.commonpath([root, candidate]) == root:\n'
+        '        return open(candidate).read()\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_python_graph_taint_does_not_trust_unresolved_commonpath_check(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("name"))\n',
+        'import os\n'
+        'def run_query(name):\n'
+        '    if os.path.commonpath(["/srv/items", name]) == "/srv/items":\n'
+        '        return open(name).read()\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    finding, = findings
+    assert finding["rule_id"] == "python-graph-cross-file-path-traversal"
+    assert skipped == []
+
+
+def test_python_graph_taint_keeps_original_path_alert_after_realpath_check(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("name"))\n',
+        'import os\n'
+        'def run_query(name):\n'
+        '    root = os.path.realpath("/srv/items")\n'
+        '    candidate = os.path.realpath(name)\n'
+        '    if os.path.commonpath([root, candidate]) == root:\n'
+        '        return open(name).read()\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    finding, = findings
+    assert finding["rule_id"] == "python-graph-cross-file-path-traversal"
+    assert skipped == []
+
+
+def test_python_graph_taint_does_not_suppress_raw_open_after_inline_realpath_check(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("name"))\n',
+        'import os\n'
+        'def run_query(name):\n'
+        '    root = os.path.realpath("/srv/items")\n'
+        '    if os.path.commonpath([root, os.path.realpath(name)]) == root:\n'
+        '        return open(name).read()\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    finding, = findings
+    assert finding["rule_id"] == "python-graph-cross-file-path-traversal"
+    assert skipped == []
+
+
 def test_internal_graph_taint_seeds_fastapi_query_handler_parameter(tmp_path):
     (tmp_path / "app.py").write_text(
         "from fastapi import FastAPI, Query\nfrom db import run_query\n"

@@ -2829,11 +2829,16 @@ the CLI `request-input-to-path-traversal` dataflow category. Cross-file
 `safe_join` and `secure_filename` assignments suppress the modeled flow. The
 sanitizer names come from the shared runtime taint registry, which is also
 used alongside the Semgrep model materializer. Positive, safe-control, and
-CLI integration tests passed with the graph-taint and shared-model suites
-(**142 passed**); Ruff and `git diff --check` passed. This coverage is
-currently Python-only. General `commonpath` and guarded
-`relative_to` containment proofs, aliases, and complete path normalization are
-not yet modeled, so this candidate should remain a low-confidence hint.
+CLI integration tests and shared models passed with the graph-taint suite
+(**201 passed** after the later language expansions); Ruff and
+`git diff --check` passed. The shared runtime registry now models Python's
+branch-sensitive `is_relative_to` and `commonpath` guard primitives. A
+`relative_to` guard must check a resolved candidate and the sink must use that
+same resolved path. A `commonpath` guard must use canonicalized paths and the
+sink must use the checked canonical candidate; raw or unresolved checks and
+checking one path before opening another remain findings. General aliases,
+custom wrappers, complex normalization, and complete TOCTOU proofs remain
+outside the model, so findings stay low-confidence hints.
 
 ### Aletheore-native JavaScript and TypeScript cross-file path candidates (2026-12-21)
 

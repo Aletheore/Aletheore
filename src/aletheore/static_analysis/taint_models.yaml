@@ -1108,6 +1108,7 @@ runtime_models:
     starlette: ['\brequest\s*\.\s*(?:query_params|path_params|headers|stream|json)\b']
     numeric-sanitizers: [int, float, decimal, Decimal]
     path-sanitizers: [safe_join, secure_filename, relative_to]
+    path-containment-guards: [is_relative_to, commonpath]
   javascript:
     common: ['\b(?:req|request)\s*\.\s*(?:query|params|body|headers)\b', '\bctx\s*\.\s*request\s*\.\s*(?:query|body|headers)\b', '\b(?:event|evt)\s*\.\s*(?:queryStringParameters|pathParameters|body)\b', '\b(?:request|url)\s*\.\s*(?:nextUrl\s*\.\s*)?searchParams\b']
     express: ['\breq\s*\.\s*(?:query|params|body|headers)\b']

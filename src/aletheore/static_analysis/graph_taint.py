@@ -18,7 +18,12 @@ from tree_sitter import Language, Node, Parser
 from aletheore.call_edges.model import CallGraph, CallEdge
 from aletheore.safe_io import read_bytes_or_none
 from aletheore.scanner.graph import _iter_source_files
-from aletheore.static_analysis.graph_taint_models import is_numeric_sanitizer, is_path_sanitizer, request_source_text
+from aletheore.static_analysis.graph_taint_models import (
+    is_numeric_sanitizer,
+    is_path_containment_guard,
+    is_path_sanitizer,
+    request_source_text,
+)
 
 _MAX_PYTHON_FILES = 5_000
 _MAX_PYTHON_FILE_BYTES = 2 * 1024 * 1024
@@ -295,6 +300,98 @@ def _path_traversal_sink(function: _Function, call: Node, tainted: set[str]) -> 
     return _is_request_source(path, function.source) or _contains_identifier(path, function.source, tainted)
 
 
+def _python_path_is_guarded(function: _Function, sink: Node, tainted: set[str]) -> bool:
+    """Suppress path flow only inside a branch proving canonical containment."""
+    sink_function = _text(function.source, sink.child_by_field_name("function")).casefold()
+    positional, keywords = _call_arguments(sink, function.source)
+    if sink_function == "open" or sink_function.endswith(".open"):
+        sink_path = positional[0] if positional else keywords.get("file")
+    else:
+        receiver = sink.child_by_field_name("function")
+        sink_path = receiver.child_by_field_name("object") if receiver is not None else None
+    if sink_path is None:
+        return False
+    sink_names = {
+        _text(function.source, item) for item in _walk(sink_path)
+        if item.type == "identifier" and _text(function.source, item) in tainted
+    }
+    if not sink_names:
+        return False
+    canonical_names: set[str] = set()
+    for assignment in function.assignments:
+        if assignment.start_byte >= sink.start_byte:
+            break
+        left = assignment.child_by_field_name("left")
+        right = assignment.child_by_field_name("right")
+        if left is not None and left.type == "identifier" and right is not None:
+            if any(
+                item.type == "call" and _call_function_name(item, function.source) in {"realpath", "resolve"}
+                for item in _walk(right)
+            ):
+                canonical_names.add(_text(function.source, left))
+    sink_is_canonical = bool(sink_names.intersection(canonical_names)) or any(
+        item.type == "call" and _call_function_name(item, function.source) == "resolve"
+        for item in _walk(sink_path)
+    )
+    if not sink_is_canonical:
+        return False
+    for ancestor in _walk_scope(function.node.child_by_field_name("body")):
+        if ancestor.type != "if_statement":
+            continue
+        condition = ancestor.child_by_field_name("condition")
+        body = ancestor.child_by_field_name("consequence")
+        if condition is None or body is None or not (body.start_byte <= sink.start_byte < body.end_byte):
+            continue
+        for candidate in _walk(condition):
+            if candidate.type == "call":
+                function_node = candidate.child_by_field_name("function")
+                name = _text(function.source, function_node).rsplit(".", 1)[-1]
+                if is_path_containment_guard("python", name) and name == "is_relative_to":
+                    receiver = function_node.child_by_field_name("object") if function_node is not None else None
+                    call_args = _call_arguments(candidate, function.source)[0]
+                    canonical_receiver = bool(sink_names.intersection(canonical_names))
+                    canonical_root = any(
+                        item.type == "identifier" and _text(function.source, item) in canonical_names
+                        for arg in call_args for item in _walk(arg)
+                    )
+                    if (
+                        receiver is not None
+                        and _contains_identifier(receiver, function.source, sink_names)
+                        and (
+                            sum(1 for item in _walk(condition) if item.type == "call" and _call_function_name(item, function.source) == "resolve") >= 2
+                            or (canonical_receiver and canonical_root)
+                        )
+                    ):
+                        return True
+            if candidate.type == "comparison_operator":
+                operands = [item for item in candidate.named_children if item.type != "operator"]
+                if len(operands) != 2:
+                    continue
+                for checked, root in (operands, operands[::-1]):
+                    if checked.type != "call":
+                        continue
+                    if _call_function_name(checked, function.source) != "commonpath":
+                        continue
+                    root_is_canonical = (
+                        root.type == "call" and _call_function_name(root, function.source) == "realpath"
+                    ) or (root.type == "identifier" and _text(function.source, root) in canonical_names)
+                    if not root_is_canonical:
+                        continue
+                    direct_realpaths = sum(
+                        1 for item in _walk(checked)
+                        if item.type == "call" and _call_function_name(item, function.source) == "realpath"
+                    )
+                    canonical_input = canonical_names.intersection(sink_names)
+                    checked_input_is_canonical = any(
+                        _contains_identifier(checked, function.source, {name}) for name in canonical_input
+                    )
+                    if direct_realpaths < 2 and not checked_input_is_canonical:
+                        continue
+                    if _contains_identifier(checked, function.source, sink_names):
+                        return True
+    return False
+
+
 def _shell_escaped(node: Node, source: bytes, tainted: set[str]) -> bool:
     """Return true when every propagated tainted identifier is inside shlex.quote."""
     tainted_nodes = [current for current in _walk(node)
@@ -508,7 +605,9 @@ def find_python_graph_sql_candidates(
                     ssrf_flow = _ssrf_sink(current, sink, sink_names)
                     command_flow = _command_injection_sink(current, sink, sink_names)
                     path_names = _path_tainted_names_at(current, set(current_names_frozen), sink.start_byte)
-                    path_flow = _path_traversal_sink(current, sink, path_names)
+                    path_flow = _path_traversal_sink(current, sink, path_names) and not _python_path_is_guarded(
+                        current, sink, path_names,
+                    )
                     if not sql_flow and not ssrf_flow and not command_flow and not path_flow:
                         continue
                     sink_line = sink.start_point[0] + 1

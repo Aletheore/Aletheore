@@ -1,6 +1,11 @@
 import pytest
 
-from aletheore.static_analysis.graph_taint_models import is_numeric_sanitizer, is_path_sanitizer, request_source_text
+from aletheore.static_analysis.graph_taint_models import (
+    is_numeric_sanitizer,
+    is_path_containment_guard,
+    is_path_sanitizer,
+    request_source_text,
+)
 
 
 @pytest.mark.parametrize(
@@ -55,3 +60,8 @@ def test_shared_python_path_sanitizer_models(name):
 
 def test_unknown_path_helper_is_not_a_sanitizer():
     assert not is_path_sanitizer("python", "normalize")
+
+
+@pytest.mark.parametrize("name", ["is_relative_to", "commonpath"])
+def test_shared_python_path_containment_guard_models(name):
+    assert is_path_containment_guard("python", name)
