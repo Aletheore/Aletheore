@@ -132,6 +132,59 @@ def test_route_reachability_requires_a_unique_handler_and_finding_line_inside_it
     assert "route_handler_context" not in result["findings"][4]
 
 
+def test_route_reachable_confirmed_request_flow_is_promoted_and_summary_refreshed():
+    result = {
+        "findings": [
+            {
+                "path": "src/routes.py", "line": 5, "rule_id": "sql-injection",
+                "confidence": "MEDIUM", "hint": True, "evidence_type": "confirmed_flow",
+                "request_input_flow": True, "category": "security", "cwe": ["CWE-89"],
+            },
+            {
+                "path": "src/routes.py", "line": 5, "rule_id": "syntax-hint",
+                "confidence": "MEDIUM", "hint": True,
+            },
+            {
+                "path": "src/routes.py", "line": 5, "rule_id": "environment-flow",
+                "confidence": "MEDIUM", "hint": True, "evidence_type": "confirmed_flow",
+            },
+            {
+                "path": "src/routes.py", "line": 5, "rule_id": "test-flow",
+                "confidence": "MEDIUM", "hint": True, "evidence_type": "confirmed_flow",
+                "request_input_flow": True, "test_code": True,
+            },
+        ],
+        "tier_counts": {"HIGH": 0, "MEDIUM": 0, "INFO": 4},
+    }
+    modules = [{
+        "path": "src/routes.py", "imports": [],
+        "symbols": {"functions": [{"name": "get_item", "start_line": 2, "end_line": 8}]},
+    }]
+    endpoints = [{
+        "file": "src/routes.py", "handler": "get_item", "method": "GET",
+        "path": "/items/{id}", "framework": "flask", "unresolved": False,
+    }]
+
+    annotate_route_reachable_findings(result, modules, endpoints)
+
+    promoted, syntax, environment, test_code = result["findings"]
+    assert promoted["route_confirmed_flow"] is True
+    assert promoted["confidence"] == "HIGH"
+    assert promoted["hint"] is False
+    assert promoted["confidence_basis"]
+    assert syntax["hint"] is True and "route_confirmed_flow" not in syntax
+    assert environment["hint"] is True and "route_confirmed_flow" not in environment
+    assert test_code["hint"] is True and "route_confirmed_flow" not in test_code
+    assert result["tier_counts"] == {"HIGH": 1, "MEDIUM": 0, "INFO": 3}
+
+    downrank_findings_in_unreachable_modules(
+        result, {"unreachable_modules": [{"path": "src/routes.py"}]}
+    )
+    assert promoted["unreachable_module"] is True
+    assert promoted["hint"] is True
+    assert result["tier_counts"] == {"HIGH": 0, "MEDIUM": 0, "INFO": 4}
+
+
 def test_route_handler_context_uses_real_endpoint_and_import_graph(tmp_path):
     routes = tmp_path / "routes.js"
     routes.write_text(
@@ -162,7 +215,11 @@ def test_route_handler_context_uses_real_endpoint_and_import_graph(tmp_path):
     endpoints = map_api_endpoints(tmp_path)["endpoints"]
     result = {
         "findings": [
-            {"path": "store.js", "line": 2, "rule_id": "sql-injection-javascript-hint"},
+            {
+                "path": "store.js", "line": 2, "rule_id": "sql-injection-javascript-hint",
+                "confidence": "MEDIUM", "hint": True, "evidence_type": "confirmed_flow",
+                "request_input_flow": True, "category": "security", "cwe": ["CWE-89"],
+            },
             {"path": "store.js", "line": 5, "rule_id": "sql-injection-javascript-hint"},
         ]
     }
@@ -173,6 +230,8 @@ def test_route_handler_context_uses_real_endpoint_and_import_graph(tmp_path):
     assert result["findings"][0]["route_call_context"] is True
     assert result["findings"][0]["routes"][0]["path"] == "/search"
     assert result["findings"][0]["routes"][0]["call_path"] == ["search", "runQuery"]
+    assert result["findings"][0]["route_confirmed_flow"] is True
+    assert result["findings"][0]["confidence"] == "HIGH"
     assert "route_call_context" not in result["findings"][1]
 
 

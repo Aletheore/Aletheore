@@ -1775,3 +1775,20 @@ cross-function, branch-conditional, and otherwise ambiguous cases remain
 hints. Twelve helper tests and the scanner integration regression passed;
 scanner tests still emit the local warning about absent pytest timeout-plugin
 options.
+
+### Route-reachable request taint promotion (2026-12-20)
+
+Framework request-source models now declare `source_context: request_input`.
+The Semgrep adapter marks a finding as request-input flow only when the rule is
+in taint mode, uses one or more shared request-only source models, and has no
+extra inline sources. Mixed command-line/environment models and source rules
+with unclassified inline patterns cannot qualify. At route annotation time,
+only a LOW or MEDIUM security `confirmed_flow` with a CWE, that request-input
+marker, and a unique handler or bounded route-call path is promoted to HIGH
+and removed from the hint tier. Test-code findings are excluded;
+module-unreachable findings are still demoted afterwards. Tier counts are
+refreshed at each stage. A
+catalog audit found 38 rules eligible for this evidence-based path, pending a
+finding actually matching a mapped route. Route annotations still do not
+propagate taint between files. Scanner provenance tests and route annotation
+tests passed as part of an 80-test run.

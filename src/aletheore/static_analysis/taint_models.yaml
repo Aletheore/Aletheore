@@ -1,5 +1,6 @@
 models:
   python.flask_request:
+    source_context: request_input
     pattern-sources:
       - pattern-either:
           - pattern: request.args.get(...)
@@ -41,6 +42,7 @@ models:
               metavariable: $METHOD
               regex: "^(?:route|get|post|put|patch|delete|api_route)$"
   python.django_request:
+    source_context: request_input
     pattern-sources:
       - pattern-either:
           - pattern: request.GET.get(...)
@@ -58,6 +60,7 @@ models:
               metavariable: $REQUEST
               regex: "^(?:request|req)$"
   python.fastapi_request:
+    source_context: request_input
     pattern-sources:
       - pattern-either:
           - pattern: $REQ.query_params.get(...)
@@ -93,6 +96,7 @@ models:
           - pattern: os.environ[...]
           - pattern: os.getenv(...)
   python.json_body:
+    source_context: request_input
     pattern-sources:
       - pattern-either:
           - pattern: request.json
@@ -105,6 +109,7 @@ models:
           - pattern: $REQ.body
           - pattern: $REQ.body()
   python.model_body:
+    source_context: request_input
     pattern-sources:
       - pattern-either:
           - pattern: request.json
@@ -125,6 +130,7 @@ models:
           - pattern: int($VALUE)
           - pattern: float($VALUE)
   javascript.web_request_fields:
+    source_context: request_input
     pattern-sources:
       - pattern-either:
           - pattern: req.query.$FIELD
@@ -205,6 +211,7 @@ models:
           - focus-metavariable: $BUFFER
         by-side-effect: true
   go.net_http_request_fields:
+    source_context: request_input
     pattern-sources:
       - pattern-either:
           - pattern: $REQ.URL.Query().Get(...)
@@ -217,6 +224,7 @@ models:
           - pattern: $REQ.PostForm[$KEY]
           - pattern: $REQ.PathValue(...)
   go.gin_request_fields:
+    source_context: request_input
     pattern-sources:
       - patterns:
           - pattern-either:
@@ -239,6 +247,7 @@ models:
                     ...
                   }
   go.request_body_fields:
+    source_context: request_input
     pattern-sources:
       - patterns:
           - pattern: $BODY.$FIELD
@@ -274,6 +283,7 @@ models:
           - focus-metavariable: $NUMBER
       - pattern: strconv.Itoa(...)
   java.servlet_request_fields:
+    source_context: request_input
     pattern-sources:
       - pattern-either:
           - pattern: $REQ.getParameter(...)
@@ -288,6 +298,7 @@ models:
           - pattern: $REQ.getCookies()
           - pattern: $REQ.getQueryString()
   java.spring_handler_parameters:
+    source_context: request_input
     pattern-sources:
       - patterns:
           - pattern: $PARAM
@@ -385,6 +396,7 @@ models:
           - pattern: Integer.parseInt($VALUE)
           - pattern: Long.parseLong($VALUE)
   csharp.aspnet_request:
+    source_context: request_input
     pattern-sources:
       - pattern-either:
           - pattern: Request.Query[$KEY]
@@ -450,6 +462,7 @@ models:
           - pattern: System.Web.HttpUtility.HtmlEncode(...)
           - pattern: System.Text.Encodings.Web.HtmlEncoder.Default.Encode(...)
   ruby.rails_request_params:
+    source_context: request_input
     pattern-sources:
       - pattern-either:
           - pattern: params[...]
@@ -463,6 +476,7 @@ models:
           - pattern: Integer($VALUE)
           - pattern: Float($VALUE)
   php.web_request_fields:
+    source_context: request_input
     pattern-sources:
       - pattern-either:
           - pattern: $_GET[...]
@@ -616,6 +630,7 @@ models:
           - pattern: $VALUE.parse::<u64>().unwrap()
           - pattern: $VALUE.parse::<i64>().expect(...)
   kotlin.web_request_fields:
+    source_context: request_input
     pattern-sources:
       - pattern-either:
           - pattern: $REQ.getParameter(...)

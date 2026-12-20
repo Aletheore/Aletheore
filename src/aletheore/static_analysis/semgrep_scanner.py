@@ -437,6 +437,13 @@ def _normalize_cwe(value: object) -> list[str]:
 def _custom_rule_metadata() -> dict[str, dict]:
     """Load only rule evidence metadata needed to normalize custom findings."""
     rules: dict[str, dict] = {}
+    try:
+        model_document = yaml.safe_load(_TAINT_MODELS_PATH.read_text(encoding="utf-8")) or {}
+        models = model_document.get("models") or {}
+    except (yaml.YAMLError, OSError):
+        models = {}
+    if not isinstance(models, dict):
+        models = {}
     for yaml_file in _CUSTOM_RULES_DIR.glob("*.yaml"):
         try:
             data = yaml.safe_load(yaml_file.read_text(encoding="utf-8"))
@@ -452,7 +459,23 @@ def _custom_rule_metadata() -> dict[str, dict]:
                 evidence_type = metadata.get("evidence_type")
                 if evidence_type not in {"confirmed_flow", "dangerous_api_variable_input"}:
                     evidence_type = "confirmed_flow" if mode == "taint" else None
-                rules[rule_id] = {"evidence_type": evidence_type}
+                source_models = metadata.get("taint_source_models")
+                request_input_flow = (
+                    mode == "taint"
+                    and isinstance(source_models, list)
+                    and bool(source_models)
+                    and not rule.get("pattern-sources")
+                    and all(
+                        isinstance(model_name, str)
+                        and isinstance(models.get(model_name), dict)
+                        and models[model_name].get("source_context") == "request_input"
+                        for model_name in source_models
+                    )
+                )
+                rules[rule_id] = {
+                    "evidence_type": evidence_type,
+                    "request_input_flow": request_input_flow,
+                }
     return rules
 
 
@@ -809,6 +832,8 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
         rule_evidence = custom_rule_metadata.get(normalized_rule_id, {}).get("evidence_type")
         if rule_evidence:
             finding["evidence_type"] = rule_evidence
+        if custom_rule_metadata.get(normalized_rule_id, {}).get("request_input_flow"):
+            finding["request_input_flow"] = True
         normalized_category = str(category).strip().lower()
         if normalized_category:
             finding["category"] = (

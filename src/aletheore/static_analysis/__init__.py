@@ -643,6 +643,7 @@ def annotate_route_reachable_findings(
             for route in routes:
                 route_matches.setdefault(target, []).append({**route, "call_path": call_path})
 
+    promoted = False
     for finding in findings:
         if not isinstance(finding, dict):
             continue
@@ -659,6 +660,26 @@ def annotate_route_reachable_findings(
             finding["route_context_basis"] = "bounded AST call path from a mapped route handler"
         if matches:
             finding["routes"] = matches[:5]
+            confidence = str(finding.get("confidence", "")).upper()
+            if (
+                finding.get("evidence_type") == "confirmed_flow"
+                and finding.get("request_input_flow") is True
+                and finding.get("category") == "security"
+                and bool(finding.get("cwe"))
+                and confidence in {"LOW", "MEDIUM"}
+                and finding.get("test_code") is not True
+                and finding.get("unreachable_module") is not True
+            ):
+                finding["confidence"] = "HIGH"
+                finding["hint"] = False
+                finding["route_confirmed_flow"] = True
+                finding["confidence_basis"] = (
+                    "confirmed request-input taint flow is reachable from a uniquely mapped HTTP route"
+                )
+                promoted = True
+
+    if promoted:
+        refresh_finding_summary(static_analysis)
 
     if resolution_cap_hit[0]:
         skipped = static_analysis.setdefault("tools_skipped", [])

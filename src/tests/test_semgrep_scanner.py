@@ -99,6 +99,63 @@ def test_taint_rule_marks_flow_evidence_but_precision_gate_keeps_unvalidated_hit
     assert finding["hint"] is True
 
 
+def test_only_request_only_shared_taint_models_mark_request_flow(tmp_path):
+    rules_dir = tmp_path / "rules"
+    rules_dir.mkdir()
+    (rules_dir / "flows.yaml").write_text(
+        "rules:\n"
+        "  - id: request-flow\n"
+        "    languages: [python]\n"
+        "    mode: taint\n"
+        "    metadata:\n"
+        "      taint_source_models: [web.request]\n"
+        "    pattern-sinks: [{pattern: sink($X)}]\n"
+        "  - id: mixed-flow\n"
+        "    languages: [python]\n"
+        "    mode: taint\n"
+        "    metadata:\n"
+        "      taint_source_models: [web.request, cli.input]\n"
+        "    pattern-sinks: [{pattern: sink($X)}]\n"
+        "  - id: inline-flow\n"
+        "    languages: [python]\n"
+        "    mode: taint\n"
+        "    metadata:\n"
+        "      taint_source_models: [web.request]\n"
+        '    pattern-sources: [{pattern: "request.form[$KEY]"}]\n'
+        "    pattern-sinks: [{pattern: sink($X)}]\n",
+        encoding="utf-8",
+    )
+    models_path = tmp_path / "models.yaml"
+    models_path.write_text(
+        "models:\n"
+        "  web.request:\n"
+        "    source_context: request_input\n"
+        '    pattern-sources: [{pattern: "request.args[$KEY]"}]\n'
+        "  cli.input:\n"
+        "    source_context: command_line\n"
+        "    pattern-sources: [{pattern: input(...)}]\n",
+        encoding="utf-8",
+    )
+    payload = {"results": [
+        {"check_id": f"local.{rule_id}", "path": str(tmp_path / "app.py"),
+         "start": {"line": line}, "extra": {"severity": "WARNING", "message": "flow",
+         "metadata": {"category": "security", "confidence": "MEDIUM"}}}
+        for rule_id, line in (("request-flow", 3), ("mixed-flow", 4), ("inline-flow", 5))
+    ]}
+    with patch("aletheore.static_analysis.semgrep_scanner._CUSTOM_RULES_DIR", rules_dir), \
+         patch("aletheore.static_analysis.semgrep_scanner._TAINT_MODELS_PATH", models_path), \
+         patch("aletheore.static_analysis.semgrep_scanner.shutil.which", return_value="/usr/bin/semgrep"), \
+         patch("aletheore.static_analysis.semgrep_scanner.subprocess.run",
+               return_value=_mock_run(0, stdout=json.dumps(payload))):
+        scan_result = check_semgrep(tmp_path)
+        findings = scan_result["findings"]
+
+    assert findings, scan_result
+    assert findings[0]["request_input_flow"] is True
+    assert "request_input_flow" not in findings[1]
+    assert "request_input_flow" not in findings[2]
+
+
 def test_check_semgrep_preserves_custom_rule_fix_and_references(tmp_path):
     rule_id = "python-unbounded-recursion"
     fix = "Add an explicit recursion-depth bound before descending into untrusted data."
