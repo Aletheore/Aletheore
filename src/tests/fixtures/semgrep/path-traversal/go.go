@@ -16,3 +16,12 @@ func ginBodyFile(c *gin.Context) {
     // ruleid-next-line: path-traversal-go-hint
     os.Open(body.Filename)
 }
+
+func containedGinFile(c *gin.Context) {
+    root := "/srv/data"
+    candidate := filepath.Join(root, c.Param("path"))
+    if rel, err := filepath.Rel(root, candidate); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+        // ok: path-traversal-go-hint
+        os.Open(candidate)
+    }
+}

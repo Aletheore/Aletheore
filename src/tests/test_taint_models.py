@@ -19,6 +19,16 @@ def test_high_traffic_security_rules_use_shared_source_sanitizer_models():
         "ruby-nosql-injection": ("ruby.rails_request_params",),
         "rust-nosql-injection": ("rust.cli_and_query_input",),
         "swift-nosql-injection": ("swift.external_input",),
+        "path-traversal-javascript-hint": (
+            "javascript.web_request_fields", "javascript.path_containment",
+        ),
+        "path-traversal-typescript-hint": (
+            "javascript.web_request_fields", "javascript.path_containment",
+        ),
+        "path-traversal-go-hint": (
+            "go.net_http_request_fields", "go.gin_request_fields", "go.request_body_fields",
+            "go.path_containment",
+        ),
         "csharp-process-start-command-injection": (
             "csharp.aspnet_request", "csharp.process_environment",
         ),

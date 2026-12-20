@@ -286,6 +286,22 @@ models:
       - pattern-either:
           - pattern: $REQ.body
           - pattern: $REQ.query
+  javascript.path_containment:
+    pattern-sanitizers:
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              if (path.resolve($ROOT, $VALUE).startsWith(path.resolve($ROOT) + path.sep)) {
+                ...
+              }
+  go.path_containment:
+    pattern-sanitizers:
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              if $REL, $ERR := filepath.Rel($ROOT, $VALUE); $ERR == nil && $REL != ".." && !strings.HasPrefix($REL, ".."+string(os.PathSeparator)) {
+                ...
+              }
   c.command_line_environment:
     pattern-sources:
       - pattern-either:
