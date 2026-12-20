@@ -1,0 +1,7 @@
+{"framework": "laravel", "routes": [
+ {"method": "GET", "path": "/health", "auth": null, "middleware": [], "status_codes": [200], "request_type": null, "response_type": null},
+ {"method": "GET", "path": "/items", "auth": null, "middleware": [], "status_codes": [], "request_type": null, "response_type": "array"},
+ {"method": "GET", "path": "/me", "auth": true, "auth_kind": "framework", "middleware": ["auth:sanctum"], "status_codes": [], "request_type": null, "response_type": "Item"},
+ {"method": "POST", "path": "/items", "auth": true, "auth_kind": "framework", "middleware": ["auth:sanctum", "throttle:60,1"], "status_codes": [201], "request_type": "StoreItemRequest", "response_type": "Item"},
+ {"method": "DELETE", "path": "/items/{}", "auth": true, "auth_kind": "framework", "middleware": ["auth:sanctum"], "status_codes": [204], "request_type": null, "response_type": null}
+]}

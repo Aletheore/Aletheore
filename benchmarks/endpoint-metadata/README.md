@@ -1,0 +1,51 @@
+# Endpoint metadata benchmark
+
+Measures how often the scanner's route metadata is right, and how often it says nothing when the source declares something. It has
+two halves that answer different questions.
+
+| Half | Truth comes from | Answers |
+| --- | --- | --- |
+| `fixtures/` + `score.py` | A `truth.json` written by reading each small app's source | Per-field precision and recall, per framework, with exact truth. Offline, seconds, a regression gate. |
+| `../endpoint-realworld/score_auth.py` | What the RealWorld API spec says about authentication for each of its 19 routes | Auth recall and precision on other people's code, 44 implementations. Needs the pinned clones (network on first run). |
+
+## What each field means
+
+These definitions are the contract the truth files are written to.
+
+- **auth** is scored on `auth.required`. `true` / `false` is a claim; `null` or a missing field is an abstention. A route whose source
+  states nothing has truth `null`, so any claim on it is a false positive. `auth_kind` is `framework` when a framework construct
+  states the policy (`@PreAuthorize`, `@login_required`, `[Authorize]`, `AuthGuard`, `before_action :authenticate_user!`) and `named`
+  when only a user-chosen name implies it (`requireAuth`, `get_current_user`). Recall is reported for both kinds, because the second
+  cannot be proven from the call site.
+- **middleware** is the middleware, guards, filters and dependencies the source attaches to the route, by callee name
+  (`passport.authenticate('jwt')` counts as `passport.authenticate`). Routing and documentation attributes (`[HttpGet]`, `[Route]`,
+  `@Controller`) are not middleware. A group's middleware belongs to the routes inside the group and to no others.
+- **status_codes** are the codes the handler or the route declaration states explicitly.
+- **request_type** is the type of the request payload the handler declares: a bound body, DTO or form request. Path and query scalars
+  and framework context types (`*gin.Context`, `echo.Context`, `HttpServletRequest`) are not request types.
+- **response_type** is the body type the handler declares it returns. Wrappers (`ActionResult<T>`, `ResponseEntity<T>`, `Task<T>`)
+  are unwrapped; types that carry no body (`void`, `error`, `IActionResult`, `ResponseEntity<Void>`, framework response classes) give
+  none.
+
+## Running
+
+```bash
+python benchmarks/endpoint-metadata/score.py                      # table for every fixture
+python benchmarks/endpoint-metadata/score.py spring rails         # some
+python benchmarks/endpoint-metadata/score.py --check benchmarks/endpoint-metadata/floors.json   # exit 1 below a floor
+python benchmarks/endpoint-realworld/score_auth.py --cache /tmp/rw-cache --json auth.json       # real implementations
+```
+
+`src/tests/test_endpoint_metadata_benchmark.py` runs the fixture half under pytest and holds the totals to `floors.json`.
+
+## Reading the numbers
+
+Precision = right / (right + wrong + claimed where the source declares nothing). Recall = right / (right + wrong + abstained). A
+scanner that abstains on everything has precision 1.0 and recall 0.0, so both are always shown. The floors are regression gates set at
+or just under the current result, not targets.
+
+## Limits
+
+The fixtures are small and idiomatic, one app per framework; they bound what the scanner can do, they do not sample how real code is
+written. The RealWorld half covers real code but only the one question the spec answers (auth), and its truth is the spec's intent:
+an implementation that deviates from the spec is scored against the spec. Neither half measures runtime behaviour.
