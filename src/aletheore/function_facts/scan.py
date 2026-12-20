@@ -11,7 +11,7 @@ from pathlib import Path
 from . import assertions, constants, cpp_prep, resolve, store
 from .build import MAX_FILE_BYTES, _skip
 from .datamodel import extract_types
-from .engine import extract_file
+from .engine import EXTRACTOR_VERSION, extract_file
 from .model import FileFacts
 from .spec import _REGISTRY, spec_for, spec_named
 
@@ -101,7 +101,7 @@ def _refresh(repo: Path, graph) -> ScanStats:
             continue
         in_family = rel.lower().endswith(cpp_prep.C_FAMILY)
         # the stored facts of a C or C++ file also depend on the grammar chosen for it and on the macros defined elsewhere
-        sha = hashlib.sha256(source + (spec.name.encode() + ctx_digest.encode() if in_family else b"")).hexdigest()
+        sha = hashlib.sha256(EXTRACTOR_VERSION.encode() + b"\0" + source + (spec.name.encode() + ctx_digest.encode() if in_family else b"")).hexdigest()
         shas[rel] = sha
         order.append(rel)
         if old_sha.get(rel) == sha and rel in previous:

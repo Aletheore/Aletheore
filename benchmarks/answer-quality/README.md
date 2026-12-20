@@ -288,3 +288,18 @@ Only two of the twelve repositories had a saved Repowise run (`~/.aletheore-benc
 | **luna, evidence + function facts** | **0.353** | 4% | 2.08 |
 
 By set (coverage): C 0.013 / 0.243 / 0.251 and C++ 0.035 / 0.131 / 0.436 for evidence / Repowise / facts. On C the two are level; on C++ facts is more than three times Repowise. By kind, Repowise matches facts on data questions (0.275 vs 0.262) and trails on behavior (0.15 vs 0.36). Two sets, one run, one judging pass; not a verdict on Repowise's best configuration.
+
+## Round 4: data extractors and pack changes, same small model (20 December 2026)
+
+Same 300 questions, same small free model, answered on the packs built before (`old`) and after (`new`) the value, enum, table, jbuilder and Go-tag extractors, the helper-of-helper cards, the short-body block and the question-aware card picking. One blind pass of twelve judges; the large model's evidence-only answers sit in the same pass as a drift anchor (it scored 0.116 in round 3 and 0.112 here, so the judges did not move).
+
+| System | Coverage | Answers with a wrong claim | Useful |
+|---|---|---|---|
+| old packs | 0.466 | 38% | 2.62 |
+| new packs | 0.511 | 36% | 2.91 |
+
+By kind (coverage, old to new): data 0.442 to 0.619, behavior 0.462 to 0.495, impact 0.536 to 0.579, navigation 0.406 to 0.413, route 0.529 to 0.512, cross 0.322 to 0.297. Route and cross are within noise of flat.
+
+By set, coverage rose in ten of twelve (C 0.216 to 0.260, C++ 0.355 to 0.455, Ruby 0.458 to 0.558, Rust 0.547 to 0.647, Go 0.594 to 0.665) and was flat or slightly down on C# (0.483 to 0.480), Express and React (0.397 to 0.380) and Swift (0.439 to 0.420). The share of answers with a wrong claim rose on C# (0.16 to 0.32) and Go (0.46 to 0.50); it fell on most others.
+
+What this does not show: one judging pass, one small model, 300 questions; a difference of a few points on a set is inside the noise. The large-model rerun on the new packs was not done (the account ran out of credits after 50 answers).

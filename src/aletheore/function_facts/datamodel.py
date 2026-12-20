@@ -105,7 +105,7 @@ def _kotlin(node: Node, src: bytes):
         kids = p.named_children
         name = next((k for k in kids if k.type == "identifier"), None)
         typ = next((k for k in kids if k.type in ("user_type", "nullable_type")), None)
-        default = next((k for k in kids if k is not name and k is not typ and k.type not in ("modifiers", "binding_pattern_kind")), None)
+        default = next((k for k in kids if k != name and k != typ and k.type not in ("modifiers", "binding_pattern_kind")), None)
         fields.append(FieldFacts(_t(name, src, 80), _t(typ, src, 80), (), _t(default, src, 120) if default is not None else None, p.start_point[0] + 1))
     body = next((c for c in node.children if c.type in ("class_body", "enum_class_body")), None)
     for c in (body.named_children if body is not None else []):
@@ -116,7 +116,7 @@ def _kotlin(node: Node, src: bytes):
             kids = decl.named_children if decl is not None else []
             name = next((k for k in kids if k.type == "identifier"), None)
             typ = next((k for k in kids if k.type != "identifier"), None)
-            default = next((k for k in c.named_children if k is not decl and k is not mods), None)
+            default = next((k for k in c.named_children if k != decl and k != mods), None)
             fields.append(FieldFacts(_t(name, src, 80), _t(typ, src, 80), cons, _t(default, src, 120) if default is not None else None, c.start_point[0] + 1))
         elif c.type == "enum_entry":
             fields.append(FieldFacts(_t(c.named_children[0] if c.named_children else None, src, 80), "", ("enum member",), None, c.start_point[0] + 1))
@@ -138,9 +138,12 @@ def _csharp(node: Node, src: bytes):
             if decl is None:
                 continue
             typ = _t(decl.child_by_field_name("type"), src, 80)
+            mods = tuple(w for w in (_t(m, src, 20) for m in c.children if m.type == "modifier") if w in ("const", "static", "readonly"))
             for d in [x for x in decl.children if x.type == "variable_declarator"]:
-                v = next((k for k in d.named_children if k is not d.child_by_field_name("name")), None)
-                fields.append(FieldFacts(_t(d.child_by_field_name("name"), src, 80), typ, cons, _t(v, src, 120) if v is not None else None, c.start_point[0] + 1))
+                name_node = d.child_by_field_name("name")
+                # tree-sitter hands back a new wrapper per call, so nodes are compared with ==, never `is`
+                v = next((k for k in d.named_children if k != name_node), None)
+                fields.append(FieldFacts(_t(name_node, src, 80), typ, (*cons, *mods), _t(v, src, 120) if v is not None else None, c.start_point[0] + 1))
         elif c.type == "enum_member_declaration":
             fields.append(FieldFacts(_t(c.child_by_field_name("name"), src, 80), "", ("enum member",), None, c.start_point[0] + 1))
     bases = next((c for c in node.children if c.type == "base_list"), None)
@@ -167,19 +170,29 @@ def _typescript(node: Node, src: bytes):
     return tuple(_t(heritage, src, 120).replace("extends ", "").replace("implements ", "").split(",")) if heritage is not None else (), (), fields
 
 
-def _go(node: Node, src: bytes):
-    st = node.child_by_field_name("type")
+def _go_fields(lst: Node | None, src: bytes, prefix: str = "", depth: int = 0) -> list[FieldFacts]:
     fields = []
-    lst = next((c for c in (st.children if st is not None else []) if c.type == "field_declaration_list"), None)
     for c in (lst.named_children if lst is not None else []):
         if c.type != "field_declaration":
             continue
         tag = c.child_by_field_name("tag")
         cons = tuple(re.findall(r'\w+:"[^"]*"', _t(tag, src, 200))) if tag is not None else ()
-        typ = _t(c.child_by_field_name("type"), src, 80)
+        type_node = c.child_by_field_name("type")
+        typ = _t(type_node, src, 80)
+        nested = next((k for k in (type_node.children if type_node is not None else []) if k.type == "field_declaration_list"), None)
         for n in _names(c, "name", src) or [typ]:
-            fields.append(FieldFacts(n, typ, cons, None, c.start_point[0] + 1))
-    return (), (), fields
+            if nested is not None and depth < 3:
+                # an anonymous struct: its own fields carry the tags that matter (`User struct { Name string `binding:"required"` }`)
+                fields.extend(_go_fields(nested, src, f"{prefix}{n}.", depth + 1))
+            else:
+                fields.append(FieldFacts(prefix + n, typ, cons, None, c.start_point[0] + 1))
+    return fields
+
+
+def _go(node: Node, src: bytes):
+    st = node.child_by_field_name("type")
+    lst = next((c for c in (st.children if st is not None else []) if c.type == "field_declaration_list"), None)
+    return (), (), _go_fields(lst, src)
 
 
 def _rust(node: Node, src: bytes):
@@ -207,6 +220,13 @@ def _php(node: Node, src: bytes):
     fields = []
     body = node.child_by_field_name("body")
     for c in (body.named_children if body is not None else []):
+        if c.type == "const_declaration":
+            vis = next((_t(k, src, 20) for k in c.children if k.type == "visibility_modifier"), "")
+            for el in [k for k in c.children if k.type == "const_element"]:
+                kids = el.named_children
+                if len(kids) >= 2:
+                    fields.append(FieldFacts(_t(kids[0], src, 80), "", ("const", vis) if vis else ("const",), _t(kids[-1], src, 160), c.start_point[0] + 1))
+            continue
         if c.type != "property_declaration":
             continue
         vis = next((_t(k, src, 20) for k in c.children if k.type == "visibility_modifier"), "")
@@ -267,6 +287,15 @@ _LANGS: dict[str, tuple[dict[str, str], _Extractor]] = {
 
 def extract_types(path: str, source: bytes, spec: LanguageSpec, root: Node | None = None) -> list[TypeFacts]:
     """Every type declaration in the file that has at least one field. Pass `root` to reuse an existing parse."""
+    if spec.name == "ruby":
+        from . import ruby_data
+
+        if root is None:
+            root = _parser(spec.language_for(path)).parse(source).root_node
+        try:
+            return ruby_data.extract(path, source, root)
+        except Exception:  # noqa: BLE001 - the data facts are an extra; never lose the functions over them
+            return []
     entry = _LANGS.get(spec.name)
     if entry is None:
         return []
@@ -307,5 +336,11 @@ def extract_types(path: str, source: bytes, spec: LanguageSpec, root: Node | Non
         for child in reversed(node.children):
             if child.is_named:
                 stack.append((child, names))
+    from .values import extract_values
+
+    try:
+        out.extend(extract_values(path, source, root, spec.name))
+    except Exception:  # noqa: BLE001 - the values are an extra; a failure here must not lose the types
+        pass
     out.sort(key=lambda t: (t.start_line, t.name))
     return out

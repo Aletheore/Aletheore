@@ -59,6 +59,14 @@ def test_scan_reads_the_same_functions(tmp_path: Path):
     assert {"is_name_start", "parse_arg_id"} <= names
 
 
+def test_a_throw_macro_keeps_the_message_it_was_given(tmp_path: Path):
+    (tmp_path / "chrono.h").write_text(
+        '#define FMT_THROW(x) throw x\nstruct checker {\n  void unsupported() { FMT_THROW(format_error("no date")); }\n};\n')
+    (tmp_path / "use.cc").write_text('#include "chrono.h"\nint main() { return 0; }\n')
+    fn = [x for f in extract_repo(tmp_path) if f.file == "chrono.h" for x in f.functions if x.qualified_name.endswith("unsupported")][0]
+    assert any("no date" in (r.message or "") or "no date" in r.exc_type for r in fn.raises)
+
+
 def test_conditional_block_inside_a_function_does_not_lose_it(tmp_path: Path):
     (tmp_path / "a.c").write_text(
         "int f(int x) {\n  int y =\n#ifdef FAST\n    x * 2 :\n#endif\n    x;\n  if (y < 0) return -1;\n  return y;\n}\n"

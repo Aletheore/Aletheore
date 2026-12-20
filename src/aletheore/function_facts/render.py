@@ -25,19 +25,63 @@ def _guard_head(condition: str) -> str:
     return condition if _CLAUSE.match(condition) else f"if {condition}"
 
 
-def render_function(f: FunctionFacts, budget_chars: int = 2000) -> str:
+_SHOW = {"guards": 30, "calls": 40, "returns": 10, "raises": 10, "fields": 30}
+
+
+def _pick(items: list[str], cap: int, q_tokens: set[str]) -> tuple[list[str], int]:
+    """At most `cap` items. When there are more, the ones that share words with the question come first (kept in source
+    order), then the rest from the top; returns the items and how many were left out."""
+    if len(items) <= cap:
+        return items, 0
+    if not q_tokens:
+        return items[:cap], len(items) - cap
+    from . import retrieve
+
+    scored = sorted(range(len(items)), key=lambda i: (-len(q_tokens & set(retrieve.tokens(items[i]))), i))
+    keep = sorted(scored[:cap])
+    return [items[i] for i in keep], len(items) - cap
+
+
+def render_function(f: FunctionFacts, budget_chars: int = 2000, question: str = "") -> str:
+    from . import retrieve
+
+    q_tokens = set(retrieve.tokens(question)) if question else set()
     omitted = dict(f.omitted)
     lines = [f"{f.qualified_name}  ({f.file}:{f.start_line}-{f.end_line})", f"  {f.signature}"]
     lines += [f"  {d}" for d in f.decorators]
     if f.docstring:
         lines.append(f"  doc: {f.docstring}")
-    sections = (
+    raw = (
         ("guards", [f"L{g.line} {_guard_head(g.condition)} -> {g.action}" for g in f.guards]),
         ("calls", [_call(c) for c in f.calls]),
         ("returns", [f"L{r.line} {r.text}" + (f" [status {r.status}]" if r.status else "") for r in f.returns]),
         ("raises", [f"L{r.line} {r.exc_type}" + (f" [status {r.status}]" if r.status else "") + (f" {r.message!r}" if r.message else "") for r in f.raises]),
         ("fields", [f"L{a.line} {a.mode} {a.target}" for a in f.fields]),
     )
+    sections = []
+    for kind, items in raw:
+        shown, dropped = _pick(items, _SHOW[kind], q_tokens)
+        if dropped:
+            omitted[kind] = omitted.get(kind, 0) + dropped
+        sections.append((kind, shown))
+    # fit the sections into the budget by dropping the least relevant line of the longest section, so that a long list of
+    # guards cannot push every call off the card (cutting the tail would do that)
+    def _size() -> int:
+        return sum(len(x) + 1 for x in lines) + sum(len(kind) + 6 + sum(len(i) + 5 for i in items) + (40 if omitted.get(kind) else 0) for kind, items in sections)
+
+    from . import retrieve as _r
+
+    def _weight(item: str) -> tuple[int, int]:
+        return (len(q_tokens & set(_r.tokens(item))) if q_tokens else 0, 0)
+
+    while _size() > budget_chars - 120:
+        longest = max(sections, key=lambda s: sum(len(i) for i in s[1]) if len(s[1]) > 1 else -1)
+        if len(longest[1]) <= 1:
+            break
+        items = longest[1]
+        drop = min(range(len(items)), key=lambda i: (_weight(items[i])[0], -i))
+        del items[drop]
+        omitted[longest[0]] = omitted.get(longest[0], 0) + 1
     for kind, items in sections:
         if not items and kind not in omitted:
             continue
@@ -55,6 +99,26 @@ def render_function(f: FunctionFacts, budget_chars: int = 2000) -> str:
     if len(text) > budget_chars:
         text = text[: budget_chars - 40].rsplit("\n", 1)[0] + "\n  …(card cut to fit the size budget)"
     return text
+
+
+def _short_body(repo, fn: FunctionFacts, max_lines: int = 30, cap: int = 1500) -> str:
+    """The statements of a short function, as written. The facts name what a function guards, calls and returns; the
+    arithmetic and constants inside a ten-line helper (an overflow threshold, a byte limit) are in none of those."""
+    if fn.end_line - fn.start_line + 1 > max_lines:
+        return ""
+    try:
+        from pathlib import Path
+
+        rows = (Path(repo) / fn.file).read_text(encoding="utf-8", errors="replace").splitlines()[fn.start_line - 1 : fn.end_line]
+    except OSError:
+        return ""
+    kept = []
+    for n, row in enumerate(rows, fn.start_line):
+        text = row.strip()
+        if text and not text.startswith(("//", "#", "/*", "*", "--")):
+            kept.append(f"    L{n} {text}")
+    out = "  body as written:\n" + "\n".join(kept)
+    return out if len(out) <= cap else out[:cap].rsplit("\n", 1)[0] + "\n    …"
 
 
 def _one_line(fn: FunctionFacts) -> str:
@@ -94,6 +158,8 @@ def render_pack(question: str, repo, budget_tokens: int = 5000) -> str:
         used += len(block) + 1
         return True
 
+    # room kept back for the small helpers and constants the matching functions lean on, so that a few long cards cannot use it all
+    reserve = min(2000, budget // 6) if kind in ("behavior", "data", "route", "cross") else 0
     wants_tables = bool(re.search(r"\b(tables?|migrations?|schema|columns?|foreign keys?|primary keys?|triggers?|constraints?|database)\b", question, re.I))
     strong_route = kind in ("route", "cross") or bool(re.search(r"(?:^|\s)/[\w{:]", question))
     if strong_route and kind != "navigation":
@@ -114,23 +180,39 @@ def render_pack(question: str, repo, budget_tokens: int = 5000) -> str:
             add(card)
     if kind != "navigation":
         # a data question gets its best types whatever they score; any other question only the strong matches
-        for t in retrieve.rank_types(question, repo, k=4 if kind == "data" else 2, min_score=0.0 if kind == "data" else 4.0):
+        top = found[0].function
+        hint = " ".join(c.callee_text for c in top.calls) + " " + top.signature
+        for t in retrieve.rank_types(question, repo, k=4 if kind == "data" else 2, min_score=0.0 if kind == "data" else 4.0, hint=hint):
             if not add(render_type(t, min(1800, max(budget - used - 1, 0)))):
                 break
             shown += 1
+    if kind != "navigation" or re.search(r"\b(value|default|constant|setting|config\w*|limit|port|secret|key|code|enum)\b", question, re.I):
+        picked = retrieve.rank_value_lines(question, repo)
+        if picked:
+            body = ["CONFIGURATION, CONSTANT AND TEMPLATE VALUES that match the question (file:line  declaration  name = value):"]
+            for t, f in picked:
+                shown_value = (f.default if f.default is not None else "(implicit)")
+                body.append(f"  {t.file}:{f.line}  {t.name}  {f.name} = {shown_value}"[:260])
+            block = "\n".join(body)
+            if add(block[: max(min(2600, budget - used - 1), 0)]):
+                shown += 1
     if kind == "navigation":
         for i, cand in enumerate(found):
             # the top two get their cards: a location question still needs to know what the function does
-            block = render_function(cand.function, min(1400, max(budget - used - 1, 0))) if i < 2 else _one_line(cand.function)
+            block = render_function(cand.function, min(1400, max(budget - used - 1, 0)), question) if i < 2 else _one_line(cand.function)
             if not add(block):
                 break
             shown += 1
     else:
         for i, cand in enumerate(found):
-            room = min(2400 if i == 0 else 1400, max(budget - used - 1, 0))
-            if room < 200 or not add(render_function(cand.function, room)):
+            room = min(2400 if i == 0 else 1400, max(budget - reserve - used - 1, 0))
+            if room < 200 or not add(render_function(cand.function, room, question)):
                 break
             shown += 1
+            if i < 3:
+                body = _short_body(repo, cand.function)
+                if body:
+                    add(body)
             if i == 0 and kind in ("behavior", "route", "cross", "data"):
                 callees = []
                 for c in cand.function.calls:
@@ -153,6 +235,42 @@ def render_pack(question: str, repo, budget_tokens: int = 5000) -> str:
                     add("  called by:\n" + "\n".join(f"    {f.qualified_name} ({f.file}:{f.start_line}) at L{line}" for f, line in callers[:12]))
                 else:
                     add("  called by: no resolved callers in the index")
+    if kind in ("behavior", "data", "route", "cross") and shown:
+        # a small helper that a shown function calls (or that a helper it calls calls) often holds the actual answer: a
+        # tag-to-message switch, a status mapping, the arithmetic that detects an overflow
+        shown_keys = {(c.function.file, c.function.qualified_name) for c in found[:shown]}
+        q_words = set(retrieve.tokens(question))
+        candidates: list[tuple[int, int, int, FunctionFacts]] = []
+        frontier = [c.function for c in found[:shown]]
+        seen_targets: set[tuple[str, str]] = set()
+        for depth in range(2):
+            next_frontier = []
+            for fn in frontier:
+                for c in fn.calls:
+                    target = by_key.get((c.resolved_file, c.resolved_name)) if c.resolved_name else None
+                    key = (target.file, target.qualified_name) if target is not None else None
+                    if target is None or key in shown_keys or key in seen_targets:
+                        continue
+                    seen_targets.add(key)
+                    next_frontier.append(target)
+                    if target.end_line - target.start_line > 25 or len(target.returns) + len(target.guards) + 3 * len(target.raises) < 3:
+                        continue
+                    overlap = len(q_words & set(retrieve.tokens(target.qualified_name + " " + target.signature + " " + (target.docstring or ""))))
+                    candidates.append((-overlap, depth, len(candidates), target))
+            frontier = next_frontier
+        for _, _, _, target in sorted(candidates, key=lambda x: x[:3])[:3]:
+            if add("  helper called by a function above:\n" + render_function(target, min(1200, max(budget - used - 1, 0)), question)):
+                body = _short_body(repo, target)
+                if body:
+                    add(body)
+    if kind != "navigation" and shown:
+        used_consts = retrieve.constants_used_by([c.function for c in found[:min(shown, 4)]], repo)
+        already = {(t.file, f.name) for t, f in (picked if "picked" in locals() and picked else [])}
+        fresh = [(t, f) for t, f in used_consts if (t.file, f.name) not in already]
+        if fresh:
+            body = ["CONSTANTS AND ENUM MEMBERS THE FUNCTIONS ABOVE USE (file:line  declaration  name = value):"]
+            body += [f"  {t.file}:{f.line}  {t.name}  {f.name} = {f.default if f.default is not None else '(implicit)'}"[:240] for t, f in fresh]
+            add("\n".join(body)[: max(min(1800, budget - used - 1), 0)])
     if shown < len(found):
         lines.append(f"…({len(found) - shown} more matching functions not shown)")
     lines.append("Not checked: runtime values, dynamic dispatch, and any code the scan did not index.")
@@ -160,7 +278,12 @@ def render_pack(question: str, repo, budget_tokens: int = 5000) -> str:
 
 
 def render_type(t, budget_chars: int = 1800) -> str:
-    head = f"{t.name}  ({t.file}:{t.start_line}-{t.end_line}, {t.kind}" + (f", extends {', '.join(t.bases)}" if t.bases else "") + ")"
+    if t.kind == "value":
+        head = f"{t.name}  ({t.file}:{t.start_line}-{t.end_line}, top-level value" + (f" of {t.bases[0]}" if t.bases else "") + ")"
+    elif t.kind == "template":
+        head = f"{t.name}  ({t.file}:{t.start_line}-{t.end_line}, JSON view template: key = expression)"
+    else:
+        head = f"{t.name}  ({t.file}:{t.start_line}-{t.end_line}, {t.kind}" + (f", extends {', '.join(t.bases)}" if t.bases else "") + ")"
     lines = [head] + [f"  {a}" for a in t.annotations]
     for f in t.fields:
         bits = [f"{f.name}" + (f": {f.type_text}" if f.type_text else "")]

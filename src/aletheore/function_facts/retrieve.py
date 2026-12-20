@@ -119,6 +119,9 @@ def load_functions(repo: Path) -> list[FunctionFacts]:
 _TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|e2e|spec|specs)(/|$)|(^|/)test_[^/]*$|[._-](test|spec)\.\w+$|Tests?\.\w+$", re.I)
 
 
+_VENDORED = re.compile(r"(^|/)(vendor|vendored|third[_-]?party|3rdparty|node_modules|deps|external|examples?|samples?|contrib)(/|$)", re.I)
+
+
 def _is_test_path(path: str) -> bool:
     return bool(_TEST_PATH.search(path))
 
@@ -148,6 +151,7 @@ def rank(question: str, repo: Path, k: int = 8) -> list[Candidate]:
     q_tokens = set(tokens(question))
     paths = _paths_in(question)
     words = set(re.findall(r"[A-Za-z_]\w*", question))
+    lowered_words = {w.lower() for w in words}
     if not fns or not (q_tokens or paths or words):
         return []
     df: dict[str, int] = {}
@@ -163,8 +167,11 @@ def rank(question: str, repo: Path, k: int = 8) -> list[Candidate]:
         for weight, toks in fs:
             for t in q_tokens & toks:
                 score += weight * math.log(1 + n / (1 + df.get(t, 0)))
-        if fn.qualified_name.split(".")[-1] in words and fn.qualified_name.split(".")[-1] not in _STOP:
+        short = fn.qualified_name.split(".")[-1]
+        if short in words and short not in _STOP:
             score += 6.0          # the question names this function exactly (also covers one-letter names)
+        elif any(len(w) >= 4 and w not in _STOP and short.lower() != w and len(short) - len(w) in (1, 2) and short.lower().endswith(w) for w in lowered_words):
+            score += 10.0         # `main` for `umain`, `real_main` or `_main`: the question's word is the name with a prefix on it
         deco = " ".join(fn.decorators)
         for p in paths:
             if p.rstrip("/") and p.rstrip("/") in deco:
@@ -173,6 +180,8 @@ def rank(question: str, repo: Path, k: int = 8) -> list[Candidate]:
             scored.append((score, fn))
     if not re.search(r"\btests?\b|\bspec\b|\bfixtures?\b", question, re.I):
         scored = [(score * (0.35 if _is_test_path(fn.file) else 1.0), fn) for score, fn in scored]
+    if not re.search(r"\b(vendor(?:ed)?|third[- ]party|examples?|samples?|bundled)\b", question, re.I):
+        scored = [(score * (0.5 if _VENDORED.search(fn.file) else 1.0), fn) for score, fn in scored]
     scored.sort(key=lambda t: (-t[0], t[1].file, t[1].start_line))
     # call-graph proximity: a function the best match calls (or is called by) gets a little of its score
     if scored:
@@ -217,20 +226,29 @@ def load_types(repo: Path) -> list:
     return _TYPE_CACHE[key]
 
 
-def rank_types(question: str, repo: Path, k: int = 4, min_score: float = 0.0) -> list:
-    """Types (classes, structs, interfaces, enums) whose name, file or field names match the question."""
-    types = load_types(repo)
+def rank_types(question: str, repo: Path, k: int = 4, min_score: float = 0.0, hint: str = "") -> list:
+    """Types (classes, structs, interfaces, enums) whose name, file, field names or constraints match the question.
+    `hint` is text from the best-matching function (its calls): a type that function builds or binds is likely what
+    the question is about even when the question never names it."""
+    # configuration values and template keys are found line by line (rank_value_lines), not as whole cards
+    types = [t for t in load_types(repo) if t.kind not in ("value", "template")]
     q_tokens = set(tokens(question))
     words = set(re.findall(r"[A-Za-z_]\w*", question))
+    lowered = {w.lower() for w in words}
+    hint_lower = hint.lower()
     if not types or not (q_tokens or words):
         return []
     scored = []
     for t in types:
         fields = [(3.0, set(tokens(t.name))), (1.5, set(tokens(t.file))), (1.5, set(tokens(" ".join(f.name for f in t.fields)))),
                   (1.0, set(tokens(" ".join(t.bases)))), (0.7, set(tokens(" ".join(f.type_text for f in t.fields)))),
-                  (0.5, set(tokens(" ".join((f.default or "") for f in t.fields))))]
+                  (0.5, set(tokens(" ".join((f.default or "") for f in t.fields)))),
+                  (1.0, set(tokens(" ".join(c for f in t.fields for c in f.constraints))))]
         score = sum(w * 1.0 for w, toks in fields for _ in q_tokens & toks)
-        if t.name.split(".")[-1] in words:
+        short = t.name.split(".")[-1].lower()
+        if hint and len(short) >= 6 and short in hint_lower:
+            score += 3.0
+        if short in lowered or (short.endswith("s") and short[:-1] in lowered) or short + "s" in lowered:
             score += 6.0
         if _is_test_path(t.file) and not re.search(r"\btests?\b|\bspec\b", question, re.I):
             score *= 0.35
@@ -238,6 +256,94 @@ def rank_types(question: str, repo: Path, k: int = 4, min_score: float = 0.0) ->
             scored.append((score, t))
     scored.sort(key=lambda x: (-x[0], x[1].file, x[1].start_line))
     return [t for score, t in scored[:k] if score >= min_score]
+
+
+_VALUE_KINDS = ("value", "template", "enum")
+_VALUE_CACHE: dict = {}
+
+
+def _value_lines(repo: Path) -> list[tuple]:
+    """(type, field, token set) for every configuration value, template key, enum member and named constant."""
+    types = load_types(repo)
+    key = (id(types), len(types))
+    if key not in _VALUE_CACHE:
+        _VALUE_CACHE.clear()
+        lines = []
+        for t in types:
+            for f in t.fields:
+                if t.kind in _VALUE_KINDS or any(c in ("const", "constant", "#define", "define", "static") for c in f.constraints):
+                    if f.default is None and t.kind != "enum":
+                        continue
+                    toks = set(tokens(f"{f.name} {f.default or ''}")) | {x for x in tokens(t.name) if t.kind == "enum"}
+                    if toks:
+                        lines.append((t, f, toks))
+        _VALUE_CACHE[key] = lines
+    return _VALUE_CACHE[key]
+
+
+def rank_value_lines(question: str, repo: Path, k: int = 24, min_score: float = 2.2) -> list[tuple]:
+    """The configuration values, constants, enum members and template keys that the question's words point at: a question
+    about a port, a password rule or an exit code is answered by one line of a config file or an enum, not by a function.
+    Rare words weigh more: a word that appears on a few lines says more than one that appears on hundreds."""
+    lines = _value_lines(repo)
+    q = set(tokens(question))
+    if not lines or not q:
+        return []
+    df: dict[str, int] = {}
+    for _, _, toks in lines:
+        for w in toks:
+            df[w] = df.get(w, 0) + 1
+    n = len(lines)
+    scored = []
+    for t, f, toks in lines:
+        hit = q & toks
+        if not hit:
+            continue
+        score = sum(math.log(1 + n / df[w]) for w in hit)
+        if _is_test_path(t.file) and not re.search(r"\btests?\b|\bspec\b", question, re.I):
+            score *= 0.35
+        if _VENDORED.search(t.file) and not re.search(r"\b(vendor(?:ed)?|third[- ]party|examples?|bundled)\b", question, re.I):
+            score *= 0.5
+        if score >= min_score:
+            scored.append((score, t, f))
+    scored.sort(key=lambda x: (-x[0], x[1].file, x[2].line))
+    # the best-matching cluster: lines far below the best one match only a word or two the best line also has
+    picked = [(t, f) for score, t, f in scored[:k] if scored and score >= 0.6 * scored[0][0]]
+    # a view template is read whole: one matching key brings the other keys of the same response with it
+    seen = {(t.file, t.name, f.name) for t, f in picked}
+    for t in {id(t): t for t, _ in picked if t.kind == "template"}.values():
+        for f in t.fields[:20]:
+            if (t.file, t.name, f.name) not in seen:
+                picked.append((t, f))
+    return picked
+
+
+def constants_used_by(fns: list[FunctionFacts], repo: Path, limit: int = 24) -> list[tuple]:
+    """The enum members, #defines and named constants that these functions mention by name (`return JQ_ERROR_UNKNOWN`).
+    When one member of an enum is used, its siblings come with it: the code reads them as one list of codes."""
+    names: set[str] = set()
+    for fn in fns:
+        text = " ".join([fn.signature, *(g.condition + " " + g.action for g in fn.guards), *(r.text for r in fn.returns),
+                         *(c.callee_text + " " + c.args_text for c in fn.calls), *(f"{x.exc_type} {x.message or ''}" for x in fn.raises)])
+        names.update(re.findall(r"[A-Za-z_]\w{2,}", text))
+    mentioned: dict[int, tuple] = {}
+    singles: list[tuple] = []
+    for t, f, _ in _value_lines(repo):
+        if f.name not in names or t.kind == "template":
+            continue
+        if t.kind == "enum":
+            mentioned.setdefault(id(t), (t, []))[1].append(f)
+        elif t.kind == "value" or any(c in ("const", "constant", "#define", "define", "static") for c in f.constraints):
+            singles.append((t, f))
+    out: list[tuple] = []
+    # an enum the functions use several members of is a list of codes they act on; one stray member of a big flag enum is not
+    for t, used in sorted(mentioned.values(), key=lambda x: -len(x[1])):
+        if len(used) < 2 and len(t.fields) > 4:
+            continue
+        members = t.fields[:16] if len(t.fields) <= 16 else used
+        out.extend((t, m) for m in members)
+    out.extend(singles)
+    return out[:limit]
 
 
 def tests_for(fn: FunctionFacts, repo: Path, limit: int = 5) -> list:

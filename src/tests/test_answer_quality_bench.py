@@ -107,5 +107,5 @@ def test_pack_builders_floor_and_facts_need_no_model(bench, tmp_path: Path):
     _, bp = bench
     q = {"id": "fastapi-01", "question": "What does handler do?", "repo": "rw-fastapi", "kind": "behavior"}
     assert "No evidence" in bp.build(q, "floor", tmp_path)
-    assert bp.ARMS == ("floor", "evidence", "source", "digest", "facts")
+    assert bp.ARMS == ("floor", "evidence", "source", "digest", "facts", "repowise")
     assert len(bp.load_questions(verified_only=False)) >= 64 + 9 * 20 and len(bp.load_questions()) >= 56 + 9 * 15

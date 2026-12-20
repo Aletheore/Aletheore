@@ -12,11 +12,22 @@ from tree_sitter import Node, Parser
 from .model import Call, FieldAccess, FileFacts, FunctionFacts, Guard, Raise, Ret
 from .spec import LanguageSpec
 
-MAX_CALLS = 40
-MAX_GUARDS = 30
-MAX_RETURNS = 10
-MAX_RAISES = 10
-MAX_FIELDS = 30
+# Bump when what the extractors record changes: stored facts are keyed by file content, so without this an upgraded
+# scanner would keep serving the old facts for every file that did not change.
+EXTRACTOR_VERSION = "2"
+
+# What a card shows by default; the store keeps four times as many so that a long function (a 700-line `main`) can still
+# surface the call or branch a question asks about: the card picks the lines that match the question when it must cut.
+SHOW_CALLS = 40
+SHOW_GUARDS = 30
+SHOW_RETURNS = 10
+SHOW_RAISES = 10
+SHOW_FIELDS = 30
+MAX_CALLS = SHOW_CALLS * 4
+MAX_GUARDS = SHOW_GUARDS * 4
+MAX_RETURNS = SHOW_RETURNS * 4
+MAX_RAISES = SHOW_RAISES * 4
+MAX_FIELDS = SHOW_FIELDS * 4
 TEXT_CAP = 160
 CONDITION_CAP = 160
 

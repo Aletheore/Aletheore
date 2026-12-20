@@ -45,7 +45,7 @@ def _branch_parts(node: Node, src: bytes):
 
 SPEC = register(LanguageSpec(
     name="ruby",
-    suffixes=(".rb", ".rake"),
+    suffixes=(".rb", ".rake", ".jbuilder"),
     language_for=lambda path: _g.RUBY_LANGUAGE,
     function_nodes=frozenset({"method", "singleton_method"}),
     class_nodes=frozenset({"class", "module"}),

@@ -43,6 +43,15 @@ def test_second_scan_reuses_unchanged_file_facts(tmp_path: Path, monkeypatch):
     assert any(fn.qualified_name == "extra" for f in store.load(repo, "svc/a.py") for fn in f.functions)
 
 
+def test_a_new_extractor_version_reparses_files_that_did_not_change(tmp_path: Path, monkeypatch):
+    repo = _repo(tmp_path)
+    scan.refresh(repo, build_call_graph(repo))
+    assert scan.refresh(repo, build_call_graph(repo)).reused == 5
+    monkeypatch.setattr(scan, "EXTRACTOR_VERSION", "next")
+    stats = scan.refresh(repo, build_call_graph(repo))
+    assert (stats.parsed, stats.reused) == (5, 0)
+
+
 def test_one_language_failure_does_not_block_others(tmp_path: Path, monkeypatch):
     repo = _repo(tmp_path)
     real = engine.extract_file

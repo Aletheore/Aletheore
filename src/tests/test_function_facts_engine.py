@@ -108,9 +108,21 @@ def test_crlf_and_non_utf8_keep_line_numbers():
 
 
 def test_caps_set_truncated_flag():
-    body = "\n".join(f"    f{i}()" for i in range(60))
+    body = "\n".join(f"    f{i}()" for i in range(200))
     _, fns = _fns(f"def big():\n{body}\n".encode(), "big.py")
-    assert len(fns["big"].calls) == 40 and "truncated" in fns["big"].flags
+    assert len(fns["big"].calls) == 160 and "truncated" in fns["big"].flags and dict(fns["big"].omitted)["calls"] == 40
+
+
+def test_a_long_function_is_stored_whole_enough_for_the_card_to_pick_the_matching_call():
+    from aletheore.function_facts.render import render_function
+
+    body = "\n".join(f"    step{i}()" for i in range(100)) + "\n    load_secret_key()\n"
+    _, fns = _fns(f"def big():\n{body}".encode(), "big.py")
+    plain = render_function(fns["big"], 20000)
+    asked = render_function(fns["big"], 20000, "where is the secret key loaded")
+    assert "load_secret_key" not in plain and "load_secret_key" in asked
+    assert plain.count("step") == 40 and asked.count("step") == 39        # the card still shows 40 calls and counts the rest
+    assert "more calls not shown" in asked
 
 
 def test_unknown_suffix_has_no_spec():
