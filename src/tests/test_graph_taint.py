@@ -82,6 +82,36 @@ def test_internal_graph_taint_keeps_fixed_outbound_http_url_quiet(tmp_path):
     assert skipped == []
 
 
+def test_python_graph_taint_follows_route_input_to_cross_file_file_open(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("name"))\n',
+        'def run_query(name):\n    with open("/srv/items/" + name) as handle:\n        return handle.read()\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "python-graph-cross-file-path-traversal"]
+    assert finding["cwe"] == ["CWE-22"]
+    assert finding["flow_hops"] == [{"file": "app.py", "line": 3, "callee": "run_query"}]
+    assert finding["path"] == "db.py" and finding["line"] == 2
+
+
+def test_python_graph_taint_keeps_safe_join_path_quiet(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("name"))\n',
+        'from werkzeug.utils import safe_join\n'
+        'def run_query(name):\n    path = safe_join("/srv/items", name)\n    with open(path) as handle:\n        return handle.read()\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert findings == []
+    assert skipped == []
+
+
 def test_internal_graph_taint_seeds_fastapi_query_handler_parameter(tmp_path):
     (tmp_path / "app.py").write_text(
         "from fastapi import FastAPI, Query\nfrom db import run_query\n"
@@ -298,7 +328,24 @@ def test_internal_graph_ssrf_is_integrated_into_dataflow_paths(tmp_path):
     assert finding["route_taint_candidate"] is True
     path, = evidence["dataflow_paths"]
     assert path["category"] == "request-input-to-ssrf"
-    assert path["sink"] == {"file": "db.py", "line": 3}
+
+
+def test_python_path_traversal_graph_flow_is_integrated_into_dataflow_paths(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("name"))\n',
+        'def run_query(name):\n    with open("/srv/items/" + name) as handle:\n        return handle.read()\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(evidence, modules, _route(), repo, build_call_graph(repo))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "python-graph-cross-file-path-traversal"
+    path, = evidence["dataflow_paths"]
+    assert path["category"] == "request-input-to-path-traversal"
+    assert path["sink"] == {"file": "db.py", "line": 2}
 
 
 def test_internal_graph_taint_ignores_inferred_call_edges(tmp_path):

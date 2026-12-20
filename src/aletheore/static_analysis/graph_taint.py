@@ -238,6 +238,63 @@ def _command_injection_sink(function: _Function, call: Node, tainted: set[str]) 
     )
 
 
+def _path_is_contained(node: Node, source: bytes) -> bool:
+    """Recognize explicit path construction APIs that constrain an untrusted path."""
+    for current in _walk(node):
+        if current.type != "call":
+            continue
+        name = _call_function_name(current, source).casefold()
+        qualified = _text(source, current.child_by_field_name("function")).casefold()
+        if name in {"safe_join", "secure_filename"}:
+            return True
+        if name == "relative_to" and any(
+            nested.type == "call"
+            and _text(source, nested.child_by_field_name("function")).casefold().endswith(".resolve")
+            for nested in _walk(current)
+        ):
+            return True
+        if name == "join" and "safe_join" in qualified:
+            return True
+    return False
+
+
+def _path_tainted_names_at(function: _Function, seeds: set[str], before_byte: int) -> set[str]:
+    """Propagate path taint while dropping values assigned through known containment helpers."""
+    names = set(seeds)
+    for assignment in function.assignments:
+        if assignment.start_byte >= before_byte:
+            break
+        left = assignment.child_by_field_name("left")
+        right = assignment.child_by_field_name("right")
+        if left is None or right is None or left.type != "identifier":
+            continue
+        name = _text(function.source, left)
+        if _path_is_contained(right, function.source):
+            names.discard(name)
+        elif _is_request_source(right, function.source) or _contains_identifier(right, function.source, names):
+            names.add(name)
+        else:
+            names.discard(name)
+    return names
+
+
+def _path_traversal_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
+    """Recognize file operations receiving request-derived paths."""
+    qualified = _text(function.source, call.child_by_field_name("function")).casefold()
+    name = qualified.rsplit(".", 1)[-1]
+    positional, keywords = _call_arguments(call, function.source)
+    path = None
+    if name == "open" and (qualified == "open" or qualified.endswith(".open")):
+        path = positional[0] if positional else keywords.get("file")
+    elif name in {"read_text", "read_bytes", "write_text", "write_bytes", "unlink", "mkdir", "rmdir"}:
+        receiver = call.child_by_field_name("function")
+        receiver = receiver.child_by_field_name("object") if receiver is not None else None
+        path = receiver
+    if path is None or _path_is_contained(path, function.source):
+        return False
+    return _is_request_source(path, function.source) or _contains_identifier(path, function.source, tainted)
+
+
 def _shell_escaped(node: Node, source: bytes, tainted: set[str]) -> bool:
     """Return true when every propagated tainted identifier is inside shlex.quote."""
     tainted_nodes = [current for current in _walk(node)
@@ -450,13 +507,16 @@ def find_python_graph_sql_candidates(
                     sql_flow = _sql_sink(current, sink, sink_names)
                     ssrf_flow = _ssrf_sink(current, sink, sink_names)
                     command_flow = _command_injection_sink(current, sink, sink_names)
-                    if not sql_flow and not ssrf_flow and not command_flow:
+                    path_names = _path_tainted_names_at(current, set(current_names_frozen), sink.start_byte)
+                    path_flow = _path_traversal_sink(current, sink, path_names)
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow:
                         continue
                     sink_line = sink.start_point[0] + 1
                     rule_id = (
                         "python-graph-cross-file-ssrf"
                         if ssrf_flow else "python-graph-cross-file-command-injection"
-                        if command_flow else "python-graph-cross-file-sql-injection"
+                        if command_flow else "python-graph-cross-file-path-traversal"
+                        if path_flow else "python-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, sink_line, root.path, source_line, rule_id)
                     if identity in seen:
@@ -470,12 +530,14 @@ def find_python_graph_sql_candidates(
                             if ssrf_flow else
                             "Request input may reach shell execution through a resolved cross-file call path"
                             if command_flow else
+                            "Request input may reach a filesystem operation through a resolved cross-file call path"
+                            if path_flow else
                             "Request input may reach dynamic SQL through a resolved cross-file call path"
                         ),
                         "severity": "info",
                         "type": "vulnerability",
                         "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-89"],
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-89"],
                         "confidence": "LOW",
                         "hint": True,
                         "evidence_type": "internal_graph_taint_candidate",
@@ -487,6 +549,8 @@ def find_python_graph_sql_candidates(
                             if ssrf_flow else
                             "Request-derived Python input reaches shell execution through Aletheore's resolved cross-file call graph; pass arguments without a shell or use a strict allowlist."
                             if command_flow else
+                            "Request-derived Python input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
+                            if path_flow else
                             "Request-derived Python input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters."
                         ),
                         "flow_source": {"file": root.path, "line": source_line},

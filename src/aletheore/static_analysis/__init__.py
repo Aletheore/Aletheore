@@ -475,6 +475,8 @@ def annotate_route_reachable_findings(
                             "swift-graph-cross-file-command-injection",
                             "rust-graph-cross-file-command-injection",
                         }
+                        else "request-input-to-path-traversal"
+                        if finding.get("rule_id") == "python-graph-cross-file-path-traversal"
                         else "request-input-to-sql"
                     ),
                     "source": finding["flow_source"],

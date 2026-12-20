@@ -2815,3 +2815,16 @@ C++ positives, a safe control, and CLI dataflow mapping passed (**4 passed**);
 Ruff and `git diff --check` passed. The source is external process input such
 as environment values, not a mapped HTTP route, and this does not follow
 custom shell wrappers or prove every input is attacker-controlled.
+
+### Aletheore-native Python cross-file path traversal candidate (2026-12-21)
+
+The native Python route graph now follows request-derived values across a
+resolved file boundary into built-in `open` and common `pathlib` file
+operations. Findings carry CWE-22 plus source and call-hop evidence and map to
+the CLI `request-input-to-path-traversal` dataflow category. Cross-file
+`safe_join` and `secure_filename` assignments suppress the modeled flow.
+Positive, safe-control, and CLI integration tests passed as part of the
+graph-taint suite (**112 passed**); Ruff and `git diff --check` passed. This
+coverage is currently Python-only. General `commonpath` and guarded
+`relative_to` containment proofs, aliases, and complete path normalization are
+not yet modeled, so this candidate should remain a low-confidence hint.
