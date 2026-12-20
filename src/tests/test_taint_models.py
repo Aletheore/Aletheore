@@ -29,6 +29,9 @@ def test_high_traffic_security_rules_use_shared_source_sanitizer_models():
             "go.net_http_request_fields", "go.gin_request_fields", "go.request_body_fields",
             "go.path_containment",
         ),
+        "path-traversal-kotlin-hint": (
+            "kotlin.web_request_fields", "java.path_containment",
+        ),
         "csharp-process-start-command-injection": (
             "csharp.aspnet_request", "csharp.process_environment",
         ),
@@ -65,7 +68,7 @@ def test_high_traffic_security_rules_use_shared_source_sanitizer_models():
             "python.interactive_input", "python.path_containment",
         ),
         "path-traversal-java-hint": (
-            "java.servlet_request_fields", "java.spring_handler_parameters",
+            "java.servlet_request_fields", "java.spring_handler_parameters", "java.path_containment",
         ),
         "ssrf-java-hint": (
             "java.servlet_request_fields", "java.spring_handler_parameters",

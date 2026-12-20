@@ -14,3 +14,11 @@ class SpringDownloadController {
         return new FileInputStream(filename);
     }
 }
+
+void containedDownload(String filename) throws Exception {
+    Path root = Paths.get("/srv/data");
+    if (Paths.get(filename).toRealPath().startsWith(root.toRealPath())) {
+        // ok: path-traversal-java-hint
+        new FileInputStream(filename);
+    }
+}

@@ -159,6 +159,8 @@ rules:
       taint_source_models:
         - java.servlet_request_fields
         - java.spring_handler_parameters
+      taint_sanitizer_models:
+        - java.path_containment
       hint: true
       fix: "Resolve the candidate path and verify it remains beneath the intended root before any file access."
       references: ["https://cwe.mitre.org/data/definitions/22.html", "https://owasp.org/www-community/attacks/Path_Traversal"]
@@ -232,6 +234,8 @@ rules:
       confidence: MEDIUM
       taint_source_models:
         - kotlin.web_request_fields
+      taint_sanitizer_models:
+        - java.path_containment
       hint: true
       fix: "Resolve the candidate path and verify it remains beneath the intended root before any file access."
       references: ["https://cwe.mitre.org/data/definitions/22.html", "https://owasp.org/www-community/attacks/Path_Traversal"]

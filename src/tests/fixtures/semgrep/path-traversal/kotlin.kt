@@ -8,3 +8,11 @@ suspend fun routeFile(call: ApplicationCall) {
     // ruleid-next-line: path-traversal-kotlin-hint
     FileInputStream(filename)
 }
+
+fun containedFile(filename: String) {
+    val root = Paths.get("/srv/data")
+    if (Paths.get(filename).toRealPath().startsWith(root.toRealPath())) {
+        // ok: path-traversal-kotlin-hint
+        FileInputStream(filename)
+    }
+}

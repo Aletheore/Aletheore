@@ -302,6 +302,14 @@ models:
               if $REL, $ERR := filepath.Rel($ROOT, $VALUE); $ERR == nil && $REL != ".." && !strings.HasPrefix($REL, ".."+string(os.PathSeparator)) {
                 ...
               }
+  java.path_containment:
+    pattern-sanitizers:
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              if (Paths.get($VALUE).toRealPath().startsWith(Paths.get($ROOT).toRealPath())) {
+                ...
+              }
   c.command_line_environment:
     pattern-sources:
       - pattern-either:
