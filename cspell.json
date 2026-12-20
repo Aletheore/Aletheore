@@ -30,6 +30,7 @@
     "fetchone",
     "fgets",
     "fread",
+    "popen",
     "functools",
     "Akka",
     "Alpas",
