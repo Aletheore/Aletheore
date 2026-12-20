@@ -2539,3 +2539,9 @@ complete.
 - Added Swift graph taint using resolved labeled-call edges. It seeds route-template and annotated handler arguments, tracks direct argument flow across files, and recognizes common SQL execution/query methods.
 - Tests cover route-to-query flow, a bound-argument control, and CLI dataflow integration. The graph-taint, orchestrator, and Swift call-edge selection passes 93 tests.
 - Swift source/sink models remain incomplete for framework wrappers, closure/async propagation, SQL builder APIs, aliases, and sanitizers. C/C++ and held-out precision validation remain open.
+
+### Aletheore-native C/C++ graph-backed buffer candidates (2026-12-21)
+
+- Added a C/C++ adapter for the explicitly identified memory-safety gap. It seeds argv and common environment, file, and socket input APIs, including APIs that fill caller-provided buffers, then follows Aletheore's resolved named-function edges into unbounded copy and formatting sinks.
+- Covers candidate sinks including `strcpy`, `strcat`, `sprintf`, `vsprintf`, `memcpy`, `memmove`, `bcopy`, and `gets`. `snprintf` is a quiet bounded control. The analysis runs in CLI scans without requiring web routes and emits source/hops/sink dataflow evidence.
+- C/C++ graph-memory, graph-taint, orchestrator, and resolver tests pass 92 cases. This is a conservative candidate check, not a proof of buffer size or memory safety; pointer aliasing, C++ object/string semantics, bounded-size errors, and held-out precision remain open.

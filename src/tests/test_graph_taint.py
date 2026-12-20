@@ -14,6 +14,7 @@ from aletheore.static_analysis.graph_taint_ruby import find_ruby_graph_sql_candi
 from aletheore.static_analysis.graph_taint_rust import find_rust_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_kotlin import find_kotlin_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_swift import find_swift_graph_sql_candidates
+from aletheore.static_analysis.graph_taint_c_cpp import find_c_cpp_memory_candidates
 import aletheore.static_analysis.graph_taint as graph_taint
 
 
@@ -784,3 +785,67 @@ def test_swift_graph_taint_is_integrated_into_route_dataflow(tmp_path):
     finding, = evidence["findings"]
     assert finding["rule_id"] == "swift-graph-cross-file-sql-injection"
     assert evidence["dataflow_paths"][0]["category"] == "request-input-to-sql"
+
+
+def _c_repo(tmp_path: Path, suffix: str, main: str, helper: str) -> Path:
+    (tmp_path / f"main{suffix}").write_text(main, encoding="utf-8")
+    (tmp_path / f"helper{suffix}").write_text(helper, encoding="utf-8")
+    return tmp_path
+
+
+def test_c_graph_memory_taint_follows_argv_to_cross_file_strcpy(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        'int main(int argc, char **argv) { copy(argv[1]); return 0; }\n',
+        'void copy(const char *value) { char out[8]; strcpy(out, value); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    assert skipped == []
+    finding, = findings
+    assert finding["cwe"] == ["CWE-120"]
+    assert finding["path"] == "helper.c"
+
+
+def test_cpp_graph_memory_taint_follows_getenv_to_cross_file_sprintf(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".cpp",
+        '#include <cstdlib>\nvoid formatValue(const char *); int main() { formatValue(std::getenv("INPUT")); }\n',
+        '#include <cstdio>\nvoid formatValue(const char *value) { char out[8]; sprintf(out, "%s", value); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+
+    assert skipped == []
+    finding, = findings
+    assert finding["path"] == "helper.cpp"
+    assert finding["cwe"] == ["CWE-120"]
+
+
+def test_cpp_graph_memory_taint_keeps_bounded_snprintf_quiet(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".cpp",
+        '#include <cstdlib>\nvoid formatValue(const char *); int main() { formatValue(std::getenv("INPUT")); }\n',
+        '#include <cstdio>\nvoid formatValue(const char *value) { char out[8]; snprintf(out, sizeof(out), "%s", value); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_c_cpp_memory_candidates_are_emitted_without_route_endpoints(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        'int main(int argc, char **argv) { copy(argv[1]); return 0; }\n',
+        'void copy(const char *value) { char out[8]; strcpy(out, value); }\n',
+    )
+    result = {"findings": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(result, [], [], repo, build_call_graph(repo, ["c"]))
+
+    finding, = result["findings"]
+    assert finding["rule_id"] == "c-cpp-graph-untrusted-buffer-operation"
+    assert result["dataflow_paths"][0]["category"] == "request-input-to-buffer"

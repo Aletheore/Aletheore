@@ -225,6 +225,10 @@ def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
                 finding.get("tool") == "aletheore_graph"
                 and finding.get("evidence_type") == "internal_graph_taint_candidate"
             )
+            or (
+                finding.get("tool") == "aletheore_graph"
+                and finding.get("evidence_type") == "internal_graph_memory_candidate"
+            )
         )
         duplicate_index = None
         if (
@@ -376,6 +380,31 @@ def annotate_route_reachable_findings(
     remain unknown.
     """
     findings = static_analysis.get("findings")
+    if not isinstance(findings, list):
+        findings = []
+        static_analysis["findings"] = findings
+    if repo_path is not None and call_graph is not None:
+        from aletheore.static_analysis.graph_taint_c_cpp import find_c_cpp_memory_candidates
+
+        memory_candidates, memory_skips = find_c_cpp_memory_candidates(repo_path, call_graph)
+        if memory_candidates:
+            findings.extend(memory_candidates)
+            static_analysis["findings"] = _deduplicate_graph_candidates(findings)
+            findings = static_analysis["findings"]
+            paths = static_analysis.setdefault("dataflow_paths", [])
+            if isinstance(paths, list):
+                paths.extend({
+                    "tool": finding["tool"], "rule_id": finding["rule_id"],
+                    "category": "request-input-to-buffer",
+                    "source": finding["flow_source"], "hops": finding["flow_hops"],
+                    "sink": {"file": finding["path"], "line": finding["line"]},
+                    "evidence_type": finding["evidence_type"],
+                } for finding in memory_candidates)
+            refresh_finding_summary(static_analysis)
+        if memory_skips:
+            skipped = static_analysis.setdefault("tools_skipped", [])
+            if isinstance(skipped, list):
+                skipped.extend({"tool": "internal_graph_memory", **item} for item in memory_skips)
     if not isinstance(findings, list) or not modules or not endpoints:
         return
 
