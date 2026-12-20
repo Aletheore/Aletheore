@@ -1,0 +1,175 @@
+"""Payloads inside ordinary source files that run on import, require or execution rather than at install time.
+
+Install hooks are covered by build_hook_scanner. Malicious packages and repositories also put the payload in the module
+that gets imported, so this looks in code files for the few shapes that have essentially no legitimate use in application
+code: running a decoded or downloaded value, a reverse shell, or sending to an out-of-band callback or request-catcher
+host. It deliberately does not flag "reads the hostname and makes a network call", which is ordinary telemetry code.
+Test, fixture and documentation folders are skipped because security projects keep payload samples there.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from pathlib import Path
+
+from aletheore.safe_io import record_unreadable
+from aletheore.static_analysis.build_hook_scanner import _SIGNATURES, _script_behavior_markers
+from aletheore.static_analysis.source_integrity_scanner import _CODE_EXTENSIONS, _SKIP_DIRS
+
+_MAX_FILES = 200_000
+_MAX_BYTES = 2 * 1024 * 1024
+_SKIP_PATH_PARTS = {"tests", "test", "__tests__", "fixtures", "fixture", "testdata", "spec", "specs", "docs", "doc", "examples", "example", "samples"}
+_OOB_HOST = re.compile(
+    r"(?i)\b(?:[\w-]+\.)?(?:oastify\.com|burpcollaborator\.net|interact\.sh|oast\.(?:pro|live|site|online|fun|me)|dnslog\.cn|canarytokens\.com|"
+    r"webhook\.site|typedwebhook\.tools|requestbin\.(?:com|net)|pipedream\.net|grabify\.link|iplogger\.(?:org|com|ru))\b"
+)
+_SOURCE_SIGNATURES = ("download-and-run", "decode-and-run", "reverse-shell")
+_MESSAGES = {
+    "download-and-run": "downloads code and runs it",
+    "decode-and-run": "decodes or decrypts a value and executes it",
+    "reverse-shell": "opens a reverse shell",
+    "oob-callback": "sends data to an out-of-band callback or request-catcher host",
+}
+
+
+def _line_of(text: str, index: int) -> int:
+    return text.count("\n", 0, max(index, 0)) + 1
+
+
+_ANCHOR_WORDS = (
+    "curl", "wget", "iex", "mshta", "regsvr32", "certutil", "powershell", "pwsh", "urlopen", "/dev/tcp", "mkfifo", "pty.spawn", "fernet", ".decrypt(",
+    "oastify", "burpcollab", "interact.sh", "oast.", "dnslog", "canarytoken", "webhook.site", "typedwebhook", "requestbin", "pipedream", "grabify", "iplogger",
+)
+_CALL_WORDS = ("eval(", "exec(")  # a bare call only; `.exec(` and `foo_exec(` are ordinary method and function names
+_PER_WORD_CAP = 100
+_EXEC_CONTEXT = re.compile(r"exec|system|spawn|popen|subprocess|child_process|shell|\bsh\s+-c|bash\s+-c|\brun\s*\(|\bcall\s*\(|Runtime|`", re.IGNORECASE)
+_PIPE_SHELL = re.compile(r"(?i)\b(?:curl|wget)\b[^\n|;]*\|\s*(?:sudo\s+)?(?:ba|z|da|k|c)?sh\b")
+_NET_REVERSE = re.compile(r"net\.Socket|require\(\s*['\"]net['\"]\s*\)")
+_WINDOW_BEFORE = 240
+_WINDOW_AFTER = 560
+_MAX_ANCHORS = 600
+_MAX_WINDOW = 2400  # a merged window never grows past this, so dense anchors cannot turn into a scan of the whole file
+
+
+def _anchors(text: str) -> tuple[list[int], bool]:
+    """Positions of anchor words, found with plain substring search (a case-insensitive regex alternation here dominated the scan time)."""
+    low = text.lower()
+    positions: list[int] = []
+    capped = False
+    for word in _ANCHOR_WORDS:
+        index = low.find(word)
+        taken = 0
+        while index >= 0:
+            if taken >= _PER_WORD_CAP:
+                capped = True
+                break
+            positions.append(index)
+            taken += 1
+            index = low.find(word, index + len(word))
+    for word in _CALL_WORDS:
+        index = low.find(word)
+        taken = 0
+        while index >= 0:
+            if taken >= _PER_WORD_CAP * 4:
+                capped = True
+                break
+            if index == 0 or not (low[index - 1] == "." or low[index - 1].isalnum() or low[index - 1] == "_"):
+                positions.append(index)
+                taken += 1
+            index = low.find(word, index + len(word))
+    if "net" in low and ("require('net')" in low or 'require("net")' in low or "net.socket" in low):
+        positions.append(low.find("net"))
+    positions.sort()
+    if len(positions) > _MAX_ANCHORS:
+        capped = True
+    return positions[:_MAX_ANCHORS], capped
+
+
+def _windows(text: str) -> tuple[list[tuple[int, str]], bool]:
+    """Slices of the file around each anchor, merged up to a size limit, so the heavy signature patterns never scan the whole file."""
+    spans: list[list[int]] = []
+    positions, capped = _anchors(text)
+    for position in positions:
+        start, end = max(0, position - _WINDOW_BEFORE), min(len(text), position + _WINDOW_AFTER)
+        if spans and start <= spans[-1][1] and end - spans[-1][0] <= _MAX_WINDOW:
+            spans[-1][1] = max(spans[-1][1], end)
+        else:
+            spans.append([start, end])
+    return [(start, text[start:end]) for start, end in spans], capped
+
+
+def analyze_source(path: str, text: str) -> list[dict]:
+    matched: dict[str, int] = {}
+    windows, capped = _windows(text)
+    for offset, window in windows:
+        for name in _SOURCE_SIGNATURES:
+            if name in matched:
+                continue
+            match = _SIGNATURES[name].search(window)
+            if not match:
+                continue
+            if name == "download-and-run" and _PIPE_SHELL.fullmatch(match.group().strip()) and not _EXEC_CONTEXT.search(window[max(0, match.start() - 160):match.start()]):
+                continue  # `curl | sh` in prose or a data string is not execution
+            matched[name] = offset + match.start()
+        if "oob-callback" not in matched:
+            oob = _OOB_HOST.search(window)
+            if oob:
+                matched["oob-callback"] = offset + oob.start()
+    if "reverse-shell" not in matched and _NET_REVERSE.search(text):
+        markers = _script_behavior_markers(text)
+        if "js-reverse-shell" in markers:
+            matched["reverse-shell"] = _NET_REVERSE.search(text).start()
+    findings = []
+    if capped:
+        findings.append({
+            "tool": "source_payloads", "rule_id": "source-payload-limit", "severity": "minor", "type": "security", "category": "supply-chain",
+            "confidence": "LOW", "cwe": "CWE-1050", "path": path, "line": 1, "hint": True, "payload_signatures": [],
+            "message": "This file mentions suspicious keywords more often than the scanner examines; a payload could be hidden among them, so review it by hand.",
+            "fix": "Split or simplify the file, or review it manually.",
+        })
+    for name, position in matched.items():
+        confidence = "HIGH" if len(matched) >= 2 else "MEDIUM"
+        findings.append({
+            "tool": "source_payloads", "rule_id": f"source-payload-{name}", "severity": "critical" if confidence == "HIGH" else "major",
+            "type": "security", "category": "supply-chain", "confidence": confidence, "cwe": "CWE-506", "path": path, "line": _line_of(text, position),
+            "message": f"This source file {_MESSAGES[name]}; code that does this on import or require is a common malware shape.",
+            "hint": False, "payload_signatures": sorted(matched),
+            "fix": "Review what the code fetches, decodes or sends; remove it or document and pin the behaviour.",
+        })
+    return findings
+
+
+def check_source_payloads(repo_path: Path) -> dict:
+    root = Path(repo_path).resolve()
+    root_text = str(root)
+    findings: list[dict] = []
+    files_seen = 0
+    truncated = False
+    for current, dirs, names in os.walk(root, followlinks=False):
+        dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS and d.lower() not in _SKIP_PATH_PARTS)
+        prefix = "" if current == root_text else current[len(root_text) + 1:].replace(os.sep, "/") + "/"
+        for name in sorted(names):
+            if os.path.splitext(name.lower())[1] not in _CODE_EXTENSIONS:
+                continue
+            path = Path(current) / name
+            if path.is_symlink():
+                continue
+            files_seen += 1
+            if files_seen > _MAX_FILES:
+                truncated = True
+                break
+            try:
+                with path.open("rb") as handle:
+                    raw = handle.read(_MAX_BYTES)
+            except OSError:
+                record_unreadable(path, "source payload scan could not read the file")
+                continue
+            findings.extend(analyze_source(prefix + name, raw.decode("utf-8", errors="replace")))
+        else:
+            continue
+        break
+    result = {"checked": True, "reason": None, "findings": findings, "files_scanned": files_seen}
+    if truncated:
+        result["tools_skipped"] = [f"source_payloads: stopped after {_MAX_FILES} candidate files"]
+    return result

@@ -5,6 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Added: three deterministic, offline scanners for hostile repositories. `build_hooks` finds code that runs at build, install or open time in all 13 languages plus repo-level hooks (npm lifecycle scripts, `setup.py`, `build.rs`, Gradle, MSBuild, Composer, Gemfile, `Package.swift`, Makefile, devcontainer, git hooks), including committed `node_modules` and virtualenv hooks; `source_integrity` finds Trojan Source bidi controls, tag characters, invisible characters, homoglyph identifiers, NUL bytes and whitespace padding; `source_payloads` flags decode-and-run, download-and-run, reverse shells and out-of-band callbacks in ordinary source. A hook on its own is INFO; payload signatures decide MEDIUM or HIGH.
 - Added: a static analysis rule for Kotlin `ObjectInputStream` reading a Ktor or Spring request body or upload (`kotlin-object-input-stream-untrusted`, [#1922](https://github.com/Aletheore/Aletheore/issues/1922)).
 - Added: a static analysis rule for Ruby request data flowing into `constantize`, `safe_constantize`, or `const_get` (`ruby-constantize-request`).
 - Added: a static analysis rule for PHP request data from superglobals (`$_GET`, `$_POST`, `$_REQUEST`, `$_COOKIE`) flowing into `mysqli_query`, `mysql_query`, or PDO `query`/`exec` SQL calls (`php-sql-user-input`).
