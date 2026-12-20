@@ -38,6 +38,32 @@ python benchmarks/endpoint-realworld/score_auth.py --cache /tmp/rw-cache --json 
 
 `src/tests/test_endpoint_metadata_benchmark.py` runs the fixture half under pytest and holds the totals to `floors.json`.
 
+## Results
+
+Fixtures (17 frameworks, 83 routes), all fields at 100% precision:
+
+| Field | Recall |
+|---|---|
+| auth | 98% (framework constructs 100%, user-named middleware 93%) |
+| middleware | 100% |
+| status codes | 100% |
+| request type | 100% |
+| response type | 100% |
+
+Before this work the same fixtures scored middleware 30% precision, request type 23%, response type 69%, and auth recall 18%.
+
+RealWorld spec routes (44 implementations, 776 routes found), auth only:
+
+| | Start | Framework constructs | + named-middleware resolution |
+|---|---|---|---|
+| Recall on routes that require auth | 7.5% | 14.9% | 22.4% (108 of 483) |
+| Precision of claims | 97.7% | 97.7% | 98.4% |
+| False "required" claims | 0 | 0 | 0 |
+
+The remaining unmarked routes mostly list no middleware: auth comes from global security configuration (Spring family), route groups
+or controller constructors (PHP frameworks), router-level wrappers (Axum, Actix, Rocket, Gin, Echo) or factories that return one of
+two functions depending on a flag (FastAPI `get_current_user_authorizer(required=True)`).
+
 ## Reading the numbers
 
 Precision = right / (right + wrong + claimed where the source declares nothing). Recall = right / (right + wrong + abstained). A
