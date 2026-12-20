@@ -2644,3 +2644,13 @@ negative TypeScript cases, integration coverage, Python graph tests, model
 tests, and orchestrator tests pass (**114 passed**). Ruff and `git diff
 --check` pass. Framework aliases, redirects, DNS/IP resolution, URL objects,
 and other clients remain outside this bounded analysis.
+
+### Aletheore-native cross-file Java SSRF candidates (2026-12-21)
+
+Extended the Java route graph to follow route-parameter values over resolved
+calls into Spring `RestTemplate` URL methods and common `.uri(...)` builders.
+Candidate findings include CWE-918 and preserve the source, call hops and sink;
+fixed destinations stay quiet. Java positive and safe-control cases pass with
+the graph-taint, shared-model, and orchestrator selection (**116 passed**).
+Ruff and `git diff --check` pass. This bounded hint does not model redirects,
+DNS/IP resolution, destination allowlists, or all Java HTTP clients.

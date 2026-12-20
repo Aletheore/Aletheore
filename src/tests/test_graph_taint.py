@@ -464,6 +464,45 @@ def test_java_graph_taint_follows_spring_path_parameter_to_cross_file_sql(tmp_pa
     assert finding["path"] == "Db.java" and finding["line"] == 3
 
 
+def test_java_graph_taint_follows_route_parameter_to_cross_file_ssrf(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { String handler(String url) { return Fetcher.load(url); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Fetcher.java").write_text(
+        'class Fetcher { static RestTemplate client; static Object load(String url) { return client.getForObject(url, String.class); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/proxy/{url}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "java-graph-cross-file-ssrf"
+    assert finding["cwe"] == ["CWE-918"]
+    assert finding["path"] == "Fetcher.java" and finding["line"] == 1
+
+
+def test_java_graph_taint_keeps_fixed_outbound_url_quiet(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { String handler(String url) { return Fetcher.load(url); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Fetcher.java").write_text(
+        'class Fetcher { static RestTemplate client; static Object load(String _url) { return client.getForObject("https://api.example.test/status", String.class); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/proxy/{url}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
 def test_java_graph_taint_keeps_parameterized_sql_quiet(tmp_path):
     (tmp_path / "Controller.java").write_text(
         'class Controller { void handler(String itemId) { Db.run(itemId); } }\n', encoding="utf-8"

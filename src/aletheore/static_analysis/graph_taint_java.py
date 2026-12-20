@@ -189,6 +189,19 @@ def _java_edge_call(function: _Function, edge: CallEdge):
     return possible[0] if len(possible) == 1 else None
 
 
+def _java_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
+    name = _text(function.source, call.child_by_field_name("name")).casefold()
+    if name not in {"getforobject", "getforentity", "exchange", "uri"}:
+        return False
+    arguments = _java_arguments(call, function.source)
+    if not arguments:
+        return False
+    url = arguments[0]
+    return not _java_is_sanitized(url, function.source) and (
+        _java_is_source(url, function.source) or _contains_identifier(url, function.source, tainted)
+    )
+
+
 def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, endpoints: list[dict]) -> tuple[list[dict], list[dict]]:
     if call_graph is None:
         return [], [{"reason": "Aletheore call graph is unavailable for Java graph-taint analysis"}]
@@ -203,7 +216,7 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
     for edge in edges:
         outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
     findings: list[dict] = []
-    seen: set[tuple[str, int, str, int]] = set()
+    seen: set[tuple[str, int, str, int, str]] = set()
     states_seen = set()
     for root in _route_functions(functions, endpoints):
         annotated_sources = set()
@@ -230,20 +243,30 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
             if current.path != root.path or any(hop["file"] != root.path for hop in hops):
                 for sink in current.calls:
                     names = _java_tainted_names_at(current, set(seed_names), sink.start_byte)
-                    if not _java_is_sql_sink(current, sink, names):
+                    sql_flow = _java_is_sql_sink(current, sink, names)
+                    ssrf_flow = _java_ssrf_sink(current, sink, names)
+                    if not sql_flow and not ssrf_flow:
                         continue
                     line = sink.start_point[0] + 1
-                    identity = (current.path, line, root.path, source_line)
+                    rule_id = "java-graph-cross-file-ssrf" if ssrf_flow else "java-graph-cross-file-sql-injection"
+                    identity = (current.path, line, root.path, source_line, rule_id)
                     if identity in seen:
                         continue
                     seen.add(identity)
                     findings.append({
-                        "tool": "aletheore_graph", "rule_id": "java-graph-cross-file-sql-injection",
-                        "rule_name": "Request input may reach dynamic SQL through a resolved cross-file call path",
-                        "severity": "info", "type": "vulnerability", "category": "security", "cwe": ["CWE-89"],
+                        "tool": "aletheore_graph", "rule_id": rule_id,
+                        "rule_name": (
+                            "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
+                            if ssrf_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                        ),
+                        "severity": "info", "type": "vulnerability", "category": "security",
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
-                        "message": "Request-derived Java input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters.",
+                        "message": (
+                            "Request-derived Java input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
+                            if ssrf_flow else "Request-derived Java input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters."
+                        ),
                         "flow_source": {"file": root.path, "line": source_line}, "flow_hops": list(hops),
                     })
             for edge in outgoing.get(current.key, ()):
