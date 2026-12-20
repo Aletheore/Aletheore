@@ -2348,3 +2348,10 @@ containment. The model compilation and targeted containment tests passed
 environment: the full wrapper hit its 60-second limit and a scan restricted
 to the path rule timed out at 90 seconds, so engine-level precision for these
 new patterns remains unverified here.
+
+### SQL schema-index dialect regression check (2026-12-20)
+
+The current index/query correlation fixtures cover the supported MySQL,
+MariaDB, PostgreSQL, SQLite, and SQL Server syntax cases, including partial
+and filtered indexes, expression indexes, and safe negative controls. The
+schema-index and SQL-focused test set passed (**59 tests**, 1.05 seconds).
