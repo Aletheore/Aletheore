@@ -244,7 +244,7 @@
   "which libraries have known vulnerabilities",
   "are any of our dependencies insecure",
   "dependabot style report",
-  "OSV findings",
+  "dependency vulnerability findings",
   "what upgrades fix the security issues",
   "CVE list",
   "cargo audit output",
