@@ -2491,3 +2491,9 @@ complete.
 - Added route-template parameter seeding in the shared graph-taint layer. Python and JavaScript handlers whose arguments match Flask/FastAPI/Django-style `<name>` or Express-style `:name` route parameters can now carry that input across resolved calls.
 - The focused checks cover CommonJS JavaScript and TypeScript, parameterized SQL controls, orchestrator/dataflow integration, and route-parameter flows in Python and JavaScript. The focused graph-taint test module passes 15 tests.
 - This is an additional Aletheore-owned analysis signal; Semgrep remains in the pipeline and can corroborate the same sink. It is not a claim of general JavaScript/TypeScript taint coverage: framework-specific sources, sanitizer semantics, callback/async propagation, and broader SQL sink APIs still need held-out validation. Other supported languages still need native adapters.
+
+### Aletheore-native Java cross-file SQL candidates (2026-12-21)
+
+- Added a Java adapter using resolved Aletheore call edges. It seeds Spring/JAX-RS-style request parameters and route-template handler arguments, transfers explicit values through resolved local calls, and recognizes dynamic SQL at common JDBC/JPA sink methods.
+- Added positive, parameterized-query control, and route-annotation/dataflow integration tests. The focused graph-taint module passes 18 tests across Python, JavaScript, TypeScript, and Java.
+- Java coverage remains bounded to explicit argument transfer and simple local assignments. Field/alias mutation, framework-specific sanitizer models, async/callback paths, and broader SQL API validation remain open. The remaining supported languages also need native adapters.

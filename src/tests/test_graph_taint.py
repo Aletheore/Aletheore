@@ -6,6 +6,7 @@ from aletheore.scanner.graph import build_module_graph
 from aletheore.static_analysis import annotate_route_reachable_findings
 from aletheore.static_analysis.graph_taint import find_python_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_javascript import find_javascript_graph_sql_candidates
+from aletheore.static_analysis.graph_taint_java import find_java_graph_sql_candidates
 import aletheore.static_analysis.graph_taint as graph_taint
 
 
@@ -281,3 +282,64 @@ def test_javascript_graph_taint_seeds_express_path_parameter_handler_argument(tm
     finding, = findings
     assert finding["flow_source"] == {"file": "app.js", "line": 2}
     assert finding["path"] == "db.js"
+
+
+def test_java_graph_taint_follows_spring_path_parameter_to_cross_file_sql(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller {\n'
+        '  void handler(String itemId) { Db.run(itemId); }\n'
+        '}\n', encoding="utf-8"
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db {\n'
+        '  static java.sql.Statement stmt;\n'
+        '  static void run(String value) { stmt.executeQuery("SELECT * FROM items WHERE id=" + value); }\n'
+        '}\n', encoding="utf-8"
+    )
+    repo = tmp_path
+
+    findings, skipped = find_java_graph_sql_candidates(
+        repo, build_call_graph(repo, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/items/{itemId}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "java-graph-cross-file-sql-injection"
+    assert finding["flow_source"] == {"file": "Controller.java", "line": 2}
+    assert finding["path"] == "Db.java" and finding["line"] == 3
+
+
+def test_java_graph_taint_keeps_parameterized_sql_quiet(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(String itemId) { Db.run(itemId); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static java.sql.Statement stmt; static void run(String value) { stmt.executeQuery("SELECT * FROM items WHERE id = ?"); } }\n', encoding="utf-8"
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/items/{itemId}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_java_graph_taint_is_integrated_into_route_dataflow(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(String itemId) { Db.run(itemId); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static java.sql.Statement stmt; static void run(String value) { stmt.executeQuery("SELECT * FROM items WHERE id=" + value); } }\n', encoding="utf-8"
+    )
+    modules, _graph, _warnings = build_module_graph(tmp_path)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.java", "handler": "Controller.handler", "path": "/items/{itemId}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, tmp_path, build_call_graph(tmp_path, ["java"]))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "java-graph-cross-file-sql-injection"
+    assert evidence["dataflow_paths"][0]["sink"] == {"file": "Db.java", "line": 1}

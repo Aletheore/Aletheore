@@ -1,0 +1,276 @@
+"""Bounded Aletheore-native Java cross-file SQL candidates."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from tree_sitter import Parser
+
+from aletheore.call_edges.model import CallEdge, CallGraph
+from aletheore.safe_io import read_bytes_or_none
+from aletheore.scanner.graph import JAVA_LANGUAGE, _iter_source_files
+from aletheore.static_analysis.graph_taint import (
+    _Function,
+    _MAX_AST_NODES_PER_FILE,
+    _MAX_CALL_EDGES,
+    _MAX_FLOW_STATES,
+    _MAX_PYTHON_FILE_BYTES,
+    _MAX_PYTHON_FILES,
+    _SQL_LITERAL,
+    _contains_identifier,
+    _route_parameter_names,
+    _route_functions,
+    _text,
+    _walk,
+)
+
+_JAVA_FUNCTIONS = {"method_declaration", "constructor_declaration"}
+_JAVA_SCOPE_BOUNDARIES = _JAVA_FUNCTIONS | {"lambda_expression", "class_body"}
+_JAVA_SQL_SINKS = {"execute", "executeQuery", "executeUpdate", "executeLargeUpdate", "addBatch", "prepareStatement", "createQuery", "createNativeQuery"}
+_JAVA_SOURCE = re.compile(
+    r"(?:\b(?:request|req|httpRequest)\s*\.\s*(?:getParameter|getParameterValues|getHeader|getQueryString|getInputStream|getReader)\s*\("
+    r"|\b(?:request|req)\s*\.\s*(?:getParameterMap|queryParams|pathParams)\b)",
+    re.IGNORECASE,
+)
+_JAVA_ANNOTATED_SOURCE = re.compile(r"@(?:RequestParam|QueryParam|FormParam|HeaderParam|PathVariable)\b")
+_JAVA_NUMERIC_SANITIZERS = {"parseInt", "parseLong", "parseShort", "parseByte", "parseDouble", "parseFloat", "valueOf"}
+
+
+def _walk_java_scope(node):
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        yield current
+        if current is not node and current.type in _JAVA_SCOPE_BOUNDARIES:
+            continue
+        stack.extend(reversed(current.named_children))
+
+
+def _java_name(node, source: bytes) -> str:
+    name = node.child_by_field_name("name")
+    return _text(source, name)
+
+
+def _java_qualified_name(node, source: bytes) -> str:
+    parts = [_java_name(node, source)]
+    current = node.parent
+    while current is not None:
+        if current.type in {"class_declaration", "interface_declaration", "enum_declaration", "record_declaration"}:
+            name = current.child_by_field_name("name")
+            if name is not None:
+                parts.append(_text(source, name))
+        current = current.parent
+    return ".".join(reversed([part for part in parts if part]))
+
+
+def _java_parameters(node, source: bytes) -> tuple[str, ...]:
+    params = node.child_by_field_name("parameters")
+    result = []
+    if params is None:
+        return ()
+    for parameter in params.named_children:
+        name = parameter.child_by_field_name("name")
+        if name is not None and name.type == "identifier":
+            result.append(_text(source, name))
+    return tuple(result)
+
+
+def _java_functions(repo_path: Path):
+    indexed: dict[tuple[str, str], list[_Function]] = {}
+    skipped: list[dict] = []
+    parser = Parser(JAVA_LANGUAGE)
+    files_seen = 0
+    for path in _iter_source_files(repo_path):
+        if path.suffix != ".java" or path.name in {"module-info.java", "package-info.java"}:
+            continue
+        files_seen += 1
+        relative = path.relative_to(repo_path).as_posix()
+        if files_seen > _MAX_PYTHON_FILES:
+            skipped.append({"reason": f"Java graph-taint pass reached its {_MAX_PYTHON_FILES}-file limit"})
+            break
+        source = read_bytes_or_none(path, max_bytes=_MAX_PYTHON_FILE_BYTES)
+        if source is None:
+            skipped.append({"path": relative, "reason": "Java file was unreadable or exceeded the graph-taint size limit"})
+            continue
+        tree = parser.parse(source)
+        if tree.root_node.has_error:
+            skipped.append({"path": relative, "reason": "Java file did not parse cleanly for graph-taint analysis"})
+            continue
+        if sum(1 for _ in _walk(tree.root_node)) > _MAX_AST_NODES_PER_FILE:
+            skipped.append({"path": relative, "reason": f"Java AST exceeded its {_MAX_AST_NODES_PER_FILE}-node graph-taint limit"})
+            continue
+        for node in _walk(tree.root_node):
+            if node.type not in _JAVA_FUNCTIONS:
+                continue
+            body = node.child_by_field_name("body")
+            scoped = tuple(_walk_java_scope(body)) if body is not None else ()
+            fn = _Function(
+                relative, _java_qualified_name(node, source), node.start_point[0] + 1,
+                node, source, _java_parameters(node, source),
+                tuple(sorted((item for item in scoped if item.type == "local_variable_declaration" or item.type == "assignment_expression"), key=lambda item: item.start_byte)),
+                tuple(sorted((item for item in scoped if item.type == "method_invocation"), key=lambda item: item.start_byte)),
+            )
+            indexed.setdefault(fn.key, []).append(fn)
+    return indexed, skipped
+
+
+def _java_is_source(node, source: bytes) -> bool:
+    return bool(_JAVA_SOURCE.search(_text(source, node)))
+
+
+def _java_is_sanitized(node, source: bytes) -> bool:
+    if node.type != "method_invocation":
+        return False
+    name = _java_name(node, source)
+    obj = node.child_by_field_name("object")
+    owner = _text(source, obj)
+    return name in _JAVA_NUMERIC_SANITIZERS and owner in {"Integer", "Long", "Short", "Byte", "Double", "Float", "BigDecimal", "java.lang.Integer", "java.lang.Long"}
+
+
+def _java_arguments(node, source: bytes) -> list:
+    arguments = node.child_by_field_name("arguments")
+    return list(arguments.named_children) if arguments is not None else []
+
+
+def _java_call_name(node, source: bytes) -> str:
+    return _java_name(node, source)
+
+
+def _java_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None) -> set[str]:
+    tainted = set(seeds)
+    for declaration in function.assignments:
+        if before_byte is not None and declaration.start_byte >= before_byte:
+            break
+        declarators = [declaration] if declaration.type == "assignment_expression" else [n for n in _walk(declaration) if n.type == "variable_declarator"]
+        for assignment in declarators:
+            left = assignment.child_by_field_name("left") if assignment.type == "assignment_expression" else assignment.child_by_field_name("name")
+            right = assignment.child_by_field_name("right") if assignment.type == "assignment_expression" else assignment.child_by_field_name("value")
+            if left is None or right is None or left.type != "identifier":
+                continue
+            name = _text(function.source, left)
+            if _java_is_sanitized(right, function.source):
+                tainted.discard(name)
+            elif _java_is_source(right, function.source) or _contains_identifier(right, function.source, tainted):
+                tainted.add(name)
+            else:
+                tainted.discard(name)
+    return tainted
+
+
+def _java_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
+    if _java_call_name(call, function.source) not in _JAVA_SQL_SINKS:
+        return False
+    arguments = _java_arguments(call, function.source)
+    if not arguments:
+        return False
+    query = arguments[0]
+    if _java_is_sanitized(query, function.source):
+        return False
+    if not (_java_is_source(query, function.source) or _contains_identifier(query, function.source, tainted)):
+        return False
+    if any(node.type in {"string_literal", "string_fragment"} and _SQL_LITERAL.search(_text(function.source, node)) for node in _walk(query)):
+        return True
+    for assignment in function.assignments:
+        if assignment.start_byte >= call.start_byte:
+            continue
+        for item in _walk(assignment):
+            right = item.child_by_field_name("right")
+            left = item.child_by_field_name("left")
+            if left is None or right is None or left.type != "identifier" or _text(function.source, left) not in tainted:
+                continue
+            if any(n.type in {"string_literal", "string_fragment"} and _SQL_LITERAL.search(_text(function.source, n)) for n in _walk(right)):
+                return True
+    return False
+
+
+def _java_edge_call(function: _Function, edge: CallEdge):
+    possible = []
+    for call in function.calls:
+        name = call.child_by_field_name("name")
+        if name is None or call.start_point[0] + 1 != edge.line or _text(function.source, name) != edge.callee.rsplit(".", 1)[-1]:
+            continue
+        if edge.col and name.start_point[1] != edge.col:
+            continue
+        possible.append(call)
+    return possible[0] if len(possible) == 1 else None
+
+
+def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, endpoints: list[dict]) -> tuple[list[dict], list[dict]]:
+    if call_graph is None:
+        return [], [{"reason": "Aletheore call graph is unavailable for Java graph-taint analysis"}]
+    if "java" in set(getattr(call_graph, "failed_languages", ())):
+        return [], [{"reason": "Aletheore Java call-graph extraction failed"}]
+    edges = [edge for edge in call_graph.edges if edge.confidence == "resolved"]
+    if len(edges) > _MAX_CALL_EDGES:
+        return [], [{"reason": f"Java graph-taint pass exceeded its {_MAX_CALL_EDGES}-edge limit"}]
+    functions, skipped = _java_functions(repo_path)
+    unique = {key: values[0] for key, values in functions.items() if len(values) == 1}
+    outgoing: dict[tuple[str, str], list[CallEdge]] = {}
+    for edge in edges:
+        outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
+    findings: list[dict] = []
+    seen: set[tuple[str, int, str, int]] = set()
+    states_seen = set()
+    for root in _route_functions(functions, endpoints):
+        annotated_sources = set()
+        params_node = root.node.child_by_field_name("parameters")
+        if params_node is not None:
+            for parameter in params_node.named_children:
+                name = parameter.child_by_field_name("name")
+                if name is not None and _JAVA_ANNOTATED_SOURCE.search(_text(root.source, parameter)):
+                    annotated_sources.add(_text(root.source, name))
+        route_params = _route_parameter_names(root, endpoints)
+        body = root.node.child_by_field_name("body")
+        sources = [node for node in _walk_java_scope(body) if node.type in {"method_invocation", "field_access", "array_access"} and _java_is_source(node, root.source)] if body is not None else []
+        seeds = annotated_sources | route_params
+        if not sources and not seeds:
+            continue
+        source_line = min((node.start_point[0] + 1 for node in sources), default=root.line)
+        pending: list[tuple[_Function, frozenset[str], tuple[dict, ...]]] = [(root, frozenset(seeds), ())]
+        while pending and len(states_seen) < _MAX_FLOW_STATES:
+            current, seed_names, hops = pending.pop()
+            state = (current.key, seed_names, root.path, source_line)
+            if state in states_seen:
+                continue
+            states_seen.add(state)
+            if current.path != root.path or any(hop["file"] != root.path for hop in hops):
+                for sink in current.calls:
+                    names = _java_tainted_names_at(current, set(seed_names), sink.start_byte)
+                    if not _java_is_sql_sink(current, sink, names):
+                        continue
+                    line = sink.start_point[0] + 1
+                    identity = (current.path, line, root.path, source_line)
+                    if identity in seen:
+                        continue
+                    seen.add(identity)
+                    findings.append({
+                        "tool": "aletheore_graph", "rule_id": "java-graph-cross-file-sql-injection",
+                        "rule_name": "Request input may reach dynamic SQL through a resolved cross-file call path",
+                        "severity": "info", "type": "vulnerability", "category": "security", "cwe": ["CWE-89"],
+                        "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
+                        "request_input_flow": True, "path": current.path, "line": line,
+                        "message": "Request-derived Java input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters.",
+                        "flow_source": {"file": root.path, "line": source_line}, "flow_hops": list(hops),
+                    })
+            for edge in outgoing.get(current.key, ()):
+                target = unique.get((edge.callee_file, edge.callee))
+                if target is None or target.line != edge.callee_line:
+                    continue
+                call = _java_edge_call(current, edge)
+                if call is None:
+                    continue
+                args = _java_arguments(call, current.source)
+                tainted = _java_tainted_names_at(current, set(seed_names), call.start_byte)
+                transferred = set()
+                for index, parameter in enumerate(target.parameters):
+                    if index < len(args) and not _java_is_sanitized(args[index], current.source) and (
+                        _java_is_source(args[index], current.source) or _contains_identifier(args[index], current.source, tainted)
+                    ):
+                        transferred.add(parameter)
+                if transferred:
+                    pending.append((target, frozenset(transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
+        if len(states_seen) >= _MAX_FLOW_STATES:
+            skipped.append({"reason": f"Java graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
+            break
+    return findings, skipped
