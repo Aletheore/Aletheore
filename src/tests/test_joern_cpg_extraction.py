@@ -10,6 +10,7 @@ from aletheore.static_analysis.joern_crossfile_taint import (
     extract_php_request_sql_flows,
     extract_rust_request_sql_flows,
     extract_ruby_request_sql_flows,
+    extract_swift_request_sql_flows,
 )
 
 
@@ -371,6 +372,54 @@ def test_ruby_cpg_extracts_interpolated_shell_command_but_not_separate_argv(tmp_
     assert paths[0]["cwe"] == "CWE-78"
     assert paths[0]["source"]["file"] == "app.rb"
     assert paths[0]["sink"]["file"] == "commands.rb"
+
+
+def test_swift_cpg_extracts_vapor_request_to_darwin_system_across_files(tmp_path):
+    export = tmp_path / "export"
+    repo = tmp_path / "repo"
+    export.mkdir()
+    repo.mkdir()
+    nodes = [
+        ("1", "METHOD", "handler", "handler", "Sources/App/Routes.swift", "1", "handler", ""),
+        ("2", "CALL", "get", "req.query.get(String.self, at: \"cmd\")", "Sources/App/Routes.swift", "2", "Vapor.Request.query.get", ""),
+        ("3", "CALL", "launch", "launch(req.query.get(String.self, at: \"cmd\"))", "Sources/App/Routes.swift", "3", "launch", ""),
+        ("4", "IDENTIFIER", "command", "req.query.get(String.self, at: \"cmd\")", "Sources/App/Routes.swift", "3", "", "1"),
+        ("5", "METHOD", "launch", "launch", "Sources/App/Commands.swift", "1", "launch", ""),
+        ("6", "METHOD_PARAMETER_IN", "command", "command", "Sources/App/Commands.swift", "1", "", "1"),
+        ("7", "CALL", "system", "Darwin.system(command)", "Sources/App/Commands.swift", "2", "Darwin.system:Int32(String)", ""),
+        ("8", "IDENTIFIER", "command", "command", "Sources/App/Commands.swift", "2", "", "1"),
+        ("9", "CALL", "system", "custom.system(command)", "Sources/App/Commands.swift", "3", "Example.system(Int32)", ""),
+        ("10", "IDENTIFIER", "command", "command", "Sources/App/Commands.swift", "3", "", "1"),
+    ]
+    header = [":ID", ":LABEL", "NAME", "CODE", "FILENAME", "LINE_NUMBER", "FULL_NAME", "INDEX", "METHOD_FULL_NAME", "ARGUMENT_INDEX"]
+    rows = [
+        (node_id, label, name, code, filename, line, full, index,
+         full if label == "CALL" else "", arg_index)
+        for node_id, label, name, code, filename, line, full, index in nodes
+        for arg_index in (["1"] if node_id in {"4", "8", "10"} else [""])
+    ]
+    _write_csv_pair(export, "nodes_all", header, rows)
+    _write_csv_pair(export, "nodes_METHOD", [":ID", "FILENAME", "FULL_NAME"], [
+        ("1", "Sources/App/Routes.swift", "Routes.handler"),
+        ("5", "Sources/App/Commands.swift", "Commands.launch"),
+    ])
+    _write_csv_pair(export, "edges_AST", [":START_ID", ":END_ID"], [
+        ("1", "2"), ("1", "3"), ("5", "6"), ("5", "7"), ("5", "9"),
+    ])
+    _write_csv_pair(export, "edges_ARGUMENT", [":START_ID", ":END_ID"], [
+        ("3", "4"), ("7", "8"), ("9", "10"),
+    ])
+    _write_csv_pair(export, "edges_REACHING_DEF", [":START_ID", ":END_ID"], [
+        ("2", "4"), ("6", "8"), ("6", "10"),
+    ])
+
+    paths = extract_swift_request_sql_flows(export, repo)
+
+    assert len(paths) == 1
+    assert paths[0]["rule_id"] == "swift-cross-file-command-injection"
+    assert paths[0]["cwe"] == "CWE-78"
+    assert paths[0]["source"]["file"] == "Sources/App/Routes.swift"
+    assert paths[0]["sink"]["file"] == "Sources/App/Commands.swift"
 
 
 def test_python_cpg_extracts_cross_file_os_command_and_keeps_sql_cwe(tmp_path):

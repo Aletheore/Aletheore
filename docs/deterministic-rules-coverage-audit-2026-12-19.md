@@ -2065,6 +2065,13 @@ method. The synthetic CPG extraction module passed five tests. Live Rust Joern
 integration is not verified in this environment because the optional Joern
 tools are unavailable.
 
+Vapor request values now also reach qualified `Darwin.system`,
+`Darwin.popen`, `Glibc.system`, or `Glibc.popen` command strings through a
+unique helper as CWE-78 candidates. A synthetic exported-CPG control keeps an
+unrelated `system` method quiet. The synthetic extraction suite passes ten
+tests; live Swift Joern integration remains unverified without the optional
+toolchain.
+
 ### OWASP Java SQL precision after proof-based filtering (2026-12-20)
 
 A fresh Semgrep 1.190.0 single-rule replay on OWASP Benchmark commit

@@ -742,7 +742,7 @@ def extract_rust_request_sql_flows(export_dir: Path, repo_path: Path) -> list[di
 
 
 def extract_swift_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dict]:
-    """Extract Vapor request values into Fluent/raw SQL calls across helpers."""
+    """Extract Vapor request values into SQL and POSIX shell sinks."""
     return _extract_request_sql_flows(
         export_dir,
         repo_path,
@@ -752,9 +752,19 @@ def extract_swift_request_sql_flows(export_dir: Path, repo_path: Path) -> list[d
             r"|\breq\s*\.\s*content\s*\.\s*decode\s*\(",
             re.IGNORECASE,
         ),
-        sink_names={"raw", "query", "all", "run", "execute", "sql"},
+        sink_names={"raw", "query", "all", "run", "execute", "sql", "system", "popen"},
         rule_id="swift-cross-file-sql-injection",
         rule_name="Swift Vapor request input may reach raw SQL across files",
+        sink_argument_indexes={"system": {"1"}, "popen": {"1"}},
+        sink_kinds={
+            name: (
+                "command",
+                "swift-cross-file-command-injection",
+                "Swift Vapor request input may reach POSIX shell execution across files",
+                "CWE-78",
+            )
+            for name in ("system", "popen")
+        },
         require_sql_keyword=False,
     )
 
@@ -870,7 +880,8 @@ def _extract_request_sql_flows(
             r"(?:^|[.:/])(?:java\.lang\.)?Runtime\.exec(?:$|[:(])|"
             r"^(?:std::)?(?:system|popen)(?:$|[:(])|"
             r"^(?:php::|\\)?(?:system|exec|shell_exec|passthru|popen|proc_open)(?:$|[:(])|"
-            r"^(?:Kernel|IO|Process)\.(?:system|exec|spawn|popen)(?:$|[:(])",
+            r"^(?:Kernel|IO|Process)\.(?:system|exec|spawn|popen)(?:$|[:(])|"
+            r"^(?:Darwin|Glibc)\.(?:system|popen)(?:$|[:(])",
             call.get("METHOD_FULL_NAME", ""),
             re.IGNORECASE,
         ))
