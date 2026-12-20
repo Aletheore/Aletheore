@@ -2576,3 +2576,4 @@ symbols, all functions, with the `Flask` class itself invisible.
 - Everything the Action builds on already existed in the CLI before this release: `veridion
   scan`/`audit`/`query`/`diff`, an MCP server (13 tools), and a local live dashboard.
 - Added: Recognize Apache HttpClient 4.x/5.x `execute(new HttpGet(...))` style calls when the client type, request type, verb, and path are statically identifiable. Dynamic request destinations remain unresolved.
+- Added: low-confidence cache-growth review hints for cache-like storage across all 13 supported languages, with bounded-cache controls in the deterministic fixture suite.

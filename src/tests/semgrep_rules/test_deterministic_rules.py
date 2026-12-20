@@ -1137,6 +1137,19 @@ CASES = [
     ("java-zip4j-extraction-path-not-contained", "archive-path-traversal/java.java"),
     ("javascript-unbounded-cache", "unbounded-cache/javascript.js"),
     ("javascript-unbounded-cache", "unbounded-cache/typescript.ts"),
+    ("cache-like-container-may-grow-unbounded", "unbounded-cache/memory-cache-python.py"),
+    ("cache-like-container-may-grow-unbounded", "unbounded-cache/memory-cache-javascript.js"),
+    ("cache-like-container-may-grow-unbounded", "unbounded-cache/memory-cache-typescript.ts"),
+    ("cache-like-container-may-grow-unbounded", "unbounded-cache/memory-cache-go.go"),
+    ("cache-like-container-may-grow-unbounded", "unbounded-cache/memory-cache-rust.rs"),
+    ("cache-like-container-may-grow-unbounded", "unbounded-cache/memory-cache-java.java"),
+    ("cache-like-container-may-grow-unbounded", "unbounded-cache/memory-cache-kotlin.kt"),
+    ("cache-like-container-may-grow-unbounded", "unbounded-cache/memory-cache-ruby.rb"),
+    ("cache-like-container-may-grow-unbounded", "unbounded-cache/memory-cache-php.php"),
+    ("cache-like-container-may-grow-unbounded", "unbounded-cache/memory-cache-c.c"),
+    ("cache-like-container-may-grow-unbounded", "unbounded-cache/memory-cache-cpp.cpp"),
+    ("cache-like-container-may-grow-unbounded", "unbounded-cache/memory-cache-csharp.cs"),
+    ("cache-like-container-may-grow-unbounded", "unbounded-cache/memory-cache-swift.swift"),
     ("python-row-wise-dataframe", "python-row-wise-dataframe.py"),
     ("python-slice-skips-first-element", "python-slice-skips-first-element.py"),
     ("python-partial-fallback-return", "python-partial-fallback-return.py"),
@@ -1854,7 +1867,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 463
+    assert len(rules) == 464
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")
