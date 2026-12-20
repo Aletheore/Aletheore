@@ -629,6 +629,10 @@ def extract_php_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dic
         rule_id="php-cross-file-sql-injection",
         rule_name="Request input may reach dynamic SQL across files",
         sql_argument_indexes={"1", "2"},
+        sink_argument_indexes={
+            name: {"1"}
+            for name in ("exec", "system", "shell_exec", "passthru", "popen", "proc_open")
+        },
         sink_kinds={
             name: (
                 "command",
@@ -642,7 +646,7 @@ def extract_php_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dic
 
 
 def extract_c_cpp_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dict]:
-    """Extract selected C/C++ HTTP input paths into raw SQL API arguments."""
+    """Extract selected C/C++ HTTP input paths into SQL and shell sinks."""
     return _extract_request_sql_flows(
         export_dir,
         repo_path,
@@ -653,11 +657,21 @@ def extract_c_cpp_request_sql_flows(export_dir: Path, repo_path: Path) -> list[d
         ),
         sink_names={
             "sqlite3_exec", "sqlite3_prepare", "sqlite3_prepare_v2", "mysql_query",
-            "pqexec", "pqexecparams", "query", "execute", "raw",
+            "pqexec", "pqexecparams", "query", "execute", "raw", "system", "popen",
         },
         rule_id="c-cpp-cross-file-sql-injection",
         rule_name="HTTP request input may reach raw SQL across files",
         sql_argument_indexes={"1", "2"},
+        sink_argument_indexes={"system": {"1"}, "popen": {"1"}},
+        sink_kinds={
+            name: (
+                "command",
+                "c-cpp-cross-file-command-injection",
+                "C/C++ HTTP request input may reach shell execution across files",
+                "CWE-78",
+            )
+            for name in ("system", "popen")
+        },
         require_sql_keyword=False,
     )
 
@@ -841,6 +855,7 @@ def _extract_request_sql_flows(
             r"(?:^|[.:/])(?:System\.Diagnostics\.)?Process\.Start(?:$|[:(])|"
             r"(?:^|[.:/])(?:std::process::)?Command(?:::|\.)new(?:$|[:(])|"
             r"(?:^|[.:/])(?:java\.lang\.)?Runtime\.exec(?:$|[:(])|"
+            r"^(?:std::)?(?:system|popen)(?:$|[:(])|"
             r"^(?:php::|\\)?(?:system|exec|shell_exec|passthru|popen|proc_open)(?:$|[:(])",
             call.get("METHOD_FULL_NAME", ""),
             re.IGNORECASE,

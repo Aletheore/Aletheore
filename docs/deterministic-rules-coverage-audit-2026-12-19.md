@@ -2008,6 +2008,14 @@ SQL-text keyword check is not required for these raw APIs because their query
 argument is itself the sink. A live mixed C/C++ fixture finds both vulnerable
 flows and keeps a C prepared-statement plus bind control quiet. These remain
 LOW-confidence candidates pending held-out review.
+
+The same bounded extractor also follows C/C++ request data through unique
+helpers into qualified global `system` and `popen` sinks as CWE-78 candidates.
+A synthetic CPG test excludes an unrelated `system` method and verifies that
+request data passed only as `popen`'s mode argument is not treated as the shell
+command. The module's complete synthetic extraction suite passes eight tests.
+Live C/C++ Joern integration remains unverified here because the optional
+toolchain is absent.
 The complete focused Joern/scanner suite passed 33 tests in 217.61 seconds.
 
 ### C# Joern cross-file ASP.NET request-to-SQL flows (2026-12-20)
