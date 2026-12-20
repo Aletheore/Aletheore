@@ -192,6 +192,8 @@ rules:
       confidence: MEDIUM
       taint_source_models:
         - swift.external_input
+      taint_sanitizer_models:
+        - swift.numeric_scalar
       hint: true
       cwe: "CWE-78"
       fix: "Avoid passing external input to `/bin/sh -c`; use a fixed executable and separate validated arguments."
@@ -201,8 +203,3 @@ rules:
       - pattern-either:
           - pattern: 'Process.launchedProcess(launchPath: "/bin/sh", arguments: ["-c", $CMD])'
           - pattern: $PROCESS.arguments = ["-c", $CMD]
-    # Numeric parsing removes shell metacharacters by producing a number.
-    pattern-sanitizers:
-      - pattern-either:
-          - pattern: Int($VALUE)
-          - pattern: Double($VALUE)

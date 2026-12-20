@@ -745,6 +745,8 @@ rules:
       confidence: MEDIUM
       taint_source_models:
         - swift.external_input
+      taint_sanitizer_models:
+        - swift.numeric_scalar
       hint: true
       fix: "Use the database driver's bind parameter API; do not interpolate request or command-line values into SQL."
       references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
@@ -753,8 +755,3 @@ rules:
       - pattern-either:
           - pattern: $DB.query($SQL)
           - pattern: $DB.execute($SQL)
-    # Numeric parsing removes SQL metacharacters by producing a number.
-    pattern-sanitizers:
-      - pattern-either:
-          - pattern: Int($VALUE)
-          - pattern: Double($VALUE)

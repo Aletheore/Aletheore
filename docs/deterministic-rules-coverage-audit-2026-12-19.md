@@ -1677,10 +1677,12 @@ command injection also shares `php.process_environment`. SQL and command
 injection use shared numeric cast/conversion sanitizers, while shell escaping
 remains command-specific. Cookie, filter-input, JSON-body, and numeric safe
 controls passed the complete fixture replay. A framework guard checks that
-each PHP rule retains its shared request model. Four Swift SQL injection, command
-injection, SSRF, and path traversal rules share `swift.external_input` for
-command-line, process environment, Vapor query fields, raw body text, and
-decoded body fields; the guard checks all four rules retain the model sources.
+each PHP rule retains its shared request model. Four Swift SQL injection,
+command injection, SSRF, and path traversal rules share `swift.external_input`
+for command-line, process environment, Vapor query, route, header, raw body,
+and decoded body fields. SQL and command injection share `swift.numeric_scalar`
+for signed/unsigned integer and floating point conversions. New Vapor query,
+header, route-parameter, and `UInt32` safe-flow fixtures exercise these models.
 Rust SQL injection, SSRF, and path traversal now share `rust.cli_and_query_input`
 for `std::env::args()` and HTTP URI query values; Axum typed extractors remain
 rule-local where source matching needs handler type context. Kotlin SQL

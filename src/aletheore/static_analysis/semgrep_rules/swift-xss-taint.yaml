@@ -7,22 +7,14 @@ rules:
       category: security
       confidence: MEDIUM
       cwe: "CWE-79"
+      taint_source_models:
+        - swift.external_input
       hint: true
       references:
         - https://cwe.mitre.org/data/definitions/79.html
         - https://owasp.org/www-community/attacks/xss/
       fix: "Sanitize untrusted route/query data before constructing an HTML response."
     message: Vapor request data reaches a text/html response body; sanitize it for the HTML context.
-    pattern-sources:
-      - pattern-either:
-          - pattern: 'try $REQUEST.query.get(String.self, at: ...)'
-          - pattern: try $REQUEST.parameters.get(...)
-          - pattern: try $REQUEST.content.decode(String.self)
-      - patterns:
-          - pattern: $BODY.$FIELD
-          - pattern-inside: |
-              let $BODY = try $REQUEST.content.decode($TYPE.self)
-              ...
     pattern-sinks:
       - pattern: 'Response(..., headers: ["Content-Type": "text/html"], body: .init(string: $DATA), ...)'
     pattern-sanitizers:

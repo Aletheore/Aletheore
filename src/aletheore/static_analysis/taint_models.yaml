@@ -499,6 +499,10 @@ models:
       - pattern-either:
           - pattern: CommandLine.arguments[$INDEX]
           - pattern: ProcessInfo.processInfo.environment[$KEY]
+          - pattern: 'try $REQ.query.get($TYPE.self, at: $KEY)'
+          - pattern: '$REQ.query[$TYPE.self, at: $KEY]'
+          - pattern: $REQ.parameters.get($KEY)
+          - pattern: '$REQ.headers.first(name: $KEY)'
           - pattern: $REQ.queryParameters[$KEY]
           - pattern: try $REQ.content.decode(String.self)
       - patterns:
@@ -506,6 +510,21 @@ models:
           - pattern-inside: |
               let $BODY = try $REQ.content.decode($TYPE.self)
               ...
+  swift.numeric_scalar:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: Int($VALUE)
+          - pattern: Int8($VALUE)
+          - pattern: Int16($VALUE)
+          - pattern: Int32($VALUE)
+          - pattern: Int64($VALUE)
+          - pattern: UInt($VALUE)
+          - pattern: UInt8($VALUE)
+          - pattern: UInt16($VALUE)
+          - pattern: UInt32($VALUE)
+          - pattern: UInt64($VALUE)
+          - pattern: Float($VALUE)
+          - pattern: Double($VALUE)
   rust.cli_and_query_input:
     pattern-sources:
       - pattern-either:
