@@ -1329,6 +1329,8 @@ CASES = [
     ("session-cookie-insecure-setting", "session/safe.py"),
     ("x-frame-options-protection-disabled", "clickjacking/unsafe.yaml"),
     ("x-frame-options-protection-disabled", "clickjacking/unsafe.java"),
+    ("x-frame-options-protection-disabled", "clickjacking/unsafe-spring-lambda.java"),
+    ("x-frame-options-protection-disabled", "clickjacking/safe-spring-lambda.java"),
     ("x-frame-options-protection-disabled", "clickjacking/safe.yaml"),
     ("x-frame-options-protection-disabled", "clickjacking/safe.java"),
     ("python-container-structurally-mutated-during-iteration", "container-mutation/python-positive.py"),

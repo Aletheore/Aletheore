@@ -2585,3 +2585,16 @@ marked-line Semgrep catalog, shared Semgrep model tests, and graph-model tests
 pass (**43 passed**); Ruff and `git diff --check` pass. The catalog is now 467
 rules. This adds one Node-SAML configuration pattern, not comprehensive SAML
 coverage across protocols, libraries, or supported languages.
+
+### Spring Security lambda clickjacking control (2026-12-21)
+
+The clickjacking rule now catches Spring Security's lambda API form
+`frameOptions(frameOptions -> frameOptions.disable())` in addition to the
+older no-argument form and explicit weak header values. A safe `mode(SAMEORIGIN)`
+control was added alongside the disabled lambda fixture. Spring documents that
+frame options are enabled by default and that the lambda `disable()` method
+removes this response header ([Spring Security headers reference](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html)).
+The full marked-line catalog, model materializer, and graph-model suite passed
+**43 tests**; Ruff and `git diff --check` passed. This is a targeted Spring
+configuration pattern, not an audit of final response headers or all proxy and
+framework defaults.
