@@ -59,6 +59,16 @@ models:
           - metavariable-regex:
               metavariable: $REQUEST
               regex: "^(?:request|req)$"
+      - patterns:
+          - pattern-either:
+              - pattern: $KWARGS[$KEY]
+              - pattern: $KWARGS.get($KEY, ...)
+          - pattern-inside: |
+              def $HANDLER($REQUEST, ..., **$KWARGS):
+                ...
+          - metavariable-regex:
+              metavariable: $REQUEST
+              regex: "^(?:request|req)$"
   python.fastapi_request:
     source_context: request_input
     pattern-sources:

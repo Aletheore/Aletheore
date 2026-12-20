@@ -22,5 +22,9 @@ def django_download(request, name):
     return open(name, "rb").read()  # ruleid: path-traversal-python-hint
 
 
+def django_kwargs_download(request, **kwargs):
+    return open(kwargs["name"], "rb").read()  # ruleid: path-traversal-python-hint
+
+
 def read_helper(path):
     return open(path, "rb").read()  # ok: path-traversal-python-hint
