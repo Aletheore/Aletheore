@@ -590,22 +590,12 @@ rules:
       confidence: MEDIUM
       taint_source_models:
         - kotlin.web_request_fields
+      taint_sanitizer_models:
+        - kotlin.numeric_scalar
       hint: true
       fix: "Use PreparedStatement parameters; do not concatenate request values into SQL text."
       references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
     message: Untrusted input may reach a SQL execution call; use parameter binding.
-    pattern-sources:
-      - pattern-either:
-          - pattern: $REQ.getHeader(...)
-          - pattern: $REQ.getQueryString()
-      - patterns:
-          - pattern: $PARAM.$FIELD
-          - pattern-inside: |
-              fun $HANDLER(..., @RequestBody $PARAM: $TYPE, ...) { ... }
-      - patterns:
-          - pattern: $PARAM.$FIELD
-          - pattern-inside: |
-              fun $HANDLER(..., @org.springframework.web.bind.annotation.RequestBody $PARAM: $TYPE, ...) { ... }
     pattern-sinks:
       - pattern-either:
           - pattern: $STMT.execute($SQL)
@@ -613,11 +603,6 @@ rules:
           - pattern: $STMT.executeUpdate($SQL)
           - pattern: $CONN.prepareStatement($SQL)
           - pattern: $JDBC.query($SQL, ...)
-    # Numeric parsing removes SQL metacharacters by producing a number.
-    pattern-sanitizers:
-      - pattern-either:
-          - pattern: $VALUE.toInt()
-          - pattern: $VALUE.toLong()
   - id: sql-injection-ruby-hint
     languages: [ruby]
     mode: taint

@@ -47,4 +47,11 @@ class SpringCommands {
         // ok: kotlin-command-injection
         Runtime.getRuntime().exec("echo $safeCount")
     }
+
+    fun environment() {
+        // ruleid-next-line: kotlin-command-injection
+        ProcessBuilder(System.getenv("COMMAND")).start()
+        // ruleid-next-line: kotlin-command-injection
+        Runtime.getRuntime().exec(System.getProperty("command"))
+    }
 }

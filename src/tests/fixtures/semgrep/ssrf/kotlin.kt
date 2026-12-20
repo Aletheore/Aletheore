@@ -7,3 +7,9 @@ val parsedTarget = URL(request.getParameter("url"))
 parsedTarget.openStream()
 // ruleid-next-line: ssrf-kotlin-hint
 URL(request.getParameter("url")).openStream();
+
+suspend fun ktorFetch(call: ApplicationCall) {
+    val target = call.request.queryParameters["url"]
+    // ruleid-next-line: ssrf-kotlin-hint
+    URL(target).openStream()
+}

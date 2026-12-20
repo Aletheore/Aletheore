@@ -7,37 +7,18 @@ rules:
       category: security
       confidence: MEDIUM
       cwe: "CWE-78"
+      taint_source_models:
+        - kotlin.web_request_fields
+        - kotlin.process_environment
+      taint_sanitizer_models:
+        - kotlin.numeric_scalar
       references:
         - https://owasp.org/www-community/attacks/Command_Injection
       fix: "Untrusted request input reaches a process command. Use a fixed executable and validated arguments instead of composing a command string."
     message: >
       Untrusted request input reaches a process command. Use a fixed executable
       and validated arguments instead of composing a command string.
-    pattern-sources:
-      - pattern-either:
-          - pattern: $REQUEST.getParameter(...)
-          - pattern: call.request.queryParameters[...]
-          - pattern: call.receiveText()
-          - pattern: call.receiveParameters()[...]
-          - pattern: call.receive<String>()
-      - patterns:
-          - pattern: $COMMAND
-          - pattern-inside: |
-              fun $HANDLER(..., @RequestBody $COMMAND: String, ...) { ... }
-      - patterns:
-          - pattern: $COMMAND
-          - pattern-inside: |
-              fun $HANDLER(..., @RequestParam $COMMAND: String, ...) { ... }
-      - patterns:
-          - pattern: $COMMAND
-          - pattern-inside: |
-              fun $HANDLER(..., @org.springframework.web.bind.annotation.RequestBody $COMMAND: String, ...) { ... }
     pattern-sinks:
       - pattern-either:
           - pattern: Runtime.getRuntime().exec($CMD)
           - pattern: ProcessBuilder($CMD)
-    # Numeric parsing removes shell metacharacters by producing a number.
-    pattern-sanitizers:
-      - pattern-either:
-          - pattern: $VALUE.toInt()
-          - pattern: $VALUE.toLong()

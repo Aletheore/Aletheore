@@ -489,9 +489,18 @@ models:
     pattern-sources:
       - pattern-either:
           - pattern: $REQ.getParameter(...)
+          - pattern: $REQ.getHeader(...)
+          - pattern: $REQ.getQueryString()
           - pattern: call.receiveText()
           - pattern: call.receiveParameters()[...]
           - pattern: call.receive<String>()
+      - patterns:
+          - pattern-either:
+              - pattern: $CALL.request.queryParameters[$KEY]
+              - pattern: $CALL.request.headers[$KEY]
+              - pattern: $CALL.parameters[$KEY]
+          - pattern-inside: |
+              suspend fun $HANDLER(..., $CALL: ApplicationCall, ...) { ... }
       - patterns:
           - pattern: $PARAM
           - pattern-inside: |
@@ -503,4 +512,26 @@ models:
       - patterns:
           - pattern: $PARAM
           - pattern-inside: |
+              fun $HANDLER(..., @PathVariable $PARAM: String, ...) { ... }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
               fun $HANDLER(..., @org.springframework.web.bind.annotation.RequestBody $PARAM: String, ...) { ... }
+      - patterns:
+          - pattern: $PARAM.$FIELD
+          - pattern-inside: |
+              fun $HANDLER(..., @RequestBody $PARAM: $TYPE, ...) { ... }
+      - patterns:
+          - pattern: $PARAM.$FIELD
+          - pattern-inside: |
+              fun $HANDLER(..., @org.springframework.web.bind.annotation.RequestBody $PARAM: $TYPE, ...) { ... }
+  kotlin.process_environment:
+    pattern-sources:
+      - pattern-either:
+          - pattern: System.getenv(...)
+          - pattern: System.getProperty(...)
+  kotlin.numeric_scalar:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: $VALUE.toInt()
+          - pattern: $VALUE.toLong()

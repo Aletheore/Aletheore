@@ -1680,10 +1680,12 @@ decoded body fields; the guard checks all four rules retain the model sources.
 Rust SQL injection, SSRF, and path traversal now share `rust.cli_and_query_input`
 for `std::env::args()` and HTTP URI query values; Axum typed extractors remain
 rule-local where source matching needs handler type context. Kotlin SQL
-injection, SSRF, and path traversal now share `kotlin.web_request_fields` for
-Ktor request bodies/parameters and String-valued Spring `@RequestBody` and
-`@RequestParam` handler parameters; the high-traffic source guard checks the
-compiled models for all three rules.
+injection, SSRF, path traversal, and command injection share
+`kotlin.web_request_fields`, including Ktor query/header/path/decoded body data
+and Spring request-bound parameters and DTO fields. Command injection also
+uses shared process-environment and numeric-scalar models; SQL and shell safe
+controls cover `toInt()`/`toLong()`. The all-catalog fixture replay checks the
+compiled models across these Kotlin rules.
 Flask route callback parameters now join `python.flask_request` as shared
 taint sources for path traversal and other rules using that model. The source
 is scoped to synchronous and asynchronous route-decorated handlers. The
