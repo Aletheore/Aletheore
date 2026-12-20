@@ -63,18 +63,29 @@ def _block_end(text: str, start: int) -> int:
 
 
 def _ruby_blocks(text: str) -> list[tuple[int, int, int]]:
-    """(start line, end line, indent) of every Ruby `do ... end` / `if ... end` block, by counting block openers and `end`s per line."""
+    """(start line, end line, indent) of every Ruby `do ... end` / `if ... end` block, by counting block openers and `end`s per line.
+    Heredoc bodies, string contents, `x = if ... end` assignments and endless `def f = ...` are handled so one odd line does not shift
+    every block after it."""
     lines = text.split("\n")
-    opener = re.compile(r"^\s*(?:if|unless|while|until|case|def|class|module|begin|for)\b|\bdo\b(?:\s*\|[^|]*\|)?\s*$")
+    opener = re.compile(r"^\s*(?:if|unless|while|until|case|def|class|module|begin|for)\b|=\s*(?:if|unless|case|begin|while)\b|\bdo\b(?:\s*\|[^|]*\|)?\s*$")
     stack: list[int] = []
     out = []
+    heredoc: str | None = None
     for n, raw in enumerate(lines):
-        code = re.sub(r"#.*$", "", raw)
+        if heredoc is not None:
+            if raw.strip() == heredoc:
+                heredoc = None
+            continue
+        code = re.sub(r"\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'", '""', raw)
+        code = re.sub(r"#.*$", "", code)
+        doc = re.search(r"<<[~-]?(['\"]?)([A-Z_][A-Z0-9_]*)\1", code)
+        if doc:
+            heredoc = doc.group(2)
         if re.match(r"^\s*end\b", code):
             if stack:
                 start = stack.pop()
                 out.append((start, n, _indent(lines[start])))
-        elif opener.search(code) and not re.search(r"\bend\s*$|\}\s*$", code.strip()):
+        elif opener.search(code) and not re.search(r"\bend\s*$|\}\s*$", code.strip()) and not re.match(r"^\s*def\b[^\n]*\)\s*=[^=~]|^\s*def\s+\w+[?!]?\s*=[^=~]", code):
             stack.append(n)
     return out
 
@@ -277,19 +288,34 @@ def struts(text: str, rel: str) -> list[dict]:
     if not PurePosixPath(rel).name.startswith("struts") or not rel.endswith(".xml") or "<struts" not in text:
         return []
     out = []
-    interceptors = {m.group(1): m.group(2).rsplit(".", 1)[-1] for m in re.finditer(r'<interceptor\b[^>]*\bname\s*=\s*"([^"]+)"[^>]*\bclass\s*=\s*"([^"]+)"', text)}
+    fqns = {m.group(1): m.group(2) for m in re.finditer(r'<interceptor\b[^>]*\bname\s*=\s*"([^"]+)"[^>]*\bclass\s*=\s*"([^"]+)"', text)}
+    interceptors = {name: fqn.rsplit(".", 1)[-1] for name, fqn in fqns.items()}
+    stacks = {m.group(1): re.findall(r'<interceptor-ref\s+name\s*=\s*"([^"]+)"', m.group(2)) for m in re.finditer(r'<interceptor-stack\s+name\s*=\s*"([^"]+)"[^>]*>(.*?)</interceptor-stack>', text, re.S)}
+
+    def expand(names: list[str], seen: frozenset = frozenset()) -> list[str]:
+        flat: list[str] = []
+        for name in names:
+            if name in stacks and name not in seen:
+                flat.extend(expand(stacks[name], seen | {name}))
+            else:
+                flat.append(name)
+        return flat
     for pkg in re.finditer(r"<package\b([^>]*)>(.*?)</package>", text, re.S):
         ns = re.search(r'namespace\s*=\s*"([^"]*)"', pkg.group(1))
         default_ref = re.search(r'<default-interceptor-ref\s+name\s*=\s*"([^"]+)"', pkg.group(2))
         for a in re.finditer(r'<action\b([^>]*)>(.*?)(?:</action>)|<action\b([^>]*)/>', pkg.group(2), re.S):
             head = a.group(1) or a.group(3) or ""
-            name = re.search(r'\bname\s*=\s*"([^"]+)"', head)
+            name = re.search(r'\bname\s*=\s*"([^"]*)"', head)
             if not name:
                 continue
             refs = re.findall(r'<interceptor-ref\s+name\s*=\s*"([^"]+)"', a.group(2) or "") or ([default_ref.group(1)] if default_ref else [])
+            refs = expand(refs)
             classes = [interceptors[r] for r in refs if r in interceptors]
-            out.append(_e("struts", "ANY", _join(ns.group(1) if ns else "", name.group(1)), rel, text, pkg.start(2) + a.start(),
-                          note="a Struts action answers every verb; the default extension (.action) is not added", middleware=classes or None))
+            entry = _e("struts", "ANY", _join(ns.group(1) if ns else "", name.group(1)), rel, text, pkg.start(2) + a.start(),
+                       note="a Struts action answers every verb; the default extension (.action) is not added", middleware=classes or None)
+            if classes:
+                entry["_interceptors"] = [fqns[r] for r in refs if r in fqns]
+            out.append(entry)
     return out
 
 
@@ -386,7 +412,9 @@ def wicket(text: str, rel: str) -> list[dict]:
     if "org.apache.wicket" not in text and "WebApplication" not in text and "AuthorizeInstantiation" not in text:
         return []
     out = [_e("wicket", "GET", m.group(1), rel, text, m.start(), m.group(2), "a Wicket page is mounted at a path; it answers GET and its form posts")
-           for m in re.finditer(r"\bmountPage\(\s*\"(/[^\"]*)\"\s*,\s*(\w+)\.class", text)]
+           for m in re.finditer(r"\bmountPage\(\s*\"/?([^\"]*)\"\s*,\s*(\w+)\.class", text)]
+    for m in re.finditer(r"getHomePage\(\s*\)\s*\{\s*return\s+(\w+)\.class", text):
+        out.append(_e("wicket", "GET", "/", rel, text, m.start(), m.group(1), "the application's home page"))
     for m in re.finditer(r"@MountPath\(\s*(?:value\s*=\s*)?\"([^\"]*)\"\s*\)", text):
         guard = re.search(r"@AuthorizeInstantiation\(([^)]*)\)", text[max(0, m.start() - 200): m.start() + 200])
         out.append(_e("wicket", "GET", m.group(1), rel, text, m.start(), note="a Wicket page is mounted at a path; it answers GET and its form posts",

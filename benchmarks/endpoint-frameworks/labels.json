@@ -1,27 +1,313 @@
 {
-  "note": "Routes read by hand in real repositories (shallow clones of each repo's default branch) with the auth the source gives them: true = requires a signed-in caller, false = explicitly open, null = the source does not say, so the scanner must abstain. `file` is a suffix of the file the scanner reports.",
-  "labels": [
-    {"repo": "shineisp-1.5", "url": "https://github.com/shinesoftware/shineisp-1.5", "framework": "laminas", "method": "ANY", "path": "/admin", "auth": true, "why": "BjyAuthorize route guard zfcadmin -> role admin"},
-    {"repo": "shineisp-1.5", "url": "https://github.com/shinesoftware/shineisp-1.5", "framework": "laminas", "method": "ANY", "path": "/location/{action}/{id}", "auth": false, "why": "BjyAuthorize route guard location -> guest"},
-    {"repo": "nickelboogy", "url": "https://github.com/StephenWakely/nickelboogy", "framework": "nickel", "method": "GET", "path": "/", "auth": true, "why": "server.utilize(auth_fn) runs before the mounted `authenticated` router; auth_fn redirects to /login"},
-    {"repo": "nickelboogy", "url": "https://github.com/StephenWakely/nickelboogy", "framework": "nickel", "method": "GET", "path": "/login", "auth": null, "why": "mounted before auth_fn; the source says nothing about it"},
-    {"repo": "qwik", "url": "https://github.com/QwikDev/qwik", "framework": "qwik", "method": "POST", "path": "/api/v1/{publicApiKey}/post", "file": "insights/src/routes/api/v1/[publicApiKey]/post/index.ts", "auth": null, "why": "the root layout's 403 is a dev-identity check, not a login requirement"},
-    {"repo": "tapir", "url": "https://github.com/softwaremill/tapir", "framework": "tapir", "method": "GET", "path": "/api/users/greet", "file": "PekkoServerStubInterpreter.scala", "auth": true, "why": ".securityIn(auth.bearer[String]())"},
-    {"repo": "zio-http", "url": "https://github.com/zio/zio-http", "framework": "zio_http", "method": "GET", "path": "/profile/me", "file": "zio-http-example-basic-auth/src/main/scala/example/auth/basic/AuthenticationServer.scala", "auth": true, "why": "} @@ basicAuthWithUserContext"},
-    {"repo": "zio-http", "url": "https://github.com/zio/zio-http", "framework": "zio_http", "method": "GET", "path": "/public", "file": "zio-http-example-basic-auth/src/main/scala/example/auth/basic/AuthenticationServer.scala", "auth": null, "why": "the route is described as a public endpoint and has no aspect"},
-    {"repo": "samples", "url": "https://github.com/giraffe-fsharp/samples", "framework": "giraffe", "method": "GET", "path": "/logout", "file": "IdentityApp/IdentityApp/Program.fs", "auth": true, "why": "route \"/logout\" >=> mustBeLoggedIn"},
-    {"repo": "samples", "url": "https://github.com/giraffe-fsharp/samples", "framework": "giraffe", "method": "GET", "path": "/login", "file": "IdentityApp/IdentityApp/Program.fs", "auth": null, "why": "route \"/login\" has no guard"},
-    {"repo": "web2py", "url": "https://github.com/web2py/web2py", "framework": "web2py", "method": "ANY", "path": "/welcome/default/api_get_user_email", "auth": true, "why": "@auth.requires_login()"},
-    {"repo": "web2py", "url": "https://github.com/web2py/web2py", "framework": "web2py", "method": "ANY", "path": "/welcome/default/index", "auth": null, "why": "no decorator"},
-    {"repo": "grails-core", "url": "https://github.com/grails/grails-core", "framework": "grails", "method": "GET", "path": "/logoff", "file": "LogoffController.groovy", "auth": false, "why": "@Secured('permitAll') on the class"},
-    {"repo": "grails-core", "url": "https://github.com/grails/grails-core", "framework": "grails", "method": "ANY", "path": "/secured", "file": "demo/SecuredController.groovy", "auth": true, "why": "@Secured('ROLE_ADMIN') on index() overrides the class's permitAll"},
-    {"repo": "encore", "url": "https://github.com/encoredev/encore", "framework": "encore", "method": "POST", "path": "/users", "file": "tests/ts/api-framework/users/users.ts", "auth": false, "why": "api({ method: POST, path: /users }) with no auth option"},
-    {"repo": "yii2-app-basic", "url": "https://github.com/yiisoft/yii2-app-basic", "framework": "yii2", "method": "ANY", "path": "/site/logout", "auth": true, "why": "AccessControl only => [logout], roles => ['@']"},
-    {"repo": "yii2-app-basic", "url": "https://github.com/yiisoft/yii2-app-basic", "framework": "yii2", "method": "ANY", "path": "/site/about", "auth": null, "why": "the access rule lists only logout"},
-    {"repo": "examples", "url": "https://github.com/totaljs/examples", "framework": "totaljs", "method": "POST", "path": "/api/flow", "file": "flowstream/controllers/api.js", "auth": true, "why": "ROUTE('+POST /api/flow/') — the + flag requires a session"},
-    {"repo": "dart_frog", "url": "https://github.com/VeryGoodOpenSource/dart_frog", "framework": "dart_frog", "method": "POST", "path": "/users", "file": "examples/bearer_authentication/routes/users/index.dart", "auth": true, "why": "routes/users/_middleware.dart applies bearerAuthentication"},
-    {"repo": "demo", "url": "https://github.com/api-platform/demo", "framework": "api_platform", "method": "DELETE", "path": "/books/{bookId}/reviews/{id}{._format}", "auth": true, "why": "security: is_granted(\"OIDC_USER\", ...)"},
-    {"repo": "goa-examples", "url": "https://github.com/goadesign/examples", "framework": "goa", "method": "PUT", "path": "/secure", "file": "security/multiauth/design/design.go", "auth": true, "why": "the method declares Security(...)"},
-    {"repo": "huma", "url": "https://github.com/danielgtaylor/huma", "framework": "huma", "method": "GET", "path": "/public", "file": "huma_test.go", "auth": false, "why": "Operation.Security: [] (an explicit override to open)"}
-  ]
+ "note": "Routes read by hand in real repositories (shallow clones of each repo's default branch) with the auth the source gives them: true = requires a signed-in caller, false = explicitly open, null = the source does not say, so the scanner must abstain. `file` is a suffix of the file the scanner reports.",
+ "labels": [
+  {
+   "repo": "shineisp-1.5",
+   "url": "https://github.com/shinesoftware/shineisp-1.5",
+   "framework": "laminas",
+   "method": "ANY",
+   "path": "/admin",
+   "auth": true,
+   "why": "BjyAuthorize route guard zfcadmin -> role admin"
+  },
+  {
+   "repo": "shineisp-1.5",
+   "url": "https://github.com/shinesoftware/shineisp-1.5",
+   "framework": "laminas",
+   "method": "ANY",
+   "path": "/location/{action}/{id}",
+   "auth": false,
+   "why": "BjyAuthorize route guard location -> guest"
+  },
+  {
+   "repo": "nickelboogy",
+   "url": "https://github.com/StephenWakely/nickelboogy",
+   "framework": "nickel",
+   "method": "GET",
+   "path": "/",
+   "auth": true,
+   "why": "server.utilize(auth_fn) runs before the mounted `authenticated` router; auth_fn redirects to /login"
+  },
+  {
+   "repo": "nickelboogy",
+   "url": "https://github.com/StephenWakely/nickelboogy",
+   "framework": "nickel",
+   "method": "GET",
+   "path": "/login",
+   "auth": null,
+   "why": "mounted before auth_fn; the source says nothing about it"
+  },
+  {
+   "repo": "qwik",
+   "url": "https://github.com/QwikDev/qwik",
+   "framework": "qwik",
+   "method": "POST",
+   "path": "/api/v1/{publicApiKey}/post",
+   "file": "insights/src/routes/api/v1/[publicApiKey]/post/index.ts",
+   "auth": null,
+   "why": "the root layout's 403 is a dev-identity check, not a login requirement"
+  },
+  {
+   "repo": "tapir",
+   "url": "https://github.com/softwaremill/tapir",
+   "framework": "tapir",
+   "method": "GET",
+   "path": "/api/users/greet",
+   "file": "PekkoServerStubInterpreter.scala",
+   "auth": true,
+   "why": ".securityIn(auth.bearer[String]())"
+  },
+  {
+   "repo": "zio-http",
+   "url": "https://github.com/zio/zio-http",
+   "framework": "zio_http",
+   "method": "GET",
+   "path": "/profile/me",
+   "file": "zio-http-example-basic-auth/src/main/scala/example/auth/basic/AuthenticationServer.scala",
+   "auth": true,
+   "why": "} @@ basicAuthWithUserContext"
+  },
+  {
+   "repo": "zio-http",
+   "url": "https://github.com/zio/zio-http",
+   "framework": "zio_http",
+   "method": "GET",
+   "path": "/public",
+   "file": "zio-http-example-basic-auth/src/main/scala/example/auth/basic/AuthenticationServer.scala",
+   "auth": null,
+   "why": "the route is described as a public endpoint and has no aspect"
+  },
+  {
+   "repo": "samples",
+   "url": "https://github.com/giraffe-fsharp/samples",
+   "framework": "giraffe",
+   "method": "GET",
+   "path": "/logout",
+   "file": "IdentityApp/IdentityApp/Program.fs",
+   "auth": true,
+   "why": "route \"/logout\" >=> mustBeLoggedIn"
+  },
+  {
+   "repo": "samples",
+   "url": "https://github.com/giraffe-fsharp/samples",
+   "framework": "giraffe",
+   "method": "GET",
+   "path": "/login",
+   "file": "IdentityApp/IdentityApp/Program.fs",
+   "auth": null,
+   "why": "route \"/login\" has no guard"
+  },
+  {
+   "repo": "web2py",
+   "url": "https://github.com/web2py/web2py",
+   "framework": "web2py",
+   "method": "ANY",
+   "path": "/welcome/default/api_get_user_email",
+   "auth": true,
+   "why": "@auth.requires_login()"
+  },
+  {
+   "repo": "web2py",
+   "url": "https://github.com/web2py/web2py",
+   "framework": "web2py",
+   "method": "ANY",
+   "path": "/welcome/default/index",
+   "auth": null,
+   "why": "no decorator"
+  },
+  {
+   "repo": "grails-core",
+   "url": "https://github.com/grails/grails-core",
+   "framework": "grails",
+   "method": "GET",
+   "path": "/logoff",
+   "file": "LogoffController.groovy",
+   "auth": false,
+   "why": "@Secured('permitAll') on the class"
+  },
+  {
+   "repo": "grails-core",
+   "url": "https://github.com/grails/grails-core",
+   "framework": "grails",
+   "method": "ANY",
+   "path": "/secured",
+   "file": "demo/SecuredController.groovy",
+   "auth": true,
+   "why": "@Secured('ROLE_ADMIN') on index() overrides the class's permitAll"
+  },
+  {
+   "repo": "encore",
+   "url": "https://github.com/encoredev/encore",
+   "framework": "encore",
+   "method": "POST",
+   "path": "/users",
+   "file": "tests/ts/api-framework/users/users.ts",
+   "auth": false,
+   "why": "api({ method: POST, path: /users }) with no auth option"
+  },
+  {
+   "repo": "yii2-app-basic",
+   "url": "https://github.com/yiisoft/yii2-app-basic",
+   "framework": "yii2",
+   "method": "ANY",
+   "path": "/site/logout",
+   "auth": true,
+   "why": "AccessControl only => [logout], roles => ['@']"
+  },
+  {
+   "repo": "yii2-app-basic",
+   "url": "https://github.com/yiisoft/yii2-app-basic",
+   "framework": "yii2",
+   "method": "ANY",
+   "path": "/site/about",
+   "auth": null,
+   "why": "the access rule lists only logout"
+  },
+  {
+   "repo": "examples",
+   "url": "https://github.com/totaljs/examples",
+   "framework": "totaljs",
+   "method": "POST",
+   "path": "/api/flow",
+   "file": "flowstream/controllers/api.js",
+   "auth": true,
+   "why": "ROUTE('+POST /api/flow/') \u2014 the + flag requires a session"
+  },
+  {
+   "repo": "dart_frog",
+   "url": "https://github.com/VeryGoodOpenSource/dart_frog",
+   "framework": "dart_frog",
+   "method": "POST",
+   "path": "/users",
+   "file": "examples/bearer_authentication/routes/users/index.dart",
+   "auth": true,
+   "why": "routes/users/_middleware.dart applies bearerAuthentication"
+  },
+  {
+   "repo": "demo",
+   "url": "https://github.com/api-platform/demo",
+   "framework": "api_platform",
+   "method": "DELETE",
+   "path": "/books/{bookId}/reviews/{id}{._format}",
+   "auth": true,
+   "why": "security: is_granted(\"OIDC_USER\", ...)"
+  },
+  {
+   "repo": "goa-examples",
+   "url": "https://github.com/goadesign/examples",
+   "framework": "goa",
+   "method": "PUT",
+   "path": "/secure",
+   "file": "security/multiauth/design/design.go",
+   "auth": true,
+   "why": "the method declares Security(...)"
+  },
+  {
+   "repo": "huma",
+   "url": "https://github.com/danielgtaylor/huma",
+   "framework": "huma",
+   "method": "GET",
+   "path": "/public",
+   "file": "huma_test.go",
+   "auth": false,
+   "why": "Operation.Security: [] (an explicit override to open)"
+  },
+  {
+   "repo": "java-web-frameworks",
+   "url": "https://github.com/IngloriousCoderz/java-web-frameworks",
+   "framework": "struts",
+   "method": "ANY",
+   "path": "/home",
+   "file": "auth-todos/",
+   "auth": true,
+   "why": "the action uses authStack, which includes the auth interceptor (it.formarete.todos.interceptor.Auth)"
+  },
+  {
+   "repo": "java-web-frameworks",
+   "url": "https://github.com/IngloriousCoderz/java-web-frameworks",
+   "framework": "struts",
+   "method": "ANY",
+   "path": "/login",
+   "file": "auth-todos/",
+   "auth": null,
+   "why": "the login action has no interceptor"
+  },
+  {
+   "repo": "ubicloud",
+   "url": "https://github.com/ubicloud/ubicloud",
+   "framework": "roda",
+   "method": "GET",
+   "path": "/model",
+   "file": "clover_admin.rb",
+   "auth": true,
+   "why": "rodauth.require_authentication at the top of the route block"
+  },
+  {
+   "repo": "create-t3-app",
+   "url": "https://github.com/t3-oss/create-t3-app",
+   "framework": "trpc",
+   "method": "GET",
+   "path": "/getSecretMessage",
+   "file": "post/with-auth.ts",
+   "auth": true,
+   "why": "protectedProcedure"
+  },
+  {
+   "repo": "create-t3-app",
+   "url": "https://github.com/t3-oss/create-t3-app",
+   "framework": "trpc",
+   "method": "GET",
+   "path": "/hello",
+   "file": "post/with-auth.ts",
+   "auth": null,
+   "why": "publicProcedure"
+  },
+  {
+   "repo": "openmeetings",
+   "url": "https://github.com/apache/openmeetings",
+   "framework": "wicket",
+   "method": "GET",
+   "path": "/",
+   "file": "web/app/Application.java",
+   "auth": true,
+   "why": "home page MainPage has @AuthorizeInstantiation"
+  },
+  {
+   "repo": "openmeetings",
+   "url": "https://github.com/apache/openmeetings",
+   "framework": "wicket",
+   "method": "GET",
+   "path": "/install",
+   "auth": null,
+   "why": "InstallWizardPage has no authorization annotation"
+  },
+  {
+   "repo": "bakery-app-starter-flow-spring",
+   "url": "https://github.com/vaadin/bakery-app-starter-flow-spring",
+   "framework": "vaadin",
+   "method": "GET",
+   "path": "/products",
+   "auth": true,
+   "why": "@RolesAllowed on ProductsView"
+  },
+  {
+   "repo": "bakery-app-starter-flow-spring",
+   "url": "https://github.com/vaadin/bakery-app-starter-flow-spring",
+   "framework": "vaadin",
+   "method": "GET",
+   "path": "/login",
+   "auth": null,
+   "why": "bare @Route with no access annotation"
+  },
+  {
+   "repo": "armeria",
+   "url": "https://github.com/line/armeria",
+   "framework": "armeria",
+   "method": "ANY",
+   "path": "/basic",
+   "file": "server/auth/AuthServiceRealmTest.java",
+   "auth": true,
+   "why": ".decorate(AuthService.builder()...)"
+  }
+ ]
 }

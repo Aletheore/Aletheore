@@ -267,3 +267,60 @@ fn main() {
 """)
     found = {e["path"]: (e.get("auth") or {}).get("required") for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "nickel"}
     assert found == {"/login": None, "/": True}
+
+
+def test_struts_interceptor_stack_resolves_to_the_exact_class(tmp_path):
+    (tmp_path / "src/main/resources").mkdir(parents=True)
+    (tmp_path / "src/main/java/app/interceptor").mkdir(parents=True)
+    (tmp_path / "src/main/java/app/action").mkdir(parents=True)
+    (tmp_path / "src/main/resources/struts.xml").write_text("""<struts>
+ <package name="default" extends="struts-default">
+  <interceptors>
+   <interceptor name="auth" class="app.interceptor.Auth"/>
+   <interceptor-stack name="authStack"><interceptor-ref name="defaultStack"/><interceptor-ref name="auth"/></interceptor-stack>
+  </interceptors>
+  <action name="" class="app.action.Todos"><interceptor-ref name="authStack"/></action>
+  <action name="login" class="app.action.Auth"/>
+ </package>
+</struts>
+""")
+    (tmp_path / "src/main/java/app/interceptor/Auth.java").write_text("package app.interceptor;\npublic class Auth extends AbstractInterceptor {\n  public String intercept(ActionInvocation invocation) throws Exception {\n    if (request.getSession().getAttribute(\"user\") != null) { return invocation.invoke(); }\n    return Action.LOGIN;\n  }\n}\n")
+    (tmp_path / "src/main/java/app/action/Auth.java").write_text("package app.action;\npublic class Auth extends ActionSupport {\n  public String execute() { return SUCCESS; }\n}\n")
+    found = {e["path"]: (e.get("auth") or {}).get("required") for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "struts"}
+    assert found == {"/": True, "/login": None}, found
+
+
+def test_roda_guard_survives_assignment_ifs_and_heredocs(tmp_path):
+    (tmp_path / "app.rb").write_text("""class App < Roda
+  route do |r|
+    rodauth.require_authentication
+    note = <<~TXT
+      if you see this
+      end
+    TXT
+    mode = if r.params["m"]
+      "a"
+    else
+      "b"
+    end
+    r.on "model" do
+      r.get true do
+        "x"
+      end
+    end
+    r.get "later" do
+      "y"
+    end
+  end
+end
+""")
+    found = {e["path"]: (e.get("auth") or {}).get("required") for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "roda"}
+    assert found.get("/model") is True and found.get("/later") is True, found
+
+
+def test_wicket_mounted_pages_and_home_page_resolve_the_class_annotation(tmp_path):
+    (tmp_path / "App.java").write_text('import org.apache.wicket.protocol.http.WebApplication;\npublic class App extends WebApplication {\n  public Class<? extends Page> getHomePage() { return MainPage.class; }\n  void init() { mountPage("install", InstallPage.class); }\n}\n')
+    (tmp_path / "MainPage.java").write_text('import org.apache.wicket.authroles.authorization.strategies.role.annotations.AuthorizeInstantiation;\n@AuthorizeInstantiation({"ADMIN", "ROOM"})\npublic class MainPage extends WebPage {}\n')
+    (tmp_path / "InstallPage.java").write_text("public class InstallPage extends WebPage {}\n")
+    found = {e["path"]: (e.get("auth") or {}).get("required") for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "wicket"}
+    assert found == {"/": True, "/install": None}, found

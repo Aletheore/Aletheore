@@ -9200,6 +9200,28 @@ def _refine_extra_framework_routes(endpoints: list[dict], repo_path: Path, sourc
                 endpoint["note"] = None
                 for verb in verbs[1:]:
                     endpoints.append({**endpoint, "method": verb})
+    # Wicket: `mountPage("admin", AdminPage.class)` — the page class carries `@AuthorizeInstantiation(...)` when it is guarded
+    wicket = [e for e in endpoints if e.get("framework") == "wicket" and (e.get("auth") or {}).get("required") is None and e.get("handler") not in (None, "unknown")]
+    if wicket:
+        pages: dict[str, list[Path]] = {}
+        for path in source_paths:
+            if path.suffix == ".java":
+                pages.setdefault(path.stem, []).append(path)
+        for endpoint in wicket:
+            files = pages.get(str(endpoint["handler"]), [])
+            if len(files) != 1:
+                continue
+            data = read_bytes_or_none(files[0])
+            if not data:
+                continue
+            text = data.decode(errors="replace")
+            decl = re.search(r"\bclass\s+" + re.escape(str(endpoint["handler"])) + r"\b", text)
+            guard = re.search(r"@AuthorizeInstantiation\(([^)]*)\)\s*(?:@\w+(?:\([^)]*\))?\s*)*(?:public\s+|final\s+|abstract\s+)*$", text[max(0, decl.start() - 400): decl.start()].rstrip() + "") if decl else None
+            if not guard and decl:
+                head = text[max(0, decl.start() - 400): decl.start()]
+                guard = re.search(r"@AuthorizeInstantiation\(([^)]*)\)", head)
+            if guard:
+                endpoint["auth"] = {"evidence": [f"{endpoint['handler']}: @AuthorizeInstantiation({guard.group(1).strip()[:40]})"], "source": "Wicket authorization annotation", "required": True}
     # Hertz serves the Gin-shaped `h.GET("/x", handler)`; label the routes from files that import it
     hertz_files: dict[str, bool] = {}
     for endpoint in endpoints:
@@ -9286,6 +9308,37 @@ def _enrich_extra_framework_auth(endpoints: list[dict], repo_path: Path, source_
             if hit and "provider<" not in hit.group(0).lower():
                 endpoint["auth"] = {"evidence": [f"{middleware_file}: {hit.group(1)}"], "source": "Dart Frog middleware", "required": True}
                 break
+
+    # Struts: the interceptor classes named in struts.xml (full class names, so two classes called `Auth` are told apart)
+    struts = [e for e in endpoints if e.get("framework") == "struts"]
+    if struts:
+        by_path: dict[str, Path] = {}
+        for path in source_paths:
+            if path.suffix == ".java":
+                by_path[path.as_posix()] = path
+        verdicts_s: dict[str, str | None] = {}
+
+        def interceptor_verdict(fqn: str) -> str | None:
+            if fqn not in verdicts_s:
+                verdicts_s[fqn] = None
+                suffix = "/" + fqn.replace(".", "/") + ".java"
+                match = next((p for k, p in by_path.items() if k.endswith(suffix)), None)
+                data = read_bytes_or_none(match) if match else None
+                if data:
+                    text = data.decode(errors="replace")
+                    hit = re.search(r"\bintercept\s*\(", text)
+                    if hit and classify_body(fqn.rsplit(".", 1)[-1], text[hit.start(): hit.start() + 2500]):
+                        verdicts_s[fqn] = fqn.rsplit(".", 1)[-1] + ".intercept turns away callers who are not signed in"
+            return verdicts_s[fqn]
+
+        for endpoint in struts:
+            fqns = endpoint.pop("_interceptors", None)
+            if fqns and (endpoint.get("auth") or {}).get("required") is None:
+                for fqn in fqns:
+                    note = interceptor_verdict(fqn)
+                    if note:
+                        endpoint["auth"] = {"evidence": [note], "source": "Struts interceptor", "required": True}
+                        break
 
     # Qwik City: `layout.tsx` / `plugin@x.ts` `onRequest` handlers run for every route beneath them
     qwik = [e for e in endpoints if e.get("framework") == "qwik" and (e.get("auth") or {}).get("required") is None]
