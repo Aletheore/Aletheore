@@ -14,6 +14,9 @@ rules:
     metadata:
       category: security
       confidence: MEDIUM
+      taint_source_models:
+        - javascript.web_request_fields
+        - javascript.process_environment
       cwe: "CWE-78"
       references:
         - https://owasp.org/www-community/attacks/Command_Injection
@@ -21,27 +24,6 @@ rules:
     message: >
       Untrusted request input reaches a shell command. Prefer execFile or spawn
       with a fixed executable and an argument array.
-    pattern-sources:
-      - pattern-either:
-          - pattern: $REQ.query.$FIELD
-          - pattern: $REQ.params.$FIELD
-          - pattern: $REQ.body.$FIELD
-          - pattern: $REQ.query[$FIELD]
-          - pattern: $REQ.params[$FIELD]
-          - pattern: $REQ.body[$FIELD]
-          - pattern: $CTX.request.query.$FIELD
-          - pattern: $CTX.request.params.$FIELD
-          - pattern: $CTX.request.body.$FIELD
-          - pattern: $CTX.query.$FIELD
-          - pattern: $CTX.params.$FIELD
-          - pattern: $CTX.request.query[$FIELD]
-          - pattern: $CTX.request.params[$FIELD]
-          - pattern: $CTX.request.body[$FIELD]
-          - pattern: $CTX.query[$FIELD]
-          - pattern: $CTX.params[$FIELD]
-          - pattern: process.argv[$INDEX]
-          - pattern: process.env.$FIELD
-          - pattern: process.env[$FIELD]
     pattern-sinks:
       - pattern-either:
           - pattern: child_process.exec($CMD, ...)

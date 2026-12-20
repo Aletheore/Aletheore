@@ -38,6 +38,8 @@ rules:
       cwe: [CWE-113, CWE-117]
       category: security
       confidence: MEDIUM
+      taint_source_models:
+        - javascript.web_request_fields
       hint: true
       fix: "Reject CR and LF characters in values used for HTTP headers and structured logs; rely on framework encoding only after verifying its behavior."
       references: ["https://cwe.mitre.org/data/definitions/113.html", "https://cwe.mitre.org/data/definitions/117.html"]
@@ -54,11 +56,6 @@ rules:
         - "**/*.tsx"
         - "**/*.mts"
         - "**/*.cts"
-    pattern-sources:
-      - pattern-either:
-          - pattern: $REQ.query.$FIELD
-          - pattern: $REQ.params.$FIELD
-          - pattern: $REQ.body.$FIELD
     pattern-sinks:
       - pattern-either:
           - pattern: $RES.setHeader($KEY, $VALUE)
@@ -77,6 +74,8 @@ rules:
       cwe: [CWE-113, CWE-117]
       category: security
       confidence: MEDIUM
+      taint_source_models:
+        - javascript.web_request_fields
       hint: true
       fix: "Reject CR and LF characters in values used for HTTP headers and structured logs; rely on framework encoding only after verifying its behavior."
       references: ["https://cwe.mitre.org/data/definitions/113.html", "https://cwe.mitre.org/data/definitions/117.html"]
@@ -89,41 +88,6 @@ rules:
         - "**/*_tests/**"
         - "**/*.test.*"
         - "**/*.spec.*"
-    pattern-sources:
-      - pattern-either:
-          - pattern: req.query.$FIELD
-          - pattern: req.params.$FIELD
-          - pattern: req.body.$FIELD
-          - pattern: request.query.$FIELD
-          - pattern: request.params.$FIELD
-          - pattern: request.body.$FIELD
-          - pattern: ctx.request.query.$FIELD
-          - pattern: ctx.request.params.$FIELD
-          - pattern: ctx.request.body.$FIELD
-      - patterns:
-          - pattern-either:
-              - pattern: $REQ.query.$FIELD
-              - pattern: $REQ.params.$FIELD
-              - pattern: $REQ.body.$FIELD
-          - pattern-inside: |
-              $APP.$METHOD(..., ($REQ, ...) => {
-                ...
-              })
-          - metavariable-regex:
-              metavariable: $METHOD
-              regex: (?i)^(get|post|put|patch|delete|all|use)$
-      - patterns:
-          - pattern-either:
-              - pattern: $REQ.query.$FIELD
-              - pattern: $REQ.params.$FIELD
-              - pattern: $REQ.body.$FIELD
-          - pattern-inside: |
-              $APP.$METHOD(..., function ($REQ, ...) {
-                ...
-              })
-          - metavariable-regex:
-              metavariable: $METHOD
-              regex: (?i)^(get|post|put|patch|delete|all|use)$
     pattern-sinks:
       - pattern-either:
           - pattern: $RES.setHeader($KEY, $VALUE)

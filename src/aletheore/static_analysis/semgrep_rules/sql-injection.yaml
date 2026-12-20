@@ -91,28 +91,12 @@ rules:
       cwe: "CWE-89"
       category: security
       confidence: MEDIUM
+      taint_source_models:
+        - javascript.web_request_fields
       hint: true
       fix: "Bind request values with the database driver's parameter API; keep SQL structure separate from input."
       references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
     message: Untrusted input may reach a SQL execution call; use parameter binding.
-    pattern-sources:
-      - pattern-either:
-          - pattern: $REQ.query.$FIELD
-          - pattern: $REQ.params.$FIELD
-          - pattern: $REQ.body.$FIELD
-          - pattern: $REQ.query[$FIELD]
-          - pattern: $REQ.params[$FIELD]
-          - pattern: $REQ.body[$FIELD]
-          - pattern: $CTX.request.query.$FIELD
-          - pattern: $CTX.request.params.$FIELD
-          - pattern: $CTX.request.body.$FIELD
-          - pattern: $CTX.query.$FIELD
-          - pattern: $CTX.params.$FIELD
-          - pattern: $CTX.request.query[$FIELD]
-          - pattern: $CTX.request.params[$FIELD]
-          - pattern: $CTX.request.body[$FIELD]
-          - pattern: $CTX.query[$FIELD]
-          - pattern: $CTX.params[$FIELD]
     pattern-sinks:
       - pattern-either:
           - pattern: $DB.query($SQL)
@@ -142,64 +126,12 @@ rules:
       cwe: "CWE-89"
       category: security
       confidence: MEDIUM
+      taint_source_models:
+        - javascript.web_request_fields
       hint: true
       fix: "Bind request values with the database driver's parameter API; keep SQL structure separate from input."
       references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
     message: Untrusted input may reach a SQL execution call; use parameter binding.
-    pattern-sources:
-      - pattern-either:
-          - pattern: req.query.$FIELD
-          - pattern: req.params.$FIELD
-          - pattern: req.body.$FIELD
-          - pattern: req.query[$FIELD]
-          - pattern: req.params[$FIELD]
-          - pattern: req.body[$FIELD]
-          - pattern: request.query.$FIELD
-          - pattern: request.params.$FIELD
-          - pattern: request.body.$FIELD
-          - pattern: request.query[$FIELD]
-          - pattern: request.params[$FIELD]
-          - pattern: request.body[$FIELD]
-          - pattern: ctx.request.query.$FIELD
-          - pattern: ctx.request.params.$FIELD
-          - pattern: ctx.request.body.$FIELD
-          - pattern: ctx.query.$FIELD
-          - pattern: ctx.params.$FIELD
-          - pattern: ctx.request.query[$FIELD]
-          - pattern: ctx.request.params[$FIELD]
-          - pattern: ctx.request.body[$FIELD]
-          - pattern: ctx.query[$FIELD]
-          - pattern: ctx.params[$FIELD]
-      - patterns:
-          - pattern-either:
-              - pattern: $REQ.query.$FIELD
-              - pattern: $REQ.params.$FIELD
-              - pattern: $REQ.body.$FIELD
-              - pattern: $REQ.query[$FIELD]
-              - pattern: $REQ.params[$FIELD]
-              - pattern: $REQ.body[$FIELD]
-          - pattern-inside: |
-              $APP.$METHOD(..., ($REQ, ...) => {
-                ...
-              })
-          - metavariable-regex:
-              metavariable: $METHOD
-              regex: (?i)^(get|post|put|patch|delete|all|use)$
-      - patterns:
-          - pattern-either:
-              - pattern: $REQ.query.$FIELD
-              - pattern: $REQ.params.$FIELD
-              - pattern: $REQ.body.$FIELD
-              - pattern: $REQ.query[$FIELD]
-              - pattern: $REQ.params[$FIELD]
-              - pattern: $REQ.body[$FIELD]
-          - pattern-inside: |
-              $APP.$METHOD(..., function ($REQ, ...) {
-                ...
-              })
-          - metavariable-regex:
-              metavariable: $METHOD
-              regex: (?i)^(get|post|put|patch|delete|all|use)$
     pattern-sinks:
       - pattern-either:
           - pattern: $DB.query($SQL)

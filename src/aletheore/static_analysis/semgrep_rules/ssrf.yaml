@@ -46,6 +46,8 @@ rules:
       cwe: "CWE-918"
       category: security
       confidence: MEDIUM
+      taint_source_models:
+        - javascript.web_request_fields
       hint: true
       fix: "Validate destination host and scheme against an allowlist, disable or revalidate redirects, and guard private-network destinations."
       references: ["https://owasp.org/www-community/attacks/Server_Side_Request_Forgery", "https://cwe.mitre.org/data/definitions/918.html"]
@@ -62,16 +64,6 @@ rules:
         - "**/*.tsx"
         - "**/*.mts"
         - "**/*.cts"
-    pattern-sources:
-      - pattern-either:
-          - pattern: $REQ.query.$FIELD
-          - pattern: $REQ.params.$FIELD
-          - pattern: $REQ.body.$FIELD
-          - pattern: $CTX.request.query.$FIELD
-          - pattern: $CTX.request.params.$FIELD
-          - pattern: $CTX.request.body.$FIELD
-          - pattern: $CTX.query.$FIELD
-          - pattern: $CTX.params.$FIELD
     pattern-sinks:
       - pattern-either:
           - pattern: fetch($URL, ...)
@@ -91,6 +83,8 @@ rules:
       cwe: "CWE-918"
       category: security
       confidence: MEDIUM
+      taint_source_models:
+        - javascript.web_request_fields
       hint: true
       fix: "Validate destination host and scheme against an allowlist, disable or revalidate redirects, and guard private-network destinations."
       references: ["https://owasp.org/www-community/attacks/Server_Side_Request_Forgery", "https://cwe.mitre.org/data/definitions/918.html"]
@@ -103,16 +97,6 @@ rules:
         - "**/*_tests/**"
         - "**/*.test.*"
         - "**/*.spec.*"
-    pattern-sources:
-      - pattern-either:
-          - pattern: $REQ.query.$FIELD
-          - pattern: $REQ.params.$FIELD
-          - pattern: $REQ.body.$FIELD
-          - pattern: $CTX.request.query.$FIELD
-          - pattern: $CTX.request.params.$FIELD
-          - pattern: $CTX.request.body.$FIELD
-          - pattern: $CTX.query.$FIELD
-          - pattern: $CTX.params.$FIELD
     pattern-sinks:
       - pattern-either:
           - pattern: fetch($URL, ...)

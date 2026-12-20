@@ -1628,8 +1628,13 @@ families. Model references now also cover Python mass assignment, assert-based
 input validation, and YAML alias-bomb sources, with a specific JSON/body model
 and stdin model. Fourteen of the 15 Python taint rules now use the registry;
 the remaining archive-path rule models archive entry names, not request data.
-Framework-source and sanitizer assertions inspect compiled rules. Other
-languages still have independent models.
+JavaScript and TypeScript SQL injection, SSRF, path traversal, header/log
+injection, open redirect, template injection, and JavaScript command injection
+now share declarative request and process-environment models. Generic Express
+request parameters are scoped to route callbacks to avoid treating ordinary
+objects with `query` or `body` properties as untrusted. Framework-source and
+sanitizer assertions inspect compiled rules. Other languages still have
+independent models.
 
 ### Cross-file taint and rule maturity status
 

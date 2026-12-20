@@ -56,20 +56,12 @@ rules:
       cwe: "CWE-22"
       category: security
       confidence: MEDIUM
+      taint_source_models:
+        - javascript.web_request_fields
       hint: true
       fix: "Resolve the candidate path and verify it remains beneath the intended root before any file access."
       references: ["https://cwe.mitre.org/data/definitions/22.html", "https://owasp.org/www-community/attacks/Path_Traversal"]
     message: Request-controlled data may reach a filesystem path; resolve it and enforce containment beneath the intended root.
-    pattern-sources:
-      - pattern-either:
-          - pattern: $REQ.query.$FIELD
-          - pattern: $REQ.params.$FIELD
-          - pattern: $REQ.body.$FIELD
-          - pattern: $CTX.request.query.$FIELD
-          - pattern: $CTX.request.params.$FIELD
-          - pattern: $CTX.request.body.$FIELD
-          - pattern: $CTX.query.$FIELD
-          - pattern: $CTX.params.$FIELD
     pattern-sinks:
       - pattern-either:
           - pattern: fs.readFile($PATH, ...)
@@ -94,20 +86,12 @@ rules:
       cwe: "CWE-22"
       category: security
       confidence: MEDIUM
+      taint_source_models:
+        - javascript.web_request_fields
       hint: true
       fix: "Resolve the candidate path and verify it remains beneath the intended root before any file access."
       references: ["https://cwe.mitre.org/data/definitions/22.html", "https://owasp.org/www-community/attacks/Path_Traversal"]
     message: Request-controlled data may reach a filesystem path; resolve it and enforce containment beneath the intended root.
-    pattern-sources:
-      - pattern-either:
-          - pattern: $REQ.query.$FIELD
-          - pattern: $REQ.params.$FIELD
-          - pattern: $REQ.body.$FIELD
-          - pattern: $CTX.request.query.$FIELD
-          - pattern: $CTX.request.params.$FIELD
-          - pattern: $CTX.request.body.$FIELD
-          - pattern: $CTX.query.$FIELD
-          - pattern: $CTX.params.$FIELD
     pattern-sinks:
       - pattern-either:
           - pattern: fs.readFile($PATH, ...)

@@ -106,3 +106,64 @@ models:
       - pattern-either:
           - pattern: int($VALUE)
           - pattern: float($VALUE)
+  javascript.web_request_fields:
+    pattern-sources:
+      - pattern-either:
+          - pattern: req.query.$FIELD
+          - pattern: req.params.$FIELD
+          - pattern: req.body.$FIELD
+          - pattern: req.query[$FIELD]
+          - pattern: req.params[$FIELD]
+          - pattern: req.body[$FIELD]
+          - pattern: request.query.$FIELD
+          - pattern: request.params.$FIELD
+          - pattern: request.body.$FIELD
+          - pattern: request.query[$FIELD]
+          - pattern: request.params[$FIELD]
+          - pattern: request.body[$FIELD]
+          - pattern: ctx.request.query.$FIELD
+          - pattern: ctx.request.params.$FIELD
+          - pattern: ctx.request.body.$FIELD
+          - pattern: ctx.query.$FIELD
+          - pattern: ctx.params.$FIELD
+          - pattern: ctx.request.query[$FIELD]
+          - pattern: ctx.request.params[$FIELD]
+          - pattern: ctx.request.body[$FIELD]
+          - pattern: ctx.query[$FIELD]
+          - pattern: ctx.params[$FIELD]
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.query.$FIELD
+              - pattern: $REQ.params.$FIELD
+              - pattern: $REQ.body.$FIELD
+              - pattern: $REQ.query[$FIELD]
+              - pattern: $REQ.params[$FIELD]
+              - pattern: $REQ.body[$FIELD]
+          - pattern-inside: |
+              $APP.$METHOD(..., ($REQ, ...) => {
+                ...
+              })
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: "(?i)^(get|post|put|patch|delete|all|use)$"
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.query.$FIELD
+              - pattern: $REQ.params.$FIELD
+              - pattern: $REQ.body.$FIELD
+              - pattern: $REQ.query[$FIELD]
+              - pattern: $REQ.params[$FIELD]
+              - pattern: $REQ.body[$FIELD]
+          - pattern-inside: |
+              $APP.$METHOD(..., function ($REQ, ...) {
+                ...
+              })
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: "(?i)^(get|post|put|patch|delete|all|use)$"
+  javascript.process_environment:
+    pattern-sources:
+      - pattern-either:
+          - pattern: process.argv[$INDEX]
+          - pattern: process.env.$FIELD
+          - pattern: process.env[$FIELD]
