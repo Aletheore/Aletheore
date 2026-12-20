@@ -1608,20 +1608,25 @@ matching. The full 13-test deterministic catalog module is being rerun.
 
 Added a declarative per-framework Python taint model registry and a compiler
 that expands model references before Semgrep runs. Python path traversal, SQL
-injection, command injection, SSRF, and header/log injection now share Flask,
-Django/DRF, and FastAPI request sources; SQL and command injection share the
-explicit integer/float scalar sanitizer. Command injection retains its
-rule-specific `shlex.quote` sanitizer. The deterministic fixture runner uses
-the same compiled catalog as the scanner, and the local cache fingerprint
-includes both the model registry and compiler. The model registry is included
-in wheel package data.
+injection, command injection, SSRF, header/log injection, XSS, XPath injection,
+LDAP injection, template injection, and open redirect now use shared Flask,
+Django/DRF, or FastAPI request sources. NoSQL injection uses the narrower
+structured JSON body model; broadening it to ordinary query/form sources
+created a safe scalar-query alert in the fixture corpus, so that model was
+removed from the rule. SQL and command injection share the explicit
+integer/float scalar sanitizer. Command injection retains its rule-specific
+`shlex.quote` sanitizer. The deterministic fixture runner uses the same
+compiled catalog as the scanner, and the local cache fingerprint includes
+both the model registry and compiler. The model registry is included in wheel
+package data.
 
 The model compiler has deterministic output and rejects unknown model names.
 Targeted scanner/model and package-data tests passed (**49 tests**). The full
-deterministic Semgrep catalog passed (**13 tests**) with compiled rules,
-including framework-source and sanitizer assertions. This centralizes only
-the migrated Python rule families; other languages and Python rules remain
-independently modeled and are not covered by this change.
+deterministic Semgrep catalog passed (**13 tests**) after the initial migration;
+the focused complete fixture scan also passed after migrating the additional
+Python rule families. Framework-source and sanitizer assertions inspect
+compiled rules. Other languages and remaining Python rules still have
+independent models.
 
 ### Cross-file taint and rule maturity status
 

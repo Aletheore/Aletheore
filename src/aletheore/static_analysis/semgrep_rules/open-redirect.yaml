@@ -7,16 +7,14 @@ rules:
       cwe: "CWE-601"
       category: security
       confidence: MEDIUM
+      taint_source_models:
+        - python.flask_request
+        - python.django_request
+        - python.fastapi_request
       hint: true
       fix: "Accept only relative local destinations or compare redirects against an explicit origin allowlist."
       references: ["https://owasp.org/www-community/attacks/Unvalidated_Redirects_and_Forwards_Cheat_Sheet", "https://cwe.mitre.org/data/definitions/601.html"]
     message: Untrusted input may control a redirect destination; validate it against an allowlist.
-    pattern-sources:
-      - pattern-either:
-          - pattern: request.args.get(...)
-          - pattern: request.form.get(...)
-          - pattern: request.GET[...]
-          - pattern: request.POST[...]
     pattern-sinks:
       - pattern-either:
           - pattern: redirect($URL)

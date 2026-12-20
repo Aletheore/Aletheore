@@ -13,6 +13,15 @@ models:
           - pattern: request.headers.get(...)
           - pattern: request.data.get(...)
           - pattern: request.data[...]
+          - pattern: $REQ.args.get(...)
+          - pattern: $REQ.args[...]
+          - pattern: $REQ.form.get(...)
+          - pattern: $REQ.form[...]
+          - pattern: $REQ.values.get(...)
+          - pattern: $REQ.values[...]
+          - pattern: $REQ.json[...]
+          - pattern: $REQ.get_json(...)
+          - pattern: $REQ.headers.get(...)
   python.django_request:
     pattern-sources:
       - pattern-either:
@@ -65,6 +74,13 @@ models:
           - pattern: os.environ.get(...)
           - pattern: os.environ[...]
           - pattern: os.getenv(...)
+  python.json_body:
+    pattern-sources:
+      - pattern-either:
+          - pattern: request.json
+          - pattern: request.get_json(...)
+          - pattern: request.data
+          - pattern: $REQ.data
   python.numeric_scalar:
     pattern-sanitizers:
       - pattern-either:
