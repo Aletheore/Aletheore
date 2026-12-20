@@ -570,7 +570,7 @@ def extract_javascript_request_sql_flows(export_dir: Path, repo_path: Path) -> l
 
 
 def extract_ruby_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dict]:
-    """Extract narrow Rails/Sinatra params-to-SQL paths across local calls."""
+    """Extract Rails/Sinatra request-to-SQL and shell paths across local calls."""
     return _extract_request_sql_flows(
         export_dir,
         repo_path,
@@ -578,9 +578,22 @@ def extract_ruby_request_sql_flows(export_dir: Path, repo_path: Path) -> list[di
             r"^\s*(?:params\s*(?:\[|\.\s*(?:fetch|permit)\b)"
             r"|request\s*\.\s*params\s*\[)"
         ),
-        sink_names={"find_by_sql", "exec_query", "execute", "select_all", "query", "raw"},
+        sink_names={
+            "find_by_sql", "exec_query", "execute", "select_all", "query", "raw",
+            "system", "exec", "spawn", "popen",
+        },
         rule_id="ruby-cross-file-sql-injection",
         rule_name="Request input may reach dynamic SQL across files",
+        sink_argument_indexes={name: {"1"} for name in ("system", "exec", "spawn", "popen")},
+        sink_kinds={
+            name: (
+                "command",
+                "ruby-cross-file-command-injection",
+                "Ruby request input may reach shell execution across files",
+                "CWE-78",
+            )
+            for name in ("system", "exec", "spawn", "popen")
+        },
         bound_argument=re.compile(
             r"^\s*\[\s*(?:\"[^\"]*\?[^\"]*\"|'[^']*\?[^']*')\s*,",
             re.DOTALL,
@@ -856,7 +869,8 @@ def _extract_request_sql_flows(
             r"(?:^|[.:/])(?:std::process::)?Command(?:::|\.)new(?:$|[:(])|"
             r"(?:^|[.:/])(?:java\.lang\.)?Runtime\.exec(?:$|[:(])|"
             r"^(?:std::)?(?:system|popen)(?:$|[:(])|"
-            r"^(?:php::|\\)?(?:system|exec|shell_exec|passthru|popen|proc_open)(?:$|[:(])",
+            r"^(?:php::|\\)?(?:system|exec|shell_exec|passthru|popen|proc_open)(?:$|[:(])|"
+            r"^(?:Kernel|IO|Process)\.(?:system|exec|spawn|popen)(?:$|[:(])",
             call.get("METHOD_FULL_NAME", ""),
             re.IGNORECASE,
         ))

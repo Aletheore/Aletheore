@@ -9,6 +9,7 @@ from aletheore.static_analysis.joern_crossfile_taint import (
     extract_python_request_sql_flows,
     extract_php_request_sql_flows,
     extract_rust_request_sql_flows,
+    extract_ruby_request_sql_flows,
 )
 
 
@@ -318,6 +319,58 @@ def test_cpp_cpg_extracts_request_to_std_system_across_files(tmp_path):
     assert paths[0]["cwe"] == "CWE-78"
     assert paths[0]["source"]["file"] == "controller.cpp"
     assert paths[0]["sink"]["file"] == "commands.cpp"
+
+
+def test_ruby_cpg_extracts_interpolated_shell_command_but_not_separate_argv(tmp_path):
+    export = tmp_path / "export"
+    repo = tmp_path / "repo"
+    export.mkdir()
+    repo.mkdir()
+    nodes = [
+        ("1", "METHOD", "handler", "handler", "app.rb", "1", "handler", ""),
+        ("2", "CALL", "[]", "params[:command]", "app.rb", "2", "<operator>.indexAccess", ""),
+        ("3", "CALL", "run", "Commands.run(params[:command])", "app.rb", "3", "Commands.run", ""),
+        ("4", "IDENTIFIER", "command", "params[:command]", "app.rb", "3", "", "1"),
+        ("5", "METHOD", "run", "run", "commands.rb", "1", "Commands.run", ""),
+        ("6", "METHOD_PARAMETER_IN", "command", "command", "commands.rb", "1", "", "1"),
+        ("7", "CALL", "system", "Kernel.system(command)", "commands.rb", "2", "Kernel.system", ""),
+        ("8", "IDENTIFIER", "command", "command", "commands.rb", "2", "", "1"),
+        ("9", "CALL", "system", "Kernel.system(\"echo\", command)", "commands.rb", "3", "Kernel.system", ""),
+        ("10", "LITERAL", "echo", "\"echo\"", "commands.rb", "3", "", "1"),
+        ("11", "IDENTIFIER", "command", "command", "commands.rb", "3", "", "2"),
+    ]
+    header = [":ID", ":LABEL", "NAME", "CODE", "FILENAME", "LINE_NUMBER", "FULL_NAME", "INDEX", "METHOD_FULL_NAME", "ARGUMENT_INDEX"]
+    rows = [
+        (node_id, label, name, code, filename, line, full, index,
+         full if label == "CALL" else "", arg_index)
+        for node_id, label, name, code, filename, line, full, index in nodes
+        for arg_index in (
+            ["1"] if node_id in {"4", "8", "10"}
+            else ["2"] if node_id == "11"
+            else [""]
+        )
+    ]
+    _write_csv_pair(export, "nodes_all", header, rows)
+    _write_csv_pair(export, "nodes_METHOD", [":ID", "FILENAME", "FULL_NAME"], [
+        ("1", "app.rb", "Controller.handler"), ("5", "commands.rb", "Commands.run"),
+    ])
+    _write_csv_pair(export, "edges_AST", [":START_ID", ":END_ID"], [
+        ("1", "2"), ("1", "3"), ("5", "6"), ("5", "7"), ("5", "9"),
+    ])
+    _write_csv_pair(export, "edges_ARGUMENT", [":START_ID", ":END_ID"], [
+        ("3", "4"), ("7", "8"), ("9", "10"), ("9", "11"),
+    ])
+    _write_csv_pair(export, "edges_REACHING_DEF", [":START_ID", ":END_ID"], [
+        ("2", "4"), ("6", "8"), ("6", "11"),
+    ])
+
+    paths = extract_ruby_request_sql_flows(export, repo)
+
+    assert len(paths) == 1
+    assert paths[0]["rule_id"] == "ruby-cross-file-command-injection"
+    assert paths[0]["cwe"] == "CWE-78"
+    assert paths[0]["source"]["file"] == "app.rb"
+    assert paths[0]["sink"]["file"] == "commands.rb"
 
 
 def test_python_cpg_extracts_cross_file_os_command_and_keeps_sql_cwe(tmp_path):

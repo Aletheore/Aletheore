@@ -1959,6 +1959,13 @@ case quiet. Local method-name collisions remain unresolved; this is still
 LOW-confidence hint evidence, not held-out precision. The live Joern/scanner
 suite passed 30 tests in 89.20 seconds.
 
+Rails request values now also follow unique helper calls into qualified
+`Kernel.system`, `Kernel.exec`, `Kernel.spawn`, and `IO.popen` command-string
+arguments as CWE-78 candidates. A synthetic CPG control verifies that tainted
+data passed as a separate `Kernel.system` argument is not treated as shell
+interpolation. The synthetic extraction module passes nine tests; live Ruby
+Joern integration remains unverified without the optional toolchain.
+
 ### Kotlin Joern cross-file Ktor request-to-SQL flows (2026-12-20)
 
 The shared bounded CPG extractor now models Ktor `call.request.queryParameters`,
