@@ -268,14 +268,12 @@ rules:
       cwe: "CWE-918"
       category: security
       confidence: MEDIUM
+      taint_source_models:
+        - c.command_line_environment
       hint: true
       fix: "Validate destination host and scheme against an allowlist, disable or revalidate redirects, and guard private-network destinations."
       references: ["https://owasp.org/www-community/attacks/Server_Side_Request_Forgery", "https://cwe.mitre.org/data/definitions/918.html"]
     message: Untrusted input may control an outbound URL; validate destinations and redirects against an allowlist.
-    pattern-sources:
-      - pattern-either:
-          - pattern: argv[$INDEX]
-          - pattern: getenv(...)
     pattern-sinks:
       - patterns:
           - pattern: curl_easy_setopt($HANDLE, CURLOPT_URL, $URL)
@@ -292,14 +290,12 @@ rules:
       cwe: "CWE-918"
       category: security
       confidence: MEDIUM
+      taint_source_models:
+        - cpp.command_line_environment
       hint: true
       fix: "Validate destination host and scheme against an allowlist, disable or revalidate redirects, and guard private-network destinations."
       references: ["https://owasp.org/www-community/attacks/Server_Side_Request_Forgery", "https://cwe.mitre.org/data/definitions/918.html"]
     message: Untrusted input may control an outbound URL; validate destinations and redirects against an allowlist.
-    pattern-sources:
-      - pattern-either:
-          - pattern: argv[$INDEX]
-          - pattern: std::getenv(...)
     pattern-sinks:
       - patterns:
           - pattern: curl_easy_setopt($HANDLE, CURLOPT_URL, $URL)

@@ -210,6 +210,35 @@ models:
               - pattern: fread($BUFFER, ...)
           - focus-metavariable: $BUFFER
         by-side-effect: true
+  c.command_line_environment:
+    pattern-sources:
+      - pattern-either:
+          - pattern: argv[$INDEX]
+          - pattern: getenv(...)
+  c.web_request_fields:
+    source_context: request_input
+    pattern-sources:
+      - pattern: MHD_lookup_connection_value($CONNECTION, ..., ...)
+  c.numeric_scalar:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: atoi($VALUE)
+          - pattern: strtol($VALUE, ..., ...)
+  cpp.command_line_environment:
+    pattern-sources:
+      - pattern-either:
+          - pattern: argv[$INDEX]
+          - pattern: std::getenv(...)
+  cpp.web_request_fields:
+    source_context: request_input
+    pattern-sources:
+      - pattern: $REQ.url_params.get(...)
+  cpp.numeric_scalar:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: std::stoi($VALUE)
+          - pattern: std::stol($VALUE)
+          - pattern: std::stoll($VALUE)
   go.net_http_request_fields:
     source_context: request_input
     pattern-sources:

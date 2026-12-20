@@ -1,7 +1,40 @@
+from pathlib import Path
+
 import pytest
 import yaml
 
 from aletheore.static_analysis.taint_models import materialize_semgrep_rules
+
+
+def test_c_and_cpp_high_traffic_rules_use_shared_source_sanitizer_models():
+    root = Path(__file__).resolve().parents[1] / "aletheore" / "static_analysis"
+    expected = {
+        "sql-injection-c-hint": ("c.command_line_environment", "c.web_request_fields", "c.numeric_scalar"),
+        "sql-injection-cpp-hint": ("cpp.command_line_environment", "cpp.web_request_fields", "cpp.numeric_scalar"),
+        "path-traversal-c-hint": ("c.command_line_environment",),
+        "path-traversal-cpp-hint": ("cpp.command_line_environment",),
+        "ssrf-c-hint": ("c.command_line_environment",),
+        "ssrf-cpp-hint": ("cpp.command_line_environment",),
+        "command-injection-c-hint": ("c.command_line_environment", "c.numeric_scalar"),
+        "command-injection-cpp-hint": ("cpp.command_line_environment", "cpp.numeric_scalar"),
+    }
+    found = {}
+    for path in (root / "semgrep_rules").glob("*.yaml"):
+        document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        for rule in document.get("rules", []):
+            rule_id = rule.get("id")
+            if rule_id not in expected:
+                continue
+            metadata = rule.get("metadata") or {}
+            found[rule_id] = rule
+            source_models = metadata.get("taint_source_models") or []
+            sanitizer_models = metadata.get("taint_sanitizer_models") or []
+            required = expected[rule_id]
+            assert tuple(source_models) == tuple(item for item in required if ".numeric_scalar" not in item)
+            assert tuple(sanitizer_models) == tuple(item for item in required if ".numeric_scalar" in item)
+            assert "pattern-sources" not in rule
+            assert "pattern-sanitizers" not in rule
+    assert set(found) == set(expected)
 
 
 def test_materializes_shared_sources_and_sanitizers_deterministically(tmp_path):

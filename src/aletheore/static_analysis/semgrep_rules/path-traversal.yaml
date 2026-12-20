@@ -316,14 +316,12 @@ rules:
       cwe: "CWE-22"
       category: security
       confidence: MEDIUM
+      taint_source_models:
+        - c.command_line_environment
       hint: true
       fix: "Resolve the candidate path and verify it remains beneath the intended root before any file access."
       references: ["https://cwe.mitre.org/data/definitions/22.html", "https://owasp.org/www-community/attacks/Path_Traversal"]
     message: Request-controlled data may reach a filesystem path; resolve it and enforce containment beneath the intended root.
-    pattern-sources:
-      - pattern-either:
-          - pattern: argv[$INDEX]
-          - pattern: getenv(...)
     pattern-sinks:
       - pattern-either:
           - pattern: fopen($PATH, ...)
@@ -337,14 +335,12 @@ rules:
       cwe: "CWE-22"
       category: security
       confidence: MEDIUM
+      taint_source_models:
+        - cpp.command_line_environment
       hint: true
       fix: "Resolve the candidate path and verify it remains beneath the intended root before any file access."
       references: ["https://cwe.mitre.org/data/definitions/22.html", "https://owasp.org/www-community/attacks/Path_Traversal"]
     message: Request-controlled data may reach a filesystem path; resolve it and enforce containment beneath the intended root.
-    pattern-sources:
-      - pattern-either:
-          - pattern: argv[$INDEX]
-          - pattern: std::getenv(...)
     pattern-sinks:
       - pattern-either:
           - pattern: fopen($PATH, ...)

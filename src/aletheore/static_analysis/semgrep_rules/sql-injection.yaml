@@ -659,15 +659,15 @@ rules:
       cwe: "CWE-89"
       category: security
       confidence: MEDIUM
+      taint_source_models:
+        - c.command_line_environment
+        - c.web_request_fields
+      taint_sanitizer_models:
+        - c.numeric_scalar
       hint: true
       fix: "Use the database driver's bind API and do not format external input into SQL text."
       references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
     message: Untrusted input may reach a SQL execution call; use parameter binding.
-    pattern-sources:
-      - pattern-either:
-          - pattern: argv[$INDEX]
-          - pattern: getenv(...)
-          - pattern: MHD_lookup_connection_value($CONNECTION, ..., ...)
     pattern-sinks:
       - pattern-either:
           - pattern: sqlite3_exec($DB, $SQL, ...)
@@ -681,10 +681,6 @@ rules:
                   metavariable: $FORMAT
                   regex: (?i).*(SELECT|INSERT|UPDATE|DELETE|DROP).*
     # Numeric parsing removes SQL metacharacters by producing a number.
-    pattern-sanitizers:
-      - pattern-either:
-          - pattern: atoi($VALUE)
-          - pattern: strtol($VALUE, ..., ...)
   - id: sql-injection-cpp-hint
     languages: [cpp]
     mode: taint
@@ -693,15 +689,15 @@ rules:
       cwe: "CWE-89"
       category: security
       confidence: MEDIUM
+      taint_source_models:
+        - cpp.command_line_environment
+        - cpp.web_request_fields
+      taint_sanitizer_models:
+        - cpp.numeric_scalar
       hint: true
       fix: "Use the database driver's bind API and do not format external input into SQL text."
       references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
     message: Untrusted input may reach a SQL execution call; use parameter binding.
-    pattern-sources:
-      - pattern-either:
-          - pattern: argv[$INDEX]
-          - pattern: std::getenv(...)
-          - pattern: $REQ.url_params.get(...)
     pattern-sinks:
       - pattern-either:
           - pattern: sqlite3_exec($DB, $SQL, ...)
@@ -710,11 +706,6 @@ rules:
           - pattern: mysql_query($SQL, ...)
           - pattern: mysql_real_query($DB, $SQL, ...)
     # Numeric parsing removes SQL metacharacters by producing a number.
-    pattern-sanitizers:
-      - pattern-either:
-          - pattern: std::stoi($VALUE)
-          - pattern: std::stol($VALUE)
-          - pattern: std::stoll($VALUE)
   - id: sql-injection-csharp-hint
     languages: [csharp]
     mode: taint

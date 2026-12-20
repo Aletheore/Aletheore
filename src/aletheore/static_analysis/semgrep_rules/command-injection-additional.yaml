@@ -111,13 +111,13 @@ rules:
       confidence: MEDIUM
       hint: true
       cwe: "CWE-78"
+      taint_source_models:
+        - c.command_line_environment
+      taint_sanitizer_models:
+        - c.numeric_scalar
       fix: "Do not concatenate external input into a shell command. Use an API that passes a fixed executable and separate arguments."
       references: ["https://owasp.org/www-community/attacks/Command_Injection"]
     message: Command-line or environment input may reach a shell command; avoid building command strings.
-    pattern-sources:
-      - pattern-either:
-          - pattern: argv[$INDEX]
-          - pattern: getenv(...)
     pattern-sinks:
       - pattern-either:
           - pattern: system($CMD)
@@ -125,10 +125,6 @@ rules:
           - pattern: execl("/bin/sh", ..., "-c", $CMD, ...)
           - pattern: execlp("sh", ..., "-c", $CMD, ...)
     # Numeric parsing removes shell metacharacters by producing a number.
-    pattern-sanitizers:
-      - pattern-either:
-          - pattern: atoi($VALUE)
-          - pattern: strtol($VALUE, ..., ...)
   - id: command-injection-cpp-hint
     languages: [cpp]
     mode: taint
@@ -138,13 +134,13 @@ rules:
       confidence: MEDIUM
       hint: true
       cwe: "CWE-78"
+      taint_source_models:
+        - cpp.command_line_environment
+      taint_sanitizer_models:
+        - cpp.numeric_scalar
       fix: "Do not concatenate external input into a shell command. Use an API that passes a fixed executable and separate arguments."
       references: ["https://owasp.org/www-community/attacks/Command_Injection"]
     message: Command-line or environment input may reach a shell command; avoid building command strings.
-    pattern-sources:
-      - pattern-either:
-          - pattern: argv[$INDEX]
-          - pattern: std::getenv(...)
     pattern-sinks:
       - pattern-either:
           - pattern: std::system($CMD)
@@ -153,11 +149,6 @@ rules:
           - pattern: execl("/bin/sh", ..., "-c", $CMD, ...)
           - pattern: execlp("sh", ..., "-c", $CMD, ...)
     # Numeric parsing removes shell metacharacters by producing a number.
-    pattern-sanitizers:
-      - pattern-either:
-          - pattern: std::stoi($VALUE)
-          - pattern: std::stol($VALUE)
-          - pattern: std::stoll($VALUE)
   - id: command-injection-csharp-hint
     languages: [csharp]
     mode: taint

@@ -1817,3 +1817,13 @@ continues scaling with file count. Per-rule deadlines and explicit timeout
 omissions remain active. Pytest's configured per-test deadline is already
 disabled (`timeout = 0`); a regression test verifies a 100,000-file estimate
 exceeds the former ceiling.
+
+### Shared native C/C++ high-traffic taint models (2026-12-20)
+
+The C and C++ SQL injection, command injection, path traversal, and SSRF rules
+now reference shared command-line/environment source models. C additionally
+shares the libmicrohttpd request-value source; C++ shares Crow URL parameters.
+SQL and command rules use shared numeric-conversion sanitizer models. These
+eight rules no longer declare source or sanitizer patterns inline. The exact
+fixture replay still needs to confirm positive flows and quiet safe controls
+after model expansion.
