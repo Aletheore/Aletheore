@@ -1473,6 +1473,12 @@ baseline. This is a rule-specific noise reduction on one repository, not a
 claim that the scanner's complete result set has known precision; the full
 catalog still needs independent multi-repository held-out evaluation.
 
+The hostile-repository corpus gate was rerun on PR commit `ca071d6d` with
+`ALETHEORE_RUN_HOSTILE_REPOSITORY_CORPUS=1`: **2 tests passed in 221.98 seconds**.
+This macOS run verifies the generated 100,000-file corpus and bounded child
+process behavior, but not the Linux-only 2 GB address-space limit; the
+dedicated CI run is still needed for that platform-specific bound.
+
 A third review found 11 weak-PRNG hits: synthetic finding-data generation and
 decorative UI shuffle randomness. That rule now requires a same-line
 security-sensitive name, and a focused rerun produced zero findings. This
