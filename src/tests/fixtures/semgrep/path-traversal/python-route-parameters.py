@@ -8,6 +8,11 @@ def flask_download(name):
     return open(name, "rb").read()  # ruleid: path-traversal-python-hint
 
 
+@app.route("/async-files/<path:name>")
+async def flask_async_download(name):
+    return open(name, "rb").read()  # ruleid: path-traversal-python-hint
+
+
 @app.get("/files/{name}")
 async def fastapi_download(name: str):
     return open(name, "rb").read()  # ruleid: path-traversal-python-hint

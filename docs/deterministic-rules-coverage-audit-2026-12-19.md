@@ -1660,6 +1660,11 @@ injection, SSRF, and path traversal now share `kotlin.web_request_fields` for
 Ktor request bodies/parameters and String-valued Spring `@RequestBody` and
 `@RequestParam` handler parameters; the high-traffic source guard checks the
 compiled models for all three rules.
+Flask route callback parameters now join `python.flask_request` as shared
+taint sources for path traversal and other rules using that model. The source
+is scoped to synchronous and asynchronous route-decorated handlers. The
+all-catalog real-Semgrep fixture replay passed with a positive async Flask path
+parameter case and the existing quiet helper-parameter control.
 
 ### Cross-file taint and rule maturity status
 

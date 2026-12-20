@@ -22,6 +22,24 @@ models:
           - pattern: $REQ.json[...]
           - pattern: $REQ.get_json(...)
           - pattern: $REQ.headers.get(...)
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              @$APP.$METHOD(...)
+              def $HANDLER(..., $PARAM, ...):
+                ...
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: "^(?:route|get|post|put|patch|delete|api_route)$"
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              @$APP.$METHOD(...)
+              async def $HANDLER(..., $PARAM, ...):
+                ...
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: "^(?:route|get|post|put|patch|delete|api_route)$"
   python.django_request:
     pattern-sources:
       - pattern-either:
