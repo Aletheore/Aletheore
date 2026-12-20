@@ -86,7 +86,7 @@ def test_rejects_non_prowler_ocsf_and_unknown_status(tmp_path):
     record = _record()
     record["metadata"]["product"]["uid"] = "other-tool"
     report.write_text(json.dumps([record]), encoding="utf-8")
-    with pytest.raises(ValueError, match="Prowler product metadata"):
+    with pytest.raises(ValueError, match="expected product metadata"):
         import_prowler_ocsf(report)
     record["metadata"]["product"]["uid"] = "prowler"
     record["status_code"] = "UNKNOWN"
@@ -187,7 +187,7 @@ def test_invalid_prowler_report_fails_before_repository_scan(tmp_path, monkeypat
 
 
 @pytest.mark.parametrize("command", ["scan", "audit"])
-def test_scan_and_audit_commands_expose_prowler_report(command, tmp_path, monkeypatch):
+def test_scan_and_audit_commands_expose_generic_cloud_posture_report(command, tmp_path, monkeypatch):
     from typer.testing import CliRunner
     from aletheore import cli
 
@@ -203,16 +203,24 @@ def test_scan_and_audit_commands_expose_prowler_report(command, tmp_path, monkey
     else:
         monkeypatch.setattr(cli, "_audit", lambda *args: captured.update(args=args) or 0)
     result = CliRunner().invoke(
-        cli.app, [command, str(repo), "--yes", "--prowler-report", str(report)],
+        cli.app, [command, str(repo), "--yes", "--cloud-posture-report", str(report)],
     )
     assert result.exit_code == 0, result.output
     if command == "scan":
         assert captured["prowler_report_path"] == str(report)
     else:
         assert captured["args"][-1] == str(report)
+    from typer.main import get_command
+    click_command = get_command(cli.app).commands[command]
+    option = next(parameter for parameter in click_command.params if parameter.name == "cloud_posture_report")
+    assert option.hidden is False
+    assert "--cloud-posture-report" in option.opts
+    assert "Prowler" not in option.help
+    legacy = next(parameter for parameter in click_command.params if parameter.name == "legacy_cloud_posture_report")
+    assert legacy.hidden is True
 
 
-def test_managed_audit_forwards_prowler_report_to_scan(tmp_path, monkeypatch):
+def test_managed_audit_keeps_legacy_report_option_compatible(tmp_path, monkeypatch):
     from typer.testing import CliRunner
     from aletheore import cli
 

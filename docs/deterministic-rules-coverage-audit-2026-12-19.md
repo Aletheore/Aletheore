@@ -257,7 +257,7 @@ plan:
 
 | Repository | Intended use in Aletheore | Scope and status |
 | --- | --- | --- |
-| [Nuclei](https://github.com/projectdiscovery/nuclei) | Import separately generated Nuclei JSONL into the existing DAST report. | Implemented as explicit `aletheore dast --nuclei-report FILE` ingestion. The importer bounds file/record sizes, keeps only same-origin matches, strips query strings and payload-bearing fields, deduplicates findings, and marks them as hints. It does not execute Nuclei or templates; direct execution remains a separate reviewed-template design decision. |
+| [Nuclei](https://github.com/projectdiscovery/nuclei) | Reuse the upstream HTTP template engine for an explicitly selected, authorized target; keep findings in the existing DAST report. | Implemented as `aletheore dast --extended-http-checks` when the local executable and templates are installed. The adapter uses HTTP-only templates, a two-request-per-second rate, four workers, one host, a caller-set wall-time cap, no redirects, no OAST, no raw response storage, and excludes common intrusive/fuzzing tags. It does not perform target discovery or forward credentials. Findings pass through the bounded same-origin importer and remain hints. Report-only ingestion is available as `--template-report`. |
 | [PayloadsAllTheThings](https://github.com/swisskyrepo/PayloadsAllTheThings) | Mine attack and sanitizer edge cases for deterministic positive/negative fixtures and payload-aware rule tests. | Research/test source only; do not ship a raw payload corpus as active probes. Preserve attribution and license review for copied material. |
 | [HackTricks](https://github.com/HackTricks-wiki/hacktricks) | Security-review reference for additional vulnerability classes and defensive checks. | Research source only; convert validated defensive ideas into repository-local rules and fixtures. |
 | [`reconftw`](https://github.com/six2dez/reconftw) | Identify recon coverage ideas that can be expressed as safe local inventory or explicitly authorized checks. | No direct integration planned for broad active-recon orchestration; it exceeds the bounded code-analysis and web/API scanner scope. |
@@ -265,16 +265,15 @@ plan:
 | [prowler](https://github.com/prowler-cloud/prowler) | Local infrastructure-as-code policy analysis and cloud posture results. | Existing optional IaC SARIF check remains. Added `--prowler-report FILE` to `aletheore scan` and `aletheore audit`, attaching Prowler JSON-OCSF from an operator-run AWS/Azure/GCP/Kubernetes assessment to `security.cloud_posture`; `aletheore cloud-report FILE --output REPORT.json` also writes a standalone normalized report. The importer keeps failed checks as hints, counts PASS/FAIL/MANUAL/MUTED by provider, and omits resource/account identifiers and provider-controlled messages. It never reads cloud credentials or calls provider APIs; Prowler execution and scope selection remain operator-controlled. |
 | [Infisical](https://github.com/Infisical/infisical) | Detect documented credential patterns and test secret redaction. | Implemented for the service-token form; no authentication or secret retrieval. |
 
-Nuclei ingestion is implemented in `nuclei_import.py`; CLI runs with an
-explicit report file merge its bounded, same-origin findings into JSON or
-SARIF DAST output. The imported match is unverified evidence and remains a
-hint. No target is contacted while importing a report. Direct Nuclei execution
-is intentionally not part of this adapter because Nuclei supports multiple
-protocols and template behaviors beyond the existing low-impact DAST policy.
-The focused Nuclei-import and DAST regression suites passed **112 tests**,
-including the loopback HTTP integration case; Ruff and `git diff --check` also
-passed. Pytest emitted the environment's existing warnings for the missing
-optional timeout plugin.
+The report importer merges bounded, same-origin matches into JSON or SARIF
+DAST output; those findings remain hints. Report-only mode makes no network
+requests. Optional direct template execution is a separate explicit action and
+uses strict rate, concurrency, protocol, redirect, OAST, output, and wall-time
+limits. The upstream tool and templates are neither vendored nor named in
+product-facing finding text; their provenance remains documented here. This
+path has mock-based tests locally because the executable is not installed, so
+real template behavior and per-template HTTP methods are not verified by those
+tests.
 
 The research list does not itself imply product integration. Each candidate
 must map to a supported scanner surface and deterministic validation. The

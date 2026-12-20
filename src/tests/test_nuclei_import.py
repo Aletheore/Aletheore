@@ -171,7 +171,8 @@ def test_dast_cli_imports_nuclei_report_into_saved_result(tmp_path, monkeypatch)
     )
 
     assert status == 0
-    assert saved["result"]["nuclei_import"]["findings_imported"] == 1
+    assert saved["result"]["template_report"]["findings_imported"] == 1
+    assert "Nuclei" not in json.dumps(saved["result"])
     assert saved["result"]["findings"][0]["tool"] == "aletheore_dast"
 
 
@@ -201,7 +202,7 @@ def test_invalid_nuclei_report_prevents_live_dast_requests(tmp_path, monkeypatch
     assert status == 1
 
 
-def test_dast_command_exposes_nuclei_report_option(tmp_path, monkeypatch):
+def test_dast_command_exposes_generic_template_report_option(tmp_path, monkeypatch):
     from aletheore import cli
     from typer.testing import CliRunner
 
@@ -216,8 +217,176 @@ def test_dast_command_exposes_nuclei_report_option(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "_dast", fake_dast)
     result = CliRunner().invoke(
         cli.app,
-        ["dast", str(repo), "--base-url", "https://app.example.test", "--nuclei-report", str(tmp_path / "scan.jsonl")],
+        ["dast", str(repo), "--base-url", "https://app.example.test", "--template-report", str(tmp_path / "scan.jsonl")],
     )
 
     assert result.exit_code == 0, result.output
-    assert seen["args"][-1] == str(tmp_path / "scan.jsonl")
+    assert seen["args"][-3] == str(tmp_path / "scan.jsonl")
+    assert seen["args"][-2] is False
+    assert seen["args"][-1] == 90
+
+    help_result = CliRunner().invoke(cli.app, ["dast", "--help"])
+    assert "--template-report" in help_result.output
+    assert "--extended-http-checks" in help_result.output
+    assert "--nuclei-report" not in help_result.output
+
+    legacy_result = CliRunner().invoke(
+        cli.app,
+        ["dast", str(repo), "--base-url", "https://app.example.test", "--nuclei-report", str(tmp_path / "legacy.jsonl")],
+    )
+    assert legacy_result.exit_code == 0, legacy_result.output
+    assert seen["args"][-3] == str(tmp_path / "legacy.jsonl")
+
+
+def test_dast_command_exposes_explicit_bounded_template_execution(tmp_path, monkeypatch):
+    from aletheore import cli
+    from typer.testing import CliRunner
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    seen = {}
+
+    def fake_dast(*args):
+        seen["args"] = args
+        return 0
+
+    monkeypatch.setattr(cli, "_dast", fake_dast)
+    result = CliRunner().invoke(
+        cli.app,
+        ["dast", str(repo), "--base-url", "https://app.example.test", "--extended-http-checks", "--extended-timeout", "42"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert seen["args"][-2] is True
+    assert seen["args"][-1] == 42
+
+
+def test_dast_merges_explicit_template_scan_findings(tmp_path, monkeypatch):
+    from aletheore import cli
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    saved = {}
+    monkeypatch.setattr(
+        cli,
+        "load_evidence",
+        lambda _repo: {"repository": {"api_endpoints": {"endpoints": []}}},
+    )
+    monkeypatch.setattr(
+        cli,
+        "run_dast",
+        lambda *_args, **_kwargs: {"findings": [], "truncated": False, "results": []},
+    )
+    monkeypatch.setattr(
+        cli,
+        "run_dynamic_template_scan",
+        lambda base_url, timeout: {
+            "checked": True,
+            "reason": None,
+            "findings": [{"tool": "aletheore_dast", "rule_id": "http/check", "path": "/api"}],
+            "summary": {"checked": True, "findings_imported": 1, "out_of_scope_ignored": 0},
+        },
+    )
+    monkeypatch.setattr(
+        cli,
+        "save_dast",
+        lambda result, _repo, **_kwargs: saved.update(result=result) or tmp_path / "result.json",
+    )
+
+    status = cli._dast(
+        str(repo), "https://app.example.test", 5.0, run_template_checks=True,
+        template_scan_timeout=42,
+    )
+
+    assert status == 0
+    assert saved["result"]["findings"][0]["rule_id"] == "http/check"
+    assert saved["result"]["template_scan"]["findings_imported"] == 1
+
+
+def test_extended_template_scan_failure_is_saved_and_returns_nonzero(tmp_path, monkeypatch):
+    from aletheore import cli
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    saved = {}
+    monkeypatch.setattr(
+        cli,
+        "load_evidence",
+        lambda _repo: {"repository": {"api_endpoints": {"endpoints": []}}},
+    )
+    monkeypatch.setattr(
+        cli,
+        "run_dast",
+        lambda *_args, **_kwargs: {"findings": [], "truncated": False, "results": []},
+    )
+    monkeypatch.setattr(
+        cli,
+        "run_dynamic_template_scan",
+        lambda *_args, **_kwargs: {
+            "checked": False,
+            "reason": "optional template scanner is not installed",
+            "findings": [],
+        },
+    )
+    monkeypatch.setattr(
+        cli,
+        "save_dast",
+        lambda result, _repo, **_kwargs: saved.update(result=result) or tmp_path / "result.json",
+    )
+
+    status = cli._dast(str(repo), "https://app.example.test", 5.0, run_template_checks=True)
+
+    assert status == 1
+    assert saved["result"]["template_scan"]["checked"] is False
+    assert "not installed" in saved["result"]["template_scan"]["reason"]
+
+
+def test_bounded_template_runner_invokes_http_only_with_safe_defaults(tmp_path, monkeypatch):
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from aletheore import dynamic_template_runner as runner
+
+    observed = {}
+    monkeypatch.setattr(runner.shutil, "which", lambda name: "/usr/bin/nuclei" if name == "nuclei" else None)
+
+    def fake_run(command, **kwargs):
+        observed["command"] = command
+        observed["kwargs"] = kwargs
+        report = Path(command[command.index("-jsonl-export") + 1])
+        report.write_text(
+            json.dumps({
+                "template-id": "http/example-check",
+                "matched-at": "https://app.example.test/api",
+                "info": {"name": "Example check", "severity": "medium"},
+            }) + "\n",
+            encoding="utf-8",
+        )
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+    result = runner.run_dynamic_template_scan("https://app.example.test", timeout=45)
+
+    command = observed["command"]
+    assert result["checked"] is True
+    assert result["summary"]["findings_imported"] == 1
+    assert result["findings"][0]["tool"] == "aletheore_dast"
+    assert command[command.index("-type") + 1] == "http"
+    assert command[command.index("-rate-limit") + 1] == "2"
+    assert command[command.index("-concurrency") + 1] == "4"
+    for flag in ("-disable-redirects", "-no-interactsh", "-omit-raw", "-disable-update-check"):
+        assert flag in command
+    assert "-dast" not in command and "-code" not in command and "-header" not in command
+    assert observed["kwargs"]["timeout"] == 45
+    assert observed["kwargs"]["stdin"] is runner.subprocess.DEVNULL
+
+
+def test_bounded_template_runner_reports_missing_engine_without_network(monkeypatch):
+    from aletheore import dynamic_template_runner as runner
+
+    monkeypatch.setattr(runner.shutil, "which", lambda _name: None)
+    result = runner.run_dynamic_template_scan("https://app.example.test")
+
+    assert result["checked"] is False
+    assert "not installed" in result["reason"]
+    assert result["findings"] == []

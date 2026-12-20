@@ -1,4 +1,4 @@
-"""Import a bounded Prowler JSON-OCSF report without cloud API access.
+"""Import a bounded JSON-OCSF cloud posture report without cloud API access.
 
 Only failed checks are surfaced as review hints. Resource identifiers,
 provider messages, descriptions, remediation text, and account metadata are
@@ -45,7 +45,7 @@ def _check_json_depth(raw: bytes) -> None:
         elif byte in (0x5B, 0x7B):  # [ or {
             depth += 1
             if depth > MAX_JSON_DEPTH:
-                raise ValueError(f"Prowler report exceeds the {MAX_JSON_DEPTH}-level JSON nesting limit")
+                raise ValueError(f"cloud-posture report exceeds the {MAX_JSON_DEPTH}-level JSON nesting limit")
         elif byte in (0x5D, 0x7D):  # ] or }
             depth -= 1
 
@@ -61,51 +61,51 @@ def _provider(record: dict) -> str:
 
 
 def import_prowler_ocsf(report_path: Path) -> dict:
-    """Normalize Prowler JSON-OCSF findings into a redacted Aletheore report."""
+    """Normalize cloud-posture findings into a redacted Aletheore report."""
     path = Path(report_path)
     if not path.is_file():
-        raise ValueError("Prowler report is not a regular file")
+        raise ValueError("cloud-posture report is not a regular file")
     try:
         with path.open("rb") as stream:
             raw = stream.read(MAX_REPORT_BYTES + 1)
     except OSError as exc:
-        raise ValueError(f"Prowler report could not be read: {exc}") from exc
+        raise ValueError(f"cloud-posture report could not be read: {exc}") from exc
     if len(raw) > MAX_REPORT_BYTES:
-        raise ValueError(f"Prowler report exceeds the {MAX_REPORT_BYTES}-byte size limit")
+        raise ValueError(f"cloud-posture report exceeds the {MAX_REPORT_BYTES}-byte size limit")
     _check_json_depth(raw)
     try:
         document = json.loads(raw.decode("utf-8"))
     except UnicodeDecodeError as exc:
-        raise ValueError("Prowler report must be UTF-8 JSON-OCSF") from exc
+        raise ValueError("cloud-posture report must be UTF-8 JSON-OCSF") from exc
     except json.JSONDecodeError as exc:
-        raise ValueError(f"Prowler report is not valid JSON-OCSF: {exc.msg}") from exc
+        raise ValueError(f"cloud-posture report is not valid JSON-OCSF: {exc.msg}") from exc
     except RecursionError as exc:
-        raise ValueError("Prowler report exceeds the supported JSON nesting depth") from exc
+        raise ValueError("cloud-posture report exceeds the supported JSON nesting depth") from exc
     if not isinstance(document, list):
-        raise ValueError("Prowler JSON-OCSF report must be an array")
+        raise ValueError("cloud-posture JSON-OCSF report must be an array")
     if len(document) > MAX_RECORDS:
-        raise ValueError(f"Prowler report exceeds the {MAX_RECORDS}-record limit")
+        raise ValueError(f"cloud-posture report exceeds the {MAX_RECORDS}-record limit")
 
     findings: list[dict] = []
     providers: Counter[str] = Counter()
     statuses: Counter[str] = Counter()
     for index, record in enumerate(document, 1):
         if not isinstance(record, dict):
-            raise ValueError(f"Prowler OCSF record {index} must be an object")
+            raise ValueError(f"cloud-posture OCSF record {index} must be an object")
         metadata = record.get("metadata")
         product = metadata.get("product") if isinstance(metadata, dict) else None
         if not isinstance(product, dict) or str(product.get("uid", "")).lower() != "prowler":
-            raise ValueError(f"Prowler OCSF record {index} is missing Prowler product metadata")
+            raise ValueError(f"cloud-posture record {index} is missing expected product metadata")
         check_id = metadata.get("event_code")
         if not isinstance(check_id, str) or not _CHECK_ID.fullmatch(check_id):
-            raise ValueError(f"Prowler OCSF record {index} has an invalid check identifier")
+            raise ValueError(f"cloud-posture OCSF record {index} has an invalid check identifier")
         status_value = record.get("status_code")
         if not isinstance(status_value, str) or status_value.strip().upper() not in _STATUSES:
-            raise ValueError(f"Prowler OCSF record {index} has an unsupported status_code")
+            raise ValueError(f"cloud-posture OCSF record {index} has an unsupported status_code")
         status = status_value.strip().upper()
         severity_value = record.get("severity")
         if not isinstance(severity_value, str) or severity_value.strip().lower() not in _SEVERITIES:
-            raise ValueError(f"Prowler OCSF record {index} has an unsupported severity")
+            raise ValueError(f"cloud-posture OCSF record {index} has an unsupported severity")
         provider = _provider(record)
         providers[provider] += 1
         statuses[status] += 1
@@ -132,7 +132,7 @@ def import_prowler_ocsf(report_path: Path) -> dict:
 
     return {
         "schema_version": 1,
-        "source": "Prowler JSON-OCSF import",
+        "source": "external cloud-posture JSON-OCSF import",
         "summary": {
             "records_total": len(document),
             "status_counts": dict(sorted(statuses.items())),

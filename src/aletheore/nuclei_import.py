@@ -1,7 +1,7 @@
-"""Import bounded Nuclei JSONL findings into an Aletheore DAST report.
+"""Import bounded HTTP-template JSONL findings into an Aletheore DAST report.
 
-This module consumes results from a separately authorized Nuclei run. It does
-not execute Nuclei, load templates, or make network requests.
+This module consumes results from a separately authorized template scan. It
+does not execute templates or make network requests.
 """
 
 from __future__ import annotations
@@ -79,7 +79,7 @@ def _in_scope(matched_at: object, base_url: str) -> tuple[str, str] | None:
 
 
 def import_nuclei_jsonl(report_path: Path, base_url: str) -> dict:
-    """Parse an existing Nuclei JSONL report, retaining same-origin matches only.
+    """Parse a JSONL template report, retaining same-origin matches only.
 
     Request/response material, curl commands, extracted values, query strings,
     and template descriptions are intentionally omitted because they can
@@ -88,18 +88,18 @@ def import_nuclei_jsonl(report_path: Path, base_url: str) -> dict:
     _origin(base_url)
     path = Path(report_path)
     if not path.is_file():
-        raise ValueError("Nuclei report is not a regular file")
+        raise ValueError("template report is not a regular file")
     try:
         with path.open("rb") as source:
             raw = source.read(MAX_REPORT_BYTES + 1)
     except OSError as exc:
-        raise ValueError(f"Nuclei report could not be read: {exc}") from exc
+        raise ValueError(f"template report could not be read: {exc}") from exc
     if len(raw) > MAX_REPORT_BYTES:
-        raise ValueError(f"Nuclei report exceeds the {MAX_REPORT_BYTES}-byte size limit")
+        raise ValueError(f"template report exceeds the {MAX_REPORT_BYTES}-byte size limit")
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError as exc:
-        raise ValueError("Nuclei report must be UTF-8 JSONL") from exc
+        raise ValueError("template report must be UTF-8 JSONL") from exc
 
     findings: list[dict] = []
     seen: set[tuple[str, str, str]] = set()
@@ -111,16 +111,16 @@ def import_nuclei_jsonl(report_path: Path, base_url: str) -> dict:
         if not line.strip():
             continue
         if len(line.encode("utf-8")) > MAX_JSONL_RECORD_BYTES:
-            raise ValueError(f"Nuclei report record at line {line_number} exceeds the size limit")
+            raise ValueError(f"template report record at line {line_number} exceeds the size limit")
         records += 1
         if records > MAX_REPORT_FINDINGS:
-            raise ValueError(f"Nuclei report exceeds the {MAX_REPORT_FINDINGS}-record limit")
+            raise ValueError(f"template report exceeds the {MAX_REPORT_FINDINGS}-record limit")
         try:
             item = json.loads(line)
         except json.JSONDecodeError as exc:
-            raise ValueError(f"invalid Nuclei JSONL at line {line_number}") from exc
+            raise ValueError(f"invalid template JSONL at line {line_number}") from exc
         if not isinstance(item, dict):
-            raise ValueError(f"Nuclei JSONL record at line {line_number} must be an object")
+            raise ValueError(f"template JSONL record at line {line_number} must be an object")
         location = _in_scope(item.get("matched-at") or item.get("matched_at"), base_url)
         if location is None:
             if item.get("matched-at") or item.get("matched_at"):
@@ -162,7 +162,7 @@ def import_nuclei_jsonl(report_path: Path, base_url: str) -> dict:
     return {
         "findings": findings,
         "summary": {
-            "source": "Nuclei JSONL import",
+            "source": "external JSONL template report",
             "records_read": records,
             "findings_imported": len(findings),
             "duplicates_ignored": duplicates_ignored,

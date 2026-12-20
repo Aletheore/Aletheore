@@ -88,6 +88,7 @@ from aletheore.dast import (
     save_dast_sarif,
 )
 from aletheore.nuclei_import import import_nuclei_jsonl
+from aletheore.dynamic_template_runner import run_dynamic_template_scan
 from aletheore.prowler_import import import_prowler_ocsf
 from aletheore.evidence_diff import real_new_secrets, vulnerability_check_skipped_in
 from aletheore.history import compute_diff, list_snapshots, save_snapshot, to_sarif
@@ -502,13 +503,14 @@ _PICKER_ONLY_SUMMARIES = [
     ("intent", "show blame-linked commit and ADR context for current symbols"),
     ("messaging", "show statically matched message producer and consumer destinations"),
     ("service-graph", "map dependencies between already-scanned repositories"),
+    ("cloud-report", "import a bounded, redacted cloud-posture report"),
 ]
 _COMMAND_DESCRIPTIONS = dict(_COMMAND_SUMMARIES + _PICKER_ONLY_SUMMARIES)
 # The picker groups every command above by task, each exactly once.
 _COMMAND_GROUPS = [
     (
         "Scan and explore",
-        ["scan", "dast", "demo", "index", "query", "locate", "usages", "explain", "path", "neighbors", "dependents", "tests-for", "cycles", "diff", "verify", "healthcheck", "ingest-traces", "runtime-error", "impact"],
+        ["scan", "dast", "demo", "index", "query", "locate", "usages", "explain", "path", "neighbors", "dependents", "tests-for", "cycles", "diff", "verify", "healthcheck", "ingest-traces", "runtime-error", "impact", "cloud-report"],
     ),
     ("Dataflow, intent and services", ["ingest-sarif", "query-dataflow", "intent", "messaging", "service-graph"]),
     ("Agents and skills", ["mcp", "mcp-install", "audit", "hallbook", "skill-hub", "hook", "tokens", "shield", "council"]),
@@ -731,7 +733,7 @@ def _scan(
         try:
             cloud_posture = import_prowler_ocsf(Path(prowler_report_path).expanduser().resolve())
         except (OSError, ValueError, RuntimeError) as exc:
-            _stderr_console.print(_markup('[bold red]error:[/bold red] Prowler report: {}', exc))
+            _stderr_console.print(_markup('[bold red]error:[/bold red] cloud-posture report: {}', exc))
             return 1, {}, repo
     (
         resolved_vulnerabilities, resolved_git_history, resolved_licenses,
@@ -805,7 +807,7 @@ def _scan(
     result_lines.extend(_scip_result_lines(evidence))
     if cloud_posture is not None:
         result_lines.append(
-            f"Prowler cloud posture: {cloud_posture['summary']['failed_checks_imported']} failed check(s) imported as hints"
+            f"Cloud posture report: {cloud_posture['summary']['failed_checks_imported']} failed check(s) imported as hints"
         )
     result_lines.extend(f"Exact edges: {n}" for n in scip_notes)
     _print_result("Scan complete", result_lines)
@@ -1676,6 +1678,8 @@ def _dast(
     access_rules_path: str | None = None,
     render_javascript: bool = False,
     nuclei_report_path: str | None = None,
+    run_template_checks: bool = False,
+    template_scan_timeout: int = 90,
 ) -> int:
     repo = Path(repo_path).resolve()
     if output_format not in {"json", "sarif"}:
@@ -1780,19 +1784,34 @@ def _dast(
         return 1
     if nuclei_import is not None:
         result["findings"].extend(nuclei_import["findings"])
-        result["nuclei_import"] = nuclei_import["summary"]
+        result["template_report"] = nuclei_import["summary"]
+    if run_template_checks:
+        template_scan = run_dynamic_template_scan(base_url, timeout=template_scan_timeout)
+        result["findings"].extend(template_scan.get("findings", []))
+        result["template_scan"] = template_scan.get("summary", {
+            "checked": False,
+            "reason": template_scan.get("reason"),
+            "findings_imported": 0,
+            "out_of_scope_ignored": 0,
+        })
     if output_format == "sarif":
         output = save_dast_sarif(result, repo, Path(output_path) if output_path else None)
     else:
         output = save_dast(result, repo, output_path=Path(output_path) if output_path else None)
     print(f"DAST results saved to {output}")
-    if result.get("nuclei_import"):
-        imported = result["nuclei_import"]
+    if result.get("template_report"):
+        imported = result["template_report"]
         print(
-            "Imported {} in-scope Nuclei finding(s); ignored {} out-of-scope result(s).".format(
+            "Imported {} in-scope template finding(s); ignored {} out-of-scope result(s).".format(
                 imported["findings_imported"], imported["out_of_scope_ignored"]
             )
         )
+    if result.get("template_scan"):
+        template_summary = result["template_scan"]
+        if template_summary.get("checked"):
+            print(f"Extended HTTP checks imported {template_summary.get('findings_imported', 0)} in-scope finding(s).")
+        else:
+            print(f"Extended HTTP checks were not completed: {template_summary.get('reason') or 'unknown error'}.")
     if result["truncated"]:
         print("Route coverage capped at 200 endpoints.")
     if result.get("crawl", {}).get("enabled"):
@@ -1806,7 +1825,7 @@ def _dast(
             print(f"{result['crawl']['response_truncations']} page response(s) were capped at 64 KiB.")
     if not result["results"]:
         print("No concrete routes were found. Run `aletheore scan`, provide an OpenAPI spec, or enable `--crawl`.")
-        return 0
+        return 1 if run_template_checks and not result.get("template_scan", {}).get("checked") else 0
     route_count = result.get("routes_considered", len(result["results"]))
     skipped_routes = result.get("routes_skipped", 0)
     print(f"Checked {route_count} route(s); {skipped_routes} skipped; {len(result['findings'])} observations.")
@@ -1833,6 +1852,8 @@ def _dast(
     errors = sum(bool(entry.get("error")) for entry in result["results"])
     if errors:
         print(f"{errors} route(s) could not be reached.")
+    if run_template_checks and not result.get("template_scan", {}).get("checked"):
+        return 1
     return 0
 
 
@@ -3310,16 +3331,23 @@ def audit(
     check_infrastructure: Optional[bool] = typer.Option(
         None,
         "--check-infrastructure/--no-check-infrastructure",
-        help="include opt-in local infrastructure checks (Checkov and Prowler IaC when installed; no cloud account scan)",
+        help="include opt-in local infrastructure checks when installed; no cloud-account scan",
     ),
-    prowler_report: Optional[str] = typer.Option(
-        None, "--prowler-report",
-        help="import an operator-run Prowler JSON-OCSF report into AIR; does not run a cloud scan (normalized posture is included in managed-audit evidence)",
+    cloud_posture_report: Optional[str] = typer.Option(
+        None, "--cloud-posture-report",
+        help="import an operator-run JSON-OCSF posture report into AIR; does not run a cloud scan",
+    ),
+    legacy_cloud_posture_report: Optional[str] = typer.Option(
+        None, "--prowler-report", hidden=True, help="legacy alias for --cloud-posture-report",
     ),
 ) -> None:
     path = _resolve_path(path, path_option)
     _checked_dir(path)
     _workspace_guard(path, yes)
+    if cloud_posture_report is not None and legacy_cloud_posture_report is not None:
+        console.print("[bold red]error:[/bold red] use only one cloud-posture report option")
+        raise typer.Exit(code=1)
+    cloud_posture_report = cloud_posture_report or legacy_cloud_posture_report
     if managed:
         if agent is not None:
             console.print(
@@ -3339,7 +3367,7 @@ def audit(
                 check_bearer,
                 check_joern,
                 check_infrastructure,
-                prowler_report,
+                cloud_posture_report,
             )
         )
     if token is not None:
@@ -3349,7 +3377,7 @@ def audit(
     exit_code = _audit(
         path, agent, check_vulnerabilities, scan_git_history, check_licenses, map_endpoints, map_schema,
         check_static_analysis, check_bearer, check_joern,
-        check_infrastructure, prowler_report,
+        check_infrastructure, cloud_posture_report,
     )
     if exit_code == 0:
         _stderr_console.print(_free_pr_review_nudge())
@@ -3413,11 +3441,14 @@ def scan(
     check_infrastructure: Optional[bool] = typer.Option(
         None,
         "--check-infrastructure/--no-check-infrastructure",
-        help="include opt-in local infrastructure checks (Checkov and Prowler IaC when installed; no cloud account scan)",
+        help="include opt-in local infrastructure checks when installed; no cloud-account scan",
     ),
-    prowler_report: Optional[str] = typer.Option(
-        None, "--prowler-report",
-        help="import an operator-run Prowler JSON-OCSF report into AIR; does not run a cloud scan (normalized posture is included in managed-audit evidence)",
+    cloud_posture_report: Optional[str] = typer.Option(
+        None, "--cloud-posture-report",
+        help="import an operator-run JSON-OCSF posture report into AIR; does not run a cloud scan",
+    ),
+    legacy_cloud_posture_report: Optional[str] = typer.Option(
+        None, "--prowler-report", hidden=True, help="legacy alias for --cloud-posture-report",
     ),
     check_language_tools: bool = typer.Option(
         False,
@@ -3485,6 +3516,10 @@ def scan(
         )
         return
     _workspace_guard(path, yes)
+    if cloud_posture_report is not None and legacy_cloud_posture_report is not None:
+        console.print("[bold red]error:[/bold red] use only one cloud-posture report option")
+        raise typer.Exit(code=1)
+    cloud_posture_report = cloud_posture_report or legacy_cloud_posture_report
     exit_code, _evidence, _evidence_path = _scan(
         path, check_vulnerabilities, scan_git_history, check_licenses, map_endpoints, map_schema,
         check_static_analysis, check_bearer, check_joern,
@@ -3493,7 +3528,7 @@ def scan(
         trust_repo_indexes=bool(exact_edges) or bool(os.environ.get("ALETHEORE_TRUST_REPO_INDEXES")),
         scip_auto=exact_edges,
         check_language_tools=check_language_tools,
-        prowler_report_path=prowler_report,
+        prowler_report_path=cloud_posture_report,
     )
     if exit_code == 0:
         _stderr_console.print(_free_pr_review_nudge())
@@ -4812,10 +4847,28 @@ def dast(
     access_rules: Optional[str] = typer.Option(
         None, "--access-rules", help="local JSON map of GET routes to allowed role names",
     ),
-    nuclei_report: Optional[str] = typer.Option(
+    template_report: Optional[str] = typer.Option(
+        None,
+        "--template-report",
+        help="import a JSONL template report and keep only findings on this target origin; does not run the scanner",
+    ),
+    legacy_template_report: Optional[str] = typer.Option(
         None,
         "--nuclei-report",
-        help="import a Nuclei JSONL report and keep only findings on this target origin; does not run Nuclei",
+        hidden=True,
+        help="legacy alias for --template-report",
+    ),
+    run_template_checks: bool = typer.Option(
+        False,
+        "--extended-http-checks",
+        help="run optional local HTTP templates against this explicitly authorized base URL with strict request bounds; templates may send state-changing HTTP methods",
+    ),
+    template_scan_timeout: int = typer.Option(
+        90,
+        "--extended-timeout",
+        min=1,
+        max=300,
+        help="maximum wall time in seconds for --extended-http-checks",
     ),
 ) -> None:
     path = _resolve_path(path, path_option)
@@ -4824,18 +4877,23 @@ def dast(
         console.print("[bold red]error:[/bold red] --base-url is required. Supply the root URL of an application you are authorized to assess.")
         console.print("\n  aletheore dast . --base-url http://localhost:8000", style="cyan")
         raise typer.Exit(code=1)
+    if template_report is not None and legacy_template_report is not None:
+        console.print("[bold red]error:[/bold red] use only one template report option")
+        raise typer.Exit(code=1)
+    template_report = template_report or legacy_template_report
     raise typer.Exit(
         code=_dast(
             path, base_url, timeout, openapi_spec, headers, output_format, output,
             crawl, max_pages, max_depth, allow_write_methods, request_bodies,
-            role_headers, access_rules, render_javascript, nuclei_report,
+            role_headers, access_rules, render_javascript, template_report, run_template_checks,
+            template_scan_timeout,
         )
     )
 
 
-@app.command(name="cloud-report", help="import a bounded, redacted Prowler JSON-OCSF cloud posture report")
+@app.command(name="cloud-report", help="import a bounded, redacted cloud-posture report")
 def cloud_report(
-    report: str = typer.Argument(..., help="Prowler JSON-OCSF report generated by a separately authorized scan"),
+    report: str = typer.Argument(..., help="JSON-OCSF report generated by a separately authorized assessment"),
     output: Optional[str] = typer.Option(None, "--output", help="write normalized JSON to this file; otherwise print it"),
 ) -> None:
     """Import external posture evidence; this command never accesses cloud credentials or APIs."""
