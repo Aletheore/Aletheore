@@ -242,32 +242,40 @@ def test_new_ecosystem_lockfiles_extract_resolved_package_versions(tmp_path, loc
 
 
 @pytest.mark.parametrize(
-    ("manifest", "manifest_contents", "lockfile", "out_of_sync", "in_sync"),
+    ("manifest", "manifest_contents", "lockfile", "out_of_sync", "missing_package", "in_sync", "range_manifest"),
     [
         (
             "Pipfile", '[packages]\nrequests = "==2.31.0"\n', "Pipfile.lock",
             '{"default":{"requests":{"version":"==2.32.0"}},"develop":{}}',
+            '{"default":{},"develop":{}}',
             '{"default":{"requests":{"version":"==2.31.0"}},"develop":{}}',
+            '[packages]\nrequests = ">=2.0"\n',
         ),
         (
             "pubspec.yaml", 'name: demo\ndependencies:\n  http: 1.2.3\n', "pubspec.lock",
             'packages:\n  http:\n    version: "1.2.4"\n',
+            'packages: {}\n',
             'packages:\n  http:\n    version: "1.2.3"\n',
+            'name: demo\ndependencies:\n  http: ^1.2.3\n',
         ),
         (
             "Podfile", "target 'App' do\n  pod 'Alamofire', '5.9.0'\nend\n", "Podfile.lock",
             'PODS:\n  - Alamofire (5.8.0)\n',
+            'PODS: []\n',
             'PODS:\n  - Alamofire (5.9.0)\n',
+            "target 'App' do\n  pod 'Alamofire', '~> 5.9'\nend\n",
         ),
         (
             "mix.exs", 'defp deps do\n  [{:phoenix, "1.7.10"}]\nend\n', "mix.lock",
             '"phoenix": {:hex, :phoenix, "1.7.9", [], [], "hexpm", "sha256-x", [:mix]}\n',
+            '%{}\n',
             '"phoenix": {:hex, :phoenix, "1.7.10", [], [], "hexpm", "sha256-x", [:mix]}\n',
+            'defp deps do\n  [{:phoenix, "~> 1.7"}]\nend\n',
         ),
     ],
 )
 def test_new_ecosystem_manifests_compare_exact_versions_to_lockfiles(
-    tmp_path, manifest, manifest_contents, lockfile, out_of_sync, in_sync
+    tmp_path, manifest, manifest_contents, lockfile, out_of_sync, missing_package, in_sync, range_manifest
 ):
     (tmp_path / manifest).write_text(manifest_contents)
     (tmp_path / lockfile).write_text(out_of_sync)
@@ -277,6 +285,20 @@ def test_new_ecosystem_manifests_compare_exact_versions_to_lockfiles(
     assert mismatch["path"] == manifest
     assert "disagree" in mismatch["message"]
 
+    (tmp_path / lockfile).write_text(missing_package)
+    missing, = [
+        item for item in check_dependency_lockfiles(tmp_path)["findings"]
+        if item["rule_id"] == "dependency-lockfile-out-of-sync"
+    ]
+    assert missing["path"] == manifest
+
+    (tmp_path / lockfile).write_text(in_sync)
+    assert not any(
+        item["rule_id"] == "dependency-lockfile-out-of-sync"
+        for item in check_dependency_lockfiles(tmp_path)["findings"]
+    )
+
+    (tmp_path / manifest).write_text(range_manifest)
     (tmp_path / lockfile).write_text(in_sync)
     assert not any(
         item["rule_id"] == "dependency-lockfile-out-of-sync"
