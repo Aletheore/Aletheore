@@ -2184,6 +2184,17 @@ suite passed (**23 passed, 17 skipped**); Ruff and `git diff --check` passed.
 The live Java Joern integration remains unverified locally because Joern is
 not installed.
 
+### Java Joern cross-file request-to-HTTP URL flows (2026-12-20)
+
+The Java CPG adapter now also identifies servlet request values that cross a
+uniquely resolved helper and reach `java.net.URL` construction or Spring
+`RestTemplate` URL-taking methods. Findings carry CWE-918. The existing Java
+synthetic CPG regression now checks both this URL flow and Runtime execution,
+while keeping unrelated same-named `exec` and `getForObject` methods quiet.
+The local integration uses exported CPG fixtures because Joern binaries are
+not installed; this does not establish live Joern behavior or held-out
+precision.
+
 ### C/C++ socket and stream buffer input to cross-file command sinks (2026-12-20)
 
 The bounded C/C++ CPG model now treats `recv`, `read`, `fgets`, and `fread`

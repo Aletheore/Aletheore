@@ -462,12 +462,21 @@ def extract_java_request_sql_flows(export_dir: Path, repo_path: Path) -> list[di
             full_name.startswith(("java.lang.Runtime.exec", "java.lang.ProcessBuilder.<init>", "java.lang.ProcessBuilder.command"))
             and call_name in {"exec", "<init>", "command"}
         )
+        is_http_url_api = (
+            (full_name.startswith("java.net.URL.<init>") and call_name == "<init>")
+            or (
+                full_name.startswith("org.springframework.web.client.RestTemplate.")
+                and call_name in {"getForObject", "getForEntity", "postForObject", "postForEntity", "put", "delete", "exchange"}
+            )
+        )
         if call.get(":LABEL") != "CALL":
             continue
         if call_name in sink_names and is_sql_api:
             sink_kind, rule_id, rule_name, cwe = "sql", "java-cross-file-sql-injection", "Servlet request input reaches SQL text across files", "CWE-89"
         elif is_process_api:
             sink_kind, rule_id, rule_name, cwe = "command", "java-cross-file-command-injection", "Servlet request input reaches process execution across files", "CWE-78"
+        elif is_http_url_api:
+            sink_kind, rule_id, rule_name, cwe = "ssrf", "java-cross-file-ssrf", "Servlet request input reaches an HTTP client URL across files", "CWE-918"
         else:
             continue
         for argument_id in set(arguments.get(call_id, ())):
@@ -549,6 +558,8 @@ def extract_java_request_sql_flows(export_dir: Path, repo_path: Path) -> list[di
                 "message": (
                     "Servlet request input reaches process execution through a resolved cross-file call path."
                     if sink_kind == "command"
+                    else "Servlet request input reaches an HTTP client URL through a resolved cross-file call path."
+                    if sink_kind == "ssrf"
                     else "Servlet request input reaches SQL text through a resolved cross-file call path."
                 ),
                 "source": locations[0], "hops": locations[1:-1], "sink": locations[-1],

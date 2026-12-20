@@ -543,7 +543,7 @@ def test_java_cpg_extracts_runtime_exec_but_ignores_unrelated_exec(tmp_path):
     export.mkdir()
     repo.mkdir()
     (repo / "Controller.java").write_text("class Controller { void route(HttpServletRequest request) { helper(request.getParameter(\"cmd\")); } }\n", encoding="utf-8")
-    (repo / "Commands.java").write_text("class Commands { void helper(String command) { Runtime.getRuntime().exec(command); unrelated.exec(command); } }\n", encoding="utf-8")
+    (repo / "Commands.java").write_text("class Commands { void helper(String command) { Runtime.getRuntime().exec(command); unrelated.exec(command); new URL(command); unrelated.getForObject(command); } }\n", encoding="utf-8")
     nodes = [
         ("1", "METHOD", "route", "route", "Controller.java", "1", "Controller.route", ""),
         ("2", "CALL", "getParameter", "request.getParameter(\"cmd\")", "Controller.java", "1", "javax.servlet.http.HttpServletRequest.getParameter:java.lang.String(java.lang.String)", ""),
@@ -555,20 +555,29 @@ def test_java_cpg_extracts_runtime_exec_but_ignores_unrelated_exec(tmp_path):
         ("8", "CALL", "exec", "unrelated.exec(command)", "Commands.java", "1", "com.example.Unrelated.exec:void(java.lang.String)", ""),
         ("9", "IDENTIFIER", "command", "command", "Commands.java", "1", "", "1"),
         ("10", "IDENTIFIER", "command", "command", "Commands.java", "1", "", "1"),
+        ("11", "CALL", "<init>", "new URL(command)", "Commands.java", "1", "java.net.URL.<init>:void(java.lang.String)", ""),
+        ("12", "IDENTIFIER", "command", "command", "Commands.java", "1", "", "1"),
+        ("13", "CALL", "getForObject", "unrelated.getForObject(command)", "Commands.java", "1", "com.example.Unrelated.getForObject:void(java.lang.String)", ""),
+        ("14", "IDENTIFIER", "command", "command", "Commands.java", "1", "", "1"),
     ]
     header = [":ID", ":LABEL", "NAME", "CODE", "FILENAME", "LINE_NUMBER", "METHOD_FULL_NAME", "ARGUMENT_INDEX", "FULL_NAME", "INDEX"]
     _write_csv_pair(export, "nodes_all", header, [(*row, row[6] if row[1] == "METHOD" else "", "1" if row[1] == "METHOD_PARAMETER_IN" else "") for row in nodes])
     _write_csv_pair(export, "nodes_METHOD", [":ID", "FILENAME", "FULL_NAME"], [
         ("1", "Controller.java", "Controller.route"), ("5", "Commands.java", "Commands.helper:void(java.lang.String)"),
     ])
-    _write_csv_pair(export, "edges_AST", [":START_ID", ":END_ID"], [("1", "2"), ("1", "3"), ("5", "6"), ("5", "7"), ("5", "8")])
-    _write_csv_pair(export, "edges_ARGUMENT", [":START_ID", ":END_ID"], [("3", "4"), ("7", "9"), ("8", "10")])
-    _write_csv_pair(export, "edges_REACHING_DEF", [":START_ID", ":END_ID"], [("2", "4"), ("6", "9"), ("6", "10")])
+    _write_csv_pair(export, "edges_AST", [":START_ID", ":END_ID"], [("1", "2"), ("1", "3"), ("5", "6"), ("5", "7"), ("5", "8"), ("5", "11"), ("5", "13")])
+    _write_csv_pair(export, "edges_ARGUMENT", [":START_ID", ":END_ID"], [("3", "4"), ("7", "9"), ("8", "10"), ("11", "12"), ("13", "14")])
+    _write_csv_pair(export, "edges_REACHING_DEF", [":START_ID", ":END_ID"], [("2", "4"), ("6", "9"), ("6", "10"), ("6", "12"), ("6", "14")])
 
     paths = extract_java_request_sql_flows(export, repo)
-    assert len(paths) == 1
-    assert paths[0]["rule_id"] == "java-cross-file-command-injection"
-    assert paths[0]["cwe"] == "CWE-78"
-    assert paths[0]["source"]["file"] == "Controller.java"
-    assert paths[0]["sink"]["file"] == "Commands.java"
+    assert {path["rule_id"] for path in paths} == {
+        "java-cross-file-command-injection", "java-cross-file-ssrf",
+    }
+    command_path, = [path for path in paths if path["rule_id"] == "java-cross-file-command-injection"]
+    ssrf_path, = [path for path in paths if path["rule_id"] == "java-cross-file-ssrf"]
+    assert command_path["cwe"] == "CWE-78"
+    assert ssrf_path["cwe"] == "CWE-918"
+    for path in paths:
+        assert path["source"]["file"] == "Controller.java"
+        assert path["sink"]["file"] == "Commands.java"
 
