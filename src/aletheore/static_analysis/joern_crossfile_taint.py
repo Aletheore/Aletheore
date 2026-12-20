@@ -589,7 +589,7 @@ def extract_ruby_request_sql_flows(export_dir: Path, repo_path: Path) -> list[di
 
 
 def extract_kotlin_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dict]:
-    """Extract Ktor request-property flows into SQL text across local calls."""
+    """Extract Ktor request-property flows into SQL and process sinks."""
     return _extract_request_sql_flows(
         export_dir,
         repo_path,
@@ -597,9 +597,17 @@ def extract_kotlin_request_sql_flows(export_dir: Path, repo_path: Path) -> list[
             r"^\s*(?:call\s*\.\s*request\s*\.\s*(?:queryParameters|headers|cookies)"
             r"|call\s*\.\s*(?:parameters|request\.receive))\b"
         ),
-        sink_names={"query", "execute", "executeQuery", "executeUpdate", "raw", "prepareStatement", "update"},
+        sink_names={"query", "execute", "executeQuery", "executeUpdate", "raw", "prepareStatement", "update", "exec"},
         rule_id="kotlin-cross-file-sql-injection",
         rule_name="Ktor request input may reach dynamic SQL across files",
+        sink_kinds={
+            "exec": (
+                "command",
+                "kotlin-cross-file-command-injection",
+                "Ktor request input may reach JVM process execution across files",
+                "CWE-78",
+            ),
+        },
     )
 
 
@@ -819,7 +827,8 @@ def _extract_request_sql_flows(
         command_api = bool(re.search(
             r"(?:^|[.:/])(?:child_process|node:child_process)\.exec(?:sync)?$|"
             r"(?:^|[.:/])(?:System\.Diagnostics\.)?Process\.Start(?:$|[:(])|"
-            r"(?:^|[.:/])(?:std::process::)?Command(?:::|\.)new(?:$|[:(])",
+            r"(?:^|[.:/])(?:std::process::)?Command(?:::|\.)new(?:$|[:(])|"
+            r"(?:^|[.:/])(?:java\.lang\.)?Runtime\.exec(?:$|[:(])",
             call.get("METHOD_FULL_NAME", ""),
             re.IGNORECASE,
         ))

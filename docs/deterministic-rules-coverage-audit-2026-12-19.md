@@ -1972,6 +1972,12 @@ held-out precision claim is made. The focused live Kotlin test passed.
 The complete Joern/scanner suite passed 31 tests in 166.24 seconds after the
 deduplication change.
 
+Ktor request values now also reach a resolved JVM `Runtime.exec` argument
+through a unique cross-file helper. A synthetic exported-CPG regression
+classifies this as CWE-78 and keeps an unrelated method named `exec` quiet.
+The CPG extraction module passes six tests; live Kotlin Joern integration is
+not verified here because the optional Joern tools are unavailable.
+
 ### PHP Joern cross-file request-to-SQL flows (2026-12-20)
 
 The shared extractor models PHP `$_GET`, `$_POST`, `$_REQUEST`, and
