@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 from tree_sitter import Parser
@@ -23,14 +22,9 @@ from aletheore.static_analysis.graph_taint import (
     _text,
     _walk,
 )
+from aletheore.static_analysis.graph_taint_models import request_source_text
 
 _SWIFT_FUNCTIONS = {"function_declaration"}
-_SWIFT_SOURCE = re.compile(
-    r"(?:\b(?:request|req)\s*\.\s*(?:url|query|httpBody|allHTTPHeaderFields)\b"
-    r"|\b(?:queryItems|pathParameters|routeParameters)\b"
-    r"|@(?:Query|Path|Body|Header)\b)",
-    re.IGNORECASE,
-)
 _SWIFT_SQL_SINKS = {"execute", "query", "executeQuery", "executeUpdate", "prepare", "executeUpdate"}
 
 
@@ -89,7 +83,7 @@ def _swift_functions(repo_path: Path):
 
 
 def _swift_is_source(node, source: bytes) -> bool:
-    return bool(_SWIFT_SOURCE.search(_text(source, node)))
+    return request_source_text("swift", _text(source, node))
 
 
 def _swift_contains(node, source: bytes, names: set[str]) -> bool:
@@ -184,7 +178,7 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
         annotated = set()
         for parameter in (child for child in root.node.children if child.type == "parameter"):
             name = parameter.child_by_field_name("name")
-            if name is not None and _SWIFT_SOURCE.search(_text(root.source, parameter)):
+            if name is not None and request_source_text("swift", _text(root.source, parameter)):
                 annotated.add(_text(root.source, name))
         seeds = route_params | annotated
         if not sources and not seeds:

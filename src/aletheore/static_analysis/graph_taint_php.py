@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 from tree_sitter import Parser
@@ -23,14 +22,10 @@ from aletheore.static_analysis.graph_taint import (
     _text,
     _walk,
 )
+from aletheore.static_analysis.graph_taint_models import request_source_text
 
 _PHP_FUNCTIONS = {"function_definition", "method_declaration"}
 _PHP_CALLS = {"function_call_expression", "member_call_expression", "nullsafe_member_call_expression", "scoped_call_expression"}
-_PHP_SOURCE = re.compile(
-    r"(?:\$_(?:GET|POST|REQUEST|COOKIE|FILES)\b|\bfilter_input\s*\(\s*INPUT_(?:GET|POST|COOKIE)\b"
-    r"|\b(?:request|req)\s*(?:->|\.)\s*(?:query|request|input|all|get)\b)",
-    re.IGNORECASE,
-)
 _PHP_SQL_SINKS = {"query", "exec", "prepare", "mysqli_query", "pg_query", "sqlite_query", "select"}
 
 
@@ -111,7 +106,7 @@ def _php_functions(repo_path: Path):
 
 
 def _php_is_source(node, source: bytes) -> bool:
-    return bool(_PHP_SOURCE.search(_text(source, node)))
+    return request_source_text("php", _text(source, node))
 
 
 def _php_contains(node, source: bytes, names: set[str]) -> bool:

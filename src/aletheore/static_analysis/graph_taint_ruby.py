@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 from tree_sitter import Parser
@@ -24,13 +23,9 @@ from aletheore.static_analysis.graph_taint import (
     _text,
     _walk,
 )
+from aletheore.static_analysis.graph_taint_models import request_source_text
 
 _RUBY_FUNCTIONS = {"method", "singleton_method"}
-_RUBY_SOURCE = re.compile(
-    r"(?:\bparams\b|\brequest\s*\.\s*(?:params|query_parameters|request_parameters)\b"
-    r"|\b(?:request|req)\s*\.\s*(?:GET|POST)\b)",
-    re.IGNORECASE,
-)
 _RUBY_SQL_SINKS = {"execute", "exec_query", "exec_insert", "exec_update", "exec_delete", "select_all", "find_by_sql"}
 
 
@@ -103,7 +98,7 @@ def _ruby_functions(repo_path: Path):
 
 
 def _ruby_is_source(node, source: bytes) -> bool:
-    return bool(_RUBY_SOURCE.search(_text(source, node)))
+    return request_source_text("ruby", _text(source, node))
 
 
 def _ruby_call_name(call, source: bytes) -> str:

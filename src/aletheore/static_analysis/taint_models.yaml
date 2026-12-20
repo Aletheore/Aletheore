@@ -1099,3 +1099,75 @@ models:
       - pattern-either:
           - pattern: $VALUE.toInt()
           - pattern: $VALUE.toLong()
+runtime_models:
+  python:
+    common: ['\b(?:request|req)\s*\.\s*(?:args|form|values|json|data|GET|POST|FILES|COOKIES|query|params|body|query_params|path_params|view_args)\b', '\b(?:request|req)\s*\.\s*get_json\s*\(']
+    django: ['\brequest\s*\.\s*(?:GET|POST|FILES|COOKIES|body)\b', '\bkwargs\s*\[']
+    fastapi: ['\b(?:request|req)\s*\.\s*(?:query_params|path_params|headers|stream|json)\b']
+    flask: ['\brequest\s*\.\s*(?:args|form|values|view_args|files|json)\b']
+    starlette: ['\brequest\s*\.\s*(?:query_params|path_params|headers|stream|json)\b']
+    numeric-sanitizers: [int, float, decimal, Decimal]
+  javascript:
+    common: ['\b(?:req|request)\s*\.\s*(?:query|params|body|headers)\b', '\bctx\s*\.\s*request\s*\.\s*(?:query|body|headers)\b', '\b(?:event|evt)\s*\.\s*(?:queryStringParameters|pathParameters|body)\b', '\b(?:request|url)\s*\.\s*(?:nextUrl\s*\.\s*)?searchParams\b']
+    express: ['\breq\s*\.\s*(?:query|params|body|headers)\b']
+    fastify: ['\brequest\s*\.\s*(?:query|params|body|headers)\b']
+    hono: ['\b\w+\s*\.\s*req\s*\.\s*(?:query|param|json|header)\s*\(']
+    koa: ['\bctx\s*\.\s*(?:query|params|request\s*\.\s*(?:query|body))\b']
+    lambda: ['\b(?:event|evt)\s*\.\s*(?:queryStringParameters|pathParameters|body)\b']
+    nextjs: ['\b(?:request|req)\s*\.\s*(?:nextUrl\s*\.\s*searchParams|url\s*\.\s*searchParams)\b']
+    numeric-sanitizers: [Number, parseInt, parseFloat, BigInt]
+  java:
+    common: ['\b(?:request|req|httpRequest)\s*\.\s*(?:getParameter|getParameterValues|getHeader|getQueryString|getInputStream|getReader|getParameterMap)\s*\(', '\b(?:request|req)\s*\.\s*(?:queryParams|pathParams)\b']
+    jaxrs: ['@(?:QueryParam|PathParam|FormParam|HeaderParam)\b']
+    servlet: ['\b(?:request|req)\s*\.\s*(?:getParameter|getParameterValues|getHeader|getInputStream|getReader)\s*\(']
+    spring: ['@(?:RequestParam|PathVariable|RequestBody|RequestHeader)\b', '\b(?:request|req)\s*\.\s*(?:getParameter|getHeader)\s*\(']
+    numeric-sanitizers: [parseInt, parseLong, parseShort, parseByte, parseDouble, parseFloat, valueOf]
+    sanitizer-receivers:
+      parseInt: [Integer, java.lang.Integer]
+      parseLong: [Long, java.lang.Long]
+      parseShort: [Short]
+      parseByte: [Byte]
+      parseDouble: [Double]
+      parseFloat: [Float]
+      valueOf: [Integer, Long, Short, Byte, Double, Float, BigDecimal]
+  csharp:
+    common: ['\b(?:request|req|httpRequest)\s*\.\s*(?:Query|Form|RouteValues|Headers|Body)\b', '\bHttpContext\s*\.\s*Request\s*\.\s*(?:Query|Form|RouteValues|Headers|Body)\b']
+    aspnet: ['\[(?:FromQuery|FromRoute|FromForm|FromHeader|FromBody)\b', '\bHttpContext\s*\.\s*Request\b']
+    numeric-sanitizers: [Parse, TryParse, ToInt32, ToInt64, ToDecimal, ToDouble, ToSingle]
+    sanitizer-receivers:
+      Parse: [int, Int32, long, Int64, decimal, Decimal, Convert]
+      TryParse: [int, Int32, long, Int64, decimal, Decimal]
+      ToInt32: [Convert]
+      ToInt64: [Convert]
+      ToDecimal: [Convert]
+      ToDouble: [Convert]
+      ToSingle: [Convert]
+  go:
+    common: ['\b(?:r|req|request)\s*\.\s*(?:URL\s*\.\s*(?:Query|RawQuery)|Form|PostForm|PathValue)\b', '\b(?:c|ctx|context)\s*\.\s*(?:Query|QueryParam|Param|FormValue|PostForm)\s*\(']
+    echo: ['\b\w+\s*\.\s*(?:QueryParam|Param|FormValue|FormParams|Header)\s*\(']
+    fiber: ['\b\w+\s*\.\s*(?:Query|Params|BodyParser)\s*\(']
+    gin: ['\b\w+\s*\.\s*(?:Query|GetQuery|DefaultQuery|PostForm|Param|GetHeader)\s*\(']
+    net_http: ['\b(?:r|req|request)\s*\.\s*(?:URL\s*\.\s*(?:Query|RawQuery)|Form|PostForm|PathValue)\b']
+    numeric-sanitizers: [Atoi, ParseInt, ParseUint, ParseFloat]
+  php:
+    common: ['\$_(?:GET|POST|REQUEST|COOKIE|FILES)\b', '\bfilter_input\s*\(\s*INPUT_(?:GET|POST|COOKIE)\b', '\b(?:request|req)\s*(?:->|\.)\s*(?:query|request|input|all|get)\b']
+    laravel: ['\b(?:request|req)\s*->\s*(?:input|query|all|get)\b']
+  ruby:
+    common: ['\bparams\b', '\brequest\s*\.\s*(?:params|query_parameters|request_parameters)\b', '\b(?:request|req)\s*\.\s*(?:GET|POST)\b']
+    rails: ['\bparams\b', '\brequest\s*\.\s*(?:query_parameters|request_parameters)\b']
+    sinatra: ['\b(?:params|request\s*\.\s*(?:GET|POST))\b']
+  rust:
+    common: ['\b(?:request|req)\s*\.\s*(?:query_string|uri|path|method)\b', '\b(?:params|query_params|path_params)\s*\.']
+    actix: ['\b(?:Query|Path|Form)\s*<', '\b(?:query|path|form)\s*:\s*(?:Query|Path|Form)\b']
+    axum: ['\b(?:Query|Path|Form)\s*\(', '\b(?:query|path|form)\s*:\s*(?:Query|Path|Form)\b']
+  kotlin:
+    common: ['\b(?:call|request)\s*\.\s*(?:request\s*\.\s*)?(?:queryParameters|pathParameters|headers|receive)\b', '\bintent\s*\.\s*(?:getStringExtra|getIntExtra|getData)\s*\(']
+    android: ['\bintent\s*\.\s*(?:getStringExtra|getIntExtra|getData)\s*\(']
+    ktor: ['\bcall\s*\.\s*request\s*\.\s*(?:queryParameters|headers)\b', '\bcall\s*\.\s*receive\s*(?:<[^>]+>)?\s*\(']
+    spring: ['@(?:RequestParam|PathVariable|RequestBody|RequestHeader)\b']
+  swift:
+    common: ['\b(?:request|req)\s*\.\s*(?:url|query|httpBody|allHTTPHeaderFields)\b', '\b(?:queryItems|pathParameters|routeParameters)\b', '@(?:Query|Path|Body|Header)\b']
+    kitura: ['\brequest\s*\.\s*(?:queryParameters|urlParameters|body)\b']
+    vapor: ['\b(?:req|request)\s*\.\s*(?:query|parameters|content)\b']
+  c_cpp:
+    common: ['\b(?:getenv|secure_getenv|read|pread|recv|recvfrom|fgets|fread|gets|scanf|fscanf)\s*\(']

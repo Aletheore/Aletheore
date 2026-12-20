@@ -1,0 +1,62 @@
+"""Runtime access to shared language/framework taint models.
+
+The YAML registry is also consumed by the Semgrep rule materializer. Keeping
+graph source detection on that same data prevents the two scanner paths from
+drifting as framework coverage changes.
+"""
+
+from __future__ import annotations
+
+import re
+from functools import lru_cache
+from pathlib import Path
+
+import yaml
+
+
+@lru_cache(maxsize=1)
+def _runtime_models() -> dict:
+    path = Path(__file__).with_name("taint_models.yaml")
+    document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    models = document.get("runtime_models")
+    if not isinstance(models, dict):
+        raise ValueError(f"taint model registry has no runtime_models mapping: {path}")
+    return models
+
+
+def _language_key(language: str) -> str:
+    key = language.casefold()
+    if key in {"javascript", "typescript", "js", "ts"}:
+        return "javascript"
+    if key in {"c", "cpp", "c++"}:
+        return "c_cpp"
+    return key
+
+
+def request_source_text(language: str, text: str, framework: str | None = None) -> bool:
+    """Return whether text contains a modeled request or external input source.
+
+    When framework is absent, every framework model for the language is
+    included. This suits graph callers that know a handler is reachable but
+    do not have reliable framework metadata.
+    """
+    models = _runtime_models().get(_language_key(language), {})
+    selected = [models.get("common", [])]
+    if framework is not None:
+        selected.append(models.get(framework.casefold().replace("-", "_"), []))
+    else:
+        selected.extend(patterns for name, patterns in models.items()
+                        if name not in {"common", "numeric-sanitizers", "sanitizer-receivers"})
+    return any(re.search(pattern, text, re.IGNORECASE)
+               for patterns in selected for pattern in patterns)
+
+
+def is_numeric_sanitizer(language: str, name: str, receiver: str = "") -> bool:
+    """Check a numeric conversion against the language-specific sanitizer model."""
+    models = _runtime_models().get(_language_key(language), {})
+    if name not in models.get("numeric-sanitizers", []):
+        return False
+    receiver_models = models.get("sanitizer-receivers", {}).get(name)
+    if receiver_models is None:
+        return True
+    return receiver.rsplit(".", 1)[-1] in receiver_models

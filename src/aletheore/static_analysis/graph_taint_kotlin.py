@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 from aletheore.call_edges.model import CallEdge, CallGraph
@@ -23,13 +22,8 @@ from aletheore.static_analysis.graph_taint import (
     _text,
     _walk,
 )
+from aletheore.static_analysis.graph_taint_models import request_source_text
 
-_KOTLIN_SOURCE = re.compile(
-    r"(?:\b(?:call|request)\s*\.\s*(?:request\s*\.\s*)?(?:queryParameters|pathParameters|headers|receive)\b"
-    r"|@(?:RequestParam|PathVariable|RequestBody|QueryParam|HeaderParam)\b"
-    r"|\bintent\s*\.\s*(?:getStringExtra|getIntExtra|getData)\s*\()",
-    re.IGNORECASE,
-)
 _KOTLIN_SQL_SINKS = {"execSQL", "rawQuery", "query", "executeQuery", "executeUpdate", "prepareStatement", "exec", "createQuery"}
 
 
@@ -89,7 +83,7 @@ def _kotlin_functions(repo_path: Path):
 
 
 def _kotlin_is_source(node, source: bytes) -> bool:
-    return bool(_KOTLIN_SOURCE.search(_text(source, node)))
+    return request_source_text("kotlin", _text(source, node))
 
 
 def _kotlin_call_name(call, source: bytes) -> str:
@@ -175,7 +169,7 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
         if params is not None:
             for parameter in params.named_children:
                 ident = next((item for item in parameter.children if item.type == "identifier"), None)
-                if ident is not None and _KOTLIN_SOURCE.search(_text(root.source, parameter)):
+                if ident is not None and request_source_text("kotlin", _text(root.source, parameter)):
                     annotated.add(_text(root.source, ident))
         seeds = route_params | annotated
         if not sources and not seeds:

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 from tree_sitter import Parser
@@ -24,15 +23,10 @@ from aletheore.static_analysis.graph_taint import (
     _text,
     _walk,
 )
+from aletheore.static_analysis.graph_taint_models import is_numeric_sanitizer, request_source_text
 
 _GO_FUNCTIONS = {"function_declaration", "method_declaration"}
-_GO_SOURCE = re.compile(
-    r"(?:\b(?:r|req|request)\s*\.\s*(?:URL\s*\.\s*(?:Query|RawQuery)|Form|PostForm|PathValue)\b"
-    r"|\b(?:c|ctx|context)\s*\.\s*(?:Query|QueryParam|Param|FormValue|PostForm)\s*\()",
-    re.IGNORECASE,
-)
 _GO_SQL_SINKS = {"Query", "QueryContext", "QueryRow", "QueryRowContext", "Exec", "ExecContext", "Prepare", "PrepareContext", "Raw"}
-_GO_SANITIZERS = {"Atoi", "ParseInt", "ParseUint", "ParseFloat"}
 
 
 def _go_function_name(node, source: bytes) -> str:
@@ -105,14 +99,14 @@ def _go_functions(repo_path: Path):
 
 
 def _go_is_source(node, source: bytes) -> bool:
-    return bool(_GO_SOURCE.search(_text(source, node)))
+    return request_source_text("go", _text(source, node))
 
 
 def _go_is_sanitized(node, source: bytes) -> bool:
     if node.type != "call_expression":
         return False
     function = node.child_by_field_name("function")
-    return _text(source, function).rsplit(".", 1)[-1] in _GO_SANITIZERS
+    return is_numeric_sanitizer("go", _text(source, function).rsplit(".", 1)[-1])
 
 
 def _go_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None) -> set[str]:

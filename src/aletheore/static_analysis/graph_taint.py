@@ -18,20 +18,15 @@ from tree_sitter import Language, Node, Parser
 from aletheore.call_edges.model import CallGraph, CallEdge
 from aletheore.safe_io import read_bytes_or_none
 from aletheore.scanner.graph import _iter_source_files
+from aletheore.static_analysis.graph_taint_models import is_numeric_sanitizer, request_source_text
 
 _MAX_PYTHON_FILES = 5_000
 _MAX_PYTHON_FILE_BYTES = 2 * 1024 * 1024
 _MAX_AST_NODES_PER_FILE = 500_000
 _MAX_CALL_EDGES = 100_000
 _MAX_FLOW_STATES = 100_000
-_REQUEST_SOURCE = re.compile(
-    r"(?:\b(?:request|req)\s*\.\s*(?:args|form|values|json|data|GET|POST|query|params|body|query_params|path_params)\b"
-    r"|\b(?:request|req)\s*\.\s*get_json\s*\()",
-    re.IGNORECASE,
-)
 _SQL_LITERAL = re.compile(r"\b(?:SELECT|INSERT|UPDATE|DELETE|REPLACE|ALTER|DROP|CREATE)\b", re.IGNORECASE)
 _SQL_SINKS = {"execute", "executemany", "executescript", "query", "raw", "executesql", "exec_driver_sql"}
-_NUMERIC_SANITIZERS = {"int", "float", "decimal", "Decimal"}
 _CALLABLES = {"function_definition", "async_function_definition"}
 _ROUTE_PARAMETER = re.compile(
     r"\{(?:[A-Za-z_]\w*:)?([A-Za-z_]\w*)\}"
@@ -150,7 +145,7 @@ def _functions(repo_path: Path) -> tuple[dict[tuple[str, str], list[_Function]],
 
 
 def _is_request_source(node: Node, source: bytes) -> bool:
-    return bool(_REQUEST_SOURCE.search(_text(source, node)))
+    return request_source_text("python", _text(source, node))
 
 
 def _contains_identifier(node: Node, source: bytes, names: set[str]) -> bool:
@@ -162,7 +157,7 @@ def _is_sanitized(node: Node, source: bytes) -> bool:
         return False
     function = node.child_by_field_name("function")
     name = _text(source, function).rsplit(".", 1)[-1]
-    return name in _NUMERIC_SANITIZERS
+    return is_numeric_sanitizer("python", name)
 
 
 def _tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None) -> set[str]:

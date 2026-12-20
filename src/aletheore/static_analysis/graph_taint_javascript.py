@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 from tree_sitter import Parser
@@ -28,17 +27,13 @@ from aletheore.static_analysis.graph_taint import (
     _text,
     _walk,
 )
+from aletheore.static_analysis.graph_taint_models import is_numeric_sanitizer, request_source_text
 
 _JS_EXTENSIONS = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"}
 _JS_FUNCTIONS = {
     "function_declaration", "function_expression", "generator_function",
     "generator_function_declaration", "arrow_function", "method_definition",
 }
-_JS_SOURCE = re.compile(
-    r"(?:\b(?:req|request)\s*\.\s*(?:query|params|body)\b"
-    r"|\bctx\s*\.\s*request\s*\.\s*(?:query|body)\b)",
-    re.IGNORECASE,
-)
 
 
 def _walk_js_scope(node):
@@ -141,14 +136,15 @@ def _js_functions(repo_path: Path):
 
 
 def _js_is_source(node, source: bytes) -> bool:
-    return bool(_JS_SOURCE.search(_text(source, node)))
+    return request_source_text("javascript", _text(source, node))
 
 
 def _js_is_sanitized(node, source: bytes) -> bool:
     if node.type != "call_expression":
         return False
     function = node.child_by_field_name("function")
-    return _text(source, function).rsplit(".", 1)[-1] in {"Number", "parseInt", "parseFloat", "BigInt"}
+    name = _text(source, function).rsplit(".", 1)[-1]
+    return is_numeric_sanitizer("javascript", name)
 
 
 def _js_assignments(function: _Function):

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 from tree_sitter import Parser
@@ -24,17 +23,11 @@ from aletheore.static_analysis.graph_taint import (
     _text,
     _walk,
 )
+from aletheore.static_analysis.graph_taint_models import is_numeric_sanitizer, request_source_text
 
 _JAVA_FUNCTIONS = {"method_declaration", "constructor_declaration"}
 _JAVA_SCOPE_BOUNDARIES = _JAVA_FUNCTIONS | {"lambda_expression", "class_body"}
 _JAVA_SQL_SINKS = {"execute", "executeQuery", "executeUpdate", "executeLargeUpdate", "addBatch", "prepareStatement", "createQuery", "createNativeQuery"}
-_JAVA_SOURCE = re.compile(
-    r"(?:\b(?:request|req|httpRequest)\s*\.\s*(?:getParameter|getParameterValues|getHeader|getQueryString|getInputStream|getReader)\s*\("
-    r"|\b(?:request|req)\s*\.\s*(?:getParameterMap|queryParams|pathParams)\b)",
-    re.IGNORECASE,
-)
-_JAVA_ANNOTATED_SOURCE = re.compile(r"@(?:RequestParam|QueryParam|FormParam|HeaderParam|PathVariable)\b")
-_JAVA_NUMERIC_SANITIZERS = {"parseInt", "parseLong", "parseShort", "parseByte", "parseDouble", "parseFloat", "valueOf"}
 
 
 def _walk_java_scope(node):
@@ -116,7 +109,7 @@ def _java_functions(repo_path: Path):
 
 
 def _java_is_source(node, source: bytes) -> bool:
-    return bool(_JAVA_SOURCE.search(_text(source, node)))
+    return request_source_text("java", _text(source, node))
 
 
 def _java_is_sanitized(node, source: bytes) -> bool:
@@ -125,7 +118,7 @@ def _java_is_sanitized(node, source: bytes) -> bool:
     name = _java_name(node, source)
     obj = node.child_by_field_name("object")
     owner = _text(source, obj)
-    return name in _JAVA_NUMERIC_SANITIZERS and owner in {"Integer", "Long", "Short", "Byte", "Double", "Float", "BigDecimal", "java.lang.Integer", "java.lang.Long"}
+    return is_numeric_sanitizer("java", name, owner)
 
 
 def _java_arguments(node, source: bytes) -> list:
@@ -218,7 +211,7 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
         if params_node is not None:
             for parameter in params_node.named_children:
                 name = parameter.child_by_field_name("name")
-                if name is not None and _JAVA_ANNOTATED_SOURCE.search(_text(root.source, parameter)):
+                if name is not None and request_source_text("java", _text(root.source, parameter)):
                     annotated_sources.add(_text(root.source, name))
         route_params = _route_parameter_names(root, endpoints)
         body = root.node.child_by_field_name("body")

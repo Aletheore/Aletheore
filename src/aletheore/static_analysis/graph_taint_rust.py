@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 from tree_sitter import Parser
@@ -24,13 +23,9 @@ from aletheore.static_analysis.graph_taint import (
     _text,
     _walk,
 )
+from aletheore.static_analysis.graph_taint_models import request_source_text
 
 _RUST_FUNCTIONS = {"function_item"}
-_RUST_SOURCE = re.compile(
-    r"(?:\b(?:request|req)\s*\.\s*(?:query_string|uri|path|method)\b"
-    r"|\b(?:params|query_params|path_params)\s*\.)",
-    re.IGNORECASE,
-)
 _RUST_SQL_SINKS = {"query", "query_as", "query_one", "query_opt", "execute", "execute_many", "raw", "from_sql"}
 
 
@@ -112,7 +107,7 @@ def _rust_functions(repo_path: Path):
 
 
 def _rust_is_source(node, source: bytes) -> bool:
-    return bool(_RUST_SOURCE.search(_text(source, node)))
+    return request_source_text("rust", _text(source, node))
 
 
 def _rust_call_name(call, source: bytes) -> str:

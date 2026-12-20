@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 from tree_sitter import Parser
@@ -24,16 +23,10 @@ from aletheore.static_analysis.graph_taint import (
     _text,
     _walk,
 )
+from aletheore.static_analysis.graph_taint_models import is_numeric_sanitizer, request_source_text
 
 _CSHARP_FUNCTIONS = {"method_declaration", "constructor_declaration"}
-_CSHARP_SOURCE = re.compile(
-    r"(?:\b(?:request|req|httpRequest)\s*\.\s*(?:Query|Form|RouteValues|Headers|Body)\b"
-    r"|\bHttpContext\s*\.\s*Request\s*\.\s*(?:Query|Form|RouteValues|Headers|Body)\b)",
-    re.IGNORECASE,
-)
-_CSHARP_ANNOTATED_SOURCE = re.compile(r"\[(?:FromQuery|FromRoute|FromForm|FromHeader|FromBody)\b")
 _CSHARP_SQL_SINKS = {"ExecuteSqlRaw", "FromSqlRaw", "ExecuteSqlCommand", "ExecuteSqlCommandAsync", "SqlQueryRaw"}
-_CSHARP_SANITIZERS = {"Parse", "TryParse", "ToInt32", "ToInt64", "ToDecimal", "ToDouble", "ToSingle"}
 
 
 def _csharp_name(node, source: bytes) -> str:
@@ -116,7 +109,7 @@ def _csharp_functions(repo_path: Path):
 
 
 def _csharp_is_source(node, source: bytes) -> bool:
-    return bool(_CSHARP_SOURCE.search(_text(source, node)))
+    return request_source_text("csharp", _text(source, node))
 
 
 def _csharp_is_sanitized(node, source: bytes) -> bool:
@@ -124,7 +117,8 @@ def _csharp_is_sanitized(node, source: bytes) -> bool:
         return False
     function = node.child_by_field_name("function")
     name = _csharp_name(node, source)
-    return name in _CSHARP_SANITIZERS and _text(source, function).split(".", 1)[0] in {"int", "Int32", "long", "Int64", "decimal", "Decimal", "Convert"}
+    receiver = _text(source, function).split(".", 1)[0]
+    return is_numeric_sanitizer("csharp", name, receiver)
 
 
 def _csharp_arguments(node):
@@ -210,7 +204,7 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
         if params is not None:
             for parameter in params.named_children:
                 name = parameter.child_by_field_name("name")
-                if name is not None and _CSHARP_ANNOTATED_SOURCE.search(_text(root.source, parameter)):
+                if name is not None and request_source_text("csharp", _text(root.source, parameter)):
                     annotated.add(_text(root.source, name))
         seeds = route_params | annotated
         if not sources and not seeds:

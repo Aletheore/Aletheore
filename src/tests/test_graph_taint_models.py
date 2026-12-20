@@ -1,0 +1,48 @@
+import pytest
+
+from aletheore.static_analysis.graph_taint_models import is_numeric_sanitizer, request_source_text
+
+
+@pytest.mark.parametrize(
+    ("language", "framework", "source"),
+    [
+        ("python", "flask", "request.view_args['id']"),
+        ("python", "django", "request.GET['id']"),
+        ("python", "fastapi", "request.path_params['id']"),
+        ("javascript", "express", "req.params.id"),
+        ("typescript", "koa", "ctx.request.body"),
+        ("javascript", "nextjs", "request.nextUrl.searchParams"),
+        ("java", "spring", "@RequestParam String id"),
+        ("java", "servlet", "request.getParameter(\"id\")"),
+        ("csharp", "aspnet", "[FromQuery] string id"),
+        ("go", "gin", "c.Query(\"id\")"),
+        ("go", "net_http", "r.URL.Query()"),
+        ("php", "common", "$_GET['id']"),
+        ("ruby", "rails", "params[:id]"),
+        ("rust", "axum", "Query(id): Query<Item>"),
+        ("kotlin", "ktor", "call.request.queryParameters"),
+        ("swift", "vapor", "req.query"),
+        ("swift", "common", "@Query(\"id\") var id: String"),
+        ("c", "common", "recv(fd, buffer, size, 0)"),
+        ("cpp", "common", "std::getenv(\"INPUT\")"),
+    ],
+)
+def test_shared_framework_models_recognize_request_sources(language, framework, source):
+    assert request_source_text(language, source, framework)
+    assert request_source_text(language, source)
+
+
+@pytest.mark.parametrize(
+    ("language", "name", "receiver", "expected"),
+    [
+        ("python", "int", "", True),
+        ("javascript", "parseInt", "", True),
+        ("java", "parseInt", "Integer", True),
+        ("java", "parseInt", "UntrustedHelper", False),
+        ("csharp", "Parse", "int", True),
+        ("go", "ParseInt", "strconv", True),
+        ("ruby", "to_i", "", False),
+    ],
+)
+def test_shared_numeric_sanitizer_models_are_language_scoped(language, name, receiver, expected):
+    assert is_numeric_sanitizer(language, name, receiver) is expected

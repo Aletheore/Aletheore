@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 from tree_sitter import Parser
@@ -19,12 +18,16 @@ from aletheore.static_analysis.graph_taint import (
     _text,
     _walk,
 )
+from aletheore.static_analysis.graph_taint_models import request_source_text
 
 _C_EXTENSIONS = {".c", ".h"}
 _CPP_EXTENSIONS = {".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx"}
 _INPUT_CALLS = {"getenv", "secure_getenv", "read", "pread", "recv", "recvfrom", "fgets", "fread", "gets", "scanf", "fscanf"}
 _BUFFER_SINKS = {"strcpy", "strcat", "sprintf", "vsprintf", "memcpy", "memmove", "bcopy", "gets"}
-_SOURCE_TEXT = re.compile(r"\b(?:getenv|secure_getenv|read|pread|recv|recvfrom|fgets|fread|gets|scanf|fscanf)\s*\(")
+
+
+def _is_external_source(text: str) -> bool:
+    return request_source_text("c_cpp", text)
 
 
 def _function_declarator(node):
@@ -144,7 +147,7 @@ def _source_buffers(function: dict) -> tuple[set[str], int | None]:
             names.update(_text(function["source"], item) for item in _walk(args[output_index]) if item.type == "identifier")
     for assignment in function["assignments"]:
         right = assignment.child_by_field_name("right") or assignment.child_by_field_name("value")
-        if right is None or not _SOURCE_TEXT.search(_text(function["source"], right)):
+        if right is None or not _is_external_source(_text(function["source"], right)):
             continue
         left = assignment.child_by_field_name("left") or assignment.child_by_field_name("declarator")
         ident = _decl_identifier(left)
@@ -165,7 +168,7 @@ def _tainted_names(function: dict, seeds: set[str], before: int | None = None) -
         if ident is None or right is None:
             continue
         name = _text(function["source"], ident)
-        if _SOURCE_TEXT.search(_text(function["source"], right)) or _contains(right, function["source"], names):
+        if _is_external_source(_text(function["source"], right)) or _contains(right, function["source"], names):
             names.add(name)
         else:
             names.discard(name)
@@ -264,7 +267,7 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                     parameter for index, parameter in enumerate(target["parameters"])
                     if index < len(args) and (
                         _contains(args[index], current["source"], tainted)
-                        or bool(_SOURCE_TEXT.search(_text(current["source"], args[index])))
+                        or _is_external_source(_text(current["source"], args[index]))
                     )
                 }
                 if transferred:
