@@ -2858,6 +2858,17 @@ and `git diff --check` passed. This pass does not prove containment through
 custom path helpers or link constructor-based `File`/stream sinks; it remains
 a low-confidence candidate.
 
+### Aletheore-native Ruby cross-file path candidate (2026-12-21)
+
+The native Ruby route graph now follows route parameters through resolved
+cross-file calls into common `File` and `Pathname` read, write, and metadata
+operations. Findings carry CWE-22 and map to CLI
+`request-input-to-path-traversal`. Assignments through `File.basename` use the
+shared sanitizer registry. Positive, safe-control, and CLI integration cases
+passed with the graph and shared-model suites (**155 passed**); Ruff, YAML
+parsing, and `git diff --check` passed. This pass does not track path aliases
+or custom containment wrappers and remains a low-confidence candidate.
+
 ### Aletheore-native Go cross-file path candidate (2026-12-21)
 
 The native Go route graph now follows route parameters through resolved calls

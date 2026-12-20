@@ -481,6 +481,7 @@ def annotate_route_reachable_findings(
                             "javascript-graph-cross-file-path-traversal",
                             "java-graph-cross-file-path-traversal",
                             "go-graph-cross-file-path-traversal",
+                            "ruby-graph-cross-file-path-traversal",
                         }
                         else "request-input-to-sql"
                     ),
