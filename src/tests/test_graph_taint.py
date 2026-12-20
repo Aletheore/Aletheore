@@ -5,7 +5,7 @@ from aletheore.call_edges.model import CallEdge, CallGraph
 from aletheore.scanner.graph import build_module_graph
 from aletheore.static_analysis import annotate_route_reachable_findings
 from aletheore.static_analysis.graph_taint import find_python_graph_sql_candidates
-from aletheore.static_analysis.graph_taint_javascript import find_javascript_graph_sql_candidates
+from aletheore.static_analysis.graph_taint_javascript import find_javascript_graph_sql_candidates, _js_functions, _js_ssrf_sink
 from aletheore.static_analysis.graph_taint_java import find_java_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_csharp import find_csharp_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_go import find_go_graph_sql_candidates
@@ -309,6 +309,43 @@ def test_javascript_graph_taint_follows_request_input_to_cross_file_dynamic_sql(
     assert finding["path"] == "db.js" and finding["line"] == 1
 
 
+def test_javascript_graph_taint_follows_request_input_to_cross_file_fetch_url(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { fetchUrl } = require("./db");\nfunction handler(req) { fetchUrl(req.query.url); }\n',
+        'async function fetchUrl(url) { return fetch(url); }\nmodule.exports = { fetchUrl };\n',
+    )
+    functions, _ = _js_functions(repo)
+    assert _js_ssrf_sink(functions[("db.js", "fetchUrl")][0], functions[("db.js", "fetchUrl")][0].calls[0], {"url"})
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/proxy"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "javascript-graph-cross-file-ssrf"
+    assert finding["cwe"] == ["CWE-918"]
+    assert finding["path"] == "db.js" and finding["line"] == 1
+
+
+def test_typescript_graph_taint_keeps_fixed_fetch_url_quiet(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".ts",
+        'import { fetchUrl } from "./db";\nexport function handler(req: RequestLike) { fetchUrl(req.query.url); }\n',
+        'export async function fetchUrl(_url: string) { return fetch("https://api.example.test/status"); }\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["typescript"]),
+        [{"file": "app.ts", "handler": "handler", "path": "/proxy"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
 def test_typescript_graph_taint_keeps_parameterized_sql_quiet(tmp_path):
     repo = _js_repo(
         tmp_path, ".ts",
@@ -343,6 +380,26 @@ def test_javascript_graph_taint_is_integrated_into_route_annotation(tmp_path):
     assert finding["tool"] == "aletheore_graph"
     assert finding["path"] == "db.js"
     assert evidence["dataflow_paths"][0]["category"] == "request-input-to-sql"
+
+
+def test_javascript_graph_ssrf_is_integrated_into_dataflow_paths(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { fetchUrl } = require("./db");\nfunction handler(req) { fetchUrl(req.query.url); }\n',
+        'async function fetchUrl(url) { return fetch(url); }\nmodule.exports = { fetchUrl };\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, [{"file": "app.js", "handler": "handler", "path": "/proxy"}],
+        repo, build_call_graph(repo, ["javascript"]),
+    )
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "javascript-graph-cross-file-ssrf"
+    path, = evidence["dataflow_paths"]
+    assert path["category"] == "request-input-to-ssrf"
 
 
 def test_python_graph_taint_seeds_framework_path_parameter_handler_argument(tmp_path):

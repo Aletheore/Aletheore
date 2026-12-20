@@ -443,7 +443,10 @@ def annotate_route_reachable_findings(
                     "rule_id": finding["rule_id"],
                     "category": (
                         "request-input-to-ssrf"
-                        if finding.get("rule_id") == "python-graph-cross-file-ssrf"
+                        if finding.get("rule_id") in {
+                            "python-graph-cross-file-ssrf",
+                            "javascript-graph-cross-file-ssrf",
+                        }
                         else "request-input-to-sql"
                     ),
                     "source": finding["flow_source"],

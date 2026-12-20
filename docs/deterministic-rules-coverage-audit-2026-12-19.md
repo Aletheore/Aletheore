@@ -2633,3 +2633,14 @@ tests pass as part of the graph-taint, model, and orchestrator selection
 (**111 passed**); Ruff and `git diff --check` pass. This remains a LOW-confidence
 candidate: the pass does not model destination allowlists, redirects, DNS/IP
 resolution, aliases, or every HTTP client, so it cannot establish exploitability.
+
+### Aletheore-native cross-file JavaScript and TypeScript SSRF candidates (2026-12-21)
+
+Extended the same route and resolved-call analysis to JavaScript and TypeScript
+outbound `fetch`, Axios, and Node HTTP(S) method calls. Tainted request URLs
+produce CWE-918 candidates with the call path and `request-input-to-ssrf`
+dataflow category; fixed URL values stay quiet. The positive JavaScript and
+negative TypeScript cases, integration coverage, Python graph tests, model
+tests, and orchestrator tests pass (**114 passed**). Ruff and `git diff
+--check` pass. Framework aliases, redirects, DNS/IP resolution, URL objects,
+and other clients remain outside this bounded analysis.
