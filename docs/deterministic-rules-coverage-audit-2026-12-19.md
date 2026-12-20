@@ -2275,3 +2275,12 @@ argument of `URLSession.data(from:)` across a uniquely resolved helper. The
 synthetic fixture verifies the framework sink and excludes a custom `data`
 method. Findings are candidate CWE-918 paths, pending live Joern and
 held-out-repository validation.
+
+### Go Joern cross-function request-to-net/http URLs (2026-12-20)
+
+The Go Joern data-flow query now checks first URL arguments to resolved
+`net/http` `Get`, `Head`, `Post`, and `PostForm` calls in addition to its
+existing command sinks. The scanner maps these paths to CWE-918, and a mocked
+Joern integration test verifies that category and CWE metadata survive
+normalization. The local test does not compile or execute the Joern Scala
+query; live Joern validation remains necessary.

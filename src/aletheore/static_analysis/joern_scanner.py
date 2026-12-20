@@ -56,7 +56,7 @@ def _store_dataflow_paths(repo_path: Path, paths: list[dict]) -> None:
         "coverage": {
             **data.get("coverage", {}),
             "joern_paths_imported": len(paths),
-            "joern_scope": "Go HTTP-to-command; JavaScript/TypeScript request-to-shell and HTTP-client URLs; Java servlet request-to-URL construction, Spring RestTemplate URLs, SQL and process execution; PHP request-to-cURL/Guzzle URLs and shell functions; Ruby request-to-Net::HTTP/URI URLs and Kernel/IO shell functions; C/C++ request-to-system/popen; Swift Vapor request-to-URLSession URLs and Darwin/Glibc shell functions; C# request-to-HttpClient URLs and Process.Start arguments; Kotlin Ktor request-to-HttpClient URLs and Runtime.exec/ProcessBuilder; Rust request-to-reqwest URLs and process executable selection; Python request-to-HTTP-client URLs, shell and SQL; and C/C++/C#/Python/Java/JavaScript/TypeScript/Kotlin/PHP/Ruby/Rust/Swift request-to-SQL graph-reachable candidate flows",
+            "joern_scope": "Go HTTP-to-command and net/http URL; JavaScript/TypeScript request-to-shell and HTTP-client URLs; Java servlet request-to-URL construction, Spring RestTemplate URLs, SQL and process execution; PHP request-to-cURL/Guzzle URLs and shell functions; Ruby request-to-Net::HTTP/URI URLs and Kernel/IO shell functions; C/C++ request-to-system/popen; Swift Vapor request-to-URLSession URLs and Darwin/Glibc shell functions; C# request-to-HttpClient URLs and Process.Start arguments; Kotlin Ktor request-to-HttpClient URLs and Runtime.exec/ProcessBuilder; Rust request-to-reqwest URLs and process executable selection; Python request-to-HTTP-client URLs, shell and SQL; and C/C++/C#/Python/Java/JavaScript/TypeScript/Kotlin/PHP/Ruby/Rust/Swift request-to-SQL graph-reachable candidate flows",
         },
     }
     temporary = target.with_suffix(".json.tmp")
@@ -263,10 +263,17 @@ def _check_joern_go(repo_path: Path, timeout: int) -> dict:
                         location["line"] = node["line"]
                     normalized.append(location)
                 if len(normalized) >= 2:
+                    category = row.get("category", "go-http-command-flow")
+                    is_ssrf = category == "go-http-input-to-ssrf-url"
                     candidate = {
-                        "tool": "joern", "rule_id": row.get("category", "go-http-command-flow"),
-                        "rule_name": "HTTP input reaches command execution", "level": "warning",
-                        "message": "A source-to-sink data-flow path connects an HTTP input to command execution.",
+                        "tool": "joern", "rule_id": category,
+                        "rule_name": "HTTP input reaches a Go HTTP client URL" if is_ssrf else "HTTP input reaches command execution",
+                        "level": "warning",
+                        "message": (
+                            "A source-to-sink data-flow path connects an HTTP input to a Go HTTP client URL."
+                            if is_ssrf else "A source-to-sink data-flow path connects an HTTP input to command execution."
+                        ),
+                        **({"cwe": "CWE-918"} if is_ssrf else {}),
                         "source": normalized[0], "hops": normalized[1:-1], "sink": normalized[-1],
                         "confidence": "matched", "evidence_type": "static",
                     }
