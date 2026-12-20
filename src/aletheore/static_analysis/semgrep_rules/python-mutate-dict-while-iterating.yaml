@@ -1,0 +1,24 @@
+rules:
+  - id: python-mutate-dict-while-iterating
+    languages: [python]
+    severity: INFO
+    metadata:
+      category: correctness
+      confidence: MEDIUM
+      fix: "Iterate over a snapshot such as list(mapping) or defer key removals until after the loop."
+      references: ["https://docs.python.org/3/library/stdtypes.html#dictionary-view-objects"]
+    message: >-
+      This loop removes keys from the dictionary it iterates over. Deleting a
+      key can raise RuntimeError or skip entries; iterate over a snapshot or
+      defer removals until after the loop.
+    pattern-either:
+      - patterns:
+          - pattern: del $MAPPING[$KEY]
+          - pattern-inside: |
+              for $ITER in $MAPPING:
+                ...
+      - patterns:
+          - pattern: $MAPPING.pop(...)
+          - pattern-inside: |
+              for $ITER in $MAPPING:
+                ...
