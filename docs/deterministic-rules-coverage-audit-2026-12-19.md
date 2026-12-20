@@ -150,9 +150,9 @@ runs and one CWE-Bench Java vulnerable/fixed path-traversal pair. The historical
 findings. The 418-rule scan at `01335a6f` reports 61.7% case-level precision
 and 21.2% recall over 2,614 eligible cases. The 419-rule scan at `7901095f`,
 before the latest Java SQL source/sink expansions, reports 60.2% precision and
-24.8% recall (331 TP, 219 FP, 1,001 FN, 1,063 TN). The latest full scan at
+24.8% recall (331 TP, 219 FP, 1,001 FN, 1,063 TN). The prior full scan at
 `ba810cfe` reports 60.6% precision and 30.8% recall (410 TP, 267 FP, 922 FN,
-1,015 TN). The latest 419-rule scan at `03e90034` reports 62.2% precision and
+1,015 TN). The prior 419-rule scan at `03e90034` reports 62.2% precision and
 37.2% recall (495 TP, 301 FP, 837 FN, 981 TN), with zero scan errors or
 timeouts. Focused profiles report 83.5% SQL recall (62.4% precision) at
 `ba810cfe`, 36.8% path-traversal recall (52.7% precision) at `14e721d4`, and
@@ -166,6 +166,19 @@ policy findings, one potential portability issue, four contextual/benign
 matches, and 31 unconfirmed hints. Its conservative confirmed lower bound is
 28%, below the target; the snapshots were used during development and the
 sample is not held out. No rule is promoted from this evidence.
+
+The 464-rule catalog at PR #1942 head `0071a832e8e7dd8d2e081428260fabd452268e24`
+was subsequently rescored on the same OWASP snapshot. It produced 495 TP,
+301 FP, 837 FN, and 981 TN across 2,614 eligible cases (62.2% precision,
+37.2% recall, 76.5% specificity, 46.5% F1); 126 cases were unscorable. The
+scan had 2,287 findings, 79 applicable rules, and zero Semgrep errors or
+timeouts. SQL injection accounts for 137 safe-case alerts, while command
+injection has 49 and path traversal 44. Exact catalog and scan hashes,
+per-CWE counts, and reproduction details are in
+`benchmarks/deterministic-sast-corpora/OWASP_BENCHMARK_JAVA_2026-12-19.md`.
+The case-level aggregate is unchanged from the earlier 419-rule run on this
+corpus. This remains development evidence on the inspected planted corpus,
+not held-out precision or grounds for promoting any rule.
 
 Do not download or execute third-party benchmark applications in normal test
 runs. Keep corpus acquisition and scoring opt-in, pin revisions and licenses,
