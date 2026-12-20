@@ -1534,6 +1534,18 @@ This macOS run verifies the generated 100,000-file corpus and bounded child
 process behavior, but not the Linux-only 2 GB address-space limit; the
 dedicated CI run is still needed for that platform-specific bound.
 
+### Hostile-corpus preflight and current release-gate rerun (2026-12-20)
+
+The current corpus initially failed before the main scan because its direct
+Semgrep document-validation subprocess passed raw rules containing shared
+taint-model placeholders. It now calls the same `materialize_semgrep_rules`
+step as the production scanner before validating malformed OpenAPI, GraphQL,
+protobuf, and Terraform documents. The complete opt-in hostile corpus then
+passed on macOS in **256.35 seconds**, including its 100,000-file repository,
+resource-bounded child scan, and explicit path/skip assertions. This run does
+not prove the Linux-only address-space cap; CI remains authoritative for that
+limit.
+
 A third review found 11 weak-PRNG hits: synthetic finding-data generation and
 decorative UI shuffle randomness. That rule now requires a same-line
 security-sensitive name, and a focused rerun produced zero findings. This

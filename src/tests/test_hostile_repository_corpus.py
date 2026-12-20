@@ -188,8 +188,9 @@ import tempfile
 from pathlib import Path
 from aletheore.evidence import scan_repository
 from aletheore.static_analysis.openapi_contract_scanner import check_openapi_contracts
-from aletheore.static_analysis.semgrep_scanner import _CUSTOM_RULES_DIR
+from aletheore.static_analysis.semgrep_scanner import _CUSTOM_RULES_DIR, _TAINT_MODELS_PATH
 from aletheore.static_analysis.structured_syntax_scanner import check_structured_syntax
+from aletheore.static_analysis.taint_models import materialize_semgrep_rules
 import certifi
 os.environ.setdefault("SSL_CERT_FILE", certifi.where())
 repo_path = Path(sys.argv[1])
@@ -205,11 +206,12 @@ assert any("main.tf: invalid HCL syntax" in item for item in structured.get("too
 semgrep = shutil.which("semgrep")
 validation_skips = []
 if semgrep:
+    materialized_rules = materialize_semgrep_rules(_CUSTOM_RULES_DIR, _TAINT_MODELS_PATH)
     document_targets = [str(repo_path / name) for name in ("openapi.yaml", "schema.graphql", "service.proto", "main.tf")]
     semgrep_env = dict(os.environ)
     semgrep_env["SEMGREP_ENABLE_VERSION_CHECK"] = "0"
     document_result = subprocess.run(
-        [semgrep, "scan", "--config", str(_CUSTOM_RULES_DIR), "--metrics=off",
+        [semgrep, "scan", "--config", str(materialized_rules), "--metrics=off",
          "--disable-version-check", "--json", "--timeout", "10", *document_targets],
         cwd=repo_path, env=semgrep_env, capture_output=True, text=True,
         timeout=60, check=False,
