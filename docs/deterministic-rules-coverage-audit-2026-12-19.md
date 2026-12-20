@@ -2043,3 +2043,15 @@ exclusions are necessary because Semgrep otherwise treats taint in Dapper's
 parameter argument as taint on the whole call expression. The complete
 deterministic fixture/catalog module passed (**13 tests**, 40.61 seconds),
 including marked-line and safe-control checks.
+
+### Joern subprocess findings in the repository self-scan (2026-12-20)
+
+The current PR-head self-scan reported six Bandit B603 candidates on Joern
+parser/export invocations. Each command uses an absolute executable path,
+fixed argument-vector construction without a shell, and the bounded scan
+timeout. Added narrow Bandit suppressions at those calls and at the subprocess
+module import; no dynamic shell execution was introduced. Bandit now reports
+no findings in `joern_scanner.py`, and the Joern scanner unit module passed
+(19 tests). The self-scan had also reported Semgrep disabled by its CI
+environment and a gosec no-output diagnostic; those are separate scan-coverage
+limitations and remain visible for follow-up.

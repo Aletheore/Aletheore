@@ -1,7 +1,9 @@
 import json
 import os
 import shutil
-import subprocess
+# Joern's parser processes repository source as data. Every invocation below
+# uses an absolute tool path, a fixed argv list, no shell, and a scan timeout.
+import subprocess  # nosec B404
 import tempfile
 from pathlib import Path
 
@@ -182,7 +184,7 @@ def _check_joern_go(repo_path: Path, timeout: int) -> dict:
         taint_output_path = tmp_path / "taint-paths.json"
 
         try:
-            build_result = subprocess.run(
+            build_result = subprocess.run(  # nosec B603
                 [gosrc2cpg, str(repo_path), "-o", str(cpg_path), *exclude_args],
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, cwd=tmp_path,
             )
@@ -199,7 +201,7 @@ def _check_joern_go(repo_path: Path, timeout: int) -> dict:
             }
 
         try:
-            query_result = subprocess.run(
+            query_result = subprocess.run(  # nosec B603
                 [
                     joern, "--script", str(_QUERY_SCRIPT),
                     "--param", f"cpgPath={cpg_path}",
@@ -302,13 +304,13 @@ def _check_joern_python(repo_path: Path, timeout: int) -> dict:
         tmp_path = Path(tmp)
         cpg_path, export_path = tmp_path / "cpg.bin", tmp_path / "export"
         try:
-            parsed = subprocess.run(
+            parsed = subprocess.run(  # nosec B603
                 [joern_parse, str(repo_path), "--language", "pythonsrc", "-o", str(cpg_path)],
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, cwd=tmp_path,
             )
             if parsed.returncode != 0 or not cpg_path.is_file():
                 return {"checked": False, "reason": f"joern Python CPG build failed: {(parsed.stderr or parsed.stdout)[-500:]}", "findings": [], "skipped_languages": ["Python"]}
-            exported = subprocess.run(
+            exported = subprocess.run(  # nosec B603
                 [joern_export, "--repr", "cpg", "--format", "neo4jcsv", "-o", str(export_path), str(cpg_path)],
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, cwd=tmp_path,
             )
@@ -346,13 +348,13 @@ def _check_joern_java(repo_path: Path, timeout: int) -> dict:
         tmp_path = Path(tmp)
         cpg_path, export_path = tmp_path / "cpg.bin", tmp_path / "export"
         try:
-            parsed = subprocess.run(
+            parsed = subprocess.run(  # nosec B603
                 [joern_parse, str(repo_path), "--language", "javasrc", "-o", str(cpg_path)],
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, cwd=tmp_path,
             )
             if parsed.returncode != 0 or not cpg_path.is_file():
                 return {"checked": False, "reason": f"joern Java CPG build failed: {(parsed.stderr or parsed.stdout)[-500:]}", "findings": [], "skipped_languages": ["Java"]}
-            exported = subprocess.run(
+            exported = subprocess.run(  # nosec B603
                 [joern_export, "--repr", "cpg", "--format", "neo4jcsv", "-o", str(export_path), str(cpg_path)],
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, cwd=tmp_path,
             )
@@ -488,13 +490,13 @@ def _check_joern_export(repo_path: Path, timeout: int, *, language: str, fronten
         tmp_path = Path(tmp)
         cpg_path, export_path = tmp_path / "cpg.bin", tmp_path / "export"
         try:
-            parsed = subprocess.run(
+            parsed = subprocess.run(  # nosec B603
                 [joern_parse, str(repo_path), "--language", frontend, "-o", str(cpg_path)],
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, cwd=tmp_path,
             )
             if parsed.returncode != 0 or not cpg_path.is_file():
                 return {"checked": False, "reason": f"joern {tool_label} CPG build failed: {(parsed.stderr or parsed.stdout)[-500:]}", "findings": [], "skipped_languages": [language]}
-            exported = subprocess.run(
+            exported = subprocess.run(  # nosec B603
                 [joern_export, "--repr", "cpg", "--format", "neo4jcsv", "-o", str(export_path), str(cpg_path)],
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, cwd=tmp_path,
             )
