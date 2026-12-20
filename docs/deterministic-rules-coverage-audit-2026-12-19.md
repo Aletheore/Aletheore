@@ -1902,14 +1902,16 @@ sink, a bound-parameter control, a reassigned-view-parameter control, and
 multiple flows converging on one sink. Cross-file findings remain LOW
 confidence hints; this is not held-out precision evidence. Focused Joern and
 scanner tests passed (22 tests), and the broader deterministic, taint, Java
-precision, path-containment and dependency regression set passed (169 tests).
+precision, path-containment and dependency regression set passed (173 tests).
 
 ### OWASP Java SQL precision after proof-based filtering (2026-12-20)
 
 A fresh Semgrep 1.190.0 single-rule replay on OWASP Benchmark commit
 `86d670ff5ef683a73ba81926c7ba69412e77d364` found 227 vulnerable-labeled and
-137 safe-labeled CWE-89 cases. The existing Java constant-dead-branch/helper
-proof removed 120 safe-labeled cases and no vulnerable-labeled cases. Final
-case-level counts were 227 TP, 17 FP, 45 FN and 215 TN (93.0% precision,
-83.5% recall) on this same-corpus development replay. The SQL rule remains a
-hint; these numbers do not establish held-out repository precision.
+137 safe-labeled CWE-89 cases. The Java constant-branch and helper-return
+proofs removed all 137 safe-labeled cases and no vulnerable-labeled cases.
+Final case-level counts were 227 TP, 0 FP, 45 FN and 232 TN (100% precision,
+83.5% recall) on this same-corpus development replay. Helper-return proofs
+keep findings when tainted arguments mutate state used by the returned value,
+or when the return depends on unresolved list/map/builder state. The SQL rule
+remains a hint; these numbers do not establish held-out repository precision.

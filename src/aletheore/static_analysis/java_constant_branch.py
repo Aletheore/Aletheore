@@ -1,9 +1,9 @@
-"""Conservatively recognize tainted assignments confined to dead Java branches.
+"""Conservatively recognize Java SQL flows that exclude their tainted inputs.
 
-This supplements Semgrep's intraprocedural taint result only when a local
-constant condition selects a literal assignment and leaves a tainted assignment
-in the unreachable arm. Unknown expressions and ambiguous assignments do not
-change findings.
+This supplements Semgrep's taint results with proofs for constant-dead
+assignments and unique same-file helpers whose returned value excludes their
+tainted arguments. Unknown expressions, side effects and ambiguous assignments
+do not change findings.
 """
 
 from __future__ import annotations
@@ -516,6 +516,108 @@ def _helper_call_is_constant_after_tainted_branch(
     )
 
 
+def _helper_call_returns_independent_value(
+    call: Node,
+    caller: Node,
+    source: bytes,
+    tainted_names: set[str],
+    methods: list[Node],
+) -> bool:
+    """Prove a unique local helper's returned value excludes its tainted args."""
+    call_name = _identifier(call.child_by_field_name("name"))
+    arguments = call.child_by_field_name("arguments")
+    call_args = _children(arguments) if arguments is not None else []
+    receiver = call.child_by_field_name("object")
+    if not call_name:
+        return False
+
+    caller_owner, _ = _owner_class(caller)
+    candidates: list[tuple[Node, list[str]]] = []
+    for candidate in methods:
+        if _identifier(candidate.child_by_field_name("name")) != call_name:
+            continue
+        parameters = _method_parameters(candidate)
+        if parameters is None or len(parameters) != len(call_args):
+            continue
+        owner_name, _ = _owner_class(candidate)
+        if receiver is None:
+            modifiers = next((child for child in _children(candidate) if child.type == "modifiers"), None)
+            receiver_is_owner = bool(
+                owner_name and owner_name == caller_owner and "static" in _text(source, modifiers).split()
+            )
+        else:
+            receiver_text = _text(source, receiver).strip()
+            receiver_is_owner = bool(
+                owner_name and (
+                    receiver_text.startswith(f"new {owner_name}(")
+                    or (receiver_text in {"this", "super"} and caller_owner == owner_name)
+                )
+            )
+        if receiver_is_owner:
+            candidates.append((candidate, parameters))
+    if len(candidates) != 1:
+        return False
+
+    helper, parameters = candidates[0]
+    seeded = {
+        parameter
+        for parameter, argument in zip(parameters, call_args)
+        if _is_tainted_expression(argument, tainted_names, source, False)
+    }
+    if not seeded:
+        return False
+    returns = [
+        node for node in _walk(helper)
+        if node.type == "return_statement" and node.named_children
+    ]
+    if len(returns) != 1:
+        return False
+    helper_text = _text(source, helper)
+    cookie_source_present = "getCookies(" in helper_text and "getValue(" in helper_text
+    helper_tainted = _source_variables(helper, source, cookie_source_present, seeded)
+    returned_expression = returns[0].named_children[0]
+    if _is_tainted_expression(returned_expression, helper_tainted, source, cookie_source_present):
+        return False
+
+    # Container and builder state needs value-sensitive reasoning. Reject the
+    # proof only when such state contributes to the returned value; unrelated
+    # mutation of a separate local does not invalidate an independent return.
+    dependencies = _expression_identifiers(returned_expression)
+    assignments = _assignment_pairs(helper)
+    changed = True
+    while changed:
+        changed = False
+        for assigned_name, assigned_expression in assignments:
+            if assigned_name in dependencies:
+                new_dependencies = _expression_identifiers(assigned_expression) - dependencies
+                if new_dependencies:
+                    dependencies.update(new_dependencies)
+                    changed = True
+    for node in _walk(helper):
+        if node.type == "method_invocation":
+            receiver = node.child_by_field_name("object")
+            arguments = node.child_by_field_name("arguments")
+            call_args = _children(arguments) if arguments is not None else []
+            has_tainted_argument = any(
+                _is_tainted_expression(argument, helper_tainted, source, cookie_source_present)
+                for argument in call_args
+            )
+            if has_tainted_argument and (
+                receiver is None or _expression_identifiers(receiver) & dependencies
+            ):
+                return False
+        elif node.type == "assignment_expression":
+            left = node.child_by_field_name("left")
+            right = node.child_by_field_name("right")
+            if (
+                left is not None and right is not None
+                and _expression_identifiers(left) & dependencies
+                and _is_tainted_expression(right, helper_tainted, source, cookie_source_present)
+            ):
+                return False
+    return True
+
+
 def _helper_returns_safe_literal_list_value(helper: Node, source: bytes, seeded_names: set[str]) -> bool:
     """Prove a local ArrayList lookup safe inside one no-else guard.
 
@@ -752,7 +854,7 @@ def _helper_returns_safe_literal_map_value(helper: Node, source: bytes, seeded_n
 
 
 def finding_uses_only_proven_dead_java_input(path: Path, line: int) -> bool:
-    """Return true only for a Java SQL finding fed by a dead local assignment."""
+    """Return true when a Java SQL finding is proven independent of its input."""
     try:
         source = Path(path).read_bytes()
     except OSError:
@@ -806,6 +908,18 @@ def finding_uses_only_proven_dead_java_input(path: Path, line: int) -> bool:
             for call in _walk(assigned_expression):
                 if call.type == "method_invocation" and _helper_call_is_constant_after_tainted_branch(
                     call, method, source, tainted_names, methods
+                ):
+                    dead.append((
+                        assigned_name,
+                        assigned_expression.end_byte,
+                        assigned_expression.end_point.row + 1,
+                    ))
+                    break
+                if (
+                    call.type == "method_invocation"
+                    and call.start_byte == assigned_expression.start_byte
+                    and call.end_byte == assigned_expression.end_byte
+                    and _helper_call_returns_independent_value(call, method, source, tainted_names, methods)
                 ):
                     dead.append((
                         assigned_name,

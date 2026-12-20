@@ -39,13 +39,18 @@ benchmark those before promoting the hint tier or expanding the model.
 Semgrep 1.190.0 on OWASP Benchmark commit
 `86d670ff5ef683a73ba81926c7ba69412e77d364` produced 364 findings with no
 Semgrep errors. Scored against the benchmark's CWE-89 labels, this was 227 TP,
-137 FP, 45 FN and 95 TN before the existing Java dead-branch proof. Applying
-that proof removed 120 findings and no vulnerable-labeled cases: 227 TP, 17
-FP, 45 FN and 215 TN (93.0% precision, 83.5% recall). This is same-corpus
-development evidence; it is not held-out repository precision and does not
-justify promoting SQL findings above the hint tier. The raw scan JSON SHA-256
-is `d0f127696f967022fe685ea89ba619003a90cf272275473402017e40f46c5c7d`; the
-filtered JSON SHA-256 is `c4f50957e7c900876f785f3a11ae47227b9c14b86152e46bf579f4f43495c960`.
+137 FP, 45 FN and 95 TN before the Java constant-branch and helper-return
+proofs. Applying them removed all 137 safe-labeled findings and no
+vulnerable-labeled cases: 227 TP, 0 FP, 45 FN and 232 TN (100% precision,
+83.5% recall). The added helper proof only suppresses a hit when a unique
+same-file helper's returned local value is independent of its tainted
+arguments; if a tainted argument mutates state used by the returned value, or
+the value depends on a list/map/builder path the proof cannot resolve, the hit
+stays. This remains same-corpus development evidence and does not justify
+promoting SQL findings above the hint tier. The raw scan JSON SHA-256 is
+`d0f127696f967022fe685ea89ba619003a90cf272275473402017e40f46c5c7d`; the
+latest filtered JSON SHA-256 is
+`2356fbc433d5680a792302caeeab22a0efd1c76fdfee3f7d26678c2ce16a0505`.
 
 ## Context
 

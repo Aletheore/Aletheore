@@ -183,6 +183,102 @@ def test_ambiguous_or_reassigned_helper_result_keeps_finding(tmp_path):
     assert not finding_uses_only_proven_dead_java_input(path, 14)
 
 
+def test_unique_helper_return_independent_of_tainted_argument_is_proven_safe(tmp_path):
+    path = tmp_path / "IndependentHelper.java"
+    path.write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "class IndependentHelper {\n"
+        "  static class Test {\n"
+        "    String choose(String input) {\n"
+        "      String observed = input.toString();\n"
+        "      String fixed = \"constant\";\n"
+        "      String result = decorate(fixed);\n"
+        "      return result;\n"
+        "    }\n"
+        "    String decorate(String value) { return value; }\n"
+        "  }\n"
+        "  void run(HttpServletRequest request, java.sql.Statement statement) {\n"
+        "    String input = request.getParameter(\"q\");\n"
+        "    String query = new Test().choose(input);\n"
+        "    statement.execute(query);\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    assert finding_uses_only_proven_dead_java_input(path, 15)
+
+
+def test_unique_helper_return_dependent_on_tainted_argument_keeps_finding(tmp_path):
+    path = tmp_path / "DependentHelper.java"
+    path.write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "class DependentHelper {\n"
+        "  static class Test {\n"
+        "    String choose(String input) { return decorate(input); }\n"
+        "    String decorate(String value) { return value; }\n"
+        "  }\n"
+        "  void run(HttpServletRequest request, java.sql.Statement statement) {\n"
+        "    String input = request.getParameter(\"q\");\n"
+        "    String query = new Test().choose(input);\n"
+        "    statement.execute(query);\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    assert not finding_uses_only_proven_dead_java_input(path, 10)
+
+
+def test_helper_with_tainted_side_effect_on_return_receiver_keeps_finding(tmp_path):
+    path = tmp_path / "MutatingHelper.java"
+    path.write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "class MutatingHelper {\n"
+        "  static class Box {\n"
+        "    String value;\n"
+        "    void set(String next) { value = next; }\n"
+        "    String render(String fixed) { return fixed; }\n"
+        "  }\n"
+        "  static class Test {\n"
+        "    String choose(String input) {\n"
+        "      Box box = new Box();\n"
+        "      box.set(input);\n"
+        "      return box.render(\"fixed\");\n"
+        "    }\n"
+        "  }\n"
+        "  void run(HttpServletRequest request, java.sql.Statement statement) {\n"
+        "    String input = request.getParameter(\"q\");\n"
+        "    String query = new Test().choose(input);\n"
+        "    statement.execute(query);\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    assert not finding_uses_only_proven_dead_java_input(path, 18)
+
+
+def test_helper_with_tainted_static_side_effect_keeps_finding(tmp_path):
+    path = tmp_path / "StaticSideEffectHelper.java"
+    path.write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "class StaticSideEffectHelper {\n"
+        "  static class Test {\n"
+        "    String choose(String input) {\n"
+        "      remember(input);\n"
+        "      return \"fixed\";\n"
+        "    }\n"
+        "  }\n"
+        "  static void remember(String value) { }\n"
+        "  void run(HttpServletRequest request, java.sql.Statement statement) {\n"
+        "    String input = request.getParameter(\"q\");\n"
+        "    String query = new Test().choose(input);\n"
+        "    statement.execute(query);\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    assert not finding_uses_only_proven_dead_java_input(path, 13)
+
+
 def _check_static_switch_helper(tmp_path, switch_index: int) -> bool:
     path = tmp_path / "StaticHelper.java"
     path.write_text(
