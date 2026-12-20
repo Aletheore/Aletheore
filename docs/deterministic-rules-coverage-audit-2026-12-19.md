@@ -1427,14 +1427,24 @@ no errors, and the full deterministic catalog passed (13 tests).
 Swift Vapor rules for SQL injection, SSRF, path traversal, and XSS now track a
 property read from a typed request value decoded with `req.content.decode(Type.self)`.
 Fixtures pair each unsafe use with a bound SQL query, fixed URL/path, or cleaned
-HTML response. The complete catalog passed (13 tests). Its outer Semgrep
-subprocess budget is now 120 seconds because repeated full-catalog runs varied
-from about 38 to 74 seconds locally; the per-rule timeout remains 10 seconds.
+HTML response. The complete catalog passed (13 tests). The deterministic test
+no longer has an outer process timeout; Semgrep still applies its 10-second
+per-rule timeout and three-timeout failure threshold.
 
 C# SQL taint now models fields on typed ASP.NET MVC `[FromBody]` parameters.
 Dynamic SQL reaching `FromSqlRaw` is positive, while the same field passed as
 an interpolated-query argument remains quiet. The full deterministic catalog
 passed (13 tests).
+
+### Large-file scan coverage
+
+Semgrep's default 1 MB target-file filter is disabled with
+`--max-target-bytes 0`, so readable source files above that size are not
+silently omitted. Per-rule timeouts, the three-timeout threshold, and the
+scanner's scaled process timeout remain in place. The deterministic fixture
+gate no longer imposes its own outer subprocess timeout. Scanner command tests
+assert the zero target limit; `test_semgrep_scanner.py` passed (41 tests) and
+the complete deterministic catalog passed (13 tests).
 
 ### Cross-file taint and rule maturity status
 

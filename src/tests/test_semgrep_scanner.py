@@ -678,6 +678,7 @@ def test_check_semgrep_loads_the_custom_rules_when_the_directory_exists(tmp_path
     assert cmd[cmd.index("--config") + 1] == str(rules)
     assert cmd[cmd.index("--timeout") + 1] == "10"
     assert cmd[cmd.index("--timeout-threshold") + 1] == "3"
+    assert cmd[cmd.index("--max-target-bytes") + 1] == "0"
 
 
 def test_check_semgrep_still_runs_registry_rules_when_the_custom_rules_directory_is_missing(tmp_path):

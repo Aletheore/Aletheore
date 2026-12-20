@@ -411,6 +411,11 @@ def _semgrep_command(binary: str, configs: list[str], targets: list[str], repo_p
         "--jobs", str(min(SEMGREP_MAX_JOBS, os.cpu_count() or 1)),
         "--timeout", str(SEMGREP_RULE_TIMEOUT_SECONDS),
         "--timeout-threshold", str(SEMGREP_TIMEOUT_THRESHOLD),
+        # Scan large source files too; Semgrep's 1 MB target default silently
+        # omits generated-but-readable code and data-backed source files.
+        # Per-rule timeouts and the scanner's scaled process timeout still
+        # bound work and make incomplete analysis visible.
+        "--max-target-bytes", "0",
         "--json", "--quiet",
     ]
     # The registry's auto config rejects --metrics=off; local-only runs have
