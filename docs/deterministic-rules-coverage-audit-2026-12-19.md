@@ -1145,6 +1145,16 @@ scan JSON SHA-256 is
 This development corpus has informed rule changes and is not held-out precision
 evidence.
 
+### Class-style test filename coverage
+
+The H6 network/clock test hint now recognizes the common `*Test` and `*Tests`
+filename conventions used by Java, Kotlin, C#, PHP, and Swift projects. Added
+one positive fixture for each convention; the full deterministic Semgrep
+catalog gate passed (13 tests). Semgrep's default ignore behavior still skips
+files under conventional `tests/` directories, even when a rule has a matching
+`paths.include`; directory-based test discovery therefore remains an engine
+integration gap and is not claimed as covered by this rule.
+
 ### Bounded chained lock-order helper summaries
 
 The lock-order scanner already instantiated direct local and unambiguous

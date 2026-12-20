@@ -13,6 +13,15 @@ rules:
       a fake client or clock so the test stays deterministic and offline.
     paths:
       include:
+        - "**/*Test.java"
+        - "**/*Test.kt"
+        - "**/*Tests.kt"
+        - "**/*Test.cs"
+        - "**/*Tests.cs"
+        - "**/*Test.php"
+        - "**/*Tests.php"
+        - "**/*Test.swift"
+        - "**/*Tests.swift"
         - "**/test_*.py"
         - "**/test_*.js"
         - "**/test_*.jsx"
