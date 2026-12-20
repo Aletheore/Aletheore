@@ -475,6 +475,12 @@
     "strcpy",
     "strconv",
     "superglobals",
-    "constantize"
+    "constantize",
+    "aspnet",
+    "commonpath",
+    "kwargs",
+    "newc",
+    "superglobal",
+    "tomllib"
   ]
 }
