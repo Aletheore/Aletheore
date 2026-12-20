@@ -196,6 +196,84 @@ def _add_content_fingerprints(findings: list[dict], repo_path: Path) -> list[dic
     return findings
 
 
+def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
+    """Merge a Joern candidate into a same-sink, same-CWE finding from another scanner.
+
+    The exact sink line and a shared CWE are required. Keep the non-Joern
+    finding as the primary row and retain the graph path as corroborating
+    evidence; other cross-tool or same-line findings remain independent.
+    """
+    merged: list[dict] = []
+    index_by_sink: dict[tuple[str, int, str], list[int]] = {}
+
+    def cwe_values(finding: dict) -> set[str]:
+        value = finding.get("cwe")
+        values = value if isinstance(value, list) else [value]
+        return {str(item).casefold() for item in values if isinstance(item, (str, int)) and str(item)}
+
+    for finding in findings:
+        if not isinstance(finding, dict):
+            continue
+        path, line = finding.get("path"), finding.get("line")
+        cwes = cwe_values(finding)
+        is_graph_candidate = (
+            finding.get("tool") == "joern"
+            and finding.get("evidence_type") == "cross_file_candidate"
+        )
+        duplicate_index = None
+        if (
+            finding.get("category") == "security"
+            and isinstance(path, str) and path
+            and type(line) is int and line > 0
+            and cwes
+        ):
+            for cwe in sorted(cwes):
+                key = (path, line, cwe)
+                for previous_index in index_by_sink.get(key, ()):
+                    previous = merged[previous_index]
+                    if (previous.get("tool") == "joern") != is_graph_candidate:
+                        duplicate_index = previous_index
+                        break
+                if duplicate_index is not None:
+                    break
+        if duplicate_index is None:
+            merged.append(finding)
+            if (
+                finding.get("category") == "security"
+                and isinstance(path, str) and path
+                and type(line) is int and line > 0
+            ):
+                for cwe in cwes:
+                    index_by_sink.setdefault((path, line, cwe), []).append(len(merged) - 1)
+            continue
+
+        existing = merged[duplicate_index]
+        candidate = finding if is_graph_candidate else existing
+        primary = existing if is_graph_candidate else finding
+        if not is_graph_candidate:
+            merged[duplicate_index] = primary
+        rule_ids = {str(primary.get("rule_id"))} if primary.get("rule_id") else set()
+        previous_rule_ids = primary.get("also_matched_by", [])
+        for item in previous_rule_ids if isinstance(previous_rule_ids, list) else []:
+            if isinstance(item, str):
+                rule_ids.add(item)
+        if candidate.get("rule_id"):
+            rule_ids.add(str(candidate["rule_id"]))
+        if primary.get("rule_id"):
+            primary["also_matched_by"] = sorted(rule_ids - {str(primary["rule_id"])})
+        evidence = primary.setdefault("corroborating_evidence", [])
+        if isinstance(evidence, list):
+            evidence.append({
+                "tool": candidate.get("tool"),
+                "rule_id": candidate.get("rule_id"),
+                "evidence_type": candidate.get("evidence_type"),
+                "confidence": candidate.get("confidence"),
+                "flow_source": candidate.get("flow_source"),
+                "flow_hops": candidate.get("flow_hops", []),
+            })
+    return merged
+
+
 _FINDING_CATEGORIES = (
     "security", "correctness", "supply-chain", "performance", "portability", "reliability", "other",
 )
@@ -854,6 +932,6 @@ def check_static_analysis(
             category: sum(_finding_category(finding) == category for finding in findings)
             for category in _FINDING_CATEGORIES
         },
-        "findings": _add_content_fingerprints(findings, repo_path),
+        "findings": _add_content_fingerprints(_deduplicate_graph_candidates(findings), repo_path),
         "dataflow_paths": dataflow_paths,
     }

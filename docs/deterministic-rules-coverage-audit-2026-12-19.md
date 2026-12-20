@@ -2443,6 +2443,17 @@ extraction, and distributions with differently named import modules remain
 includes PyPI counts. Focused tests cover normalized module roots, named import
 aliases across a resolved edge, dynamic imports, local shadowing, and an
 unmatched distribution/module name.
+
+### Cross-engine duplicate sink handling (2026-12-21)
+
+Semgrep already combined overlapping findings from its own rule set, but a
+graph-derived Joern candidate could still repeat the same security sink as a
+finding from another scanner. The orchestrator now merges only when both
+findings name the exact same file and positive line, share a CWE, and exactly
+one is a Joern cross-file candidate. The non-Joern row stays primary; the
+candidate rule ID and its source/hops are retained as corroborating evidence.
+Different lines, CWEs, same-engine hits, and non-security findings remain
+separate. Unit tests cover the merge and the location/CWE boundaries.
 Ruff and `git diff --check` passed. This does not establish that reachable
 package calls invoke vulnerable functionality or that package-use mapping is
 complete.

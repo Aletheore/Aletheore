@@ -9,6 +9,7 @@ from aletheore.static_analysis import (
     downrank_findings_in_unreachable_modules,
     refresh_finding_summary,
 )
+from aletheore.static_analysis import _deduplicate_graph_candidates
 
 
 def _checked(findings):
@@ -17,6 +18,46 @@ def _checked(findings):
 
 def _skipped(reason):
     return {"checked": False, "reason": reason, "findings": []}
+
+
+def test_cross_engine_same_sink_cwe_merges_graph_path_without_losing_evidence():
+    semgrep = {
+        "tool": "semgrep", "rule_id": "sql-injection-python", "path": "app.py", "line": 18,
+        "category": "security", "cwe": ["CWE-89"], "confidence": "MEDIUM",
+    }
+    joern = {
+        "tool": "joern", "rule_id": "python-cross-file-sql-injection", "path": "app.py", "line": 18,
+        "category": "security", "cwe": ["CWE-89"], "confidence": "LOW",
+        "evidence_type": "cross_file_candidate", "flow_source": {"file": "route.py", "line": 9},
+        "flow_hops": [{"file": "db.py", "line": 4}],
+    }
+
+    findings = _deduplicate_graph_candidates([semgrep, joern])
+
+    assert findings == [{
+        **semgrep,
+        "also_matched_by": ["python-cross-file-sql-injection"],
+        "corroborating_evidence": [{
+            "tool": "joern", "rule_id": "python-cross-file-sql-injection",
+            "evidence_type": "cross_file_candidate", "confidence": "LOW",
+            "flow_source": {"file": "route.py", "line": 9},
+            "flow_hops": [{"file": "db.py", "line": 4}],
+        }],
+    }]
+
+
+def test_cross_engine_dedup_keeps_distinct_locations_and_cwes():
+    base = {
+        "tool": "semgrep", "rule_id": "sql-rule", "path": "app.py", "line": 18,
+        "category": "security", "cwe": ["CWE-89"],
+    }
+    candidates = [
+        {**base, "tool": "joern", "rule_id": "joern-sql", "evidence_type": "cross_file_candidate"},
+        {**base, "line": 19, "rule_id": "other-line"},
+        {**base, "cwe": ["CWE-78"], "rule_id": "other-cwe"},
+    ]
+
+    assert len(_deduplicate_graph_candidates(candidates)) == 3
 
 
 def test_dead_module_findings_remain_visible_as_hints_and_tier_counts_refresh():
