@@ -16,7 +16,14 @@ type Item struct {
 }
 
 func AuthRequired() gin.HandlerFunc {
-	return func(c *gin.Context) { c.Next() }
+	return func(c *gin.Context) {
+		token := c.GetHeader("Authorization")
+		if token == "" || !valid(token) {
+			c.AbortWithStatus(http.StatusUnauthorized)
+			return
+		}
+		c.Next()
+	}
 }
 
 func RateLimit() gin.HandlerFunc {

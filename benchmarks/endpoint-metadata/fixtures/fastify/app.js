@@ -1,6 +1,12 @@
 const fastify = require('fastify')();
 
-fastify.decorate('authenticate', async (request, reply) => {});
+fastify.decorate('authenticate', async (request, reply) => {
+  try {
+    await request.jwtVerify();
+  } catch (err) {
+    reply.code(401).send(err);
+  }
+});
 
 fastify.get('/health', async () => ({ ok: true }));
 

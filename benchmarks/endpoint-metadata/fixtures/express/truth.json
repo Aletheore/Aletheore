@@ -5,5 +5,7 @@
  {"method": "GET", "path": "/api/jwt", "auth": true, "auth_kind": "framework", "middleware": ["passport.authenticate"], "status_codes": [], "request_type": null, "response_type": null},
  {"method": "POST", "path": "/api/items", "auth": true, "auth_kind": "named", "middleware": ["requireAuth", "rateLimit"], "status_codes": [201], "request_type": null, "response_type": null},
  {"method": "DELETE", "path": "/api/items/{}", "auth": true, "auth_kind": "named", "middleware": ["requireAuth"], "status_codes": [204], "request_type": null, "response_type": null},
+ {"method": "GET", "path": "/api/feed", "auth": false, "auth_kind": "named", "middleware": ["optionalAuth"], "status_codes": [], "request_type": null, "response_type": null},
+ {"method": "POST", "path": "/api/form", "auth": null, "middleware": ["csrfProtection"], "status_codes": [], "request_type": null, "response_type": null},
  {"method": "GET", "path": "/api/items/{}", "auth": null, "middleware": [], "status_codes": [404], "request_type": null, "response_type": null}
 ]}

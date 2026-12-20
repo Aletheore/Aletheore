@@ -1,6 +1,6 @@
 from typing import Optional
 
-from fastapi import APIRouter, Depends, FastAPI, Security
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Security
 from fastapi.security import HTTPBearer, OAuth2PasswordBearer
 from pydantic import BaseModel
 
@@ -19,8 +19,11 @@ class Item(BaseModel):
     name: str
 
 
-def get_current_user():
-    ...
+def get_current_user(token: str = Depends(oauth2_scheme)):
+    user = decode(token)
+    if user is None:
+        raise HTTPException(status_code=401, detail="invalid token")
+    return user
 
 
 def rate_limit():

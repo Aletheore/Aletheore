@@ -1,0 +1,143 @@
+"""Resolve user-named middleware, guards and dependencies (`requireAuth`, `get_current_user`, `AuthGuard`) to what they do.
+
+A route that lists `requireAuth` says nothing about auth by itself. The scanner finds the definition in the repository and reads its
+body: a definition that rejects the request (401/403, `HTTPException`, `UnauthorizedException`, `AbortWithStatus(401)`) after looking
+at credentials requires authentication. Anything ambiguous (an optional-auth variant, a definition that cannot be found, two
+definitions that disagree) stays unknown, so a claim made here is one the source supports."""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+_SOURCE_SUFFIXES = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".py", ".go", ".php", ".kt", ".java", ".cs", ".rb", ".scala", ".rs"}
+_MAX_FILE_BYTES = 400_000
+_MAX_BODY_CHARS = 6000
+_MAX_NAMES = 300
+
+# a name that is plainly not authentication: such a definition may reject requests (403 on a bad CSRF token) without requiring a login
+_NOT_AUTH_NAME = re.compile(r"csrf|xsrf|cors|rate|throttl|limit|validat|sanitiz|log|helmet|compress|pars|cache|metric|trace|timeout|sentry|i18n|locale", re.I)
+_OPTIONAL = re.compile(r"optional|anonymous|allowanonymous|guest|public|maybe|try[_-]?auth|soft", re.I)
+_REJECTS = re.compile(
+    r"\b40[13]\b|Unauthori[sz]ed|Forbidden|Unauthenticated|NotAuthenticated|AuthenticationFailed|AuthenticationError|PermissionDenied|"
+    r"AbortWithStatus|HTTPException|\babort\(\s*40[13]|\bHttpStatus\.(?:UNAUTHORIZED|FORBIDDEN)|StatusCodes?\.(?:Status40[13]|UNAUTHORIZED|FORBIDDEN)")
+_CREDENTIALS = re.compile(r"authorization|bearer|jwt|session|cookie|api[_-]?key|x-auth|auth[_-]?token|access[_-]?token|\btoken\b|credential|principal|current_user|currentUser|\buser\b", re.I)
+# the request is let through when credentials are missing: `if (!token) return next()`
+_MISSING_PASSES = re.compile(r"if\s*\(?\s*(?:!|not\s+)\s*\w*(?:token|auth|header|user|session)\w*\s*\)?\s*:?\s*\{?\s*return\s+(?:next|None|null|true|await next|handler)", re.I)
+
+_DEFINITIONS = (
+    r"function\s+{n}\s*\(",
+    r"(?:const|let|var)\s+{n}\s*=\s*(?:async\s*)?(?:function|\(|[\w$]+\s*=>)",
+    r"(?:^|[\s,.{{])(?:exports\.)?{n}\s*[:=]\s*(?:async\s*)?(?:function|\([^)]*\)\s*(?::[^=]+)?=>|[\w$]+\s*=>)",
+    r"decorate\(\s*['\"]{n}['\"]\s*,",
+    r"(?:public\s+|private\s+|async\s+)*{n}\s*\([^)]*\)\s*(?::\s*[\w<>\[\]|, ]+)?\s*\{{",
+    r"def\s+{n}\s*\(",
+    r"func\s+(?:\([^)]*\)\s*)?{n}\s*\(",
+    r"(?:abstract\s+|final\s+|open\s+|public\s+)*class\s+{n}\b",
+    r"fun\s+{n}\s*\(",
+)
+
+
+def _brace_block(text: str, start: int) -> str:
+    open_at = text.find("{", start)
+    if open_at == -1 or open_at - start > 500:
+        return ""
+    depth, i, quote = 0, open_at, ""
+    while i < len(text) and i - open_at < _MAX_BODY_CHARS:
+        ch = text[i]
+        if quote:
+            if ch == "\\":
+                i += 1
+            elif ch == quote:
+                quote = ""
+        elif ch in "'\"`":
+            quote = ch
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return text[open_at:i + 1]
+        i += 1
+    return text[open_at:i]
+
+
+def _indented_block(text: str, start: int) -> str:
+    lines = text[start:].splitlines()
+    if not lines:
+        return ""
+    base = len(lines[0]) - len(lines[0].lstrip())
+    body = [lines[0]]
+    for line in lines[1:]:
+        if line.strip() and len(line) - len(line.lstrip()) <= base:
+            break
+        body.append(line)
+        if sum(len(x) for x in body) > _MAX_BODY_CHARS:
+            break
+    return "\n".join(body)
+
+
+def _bodies(text: str, name: str) -> list[tuple[int, str]]:
+    found = []
+    for pattern in _DEFINITIONS:
+        for match in re.finditer(pattern.format(n=re.escape(name)), text, re.M):
+            body = _indented_block(text, match.start()) if pattern.startswith("def") else _brace_block(text, match.end() - 1 if match.group().endswith("{") else match.start())
+            if body:
+                found.append((text.count("\n", 0, match.start()) + 1, body))
+    return found
+
+
+def classify_body(name: str, body: str) -> bool | None:
+    """True when the definition rejects unauthenticated requests; None when that cannot be told."""
+    if _OPTIONAL.search(name) or _NOT_AUTH_NAME.search(name):
+        return None
+    code = re.sub(r"//[^\n]*|#[^\n]*|/\*.*?\*/", "", body, flags=re.S)
+    if _OPTIONAL.search(code) or _MISSING_PASSES.search(code):
+        return None
+    if not _CREDENTIALS.search(code):
+        return None
+    if _REJECTS.search(code):
+        return True
+    # a Nest/ASP.NET-style guard answers with a boolean computed from the request instead of an explicit status
+    if re.search(r"canActivate|CanActivate|IAuthorizationFilter|OnAuthorization", code) and re.search(r"return\s+(?!true\s*;)[^;]+;", code):
+        return True
+    return None
+
+
+class AuthResolver:
+    def __init__(self, repo_path: Path, source_paths: list[Path]):
+        self.repo_path, self.source_paths = repo_path, source_paths
+        self.results: dict[str, tuple[bool, str] | None] = {}
+
+    def resolve(self, names: list[str]) -> dict[str, tuple[bool, str] | None]:
+        wanted = {}
+        for full in dict.fromkeys(names):
+            leaf = re.split(r"[.:]", full.strip().rstrip("()"))[-1]
+            if full not in self.results and re.fullmatch(r"[A-Za-z_$][\w$]*", leaf):
+                wanted[full] = leaf
+        wanted = dict(list(wanted.items())[:_MAX_NAMES])
+        if not wanted:
+            return self.results
+        leaves = set(wanted.values())
+        verdicts: dict[str, list[tuple[bool | None, str]]] = {leaf: [] for leaf in leaves}
+        for path in self.source_paths:
+            if path.suffix not in _SOURCE_SUFFIXES:
+                continue
+            try:
+                if path.stat().st_size > _MAX_FILE_BYTES:
+                    continue
+                text = path.read_text(errors="replace")
+            except OSError:
+                continue
+            for leaf in leaves:
+                if leaf not in text:
+                    continue
+                for line, body in _bodies(text, leaf):
+                    try:
+                        rel = path.relative_to(self.repo_path).as_posix()
+                    except ValueError:
+                        rel = path.name
+                    verdicts[leaf].append((classify_body(leaf, body), f"{rel}:{line}"))
+        for full, leaf in wanted.items():
+            found = verdicts.get(leaf, [])
+            self.results[full] = (True, found[0][1]) if found and all(v is True for v, _ in found) else None
+        return self.results

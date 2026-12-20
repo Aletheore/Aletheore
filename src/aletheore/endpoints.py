@@ -1,6 +1,7 @@
 import ast
 import json
 import re
+from .auth_resolver import AuthResolver
 from pathlib import Path
 
 from tree_sitter import Node, Parser
@@ -8685,6 +8686,12 @@ def map_api_endpoints(
     _enrich_django_view_metadata(endpoints, repo_path, source_paths, parsers["py"])
     _enrich_spring_advice_statuses(endpoints, repo_path, source_paths)
 
+    named_candidates: list[str] = []
+    for endpoint in endpoints:
+        if endpoint.get("middleware") and (endpoint.get("auth") or {}).get("required") is None and _framework_auth_policy(endpoint["middleware"], endpoint.get("framework"))[0] is None:
+            named_candidates.extend(_canonical_middleware(endpoint["middleware"]))
+    resolved_auth = AuthResolver(repo_path, source_paths).resolve(named_candidates) if named_candidates else {}
+
     for endpoint in endpoints:
         endpoint["is_test"] = _looks_like_test_path(endpoint.get("file", ""))
         endpoint.setdefault("protocol", "http")
@@ -8700,6 +8707,18 @@ def map_api_endpoints(
                     endpoint["auth"] = {"evidence": [_canonical_middleware([e])[0] if _canonical_middleware([e]) else str(e) for e in evidence],
                                         "source": "framework authorization construct", "required": policy}
             endpoint["middleware"] = _canonical_middleware(endpoint["middleware"])
+            if (endpoint.get("auth") or {}).get("required") is None:
+                for name in endpoint["middleware"]:
+                    verdict = resolved_auth.get(name)
+                    if verdict:
+                        auth = endpoint.get("auth")
+                        evidence = f"{name} ({verdict[1]}) rejects unauthenticated requests"
+                        if isinstance(auth, dict):
+                            auth["required"] = True
+                            auth["evidence"] = [*auth.get("evidence", []), evidence]
+                        else:
+                            endpoint["auth"] = {"evidence": [evidence], "source": "resolved middleware definition", "required": True}
+                        break
             if endpoint["middleware"]:
                 (endpoint.get("field_provenance") or {}).get("middleware", {}).update({"evidence": endpoint["middleware"]})
             else:

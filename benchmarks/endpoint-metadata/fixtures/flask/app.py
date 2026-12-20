@@ -1,12 +1,19 @@
-from flask import Flask, jsonify, request
-from flask_login import login_required
+from functools import wraps
+
+from flask import Flask, abort, jsonify, request
+from flask_login import current_user, login_required
 from flask_jwt_extended import jwt_required
 
 app = Flask(__name__)
 
 
 def admin_only(view):
-    return view
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if not current_user.is_authenticated or not current_user.is_admin:
+            abort(403)
+        return view(*args, **kwargs)
+    return wrapped
 
 
 @app.route("/health")
