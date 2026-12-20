@@ -25,3 +25,10 @@ char fixed_path[256];
 snprintf(fixed_path, sizeof(fixed_path), "/srv/data/report.txt");
 // ok: path-traversal-cpp-hint
 std::ifstream(fixed_path);
+
+auto root_path = std::filesystem::path("/srv/data");
+auto checked_path = argv[1];
+if (std::filesystem::canonical(checked_path).generic_string().rfind(std::filesystem::canonical(root_path).generic_string() + "/", 0) == 0) {
+    // ok: path-traversal-cpp-hint
+    std::ifstream(checked_path);
+}

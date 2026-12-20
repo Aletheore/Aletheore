@@ -354,6 +354,14 @@ models:
               if (realpath($PATH, $RESOLVED) != NULL && strncmp($RESOLVED, $ROOT, strlen($ROOT)) == 0 && $RESOLVED[strlen($ROOT)] == '/') {
                 ...
               }
+  cpp.path_containment:
+    pattern-sanitizers:
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              if (std::filesystem::canonical($VALUE).generic_string().rfind(std::filesystem::canonical($ROOT).generic_string() + "/", 0) == 0) {
+                ...
+              }
   csharp.path_containment:
     pattern-sanitizers:
       - patterns:
