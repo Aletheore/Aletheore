@@ -2598,3 +2598,15 @@ The full marked-line catalog, model materializer, and graph-model suite passed
 **43 tests**; Ruff and `git diff --check` passed. This is a targeted Spring
 configuration pattern, not an audit of final response headers or all proxy and
 framework defaults.
+
+### TOCTOU path check hints for JavaScript/TypeScript and Java (2026-12-21)
+
+Added native Semgrep rules for `fs.existsSync(path)` followed by a same-path
+read/open and `Files.exists(path)` followed by selected same-path Java NIO
+reads/opens. Each rule has a positive fixture and controls for a different
+path and direct reads; JavaScript and TypeScript controls cover both accepted
+and rejected paths. This extends the existing Python, Go, C, and C++ checks;
+TOCTOU coverage remains partial across supported languages and does not prove
+that a race is exploitable. The full marked-line catalog, shared-model tests,
+and graph-model tests passed **43 tests**. Ruff and `git diff --check` passed;
+the catalog now contains 469 rules.

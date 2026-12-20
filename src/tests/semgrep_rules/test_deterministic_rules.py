@@ -69,6 +69,8 @@ AUDITED_SECURITY_RULE_PATTERNS = (
     "python-check-then-use-race",
     "go-check-then-use-race",
     "c-check-then-use-race",
+    "javascript-toctou-path-hint",
+    "java-toctou-path-hint",
     "infrastructure-public-or-unencrypted-resource",
     "c-predictable-temp-file",
     "java-unsafe-deserialization",
@@ -1350,6 +1352,12 @@ CASES = [
     ("c-toctou-path-hint", "toctou/safe.cpp"),
     ("go-toctou-path-hint", "toctou/unsafe.go"),
     ("go-toctou-path-hint", "toctou/safe.go"),
+    ("javascript-toctou-path-hint", "toctou/unsafe.js"),
+    ("javascript-toctou-path-hint", "toctou/safe.js"),
+    ("javascript-toctou-path-hint", "toctou/unsafe.ts"),
+    ("javascript-toctou-path-hint", "toctou/safe.ts"),
+    ("java-toctou-path-hint", "toctou/unsafe.java"),
+    ("java-toctou-path-hint", "toctou/safe.java"),
     ("c-format-string-taint", "format-string/unsafe.c"),
     ("c-format-string-taint", "format-string/safe.c"),
     ("c-format-string-taint", "format-string/unsafe.cpp"),
@@ -1948,7 +1956,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 467
+    assert len(rules) == 469
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")
