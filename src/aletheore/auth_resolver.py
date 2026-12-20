@@ -68,7 +68,13 @@ def _indented_block(text: str, start: int) -> str:
         return ""
     base = len(lines[0]) - len(lines[0].lstrip())
     body = [lines[0]]
-    for line in lines[1:]:
+    # a multi-line signature: `) -> str:` sits at the def's own indentation, so skip to where the parentheses close
+    depth, first = lines[0].count("(") - lines[0].count(")"), 1
+    while depth > 0 and first < len(lines):
+        body.append(lines[first])
+        depth += lines[first].count("(") - lines[first].count(")")
+        first += 1
+    for line in lines[first:]:
         if line.strip() and len(line) - len(line.lstrip()) <= base:
             break
         body.append(line)
@@ -111,6 +117,7 @@ class AuthResolver:
     def __init__(self, repo_path: Path, source_paths: list[Path]):
         self.repo_path, self.source_paths = repo_path, source_paths
         self.results: dict[str, tuple[bool, str] | None] = {}
+        self._depth = 0
 
     def resolve(self, names: list[str]) -> dict[str, tuple[bool, str] | None]:
         wanted = {}
@@ -126,6 +133,8 @@ class AuthResolver:
             return self.results
         leaves = set(wanted.values())
         verdicts: dict[str, list[tuple[bool | None, str]]] = {leaf: [] for leaf in leaves}
+        factories: dict[str, list[str]] = {}
+        dependencies: dict[str, set[str]] = {}
         for path in self.source_paths:
             if path.suffix not in _SOURCE_SUFFIXES:
                 continue
@@ -139,14 +148,39 @@ class AuthResolver:
                 if leaf not in text:
                     continue
                 for line, body in _bodies(text, leaf):
+                    # a factory choosing between two dependencies by a flag that defaults to True: `return strict if required else lenient`
+                    factory = re.search(r"return\s+(\w+)\s+if\s+(\w+)\s+else\s+\w+", body)
+                    if factory and re.search(rf"\b{factory.group(2)}\s*(?::\s*bool\s*)?=\s*True\b", text[max(0, text.find(body) - 300):text.find(body) + len(body)]):
+                        factories.setdefault(leaf, []).append(factory.group(1))
                     try:
                         rel = path.relative_to(self.repo_path).as_posix()
                     except ValueError:
                         rel = path.name
                     verdicts[leaf].append((classify_body(leaf, body), f"{rel}:{line}"))
+                    # FastAPI: a dependency that itself depends on a rejecting dependency (`token = Depends(get_authorization_header())`)
+                    for dependency in re.findall(r"(?:Depends|Security)\(\s*(\w+)\s*(\((?:[^()]|\([^()]*\))*\))?", body):
+                        if not re.search(r"required\s*=\s*False|auto_error\s*=\s*False|optional", dependency[1], re.I) and dependency[0] != leaf:
+                            dependencies.setdefault(leaf, set()).add(dependency[0])
         for full, leaf in wanted.items():
             found = verdicts.get(leaf, [])
             self.results[full] = (True, found[0][1]) if found and all(v is True for v, _ in found) else None
+        self._depth += 1
+        try:
+            for full, leaf in wanted.items():
+                if self.results[full] is None and self._depth <= 3 and dependencies.get(leaf) and verdicts.get(leaf):
+                    for dependency in sorted(dependencies[leaf]):
+                        resolved = self.resolve([dependency]).get(dependency)
+                        if resolved:
+                            self.results[full] = resolved
+                            break
+        finally:
+            self._depth -= 1
+        for full, leaf in wanted.items():
+            if self.results[full] is None and len(set(factories.get(leaf, []))) == 1:
+                target = factories[leaf][0]
+                resolved = self.resolve([target]).get(target)
+                if resolved:
+                    self.results[full] = resolved
         # a registered alias (`'auth.api' => AuthenticateWithJWT::class` in Kernel.php or bootstrap/app.php) resolves through its class
         for full in wanted:
             if self.results[full] is None:

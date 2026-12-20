@@ -319,7 +319,7 @@ def _enrich_fastapi_inherited_dependencies(endpoints: list[dict], repo_path: Pat
                 continue
             value = dependency_arg.child_by_field_name("value")
             value_text = source[value.start_byte:value.end_byte].decode(errors="replace") if value is not None else ""
-            dependencies = list(dict.fromkeys(re.findall(r"(?:Depends|Security)\(\s*([A-Za-z_]\w*)", value_text)))
+            dependencies = list(dict.fromkeys(re.findall(r"(?:Depends|Security)\(\s*([A-Za-z_]\w*(?:\s*\([^()]*\))?)", value_text)))
             if not dependencies:
                 continue
             if fn_text.endswith("APIRouter") or fn_text == "APIRouter" or fn_text.endswith("FastAPI") or fn_text == "FastAPI":
@@ -1158,7 +1158,7 @@ def _extract_flask_fastapi_routes(
                         elif key_text == "status_code" and value_node.type == "integer":
                             route_metadata["status_codes"] = sorted(set(route_metadata["status_codes"]) | {int(value_text)})
                         elif key_text == "dependencies":
-                            dependencies = re.findall(r"(?:Depends|Security)\(\s*([A-Za-z_]\w*)", value_text)
+                            dependencies = re.findall(r"(?:Depends|Security)\(\s*([A-Za-z_]\w*(?:\s*\([^()]*\))?)", value_text)
                             route_metadata["middleware"] = list(dict.fromkeys(route_metadata["middleware"] + dependencies))
                             auth_dependencies = [name for name in dependencies if _is_auth_related_evidence(name)]
                             if auth_dependencies:
@@ -1623,6 +1623,7 @@ def _canonical_middleware(entries: list) -> list[str]:
         flag = re.fullmatch(r"[^(]*\(\s*(true|false|True|False)\s*\)", text)
         # a skipper or an optional/credentialsRequired:false switch makes the middleware apply to only some requests
         conditional = _CONDITIONAL_MIDDLEWARE.search(text)
+        conditional = conditional or re.search(r"\brequired\s*=\s*False\b|\bauto_error\s*=\s*False\b", text)
         names.append(f"{head}({flag.group(1).lower()})" if flag else f"{head}(conditional)" if conditional else head)
     return list(dict.fromkeys(names))
 
@@ -1671,7 +1672,7 @@ def _endpoint_handler_metadata(node: Node | None, source: bytes, *, middleware: 
                     request_types.append(inferred)
         if node.type == "function_definition":
             dependency_source = source[node.start_byte:node.end_byte].decode("utf-8", errors="replace")
-            middleware.extend(re.findall(r"(?:Depends|Security)\(\s*([A-Za-z_]\w*)", dependency_source))
+            middleware.extend(re.findall(r"(?:Depends|Security)\(\s*([A-Za-z_]\w*(?:\s*\([^()]*\))?)", dependency_source))
             if docstring is None:
                 body = node.child_by_field_name("body")
                 first_statement = body.named_children[0] if body is not None and body.named_children else None
@@ -8590,6 +8591,78 @@ def _matching_brace_text(text: str, open_at: int) -> str:
     return text[open_at:open_at + 6000]
 
 
+_DRF_SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+
+
+def _drf_permission_verdict(classes: list[str], method: str) -> bool | None:
+    """Whether a method needs authentication under a Django REST Framework `permission_classes` tuple (all must pass)."""
+    if not classes:
+        return None
+    verdicts = []
+    for name in classes:
+        name = name.strip().split(".")[-1]
+        if name == "AllowAny":
+            verdicts.append(False)
+        elif name in ("IsAuthenticated", "IsAdminUser", "DjangoModelPermissions", "DjangoObjectPermissions", "DjangoModelPermissionsOrAnonReadOnly" if False else "IsAuthenticated"):
+            verdicts.append(True)
+        elif name in ("IsAuthenticatedOrReadOnly", "DjangoModelPermissionsOrAnonReadOnly"):
+            verdicts.append(method not in _DRF_SAFE_METHODS)
+        else:
+            return None  # a project permission class: its rule is not a framework fact
+    return True if any(verdicts) else False
+
+
+def _enrich_django_class_permissions(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """DRF class-based views and viewsets: `permission_classes = (IsAuthenticatedOrReadOnly,)` on the view class (or its project-local
+    base class), else `REST_FRAMEWORK['DEFAULT_PERMISSION_CLASSES']` in settings."""
+    wanted = [e for e in endpoints if e.get("framework") == "django" and (e.get("auth") or {}).get("required") is None
+              and re.match(r"^[A-Z]\w*(?:\.\w+|\.as_view\(\))?$", str(e.get("handler") or ""))]
+    if not wanted:
+        return
+    class_files: dict[str, list[tuple[str, str]]] = {}
+    default: list[str] | None = None
+    for path in source_paths:
+        if path.suffix != ".py":
+            continue
+        data = read_bytes_or_none(path)
+        if not data:
+            continue
+        text = data.decode(errors="replace")
+        for match in re.finditer(r"^class\s+(\w+)\s*\(([^)]*)\)\s*:", text, re.M):
+            class_files.setdefault(match.group(1), []).append((text, match.group(2)))
+        setting = re.search(r"['\"]DEFAULT_PERMISSION_CLASSES['\"]\s*:\s*[(\[]([^)\]]*)[)\]]", text)
+        if setting:
+            default = re.findall(r"['\"]([\w.]+)['\"]", setting.group(1))
+
+    def class_permissions(name: str, seen: set[str]) -> list[str] | None:
+        if name in seen or len(class_files.get(name, [])) != 1:
+            return None
+        seen.add(name)
+        text, bases = class_files[name][0]
+        start = text.find(f"class {name}(")
+        nxt = re.search(r"^class\s", text[start + 1:], re.M)
+        body = text[start:start + 1 + nxt.start()] if nxt else text[start:]
+        own = re.search(r"^\s+permission_classes\s*=\s*[(\[]([^)\]]*)[)\]]", body, re.M)
+        if own:
+            return re.findall(r"[\w.]+", own.group(1))
+        if re.search(r"def\s+get_permissions\s*\(", body):
+            return None
+        for base in re.findall(r"[\w.]+", bases):
+            found = class_permissions(base.split(".")[-1], seen)
+            if found is not None:
+                return found
+        return None
+
+    for endpoint in wanted:
+        view = re.match(r"^([A-Z]\w*)", str(endpoint["handler"])).group(1)
+        classes = class_permissions(view, set())
+        if classes is None:
+            classes = [c.split(".")[-1] for c in default] if default else None
+        verdict = _drf_permission_verdict(classes or [], str(endpoint.get("method") or "").upper())
+        if verdict is not None:
+            endpoint["auth"] = {"evidence": [f"permission_classes = ({', '.join(classes or [])})"], "source": "Django REST Framework permission classes", "required": verdict}
+
+
 def _enrich_spring_advice_statuses(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
     """Attach an advice status only when a route method declares that exact exception type."""
     advice: dict[str, set[int]] = {}
@@ -9402,6 +9475,7 @@ def map_api_endpoints(
     _enrich_go_route_middleware(endpoints, repo_path, source_paths, parsers["go"])
     _enrich_go_wrapper_middleware(endpoints, repo_path, source_paths, parsers["go"])
     _enrich_rust_auth_guards(endpoints, repo_path, source_paths)
+    _enrich_django_class_permissions(endpoints, repo_path, source_paths)
 
     named_candidates: list[str] = []
     for endpoint in endpoints:
