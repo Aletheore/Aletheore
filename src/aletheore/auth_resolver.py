@@ -34,6 +34,7 @@ _DEFINITIONS = (
     r"func\s+(?:\([^)]*\)\s*)?{n}\s*\(",
     r"(?:abstract\s+|final\s+|open\s+|public\s+)*class\s+{n}\b",
     r"fun\s+{n}\s*\(",
+    r"(?:^|[\s,.{{])(?:exports\.)?{n}\s*[:=]\s*(?:expressjwt|jwt|passport\.authenticate)\s*\(",
 )
 
 
@@ -93,6 +94,9 @@ def classify_body(name: str, body: str) -> bool | None:
     code = re.sub(r"//[^\n]*|#[^\n]*|/\*.*?\*/", "", body, flags=re.S)
     if _OPTIONAL.search(code) or _MISSING_PASSES.search(code):
         return None
+    # `required: jwt({ secret })` (express-jwt) rejects a request without a valid token unless told not to
+    if re.match(r"\{?\s*(?:secret|algorithms|getToken|jwksUri)", code) or re.search(r"\b(?:expressjwt|jwt)\s*\(", code):
+        return None if re.search(r"credentialsRequired\s*:\s*false", code) else True
     if not _CREDENTIALS.search(code):
         return None
     if _REJECTS.search(code):
