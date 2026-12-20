@@ -2309,9 +2309,10 @@ def _js_route_handler_metadata(root: Node, source: bytes, value: Node | None, ro
             if node.type == "variable_declarator" and node.child_by_field_name("name") is not None and source[node.child_by_field_name("name").start_byte:node.child_by_field_name("name").end_byte].decode(errors="replace") == name:
                 candidate = node.child_by_field_name("value")
                 break
-    if candidate is None or candidate.type not in {"function_declaration", "function_expression", "arrow_function", "function"}:
-        return {}
     middleware = [item if isinstance(item, str) else source[item.start_byte:item.end_byte].decode(errors="replace") for item in middleware_nodes or []]
+    if candidate is None or candidate.type not in {"function_declaration", "function_expression", "arrow_function", "function"}:
+        # a handler defined elsewhere (`users.get`, an imported controller) still leaves its route's own middleware readable
+        return {"middleware": list(dict.fromkeys(middleware))} if middleware else {}
     return _endpoint_handler_metadata(candidate, source, middleware=middleware, route_node=route)
 
 
@@ -8092,6 +8093,201 @@ def _enrich_yii2_authenticator(endpoints: list[dict], repo_path: Path, source_pa
             endpoint["auth"] = {"evidence": [f"authenticator: {authenticator}"], "source": "Yii2 authenticator behavior", "required": True}
 
 
+def _nest_route_key(path: str) -> str:
+    return re.sub(r"\{[^}/]*\}|:[A-Za-z_]\w*|\*", "{}", "/" + str(path).strip("/")).rstrip("/") or "/"
+
+
+def _nest_route_targets(arguments: str) -> list[tuple[str | None, str | None, str | None]]:
+    """The routes a `forRoutes(...)`/`exclude(...)` argument list names: (path, method, controller-class)."""
+    targets = []
+    for obj in re.findall(r"\{[^{}]*\}", arguments):
+        path = re.search(r"path\s*:\s*['\"]([^'\"]*)['\"]", obj)
+        method = re.search(r"method\s*:\s*(?:[\w$]+\.)*RequestMethod\.(\w+)", obj)
+        targets.append((path.group(1) if path else None, method.group(1).upper() if method else "ALL", None))
+    rest = re.sub(r"\{[^{}]*\}", "", arguments)
+    for path in re.findall(r"['\"]([^'\"]*)['\"]", rest):
+        targets.append((path, "ALL", None))
+    for controller in re.findall(r"\b([A-Z]\w*Controller)\b", rest):
+        targets.append((None, "ALL", controller))
+    return targets
+
+
+def _enrich_nest_consumer_middleware(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """`configure(consumer) { consumer.apply(AuthMiddleware).exclude(..).forRoutes(..) }` in a Nest module attaches middleware to the
+    routes it names (by path and method, or by controller class), minus the excluded ones."""
+    wanted = [e for e in endpoints if e.get("framework") in ("nest", "nestjs")]
+    if not wanted:
+        return
+    rules = []
+    for path in source_paths:
+        if path.suffix not in (".ts", ".js") or "node_modules" in path.parts:
+            continue
+        data = read_bytes_or_none(path)
+        if not data or b"forRoutes" not in data:
+            continue
+        text = data.decode(errors="replace")
+        for chain in re.finditer(r"\.apply\(([^)]*)\)((?:\s*\.\s*(?:exclude|forRoutes)\((?:[^()]|\([^()]*\))*\))+)", text, re.S):
+            names = [n.strip().split("(")[0] for n in chain.group(1).split(",") if n.strip()]
+            include = [t for call in re.findall(r"\.\s*forRoutes\(((?:[^()]|\([^()]*\))*)\)", chain.group(2), re.S) for t in _nest_route_targets(call)]
+            exclude = [t for call in re.findall(r"\.\s*exclude\(((?:[^()]|\([^()]*\))*)\)", chain.group(2), re.S) for t in _nest_route_targets(call)]
+            rules.append((names, include, exclude))
+    if not rules:
+        return
+    file_text: dict[str, str] = {}
+
+    def applies(endpoint: dict, target: tuple) -> bool:
+        path, method, controller = target
+        if method not in ("ALL", None) and method != str(endpoint.get("method")).upper():
+            return False
+        if controller:
+            rel = endpoint.get("file", "")
+            if rel not in file_text:
+                data = read_bytes_or_none(repo_path / rel)
+                file_text[rel] = data.decode(errors="replace") if data else ""
+            return re.search(r"class\s+" + re.escape(controller) + r"\b", file_text[rel]) is not None
+        if path is None:
+            return False
+        key, want = _nest_route_key(endpoint.get("path", "")), _nest_route_key(path)
+        return key == want or key.endswith(want if want != "/" else "\x00") or want == "/{}" and False
+
+    for endpoint in wanted:
+        added = [name for names, include, exclude in rules
+                 if any(applies(endpoint, t) for t in include) and not any(applies(endpoint, t) for t in exclude) for name in names]
+        if added:
+            endpoint["middleware"] = list(dict.fromkeys([*(endpoint.get("middleware") or []), *added]))
+
+
+_SPRING_REQUIRES = ("authenticated", "fullyAuthenticated", "rememberMe", "hasRole", "hasAnyRole", "hasAuthority", "hasAnyAuthority")
+_SPRING_MATCHER = re.compile(
+    r"\b(?:antMatchers|requestMatchers|mvcMatchers|regexMatchers)\(((?:[^()]|\([^()]*\))*)\)\s*\.\s*(permitAll|denyAll|" + "|".join(_SPRING_REQUIRES) + r")\s*\(|"
+    r"\banyRequest\(\)\s*\.\s*(permitAll|denyAll|" + "|".join(_SPRING_REQUIRES) + r")\s*\(|"
+    r"\bignoring\(\)\s*\.\s*(?:antMatchers|requestMatchers|mvcMatchers)\(((?:[^()]|\([^()]*\))*)\)")
+
+
+def _ant_regex(pattern: str) -> re.Pattern:
+    out, i = "", 0
+    while i < len(pattern):
+        if pattern.startswith("/**", i):
+            out += "(?:/.*)?"
+            i += 3
+        elif pattern.startswith("**", i):
+            out += ".*"
+            i += 2
+        elif pattern[i] == "*":
+            out += "[^/]*"
+            i += 1
+        elif pattern[i] == "{":
+            end = pattern.find("}", i)
+            out += "[^/]+"
+            i = end + 1 if end != -1 else len(pattern)
+        elif pattern[i] == "?":
+            out += "[^/]"
+            i += 1
+        else:
+            out += re.escape(pattern[i])
+            i += 1
+    return re.compile(out + "/?$")
+
+
+def _spring_security_rules(text: str) -> list[tuple[set[str] | None, list[re.Pattern] | None, bool, str]]:
+    """Ordered request rules of a Spring Security configuration: (methods, path patterns, requires-auth, source text). Rules that
+    ignore a path (`web.ignoring().antMatchers(..)`) come first, as they do at runtime; `anyRequest()` has no patterns."""
+    rules = []
+    for match in _SPRING_MATCHER.finditer(text):
+        matcher_args, decision, any_decision, ignoring_args = match.groups()
+        arguments = matcher_args if matcher_args is not None else ignoring_args
+        if arguments is None:
+            patterns = None
+            methods = None
+        else:
+            method = re.search(r"\b(?:HttpMethod\.)?(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b(?!\s*['\"])", re.sub(r"['\"][^'\"]*['\"]", "", arguments))
+            methods = {method.group(1)} if method else None
+            paths = re.findall(r"['\"]([^'\"]*)['\"]", arguments)
+            patterns = [_ant_regex(path) for path in paths] if paths else None
+            if not paths and not method:
+                continue
+        verdict = decision or any_decision
+        if ignoring_args is not None:
+            required = False
+        elif verdict == "denyAll":
+            continue
+        else:
+            required = verdict in _SPRING_REQUIRES
+        rules.append((methods, patterns, required, " ".join(match.group(0).split())[:120], ignoring_args is not None))
+    rules.sort(key=lambda rule: not rule[4])
+    return [rule[:4] for rule in rules]
+
+
+def _enrich_spring_security_config(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """Spring Security `authorizeRequests()/authorizeHttpRequests()` rules, first match wins. A route whose controller method already
+    carries an authorization annotation keeps that."""
+    wanted = [e for e in endpoints if str(e.get("framework", "")).startswith("spring") and "graphql" not in str(e.get("framework"))
+              and (e.get("auth") or {}).get("required") is None]
+    if not wanted:
+        return
+    rules = []
+    for path in source_paths:
+        if path.suffix not in (".java", ".kt"):
+            continue
+        data = read_bytes_or_none(path)
+        if data and (b"HttpSecurity" in data or b"WebSecurityCustomizer" in data) and (b"authorizeRequests" in data or b"authorizeHttpRequests" in data or b"ignoring" in data):
+            rules.extend(_spring_security_rules(data.decode(errors="replace")))
+    if not rules:
+        return
+    for endpoint in wanted:
+        route = _nest_route_key(endpoint.get("path", "")) if False else "/" + str(endpoint.get("path", "")).strip("/")
+        route = re.sub(r":([A-Za-z_]\w*)", "{\\1}", route)
+        method = str(endpoint.get("method") or "").upper()
+        for methods, patterns, required, source in rules:
+            if methods and method not in methods:
+                continue
+            if patterns is not None and not any(p.match(route) for p in patterns):
+                continue
+            endpoint["auth"] = {"evidence": [source], "source": "Spring Security request rule", "required": required}
+            break
+
+
+_JAXRS_SECURITY = re.compile(r"@(RolesAllowed|PermitAll|DenyAll|Authenticated|PreAuthorize|Secured)\b(\s*\([^)]*\))?")
+
+
+def _annotation_lines_above(lines: list[str], index: int) -> list[str]:
+    found: list[str] = []
+    while index >= 0 and lines[index].strip().startswith("@"):
+        found.append(lines[index])
+        index -= 1
+    return found
+
+
+def _enrich_jaxrs_security(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """JAX-RS / Quarkus resources: `@RolesAllowed`, `@Authenticated` on the method or the resource class require an authenticated caller,
+    `@PermitAll` does not. The method's annotation wins over the class's."""
+    wanted = [e for e in endpoints if e.get("framework") in ("jaxrs", "quarkus") and (e.get("auth") or {}).get("required") is None and e.get("file", "").endswith((".java", ".kt"))]
+    if not wanted:
+        return
+    texts: dict[str, list[str]] = {}
+    for endpoint in wanted:
+        rel = endpoint["file"]
+        if rel not in texts:
+            data = read_bytes_or_none(repo_path / rel)
+            texts[rel] = data.decode(errors="replace").splitlines() if data else []
+        lines = texts[rel]
+        start = max(0, int(endpoint.get("line") or 1) - 1)
+        handler = str(endpoint.get("handler") or "").rsplit(".", 1)[-1]
+        end = next((i for i in range(start, min(len(lines), start + 25)) if re.search(r"\b" + re.escape(handler) + r"\s*\(", lines[i]) and not lines[i].strip().startswith("@")), None)
+        if end is None:
+            continue
+        method_text = "\n".join(_annotation_lines_above(lines, start) + lines[start:end])
+        class_index = next((i for i, line in enumerate(lines) if re.match(r"\s*(?:public\s+|open\s+|final\s+|abstract\s+)*(?:class|object|interface)\s+\w+", line)), None)
+        class_text = "\n".join(_annotation_lines_above(lines, class_index - 1)) if class_index else ""
+        for scope, text in (("method", method_text), ("class", class_text)):
+            match = _JAXRS_SECURITY.search(text)
+            if not match or match.group(1) == "DenyAll":
+                continue
+            endpoint["auth"] = {"evidence": [match.group(0).strip()], "source": f"JAX-RS {scope} security annotation",
+                                "required": match.group(1) != "PermitAll"}
+            break
+
+
 def _enrich_spring_advice_statuses(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
     """Attach an advice status only when a route method declares that exact exception type."""
     advice: dict[str, set[int]] = {}
@@ -8898,6 +9094,9 @@ def map_api_endpoints(
     _enrich_laravel_controller_middleware(endpoints, repo_path, source_paths)
     _enrich_slim_middleware(endpoints, repo_path, source_paths)
     _enrich_yii2_authenticator(endpoints, repo_path, source_paths)
+    _enrich_nest_consumer_middleware(endpoints, repo_path, source_paths)
+    _enrich_spring_security_config(endpoints, repo_path, source_paths)
+    _enrich_jaxrs_security(endpoints, repo_path, source_paths)
 
     named_candidates: list[str] = []
     for endpoint in endpoints:
