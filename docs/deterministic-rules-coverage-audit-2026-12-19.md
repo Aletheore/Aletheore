@@ -1907,6 +1907,20 @@ suite passed 25 tests. The broader deterministic, taint, Java precision,
 path-containment and dependency regression suite is being rerun with this
 addition.
 
+### JavaScript and TypeScript Joern cross-file request-to-SQL flows (2026-12-20)
+
+The Joern CSV CPG path now models request-property values shaped like Express,
+Fastify, and Koa input, follows arguments into a uniquely resolved local
+helper, and reports paths reaching SQL-like query text in common database
+calls. A method name is used to resolve an imported JavaScript helper only
+when the project has one local definition; ambiguous names and external stubs
+remain unresolved. The SQL text requirement keeps ordinary placeholder-bound
+query calls quiet in the live JavaScript and TypeScript fixtures. A dispatcher
+change also ensures Go, Python, Java, JavaScript, and TypeScript adapters can
+run together when their languages coexist in a repository. These candidates
+remain LOW-confidence hints, not held-out precision evidence. The combined
+live Joern/scanner suite passed 28 tests in 43.30 seconds.
+
 ### OWASP Java SQL precision after proof-based filtering (2026-12-20)
 
 A fresh Semgrep 1.190.0 single-rule replay on OWASP Benchmark commit

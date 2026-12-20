@@ -506,3 +506,178 @@ def extract_java_request_sql_flows(export_dir: Path, repo_path: Path) -> list[di
         if len(output) >= _MAX_FLOW_PATHS:
             break
     return output
+
+
+def extract_javascript_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dict]:
+    """Extract narrowly modeled Express/Fastify/Koa request-to-SQL paths."""
+    nodes: dict[str, dict] = {}
+    edges: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    arguments: dict[str, list[str]] = defaultdict(list)
+    edge_count = 0
+    for data_path in export_dir.rglob("nodes_*_data.csv"):
+        header = data_path.with_name(data_path.name.replace("_data.csv", "_header.csv"))
+        for row in _rows(data_path, header) or ():
+            node_id = row.get(":ID")
+            if node_id and len(nodes) >= _MAX_CPG_NODES and node_id not in nodes:
+                raise CPGExportLimitExceeded(f"Joern CPG node count exceeded {_MAX_CPG_NODES}")
+            if node_id:
+                nodes.setdefault(node_id, {_property_name(key): value for key, value in row.items()})
+    for kind in ("AST", "REACHING_DEF", "ARGUMENT"):
+        for data_path in export_dir.rglob(f"edges_{kind}_data.csv"):
+            header = data_path.with_name(f"edges_{kind}_header.csv")
+            for row in _rows(data_path, header) or ():
+                start, end = row.get(":START_ID"), row.get(":END_ID")
+                if not start or not end:
+                    continue
+                edges[kind].append((start, end))
+                edge_count += 1
+                if edge_count > _MAX_CPG_EDGES:
+                    raise CPGExportLimitExceeded(f"Joern CPG edge count exceeded {_MAX_CPG_EDGES}")
+                if kind == "ARGUMENT":
+                    arguments[start].append(end)
+
+    ast_children: dict[str, list[str]] = defaultdict(list)
+    methods: dict[str, set[str]] = defaultdict(set)
+    method_names: dict[str, set[str]] = defaultdict(set)
+    formals: dict[str, list[tuple[int, str]]] = defaultdict(list)
+    for parent, child in edges["AST"]:
+        ast_children[parent].append(child)
+        method, parameter = nodes.get(parent, {}), nodes.get(child, {})
+        if method.get(":LABEL") == "METHOD" and parameter.get(":LABEL") == "METHOD_PARAMETER_IN":
+            try:
+                formals[method.get("FULL_NAME", "")].append((int(parameter.get("INDEX", "0")), child))
+            except ValueError:
+                pass
+    for node_id, node in nodes.items():
+        if node.get(":LABEL") == "METHOD":
+            is_local_definition = node.get("FILENAME") not in {None, "", "<empty>"}
+            if node.get("FULL_NAME") and is_local_definition:
+                methods[node["FULL_NAME"]].add(node_id)
+            # Imported dynamic-dispatch stubs often share a source-level name
+            # but have no filename. They are not local definitions and must
+            # not make an otherwise unique helper appear ambiguous.
+            if (is_local_definition and node.get("NAME")
+                    and node.get("NAME") not in {"<program>", "<lambda>"}):
+                method_names[node["NAME"]].add(node_id)
+
+    flow_edges = list(edges["REACHING_DEF"])
+    for call_id, call in nodes.items():
+        if call.get(":LABEL") != "CALL":
+            continue
+        full_name = call.get("METHOD_FULL_NAME", "")
+        candidates = methods.get(full_name, set())
+        if not candidates:
+            # Joern's JavaScript frontend qualifies imported calls with the
+            # caller's file. Resolve only a globally unique local definition
+            # with the same leaf name; ambiguous names stay unresolved.
+            candidates = method_names.get(call.get("NAME", ""), set())
+        if len(candidates) != 1:
+            continue
+        method_id = next(iter(candidates))
+        method = nodes.get(method_id, {})
+        formal_params = formals.get(method.get("FULL_NAME", ""), ())
+        for argument_id in set(arguments.get(call_id, ())):
+            try:
+                index = int(nodes.get(argument_id, {}).get("ARGUMENT_INDEX", "0"))
+            except ValueError:
+                continue
+            matches = {param for param_index, param in formal_params if param_index == index}
+            if len(matches) == 1:
+                flow_edges.append((argument_id, next(iter(matches))))
+
+    request_source = re.compile(
+        r"^\s*(?:req|request|ctx\.request)\s*\.\s*(?:query|params|body|headers|cookies)\b"
+    )
+    sources = {
+        node_id for node_id, node in nodes.items()
+        if node.get(":LABEL") == "CALL" and request_source.search(node.get("CODE", ""))
+    }
+    sql_operation = re.compile(r"\b(?:SELECT|INSERT|UPDATE|DELETE|REPLACE|ALTER|DROP|CREATE)\b", re.IGNORECASE)
+    sink_names = {"query", "execute", "raw", "all", "run", "exec", "prepare"}
+    sinks: list[tuple[str, str]] = []
+    for call_id, call in nodes.items():
+        if call.get(":LABEL") != "CALL" or call.get("NAME", "").lower() not in sink_names:
+            continue
+        for argument_id in set(arguments.get(call_id, ())):
+            argument = nodes.get(argument_id, {})
+            if argument.get("ARGUMENT_INDEX") != "1" or not sql_operation.search(argument.get("CODE", "")):
+                continue
+            sinks.append((call_id, argument_id))
+
+    file_by_method: dict[str, str] = {}
+    for data_path in export_dir.rglob("nodes_METHOD_data.csv"):
+        header = data_path.with_name("nodes_METHOD_header.csv")
+        for row in _rows(data_path, header) or ():
+            method_id = row.get(":ID")
+            filename = next((value for key, value in row.items() if _property_name(key) == "FILENAME"), "")
+            if method_id and filename:
+                file_by_method[method_id] = filename
+    file_by_node: dict[str, str] = {}
+    for method_id, filename in file_by_method.items():
+        pending, seen = [method_id], set()
+        while pending:
+            current = pending.pop()
+            if current in seen:
+                continue
+            seen.add(current)
+            file_by_node.setdefault(current, filename)
+            pending.extend(ast_children.get(current, ()))
+
+    def location(node_id: str) -> dict | None:
+        node = nodes.get(node_id, {})
+        filename = node.get("FILENAME") or file_by_node.get(node_id)
+        if not filename:
+            return None
+        path = Path(filename)
+        if not path.is_absolute():
+            path = repo_path / path
+        try:
+            relative = path.resolve().relative_to(repo_path.resolve()).as_posix()
+        except (OSError, ValueError):
+            return None
+        try:
+            line = int(node.get("LINE_NUMBER", "0"))
+        except ValueError:
+            line = 0
+        result = {"file": relative, "message": str(node.get("CODE", ""))[:1000]}
+        if line > 0:
+            result["line"] = line
+        return result
+
+    reverse: dict[str, list[str]] = defaultdict(list)
+    for start, end in flow_edges:
+        reverse[end].append(start)
+    output: list[dict] = []
+    for _sink_call, sink_argument in sinks:
+        queue = deque([sink_argument])
+        next_node: dict[str, str | None] = {sink_argument: None}
+        found: list[str] = []
+        while queue and len(next_node) <= _MAX_CPG_NODES:
+            current = queue.popleft()
+            if current in sources:
+                found.append(current)
+            for predecessor in reverse.get(current, ()):
+                if predecessor not in next_node:
+                    next_node[predecessor] = current
+                    queue.append(predecessor)
+        for source_id in sorted(found, key=lambda node_id: (location(node_id) or {}).get("line", 0)):
+            cursor: str | None = source_id
+            node_path: list[str] = []
+            while cursor is not None:
+                node_path.append(cursor)
+                cursor = next_node.get(cursor)
+            locations = [location(node_id) for node_id in node_path]
+            locations = [item for item in locations if item is not None]
+            if len(locations) < 2 or locations[0]["file"] == locations[-1]["file"]:
+                continue
+            output.append({
+                "tool": "joern", "rule_id": "javascript-cross-file-sql-injection",
+                "rule_name": "Request input may reach dynamic SQL across files",
+                "level": "warning",
+                "message": "A request-derived value reaches a SQL-like database call through a resolved local helper.",
+                "source": locations[0], "hops": locations[1:-1], "sink": locations[-1],
+                "confidence": "low", "evidence_type": "cross_file_candidate",
+            })
+            if len(output) >= _MAX_FLOW_PATHS:
+                return output
+    return output

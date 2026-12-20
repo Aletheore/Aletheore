@@ -1,7 +1,6 @@
 """Real-engine regression for narrowly modeled Python cross-file taint."""
 
 import shutil
-from pathlib import Path
 
 import pytest
 
@@ -192,6 +191,74 @@ def test_joern_combines_python_and_java_cross_file_paths(tmp_path):
     assert set(result["analyzed_languages"]) == {"Python", "Java"}
     assert len(result["dataflow_paths"]) == 2
     assert {path["source"]["file"] for path in result["dataflow_paths"]} == {"app.py", "Controller.java"}
+
+
+@pytest.mark.parametrize("extension", ["js", "ts"])
+def test_joern_javascript_typescript_cross_file_sql_flow_and_bound_control(tmp_path, extension):
+    repo = tmp_path / f"javascript-cross-file-{extension}"
+    repo.mkdir()
+    if extension == "ts":
+        (repo / "app.ts").write_text(
+            "import { runQuery, fetchById } from './db';\n"
+            "function handler(req: any, res: any) {\n"
+            "  runQuery(req.query.name);\n"
+            "  fetchById(req.query.id);\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        (repo / "db.ts").write_text(
+            "export function runQuery(name: string) {\n"
+            "  return db.query('SELECT * FROM users WHERE name = ' + name);\n"
+            "}\n"
+            "export function fetchById(id: string) {\n"
+            "  return db.query('SELECT * FROM users WHERE id = ?', [id]);\n"
+            "}\n",
+            encoding="utf-8",
+        )
+    else:
+        (repo / "app.js").write_text(
+            "const { runQuery, fetchById } = require('./db');\n"
+            "function handler(req, res) {\n"
+            "  runQuery(req.query.name);\n"
+            "  fetchById(req.query.id);\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        (repo / "db.js").write_text(
+            "function runQuery(name) {\n"
+            "  return db.query('SELECT * FROM users WHERE name = ' + name);\n"
+            "}\n"
+            "function fetchById(id) {\n"
+            "  return db.query('SELECT * FROM users WHERE id = ?', [id]);\n"
+            "}\n"
+            "module.exports = { runQuery, fetchById };\n",
+            encoding="utf-8",
+        )
+
+    result = check_joern(repo, timeout=120)
+    assert result["checked"], result["reason"]
+    assert result["analyzed_languages"] == ["JavaScript/TypeScript"]
+    assert len(result["dataflow_paths"]) == 1
+    flow = result["dataflow_paths"][0]
+    assert flow["source"]["file"] == f"app.{extension}"
+    assert flow["sink"]["file"] == f"db.{extension}"
+    assert "SELECT" in flow["sink"]["message"]
+    assert result["findings"][0]["confidence"] == "LOW"
+
+
+def test_joern_dispatches_each_supported_adapter_in_mixed_go_and_javascript_repo(tmp_path, monkeypatch):
+    import aletheore.static_analysis.joern_scanner as joern_scanner
+
+    (tmp_path / "main.go").write_text("package main\nfunc main() {}\n", encoding="utf-8")
+    (tmp_path / "app.js").write_text("function handler(req) {}\n", encoding="utf-8")
+    monkeypatch.setattr(joern_scanner, "_check_joern_go", lambda *_args: {"checked": True, "findings": [], "dataflow_paths": []})
+    monkeypatch.setattr(joern_scanner, "_check_joern_javascript", lambda *_args: {"checked": True, "findings": [], "dataflow_paths": []})
+
+    result = check_joern(tmp_path)
+
+    assert result["checked"] is True
+    assert set(result["analyzed_languages"]) == {"Go", "JavaScript/TypeScript"}
+    assert result["skipped_languages"] == []
 
 
 def test_java_cpg_limit_is_reported_instead_of_returning_a_clean_empty_result(tmp_path, monkeypatch):

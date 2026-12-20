@@ -10,16 +10,19 @@ original scratch-directory copy was deleted, re-validated against the same real 
 rest of this doc's findings (Error Prone, Infer, PMD, SpotBugs, Phasar, Graudit, Trivy,
 Reviewdog, Open Code Review) are unchanged - still real research, not yet integrated.
 
-**Cross-file taint status (2026-12-20)**: The optional Joern scanner now has a
-narrow Python request-to-SQL cross-file path in addition to the existing Go
-queries. Python paths are derived from Joern's CPG export, linking reaching
-definitions with uniquely resolved call arguments. Shared-helper paths retain
-each distinct source location. Sources include request query/form access and
-Flask/FastAPI/Django handler parameters; sinks are SQL text arguments to
-`execute`, `executemany` and `raw`. Findings remain LOW confidence hints
-pending held-out evaluation.
-Other detected non-Go languages are still reported as skipped. Route
-reachability annotations elsewhere do not by themselves prove cross-file taint.
+**Cross-file taint status (2026-12-20)**: The optional Joern scanner now has
+bounded request-to-SQL candidate paths for Python, Java, JavaScript, and
+TypeScript, in addition to the existing Go queries. Python covers request
+query/form values and Flask/FastAPI/Django handler parameters; Java covers
+servlet request values passed across uniquely resolved calls; JavaScript and
+TypeScript cover Express/Fastify/Koa-shaped request properties passed through
+a uniquely resolved local helper. SQL findings require the request value to
+reach a query-text argument with SQL-like text, which keeps ordinary bound
+parameters quiet. Per-language live fixtures verify vulnerable two-file flows
+and safe controls. Mixed-language repositories run every available adapter,
+and unsupported languages are listed as skipped. These findings remain LOW
+confidence hints; the fixtures do not establish held-out precision or complete
+source/sanitizer models.
 
 The machine does have Joern 4.0.631 installed at
 `/Users/arihantkaul/bin/joern/joern-cli`, outside `PATH`. Its `joern-parse`

@@ -26,6 +26,7 @@ _JOERN_SOURCE_GLOBS = {
     "C": ("*.c", "*.h"),
     "C++": ("*.cc", "*.cpp", "*.cxx", "*.hh", "*.hpp", "*.hxx"),
     "C#": ("*.cs",),
+    "Go": ("*.go",),
     "Java": ("*.java",),
     "JavaScript/TypeScript": ("*.js", "*.jsx", "*.mjs", "*.cjs", "*.ts", "*.tsx", "*.mts", "*.cts"),
     "Kotlin": ("*.kt", "*.kts"),
@@ -53,7 +54,7 @@ def _store_dataflow_paths(repo_path: Path, paths: list[dict]) -> None:
         "coverage": {
             **data.get("coverage", {}),
             "joern_paths_imported": len(paths),
-            "joern_scope": "Go HTTP input to command execution; Joern graph-reachable flows only",
+            "joern_scope": "Go HTTP-to-command and Python/Java/JavaScript/TypeScript request-to-SQL graph-reachable candidate flows",
         },
     }
     temporary = target.with_suffix(".json.tmp")
@@ -62,52 +63,58 @@ def _store_dataflow_paths(repo_path: Path, paths: list[dict]) -> None:
 
 
 def check_joern(repo_path: Path, timeout: int = DEFAULT_JOERN_TIMEOUT_SECONDS) -> dict:
-    if not has_real_file(repo_path, "*.go"):
-        present = [
-            language
-            for language, patterns in _JOERN_SOURCE_GLOBS.items()
-            if any(has_real_file(repo_path, pattern) for pattern in patterns)
-        ]
-        requested = [language for language in present if language in {"Python", "Java"}]
-        if requested:
-            results = [
-                _check_joern_python(repo_path, timeout) if language == "Python"
-                else _check_joern_java(repo_path, timeout)
-                for language in requested
-            ]
-            paths = [path for result in results for path in result.get("dataflow_paths", [])]
-            findings = [finding for result in results for finding in result.get("findings", [])]
-            analyzed = [
-                language for language, result in zip(requested, results)
-                if result.get("checked") is True
-            ]
-            skipped = [language for language in present if language not in analyzed]
-            reasons = [str(result["reason"]) for result in results if result.get("reason")]
-            unsupported = [language for language in present if language not in {"Python", "Java"}]
-            if unsupported:
-                reasons.append("cross-file Joern taint is not implemented for " + ", ".join(unsupported))
-            if paths:
-                _store_dataflow_paths(repo_path, paths)
-            return {
-                "checked": not skipped,
-                "reason": "; ".join(reasons) or None,
-                "findings": findings,
-                "dataflow_paths": paths,
-                "analyzed_languages": analyzed,
-                "skipped_languages": skipped,
-            }
-        if present:
-            return {
-                "checked": False,
-                "reason": (
-                    "cross-file Joern taint is currently Go-only; source files in "
-                    + ", ".join(present)
-                    + " were detected but not analyzed"
-                ),
-                "findings": [],
-                "skipped_languages": present,
-            }
+    """Run every available Joern language adapter present in the repository."""
+    present = [
+        language
+        for language, patterns in _JOERN_SOURCE_GLOBS.items()
+        if any(has_real_file(repo_path, pattern) for pattern in patterns)
+    ]
+    if not present:
         return {"checked": True, "reason": None, "findings": [], "not_applicable": "no Joern-supported source files"}
+
+    adapters = {
+        "Python": _check_joern_python,
+        "Java": _check_joern_java,
+        "JavaScript/TypeScript": _check_joern_javascript,
+    }
+    results: list[tuple[str, dict]] = []
+    if "Go" in present:
+        results.append(("Go", _check_joern_go(repo_path, timeout)))
+    for language in ("Python", "Java", "JavaScript/TypeScript"):
+        if language in present:
+            results.append((language, adapters[language](repo_path, timeout)))
+
+    if present == ["Go"] and results and results[0][1].get("checked") is False:
+        # Preserve the established single-language Go error shape for callers
+        # that surface scanner setup failures directly.
+        return results[0][1]
+
+    analyzed = [language for language, result in results if result.get("checked") is True]
+    skipped = [language for language in present if language not in analyzed]
+    unsupported = [language for language in present if language not in adapters and language != "Go"]
+    paths = [path for _language, result in results for path in result.get("dataflow_paths", [])]
+    findings = [finding for _language, result in results for finding in result.get("findings", [])]
+    reasons = [str(result["reason"]) for _language, result in results if result.get("reason")]
+    if unsupported:
+        reasons.append(
+            "cross-file Joern taint is not implemented for " + ", ".join(unsupported)
+            + "; those languages were detected but not analyzed"
+        )
+    if paths:
+        _store_dataflow_paths(repo_path, paths)
+    return {
+        "checked": not skipped,
+        "reason": "; ".join(reasons) or None,
+        "findings": findings,
+        "dataflow_paths": paths,
+        "analyzed_languages": analyzed,
+        "skipped_languages": skipped,
+    }
+
+
+def _check_joern_go(repo_path: Path, timeout: int) -> dict:
+    if not has_real_file(repo_path, "*.go"):
+        return {"checked": True, "reason": None, "findings": [], "dataflow_paths": []}
 
     gosrc2cpg = shutil.which("gosrc2cpg")
     joern = shutil.which("joern")
@@ -270,7 +277,6 @@ def check_joern(repo_path: Path, timeout: int = DEFAULT_JOERN_TIMEOUT_SECONDS) -
     # hold, exactly the gap filter_findings exists to close for every
     # other scanner here.
     findings = filter_findings(findings, repo_path)
-    _store_dataflow_paths(repo_path, dataflow_paths)
     return {"checked": True, "reason": None, "findings": findings, "dataflow_paths": dataflow_paths}
 
 
@@ -360,3 +366,48 @@ def _check_joern_java(repo_path: Path, timeout: int) -> dict:
         "path": path["sink"]["file"], "line": path["sink"].get("line"), "message": path["message"],
     } for path in paths]
     return {"checked": True, "reason": None, "findings": findings, "dataflow_paths": paths, "analyzed_languages": ["Java"], "skipped_languages": []}
+
+
+def _check_joern_javascript(repo_path: Path, timeout: int) -> dict:
+    """Run JavaScript/TypeScript CPG export and expose request-to-SQL hints."""
+    joern_parse = shutil.which("joern-parse")
+    joern_export = shutil.which("joern-export")
+    language = "JavaScript/TypeScript"
+    if joern_parse is None or joern_export is None:
+        return {"checked": False, "reason": "joern-parse and joern-export are required for JavaScript/TypeScript cross-file taint", "findings": [], "skipped_languages": [language]}
+    joern_parse, joern_export = os.path.abspath(joern_parse), os.path.abspath(joern_export)
+    from aletheore.static_analysis.joern_crossfile_taint import CPGExportLimitExceeded, extract_javascript_request_sql_flows
+
+    with tempfile.TemporaryDirectory(prefix="aletheore-joern-javascript-") as tmp:
+        tmp_path = Path(tmp)
+        cpg_path, export_path = tmp_path / "cpg.bin", tmp_path / "export"
+        try:
+            parsed = subprocess.run(
+                [joern_parse, str(repo_path), "--language", "jssrc", "-o", str(cpg_path)],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, cwd=tmp_path,
+            )
+            if parsed.returncode != 0 or not cpg_path.is_file():
+                return {"checked": False, "reason": f"joern JavaScript/TypeScript CPG build failed: {(parsed.stderr or parsed.stdout)[-500:]}", "findings": [], "skipped_languages": [language]}
+            exported = subprocess.run(
+                [joern_export, "--repr", "cpg", "--format", "neo4jcsv", "-o", str(export_path), str(cpg_path)],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, cwd=tmp_path,
+            )
+            if exported.returncode != 0 or not export_path.is_dir():
+                return {"checked": False, "reason": f"joern JavaScript/TypeScript CPG export failed: {(exported.stderr or exported.stdout)[-500:]}", "findings": [], "skipped_languages": [language]}
+        except subprocess.TimeoutExpired:
+            return {"checked": False, "reason": f"joern JavaScript/TypeScript CPG build/export timed out after {timeout}s", "findings": [], "skipped_languages": [language]}
+        except OSError as exc:
+            return {"checked": False, "reason": f"joern JavaScript/TypeScript CPG build/export failed to run: {exc}", "findings": [], "skipped_languages": [language]}
+        try:
+            paths = extract_javascript_request_sql_flows(export_path, repo_path)
+        except CPGExportLimitExceeded as exc:
+            return {"checked": False, "reason": f"joern JavaScript/TypeScript flow extraction skipped: {exc}", "findings": [], "skipped_languages": [language]}
+
+    paths = [path for path in paths if len(filter_findings([{"path": location["file"]} for location in [path["source"], *path["hops"], path["sink"]]], repo_path)) == len(path["hops"]) + 2]
+    findings = [{
+        "tool": "joern", "rule_id": path["rule_id"], "rule_name": path["rule_name"],
+        "severity": "minor", "type": "vulnerability", "category": "security", "cwe": ["CWE-89"],
+        "confidence": "LOW", "hint": True, "evidence_type": "cross_file_candidate",
+        "path": path["sink"]["file"], "line": path["sink"].get("line"), "message": path["message"],
+    } for path in paths]
+    return {"checked": True, "reason": None, "findings": findings, "dataflow_paths": paths, "analyzed_languages": [language], "skipped_languages": []}
