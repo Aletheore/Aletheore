@@ -425,6 +425,24 @@ held-out precision result. Most remaining safe SQL alerts involve conditional
 list operations, helper returns, and other collection patterns; those remain
 unproven by the structural filter and should stay visible as hints.
 
+### Local list helper refinement — 2026-12-20
+
+The filter now proves one additional narrow case: a unique same-file helper
+that starts with a safe return value, performs straight-line operations on a
+local `ArrayList` or `LinkedList` inside a single no-`else` guard, and returns
+an element proven to be a safe literal after a constant-index removal. Loops,
+aliases, multiple guards, unknown indexes, and tainted final values remain
+findings. Positive and negative regression tests cover removal of the tainted
+element and a lookup that still selects it.
+
+Applying this filter to the exact SQL scan JSON above removed 12 additional
+safe-case alerts (84 to 72) while preserving all 227 vulnerable-case matches.
+That is 75.9% precision and 83.5% recall on the same development corpus. The
+filtered JSON SHA-256 is
+`18784bf371cb8082de5a8de05dbbd52d1f75e3280bfa342571ed271d4c0efd0f`. This is
+still development evidence from an inspected planted corpus, not held-out
+precision evidence.
+
 ## Limits
 
 This is a controlled, planted benchmark, not a representative production-repository precision score. Its labels are per test case and CWE; a case-level label cannot establish that every individual alert on a vulnerable file is exploitable. Results for other CWEs, rules without CWE metadata, and non-security checks were excluded rather than guessed. The revised cookie rule was changed after inspecting this benchmark's safe cases, so the revised score is development evidence, not a held-out result. The precision target in the backlog still requires manually reviewed hits from public repositories; this score does not meet or claim that target.

@@ -475,6 +475,8 @@ def _helper_call_is_constant_after_tainted_branch(
     }
     if not seeded:
         return False
+    if _helper_returns_safe_literal_list_value(helper, source, seeded):
+        return True
     if _helper_returns_safe_literal_map_value(helper, source, seeded):
         return True
     cookie_source_present = "getCookies(" in _text(source, helper) and "getValue(" in _text(source, helper)
@@ -504,6 +506,139 @@ def _helper_call_is_constant_after_tainted_branch(
         )
         for name, branch_end, branch_line in dead
     )
+
+
+def _helper_returns_safe_literal_list_value(helper: Node, source: bytes, seeded_names: set[str]) -> bool:
+    """Prove a local ArrayList lookup safe inside one no-else guard.
+
+    The only modeled control flow is a single ``if`` with no ``else``. Its
+    skipped path keeps the prior return value; its executed path is evaluated
+    in statement order. Loops, nested guards, aliases, and unknown mutations
+    are rejected.
+    """
+    returns = [node for node in _walk(helper) if node.type == "return_statement" and node.named_children]
+    if len(returns) != 1:
+        return False
+    returned_name = _identifier(returns[0].named_children[0])
+    if returned_name is None:
+        return False
+
+    list_names = {
+        name
+        for node in _walk(helper)
+        if node.type == "variable_declarator"
+        and (value := node.child_by_field_name("value")) is not None
+        and (name := _identifier(node.child_by_field_name("name")))
+        and ("ArrayList" in _text(source, value) or "LinkedList" in _text(source, value))
+        and "(" in _text(source, value)
+    }
+    events: list[tuple[int, str, Node]] = []
+    for node in _walk(helper):
+        if node is not helper and node.type in {"method_declaration", "constructor_declaration", "lambda_expression"}:
+            continue
+        if node.type == "variable_declarator":
+            value = node.child_by_field_name("value")
+            name = _identifier(node.child_by_field_name("name"))
+            events.append((node.start_byte, "declaration", node))
+        elif node.type == "assignment_expression":
+            events.append((node.start_byte, "assignment", node))
+        elif node.type == "method_invocation" and _identifier(node.child_by_field_name("name")) in {"add", "remove"}:
+            if _identifier(node.child_by_field_name("object")) in list_names:
+                events.append((node.start_byte, "list_mutation", node))
+    if not list_names:
+        return False
+
+    for node in _walk(helper):
+        if node.type == "method_invocation" and _identifier(node.child_by_field_name("object")) in list_names:
+            if _identifier(node.child_by_field_name("name")) not in {"add", "remove", "get"}:
+                return False
+        if node.type == "argument_list" and _expression_identifiers(node) & list_names:
+            return False
+
+    control_owner: Node | None = None
+    for _offset, event_type, node in events:
+        relevant = event_type == "list_mutation" or (
+            event_type in {"declaration", "assignment"}
+            and _identifier(node.child_by_field_name("name" if event_type == "declaration" else "left")) in list_names | {returned_name}
+        )
+        if not relevant:
+            continue
+        controls = [
+            parent for parent in _ancestors(node)
+            if parent is not helper and parent.type in {
+                "if_statement", "switch_expression", "switch_statement", "for_statement",
+                "enhanced_for_statement", "while_statement", "do_statement", "try_statement",
+            }
+        ]
+        if not controls:
+            continue
+        if len(controls) != 1 or controls[0].type != "if_statement" or controls[0].child_by_field_name("alternative") is not None:
+            return False
+        if control_owner is None:
+            control_owner = controls[0]
+        elif control_owner.id != controls[0].id:
+            return False
+
+    values: dict[str, str] = {name: "tainted" for name in seeded_names}
+    lists: dict[str, list[str]] = {name: [] for name in list_names}
+    for _offset, event_type, node in sorted(events, key=lambda item: item[0]):
+        if event_type == "list_mutation":
+            receiver = _identifier(node.child_by_field_name("object"))
+            args_node = node.child_by_field_name("arguments")
+            args = _children(args_node) if args_node is not None else []
+            method_name = _identifier(node.child_by_field_name("name"))
+            if receiver not in lists or not args:
+                return False
+            if method_name == "add":
+                arg = args[0]
+                tainted_names = {name for name, status in values.items() if status == "tainted"}
+                if _is_tainted_expression(arg, tainted_names, source, False):
+                    status = "tainted"
+                elif _eval_constant(arg, source, {}) is not _UNKNOWN:
+                    status = "safe"
+                else:
+                    status = values.get(_identifier(arg) or "", "unknown")
+                lists[receiver].append(status)
+            else:
+                index = _eval_constant(args[0], source, {})
+                if not isinstance(index, int) or not 0 <= index < len(lists[receiver]):
+                    return False
+                lists[receiver].pop(index)
+            continue
+
+        if event_type == "declaration":
+            name = _identifier(node.child_by_field_name("name"))
+            expression = node.child_by_field_name("value")
+        else:
+            name = _identifier(node.child_by_field_name("left"))
+            expression = node.child_by_field_name("right")
+        if not name or expression is None:
+            continue
+        get_call = next(
+            (
+                call for call in _walk(expression)
+                if call.type == "method_invocation"
+                and _identifier(call.child_by_field_name("name")) == "get"
+                and _identifier(call.child_by_field_name("object")) in lists
+            ),
+            None,
+        )
+        if get_call is not None:
+            args_node = get_call.child_by_field_name("arguments")
+            args = _children(args_node) if args_node is not None else []
+            index = _eval_constant(args[0], source, {}) if args else _UNKNOWN
+            receiver = _identifier(get_call.child_by_field_name("object"))
+            values[name] = lists[receiver][index] if isinstance(index, int) and 0 <= index < len(lists[receiver]) else "unknown"
+        elif _is_tainted_expression(
+            expression, {key for key, status in values.items() if status == "tainted"}, source, False
+        ):
+            values[name] = "tainted"
+        elif _eval_constant(expression, source, {}) is not _UNKNOWN:
+            values[name] = "safe"
+        else:
+            values[name] = values.get(_identifier(expression) or "", "unknown")
+
+    return values.get(returned_name) == "safe"
 
 
 def _helper_returns_safe_literal_map_value(helper: Node, source: bytes, seeded_names: set[str]) -> bool:

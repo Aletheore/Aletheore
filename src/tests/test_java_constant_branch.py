@@ -216,6 +216,43 @@ def test_unique_helper_map_lookup_of_tainted_value_keeps_sql_hit(tmp_path):
     assert not _check_map_helper(tmp_path, "user-key")
 
 
+def _check_list_helper(tmp_path, remove_tainted: bool) -> bool:
+    path = tmp_path / "ListExample.java"
+    remove = 'values.remove(1);' if remove_tainted else ''
+    path.write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "class ListExample {\n"
+        "  static class Test {\n"
+        "    String choose(String input) {\n"
+        '      java.util.ArrayList<String> values = new java.util.ArrayList<>();\n'
+        '      String result = "safe";\n'
+        "      if (input != null) {\n"
+        '        values.add("safe"); values.add(input); values.add("also-safe");\n'
+        f"        {remove}\n"
+        "        result = values.get(1);\n"
+        "      }\n"
+        "      return result;\n"
+        "    }\n"
+        "  }\n"
+        "  void run(HttpServletRequest request, java.sql.Statement statement) {\n"
+        '    String input = request.getParameter("q");\n'
+        "    String query = new Test().choose(input);\n"
+        "    statement.execute(query);\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    return finding_uses_only_proven_dead_java_input(path, 18)
+
+
+def test_unique_helper_list_lookup_after_tainted_item_removal_filters_sql_hit(tmp_path):
+    assert _check_list_helper(tmp_path, True)
+
+
+def test_unique_helper_list_lookup_of_tainted_item_keeps_sql_hit(tmp_path):
+    assert not _check_list_helper(tmp_path, False)
+
+
 def test_scanner_filter_removes_only_proven_dead_java_sql_hit(tmp_path):
     path = tmp_path / "Example.java"
     path.write_text(
