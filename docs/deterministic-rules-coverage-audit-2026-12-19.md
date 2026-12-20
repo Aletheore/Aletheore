@@ -1640,8 +1640,11 @@ a shared `c.external_input` model for argv, environment, socket, descriptor,
 line, and file input; its existing positive controls cover `recv`, `read`,
 `fgets`, and `fread`. Go SQL injection, command injection, SSRF, and path
 traversal now share `go.net_http_request_fields` for standard-library request
-query, form, and path values; Gin sources remain explicitly represented in the
-rules, and the all-language high-traffic source guard passes. Other languages
+query, form, and path values. Gin query/form/path calls are scoped to handlers
+with a typed `*gin.Context`; decoded JSON body fields and CLI/environment input
+also have named Go models. SQL and command injection share `go.numeric_scalar`,
+including side-effect `Atoi`/`ParseInt` assignments. Positive Go Gin, JSON-body,
+process-input and numeric controls pass the full catalog fixture replay. Other languages
 still have independent models. Java SQL injection, command injection, SSRF,
 and path traversal now share `java.servlet_request_fields` for servlet
 parameters, headers, request paths, query strings, and cookies; Spring handler

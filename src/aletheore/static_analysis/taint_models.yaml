@@ -216,6 +216,63 @@ models:
           - pattern: $REQ.Form[$KEY]
           - pattern: $REQ.PostForm[$KEY]
           - pattern: $REQ.PathValue(...)
+  go.gin_request_fields:
+    pattern-sources:
+      - patterns:
+          - pattern-either:
+              - pattern: $CTX.Query(...)
+              - pattern: $CTX.DefaultQuery(...)
+              - pattern: $CTX.Param(...)
+              - pattern: $CTX.PostForm(...)
+              - pattern: $CTX.GetPostForm(...)
+          - pattern-either:
+              - pattern-inside: |
+                  func $HANDLER(..., $CTX *gin.Context, ...) {
+                    ...
+                  }
+              - pattern-inside: |
+                  func ($RECEIVER $RECEIVER_TYPE) $HANDLER(..., $CTX *gin.Context, ...) {
+                    ...
+                  }
+              - pattern-inside: |
+                  func(..., $CTX *gin.Context, ...) {
+                    ...
+                  }
+  go.request_body_fields:
+    pattern-sources:
+      - patterns:
+          - pattern: $BODY.$FIELD
+          - pattern-inside: |
+              json.NewDecoder($REQ.Body).Decode(&$BODY)
+              ...
+      - patterns:
+          - pattern: $BODY.$FIELD
+          - pattern-inside: |
+              $CTX.ShouldBindJSON(&$BODY)
+              ...
+      - patterns:
+          - pattern: $BODY.$FIELD
+          - pattern-inside: |
+              $CTX.BindJSON(&$BODY)
+              ...
+  go.process_environment:
+    pattern-sources:
+      - pattern-either:
+          - pattern: os.Args[$INDEX]
+          - pattern: os.Getenv(...)
+  go.numeric_scalar:
+    pattern-sanitizers:
+      - pattern: strconv.Atoi(...)
+      - pattern: strconv.ParseInt(...)
+      - by-side-effect: true
+        patterns:
+          - pattern: $NUMBER, _ := strconv.Atoi($VALUE)
+          - focus-metavariable: $NUMBER
+      - by-side-effect: true
+        patterns:
+          - pattern: $NUMBER, _ := strconv.ParseInt($VALUE, ...)
+          - focus-metavariable: $NUMBER
+      - pattern: strconv.Itoa(...)
   java.servlet_request_fields:
     pattern-sources:
       - pattern-either:

@@ -145,106 +145,14 @@ rules:
       confidence: MEDIUM
       taint_source_models:
         - go.net_http_request_fields
+        - go.gin_request_fields
+        - go.request_body_fields
+      taint_sanitizer_models:
+        - go.numeric_scalar
       hint: true
       fix: "Use database/sql placeholders and pass request values as separate arguments."
       references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
     message: Untrusted input may reach a SQL execution call; use parameter binding.
-    pattern-sources:
-      # Mark fields decoded from request JSON bodies as tainted. The focus
-      # keeps the decoder call itself from becoming a broad taint source.
-      - patterns:
-          - pattern: $BODY.$FIELD
-          - pattern-inside: |
-              json.NewDecoder($R.Body).Decode(&$BODY)
-              ...
-      - patterns:
-          - pattern: $BODY.$FIELD
-          - pattern-inside: |
-              $CTX.ShouldBindJSON(&$BODY)
-              ...
-      - patterns:
-          - pattern: $BODY.$FIELD
-          - pattern-inside: |
-              $CTX.BindJSON(&$BODY)
-              ...
-      # Scope Gin's generic `Query` method to Gin handler parameters: without
-      # this type context it also matches the nested net/http `URL.Query()`
-      # accessor and taints the query-values container before numeric parsing.
-      - patterns:
-          - pattern: $CTX.Query(...)
-          - pattern-either:
-              - pattern-inside: |
-                  func $HANDLER(..., $CTX *gin.Context, ...) {
-                    ...
-                  }
-              - pattern-inside: |
-                  func ($RECEIVER $RECEIVER_TYPE) $HANDLER(..., $CTX *gin.Context, ...) {
-                    ...
-                  }
-              - pattern-inside: |
-                  func(..., $CTX *gin.Context, ...) {
-                    ...
-                  }
-      - patterns:
-          - pattern: $CTX.DefaultQuery(...)
-          - pattern-either:
-              - pattern-inside: |
-                  func $HANDLER(..., $CTX *gin.Context, ...) {
-                    ...
-                  }
-              - pattern-inside: |
-                  func ($RECEIVER $RECEIVER_TYPE) $HANDLER(..., $CTX *gin.Context, ...) {
-                    ...
-                  }
-              - pattern-inside: |
-                  func(..., $CTX *gin.Context, ...) {
-                    ...
-                  }
-      - patterns:
-          - pattern: $CTX.Param(...)
-          - pattern-either:
-              - pattern-inside: |
-                  func $HANDLER(..., $CTX *gin.Context, ...) {
-                    ...
-                  }
-              - pattern-inside: |
-                  func ($RECEIVER $RECEIVER_TYPE) $HANDLER(..., $CTX *gin.Context, ...) {
-                    ...
-                  }
-              - pattern-inside: |
-                  func(..., $CTX *gin.Context, ...) {
-                    ...
-                  }
-      - patterns:
-          - pattern: $CTX.PostForm(...)
-          - pattern-either:
-              - pattern-inside: |
-                  func $HANDLER(..., $CTX *gin.Context, ...) {
-                    ...
-                  }
-              - pattern-inside: |
-                  func ($RECEIVER $RECEIVER_TYPE) $HANDLER(..., $CTX *gin.Context, ...) {
-                    ...
-                  }
-              - pattern-inside: |
-                  func(..., $CTX *gin.Context, ...) {
-                    ...
-                  }
-      - patterns:
-          - pattern: $CTX.GetPostForm(...)
-          - pattern-either:
-              - pattern-inside: |
-                  func $HANDLER(..., $CTX *gin.Context, ...) {
-                    ...
-                  }
-              - pattern-inside: |
-                  func ($RECEIVER $RECEIVER_TYPE) $HANDLER(..., $CTX *gin.Context, ...) {
-                    ...
-                  }
-              - pattern-inside: |
-                  func(..., $CTX *gin.Context, ...) {
-                    ...
-                  }
     pattern-sinks:
       - pattern-either:
           - patterns:
@@ -356,21 +264,6 @@ rules:
                   func $HANDLER(..., $DB pgx.Tx, ...) {
                     ...
                   }
-    # Atoi/ParseInt yield integer values even though they also return an error.
-    # The side-effect sanitizer covers the assigned numeric value; Itoa emits
-    # only a decimal representation of that value.
-    pattern-sanitizers:
-      - pattern: strconv.Atoi(...)
-      - pattern: strconv.ParseInt(...)
-      - by-side-effect: true
-        patterns:
-          - pattern: $NUMBER, _ := strconv.Atoi($VALUE)
-          - focus-metavariable: $NUMBER
-      - by-side-effect: true
-        patterns:
-          - pattern: $NUMBER, _ := strconv.ParseInt($VALUE, ...)
-          - focus-metavariable: $NUMBER
-      - pattern: strconv.Itoa(...)
   - id: sql-injection-rust-hint
     languages: [rust]
     mode: taint

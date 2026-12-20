@@ -34,40 +34,22 @@ rules:
       confidence: MEDIUM
       taint_source_models:
         - go.net_http_request_fields
+        - go.gin_request_fields
+        - go.request_body_fields
+        - go.process_environment
+      taint_sanitizer_models:
+        - go.numeric_scalar
       hint: true
       cwe: "CWE-78"
       fix: "Avoid passing request data to a shell interpreter. Use a fixed executable with validated arguments."
       references: ["https://owasp.org/www-community/attacks/Command_Injection"]
     message: Request or environment input may reach a shell command; use a fixed executable and validated argument list.
-    pattern-sources:
-      - pattern-either:
-          - pattern: $CTX.Query(...)
-          - pattern: $CTX.DefaultQuery(...)
-          - pattern: $CTX.Param(...)
-          - pattern: $CTX.PostForm(...)
-          - pattern: $CTX.GetPostForm(...)
-          - pattern: os.Args[$INDEX]
-          - pattern: os.Getenv(...)
     pattern-sinks:
       - pattern-either:
           - pattern: exec.Command("sh", "-c", $CMD, ...)
           - pattern: exec.Command("bash", "-c", $CMD, ...)
           - pattern: exec.CommandContext(..., "sh", "-c", $CMD, ...)
           - pattern: exec.CommandContext(..., "bash", "-c", $CMD, ...)
-    # Integer conversion strips shell metacharacters from interpolated input.
-    pattern-sanitizers:
-      - pattern: strconv.Atoi(...)
-      - pattern: strconv.ParseInt(...)
-      - by-side-effect: true
-        patterns:
-          - pattern: $NUMBER, _ := strconv.Atoi($VALUE)
-          - focus-metavariable: $NUMBER
-      - by-side-effect: true
-        patterns:
-          - pattern: $NUMBER, _ := strconv.ParseInt($VALUE, ...)
-          - focus-metavariable: $NUMBER
-      - pattern: strconv.Itoa(...)
-
   - id: command-injection-ruby-hint
     languages: [ruby]
     mode: taint

@@ -1,5 +1,7 @@
 // ruleid-next-line: ssrf-go-hint
 http.Get(r.URL.Query().Get("url"))
+
+func ginOutbound(c *gin.Context) {
 // ruleid-next-line: ssrf-go-hint
 http.Get(c.Query("target"))
 // ok: ssrf-go-hint
@@ -19,3 +21,11 @@ client.Get(c.DefaultQuery("target", "https://fallback.example.test"))
 // ok: ssrf-go-hint
 http.NewRequestWithContext(ctx, "GET", "https://api.example.test/status", nil)
 client.Get("https://api.example.test/status") // ok: ssrf-go-hint
+}
+
+func ginBodyOutbound(c *gin.Context) {
+    var body struct{ Target string }
+    _ = c.ShouldBindJSON(&body)
+    // ruleid-next-line: ssrf-go-hint
+    client.Get(body.Target)
+}
