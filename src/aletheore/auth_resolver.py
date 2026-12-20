@@ -17,10 +17,11 @@ _MAX_NAMES = 300
 # a name that is plainly not authentication: such a definition may reject requests (403 on a bad CSRF token) without requiring a login
 _NOT_AUTH_NAME = re.compile(r"csrf|xsrf|cors|rate|throttl|limit|validat|sanitiz|log|helmet|compress|pars|cache|metric|trace|timeout|sentry|i18n|locale", re.I)
 _OPTIONAL = re.compile(r"optional|anonymous|allowanonymous|guest|public|maybe|try[_-]?auth|soft", re.I)
+_OPTIONAL_BODY = re.compile(r"optional|anonymous|allowanonymous|guest|try[_-]?auth", re.I)  # `public` is a modifier in a body, not a policy
 _REJECTS = re.compile(
     r"\b40[13]\b|Unauthori[sz]ed|Forbidden|Unauthenticated|NotAuthenticated|AuthenticationFailed|AuthenticationError|PermissionDenied|"
     r"AbortWithStatus|HTTPException|\babort\(\s*40[13]|\bHttpStatus\.(?:UNAUTHORIZED|FORBIDDEN)|StatusCodes?\.(?:Status40[13]|UNAUTHORIZED|FORBIDDEN)")
-_CREDENTIALS = re.compile(r"authorization|bearer|jwt|session|cookie|api[_-]?key|x-auth|auth[_-]?token|access[_-]?token|\btoken\b|credential|principal|current_user|currentUser|\buser\b", re.I)
+_CREDENTIALS = re.compile(r"authenticat\w*|authorization|bearer|jwt|session|cookie|api[_-]?key|x-auth|auth[_-]?token|access[_-]?token|\btoken\b|credential|principal|current_user|currentUser|\buser\b", re.I)
 # the request is let through when credentials are missing: `if (!token) return next()`
 _MISSING_PASSES = re.compile(r"if\s*\(?\s*(?:!|not\s+)\s*\w*(?:token|auth|header|user|session)\w*\s*\)?\s*:?\s*\{?\s*return\s+(?:next|None|null|true|await next|handler)", re.I)
 
@@ -40,7 +41,7 @@ _DEFINITIONS = (
 
 def _brace_block(text: str, start: int) -> str:
     open_at = text.find("{", start)
-    if open_at == -1 or open_at - start > 500:
+    if open_at == -1 or open_at - start > 1500:
         return ""
     depth, i, quote = 0, open_at, ""
     while i < len(text) and i - open_at < _MAX_BODY_CHARS:
@@ -87,7 +88,9 @@ def _bodies(text: str, name: str) -> list[tuple[int, str]]:
     found = []
     for pattern in _DEFINITIONS:
         for match in re.finditer(pattern.format(n=re.escape(name)), text, re.M):
-            body = _indented_block(text, match.start()) if pattern.startswith("def") else _brace_block(text, match.end() - 1 if match.group().endswith("{") else match.start())
+            line_end = text.find("\n", match.start())
+            python_style = pattern.startswith("def") or text[match.start():line_end if line_end != -1 else len(text)].rstrip().endswith(":") and "{" not in text[match.start():line_end if line_end != -1 else len(text)]
+            body = _indented_block(text, match.start()) if python_style else _brace_block(text, match.end() - 1 if match.group().endswith("{") else match.start())
             if body:
                 found.append((text.count("\n", 0, match.start()) + 1, body))
     return found
@@ -98,7 +101,7 @@ def classify_body(name: str, body: str) -> bool | None:
     if _OPTIONAL.search(name) or _NOT_AUTH_NAME.search(name):
         return None
     code = re.sub(r"//[^\n]*|#[^\n]*|/\*.*?\*/", "", body, flags=re.S)
-    if _OPTIONAL.search(code) or _MISSING_PASSES.search(code):
+    if _OPTIONAL_BODY.search(code) or _MISSING_PASSES.search(code):
         return None
     # `required: jwt({ secret })` (express-jwt) rejects a request without a valid token unless told not to
     if re.match(r"\{?\s*(?:secret|algorithms|getToken|jwksUri)", code) or re.search(r"\b(?:expressjwt|jwt)\s*\(", code):
@@ -181,6 +184,18 @@ class AuthResolver:
                 resolved = self.resolve([target]).get(target)
                 if resolved:
                     self.results[full] = resolved
+        # an interface or trait (`trait AuthenticatedActionBuilder`) is judged by the classes that implement it
+        for full, leaf in wanted.items():
+            if self.results[full] is None and self._depth <= 3:
+                implementers = self._implementers(leaf)
+                if implementers:
+                    self._depth += 1
+                    try:
+                        found = [self.resolve([name]).get(name) for name in implementers]
+                    finally:
+                        self._depth -= 1
+                    if all(found):
+                        self.results[full] = found[0]
         # a registered alias (`'auth.api' => AuthenticateWithJWT::class` in Kernel.php or bootstrap/app.php) resolves through its class
         for full in wanted:
             if self.results[full] is None:
@@ -189,10 +204,26 @@ class AuthResolver:
                     self.results[full] = self.resolve([target]).get(target)
         return self.results
 
-    def _alias_class(self, name: str) -> str | None:
-        pattern = re.compile(r"['\"]" + re.escape(name) + r"['\"]\s*=>\s*[\\\w]*?(\w+)::class")
+    def _implementers(self, name: str) -> list[str]:
+        pattern = re.compile(r"(?:class|object)\s+(\w+)[^{;=]*?\b(?:extends|with|implements)\b[^{;=]*?\b" + re.escape(name) + r"\b")
+        found: list[str] = []
         for path in self.source_paths:
-            if path.suffix != ".php":
+            if path.suffix not in (".scala", ".java", ".kt", ".cs", ".php", ".ts"):
+                continue
+            try:
+                if path.stat().st_size > _MAX_FILE_BYTES:
+                    continue
+                text = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            if name in text:
+                found.extend(m.group(1) for m in pattern.finditer(text) if m.group(1) != name)
+        return list(dict.fromkeys(found))[:5]
+
+    def _alias_class(self, name: str) -> str | None:
+        pattern = re.compile(r"['\"]" + re.escape(name) + r"['\"]\s*(?:=>\s*[\\\w]*?(\w+)::class|:\s*(?:\w+\.)*(\w+)\s*[,}\n])")
+        for path in self.source_paths:
+            if path.suffix not in (".php", ".py"):
                 continue
             try:
                 if path.stat().st_size > _MAX_FILE_BYTES:
@@ -201,5 +232,5 @@ class AuthResolver:
             except OSError:
                 continue
             if match:
-                return match.group(1)
+                return match.group(1) or match.group(2)
         return None

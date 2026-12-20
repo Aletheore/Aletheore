@@ -8330,7 +8330,7 @@ def _go_caller_middleware(roots: dict) -> dict[str, list[str]]:
     -> {'UsersRegister': ['auth']}. Callers that disagree cancel out: only middleware every caller passes is inherited."""
     per_function: dict[str, list[set[str]]] = {}
     for rel, (source, root) in roots.items():
-        if not rel.endswith(".go"):
+        if not rel.endswith(".go") or rel.endswith("_test.go"):  # a test registers routes bare; production callers decide
             continue
         group_map = _go_group_middleware_map(root, source)
         for call in _walk_tree(root):
@@ -8731,6 +8731,138 @@ def _enrich_phoenix_plugs(endpoints: list[dict], repo_path: Path, source_paths: 
                 continue
             endpoint["auth"] = {"evidence": [name], "source": "Phoenix controller plug", "required": "EnsureNot" not in name}
             break
+
+
+def _enrich_drash_services(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """Drash resource `services = { "POST": [authService] }`: the services that run before that HTTP method, named by the class they instantiate."""
+    wanted = [e for e in endpoints if e.get("framework") == "drash"]
+    if not wanted:
+        return
+    texts: dict[str, str] = {}
+    for endpoint in wanted:
+        rel = endpoint.get("file", "")
+        if rel not in texts:
+            data = read_bytes_or_none(repo_path / rel)
+            texts[rel] = data.decode(errors="replace") if data else ""
+        text = texts[rel]
+        block = re.search(r"\bservices\s*=\s*\{((?:[^{}]|\{[^{}]*\})*)\}", text)
+        if not block:
+            continue
+        method = str(endpoint.get("method") or "").upper()
+        for verb, names in re.findall(r"['\"]?(\w+)['\"]?\s*:\s*\[([^\]]*)\]", block.group(1)):
+            if verb.upper() not in (method, "ALL"):
+                continue
+            added = []
+            for variable in re.findall(r"\w+", names):
+                created = re.search(r"\b" + re.escape(variable) + r"\s*=\s*new\s+(\w+)", text)
+                added.append(created.group(1) if created else variable)
+            if added:
+                endpoint["middleware"] = list(dict.fromkeys([*(endpoint.get("middleware") or []), *added]))
+
+
+def _enrich_moleculer_action_auth(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """Moleculer actions with `auth: "required"` are enforced by the API gateway's `authorize()` hook when it rejects on that value."""
+    wanted = [e for e in endpoints if e.get("framework") == "moleculer" and (e.get("auth") or {}).get("required") is None and "." in str(e.get("handler") or "")]
+    if not wanted:
+        return
+    services: dict[str, str] = {}
+    gateway_enforces = False
+    for path in source_paths:
+        if path.suffix != ".js":
+            continue
+        data = read_bytes_or_none(path)
+        if not data:
+            continue
+        text = data.decode(errors="replace")
+        name = re.search(r"\bname\s*:\s*['\"]([\w.-]+)['\"]", text)
+        if name and "actions" in text:
+            services[name.group(1)] = text
+        if re.search(r"action\.auth\s*==+\s*['\"]required['\"]", text) and re.search(r"Unauthori[sz]ed|40[13]", text, re.I):
+            gateway_enforces = True
+    if not gateway_enforces:
+        return
+    for endpoint in wanted:
+        service, _, action = str(endpoint["handler"]).rpartition(".")
+        text = services.get(service)
+        match = re.search(r"\b" + re.escape(action) + r"\s*:\s*\{", text or "")
+        if not match:
+            continue
+        block = text[match.end():match.end() + 700]
+        block = block[:block.find("handler")] if "handler" in block else block
+        declared = re.search(r"\bauth\s*:\s*['\"](required|optional)['\"]", block)
+        if declared:
+            endpoint["auth"] = {"evidence": [f'auth: "{declared.group(1)}"'], "source": "Moleculer action auth enforced by the gateway authorize hook",
+                                "required": declared.group(1) == "required"}
+
+
+def _enrich_masonite_middleware(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """Masonite routes: `Get(..).middleware('auth')` on the route and `RouteGroup([..], middleware=('auth',), prefix=..)` on its group."""
+    wanted = [e for e in endpoints if e.get("framework") == "masonite"]
+    if not wanted:
+        return
+    texts: dict[str, str] = {}
+    for endpoint in wanted:
+        rel = endpoint.get("file", "")
+        if rel not in texts:
+            data = read_bytes_or_none(repo_path / rel)
+            texts[rel] = data.decode(errors="replace") if data else ""
+        text = texts[rel]
+        lines = text.splitlines(keepends=True)
+        line = max(1, int(endpoint.get("line") or 1))
+        offset = sum(len(item) for item in lines[:line - 1])
+        found = re.findall(r"\.middleware\(\s*['\"]([\w.:-]+)['\"]", _statement_text([item.rstrip("\n") for item in lines], line, 4))
+        for group in re.finditer(r"Group\(", text):
+            close = _matching_paren(text, group.end() - 1)
+            if group.start() < offset < close:
+                # only the group's own keyword arguments, after its list of routes (a nested group's belong to that group)
+                bracket = text.find("[", group.end())
+                depth, end = 0, bracket
+                while bracket != -1 and end < close:
+                    depth += text[end] == "["
+                    depth -= text[end] == "]"
+                    if depth == 0:
+                        break
+                    end += 1
+                header = text[end:close] if bracket != -1 else ""
+                for option in re.findall(r"\bmiddleware\s*=\s*[(\[]([^)\]]*)[)\]]", header):
+                    found.extend(re.findall(r"['\"]([\w.:-]+)['\"]", option))
+        if found:
+            endpoint["middleware"] = list(dict.fromkeys([*(endpoint.get("middleware") or []), *found]))
+
+
+def _enrich_play_action_builders(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """Scala Play SIRD routes (`case POST(p"/articles") => articleController.create`): the action builder the controller method is built
+    with (`authenticatedAction.async { .. }`) is the route's middleware, named by its constructor-parameter type."""
+    wanted = [e for e in endpoints if e.get("framework") == "play" and str(e.get("file", "")).endswith(".scala")]
+    if not wanted:
+        return
+    controllers: dict[str, str] = {}
+    for path in source_paths:
+        if path.suffix == ".scala" and "Controller" in path.stem:
+            data = read_bytes_or_none(path)
+            if data:
+                controllers[path.stem] = data.decode(errors="replace")
+    files: dict[str, list[str]] = {}
+    for endpoint in wanted:
+        rel = endpoint["file"]
+        if rel not in files:
+            data = read_bytes_or_none(repo_path / rel)
+            files[rel] = data.decode(errors="replace").splitlines() if data else []
+        lines = files[rel]
+        start = max(0, int(endpoint.get("line") or 1) - 1)
+        end = next((i for i in range(start + 1, min(len(lines), start + 12)) if re.match(r"\s*case\s", lines[i])), min(len(lines), start + 12))
+        call = re.search(r"=>\s*(\w+)\.(\w+)", " ".join(lines[start:end]))
+        if not call:
+            continue
+        controller = controllers.get(call.group(1)[:1].upper() + call.group(1)[1:])
+        if not controller:
+            continue
+        definition = re.search(r"def\s+" + re.escape(call.group(2)) + r"\b[^=]*=\s*(\w+)\s*\.\s*(?:async|apply)\b", controller)
+        if not definition:
+            continue
+        builder = re.search(r"\b" + re.escape(definition.group(1)) + r"\s*:\s*(\w+)", controller)
+        if builder:
+            endpoint["middleware"] = list(dict.fromkeys([*(endpoint.get("middleware") or []), builder.group(1)]))
 
 
 def _enrich_spring_advice_statuses(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
@@ -9548,6 +9680,10 @@ def map_api_endpoints(
     _enrich_django_class_permissions(endpoints, repo_path, source_paths)
     _enrich_kotlin_dsl_auth(endpoints, repo_path, source_paths)
     _enrich_phoenix_plugs(endpoints, repo_path, source_paths)
+    _enrich_drash_services(endpoints, repo_path, source_paths)
+    _enrich_masonite_middleware(endpoints, repo_path, source_paths)
+    _enrich_play_action_builders(endpoints, repo_path, source_paths)
+    _enrich_moleculer_action_auth(endpoints, repo_path, source_paths)
 
     named_candidates: list[str] = []
     for endpoint in endpoints:
