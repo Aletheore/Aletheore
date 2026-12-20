@@ -183,6 +183,39 @@ def test_ambiguous_or_reassigned_helper_result_keeps_finding(tmp_path):
     assert not finding_uses_only_proven_dead_java_input(path, 14)
 
 
+def _check_map_helper(tmp_path, returned_key: str) -> bool:
+    path = tmp_path / "MapExample.java"
+    path.write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "class MapExample {\n"
+        "  static class Test {\n"
+        "    String choose(String input) {\n"
+        '      java.util.HashMap<String, String> values = new java.util.HashMap<>();\n'
+        '      values.put("safe-key", "safe");\n'
+        '      values.put("user-key", input);\n'
+        f'      String result = (String) values.get("{returned_key}");\n'
+        "      return result;\n"
+        "    }\n"
+        "  }\n"
+        "  void run(HttpServletRequest request, java.sql.Statement statement) {\n"
+        '    String input = request.getParameter("q");\n'
+        "    String query = new Test().choose(input);\n"
+        "    statement.execute(query);\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    return finding_uses_only_proven_dead_java_input(path, 15)
+
+
+def test_unique_helper_map_lookup_of_safe_literal_filters_sql_hit(tmp_path):
+    assert _check_map_helper(tmp_path, "safe-key")
+
+
+def test_unique_helper_map_lookup_of_tainted_value_keeps_sql_hit(tmp_path):
+    assert not _check_map_helper(tmp_path, "user-key")
+
+
 def test_scanner_filter_removes_only_proven_dead_java_sql_hit(tmp_path):
     path = tmp_path / "Example.java"
     path.write_text(

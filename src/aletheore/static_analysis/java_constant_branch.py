@@ -475,6 +475,8 @@ def _helper_call_is_constant_after_tainted_branch(
     }
     if not seeded:
         return False
+    if _helper_returns_safe_literal_map_value(helper, source, seeded):
+        return True
     cookie_source_present = "getCookies(" in _text(source, helper) and "getValue(" in _text(source, helper)
     dead = _dead_assignments(helper, source, cookie_source_present, seeded)
     if not dead:
@@ -502,6 +504,108 @@ def _helper_call_is_constant_after_tainted_branch(
         )
         for name, branch_end, branch_line in dead
     )
+
+
+def _helper_returns_safe_literal_map_value(helper: Node, source: bytes, seeded_names: set[str]) -> bool:
+    """Prove a helper returns a literal-key map value not written from input.
+
+    Only straight-line local HashMap operations are accepted. Conditional
+    writes, loops, aliases, unknown keys, and non-literal values stay findings.
+    """
+    returns = [node for node in _walk(helper) if node.type == "return_statement" and node.named_children]
+    if len(returns) != 1:
+        return False
+    returned_name = _identifier(returns[0].named_children[0])
+    if returned_name is None:
+        return False
+
+    map_names: set[str] = set()
+    events: list[tuple[int, str, Node]] = []
+    for node in _walk(helper):
+        if node is not helper and node.type in {"method_declaration", "constructor_declaration", "lambda_expression"}:
+            continue
+        if node.type == "variable_declarator":
+            events.append((node.start_byte, "declaration", node))
+            name = _identifier(node.child_by_field_name("name"))
+            value = node.child_by_field_name("value")
+            if name and value is not None and "HashMap" in _text(source, value):
+                map_names.add(name)
+        elif node.type == "assignment_expression":
+            events.append((node.start_byte, "assignment", node))
+        elif node.type == "method_invocation" and _identifier(node.child_by_field_name("name")) == "put":
+            events.append((node.start_byte, "put", node))
+    if not map_names:
+        return False
+
+    def inside_control(node: Node) -> bool:
+        return any(
+            parent.type in {
+                "if_statement", "switch_expression", "switch_statement", "for_statement",
+                "enhanced_for_statement", "while_statement", "do_statement", "try_statement",
+            }
+            for parent in _ancestors(node)
+            if parent is not helper
+        )
+
+    maps: dict[str, dict[str, str]] = {name: {} for name in map_names}
+    values: dict[str, str] = {name: "tainted" for name in seeded_names}
+    for _offset, event_type, node in sorted(events, key=lambda item: item[0]):
+        if event_type == "put":
+            if inside_control(node):
+                return False
+            receiver = _identifier(node.child_by_field_name("object"))
+            arguments = node.child_by_field_name("arguments")
+            args = _children(arguments) if arguments is not None else []
+            if receiver not in maps or len(args) < 2:
+                continue
+            key = _eval_constant(args[0], source, {})
+            if not isinstance(key, str):
+                return False
+            value = args[1]
+            tainted_names = {variable for variable, status in values.items() if status == "tainted"}
+            if _is_tainted_expression(value, tainted_names, source, False):
+                status = "tainted"
+            elif _eval_constant(value, source, {}) is not _UNKNOWN:
+                status = "safe"
+            else:
+                status = values.get(_identifier(value) or "", "unknown")
+            maps[receiver][key] = status
+            continue
+
+        if event_type == "declaration":
+            name = _identifier(node.child_by_field_name("name"))
+            expression = node.child_by_field_name("value")
+        else:
+            name = _identifier(node.child_by_field_name("left"))
+            expression = node.child_by_field_name("right")
+        if not name or expression is None:
+            continue
+        if name == returned_name and inside_control(node):
+            return False
+        get_call = next(
+            (
+                call for call in _walk(expression)
+                if call.type == "method_invocation"
+                and _identifier(call.child_by_field_name("name")) == "get"
+                and _identifier(call.child_by_field_name("object")) in maps
+            ),
+            None,
+        )
+        if get_call is not None:
+            receiver = _identifier(get_call.child_by_field_name("object"))
+            arguments = get_call.child_by_field_name("arguments")
+            args = _children(arguments) if arguments is not None else []
+            key = _eval_constant(args[0], source, {}) if args else _UNKNOWN
+            values[name] = maps[receiver].get(key, "safe") if isinstance(key, str) else "unknown"
+            continue
+        tainted_names = {variable for variable, status in values.items() if status == "tainted"}
+        if _is_tainted_expression(expression, tainted_names, source, False):
+            values[name] = "tainted"
+        elif _eval_constant(expression, source, {}) is not _UNKNOWN:
+            values[name] = "safe"
+        else:
+            values[name] = values.get(_identifier(expression) or "", "unknown")
+    return values.get(returned_name) == "safe"
 
 
 def finding_uses_only_proven_dead_java_input(path: Path, line: int) -> bool:

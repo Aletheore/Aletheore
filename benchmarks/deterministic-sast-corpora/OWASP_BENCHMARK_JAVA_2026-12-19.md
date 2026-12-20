@@ -408,20 +408,22 @@ tainted local assignments outside the dependency walk.
 
 A focused Semgrep 1.177.0 scan ran the custom SQL rule on all 2,740 Java test
 files with four jobs, a 10-second rule timeout, and no scan errors. It returned
-364 findings. Applying the scanner's structural filter reduced the SQL-CWE
-cases to 227 vulnerable matches and 90 safe-case alerts, with 45 false
-negatives and 142 true negatives (71.6% precision, 83.5% recall). The preceding
-filter produced 97 SQL safe-case alerts on the same raw scan; this sink
-inventory change removed seven additional safe cases and did not remove any
-vulnerable-labeled case. Raw and filtered JSON SHA-256 values:
+364 findings. Adding the Spring/JPA sink names to the dependency walk reduced
+safe-case alerts from 97 to 90 without removing a vulnerable-labeled case.
+The filter now also recognizes straight-line local `HashMap` lookups in a
+unique same-file helper: it proves an input-free literal-key lookup safe, while
+keeping a lookup of an input-tainted value. The resulting SQL-CWE score is 227
+vulnerable matches, 84 safe-case alerts, 45 false negatives, and 148 true
+negatives (73.0% precision, 83.5% recall). Raw and final filtered JSON SHA-256
+values:
 `152bce8f9fb3a74ba9ef9fa881df3fa346da8d569a95e2ee82812e4e7a825a84` and
-`45eed602c71864114864d852553bbd2aab711f9bb919ff66fda30cd1791d647a`.
-Focused Java constant-branch and Semgrep scanner tests passed (59 tests).
+`bee5f1fa5b9f6c61f419c740b10947e644545e7f4f92b988f9797f5a38f29a0a`.
+Java constant-branch and Semgrep scanner regression tests passed (61 tests).
 
 This remains development evidence from the inspected planted corpus, not a
-held-out precision result. Most remaining safe SQL alerts involve helper
-returns and collection operations; those remain unproven by the structural
-filter and should stay visible as hints.
+held-out precision result. Most remaining safe SQL alerts involve conditional
+list operations, helper returns, and other collection patterns; those remain
+unproven by the structural filter and should stay visible as hints.
 
 ## Limits
 
