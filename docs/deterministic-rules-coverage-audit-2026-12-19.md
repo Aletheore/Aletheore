@@ -1399,3 +1399,9 @@ Go SQL request sources now include fields read from JSON bodies decoded with
 both standard-library and Gin decoded fields, plus parameter-bound controls
 for both. Semgrep 1.177.0 passed the focused fixture and complete deterministic
 catalog (13 tests); no generic rule was added for arbitrary custom decoders.
+
+Kotlin SQL taint also tracks fields of Spring MVC parameters annotated with
+`@RequestBody`, including fully qualified annotation syntax. A typed DTO field
+flow into `Connection.prepareStatement(dynamicSql)` is positive; preparing a
+literal placeholder query and passing the DTO field through `setString` remains
+quiet. The focused fixture and full deterministic catalog passed (13 tests).

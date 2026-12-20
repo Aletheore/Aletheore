@@ -220,6 +220,7 @@ CASES = [
     ("sql-injection-java-hint", "sql-injection/java-wrapper-control.java"),
     ("sql-injection-kotlin-hint", "sql-injection/kotlin.kt"),
     ("sql-injection-kotlin-hint", "kotlin-request-body-taint.kt"),
+    ("sql-injection-kotlin-hint", "sql-injection/kotlin-request-dto.kt"),
     ("ssrf-kotlin-hint", "kotlin-request-body-taint.kt"),
     ("path-traversal-kotlin-hint", "kotlin-request-body-taint.kt"),
     ("header-log-injection-kotlin-hint", "kotlin-request-body-taint.kt"),
