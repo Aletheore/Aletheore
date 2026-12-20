@@ -1560,6 +1560,7 @@ _LARAVEL_AUTH_FALSE = re.compile(r"^guest(?:$|:)|^auth[\w.]*:optional\b")
 def _framework_auth_policy(entries: list, framework: str | None = None) -> tuple[bool | None, list[str]]:
     """The auth requirement stated by recognised framework constructs among a route's middleware entries (raw source text), with
     the entries that state it. An explicit allow (AllowAny, AllowAnonymous, optional=True) wins over a requirement."""
+    entries = [e for e in entries if not _CONDITIONAL_MIDDLEWARE.search(str(e)) or _AUTH_FALSE_PATTERNS.search(str(e))]
     laravel = framework in ("laravel", "lumen")  # `auth:sanctum` is a Laravel middleware alias; `auth.optional` elsewhere is just a name
     allowed = [str(e) for e in entries if _AUTH_FALSE_PATTERNS.search(str(e).strip()) or (laravel and _LARAVEL_AUTH_FALSE.search(str(e).strip()))]
     if allowed:
@@ -1583,6 +1584,9 @@ _MIDDLEWARE_NAME = re.compile(r"^[A-Za-z_$][\w$.:\-!?/@,|]*$")
 _RAILS_CALLBACK = re.compile(r"^(?:prepend_)?before_(?:action|filter)\s+(.*)$", re.S)
 _ARGUMENT_NAMED_HEADS = frozenset({"guard", "wrap", "wrap_fn", "layer", "route_layer", "from_fn", "from_fn_with_state", "grouped", "with"})
 _NEST_USE = re.compile(r"^(UseGuards|UseInterceptors|UsePipes|UseFilters)\s*\((.*)\)$", re.S)
+
+
+_CONDITIONAL_MIDDLEWARE = re.compile(r"\bSkipper\b|\bskip\s*:|credentialsRequired\s*:\s*false|\boptional\s*[:=]\s*true|\bpassthrough\b|\bunless\b")
 
 
 def _canonical_middleware(entries: list) -> list[str]:
@@ -1615,7 +1619,11 @@ def _canonical_middleware(entries: list) -> list[str]:
             continue
         if head in _NON_MIDDLEWARE_HEADS or not _MIDDLEWARE_NAME.match(head):
             continue
-        names.append(head)
+        # a lone boolean argument is a strictness switch (`AuthMiddleware(false)` lets anonymous requests through): keep it
+        flag = re.fullmatch(r"[^(]*\(\s*(true|false|True|False)\s*\)", text)
+        # a skipper or an optional/credentialsRequired:false switch makes the middleware apply to only some requests
+        conditional = _CONDITIONAL_MIDDLEWARE.search(text)
+        names.append(f"{head}({flag.group(1).lower()})" if flag else f"{head}(conditional)" if conditional else head)
     return list(dict.fromkeys(names))
 
 
@@ -7626,37 +7634,10 @@ def _enrich_additional_framework_metadata(endpoints: list[dict], repo_path: Path
                     go_source, go_root = roots[rel]
                     route_methods = {"gin": _GIN_VERB_METHODS | {"Any", "Handle"}, "echo": set(_GO_FRAMEWORK_VERBS["echo"]), "chi": set(_GO_FRAMEWORK_VERBS["chi"])}[framework]
                     if rel not in go_group_middleware:
-                        group_middleware = {}
-                        for middleware_call in _walk_tree(go_root):
-                            if middleware_call.type != "call_expression":
-                                continue
-                            middleware_func = middleware_call.child_by_field_name("function")
-                            middleware_args = middleware_call.child_by_field_name("arguments")
-                            if middleware_func is None or middleware_func.type != "selector_expression" or middleware_args is None:
-                                continue
-                            middleware_field = middleware_func.child_by_field_name("field")
-                            middleware_receiver = middleware_func.child_by_field_name("operand")
-                            if middleware_field is None or middleware_receiver is None:
-                                continue
-                            field_text = go_source[middleware_field.start_byte:middleware_field.end_byte].decode(errors="replace")
-                            if field_text == "Use" and middleware_receiver.type == "identifier":
-                                receiver_name = go_source[middleware_receiver.start_byte:middleware_receiver.end_byte].decode(errors="replace")
-                                group_middleware.setdefault(receiver_name, []).extend(go_source[item.start_byte:item.end_byte].decode(errors="replace") for item in middleware_args.named_children)
-                            elif field_text == "Group" and middleware_receiver.type == "identifier":
-                                receiver_name = go_source[middleware_receiver.start_byte:middleware_receiver.end_byte].decode(errors="replace")
-                                declaration = middleware_call.parent
-                                if declaration is not None and declaration.type == "expression_list":
-                                    assignment = declaration.parent
-                                    left = assignment.child_by_field_name("left") if assignment is not None else None
-                                    if left is not None and len(left.named_children) == 1:
-                                        group_name = go_source[left.named_children[0].start_byte:left.named_children[0].end_byte].decode(errors="replace")
-                                        args = middleware_args.named_children
-                                        if args and args[0].type in _GO_STRING_LITERALS:
-                                            group_middleware.setdefault(group_name, []).extend(go_source[item.start_byte:item.end_byte].decode(errors="replace") for item in args[1:])
-                                        group_middleware.setdefault(group_name, []).extend(group_middleware.get(receiver_name, []))
-
-                        go_group_middleware[rel] = group_middleware
+                        go_group_middleware[rel] = _go_group_middleware_map(go_root, go_source)
                     group_middleware = go_group_middleware[rel]
+                    if "caller" not in go_group_middleware:
+                        go_group_middleware["caller"] = _go_caller_middleware(roots)
                     for call in _walk_tree(go_root):
                         if call.type != "call_expression" or call.start_point[0] + 1 != int(endpoint.get("line") or 0):
                             continue
@@ -7673,14 +7654,16 @@ def _enrich_additional_framework_metadata(endpoints: list[dict], repo_path: Path
                             continue
                         receiver = function.child_by_field_name("operand")
                         receiver_name = go_source[receiver.start_byte:receiver.end_byte].decode(errors="replace") if receiver is not None else ""
-                        route_middleware.extend(group_middleware.get(receiver_name, []))
+                        scope = _go_scope(call)
+                        route_middleware.extend(item for pos, item in group_middleware.get((scope, receiver_name), []) if pos < call.start_byte)
+                        route_middleware.extend(_go_inherited_middleware(call, receiver_name, go_source, go_group_middleware["caller"]))
                         route_middleware.extend(match.group(1).strip() for match in re.finditer(r"\.With\(([^)]*)\)", receiver_name))
                         if field_name == "Handle":
                             values = values[1:]
                         # gin/chi/fiber: middleware sits between the path and the final handler; echo: after the handler
                         trailing = values[2:] if framework == "echo" else values[1:-1]
                         route_middleware.extend(go_source[item.start_byte:item.end_byte].decode(errors="replace") for item in trailing)
-                        route_middleware = list(dict.fromkeys(route_middleware))
+                        route_middleware = list(dict.fromkeys(_go_resolve_variables(route_middleware, go_source)))
                         break
                 metadata = _endpoint_handler_metadata(node, handler_source, middleware=route_middleware, route_node=node)
                 if framework == "aspnet_attribute":
@@ -8286,6 +8269,215 @@ def _enrich_jaxrs_security(endpoints: list[dict], repo_path: Path, source_paths:
             endpoint["auth"] = {"evidence": [match.group(0).strip()], "source": f"JAX-RS {scope} security annotation",
                                 "required": match.group(1) != "PermitAll"}
             break
+
+
+_GO_FUNCTION_NODES = ("function_declaration", "method_declaration", "func_literal")
+
+
+def _go_scope(node: Node) -> int:
+    """Start offset of the function a Go node sits in (-1 at file level): `Use`/`Group` apply within one function's body."""
+    while node is not None and node.type not in _GO_FUNCTION_NODES:
+        node = node.parent
+    return node.start_byte if node is not None else -1
+
+
+def _go_text(source: bytes, node: Node) -> str:
+    return source[node.start_byte:node.end_byte].decode(errors="replace")
+
+
+def _go_group_middleware_map(root: Node, source: bytes) -> dict[tuple[int, str], list[tuple[int, str]]]:
+    """(function, router variable) -> [(position, middleware)] for `r.Use(m...)`, and for `g := r.Group(path, m...)` (the group
+    inherits what its parent had at that point). Positions order the calls: a route only gets middleware registered before it."""
+    found: dict[tuple[int, str], list[tuple[int, str]]] = {}
+    for call in _walk_tree(root):
+        if call.type != "call_expression":
+            continue
+        function, arguments = call.child_by_field_name("function"), call.child_by_field_name("arguments")
+        if function is None or function.type != "selector_expression" or arguments is None:
+            continue
+        field, operand = function.child_by_field_name("field"), function.child_by_field_name("operand")
+        if field is None or operand is None or operand.type != "identifier":
+            continue
+        name, scope = _go_text(source, field), _go_scope(call)
+        receiver = _go_text(source, operand)
+        if name == "Use":
+            found.setdefault((scope, receiver), []).extend((call.start_byte, _go_text(source, item)) for item in arguments.named_children)
+        elif name == "Group":
+            declaration = call.parent
+            assignment = declaration.parent if declaration is not None and declaration.type == "expression_list" else None
+            left = assignment.child_by_field_name("left") if assignment is not None else None
+            if left is None or len(left.named_children) != 1:
+                continue
+            group_name = _go_text(source, left.named_children[0])
+            args = arguments.named_children
+            if args and args[0].type in _GO_STRING_LITERALS:
+                found.setdefault((scope, group_name), []).extend((call.start_byte, _go_text(source, item)) for item in args[1:])
+            found.setdefault((scope, group_name), []).extend((call.start_byte, item) for pos, item in found.get((scope, receiver), []) if pos < call.start_byte)
+    return found
+
+
+def _go_function_params(function: Node, source: bytes) -> list[str]:
+    parameters = function.child_by_field_name("parameters")
+    names: list[str] = []
+    for declaration in (parameters.named_children if parameters is not None else []):
+        names.extend(_go_text(source, n) for n in declaration.named_children if n.type == "identifier")
+    return names
+
+
+def _go_caller_middleware(roots: dict) -> dict[str, list[str]]:
+    """Middleware a caller already put on the router it passes to a registering function: `v1.Use(auth); UsersRegister(v1.Group("/u"))`
+    -> {'UsersRegister': ['auth']}. Callers that disagree cancel out: only middleware every caller passes is inherited."""
+    per_function: dict[str, list[set[str]]] = {}
+    for rel, (source, root) in roots.items():
+        if not rel.endswith(".go"):
+            continue
+        group_map = _go_group_middleware_map(root, source)
+        for call in _walk_tree(root):
+            if call.type != "call_expression":
+                continue
+            function, arguments = call.child_by_field_name("function"), call.child_by_field_name("arguments")
+            if function is None or arguments is None or not arguments.named_children:
+                continue
+            callee = _go_text(source, function.child_by_field_name("field")) if function.type == "selector_expression" and function.child_by_field_name("field") is not None else (
+                _go_text(source, function) if function.type == "identifier" else None)
+            first = arguments.named_children[0]
+            if callee is None:
+                continue
+            scope = _go_scope(call)
+            if first.type == "identifier":
+                inherited = {item for pos, item in group_map.get((scope, _go_text(source, first)), []) if pos < call.start_byte}
+            elif first.type == "call_expression" and first.child_by_field_name("function") is not None and first.child_by_field_name("function").type == "selector_expression":
+                inner = first.child_by_field_name("function")
+                operand, field = inner.child_by_field_name("operand"), inner.child_by_field_name("field")
+                if operand is None or field is None or operand.type != "identifier" or _go_text(source, field) != "Group":
+                    continue
+                inner_args = first.child_by_field_name("arguments").named_children if first.child_by_field_name("arguments") is not None else []
+                inherited = {item for pos, item in group_map.get((scope, _go_text(source, operand)), []) if pos < call.start_byte}
+                inherited |= {_go_text(source, item) for item in inner_args[1:]}
+            else:
+                continue
+            per_function.setdefault(callee, []).append(inherited)
+    return {name: sorted(set.intersection(*sets)) for name, sets in per_function.items() if sets and set.intersection(*sets)}
+
+
+def _go_inherited_middleware(call: Node, receiver_name: str, source: bytes, caller_map: dict[str, list[str]]) -> list[str]:
+    """Middleware inherited by a route registered on a router that is a parameter of its function."""
+    node = call
+    while node is not None and node.type not in ("function_declaration", "method_declaration"):
+        node = node.parent
+    if node is None:
+        return []
+    name_node = node.child_by_field_name("name")
+    params = _go_function_params(node, source)
+    if name_node is None or not params or receiver_name != params[0]:
+        return []
+    return list(caller_map.get(_go_text(source, name_node), []))
+
+
+def _go_resolve_variables(names: list[str], source: bytes) -> list[str]:
+    """`jwt := middleware.JWT(secret); v1.Group("/u", jwt)`: a bare variable stands for the expression it was assigned."""
+    text = source.decode(errors="replace")
+    resolved = []
+    for name in names:
+        if re.fullmatch(r"[a-z_]\w*", name):
+            match = re.search(r"\b" + re.escape(name) + r"\s*:?=\s*([^\n]+)", text)
+            resolved.append(match.group(1).strip() if match else name)
+        else:
+            resolved.append(name)
+    return resolved
+
+
+def _enrich_go_route_middleware(endpoints: list[dict], repo_path: Path, source_paths: list[Path], parser: Parser) -> None:
+    """Middleware of Gin/Echo/chi routes read from the route's own call and the groups it is registered on, whether or not the handler
+    itself could be resolved: scoped `Use`/`Group` calls, middleware passed in the route call, middleware the caller put on a router it
+    hands to a registering function, and variables standing for a middleware expression."""
+    wanted = [e for e in endpoints if e.get("framework") in ("gin", "echo", "chi") and str(e.get("file", "")).endswith(".go")]
+    if not wanted:
+        return
+    parsed: dict[str, tuple[bytes, Node]] = {}
+    for path in source_paths:
+        if path.suffix == ".go":
+            data = read_bytes_or_none(path)
+            if data:
+                parsed[_rel(repo_path, path)] = (data, parser.parse(data).root_node)
+    caller_map = _go_caller_middleware(parsed)
+    group_maps: dict[str, dict] = {}
+    for endpoint in wanted:
+        entry = parsed.get(endpoint["file"])
+        if entry is None:
+            continue
+        source, root = entry
+        framework = endpoint["framework"]
+        verbs = {"gin": _GIN_VERB_METHODS | {"Any", "Handle"}, "echo": set(_GO_FRAMEWORK_VERBS["echo"]), "chi": set(_GO_FRAMEWORK_VERBS["chi"])}[framework]
+        if endpoint["file"] not in group_maps:
+            group_maps[endpoint["file"]] = _go_group_middleware_map(root, source)
+        line = int(endpoint.get("line") or 0)
+        calls = []
+        for call in _walk_tree(root):
+            if call.type != "call_expression" or call.start_point[0] + 1 != line:
+                continue
+            function, arguments = call.child_by_field_name("function"), call.child_by_field_name("arguments")
+            field = function.child_by_field_name("field") if function is not None and function.type == "selector_expression" else None
+            if field is not None and arguments is not None and _go_text(source, field) in verbs:
+                calls.append((call, function, arguments, _go_text(source, field)))
+        if len(calls) != 1:
+            continue
+        call, function, arguments, field_name = calls[0]
+        operand = function.child_by_field_name("operand")
+        receiver = _go_text(source, operand) if operand is not None else ""
+        values = arguments.named_children
+        if framework == "echo" and field_name in ("Add", "Match"):
+            values = values[1:]
+        if field_name == "Handle":
+            values = values[1:]
+        trailing = values[2:] if framework == "echo" else values[1:-1]
+        found = [item for pos, item in group_maps[endpoint["file"]].get((_go_scope(call), receiver), []) if pos < call.start_byte]
+        found += _go_inherited_middleware(call, receiver, source, caller_map)
+        found += [_go_text(source, item) for item in trailing]
+        found = list(dict.fromkeys(_go_resolve_variables(found, source)))
+        if found:
+            endpoint["middleware"] = list(dict.fromkeys([*(endpoint.get("middleware") or []), *found]))
+
+
+def _enrich_go_wrapper_middleware(endpoints: list[dict], repo_path: Path, source_paths: list[Path], parser: Parser) -> None:
+    """net/http style registration where the handler argument is wrapped: `mux.Handle("GET /u", authenticate(handleUser(db), secret))`.
+    A call whose function takes a handler as its first parameter is middleware; wrappers nest."""
+    wanted = [e for e in endpoints if str(e.get("file", "")).endswith(".go") and e.get("framework") not in ("gin", "echo", "chi", "openapi")]
+    if not wanted:
+        return
+    parsed: dict[str, tuple[bytes, Node]] = {}
+    definitions: set[str] = set()
+    for path in source_paths:
+        if path.suffix == ".go":
+            data = read_bytes_or_none(path)
+            if data:
+                parsed[_rel(repo_path, path)] = (data, parser.parse(data).root_node)
+                definitions.update(re.findall(r"func\s+(\w+)\s*\(\s*\w+\s+(?:\*?[\w.]*Handler\w*|[\w.]*HandlerFunc)\b", data.decode(errors="replace")))
+    if not definitions:
+        return
+    for endpoint in wanted:
+        entry = parsed.get(endpoint["file"])
+        if entry is None:
+            continue
+        source, root = entry
+        line = int(endpoint.get("line") or 0)
+        calls = [c for c in _walk_tree(root) if c.type == "call_expression" and c.start_point[0] + 1 == line
+                 and c.child_by_field_name("function") is not None and c.child_by_field_name("function").type == "selector_expression"
+                 and c.child_by_field_name("arguments") is not None and c.child_by_field_name("arguments").named_children]
+        if len(calls) != 1:
+            continue
+        argument = calls[0].child_by_field_name("arguments").named_children[-1]
+        found = []
+        while argument is not None and argument.type == "call_expression":
+            function = argument.child_by_field_name("function")
+            name = _go_text(source, function) if function is not None and function.type == "identifier" else None
+            args = argument.child_by_field_name("arguments")
+            if name not in definitions or args is None or not args.named_children:
+                break
+            found.append(name)
+            argument = args.named_children[0]
+        if found:
+            endpoint["middleware"] = list(dict.fromkeys([*(endpoint.get("middleware") or []), *found]))
 
 
 def _enrich_spring_advice_statuses(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
@@ -9097,6 +9289,8 @@ def map_api_endpoints(
     _enrich_nest_consumer_middleware(endpoints, repo_path, source_paths)
     _enrich_spring_security_config(endpoints, repo_path, source_paths)
     _enrich_jaxrs_security(endpoints, repo_path, source_paths)
+    _enrich_go_route_middleware(endpoints, repo_path, source_paths, parsers["go"])
+    _enrich_go_wrapper_middleware(endpoints, repo_path, source_paths, parsers["go"])
 
     named_candidates: list[str] = []
     for endpoint in endpoints:

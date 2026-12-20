@@ -115,7 +115,10 @@ class AuthResolver:
     def resolve(self, names: list[str]) -> dict[str, tuple[bool, str] | None]:
         wanted = {}
         for full in dict.fromkeys(names):
-            leaf = re.split(r"[.:]", full.strip().rstrip("()"))[-1]
+            if re.search(r"\((?:false|conditional)\)$", full):  # `AuthMiddleware(false)`: a lenient mode, anonymous requests pass
+                self.results[full] = None
+                continue
+            leaf = re.split(r"[.:]", re.sub(r"\((?:true)\)$", "", full.strip()).rstrip("()"))[-1]
             if full not in self.results and re.fullmatch(r"[A-Za-z_$][\w$]*", leaf):
                 wanted[full] = leaf
         wanted = dict(list(wanted.items())[:_MAX_NAMES])
