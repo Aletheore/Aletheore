@@ -800,6 +800,9 @@ def _scan(
         )
         return 1, {}, repo
     result_lines = [f"Evidence written to {evidence_path}", f"Snapshot saved to {snapshot_path}"]
+    reachability_line = _go_sca_reachability_summary(evidence)
+    if reachability_line:
+        result_lines.append(reachability_line)
     if evidence.get("security", {}).get("secrets", {}).get("history_scan_timed_out"):
         result_lines.append(
             "[yellow]Warning: secrets history scan timed out - findings reflect a partial scan[/yellow]"
@@ -812,6 +815,38 @@ def _scan(
     result_lines.extend(f"Exact edges: {n}" for n in scip_notes)
     _print_result("Scan complete", result_lines)
     return 0, evidence, evidence_path
+
+
+def _go_sca_reachability_summary(evidence: dict) -> str | None:
+    """Show the Go vulnerable-symbol analysis counts in the normal scan CLI."""
+    findings = (
+        evidence.get("security", {})
+        .get("dependency_vulnerabilities", {})
+        .get("findings", [])
+    )
+    go_findings = [
+        item for item in findings
+        if isinstance(item, dict) and str(item.get("ecosystem") or "").casefold() == "go"
+    ] if isinstance(findings, list) else []
+    if not go_findings:
+        return None
+    statuses = [
+        str(item.get("reachability", {}).get("status") or "unknown")
+        if isinstance(item.get("reachability"), dict) else "unknown"
+        for item in go_findings
+    ]
+    counts = {status: statuses.count(status) for status in (
+        "reachable", "conditionally_reachable", "referenced_unresolved", "no_static_reference", "unknown"
+    )}
+    labels = (
+        ("reachable", "reachable"),
+        ("conditionally_reachable", "conditionally reachable"),
+        ("referenced_unresolved", "referenced; reachability unresolved"),
+        ("no_static_reference", "no static reference found"),
+        ("unknown", "unknown"),
+    )
+    summary = ", ".join(f"{counts[key]} {label}" for key, label in labels if counts[key])
+    return f"Go vulnerable-symbol reachability: {summary} (advisory findings retained)"
 
 
 def _run_scip_indexers(repo: Path, out_dir: Path, scip_auto: bool | None) -> tuple[list[Path], list[str]]:
@@ -3284,7 +3319,7 @@ def audit(
         None,
         "--check-vulnerabilities/--no-check-vulnerabilities",
         help="Dependency-vulnerability check (on by default, or set by "
-        ".aletheore.json's disabled_checks)",
+        ".aletheore.json's disabled_checks); Go symbol reachability is added when OSV provides it",
     ),
     scan_git_history: Optional[bool] = typer.Option(
         None,
@@ -3394,7 +3429,7 @@ def scan(
         None,
         "--check-vulnerabilities/--no-check-vulnerabilities",
         help="Dependency-vulnerability check (on by default, or set by "
-        ".aletheore.json's disabled_checks)",
+        ".aletheore.json's disabled_checks); Go symbol reachability is added when OSV provides it",
     ),
     scan_git_history: Optional[bool] = typer.Option(
         None,

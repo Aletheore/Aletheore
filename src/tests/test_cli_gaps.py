@@ -19,6 +19,22 @@ def test_scan_help_exposes_cross_file_security_analysis_in_joern_option():
     for language in ("Go", "C/C++", "JavaScript/TypeScript", "Python", "Swift"):
         assert language in result.output
     assert "compatible Joern toolchain" in result.output
+    assert "Go symbol reachability is added when OSV provides it" in result.output
+
+
+def test_scan_summary_surfaces_go_sca_reachability_counts():
+    summary = cli._go_sca_reachability_summary({
+        "security": {"dependency_vulnerabilities": {"findings": [
+            {"ecosystem": "Go", "reachability": {"status": "reachable"}},
+            {"ecosystem": "Go", "reachability": {"status": "no_static_reference"}},
+            {"ecosystem": "Go", "reachability": {"status": "unknown"}},
+            {"ecosystem": "npm", "reachability": {"status": "unknown"}},
+        ]}}
+    })
+    assert summary == (
+        "Go vulnerable-symbol reachability: 1 reachable, 1 no static reference found, "
+        "1 unknown (advisory findings retained)"
+    )
 
 
 @pytest.mark.parametrize("cmd", [["scan"], ["init"], ["watch"], ["mcp-install"], ["index"], ["dashboard"]])

@@ -2355,3 +2355,23 @@ The current index/query correlation fixtures cover the supported MySQL,
 MariaDB, PostgreSQL, SQLite, and SQL Server syntax cases, including partial
 and filtered indexes, expression indexes, and safe negative controls. The
 schema-index and SQL-focused test set passed (**59 tests**, 1.05 seconds).
+
+### Go SCA vulnerable-symbol reachability (2026-12-21)
+
+When a Go advisory includes the Go database's affected import paths and
+symbols, SCA now carries those symbols into AIR. Aletheore resolves direct
+imported calls in bounded Go source and uses its internal call graph, Go
+`main` functions, and mapped HTTP handlers to classify each affected package
+as reachable, referenced with unresolved entry-point reachability, or without
+a static reference.
+Advisory findings are retained in every case. Missing symbol metadata,
+partial source coverage, missing graph roots, and platform-specific symbols
+remain explicitly unknown or conditional; dynamic reflection, dot imports,
+and inter-module call paths beyond Aletheore's resolved graph are not proven.
+The regular `scan` CLI reports the Go reachability counts, while per-finding
+evidence is stored in AIR. Non-Go ecosystems remain `unknown` pending their
+own vulnerable-symbol data and graph adapters. The [Go vulnerability
+database schema](https://go.dev/doc/security/vuln/database) documents the
+`affected[].ecosystem_specific.imports` path/symbol fields that support this
+first adapter. SCA extraction, graph reachability, evidence integration and
+CLI tests passed (**144 tests**, 2.64 seconds).

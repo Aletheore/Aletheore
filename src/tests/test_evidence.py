@@ -195,6 +195,41 @@ def test_scan_repository_produces_full_schema(tmp_path):
     assert evidence["git"]["total_commits"] == 1
 
 
+def test_scan_repository_enriches_go_sca_with_internal_graph_reachability(tmp_path):
+    repo = make_repo(tmp_path)
+    (repo / "main.go").write_text(
+        'package main\nimport "example.com/vuln/parser"\n'
+        "func main() { run() }\nfunc run() { parser.Parse() }\n",
+        encoding="utf-8",
+    )
+    finding = {
+        "ecosystem": "Go",
+        "package": "example.com/vuln",
+        "installed_version": "v1.2.3",
+        "advisory_id": "GO-2026-1234",
+        "go_affected_imports": [{
+            "package": "example.com/vuln",
+            "path": "example.com/vuln/parser",
+            "symbols": ["Parse"],
+        }],
+    }
+    with patch("aletheore.evidence.check_dependency_vulnerabilities") as mock_check:
+        mock_check.return_value = {"checked": True, "reason": None, "findings": [finding]}
+        evidence = scan_repository(
+            repo,
+            check_licenses=False,
+            scan_git_history=False,
+            map_endpoints=False,
+            map_schema=False,
+            check_static_analysis=False,
+            analyze_architecture=False,
+            check_hotspots=False,
+        )
+
+    stored = evidence["security"]["dependency_vulnerabilities"]["findings"][0]
+    assert stored["reachability"]["status"] == "reachable"
+
+
 def test_scan_repository_reports_the_same_file_count_across_repeated_scans(tmp_path):
     # _ensure_aletheore_dir_gitignored used to run only in write_evidence,
     # after the file-counting walk below had already happened - so the
