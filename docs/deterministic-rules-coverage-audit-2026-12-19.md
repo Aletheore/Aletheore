@@ -2567,5 +2567,7 @@ performed a live PyPI lifecycle lookup while the other did not. The test helper
 now stubs lifecycle registry status, keeping this orchestration comparison
 offline and deterministic without changing production scanner behavior. The
 reproduced determinism test, hosted opt-out test, and dependency lifecycle suite
-pass together (**8 passed**), as do Ruff and `git diff --check`. The broader
-selection has not yet been rerun after this test isolation change.
+pass together (**8 passed**), as do Ruff and `git diff --check`. The full broad
+static-analysis, graph-taint, Joern, SCA-reachability, and evidence selection
+was rerun after the change and passed (**280 passed, 17 skipped in 201.29
+seconds**).
