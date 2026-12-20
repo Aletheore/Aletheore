@@ -1,0 +1,157 @@
+from pathlib import Path
+
+from aletheore.call_edges import build_call_graph
+from aletheore.call_edges.model import CallEdge, CallGraph
+from aletheore.scanner.graph import build_module_graph
+from aletheore.static_analysis import annotate_route_reachable_findings
+from aletheore.static_analysis.graph_taint import find_python_graph_sql_candidates
+
+
+def _repo(tmp_path: Path, handler: str, helper: str) -> Path:
+    (tmp_path / "app.py").write_text(
+        "from db import run_query\n" + handler,
+        encoding="utf-8",
+    )
+    (tmp_path / "db.py").write_text(helper, encoding="utf-8")
+    return tmp_path
+
+
+def _route():
+    return [{"file": "app.py", "handler": "handler", "path": "/items"}]
+
+
+def test_internal_graph_taint_follows_request_input_to_cross_file_dynamic_sql(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    item = request.args.get("id")\n    run_query(item)\n',
+        'def run_query(value):\n    cursor.execute("SELECT * FROM items WHERE id=" + value)\n',
+    )
+    graph = build_call_graph(repo)
+
+    findings, skipped = find_python_graph_sql_candidates(repo, graph, _route())
+
+    assert skipped == []
+    finding, = findings
+    assert finding["tool"] == "aletheore_graph"
+    assert finding["evidence_type"] == "internal_graph_taint_candidate"
+    assert finding["confidence"] == "LOW" and finding["hint"] is True
+    assert finding["flow_source"] == {"file": "app.py", "line": 3}
+    assert finding["flow_hops"] == [{"file": "app.py", "line": 4, "callee": "run_query"}]
+    assert finding["path"] == "db.py" and finding["line"] == 2
+
+
+def test_internal_graph_taint_keeps_parameterized_sql_quiet(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("id"))\n',
+        'def run_query(value):\n    cursor.execute("SELECT * FROM items WHERE id = ?", (value,))\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_internal_graph_taint_does_not_propagate_numeric_sanitizer(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(int(request.args.get("id")))\n',
+        'def run_query(value):\n    cursor.execute("SELECT * FROM items WHERE id=" + str(value))\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_internal_graph_taint_does_not_include_source_assigned_after_the_call(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query("fixed")\n    value = request.args.get("id")\n',
+        'def run_query(value):\n    cursor.execute("SELECT * FROM items WHERE id=" + value)\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_internal_graph_taint_tracks_dynamic_sql_assigned_before_sink(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("id"))\n',
+        'def run_query(value):\n    query = "SELECT * FROM items WHERE id=" + value\n    cursor.execute(query)\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert skipped == []
+    finding, = findings
+    assert finding["path"] == "db.py" and finding["line"] == 3
+
+
+def test_internal_graph_taint_follows_two_resolved_call_edges(tmp_path):
+    (tmp_path / "app.py").write_text(
+        'from service import forward\ndef handler(request):\n    forward(request.args.get("id"))\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "service.py").write_text(
+        'from db import run_query\ndef forward(value):\n    run_query(value)\n', encoding="utf-8"
+    )
+    (tmp_path / "db.py").write_text(
+        'def run_query(value):\n    cursor.execute("SELECT * FROM items WHERE id=" + value)\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(tmp_path, build_call_graph(tmp_path), _route())
+
+    assert skipped == []
+    finding, = findings
+    assert [hop["file"] for hop in finding["flow_hops"]] == ["app.py", "service.py"]
+    assert finding["path"] == "db.py"
+
+
+def test_internal_graph_taint_is_integrated_into_route_annotation_and_dataflow(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("id"))\n',
+        'def run_query(value):\n    cursor.execute("SELECT * FROM items WHERE id=" + value)\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    semgrep = {
+        "tool": "semgrep", "rule_id": "sql-injection-python", "severity": "major",
+        "type": "vulnerability", "category": "security", "cwe": ["CWE-89"],
+        "path": "db.py", "line": 2, "message": "SQL input reaches execute",
+    }
+    evidence = {"findings": [semgrep], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(evidence, modules, _route(), repo, build_call_graph(repo))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "sql-injection-python"
+    assert finding["also_matched_by"] == ["python-graph-cross-file-sql-injection"]
+    assert finding["corroborating_evidence"][0]["tool"] == "aletheore_graph"
+    assert finding["route_call_context"] is True
+    path, = evidence["dataflow_paths"]
+    assert path["source"] == finding["corroborating_evidence"][0]["flow_source"]
+    assert path["sink"] == {"file": "db.py", "line": 2}
+
+
+def test_internal_graph_taint_ignores_inferred_call_edges(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("id"))\n',
+        'def run_query(value):\n    cursor.execute("SELECT * FROM items WHERE id=" + value)\n',
+    )
+    graph = CallGraph(edges={CallEdge(
+        caller_file="app.py", caller="handler", line=2, callee_file="db.py", callee="run_query",
+        confidence="inferred", callee_line=1,
+    )})
+
+    findings, skipped = find_python_graph_sql_candidates(repo, graph, _route())
+
+    assert findings == []
+    assert skipped == []

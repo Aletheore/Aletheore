@@ -1,0 +1,355 @@
+"""Conservative Aletheore call-graph taint candidates.
+
+These checks complement per-file rule engines: they transfer explicit request
+values through resolved local call edges and report only source-to-sink paths
+that cross a file boundary. They remain INFO hints because this first model
+does not prove complete aliasing, control flow, or framework semantics.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+import tree_sitter_python
+from tree_sitter import Language, Node, Parser
+
+from aletheore.call_edges.model import CallGraph, CallEdge
+from aletheore.safe_io import read_bytes_or_none
+from aletheore.scanner.graph import _iter_source_files
+
+_MAX_PYTHON_FILES = 5_000
+_MAX_PYTHON_FILE_BYTES = 2 * 1024 * 1024
+_MAX_CALL_EDGES = 100_000
+_MAX_FLOW_STATES = 100_000
+_REQUEST_SOURCE = re.compile(
+    r"(?:\b(?:request|req)\s*\.\s*(?:args|form|values|json|data|GET|POST|query|params|body|query_params|path_params)\b"
+    r"|\b(?:request|req)\s*\.\s*get_json\s*\()",
+    re.IGNORECASE,
+)
+_SQL_LITERAL = re.compile(r"\b(?:SELECT|INSERT|UPDATE|DELETE|REPLACE|ALTER|DROP|CREATE)\b", re.IGNORECASE)
+_SQL_SINKS = {"execute", "executemany", "executescript", "query", "raw", "executesql", "exec_driver_sql"}
+_NUMERIC_SANITIZERS = {"int", "float", "decimal", "Decimal"}
+_CALLABLES = {"function_definition", "async_function_definition"}
+
+
+@dataclass(frozen=True)
+class _Function:
+    path: str
+    name: str
+    line: int
+    node: Node
+    source: bytes
+    parameters: tuple[str, ...]
+
+    @property
+    def key(self) -> tuple[str, str]:
+        return self.path, self.name
+
+
+def _text(source: bytes, node: Node | None) -> str:
+    if node is None:
+        return ""
+    return source[node.start_byte:node.end_byte].decode("utf-8", errors="replace")
+
+
+def _walk(node: Node):
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        yield current
+        stack.extend(reversed(current.named_children))
+
+
+def _qualified_function_name(node: Node, source: bytes) -> str:
+    parts = [_text(source, node.child_by_field_name("name"))]
+    current = node.parent
+    while current is not None:
+        if current.type in _CALLABLES | {"class_definition"}:
+            name = current.child_by_field_name("name")
+            if name is not None:
+                parts.append(_text(source, name))
+        current = current.parent
+    return ".".join(reversed([part for part in parts if part]))
+
+
+def _parameter_names(node: Node, source: bytes) -> tuple[str, ...]:
+    parameters = node.child_by_field_name("parameters")
+    if parameters is None:
+        return ()
+    names: list[str] = []
+    for parameter in parameters.named_children:
+        candidate = parameter
+        if parameter.type in {"typed_parameter", "default_parameter", "typed_default_parameter", "list_splat_pattern", "dictionary_splat_pattern"}:
+            candidate = parameter.child_by_field_name("name") or parameter.child_by_field_name("left") or (
+                parameter.named_children[0] if parameter.named_children else parameter
+            )
+        if candidate.type == "identifier":
+            names.append(_text(source, candidate))
+    return tuple(names)
+
+
+def _functions(repo_path: Path) -> tuple[dict[tuple[str, str], list[_Function]], list[dict]]:
+    parser = Parser(Language(tree_sitter_python.language()))
+    indexed: dict[tuple[str, str], list[_Function]] = {}
+    skipped: list[dict] = []
+    files_seen = 0
+    for path in _iter_source_files(repo_path):
+        if path.suffix != ".py":
+            continue
+        files_seen += 1
+        relative = path.relative_to(repo_path).as_posix()
+        if files_seen > _MAX_PYTHON_FILES:
+            skipped.append({"reason": f"Python graph-taint pass reached its {_MAX_PYTHON_FILES}-file limit"})
+            break
+        source = read_bytes_or_none(path, max_bytes=_MAX_PYTHON_FILE_BYTES)
+        if source is None:
+            skipped.append({"path": relative, "reason": "Python file was unreadable or exceeded the graph-taint size limit"})
+            continue
+        tree = parser.parse(source)
+        if tree.root_node.has_error:
+            skipped.append({"path": relative, "reason": "Python file did not parse cleanly for graph-taint analysis"})
+            continue
+        for node in _walk(tree.root_node):
+            if node.type not in _CALLABLES:
+                continue
+            name = _qualified_function_name(node, source)
+            function = _Function(relative, name, node.start_point[0] + 1, node, source, _parameter_names(node, source))
+            indexed.setdefault(function.key, []).append(function)
+    return indexed, skipped
+
+
+def _is_request_source(node: Node, source: bytes) -> bool:
+    return bool(_REQUEST_SOURCE.search(_text(source, node)))
+
+
+def _contains_identifier(node: Node, source: bytes, names: set[str]) -> bool:
+    return any(current.type == "identifier" and _text(source, current) in names for current in _walk(node))
+
+
+def _is_sanitized(node: Node, source: bytes) -> bool:
+    if node.type != "call":
+        return False
+    function = node.child_by_field_name("function")
+    name = _text(source, function).rsplit(".", 1)[-1]
+    return name in _NUMERIC_SANITIZERS
+
+
+def _tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None) -> set[str]:
+    """Propagate simple ordered Python assignments within one function body."""
+    names = set(seeds)
+    body = function.node.child_by_field_name("body")
+    if body is None:
+        return names
+    assignments = sorted(
+        (node for node in _walk(body) if node.type == "assignment"),
+        key=lambda node: node.start_byte,
+    )
+    for assignment in assignments:
+        if before_byte is not None and assignment.start_byte >= before_byte:
+            break
+        left = assignment.child_by_field_name("left")
+        right = assignment.child_by_field_name("right")
+        if left is None or right is None or left.type != "identifier":
+            continue
+        name = _text(function.source, left)
+        if _is_sanitized(right, function.source):
+            names.discard(name)
+        elif _is_request_source(right, function.source) or _contains_identifier(right, function.source, names):
+            names.add(name)
+        else:
+            names.discard(name)
+    return names
+
+
+def _call_nodes(function: _Function) -> list[Node]:
+    body = function.node.child_by_field_name("body")
+    return [node for node in _walk(body) if node.type == "call"] if body is not None else []
+
+
+def _call_function_name(node: Node, source: bytes) -> str:
+    function = node.child_by_field_name("function")
+    return _text(source, function).rsplit(".", 1)[-1]
+
+
+def _call_arguments(node: Node, source: bytes) -> tuple[list[Node], dict[str, Node]]:
+    arguments = node.child_by_field_name("arguments")
+    positional: list[Node] = []
+    keywords: dict[str, Node] = {}
+    if arguments is None:
+        return positional, keywords
+    for argument in arguments.named_children:
+        if argument.type == "keyword_argument":
+            name = argument.child_by_field_name("name")
+            value = argument.child_by_field_name("value")
+            if name is not None and value is not None:
+                keywords[_text(source, name)] = value
+        else:
+            positional.append(argument)
+    return positional, keywords
+
+
+def _edge_call(function: _Function, edge: CallEdge) -> Node | None:
+    possible = []
+    for call in _call_nodes(function):
+        callee = _call_function_name(call, function.source)
+        function_node = call.child_by_field_name("function")
+        if call.start_point[0] + 1 != edge.line and (function_node is None or function_node.start_point[0] + 1 != edge.line):
+            continue
+        if callee != edge.callee.rsplit(".", 1)[-1]:
+            continue
+        if edge.col and function_node is not None and function_node.start_point[1] != edge.col:
+            continue
+        possible.append(call)
+    return possible[0] if len(possible) == 1 else None
+
+
+def _route_functions(
+    functions: dict[tuple[str, str], list[_Function]], endpoints: list[dict]
+) -> list[_Function]:
+    roots: list[_Function] = []
+    for endpoint in endpoints:
+        if not isinstance(endpoint, dict):
+            continue
+        path, handler = endpoint.get("file"), endpoint.get("handler")
+        if not isinstance(path, str) or not isinstance(handler, str):
+            continue
+        terminal = re.split(r"[.#:]", handler)[-1]
+        matches = [
+            item for (file_path, name), values in functions.items()
+            if file_path == path and name.rsplit(".", 1)[-1] == terminal
+            for item in values
+        ]
+        if len(matches) == 1:
+            roots.append(matches[0])
+    return roots
+
+
+def _sql_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
+    if _call_function_name(call, function.source).casefold() not in _SQL_SINKS:
+        return False
+    positional, _keywords = _call_arguments(call, function.source)
+    if not positional:
+        return False
+    query = positional[0]
+    if _is_sanitized(query, function.source):
+        return False
+    if not (_is_request_source(query, function.source) or _contains_identifier(query, function.source, tainted)):
+        return False
+    if any(
+        node.type in {"string", "concatenated_string", "string_content"}
+        and _SQL_LITERAL.search(_text(function.source, node))
+        for node in _walk(query)
+    ):
+        return True
+    for node in _walk(function.node.child_by_field_name("body")):
+        if node.type != "assignment" or node.start_byte >= call.start_byte:
+            continue
+        left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+        if left is None or right is None or left.type != "identifier" or _text(function.source, left) not in tainted:
+            continue
+        if any(
+            child.type in {"string", "concatenated_string", "string_content"}
+            and _SQL_LITERAL.search(_text(function.source, child))
+            for child in _walk(right)
+        ):
+            return True
+    return False
+
+
+def find_python_graph_sql_candidates(
+    repo_path: Path,
+    call_graph: CallGraph | None,
+    endpoints: list[dict],
+) -> tuple[list[dict], list[dict]]:
+    """Find direct request-to-dynamic-SQL flows crossing resolved Python calls."""
+    if call_graph is None:
+        return [], [{"reason": "Aletheore call graph is unavailable for Python graph-taint analysis"}]
+    if "python" in set(getattr(call_graph, "failed_languages", ())):
+        return [], [{"reason": "Aletheore Python call-graph extraction failed"}]
+    edges = [edge for edge in call_graph.edges if edge.confidence == "resolved"]
+    if len(edges) > _MAX_CALL_EDGES:
+        return [], [{"reason": f"Python graph-taint pass exceeded its {_MAX_CALL_EDGES}-edge limit"}]
+    functions, skips = _functions(repo_path)
+    if not functions:
+        return [], skips
+    by_key = {key: values[0] for key, values in functions.items() if len(values) == 1}
+    outgoing: dict[tuple[str, str], list[CallEdge]] = {}
+    for edge in edges:
+        outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
+
+    findings: list[dict] = []
+    seen: set[tuple[str, int, str, int]] = set()
+    states_seen: set[tuple[tuple[str, str], frozenset[str], str, int]] = set()
+    for root in _route_functions(functions, endpoints):
+        root_sources = [
+            node for node in _walk(root.node.child_by_field_name("body"))
+            if _is_request_source(node, root.source)
+        ] if root.node.child_by_field_name("body") is not None else []
+        if not root_sources:
+            continue
+        source_line = min(node.start_point[0] + 1 for node in root_sources)
+        pending: list[tuple[_Function, frozenset[str], tuple[dict, ...]]] = [(root, frozenset(), ())]
+        while pending and len(states_seen) < _MAX_FLOW_STATES:
+            current, current_names_frozen, path = pending.pop()
+            state = (current.key, current_names_frozen, root.path, source_line)
+            if state in states_seen:
+                continue
+            states_seen.add(state)
+            cross_file = any(item["file"] != root.path for item in path) or current.path != root.path
+            if cross_file:
+                for sink in _call_nodes(current):
+                    sink_names = _tainted_names_at(current, set(current_names_frozen), sink.start_byte)
+                    if not _sql_sink(current, sink, sink_names):
+                        continue
+                    sink_line = sink.start_point[0] + 1
+                    identity = (current.path, sink_line, root.path, source_line)
+                    if identity in seen:
+                        continue
+                    seen.add(identity)
+                    findings.append({
+                        "tool": "aletheore_graph",
+                        "rule_id": "python-graph-cross-file-sql-injection",
+                        "rule_name": "Request input may reach dynamic SQL through a resolved cross-file call path",
+                        "severity": "info",
+                        "type": "vulnerability",
+                        "category": "security",
+                        "cwe": ["CWE-89"],
+                        "confidence": "LOW",
+                        "hint": True,
+                        "evidence_type": "internal_graph_taint_candidate",
+                        "request_input_flow": True,
+                        "path": current.path,
+                        "line": sink_line,
+                        "message": "Request-derived Python input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters.",
+                        "flow_source": {"file": root.path, "line": source_line},
+                        "flow_hops": list(path),
+                    })
+
+            for edge in outgoing.get(current.key, ()):
+                target_key = (edge.callee_file, edge.callee)
+                target = by_key.get(target_key)
+                if target is None or target.line != edge.callee_line:
+                    continue
+                call = _edge_call(current, edge)
+                if call is None:
+                    continue
+                positional, keywords = _call_arguments(call, current.source)
+                call_names = _tainted_names_at(current, set(current_names_frozen), call.start_byte)
+                transferred = set()
+                for index, parameter in enumerate(target.parameters):
+                    argument = keywords.get(parameter)
+                    if argument is None and index < len(positional):
+                        argument = positional[index]
+                    if argument is None or _is_sanitized(argument, current.source):
+                        continue
+                    if _is_request_source(argument, current.source) or _contains_identifier(argument, current.source, call_names):
+                        transferred.add(parameter)
+                if transferred:
+                    next_path = (*path, {"file": current.path, "line": edge.line, "callee": edge.callee})
+                    pending.append((target, frozenset(transferred), next_path))
+        if len(states_seen) >= _MAX_FLOW_STATES:
+            skips.append({"reason": f"Python graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
+            break
+    return findings, skips

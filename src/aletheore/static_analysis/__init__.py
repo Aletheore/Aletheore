@@ -217,8 +217,14 @@ def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
         path, line = finding.get("path"), finding.get("line")
         cwes = cwe_values(finding)
         is_graph_candidate = (
-            finding.get("tool") == "joern"
-            and finding.get("evidence_type") == "cross_file_candidate"
+            (
+                finding.get("tool") == "joern"
+                and finding.get("evidence_type") == "cross_file_candidate"
+            )
+            or (
+                finding.get("tool") == "aletheore_graph"
+                and finding.get("evidence_type") == "internal_graph_taint_candidate"
+            )
         )
         duplicate_index = None
         if (
@@ -370,7 +376,34 @@ def annotate_route_reachable_findings(
     remain unknown.
     """
     findings = static_analysis.get("findings")
-    if not isinstance(findings, list) or not findings or not modules or not endpoints:
+    if not isinstance(findings, list) or not modules or not endpoints:
+        return
+
+    if repo_path is not None and call_graph is not None:
+        from aletheore.static_analysis.graph_taint import find_python_graph_sql_candidates
+
+        candidates, graph_taint_skips = find_python_graph_sql_candidates(repo_path, call_graph, endpoints)
+        if candidates:
+            findings.extend(candidates)
+            static_analysis["findings"] = _deduplicate_graph_candidates(findings)
+            findings = static_analysis["findings"]
+            paths = static_analysis.setdefault("dataflow_paths", [])
+            if isinstance(paths, list):
+                paths.extend({
+                    "tool": finding["tool"],
+                    "rule_id": finding["rule_id"],
+                    "category": "request-input-to-sql",
+                    "source": finding["flow_source"],
+                    "hops": finding["flow_hops"],
+                    "sink": {"file": finding["path"], "line": finding["line"]},
+                    "evidence_type": finding["evidence_type"],
+                } for finding in candidates)
+            refresh_finding_summary(static_analysis)
+        if graph_taint_skips:
+            skipped = static_analysis.setdefault("tools_skipped", [])
+            if isinstance(skipped, list):
+                skipped.extend({"tool": "internal_graph_taint", **item} for item in graph_taint_skips)
+    if not findings:
         return
 
     modules_by_path = {

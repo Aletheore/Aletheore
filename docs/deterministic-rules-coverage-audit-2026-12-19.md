@@ -2444,14 +2444,37 @@ includes PyPI counts. Focused tests cover normalized module roots, named import
 aliases across a resolved edge, dynamic imports, local shadowing, and an
 unmatched distribution/module name.
 
+### Aletheore-native Python cross-file SQL candidates (2026-12-21)
+
+The internal resolved call graph now also carries a narrow Python
+request-to-SQL analysis. It starts from a uniquely mapped Python route handler,
+tracks request fields through simple ordered assignments and positional or
+keyword arguments on resolved local calls, and checks SQL text arguments in
+the reached callee. The reported flow includes the source, call hops, and sink
+in `dataflow_paths`. It is an INFO/LOW candidate only; findings are retained
+alongside Semgrep/Joern evidence and exact same-location/CWE overlaps are
+merged with the dataflow evidence preserved.
+
+The initial model covers request/req args, form, values, JSON/data, Django
+GET/POST, and common query/params/body access; SQL sinks are common
+`execute`/`query`/`raw` variants with visible SQL keywords. It deliberately
+does not claim framework-independent sanitizer or control-flow proof. Numeric
+conversions and separately bound query values are quiet controls. Unsupported
+language, indirect-call, reassignment, and non-simple alias flows remain
+outside this first internal-graph model. Existing Joern and Semgrep passes
+remain available for broader patterns; other supported-language adapters are
+still outstanding. Eight focused graph-taint tests passed. The combined graph,
+orchestrator, and evidence selection passed (**142 tests**) after integration.
+
 ### Cross-engine duplicate sink handling (2026-12-21)
 
 Semgrep already combined overlapping findings from its own rule set, but a
 graph-derived Joern candidate could still repeat the same security sink as a
 finding from another scanner. The orchestrator now merges only when both
 findings name the exact same file and positive line, share a CWE, and exactly
-one is a Joern cross-file candidate. The non-Joern row stays primary; the
-candidate rule ID and its source/hops are retained as corroborating evidence.
+one is a Joern or Aletheore-native cross-file candidate. The other scanner's
+row stays primary; the candidate rule ID and its source/hops are retained as
+corroborating evidence.
 Different lines, CWEs, same-engine hits, and non-security findings remain
 separate. Unit and orchestrator tests cover merge behavior, preserved flow
 evidence, the distinct-location/CWE boundaries, and retained CLI dataflow
