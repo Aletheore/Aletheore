@@ -59,13 +59,13 @@ def test_joern_python_cross_file_sql_flow_and_bound_parameter_control(tmp_path):
     [
         (
             "Rust", "src/main.rs",
-            'mod db;\nuse axum::extract::Query;\nasync fn handler(Query(params): Query<Params>) { db::run_query(params.id).await; }\nstruct Params { id: String }\n',
-            "src/db.rs", 'pub async fn run_query(value: String) { sqlx::query(&format!("SELECT * FROM items WHERE id = {}", value)); }\n',
+            'mod db;\nuse axum::extract::Query;\nasync fn handler(Query(params): Query<Params>) { db::run_query(params.id.clone()).await; db::run_safe(params.id).await; }\nstruct Params { id: String }\n',
+            "src/db.rs", 'pub async fn run_query(value: String) { sqlx::query(&format!("SELECT * FROM items WHERE id = {}", value)); }\npub async fn run_safe(value: String) { sqlx::query("SELECT * FROM items WHERE id = ?").bind(value); }\n',
         ),
         (
             "Swift", "main.swift",
-            'import Vapor\nfunc handler(req: Request) async throws { let id = try req.query.get(String.self, at: "id"); try await runQuery(id) }\n',
-            "db.swift", 'func runQuery(_ value: String) async throws { try await db.raw("SELECT * FROM items WHERE id = \\(value)").all() }\n',
+            'import Vapor\nfunc handler(req: Request) async throws { let id = try req.query.get(String.self, at: "id"); try await runQuery(id); try await runSafe(id) }\n',
+            "db.swift", 'func runQuery(_ value: String) async throws { try await db.raw("SELECT * FROM items WHERE id = \\(value)").all() }\nfunc runSafe(_ value: String) async throws { try await db.raw("SELECT * FROM items WHERE id = ?").bind(value).all() }\n',
         ),
     ],
 )
@@ -81,6 +81,7 @@ def test_joern_rust_and_swift_cross_file_request_sql_candidates(tmp_path, langua
     result = check_joern(repo, timeout=120)
     assert result["checked"], result["reason"]
     assert language in result["analyzed_languages"]
+    assert len(result["dataflow_paths"]) == 1, result["dataflow_paths"]
     assert any(path["source"]["file"] == filename and path["sink"]["file"] == dbfile for path in result["dataflow_paths"]), result["dataflow_paths"]
 
 

@@ -1990,12 +1990,14 @@ The Rust adapter uses Joern's Rust frontend and models Axum/Actix typed
 local functions into SQLx/Diesel-style calls. The Swift adapter uses Joern's
 Swift frontend and models Vapor request query, parameter, and content access
 into Fluent/raw SQL calls. Live two-file fixtures passed for both languages.
-These flows remain LOW-confidence candidates; framework coverage and precision
-need held-out measurement. Rust fixtures must use a Cargo project layout for
-Joern to include module files in the CPG. The complete Joern scanner suite
-passed 36 tests in 191.06 seconds. The broader deterministic, taint, Java
-precision, path-containment, Joern, and dependency regression selection passed
-187 tests in 344.59 seconds.
+Each fixture also sends request data to a bound-parameter query; only the
+concatenated/interpolated SQL flow is reported. These flows remain
+LOW-confidence candidates; framework coverage and precision need held-out
+measurement. Rust fixtures must use a Cargo project layout for Joern to
+include module files in the CPG. The complete Joern scanner suite passed 36
+tests in 191.06 seconds. The broader deterministic, taint, Java precision,
+path-containment, Joern, and dependency regression selection passed 187 tests
+in 344.59 seconds. The added Rust/Swift bound-query controls passed separately.
 
 ### OWASP Java SQL precision after proof-based filtering (2026-12-20)
 
