@@ -2157,15 +2157,17 @@ The focused route/orchestrator and Joern scanner tests passed (**51 tests**);
 Ruff and `git diff --check` passed. Live Joern integration remains unavailable
 locally because Joern is not installed.
 
-### Python Joern cross-file request-to-command flow (2026-12-20)
+### Python Joern cross-file request-to-command and SSRF flows (2026-12-20)
 
 The Python Joern CPG adapter now reports request-derived values that cross a
-uniquely resolved helper into `os.system` or `os.popen` as separate CWE-78
-candidates. Other methods named `system` are not treated as OS command sinks;
-SQL findings retain CWE-89. A synthetic exported-CPG regression verifies the
-cross-file request-to-command flow, a bound-SQL control, and an unrelated
-`system` method without requiring Joern binaries. The synthetic extraction and
-scanner tests passed (**22 tests**); Ruff and `git diff --check` passed. Live
+uniquely resolved helper into `os.system` or `os.popen` as CWE-78 candidates,
+and into recognized `requests`, `httpx`, `aiohttp`, or `urllib` URL arguments
+as CWE-918 candidates. It requires a resolved HTTP-client method name, so an
+unrelated object method named `get` remains quiet; SQL findings retain CWE-89.
+A synthetic exported-CPG regression verifies all three sink classes through a
+cross-file helper, along with a bound-SQL control and unrelated `system` and
+`get` methods without requiring Joern binaries. The focused extraction and
+scanner suites passed (**31 tests**); Ruff and `git diff --check` passed. Live
 Joern integration remains unverified locally because Joern is not installed.
 
 ### Java Joern cross-file request-to-process execution (2026-12-20)

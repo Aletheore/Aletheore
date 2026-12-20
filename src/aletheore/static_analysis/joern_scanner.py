@@ -56,7 +56,7 @@ def _store_dataflow_paths(repo_path: Path, paths: list[dict]) -> None:
         "coverage": {
             **data.get("coverage", {}),
             "joern_paths_imported": len(paths),
-            "joern_scope": "Go HTTP-to-command; JavaScript/TypeScript request-to-shell; PHP request-to-shell functions; Ruby request-to-Kernel/IO shell functions; C/C++ request-to-system/popen; Swift request-to-Darwin/Glibc shell functions; C# request-to-Process.Start arguments; Kotlin request-to-Runtime.exec/ProcessBuilder; Rust request-to-process executable selection; and C/C++/C#/Python/Java/JavaScript/TypeScript/Kotlin/PHP/Ruby/Rust/Swift request-to-SQL graph-reachable candidate flows",
+            "joern_scope": "Go HTTP-to-command; JavaScript/TypeScript request-to-shell; PHP request-to-shell functions; Ruby request-to-Kernel/IO shell functions; C/C++ request-to-system/popen; Swift request-to-Darwin/Glibc shell functions; C# request-to-Process.Start arguments; Kotlin request-to-Runtime.exec/ProcessBuilder; Rust request-to-process executable selection; Python request-to-HTTP-client URLs, shell and SQL; and C/C++/C#/Python/Java/JavaScript/TypeScript/Kotlin/PHP/Ruby/Rust/Swift request-to-SQL graph-reachable candidate flows",
         },
     }
     temporary = target.with_suffix(".json.tmp")
@@ -298,7 +298,7 @@ def _check_joern_python(repo_path: Path, timeout: int) -> dict:
     if joern_parse is None or joern_export is None:
         return {"checked": False, "reason": "joern-parse and joern-export are required for Python cross-file taint", "findings": [], "skipped_languages": ["Python"]}
     joern_parse, joern_export = os.path.abspath(joern_parse), os.path.abspath(joern_export)
-    from aletheore.static_analysis.joern_crossfile_taint import CPGExportLimitExceeded, extract_python_request_sql_flows
+    from aletheore.static_analysis.joern_crossfile_taint import CPGExportLimitExceeded, extract_python_request_flows
 
     with tempfile.TemporaryDirectory(prefix="aletheore-joern-python-") as tmp:
         tmp_path = Path(tmp)
@@ -321,7 +321,7 @@ def _check_joern_python(repo_path: Path, timeout: int) -> dict:
         except OSError as exc:
             return {"checked": False, "reason": f"joern Python CPG build/export failed to run: {exc}", "findings": [], "skipped_languages": ["Python"]}
         try:
-            paths = extract_python_request_sql_flows(export_path, repo_path)
+            paths = extract_python_request_flows(export_path, repo_path)
         except CPGExportLimitExceeded as exc:
             return {"checked": False, "reason": f"joern Python flow extraction skipped: {exc}", "findings": [], "skipped_languages": ["Python"]}
 

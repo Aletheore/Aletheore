@@ -42,8 +42,8 @@ def _property_name(name: str) -> str:
     return re.sub(r":(?:string|int|boolean)$", "", name)
 
 
-def extract_python_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dict]:
-    """Return source-to-SQL-argument paths proved by Joern's CPG edges.
+def extract_python_request_flows(export_dir: Path, repo_path: Path) -> list[dict]:
+    """Return request-to-SQL, command, and HTTP-client paths proved by CPG.
 
     Intraprocedural REACHING_DEF edges are combined with argument-to-formal
     parameter edges only for a uniquely resolved internal method and matching
@@ -253,10 +253,22 @@ def extract_python_request_sql_flows(export_dir: Path, repo_path: Path) -> list[
                 "command", "python-cross-file-command-injection",
                 "Request input reaches an OS command across files", "CWE-78",
             )
+        elif name in {"get", "post", "put", "patch", "delete", "request", "urlopen"} and (
+            full_name.startswith(("requests.", "httpx.", "aiohttp."))
+            or full_name in {"urllib.request.urlopen", "urllib.urlopen"}
+        ):
+            sink_type, rule_id, rule_name, cwe = (
+                "ssrf", "python-cross-file-ssrf",
+                "Request input reaches an HTTP client URL across files", "CWE-918",
+            )
         else:
             continue
         for argument_id in set(arguments.get(call_id, ())):
-            if nodes.get(argument_id, {}).get("ARGUMENT_INDEX") == "1":
+            argument_index = nodes.get(argument_id, {}).get("ARGUMENT_INDEX")
+            allowed_indexes = {"1"}
+            if name == "request" and sink_type == "ssrf":
+                allowed_indexes = {"2"}
+            if argument_index in allowed_indexes:
                 sinks.append((call_id, argument_id, sink_type, rule_id, rule_name, cwe))
 
     path_file: dict[str, str] = {}
@@ -340,6 +352,8 @@ def extract_python_request_sql_flows(export_dir: Path, repo_path: Path) -> list[
                 "message": (
                     "Request input reaches an OS command through a resolved cross-file call path."
                     if sink_type == "command"
+                    else "Request input reaches an HTTP client URL through a resolved cross-file call path."
+                    if sink_type == "ssrf"
                     else "Request input reaches the SQL text argument through a resolved cross-file call path."
                 ),
                 "source": locations[0],
@@ -354,6 +368,11 @@ def extract_python_request_sql_flows(export_dir: Path, repo_path: Path) -> list[
         if len(output) >= _MAX_FLOW_PATHS:
             break
     return output
+
+
+# Preserve the original internal entry point for integrations that imported
+# the SQL-named function before the CPG adapter gained additional sink classes.
+extract_python_request_sql_flows = extract_python_request_flows
 
 
 def extract_java_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dict]:

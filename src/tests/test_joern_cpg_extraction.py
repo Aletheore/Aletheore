@@ -6,7 +6,7 @@ from aletheore.static_analysis.joern_crossfile_taint import (
     extract_javascript_request_sql_flows,
     extract_java_request_sql_flows,
     extract_kotlin_request_sql_flows,
-    extract_python_request_sql_flows,
+    extract_python_request_flows,
     extract_php_request_sql_flows,
     extract_rust_request_sql_flows,
     extract_ruby_request_sql_flows,
@@ -479,7 +479,15 @@ def test_python_cpg_extracts_cross_file_os_command_and_keeps_sql_cwe(tmp_path):
     export.mkdir()
     repo.mkdir()
     (repo / "app.py").write_text("@app.route('/run/<command>')\ndef handler(command):\n    helper(command)\n", encoding="utf-8")
-    (repo / "helper.py").write_text("def helper(command):\n    os.system(command)\n    db.execute('SELECT * FROM users WHERE name = ?', (command,))\n    unrelated.system(command)\n", encoding="utf-8")
+    (repo / "helper.py").write_text(
+        "def helper(command):\n"
+        "    os.system(command)\n"
+        "    db.execute('SELECT * FROM users WHERE name = ?', (command,))\n"
+        "    unrelated.system(command)\n"
+        "    requests.get(command)\n"
+        "    unrelated.get(command)\n",
+        encoding="utf-8",
+    )
     nodes = [
         ("1", "METHOD", "handler", "handler", "app.py", "2", "handler"),
         ("2", "METHOD_PARAMETER_IN", "command", "command", "app.py", "2", ""),
@@ -493,20 +501,30 @@ def test_python_cpg_extracts_cross_file_os_command_and_keeps_sql_cwe(tmp_path):
         ("10", "IDENTIFIER", "command", "command", "helper.py", "2", ""),
         ("11", "IDENTIFIER", "sql", "sql", "helper.py", "3", ""),
         ("12", "IDENTIFIER", "command", "command", "helper.py", "4", ""),
+        ("13", "CALL", "get", "requests.get(command)", "helper.py", "5", "requests.get"),
+        ("14", "CALL", "get", "unrelated.get(command)", "helper.py", "6", "unrelated.get"),
+        ("15", "IDENTIFIER", "command", "command", "helper.py", "5", ""),
+        ("16", "IDENTIFIER", "command", "command", "helper.py", "6", ""),
     ]
     header = [":ID", ":LABEL", "NAME", "CODE", "FILENAME", "LINE_NUMBER", "FULL_NAME", "INDEX", "METHOD_FULL_NAME", "ARGUMENT_INDEX"]
     rows = [(i, label, name, code, file, line, full, "1" if label == "METHOD_PARAMETER_IN" else "", full if label == "CALL" else "", "1" if label == "IDENTIFIER" else "") for i, label, name, code, file, line, full in nodes]
     _write_csv_pair(export, "nodes_all", header, rows)
     _write_csv_pair(export, "nodes_METHOD", [":ID", "FILENAME", "LINE_NUMBER", "LINE_NUMBER_END", "FULL_NAME"], [
-        ("1", "app.py", "2", "3", "handler"), ("5", "helper.py", "1", "4", "helper"),
+        ("1", "app.py", "2", "3", "handler"), ("5", "helper.py", "1", "6", "helper"),
     ])
-    _write_csv_pair(export, "edges_AST", [":START_ID", ":END_ID"], [("1", "2"), ("1", "3"), ("5", "6"), ("5", "7"), ("5", "8"), ("5", "9")])
-    _write_csv_pair(export, "edges_ARGUMENT", [":START_ID", ":END_ID"], [("3", "4"), ("7", "10"), ("8", "11"), ("9", "12")])
-    _write_csv_pair(export, "edges_REACHING_DEF", [":START_ID", ":END_ID"], [("2", "4"), ("6", "10"), ("6", "11"), ("6", "12")])
+    _write_csv_pair(export, "edges_AST", [":START_ID", ":END_ID"], [("1", "2"), ("1", "3"), ("5", "6"), ("5", "7"), ("5", "8"), ("5", "9"), ("5", "13"), ("5", "14")])
+    _write_csv_pair(export, "edges_ARGUMENT", [":START_ID", ":END_ID"], [("3", "4"), ("7", "10"), ("8", "11"), ("9", "12"), ("13", "15"), ("14", "16")])
+    _write_csv_pair(export, "edges_REACHING_DEF", [":START_ID", ":END_ID"], [("2", "4"), ("6", "10"), ("6", "11"), ("6", "12"), ("6", "15"), ("6", "16")])
 
-    paths = extract_python_request_sql_flows(export, repo)
-    assert {path["rule_id"] for path in paths} == {"python-cross-file-command-injection", "python-cross-file-sql-injection"}
-    assert {path["cwe"] for path in paths} == {"CWE-78", "CWE-89"}
+    paths = extract_python_request_flows(export, repo)
+    assert {path["rule_id"] for path in paths} == {
+        "python-cross-file-command-injection", "python-cross-file-sql-injection", "python-cross-file-ssrf",
+    }
+    assert {path["cwe"] for path in paths} == {"CWE-78", "CWE-89", "CWE-918"}
+    ssrf_path, = [path for path in paths if path["rule_id"] == "python-cross-file-ssrf"]
+    assert ssrf_path["source"]["file"] == "app.py"
+    assert ssrf_path["sink"]["file"] == "helper.py"
+    assert "HTTP client URL" in ssrf_path["message"]
 
 
 def test_java_cpg_extracts_runtime_exec_but_ignores_unrelated_exec(tmp_path):
