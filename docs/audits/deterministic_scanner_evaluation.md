@@ -15,11 +15,19 @@ still has Joern source-to-sink data-flow only for Go. Route reachability can
 annotate findings in other languages, but that annotation does not prove
 cross-file taint. The optional scanner now reports detected non-Go source
 languages as skipped instead of describing a repository without Go as a clean
-not-applicable run. Extending data-flow coverage remains open; the current
-machine has no Joern frontend installation, and the shell could not resolve
-GitHub to fetch one, so no new cross-language Joern query has been compiled or
-run here. Do not treat the frontends documented upstream as integrated or
-validated in Aletheore.
+not-applicable run.
+
+The machine does have Joern 4.0.631 installed at
+`/Users/arihantkaul/bin/joern/joern-cli`, outside `PATH`. Its `joern-parse`
+binary reports Python, Java, JavaScript, C/C++, Kotlin, PHP, Ruby, Swift, C#,
+Go and Rust frontends, and it successfully built a CPG for a two-file Python
+request-to-SQL fixture. The query runner has not been validated: `joern
+--script` failed during Scala script compilation for both a new query and the
+existing Go taint query (the interactive attempt also reported an unresolved
+`workspace` symbol). Therefore no cross-file finding was proven, and the
+frontends must not be described as integrated data-flow coverage. Resolve the
+query-runner compatibility issue, validate source-to-sink paths and safe
+controls on held-out projects, then expand the scanner beyond Go.
 
 ## Context
 
