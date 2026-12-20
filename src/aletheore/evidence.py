@@ -74,6 +74,7 @@ from aletheore.static_analysis.webhook_signature_scanner import (
 )
 from aletheore.toon_encoding import ToonEncodingError, to_toon
 from aletheore.vulnerabilities import check_vulnerabilities as check_dependency_vulnerabilities
+from aletheore.network_audit import with_network_audit
 
 EVIDENCE_VERSION = "0.25.0"
 
@@ -604,6 +605,7 @@ def _in_scan_scope(function):
     return scoped
 
 
+@with_network_audit
 @_in_scan_scope
 def scan_repository(
     repo_path: Path,
@@ -927,7 +929,7 @@ def scan_repository(
                                      "symbols": [], "coverage": {"symbols_total": 0, "symbols_with_links": 0}}
 
     if check_vulnerabilities:
-        report("Checking dependencies for known vulnerabilities (OSV.dev)")
+        report("Checking dependencies for known vulnerabilities")
         if overlap.started("vulnerabilities"):
             vulnerabilities_data = overlap.result("vulnerabilities")
         else:

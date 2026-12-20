@@ -383,6 +383,61 @@ def test_parse_swift_package_resolved_pins_empty_when_no_manifest(tmp_path):
     assert _parse_swift_package_resolved_pins(repo) == []
 
 
+def test_parse_podfile_lock_pins_maps_released_public_github_sources(tmp_path):
+    from aletheore.vulnerabilities import _parse_podfile_lock_pins
+
+    (tmp_path / "Podfile.lock").write_text(
+        "PODS:\n"
+        "  - Alamofire (5.9.1)\n"
+        "  - Alamofire/Features (5.9.1)\n"
+        "  - PrivatePod (1.2.3)\n"
+        "  - BranchPod (2.0.0)\n"
+        "EXTERNAL SOURCES:\n"
+        "  Alamofire:\n"
+        "    :git: https://github.com/Alamofire/Alamofire.git\n"
+        "    :tag: 5.9.1\n"
+        "  PrivatePod:\n"
+        "    :git: https://git.example.internal/mobile/private-pod.git\n"
+        "    :tag: 1.2.3\n"
+        "  BranchPod:\n"
+        "    :git: https://github.com/example/branch-pod.git\n"
+        "    :branch: main\n"
+    )
+
+    assert _parse_podfile_lock_pins(tmp_path) == [
+        ("github.com/Alamofire/Alamofire", "5.9.1", "SwiftURL")
+    ]
+
+
+def test_cocoapods_vulnerability_scan_reports_partial_mapping_coverage(tmp_path, monkeypatch):
+    from aletheore import vulnerabilities
+
+    (tmp_path / "Podfile").write_text("target 'Demo' do\n  pod 'Example'\nend\n")
+    (tmp_path / "Podfile.lock").write_text(
+        "PODS:\n"
+        "  - Alamofire (5.9.1)\n"
+        "  - RegistryOnlyPod (1.0.0)\n"
+        "EXTERNAL SOURCES:\n"
+        "  Alamofire:\n"
+        "    :git: https://github.com/Alamofire/Alamofire.git\n"
+        "    :tag: 5.9.1\n"
+    )
+    captured = {}
+
+    def fake_query_batch(pins, timeout):
+        captured["pins"] = pins
+        return [{"vulns": []} for _ in pins]
+
+    monkeypatch.setattr(vulnerabilities, "_query_batch", fake_query_batch)
+    result = vulnerabilities.check_vulnerabilities(tmp_path, cache_path=tmp_path / "cache.json")
+
+    assert captured["pins"] == [("github.com/Alamofire/Alamofire", "5.9.1", "SwiftURL")]
+    assert result["checked"] is True
+    assert result["partial_advisory_coverage"] is True
+    assert "RegistryOnlyPod" not in result["note"]
+    assert "packages from Specs repositories" in result["note"]
+
+
 def test_parse_pubspec_lock_pins_skips_non_registry_and_collects_once(tmp_path):
     from aletheore.vulnerabilities import _parse_pubspec_lock_pins, collect_pins
 

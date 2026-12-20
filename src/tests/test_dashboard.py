@@ -243,7 +243,7 @@ def test_build_evidence_summary_preserves_skip_reason_for_all_three_scoped_check
     evidence = make_evidence("2026-07-15T12:00:00+00:00")
     evidence["security"]["dependency_vulnerabilities"] = {
         "checked": False,
-        "reason": "OSV.dev unreachable or timed out: connection refused",
+        "reason": "Dependency advisory service unreachable or timed out: connection refused",
         "findings": [],
     }
     evidence["security"]["dependency_licenses"] = {
@@ -261,7 +261,7 @@ def test_build_evidence_summary_preserves_skip_reason_for_all_three_scoped_check
     summary = build_evidence_summary(evidence)
 
     assert summary["security"]["vulnerabilities"]["reason"] == (
-        "OSV.dev unreachable or timed out: connection refused"
+        "Dependency advisory service unreachable or timed out: connection refused"
     )
     assert summary["security"]["licenses"]["reason"] == "skipped (--no-check-licenses)"
     assert summary["endpoints"]["reason"] == "skipped (--no-map-endpoints)"
@@ -520,7 +520,7 @@ def test_api_mcp_tools_reflects_the_configured_consent_posture(tmp_path):
 
     assert response.status_code == 200
     tools = response.json()
-    assert len(tools) == 51
+    assert len(tools) == 52
     names = {t["name"] for t in tools}
     assert "aletheore_managed_audit" not in names
     assert "aletheore_scan" in names

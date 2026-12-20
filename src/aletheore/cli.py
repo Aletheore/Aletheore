@@ -3282,7 +3282,7 @@ def audit(
     check_vulnerabilities: Optional[bool] = typer.Option(
         None,
         "--check-vulnerabilities/--no-check-vulnerabilities",
-        help="OSV.dev dependency-vulnerability check (on by default, or set by "
+        help="Dependency-vulnerability check (on by default, or set by "
         ".aletheore.json's disabled_checks)",
     ),
     scan_git_history: Optional[bool] = typer.Option(
@@ -3392,7 +3392,7 @@ def scan(
     check_vulnerabilities: Optional[bool] = typer.Option(
         None,
         "--check-vulnerabilities/--no-check-vulnerabilities",
-        help="OSV.dev dependency-vulnerability check (on by default, or set by "
+        help="Dependency-vulnerability check (on by default, or set by "
         ".aletheore.json's disabled_checks)",
     ),
     scan_git_history: Optional[bool] = typer.Option(

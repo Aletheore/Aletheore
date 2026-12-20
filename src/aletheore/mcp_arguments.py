@@ -159,7 +159,7 @@ ARGUMENT_DESCRIPTIONS: dict[str, dict[str, str]] = {
     "aletheore_find_evidence_for_symbol": {"symbol": "Function or class name to resolve to its source evidence."},
     "aletheore_find_evidence_for_dependency": {"dependency": "Import or package name to resolve, e.g. flask."},
     "aletheore_scan": {
-        "check_vulnerabilities": "Check dependencies against the OSV.dev vulnerability database (needs network).",
+        "check_vulnerabilities": "Check dependencies against available vulnerability advisories (needs network).",
         "scan_git_history": "Walk git history for secrets as well as the working tree.",
         "check_licenses": "Check dependency licenses (needs network).",
         "map_endpoints": "Map the API endpoints the code declares.",

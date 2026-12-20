@@ -34,7 +34,7 @@ MANIFEST_FILENAMES = frozenset(
         "Package.swift", "Package.resolved",
         "pubspec.yaml", "pubspec.lock",
         "Directory.Packages.props", "packages.lock.json",
-        "mix.exs", "mix.lock", "Podfile",
+        "mix.exs", "mix.lock", "Podfile", "Podfile.lock",
     }
 )
 MANIFEST_SUFFIXES = (".csproj", ".gemspec")

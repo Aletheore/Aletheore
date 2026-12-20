@@ -81,7 +81,7 @@ def test_network_audit_includes_enabled_service_plan():
         return {"security": {}}
 
     audit = fake_scan(check_vulnerabilities=True, check_licenses=True)["security"]["network_access_audit"]
-    assert "OSV.dev" in audit["configured_services"]
+    assert "dependency advisories" in audit["configured_services"]
     assert "Package registries / GitHub license API" in audit["configured_services"]
 
 

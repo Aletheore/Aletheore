@@ -24,7 +24,7 @@ def scan_network_plan(*, vulnerabilities: bool, licenses: bool, static_analysis:
     sonar = static_analysis and bool(os.environ.get("SONARQUBE_HOST_URL")) and bool(shutil.which("sonar-scanner"))
     plan = [
         {
-            "service": "OSV.dev",
+            "service": "dependency advisories",
             "enabled": vulnerabilities,
             "domains": ["api.osv.dev"],
             "sends": "Dependency ecosystems, package names and versions; batch queries plus vulnerability-detail requests. Actual traffic depends on dependencies and cache.",

@@ -8,7 +8,7 @@ import urllib.error
 import urllib.request
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from pathlib import Path
-from aletheore import safe_xml as ElementTree
+from aletheore import safe_xml as ElementTree, safe_yaml
 
 import yaml
 from tree_sitter import Node
@@ -982,6 +982,67 @@ def _parse_pubspec_lock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
+def _parse_podfile_lock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+    """Resolve public GitHub-sourced CocoaPods to SwiftURL advisory coordinates.
+
+    Registry Specs entries have no repository URL in Podfile.lock and cannot
+    be mapped safely to the SwiftURL advisory namespace without an external
+    package-to-source index. They are reported as partial coverage instead of
+    being guessed from a pod name.
+    """
+    lock_file = repo_path / "Podfile.lock"
+    if not lock_file.exists():
+        return []
+    try:
+        data = safe_yaml.safe_load(_read_manifest_text(lock_file))
+    except (yaml.YAMLError, RecursionError):
+        return []
+    if not isinstance(data, dict):
+        return []
+
+    resolved: dict[str, set[str]] = {}
+    pods = data.get("PODS")
+    for item in pods if isinstance(pods, list) else []:
+        if isinstance(item, str):
+            value = item
+        elif isinstance(item, dict) and item:
+            value = next(iter(item))
+        else:
+            continue
+        match = re.match(r"\s*([^ (]+) \(([^)]+)\)", value)
+        if not match:
+            continue
+        root_name = match.group(1).split("/", 1)[0]
+        resolved.setdefault(root_name, set()).add(match.group(2))
+
+    external_sources = data.get("EXTERNAL SOURCES")
+    if not isinstance(external_sources, dict):
+        return []
+    pins: list[tuple[str, str, str]] = []
+    for pod_name, source in external_sources.items():
+        if not isinstance(pod_name, str) or not isinstance(source, dict):
+            continue
+        git_url = source.get(":git") or source.get("git")
+        git_tag = source.get(":tag") or source.get("tag")
+        if not isinstance(git_url, str):
+            continue
+        if not isinstance(git_tag, str):
+            continue
+        parsed = urllib.parse.urlsplit(git_url.strip())
+        if parsed.scheme not in {"https", "ssh", "git"} or parsed.hostname != "github.com":
+            continue
+        package_name = _swift_package_url_to_osv_name(git_url)
+        if not package_name or not re.fullmatch(r"github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", package_name):
+            continue
+        for version in sorted(resolved.get(pod_name, set())):
+            if (
+                re.fullmatch(r"\d+\.\d+(?:\.\d+)+(?:[-+][A-Za-z0-9.-]+)?", version)
+                and git_tag in {version, f"v{version}"}
+            ):
+                pins.append((package_name, version, "SwiftURL"))
+    return list(dict.fromkeys(pins))
+
+
 def _parse_maven_pom(pom: Path, seen: set[Path]) -> list[tuple[str, str, str]]:
     if not pom.exists():
         return []
@@ -1500,6 +1561,7 @@ def _pin_parsers():
         _parse_python_pins, _parse_npm_pins, _parse_go_pins, _parse_cargo_pins, _parse_maven_pins,
         _parse_gemfile_lock_pins, _parse_composer_pins, _parse_nuget_pins, _parse_gradle_pins,
         _parse_swift_package_resolved_pins, _parse_mix_lock_pins, _parse_pubspec_lock_pins,
+        _parse_podfile_lock_pins,
     )
 
 
@@ -1520,6 +1582,13 @@ def _pin_info_fields(info: dict) -> dict:
         notes.append(
             "Some dependency data was truncated: "
             + "; ".join(info["dependency_tree_truncation_reasons"])
+        )
+        fields["note"] = "; ".join(notes)
+    if info.get("partial_advisory_coverage"):
+        fields["partial_advisory_coverage"] = True
+        notes = [fields["note"]] if fields.get("note") else []
+        notes.append(
+            "CocoaPods advisory coverage is partial: only released versions of public GitHub-hosted source-control pods were queried; packages from Specs repositories need a source mapping and were not checked."
         )
         fields["note"] = "; ".join(notes)
     return fields
@@ -1572,6 +1641,10 @@ def collect_pins(repo_path: Path) -> tuple[list[tuple[str, str, str]], dict[tupl
         "manifest_dirs_truncated": discovery["truncated"],
         "unreadable_manifest_dirs": unreadable,
         "dependency_tree_truncation_reasons": sorted(dependency_tree_truncation_reasons),
+        "partial_advisory_coverage": any(
+            "Podfile" in files or "Podfile.lock" in files
+            for files in discovery["files"].values()
+        ),
     }
     return pins, manifests_by_pin, info
 
@@ -1683,7 +1756,7 @@ def check_vulnerabilities(
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             return {
                 "checked": False,
-                "reason": f"OSV.dev unreachable or timed out: {exc}",
+                "reason": f"Dependency advisory service unreachable or timed out: {exc}",
                 "findings": [],
             }
         for index, (name, version, ecosystem), result in zip(
