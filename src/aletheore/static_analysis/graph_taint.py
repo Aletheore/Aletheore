@@ -27,6 +27,7 @@ _MAX_CALL_EDGES = 100_000
 _MAX_FLOW_STATES = 100_000
 _SQL_LITERAL = re.compile(r"\b(?:SELECT|INSERT|UPDATE|DELETE|REPLACE|ALTER|DROP|CREATE)\b", re.IGNORECASE)
 _SQL_SINKS = {"execute", "executemany", "executescript", "query", "raw", "executesql", "exec_driver_sql"}
+_HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "options", "request"}
 _CALLABLES = {"function_definition", "async_function_definition"}
 _ROUTE_PARAMETER = re.compile(
     r"\{(?:[A-Za-z_]\w*:)?([A-Za-z_]\w*)\}"
@@ -192,6 +193,28 @@ def _call_function_name(node: Node, source: bytes) -> str:
     return _text(source, function).rsplit(".", 1)[-1]
 
 
+def _ssrf_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
+    """Recognize common Python outbound HTTP calls with a tainted URL argument."""
+    function_node = call.child_by_field_name("function")
+    qualified = _text(function.source, function_node).casefold()
+    name = qualified.rsplit(".", 1)[-1]
+    if name == "urlopen":
+        if not any(prefix in qualified for prefix in ("urllib", "urlopen")):
+            return False
+        url_index = 0
+    elif name in _HTTP_METHODS and any(
+        prefix in qualified for prefix in ("requests.", "httpx.", "aiohttp.", "session.", "client.")
+    ):
+        url_index = 1 if name == "request" else 0
+    else:
+        return False
+    positional, keywords = _call_arguments(call, function.source)
+    url = positional[url_index] if len(positional) > url_index else keywords.get("url")
+    return url is not None and not _is_sanitized(url, function.source) and (
+        _is_request_source(url, function.source) or _contains_identifier(url, function.source, tainted)
+    )
+
+
 def _call_arguments(node: Node, source: bytes) -> tuple[list[Node], dict[str, Node]]:
     arguments = node.child_by_field_name("arguments")
     positional: list[Node] = []
@@ -350,7 +373,7 @@ def find_python_graph_sql_candidates(
         outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
 
     findings: list[dict] = []
-    seen: set[tuple[str, int, str, int]] = set()
+    seen: set[tuple[str, int, str, int, str]] = set()
     states_seen: set[tuple[tuple[str, str], frozenset[str], str, int]] = set()
     for root in _route_functions(functions, endpoints):
         root_body = root.node.child_by_field_name("body")
@@ -378,28 +401,42 @@ def find_python_graph_sql_candidates(
             if cross_file:
                 for sink in _call_nodes(current):
                     sink_names = _tainted_names_at(current, set(current_names_frozen), sink.start_byte)
-                    if not _sql_sink(current, sink, sink_names):
+                    sql_flow = _sql_sink(current, sink, sink_names)
+                    ssrf_flow = _ssrf_sink(current, sink, sink_names)
+                    if not sql_flow and not ssrf_flow:
                         continue
                     sink_line = sink.start_point[0] + 1
-                    identity = (current.path, sink_line, root.path, source_line)
+                    rule_id = (
+                        "python-graph-cross-file-ssrf"
+                        if ssrf_flow else "python-graph-cross-file-sql-injection"
+                    )
+                    identity = (current.path, sink_line, root.path, source_line, rule_id)
                     if identity in seen:
                         continue
                     seen.add(identity)
                     findings.append({
                         "tool": "aletheore_graph",
-                        "rule_id": "python-graph-cross-file-sql-injection",
-                        "rule_name": "Request input may reach dynamic SQL through a resolved cross-file call path",
+                        "rule_id": rule_id,
+                        "rule_name": (
+                            "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
+                            if ssrf_flow else
+                            "Request input may reach dynamic SQL through a resolved cross-file call path"
+                        ),
                         "severity": "info",
                         "type": "vulnerability",
                         "category": "security",
-                        "cwe": ["CWE-89"],
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-89"],
                         "confidence": "LOW",
                         "hint": True,
                         "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True,
                         "path": current.path,
                         "line": sink_line,
-                        "message": "Request-derived Python input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters.",
+                        "message": (
+                            "Request-derived Python input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
+                            if ssrf_flow else
+                            "Request-derived Python input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters."
+                        ),
                         "flow_source": {"file": root.path, "line": source_line},
                         "flow_hops": list(path),
                     })

@@ -2621,3 +2621,15 @@ the exact race window, filesystem semantics, or exploitability, and framework
 or API variants outside these patterns remain uncovered. The catalog now has
 475 rules. The complete marked-line Semgrep catalog plus shared taint and graph
 model tests passed (**43 passed**); Ruff and `git diff --check` passed.
+
+### Aletheore-native cross-file Python SSRF candidates (2026-12-21)
+
+The Python route graph now follows request-derived URL values over resolved
+cross-file calls into common `requests`, `httpx`, `aiohttp`, and `urllib`
+outbound HTTP APIs. Findings retain source, resolved call-hop, sink and CWE-918
+evidence and appear in the static-analysis dataflow paths as
+`request-input-to-ssrf`. Positive, fixed-destination negative, and integration
+tests pass as part of the graph-taint, model, and orchestrator selection
+(**111 passed**); Ruff and `git diff --check` pass. This remains a LOW-confidence
+candidate: the pass does not model destination allowlists, redirects, DNS/IP
+resolution, aliases, or every HTTP client, so it cannot establish exploitability.

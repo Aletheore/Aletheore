@@ -441,7 +441,11 @@ def annotate_route_reachable_findings(
                 paths.extend({
                     "tool": finding["tool"],
                     "rule_id": finding["rule_id"],
-                    "category": "request-input-to-sql",
+                    "category": (
+                        "request-input-to-ssrf"
+                        if finding.get("rule_id") == "python-graph-cross-file-ssrf"
+                        else "request-input-to-sql"
+                    ),
                     "source": finding["flow_source"],
                     "hops": finding["flow_hops"],
                     "sink": {"file": finding["path"], "line": finding["line"]},
