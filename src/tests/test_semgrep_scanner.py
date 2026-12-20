@@ -3,6 +3,8 @@ import os
 import subprocess
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from aletheore.static_analysis.semgrep_scanner import _CUSTOM_RULES_DIR, _relative_path, check_semgrep
 
 
@@ -237,6 +239,20 @@ def test_findings_in_conventional_test_sources_are_retained_as_collapsed_hints(t
     assert findings[0]["hint"] is True
     assert "test_code" not in findings[1]
     assert "hint" not in findings[1]
+
+
+@pytest.mark.parametrize("extension", [
+    ".c", ".cpp", ".cs", ".go", ".java", ".js", ".kt", ".php",
+    ".py", ".rb", ".rs", ".swift", ".ts",
+])
+def test_test_source_path_detection_covers_every_supported_language(extension):
+    from aletheore.static_analysis.semgrep_scanner import _is_test_source
+
+    assert _is_test_source(f"src/tests/account_test{extension}")
+    assert _is_test_source(f"src/test/AccountTest{extension}")
+    assert _is_test_source(f"src/specs/account.spec{extension}")
+    assert not _is_test_source(f"src/contest/account{extension}")
+    assert not _is_test_source(f"src/contest_routes{extension}")
 
 
 def test_check_semgrep_reports_fixpoint_timeouts_and_marks_the_file_incomplete(tmp_path):
