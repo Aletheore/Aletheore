@@ -576,6 +576,27 @@ def extract_php_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dic
     )
 
 
+def extract_c_cpp_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dict]:
+    """Extract selected C/C++ HTTP input paths into raw SQL API arguments."""
+    return _extract_request_sql_flows(
+        export_dir,
+        repo_path,
+        request_source=re.compile(
+            r"^\s*(?:MHD_lookup_connection_value|mg_http_get_var)\s*\(|"
+            r"(?:req|request)\s*\.\s*(?:url_params|body|headers)\b",
+            re.IGNORECASE,
+        ),
+        sink_names={
+            "sqlite3_exec", "sqlite3_prepare", "sqlite3_prepare_v2", "mysql_query",
+            "pqexec", "pqexecparams", "query", "execute", "raw",
+        },
+        rule_id="c-cpp-cross-file-sql-injection",
+        rule_name="HTTP request input may reach raw SQL across files",
+        sql_argument_indexes={"1", "2"},
+        require_sql_keyword=False,
+    )
+
+
 def _extract_request_sql_flows(
     export_dir: Path,
     repo_path: Path,
@@ -586,6 +607,7 @@ def _extract_request_sql_flows(
     rule_name: str,
     bound_argument: re.Pattern[str] | None = None,
     sql_argument_indexes: set[str] | None = None,
+    require_sql_keyword: bool = True,
 ) -> list[dict]:
     nodes: dict[str, dict] = {}
     edges: dict[str, list[tuple[str, str]]] = defaultdict(list)
@@ -673,7 +695,9 @@ def _extract_request_sql_flows(
             continue
         for argument_id in set(arguments.get(call_id, ())):
             argument = nodes.get(argument_id, {})
-            if argument.get("ARGUMENT_INDEX") not in (sql_argument_indexes or {"1"}) or not sql_operation.search(argument.get("CODE", "")):
+            if argument.get("ARGUMENT_INDEX") not in (sql_argument_indexes or {"1"}):
+                continue
+            if require_sql_keyword and not sql_operation.search(argument.get("CODE", "")):
                 continue
             if bound_argument and bound_argument.search(argument.get("CODE", "")):
                 continue

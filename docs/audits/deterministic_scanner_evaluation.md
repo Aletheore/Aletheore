@@ -19,7 +19,9 @@ TypeScript cover Express/Fastify request properties plus Koa `ctx.query`,
 `ctx.params`, and `ctx.request.body`; Ruby covers Rails/Sinatra `params` and
 `request.params` forms; Kotlin covers Ktor request query parameters, headers,
 and cookies; PHP covers request superglobals and common request-object access.
-Each model follows values through a uniquely resolved local helper. SQL
+The C/C++ adapter models selected libmicrohttpd/Mongoose and Crow request
+values into raw SQLite/MySQL/PostgreSQL-style SQL APIs. Each model follows
+values through a uniquely resolved local helper. SQL
 findings require the request value to
 reach a query-text argument with SQL-like text, which keeps ordinary bound
 parameters quiet. Per-language live fixtures verify vulnerable two-file flows

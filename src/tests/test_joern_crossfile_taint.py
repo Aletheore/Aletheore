@@ -380,6 +380,47 @@ def test_joern_php_superglobal_reaches_cross_file_sql_but_not_prepared_query(tmp
     assert "SELECT" in path["sink"]["message"]
 
 
+def test_joern_c_and_cpp_http_inputs_reach_raw_sql_but_not_bound_calls(tmp_path):
+    repo = tmp_path / "c-cpp-cross-file"
+    repo.mkdir()
+    (repo / "controller.c").write_text(
+        "const char *MHD_lookup_connection_value(void *conn, int kind, const char *key);\n"
+        "void db_run_c(const char *value);\n"
+        "void db_safe_c(const char *value);\n"
+        "void handle_c(void *conn) {\n"
+        "  db_run_c(MHD_lookup_connection_value(conn, 0, \"id\"));\n"
+        "  db_safe_c(MHD_lookup_connection_value(conn, 0, \"id\"));\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (repo / "database.c").write_text(
+        "int sqlite3_exec(void *db, const char *sql, void *cb, void *arg, char **err);\n"
+        "int sqlite3_prepare_v2(void *db, const char *sql, int len, void **stmt, const char **tail);\n"
+        "void sqlite3_bind_text(void *stmt, int index, const char *value, int len, void *destructor);\n"
+        "void db_run_c(const char *value) { sqlite3_exec(db, value, 0, 0, 0); }\n"
+        "void db_safe_c(const char *value) { void *stmt; sqlite3_prepare_v2(db, \"SELECT * FROM items WHERE id = ?\", -1, &stmt, 0); sqlite3_bind_text(stmt, 1, value, -1, 0); }\n",
+        encoding="utf-8",
+    )
+    (repo / "controller.cpp").write_text(
+        "void db_run_cpp(const char *value);\n"
+        "void handle_cpp(const crow::request& req) { db_run_cpp(req.url_params.get(\"id\")); }\n",
+        encoding="utf-8",
+    )
+    (repo / "database.cpp").write_text(
+        "int sqlite3_exec(void *db, const char *sql, void *cb, void *arg, char **err);\n"
+        "void db_run_cpp(const char *value) { sqlite3_exec(db, value, nullptr, nullptr, nullptr); }\n",
+        encoding="utf-8",
+    )
+
+    result = check_joern(repo, timeout=120)
+
+    assert result["checked"], result["reason"]
+    assert set(result["analyzed_languages"]) == {"C", "C++"}
+    assert len(result["dataflow_paths"]) == 2
+    assert {path["source"]["file"] for path in result["dataflow_paths"]} == {"controller.c", "controller.cpp"}
+    assert {path["sink"]["file"] for path in result["dataflow_paths"]} == {"database.c", "database.cpp"}
+
+
 def test_joern_dispatches_each_supported_adapter_in_mixed_go_and_javascript_repo(tmp_path, monkeypatch):
     import aletheore.static_analysis.joern_scanner as joern_scanner
 

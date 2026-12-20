@@ -23,8 +23,8 @@ DEFAULT_JOERN_TIMEOUT_SECONDS = 300
 _QUERY_SCRIPT = Path(__file__).parent / "joern_queries" / "asymmetric_cache_trust_go.sc"
 _TAINT_SCRIPT = Path(__file__).parent / "joern_queries" / "go_taint_paths.sc"
 _JOERN_SOURCE_GLOBS = {
-    "C": ("*.c", "*.h"),
-    "C++": ("*.cc", "*.cpp", "*.cxx", "*.hh", "*.hpp", "*.hxx"),
+    "C": ("*.c",),
+    "C++": ("*.cc", "*.cpp", "*.cxx", "*.h", "*.hh", "*.hpp", "*.hxx"),
     "C#": ("*.cs",),
     "Go": ("*.go",),
     "Java": ("*.java",),
@@ -54,7 +54,7 @@ def _store_dataflow_paths(repo_path: Path, paths: list[dict]) -> None:
         "coverage": {
             **data.get("coverage", {}),
             "joern_paths_imported": len(paths),
-            "joern_scope": "Go HTTP-to-command and Python/Java/JavaScript/TypeScript/Kotlin/PHP/Ruby request-to-SQL graph-reachable candidate flows",
+            "joern_scope": "Go HTTP-to-command and C/C++/Python/Java/JavaScript/TypeScript/Kotlin/PHP/Ruby request-to-SQL graph-reachable candidate flows",
         },
     }
     temporary = target.with_suffix(".json.tmp")
@@ -80,24 +80,27 @@ def check_joern(repo_path: Path, timeout: int = DEFAULT_JOERN_TIMEOUT_SECONDS) -
         "PHP": _check_joern_php,
         "Ruby": _check_joern_ruby,
     }
-    results: list[tuple[str, dict]] = []
+    results: list[tuple[list[str], dict]] = []
+    c_family = [language for language in ("C", "C++") if language in present]
+    if c_family:
+        results.append((c_family, _check_joern_c_cpp(repo_path, timeout)))
     if "Go" in present:
-        results.append(("Go", _check_joern_go(repo_path, timeout)))
+        results.append((["Go"], _check_joern_go(repo_path, timeout)))
     for language in ("Python", "Java", "JavaScript/TypeScript", "Kotlin", "PHP", "Ruby"):
         if language in present:
-            results.append((language, adapters[language](repo_path, timeout)))
+            results.append(([language], adapters[language](repo_path, timeout)))
 
     if present == ["Go"] and results and results[0][1].get("checked") is False:
         # Preserve the established single-language Go error shape for callers
         # that surface scanner setup failures directly.
         return results[0][1]
 
-    analyzed = [language for language, result in results if result.get("checked") is True]
+    analyzed = [language for languages, result in results if result.get("checked") is True for language in languages]
     skipped = [language for language in present if language not in analyzed]
-    unsupported = [language for language in present if language not in adapters and language != "Go"]
-    paths = [path for _language, result in results for path in result.get("dataflow_paths", [])]
-    findings = [finding for _language, result in results for finding in result.get("findings", [])]
-    reasons = [str(result["reason"]) for _language, result in results if result.get("reason")]
+    unsupported = [language for language in present if language not in adapters and language not in {"Go", "C", "C++"}]
+    paths = [path for _languages, result in results for path in result.get("dataflow_paths", [])]
+    findings = [finding for _languages, result in results for finding in result.get("findings", [])]
+    reasons = [str(result["reason"]) for _languages, result in results if result.get("reason")]
     if unsupported:
         reasons.append(
             "cross-file Joern taint is not implemented for " + ", ".join(unsupported)
@@ -424,6 +427,20 @@ def _check_joern_php(repo_path: Path, timeout: int) -> dict:
         frontend="php",
         extractor=extract_php_request_sql_flows,
         tool_label="PHP",
+    )
+
+
+def _check_joern_c_cpp(repo_path: Path, timeout: int) -> dict:
+    """Run Joern's new C frontend across C and C++ files together."""
+    from aletheore.static_analysis.joern_crossfile_taint import extract_c_cpp_request_sql_flows
+
+    return _check_joern_export(
+        repo_path,
+        timeout,
+        language="C/C++",
+        frontend="newc",
+        extractor=extract_c_cpp_request_sql_flows,
+        tool_label="C/C++",
     )
 
 

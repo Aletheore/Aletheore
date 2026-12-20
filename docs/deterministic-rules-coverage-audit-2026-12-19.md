@@ -1960,6 +1960,18 @@ suite passed 32 tests in 152.58 seconds. The broader deterministic, taint,
 path-containment, Java precision, Joern, and dependency regression set passed
 183 tests in 312.84 seconds.
 
+### C and C++ Joern cross-file request-to-SQL flows (2026-12-20)
+
+Joern's `newc` frontend handles the C and C++ files together. The extractor
+models selected libmicrohttpd/Mongoose request lookups and Crow request
+properties, then follows values through uniquely resolved local helpers into
+raw SQLite, MySQL, PostgreSQL, or generic query/execute call arguments. The
+SQL-text keyword check is not required for these raw APIs because their query
+argument is itself the sink. A live mixed C/C++ fixture finds both vulnerable
+flows and keeps a C prepared-statement plus bind control quiet. These remain
+LOW-confidence candidates pending held-out review.
+The complete focused Joern/scanner suite passed 33 tests in 217.61 seconds.
+
 ### OWASP Java SQL precision after proof-based filtering (2026-12-20)
 
 A fresh Semgrep 1.190.0 single-rule replay on OWASP Benchmark commit
