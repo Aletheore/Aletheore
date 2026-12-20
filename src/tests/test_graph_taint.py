@@ -2509,6 +2509,37 @@ def test_c_cpp_native_graph_command_flow_is_mapped_to_cli_dataflow(tmp_path):
     assert result["dataflow_paths"][0]["category"] == "external-input-to-command-injection"
 
 
+def test_c_native_graph_path_flow_is_mapped_to_cli_dataflow(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <stdlib.h>\nvoid read_path(const char *); int main() { read_path(getenv("PATH_INPUT")); return 0; }\n',
+        '#include <stdio.h>\nvoid read_path(const char *path) { fopen(path, "r"); }\n',
+    )
+    result = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(result, [], [], repo, build_call_graph(repo, ["c"]))
+
+    finding, = result["findings"]
+    assert finding["rule_id"] == "c-cpp-graph-external-input-path-traversal"
+    assert finding["cwe"] == ["CWE-22"]
+    assert result["dataflow_paths"][0]["category"] == "external-input-to-path-traversal"
+
+
+def test_cpp_graph_path_flow_follows_external_input_to_open(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".cpp",
+        '#include <cstdlib>\nvoid read_path(const char *); int main() { read_path(std::getenv("PATH_INPUT")); return 0; }\n',
+        '#include <cstdio>\nvoid read_path(const char *path) { std::fopen(path, "r"); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "c-cpp-graph-external-input-path-traversal"
+    assert finding["path"] == "helper.cpp"
+
+
 def test_c_cpp_memory_candidates_are_emitted_without_route_endpoints(tmp_path):
     repo = _c_repo(
         tmp_path, ".c",

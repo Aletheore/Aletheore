@@ -2917,6 +2917,18 @@ parsing, and `git diff --check` passed. Aliases, custom path wrappers, and
 more complex NIO containment checks remain unmodeled, so findings stay
 low-confidence candidates.
 
+### Aletheore-native C and C++ external-input path candidates (2026-12-21)
+
+The bounded C/C++ graph pass now follows process and buffer input through
+resolved calls into common local file APIs (`fopen`, `open`, `unlink`,
+`rename`, `stat`, and related calls). Findings carry CWE-22 and export to CLI
+`external-input-to-path-traversal`, reflecting the modeled external input
+source rather than an HTTP route. C and C++ positives plus C CLI dataflow
+integration passed with the graph and shared-model suites (**172 passed**);
+Ruff, YAML parsing, and `git diff --check` passed. This pass does not model
+`std::filesystem` object construction, stream constructors, aliases, or path
+containment checks; findings remain candidates.
+
 ### Aletheore-native Swift cross-file path candidate (2026-12-21)
 
 The native Swift route graph follows request-derived values through resolved
