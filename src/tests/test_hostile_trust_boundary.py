@@ -81,7 +81,9 @@ def test_repo_config_cannot_silently_hide_findings(tmp_path):
     plain = tmp_path / "plain"
     _write(plain / "app.py", VULNERABLE_APP)
     baseline = _finding_count(_scan(plain))
-    assert baseline >= 2, "fixture no longer produces findings; update VULNERABLE_APP"
+    # The embedded AWS key is found by the built-in secrets scan, so the fixture yields a finding even where
+    # Semgrep, Bandit and the other external tools are not installed (CI).
+    assert baseline >= 1, "fixture no longer produces findings; update VULNERABLE_APP"
 
     hostile = tmp_path / "hostile"
     _write(hostile / "app.py", VULNERABLE_APP)
