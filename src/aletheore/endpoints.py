@@ -9286,6 +9286,36 @@ def _enrich_extra_framework_auth(endpoints: list[dict], repo_path: Path, source_
                 endpoint["auth"] = {"evidence": [f"{middleware_file}: {hit.group(1)}"], "source": "Dart Frog middleware", "required": True}
                 break
 
+    # Laminas/Zend MVC: access guards keyed by route name (BjyAuthorize route guard, Lmc/ZfcRbac RouteGuard)
+    laminas = [e for e in endpoints if e.get("framework") == "laminas"]
+    if laminas:
+        import fnmatch
+        guards: list[tuple[str, bool, str]] = []
+        for path in source_paths:
+            if path.suffix != ".php":
+                continue
+            data = read_bytes_or_none(path)
+            if not data or not re.search(rb"BjyAuthorize|RouteGuard|ControllerGuard|Rbac", data):
+                continue
+            text = data.decode(errors="replace")
+            for m in re.finditer(r"(?:\[|array\()\s*'route'\s*=>\s*'([^']+)'\s*,\s*'roles'\s*=>\s*(?:\[|array\()([^\])]*)[\])]", text):
+                roles = re.findall(r"'([^']+)'", m.group(2))
+                guards.append((m.group(1), not set(roles) <= {"guest", "*"}, "BjyAuthorize route guard"))
+            block = re.search(r"RouteGuard(?:::class|')\s*(?:=>)?\s*\[(.*?)\]\s*\]", text, re.S)
+            if block:
+                for m in re.finditer(r"'([^']+)'\s*=>\s*\[([^\]]*)\]", block.group(1)):
+                    roles = re.findall(r"'([^']+)'", m.group(2))
+                    guards.append((m.group(1), not set(roles) <= {"guest", "*"}, "RBAC route guard"))
+        for endpoint in laminas:
+            name = endpoint.get("route_name")
+            if name and (endpoint.get("auth") or {}).get("required") is None:
+                for pattern, required, source in guards:
+                    if fnmatch.fnmatchcase(name, pattern):
+                        endpoint["auth"] = {"evidence": [f"{source}: {pattern}"], "source": source, "required": required}
+                        break
+    for endpoint in laminas:
+        endpoint.pop("route_name", None)
+
     # Silex: `'security.access_rules' => [['^/admin', 'ROLE_ADMIN']]` and `->secure('ROLE_X')`
     silex = [e for e in endpoints if e.get("framework") == "silex" and (e.get("auth") or {}).get("required") is None]
     if silex:

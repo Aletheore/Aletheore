@@ -117,3 +117,65 @@ def test_vaadin_bare_route_uses_the_class_name(tmp_path):
     (tmp_path / "UserListView.java").write_text("import com.vaadin.flow.router.Route;\n@Route\n@PermitAll\npublic class UserListView extends Div {}\n")
     found = {e["path"]: (e.get("auth") or {}).get("required") for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "vaadin"}
     assert found == {"/": None, "/user-list": True}
+
+
+def test_nickel_utilize_guards_the_routes_after_it(tmp_path):
+    (tmp_path / "main.rs").write_text("""#[macro_use] extern crate nickel;
+use nickel::{Nickel, HttpRouter, StatusCode};
+fn authorize<'mw>(req: &mut Request, res: Response<'mw>) -> MiddlewareResult<'mw> {
+    if req.origin.headers.get::<Authorization<String>>().is_none() { return res.error(StatusCode::Unauthorized, "no"); }
+    res.next_middleware()
+}
+fn main() {
+    let mut server = Nickel::new();
+    server.get("/open", middleware!("x"));
+    server.utilize(authorize);
+    server.get("/me", middleware!("y"));
+}
+""")
+    found = {e["path"]: (e.get("auth") or {}).get("required") for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "nickel"}
+    assert found == {"/open": None, "/me": True}
+
+
+def test_laminas_guards_by_route_name_and_full_child_paths(tmp_path):
+    (tmp_path / "module.config.php").write_text("""<?php
+use Laminas\Router\Http\Segment;
+use Laminas\Router\Http\Literal;
+return [
+  'router' => ['routes' => [
+    'album' => ['type' => Literal::class, 'options' => ['route' => '/album', 'defaults' => []],
+      'may_terminate' => true,
+      'child_routes' => [
+        'edit' => ['type' => Segment::class, 'options' => ['route' => '/edit[/:id]', 'defaults' => []]],
+      ]],
+    'home' => ['type' => Literal::class, 'options' => ['route' => '/', 'defaults' => []]],
+  ]],
+  'bjyauthorize' => ['guards' => ['BjyAuthorize\\Guard\\Route' => [
+    ['route' => 'album/edit', 'roles' => ['user']],
+    ['route' => 'home', 'roles' => ['guest']],
+  ]]],
+];
+""")
+    found = {e["path"]: (e.get("auth") or {}).get("required") for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "laminas"}
+    assert found == {"/album": None, "/album/edit/{id}": True, "/": False}
+
+
+def test_laminas_old_array_syntax(tmp_path):
+    (tmp_path / "module.config.php").write_text("""<?php
+return array(
+  'router' => array('routes' => array(
+    'zfcuser' => array('type' => 'Literal', 'options' => array('route' => '/user', 'defaults' => array()),
+      'may_terminate' => true,
+      'child_routes' => array(
+        'login' => array('type' => 'Literal', 'options' => array('route' => '/login', 'defaults' => array())),
+        'profile' => array('type' => 'Literal', 'options' => array('route' => '/profile', 'defaults' => array())),
+      )),
+  )),
+  'bjyauthorize' => array('guards' => array('BjyAuthorize\\\\Guard\\\\Route' => array(
+    array('route' => 'zfcuser/login', 'roles' => array('guest')),
+    array('route' => 'zfcuser/profile', 'roles' => array('user')),
+  ))),
+);
+""")
+    found = {e["path"]: (e.get("auth") or {}).get("required") for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "laminas"}
+    assert found == {"/user": None, "/user/login": False, "/user/profile": True}

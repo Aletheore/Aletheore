@@ -20,7 +20,7 @@ _OPTIONAL = re.compile(r"optional|anonymous|allowanonymous|guest|public|maybe|tr
 _OPTIONAL_BODY = re.compile(r"optional|anonymous|allowanonymous|guest|try[_-]?auth", re.I)  # `public` is a modifier in a body, not a policy
 _REJECTS = re.compile(
     r"\b40[13]\b|Unauthori[sz]ed|Forbidden|Unauthenticated|NotAuthenticated|AuthenticationFailed|AuthenticationError|PermissionDenied|"
-    r"AbortWithStatus|makeFailedFuture|code\s*:\s*.UNAUTHORIZED.|\breturn\s+(?:Action\.)?LOGIN\b|Results\.Unauthorized|Abort\(\s*\.unauthorized|\.unauthorized\b|HTTPException|SC_UNAUTHORIZED|SC_FORBIDDEN|\babort\(\s*40[13]|\bHttpStatus\.(?:UNAUTHORIZED|FORBIDDEN)|StatusCodes?\.(?:Status40[13]|UNAUTHORIZED|FORBIDDEN)")
+    r"AbortWithStatus|makeFailedFuture|code\s*:\s*.UNAUTHORIZED.|\breturn\s+(?:Action\.)?LOGIN\b|Results\.Unauthorized|Abort\(\s*\.unauthorized|\.unauthorized\b|HTTPException|SC_UNAUTHORIZED|SC_FORBIDDEN|\babort\(\s*40[13]|\bHttpStatus\.(?:UNAUTHORIZED|FORBIDDEN)|StatusCodes?\.(?:Status40[13]|UNAUTHORIZED|FORBIDDEN)|StatusCode::(?:Unauthorized|Forbidden)")
 _CREDENTIALS = re.compile(r"authenticat\w*|authorization|bearer|jwt|session|cookie|api[_-]?key|x-auth|auth[_-]?token|access[_-]?token|\btoken\b|credential|principal|current_user|currentUser|\buser\b", re.I)
 # the request is let through when credentials are missing: `if (!token) return next()`
 _MISSING_PASSES = re.compile(r"if\s*\(?\s*(?:!|not\s+)\s*\w*(?:token|auth|header|user|session)\w*\s*\)?\s*:?\s*\{?\s*return\s+(?:next|None|null|true|await next|handler)", re.I)

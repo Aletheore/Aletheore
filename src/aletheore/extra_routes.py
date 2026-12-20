@@ -648,18 +648,45 @@ def proto_http(text: str, rel: str) -> list[dict]:
 
 
 # ---- Rust --------------------------------------------------------------------------------------------------------------------------
+def _rust_guard_names(text: str, name: str) -> str:
+    """The body of `fn name` or `let name = middleware! {..}` in this file, for the resolver to classify."""
+    m = re.search(r"\bfn\s+" + re.escape(name) + r"\b[^{]*\{", text) or re.search(r"\b(?:let|static|const)\s+" + re.escape(name) + r"\b[^=]*=\s*middleware!\s*\{", text)
+    return text[m.end(): m.end() + 1200] if m else ""
+
+
 def rust_verbs(text: str, rel: str) -> list[dict]:
     fw = "nickel" if "nickel" in text else "thruster" if "thruster" in text else None
     if not fw:
         return []
     out = []
-    for m in re.finditer(r"\b\w+\.(get|post|put|delete|patch|options)\(\s*\"(/[^\"]*)\"\s*,\s*(?:middleware!|async_middleware!|\w)", text):
-        tail = text[m.end(): text.find(";", m.end()) if text.find(";", m.end()) != -1 else m.end() + 300]
+    guards: list[tuple[str, int, str]] = []   # (receiver, offset, middleware) for Nickel `x.utilize(auth)` before the routes it covers
+    mounts: list[tuple[str, int, str]] = []   # (server, offset, router) for `server.utilize(router)`
+    if fw == "nickel":
+        for u in re.finditer(r"\b(\w+)\.utilize\(\s*(?:middleware!\s*\{|(\w+))", text):
+            if u.group(2):
+                if re.search(r"\bRouter\b|router", u.group(2)) and u.group(2) in text and re.search(r"\b" + u.group(2) + r"\s*=\s*\w*Router::new|let\s+(?:mut\s+)?" + u.group(2) + r"\s*=\s*Nickel::router", text):
+                    mounts.append((u.group(1), u.start(), u.group(2)))
+                    continue
+                body = _rust_guard_names(text, u.group(2))
+                if body and classify_body(u.group(2), body):
+                    guards.append((u.group(1), u.start(), u.group(2)))
+            else:
+                body = text[u.end(): u.end() + 800]
+                if classify_body("inline", body):
+                    guards.append((u.group(1), u.start(), "inline middleware"))
+    for m in re.finditer(r"\b(\w+)\.(get|post|put|delete|patch|options)\(\s*\"(/[^\"]*)\"\s*,\s*(?:middleware!|async_middleware!|\w)", text):
         names = []
         mw = re.search(r"async_middleware!\(\s*\w+\s*,\s*\[([^\]]*)\]", text[m.start(): m.start() + 400])
         if mw:
             names = [n.strip() for n in mw.group(1).split(",") if n.strip() and not n.strip().startswith("_")]
-        out.append(_e(fw, m.group(1).upper(), m.group(2), rel, text, m.start(), middleware=names or None))
+        authz = None
+        if fw == "nickel":
+            hit = next((g for g in guards if g[0] == m.group(1) and g[1] < m.start()), None)
+            if not hit:
+                hit = next((g for mount in mounts if mount[2] == m.group(1) for g in guards if g[0] == mount[0] and g[1] < mount[1]), None)
+            if hit:
+                authz = _auth(True, hit[2], "Nickel middleware registered before this route rejects unauthenticated requests")
+        out.append(_e(fw, m.group(2).upper(), m.group(3), rel, text, m.start(), middleware=names or None, auth=authz))
     return out
 
 
@@ -842,19 +869,60 @@ def fuelphp(text: str, rel: str) -> list[dict]:
     return out
 
 
+_LAMINAS_STRUCTURAL = {"options", "defaults", "constraints", "child_routes", "routes", "router", "may_terminate", "route_plugins"}
+
+
 def laminas_config(text: str, rel: str) -> list[dict]:
+    """Laminas/Zend MVC route config. Child routes are walked with their parents so the path is the full path and `route_name` is the
+    `parent/child` name that the access guards (BjyAuthorize, Lmc/ZfcRbac) are keyed by."""
     if "'routes'" not in text or not re.search(r"Literal|Segment|Regex|Hostname|Zend|Laminas|Method::class", text):
         return []
+    start = text.find("'routes'")
+    stack: list[dict] = []
+    frames: list[dict] = []
+    for tok in re.finditer(r"(?:'([^']+)'\s*=>\s*)?(\[|\barray\s*\()|'(?:[^'\\]|\\.)*'|\]|\)", text[start:]):
+        pos = start + tok.start()
+        whole = tok.group(0)
+        if whole.startswith("'") and tok.group(2) is None:
+            continue  # a plain string such as '/edit[/:id]' — its brackets are not array brackets
+        if whole in ("]", ")"):
+            if stack and stack[-1]["close"] == whole:
+                frame = stack.pop()
+                frame["end"] = pos
+            continue
+        frame = {"key": tok.group(1), "start": pos, "end": len(text), "close": "]" if tok.group(2) == "[" else ")",
+                 "in_routes": any(f["key"] == "routes" for f in stack),
+                 "parent": next((f for f in reversed(stack) if f["key"] not in _LAMINAS_STRUCTURAL and f["key"]), None)}
+        stack.append(frame)
+        frames.append(frame)
     out = []
-    for m in re.finditer(r"'route'\s*=>\s*'(/[^']*)'", text):
-        path = re.sub(r"\[/:(\w+)\]", r"/{\1}", m.group(1))
+    for frame in frames:
+        body_end = frame["end"]
+        child = text.find("'child_routes'", frame["start"], body_end)
+        own = text[frame["start"]: child if child != -1 else body_end]
+        route = re.search(r"'route'\s*=>\s*'(/[^']*|[^']*)'", own)
+        if not route or not frame["key"] or frame["key"] in _LAMINAS_STRUCTURAL or not frame["in_routes"]:
+            continue
+        chain, f = [], frame
+        while f:
+            chain.append(f)
+            f = f["parent"]
+        chain.reverse()
+        path, names = "", []
+        for f in chain:
+            f_text = text[f["start"]: (text.find("'child_routes'", f["start"], f["end"]) if text.find("'child_routes'", f["start"], f["end"]) != -1 else f["end"])]
+            r = re.search(r"'route'\s*=>\s*'([^']*)'", f_text)
+            path += r.group(1) if r else ""
+            names.append(f["key"])
+        path = re.sub(r"\[/:(\w+)\]", r"/{\1}", path)
         path = re.sub(r"/:(\w+)", r"/{\1}", path)
-        # a `verb` option on the route (or its Method child) limits the verbs: `'verb' => 'get,post'`
-        window = text[max(0, m.start() - 300): m.start() + 500]
-        verb = re.search(r"'verb'\s*=>\s*'([^']+)'", text[m.start(): m.start() + 500])
+        path = re.sub(r"\[:(\w+)\]", r"{\1}", path)
+        verb = re.search(r"'verb'\s*=>\s*'([^']+)'", own)
         verbs = [v.strip().upper() for v in verb.group(1).split(",")] if verb else ["ANY"]
         for v in verbs:
-            out.append(_e("laminas", v, path, rel, text, m.start(), note=None if verb else "a Zend/Laminas route answers every verb unless a Method child route limits it"))
+            entry = _e("laminas", v, path or "/", rel, text, frame["start"], note=None if verb else "a Zend/Laminas route answers every verb unless a Method child route limits it")
+            entry["route_name"] = "/".join(names)
+            out.append(entry)
     return out
 
 
