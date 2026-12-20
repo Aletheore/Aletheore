@@ -1367,3 +1367,8 @@ four-rule real-engine checks are enforced by the full marked-line catalog gate.
 The Kotlin header/log rule also restricts logger sinks to recognized logging
 method names, preventing request taint from turning unrelated calls such as
 SQL execution into logging findings.
+
+The Kotlin XSS rule now also tracks Ktor text-body and form-parameter values
+into `respondText(..., ContentType.Text.Html, ...)`. A targeted real-engine scan
+reported the three marked unsafe flows and no finding in the sanitizer-control
+file, with zero scan errors. This retains the HTML response content-type guard.

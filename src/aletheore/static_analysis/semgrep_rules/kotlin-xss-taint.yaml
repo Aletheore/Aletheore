@@ -17,6 +17,8 @@ rules:
       - pattern-either:
           - pattern: $CALL.request.queryParameters[$KEY]
           - pattern: $CALL.request.pathVariables[$KEY]
+          - pattern: $CALL.receiveText()
+          - pattern: $CALL.receiveParameters()[$KEY]
           - pattern: $REQUEST.getParameter(...)
     pattern-sinks:
       - pattern: $CALL.respondText($DATA, ContentType.Text.Html, ...)
