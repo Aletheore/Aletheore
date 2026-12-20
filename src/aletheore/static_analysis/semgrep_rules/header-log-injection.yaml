@@ -16,16 +16,21 @@ rules:
           - pattern: request.args.get(...)
           - pattern: request.form.get(...)
           - pattern: request.headers.get(...)
-          - pattern: request.data.get(...)
           - pattern: request.data[...]
-          - pattern: $REQ.data.get(...)
-          - pattern: $REQ.data[...]
     pattern-sinks:
       - pattern-either:
           - pattern: $RESPONSE.headers[$KEY] = $VALUE
           - pattern: $RESPONSE.set_header($KEY, $VALUE)
-          - pattern: $LOGGER.$METHOD($VALUE, ...)
-          - pattern: logging.$METHOD($VALUE, ...)
+          - patterns:
+              - pattern: $LOGGER.$METHOD($VALUE, ...)
+              - metavariable-regex:
+                  metavariable: $METHOD
+                  regex: '^(error|warn|warning|info|debug|critical|exception|log)$'
+          - patterns:
+              - pattern: logging.$METHOD($VALUE, ...)
+              - metavariable-regex:
+                  metavariable: $METHOD
+                  regex: '^(error|warn|warning|info|debug|critical|exception|log)$'
 
   - id: header-log-injection-javascript-hint
     languages: [javascript]

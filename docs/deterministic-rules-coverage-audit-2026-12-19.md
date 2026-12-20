@@ -1446,6 +1446,33 @@ gate no longer imposes its own outer subprocess timeout. Scanner command tests
 assert the zero target limit; `test_semgrep_scanner.py` passed (41 tests) and
 the complete deterministic catalog passed (13 tests).
 
+### Pinned public-repository noise check
+
+A static-only comparison was run against a pinned public cloud-security
+repository snapshot at `ca143bbf3a6f01f0298d15d56c83663df9fee176` (4,755 Python
+files; Semgrep 1.177.0; 280 rule YAML files hashed before inspection). The
+baseline catalog scan reported 1,336 findings across 10,014 scanned targets;
+14 tracked files over 1 MB were omitted by Semgrep's default target filter.
+The same scan with `--max-target-bytes 0` scanned 10,019 targets and again
+reported 1,336 findings. Both runs had 18 parse/timeout errors. These counts
+describe this repository and configuration only; they are not precision or
+recall estimates.
+
+Reviewing rule locations exposed two repeatable noise patterns: the
+language-agnostic wildcard-bind rule treated CIDR policy checks, descriptions,
+and host-display helpers as live listeners, while the Python header/log rule
+treated arbitrary `.get()` calls as logging sinks and request data mappings as
+sources. The bind rule now requires a same-line bind/listen/serve/run operation
+or a language-specific listener construction/assignment. The Python rule now
+limits log sinks to actual logging method names and drops the implausible
+`request.data.get()` source. Positive listener fixtures (including Go's
+capitalized `Listen` and framework `run`) and safe CIDR/mapping controls pass.
+Rerunning those two rule files against the pinned repository produced zero
+findings, down from 117 wildcard-bind and 31 Python header/log findings in the
+baseline. This is a rule-specific noise reduction on one repository, not a
+claim that the scanner's complete result set has known precision; the full
+catalog still needs independent multi-repository held-out evaluation.
+
 ### Cross-file taint and rule maturity status
 
 The shipped Semgrep OSS engine performs taint analysis within a single file
