@@ -643,7 +643,7 @@ def extract_c_cpp_request_sql_flows(export_dir: Path, repo_path: Path) -> list[d
 
 
 def extract_csharp_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dict]:
-    """Extract ASP.NET request values into EF/ADO SQL calls across helpers."""
+    """Extract ASP.NET request values into SQL and process sinks across helpers."""
     return _extract_request_sql_flows(
         export_dir,
         repo_path,
@@ -653,10 +653,19 @@ def extract_csharp_request_sql_flows(export_dir: Path, repo_path: Path) -> list[
         ),
         sink_names={
             "executesqlraw", "executesqlinterpolated", "fromsqlraw", "fromsqlinterpolated",
-            "sqlqueryraw", "execute", "executereader", "executenonquery", "query", "raw",
+            "sqlqueryraw", "execute", "executereader", "executenonquery", "query", "raw", "start",
         },
         rule_id="csharp-cross-file-sql-injection",
         rule_name="ASP.NET request input may reach dynamic SQL across files",
+        sink_argument_indexes={"start": {"2"}},
+        sink_kinds={
+            "start": (
+                "command",
+                "csharp-cross-file-command-injection",
+                "ASP.NET request input may reach process arguments across files",
+                "CWE-78",
+            ),
+        },
     )
 
 
@@ -706,6 +715,7 @@ def _extract_request_sql_flows(
     sql_argument_indexes: set[str] | None = None,
     require_sql_keyword: bool = True,
     sink_kinds: dict[str, tuple[str, str, str, str]] | None = None,
+    sink_argument_indexes: dict[str, set[str]] | None = None,
 ) -> list[dict]:
     nodes: dict[str, dict] = {}
     edges: dict[str, list[tuple[str, str]]] = defaultdict(list)
@@ -798,7 +808,8 @@ def _extract_request_sql_flows(
             ("sql", rule_id, rule_name, "CWE-89"),
         )
         command_api = bool(re.search(
-            r"(?:^|[.:/])(?:child_process|node:child_process)\.exec(?:sync)?$",
+            r"(?:^|[.:/])(?:child_process|node:child_process)\.exec(?:sync)?$|"
+            r"(?:^|[.:/])(?:System\.Diagnostics\.)?Process\.Start(?:$|[:(])",
             call.get("METHOD_FULL_NAME", ""),
             re.IGNORECASE,
         ))
@@ -817,7 +828,10 @@ def _extract_request_sql_flows(
                 selected_kind, selected_id, selected_name, selected_cwe = (
                     "sql", rule_id, rule_name, "CWE-89"
                 )
-            if argument.get("ARGUMENT_INDEX") not in (sql_argument_indexes or {"1"}):
+            allowed_indexes = (sink_argument_indexes or {}).get(
+                call_name, sql_argument_indexes or {"1"}
+            )
+            if argument.get("ARGUMENT_INDEX") not in allowed_indexes:
                 continue
             if selected_kind == "sql" and require_sql_keyword and not sql_operation.search(argument.get("CODE", "")):
                 continue

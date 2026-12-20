@@ -454,7 +454,7 @@ def _check_joern_c_cpp(repo_path: Path, timeout: int) -> dict:
 
 
 def _check_joern_csharp(repo_path: Path, timeout: int) -> dict:
-    """Run C# CPG export and expose ASP.NET request-to-SQL hints."""
+    """Run C# CPG export and expose ASP.NET request-to-SQL/command hints."""
     from aletheore.static_analysis.joern_crossfile_taint import extract_csharp_request_sql_flows
 
     return _check_joern_export(

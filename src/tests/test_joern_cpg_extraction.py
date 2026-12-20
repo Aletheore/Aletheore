@@ -1,6 +1,7 @@
 import csv
 
 from aletheore.static_analysis.joern_crossfile_taint import (
+    extract_csharp_request_sql_flows,
     extract_javascript_request_sql_flows,
     extract_java_request_sql_flows,
     extract_python_request_sql_flows,
@@ -71,6 +72,53 @@ def test_javascript_cpg_extracts_cross_file_shell_flow_and_ignores_other_exec_me
     assert paths[0]["cwe"] == "CWE-78"
     assert paths[0]["source"]["file"] == "app.js"
     assert paths[0]["sink"]["file"] == "shell.js"
+
+
+def test_csharp_cpg_extracts_request_to_process_start_arguments_across_files(tmp_path):
+    export = tmp_path / "export"
+    repo = tmp_path / "repo"
+    export.mkdir()
+    repo.mkdir()
+    nodes = [
+        ("1", "METHOD", "Handle", "Handle", "Controller.cs", "1", "Controller.Handle", ""),
+        ("2", "CALL", "Query", "Request.Query[\"command\"]", "Controller.cs", "2", "HttpRequest.Query", ""),
+        ("3", "CALL", "Run", "Commands.Run(Request.Query[\"command\"])", "Controller.cs", "2", "Commands.Run", ""),
+        ("4", "IDENTIFIER", "command", "Request.Query[\"command\"]", "Controller.cs", "2", "", "1"),
+        ("5", "METHOD", "Run", "Run", "Commands.cs", "1", "Commands.Run", ""),
+        ("6", "METHOD_PARAMETER_IN", "command", "command", "Commands.cs", "1", "", "1"),
+        ("7", "CALL", "Start", "Process.Start(\"cmd.exe\", command)", "Commands.cs", "2", "System.Diagnostics.Process.Start:System.Diagnostics.Process(System.String,System.String)", ""),
+        ("8", "IDENTIFIER", "command", "command", "Commands.cs", "2", "", "2"),
+        ("9", "CALL", "Start", "custom.Start(command)", "Commands.cs", "3", "Example.Process.Start:System.Diagnostics.Process(System.String)", ""),
+        ("10", "IDENTIFIER", "command", "command", "Commands.cs", "3", "", "1"),
+    ]
+    header = [":ID", ":LABEL", "NAME", "CODE", "FILENAME", "LINE_NUMBER", "FULL_NAME", "INDEX", "METHOD_FULL_NAME", "ARGUMENT_INDEX"]
+    rows = [
+        (node_id, label, name, code, filename, line, full, index,
+         full if label == "CALL" else "", arg_index)
+        for node_id, label, name, code, filename, line, full, index in nodes
+        for arg_index in (["1"] if node_id in {"4", "10"} else ["2"] if node_id == "8" else [""])
+    ]
+    _write_csv_pair(export, "nodes_all", header, rows)
+    _write_csv_pair(export, "nodes_METHOD", [":ID", "FILENAME", "FULL_NAME"], [
+        ("1", "Controller.cs", "Controller.Handle"), ("5", "Commands.cs", "Commands.Run"),
+    ])
+    _write_csv_pair(export, "edges_AST", [":START_ID", ":END_ID"], [
+        ("1", "2"), ("1", "3"), ("5", "6"), ("5", "7"), ("5", "9"),
+    ])
+    _write_csv_pair(export, "edges_ARGUMENT", [":START_ID", ":END_ID"], [
+        ("3", "4"), ("7", "8"), ("9", "10"),
+    ])
+    _write_csv_pair(export, "edges_REACHING_DEF", [":START_ID", ":END_ID"], [
+        ("2", "4"), ("6", "8"), ("6", "10"),
+    ])
+
+    paths = extract_csharp_request_sql_flows(export, repo)
+
+    command_paths = [path for path in paths if path["cwe"] == "CWE-78"]
+    assert len(command_paths) == 1
+    assert command_paths[0]["rule_id"] == "csharp-cross-file-command-injection"
+    assert command_paths[0]["source"]["file"] == "Controller.cs"
+    assert command_paths[0]["sink"]["file"] == "Commands.cs"
 
 
 def test_python_cpg_extracts_cross_file_os_command_and_keeps_sql_cwe(tmp_path):

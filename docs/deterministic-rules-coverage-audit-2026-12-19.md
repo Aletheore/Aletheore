@@ -1997,6 +1997,13 @@ and checks common EF/ADO SQL methods including `ExecuteSqlRaw` and
 keeps a format-parameter query quiet. Findings remain LOW-confidence hints
 pending held-out evaluation.
 
+The adapter also follows ASP.NET request values through a unique helper into
+the second argument of the resolved `System.Diagnostics.Process.Start` API,
+classifying that flow as CWE-78. A synthetic exported-CPG regression confirms
+the cross-file path and keeps an unrelated method named `Start` quiet. The
+focused CPG extraction module passed four tests; live Joern C# integration
+remains dependent on the optional Joern toolchain.
+
 ### Rust and Swift Joern cross-file request-to-SQL flows (2026-12-20)
 
 The Rust adapter uses Joern's Rust frontend and models Axum/Actix typed
