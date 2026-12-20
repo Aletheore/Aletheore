@@ -442,8 +442,9 @@ def _helper_call_is_constant_after_tainted_branch(
     arguments = call.child_by_field_name("arguments")
     call_args = _children(arguments) if arguments is not None else []
     receiver = call.child_by_field_name("object")
-    if not call_name or receiver is None:
+    if not call_name:
         return False
+    caller_owner, _caller_class = _owner_class(caller)
     candidates = []
     for method in methods:
         if _identifier(method.child_by_field_name("name")) != call_name:
@@ -452,15 +453,22 @@ def _helper_call_is_constant_after_tainted_branch(
         if params is None or len(params) != len(call_args):
             continue
         owner_name, _owner = _owner_class(method)
-        receiver_text = _text(source, receiver)
-        caller_owner, _caller_class = _owner_class(caller)
-        receiver_is_owner = bool(
-            owner_name
-            and (
-                receiver_text.strip().startswith(f"new {owner_name}(")
-                or (receiver_text.strip() in {"this", "super"} and caller_owner == owner_name)
+        if receiver is None:
+            modifiers = next((child for child in _children(method) if child.type == "modifiers"), None)
+            receiver_is_owner = bool(
+                owner_name
+                and caller_owner == owner_name
+                and "static" in _text(source, modifiers).split()
             )
-        )
+        else:
+            receiver_text = _text(source, receiver)
+            receiver_is_owner = bool(
+                owner_name
+                and (
+                    receiver_text.strip().startswith(f"new {owner_name}(")
+                    or (receiver_text.strip() in {"this", "super"} and caller_owner == owner_name)
+                )
+            )
         if not receiver_is_owner:
             continue
         candidates.append((method, params))

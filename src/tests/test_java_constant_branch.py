@@ -183,6 +183,37 @@ def test_ambiguous_or_reassigned_helper_result_keeps_finding(tmp_path):
     assert not finding_uses_only_proven_dead_java_input(path, 14)
 
 
+def _check_static_switch_helper(tmp_path, switch_index: int) -> bool:
+    path = tmp_path / "StaticHelper.java"
+    path.write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "class StaticHelper {\n"
+        "  static String choose(String input) {\n"
+        '    String choice = "ABC";\n'
+        "    char selected = choice.charAt(" + str(switch_index) + ");\n"
+        "    String result;\n"
+        "    switch (selected) { case 'A': result = input; break; case 'B': result = \"fixed\"; break; default: result = input; break; }\n"
+        "    return result;\n"
+        "  }\n"
+        "  void run(HttpServletRequest request, java.sql.Statement statement) {\n"
+        '    String input = request.getParameter("q");\n'
+        "    String query = choose(input);\n"
+        "    statement.execute(query);\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    return finding_uses_only_proven_dead_java_input(path, 13)
+
+
+def test_unique_same_class_static_helper_constant_switch_filters_sql_hit(tmp_path):
+    assert _check_static_switch_helper(tmp_path, 1)
+
+
+def test_unique_same_class_static_helper_selected_tainted_switch_keeps_sql_hit(tmp_path):
+    assert not _check_static_switch_helper(tmp_path, 0)
+
+
 def _check_map_helper(tmp_path, returned_key: str) -> bool:
     path = tmp_path / "MapExample.java"
     path.write_text(

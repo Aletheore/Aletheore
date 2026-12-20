@@ -441,7 +441,24 @@ That is 75.9% precision and 83.5% recall on the same development corpus. The
 filtered JSON SHA-256 is
 `18784bf371cb8082de5a8de05dbbd52d1f75e3280bfa342571ed271d4c0efd0f`. This is
 still development evidence from an inspected planted corpus, not held-out
-precision evidence.
+precision evidence. The static-helper refinement below supersedes this score.
+
+### Unique static-helper refinement — 2026-12-20
+
+The same-file helper proof also accepts a receiverless call only when it
+resolves to one same-class static method with matching arity. This covers
+Java's constant-`switch` helper shape while rejecting inherited,
+instance-dispatch, and overloaded ambiguity. A paired fixture proves that a
+constant-selected safe switch arm is filtered and that selecting the tainted
+arm remains a finding.
+
+On the unchanged raw SQL scan, the broader Java proof yields 227 true-positive
+cases, 17 safe-case alerts, 45 false negatives, and 215 true negatives for
+CWE-89: 93.0% precision, 83.5% recall, 92.7% specificity, and 87.98% F1. All
+227 vulnerable cases remain flagged. The filtered JSON SHA-256 is
+`f1737395fc628e8d4dbe2b3f9ef612ffd2d3f0813d09226aabeeb5563f84bacb`. The
+result comes from the same pinned, inspected development corpus; it is not
+held-out precision and does not qualify the rule for promotion.
 
 ## Limits
 
