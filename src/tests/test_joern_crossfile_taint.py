@@ -272,6 +272,42 @@ def test_joern_koa_context_request_reaches_cross_file_sql(tmp_path):
     assert result["dataflow_paths"][0]["sink"]["file"] == "db.js"
 
 
+def test_joern_ruby_rails_params_reach_sql_but_not_bound_find_by_sql(tmp_path):
+    repo = tmp_path / "ruby-cross-file"
+    repo.mkdir()
+    (repo / "controller.rb").write_text(
+        "require_relative 'search'\n"
+        "class UsersController\n"
+        "  def show\n"
+        "    UserSearch.run(params[:name])\n"
+        "    UserSearch.fetch(params[:id])\n"
+        "  end\n"
+        "end\n",
+        encoding="utf-8",
+    )
+    (repo / "search.rb").write_text(
+        "class UserSearch\n"
+        "  def self.run(name)\n"
+        "    User.find_by_sql(\"SELECT * FROM users WHERE name = '#{name}'\")\n"
+        "  end\n"
+        "  def self.fetch(id)\n"
+        "    User.find_by_sql([\"SELECT * FROM users WHERE id = ?\", id])\n"
+        "  end\n"
+        "end\n",
+        encoding="utf-8",
+    )
+
+    result = check_joern(repo, timeout=120)
+
+    assert result["checked"], result["reason"]
+    assert result["analyzed_languages"] == ["Ruby"]
+    assert len(result["dataflow_paths"]) == 1
+    path = result["dataflow_paths"][0]
+    assert path["source"]["file"] == "controller.rb"
+    assert path["sink"]["file"] == "search.rb"
+    assert "SELECT" in path["sink"]["message"]
+
+
 def test_joern_dispatches_each_supported_adapter_in_mixed_go_and_javascript_repo(tmp_path, monkeypatch):
     import aletheore.static_analysis.joern_scanner as joern_scanner
 

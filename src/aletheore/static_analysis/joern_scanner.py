@@ -54,7 +54,7 @@ def _store_dataflow_paths(repo_path: Path, paths: list[dict]) -> None:
         "coverage": {
             **data.get("coverage", {}),
             "joern_paths_imported": len(paths),
-            "joern_scope": "Go HTTP-to-command and Python/Java/JavaScript/TypeScript request-to-SQL graph-reachable candidate flows",
+            "joern_scope": "Go HTTP-to-command and Python/Java/JavaScript/TypeScript/Ruby request-to-SQL graph-reachable candidate flows",
         },
     }
     temporary = target.with_suffix(".json.tmp")
@@ -76,11 +76,12 @@ def check_joern(repo_path: Path, timeout: int = DEFAULT_JOERN_TIMEOUT_SECONDS) -
         "Python": _check_joern_python,
         "Java": _check_joern_java,
         "JavaScript/TypeScript": _check_joern_javascript,
+        "Ruby": _check_joern_ruby,
     }
     results: list[tuple[str, dict]] = []
     if "Go" in present:
         results.append(("Go", _check_joern_go(repo_path, timeout)))
-    for language in ("Python", "Java", "JavaScript/TypeScript"):
+    for language in ("Python", "Java", "JavaScript/TypeScript", "Ruby"):
         if language in present:
             results.append((language, adapters[language](repo_path, timeout)))
 
@@ -370,38 +371,65 @@ def _check_joern_java(repo_path: Path, timeout: int) -> dict:
 
 def _check_joern_javascript(repo_path: Path, timeout: int) -> dict:
     """Run JavaScript/TypeScript CPG export and expose request-to-SQL hints."""
+    from aletheore.static_analysis.joern_crossfile_taint import extract_javascript_request_sql_flows
+
+    return _check_joern_export(
+        repo_path,
+        timeout,
+        language="JavaScript/TypeScript",
+        frontend="jssrc",
+        extractor=extract_javascript_request_sql_flows,
+        tool_label="JavaScript/TypeScript",
+    )
+
+
+def _check_joern_ruby(repo_path: Path, timeout: int) -> dict:
+    """Run Ruby CPG export and expose Rails/Sinatra request-to-SQL hints."""
+    from aletheore.static_analysis.joern_crossfile_taint import extract_ruby_request_sql_flows
+
+    return _check_joern_export(
+        repo_path,
+        timeout,
+        language="Ruby",
+        frontend="rubysrc",
+        extractor=extract_ruby_request_sql_flows,
+        tool_label="Ruby",
+    )
+
+
+def _check_joern_export(repo_path: Path, timeout: int, *, language: str, frontend: str, extractor, tool_label: str) -> dict:
+    """Run a bounded Joern frontend/export adapter with one flow extractor."""
     joern_parse = shutil.which("joern-parse")
     joern_export = shutil.which("joern-export")
-    language = "JavaScript/TypeScript"
     if joern_parse is None or joern_export is None:
-        return {"checked": False, "reason": "joern-parse and joern-export are required for JavaScript/TypeScript cross-file taint", "findings": [], "skipped_languages": [language]}
+        return {"checked": False, "reason": f"joern-parse and joern-export are required for {tool_label} cross-file taint", "findings": [], "skipped_languages": [language]}
     joern_parse, joern_export = os.path.abspath(joern_parse), os.path.abspath(joern_export)
-    from aletheore.static_analysis.joern_crossfile_taint import CPGExportLimitExceeded, extract_javascript_request_sql_flows
+    from aletheore.static_analysis.joern_crossfile_taint import CPGExportLimitExceeded
 
-    with tempfile.TemporaryDirectory(prefix="aletheore-joern-javascript-") as tmp:
+    with tempfile.TemporaryDirectory(prefix=f"aletheore-joern-{tool_label.lower().replace('/', '-')}-") as tmp:
         tmp_path = Path(tmp)
         cpg_path, export_path = tmp_path / "cpg.bin", tmp_path / "export"
         try:
             parsed = subprocess.run(
-                [joern_parse, str(repo_path), "--language", "jssrc", "-o", str(cpg_path)],
+                [joern_parse, str(repo_path), "--language", frontend, "-o", str(cpg_path)],
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, cwd=tmp_path,
             )
             if parsed.returncode != 0 or not cpg_path.is_file():
-                return {"checked": False, "reason": f"joern JavaScript/TypeScript CPG build failed: {(parsed.stderr or parsed.stdout)[-500:]}", "findings": [], "skipped_languages": [language]}
+                return {"checked": False, "reason": f"joern {tool_label} CPG build failed: {(parsed.stderr or parsed.stdout)[-500:]}", "findings": [], "skipped_languages": [language]}
             exported = subprocess.run(
                 [joern_export, "--repr", "cpg", "--format", "neo4jcsv", "-o", str(export_path), str(cpg_path)],
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, cwd=tmp_path,
             )
             if exported.returncode != 0 or not export_path.is_dir():
-                return {"checked": False, "reason": f"joern JavaScript/TypeScript CPG export failed: {(exported.stderr or exported.stdout)[-500:]}", "findings": [], "skipped_languages": [language]}
+                return {"checked": False, "reason": f"joern {tool_label} CPG export failed: {(exported.stderr or exported.stdout)[-500:]}", "findings": [], "skipped_languages": [language]}
         except subprocess.TimeoutExpired:
-            return {"checked": False, "reason": f"joern JavaScript/TypeScript CPG build/export timed out after {timeout}s", "findings": [], "skipped_languages": [language]}
+            return {"checked": False, "reason": f"joern {tool_label} CPG build/export timed out after {timeout}s", "findings": [], "skipped_languages": [language]}
         except OSError as exc:
-            return {"checked": False, "reason": f"joern JavaScript/TypeScript CPG build/export failed to run: {exc}", "findings": [], "skipped_languages": [language]}
+            return {"checked": False, "reason": f"joern {tool_label} CPG build/export failed to run: {exc}", "findings": [], "skipped_languages": [language]}
         try:
-            paths = extract_javascript_request_sql_flows(export_path, repo_path)
+            paths = extractor(export_path, repo_path)
         except CPGExportLimitExceeded as exc:
-            return {"checked": False, "reason": f"joern JavaScript/TypeScript flow extraction skipped: {exc}", "findings": [], "skipped_languages": [language]}
+            return {"checked": False, "reason": f"joern {tool_label} flow extraction skipped: {exc}", "findings": [], "skipped_languages": [language]}
 
     paths = [path for path in paths if len(filter_findings([{"path": location["file"]} for location in [path["source"], *path["hops"], path["sink"]]], repo_path)) == len(path["hops"]) + 2]
     findings = [{

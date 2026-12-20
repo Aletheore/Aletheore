@@ -1922,6 +1922,17 @@ remain LOW-confidence hints, not held-out precision evidence. The combined
 live Joern/scanner suite passed 29 tests in 57.81 seconds, including the Koa
 `ctx.params` route-property case and the Go/JavaScript mixed-dispatch case.
 
+### Ruby Joern cross-file Rails/Sinatra request-to-SQL flows (2026-12-20)
+
+The shared bounded CPG extractor now also models Ruby `params[...]`,
+`params.fetch`/`params.permit`, and `request.params[...]` shapes. It follows
+values into a uniquely resolved local method and checks Rails-style
+`find_by_sql`, `exec_query`, and related SQL sinks. A real Joern fixture
+detects interpolated `find_by_sql` text and keeps a placeholder/bind-array
+case quiet. Local method-name collisions remain unresolved; this is still
+LOW-confidence hint evidence, not held-out precision. The live Joern/scanner
+suite passed 30 tests in 89.20 seconds.
+
 ### OWASP Java SQL precision after proof-based filtering (2026-12-20)
 
 A fresh Semgrep 1.190.0 single-rule replay on OWASP Benchmark commit

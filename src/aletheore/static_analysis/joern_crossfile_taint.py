@@ -510,6 +510,49 @@ def extract_java_request_sql_flows(export_dir: Path, repo_path: Path) -> list[di
 
 def extract_javascript_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dict]:
     """Extract narrowly modeled Express/Fastify/Koa request-to-SQL paths."""
+    return _extract_request_sql_flows(
+        export_dir,
+        repo_path,
+        request_source=re.compile(
+            r"^\s*(?:(?:req|request)\s*\.\s*(?:query|params|body|headers|cookies)"
+            r"|ctx\s*\.\s*(?:query|params|cookies)"
+            r"|ctx\s*\.\s*request\s*\.\s*(?:query|params|body|headers|cookies))\b"
+        ),
+        sink_names={"query", "execute", "raw", "all", "run", "exec", "prepare"},
+        rule_id="javascript-cross-file-sql-injection",
+        rule_name="Request input may reach dynamic SQL across files",
+    )
+
+
+def extract_ruby_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dict]:
+    """Extract narrow Rails/Sinatra params-to-SQL paths across local calls."""
+    return _extract_request_sql_flows(
+        export_dir,
+        repo_path,
+        request_source=re.compile(
+            r"^\s*(?:params\s*(?:\[|\.\s*(?:fetch|permit)\b)"
+            r"|request\s*\.\s*params\s*\[)"
+        ),
+        sink_names={"find_by_sql", "exec_query", "execute", "select_all", "query", "raw"},
+        rule_id="ruby-cross-file-sql-injection",
+        rule_name="Request input may reach dynamic SQL across files",
+        bound_argument=re.compile(
+            r"^\s*\[\s*(?:\"[^\"]*\?[^\"]*\"|'[^']*\?[^']*')\s*,",
+            re.DOTALL,
+        ),
+    )
+
+
+def _extract_request_sql_flows(
+    export_dir: Path,
+    repo_path: Path,
+    *,
+    request_source: re.Pattern[str],
+    sink_names: set[str],
+    rule_id: str,
+    rule_name: str,
+    bound_argument: re.Pattern[str] | None = None,
+) -> list[dict]:
     nodes: dict[str, dict] = {}
     edges: dict[str, list[tuple[str, str]]] = defaultdict(list)
     arguments: dict[str, list[str]] = defaultdict(list)
@@ -585,17 +628,11 @@ def extract_javascript_request_sql_flows(export_dir: Path, repo_path: Path) -> l
             if len(matches) == 1:
                 flow_edges.append((argument_id, next(iter(matches))))
 
-    request_source = re.compile(
-        r"^\s*(?:(?:req|request)\s*\.\s*(?:query|params|body|headers|cookies)"
-        r"|ctx\s*\.\s*(?:query|params|cookies)"
-        r"|ctx\s*\.\s*request\s*\.\s*(?:query|params|body|headers|cookies))\b"
-    )
     sources = {
         node_id for node_id, node in nodes.items()
         if node.get(":LABEL") == "CALL" and request_source.search(node.get("CODE", ""))
     }
     sql_operation = re.compile(r"\b(?:SELECT|INSERT|UPDATE|DELETE|REPLACE|ALTER|DROP|CREATE)\b", re.IGNORECASE)
-    sink_names = {"query", "execute", "raw", "all", "run", "exec", "prepare"}
     sinks: list[tuple[str, str]] = []
     for call_id, call in nodes.items():
         if call.get(":LABEL") != "CALL" or call.get("NAME", "").lower() not in sink_names:
@@ -603,6 +640,8 @@ def extract_javascript_request_sql_flows(export_dir: Path, repo_path: Path) -> l
         for argument_id in set(arguments.get(call_id, ())):
             argument = nodes.get(argument_id, {})
             if argument.get("ARGUMENT_INDEX") != "1" or not sql_operation.search(argument.get("CODE", "")):
+                continue
+            if bound_argument and bound_argument.search(argument.get("CODE", "")):
                 continue
             sinks.append((call_id, argument_id))
 
@@ -673,8 +712,8 @@ def extract_javascript_request_sql_flows(export_dir: Path, repo_path: Path) -> l
             if len(locations) < 2 or locations[0]["file"] == locations[-1]["file"]:
                 continue
             output.append({
-                "tool": "joern", "rule_id": "javascript-cross-file-sql-injection",
-                "rule_name": "Request input may reach dynamic SQL across files",
+                "tool": "joern", "rule_id": rule_id,
+                "rule_name": rule_name,
                 "level": "warning",
                 "message": "A request-derived value reaches a SQL-like database call through a resolved local helper.",
                 "source": locations[0], "hops": locations[1:-1], "sink": locations[-1],
