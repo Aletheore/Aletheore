@@ -2533,3 +2533,9 @@ complete.
 - Added Kotlin graph taint over resolved class/object method edges. It seeds route-template arguments and common Ktor/Spring/Android request sources, then transfers explicit arguments into common database SQL calls.
 - Tests cover a cross-file dynamic SQL flow, Android raw-query parameter control, and orchestrator dataflow. The graph-taint, orchestrator, and Kotlin call-edge selection passes 93 tests.
 - Kotlin custom framework wrappers, alias/field flow, database-specific parameterization semantics, and held-out precision remain open. C/C++, Swift, and the remaining backlog items still need work.
+
+### Aletheore-native Swift cross-file SQL candidates (2026-12-21)
+
+- Added Swift graph taint using resolved labeled-call edges. It seeds route-template and annotated handler arguments, tracks direct argument flow across files, and recognizes common SQL execution/query methods.
+- Tests cover route-to-query flow, a bound-argument control, and CLI dataflow integration. The graph-taint, orchestrator, and Swift call-edge selection passes 93 tests.
+- Swift source/sink models remain incomplete for framework wrappers, closure/async propagation, SQL builder APIs, aliases, and sanitizers. C/C++ and held-out precision validation remain open.

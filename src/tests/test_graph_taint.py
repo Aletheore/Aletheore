@@ -13,6 +13,7 @@ from aletheore.static_analysis.graph_taint_php import find_php_graph_sql_candida
 from aletheore.static_analysis.graph_taint_ruby import find_ruby_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_rust import find_rust_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_kotlin import find_kotlin_graph_sql_candidates
+from aletheore.static_analysis.graph_taint_swift import find_swift_graph_sql_candidates
 import aletheore.static_analysis.graph_taint as graph_taint
 
 
@@ -725,4 +726,61 @@ def test_kotlin_graph_taint_is_integrated_into_route_dataflow(tmp_path):
 
     finding, = evidence["findings"]
     assert finding["rule_id"] == "kotlin-graph-cross-file-sql-injection"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-sql"
+
+
+def _swift_repo(tmp_path: Path, handler: str, helper: str) -> Path:
+    (tmp_path / "Controller.swift").write_text(handler, encoding="utf-8")
+    (tmp_path / "Db.swift").write_text(helper, encoding="utf-8")
+    return tmp_path
+
+
+def test_swift_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(itemId: String) { Db.run(value: itemId) } }\n',
+        'struct Db { static func run(value: String) { database.execute(sql: "SELECT * FROM items WHERE id=" + value) } }\n',
+    )
+
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/items/{itemId}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "swift-graph-cross-file-sql-injection"
+    assert finding["path"] == "Db.swift"
+
+
+def test_swift_graph_taint_keeps_bound_query_quiet(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(itemId: String) { Db.run(value: itemId) } }\n',
+        'struct Db { static func run(value: String) { database.query(sql: "SELECT * FROM items WHERE id = ?", arguments: [value]) } }\n',
+    )
+
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/items/{itemId}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_swift_graph_taint_is_integrated_into_route_dataflow(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(itemId: String) { Db.run(value: itemId) } }\n',
+        'struct Db { static func run(value: String) { database.execute(sql: "SELECT * FROM items WHERE id=" + value) } }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/items/{itemId}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["swift"]))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "swift-graph-cross-file-sql-injection"
     assert evidence["dataflow_paths"][0]["category"] == "request-input-to-sql"
