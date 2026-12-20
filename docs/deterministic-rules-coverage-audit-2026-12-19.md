@@ -1519,8 +1519,8 @@ rule-specific noise reduction on the same repository, not a precision estimate.
 
 A shallow checkout of `pallets/flask` at
 `49943b5a94413a530761350f04e896f76e8d620e` was scanned statically with Semgrep
-OSS 1.177.0 and the 464-rule catalog (catalog SHA-256
-`96abf27020677596e7b17b734382386c4cdf6ed5134b02ebf6a78347b8de927b`). The
+OSS 1.177.0 and the 464-rule catalog (final catalog SHA-256
+`4839cb4d140742287371431759ec7e236ca2d8d7d27c5a262d2af7471dfd768a`). The
 initial scan covered 162 Git-tracked files, ran 141 applicable rules,
 produced 39 findings, parsed approximately 100% of lines, and had zero
 errors. Reviewing the source contexts found two Python URL/Git dependency
@@ -1533,16 +1533,24 @@ dependency and uv source tables while retaining PEP 508 direct references and
 requirements-file URL forms. Safe license metadata and positive Poetry and uv
 Git source fixtures were added. The deterministic catalog gate passed (**13
 tests**); the focused URL/Git rule scan of the Flask snapshot now returns zero
-findings. A full replay on the same snapshot produced 37 findings across 162
+findings. A full replay after this correction produced 37 findings across 162
 files, with zero Semgrep errors; the two metadata false positives disappeared.
-Updated full-scan JSON SHA-256:
-`a4f385a2efd6a53c7d37f3ef6d36a951b8cc6c7893fd6cf74f1243e17774fc85`.
+The same review found that the unbounded-cache hint emitted duplicate results
+for a bare `@cache` decorator because both decorator and ordinary-call
+patterns matched. Ordinary `cache(...)` and `functools.cache(...)` call
+patterns were removed, and the fixture gate now checks that the two distinct
+unbounded decorators produce exactly two findings total. A final full replay
+produced 36 findings across 162 files, with zero Semgrep errors, timeouts, or
+partial parses. Final scan JSON SHA-256:
+`666fcb8ad70af0bd1e50046fdfebb274c5cac8c415d395af85d67aa671c89688`.
 The initial JSON SHA-256 was
 `1ba6890fd32f58ec225174bdfbd749d452d061ac156154d0f1229caeef5743de`.
 
 The Flask snapshot now informed a rule change and is development evidence,
 not held-out precision evidence. Other findings remain hints; their presence
-does not prove exploitability or establish overall precision.
+does not prove exploitability or establish overall precision. The full
+deterministic catalog gate passed (**13 tests**) after both fixes; Ruff and
+`git diff --check` passed.
 
 ### Cross-file taint and rule maturity status
 

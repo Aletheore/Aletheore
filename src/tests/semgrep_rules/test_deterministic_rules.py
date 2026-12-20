@@ -2100,6 +2100,14 @@ def test_all_deterministic_rules_match_only_their_marked_lines(tmp_path):
         if rule_id in fixtures_by_rule and fixture_name in fixtures_by_rule[rule_id]:
             actual.add((rule_id, fixture_name, item["start"]["line"]))
 
+    cache_hits = [
+        item for item in payload["results"]
+        if item["check_id"].rsplit(".", 1)[-1] == "python-unbounded-lru-cache"
+        and Path(item["path"]).resolve().relative_to(scan_fixtures.resolve()).as_posix()
+        == "python-unbounded-lru-cache.py"
+    ]
+    assert len(cache_hits) == 2, "each unbounded cache decorator should produce one finding"
+
     assert actual == expected, (
         f"missing findings: {sorted(expected - actual)}; "
         f"unexpected findings: {sorted(actual - expected)}"

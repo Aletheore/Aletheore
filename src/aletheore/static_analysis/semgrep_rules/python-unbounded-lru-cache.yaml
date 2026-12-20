@@ -18,5 +18,3 @@ rules:
       - pattern: lru_cache(None)
       - pattern: '@functools.cache'
       - pattern: '@cache'
-      - pattern: functools.cache(...)
-      - pattern: cache(...)
