@@ -139,6 +139,8 @@ models:
       - pattern-either:
           - pattern: int($VALUE)
           - pattern: float($VALUE)
+          - pattern: decimal.Decimal($VALUE)
+          - pattern: Decimal($VALUE)
   python.path_containment:
     pattern-sanitizers:
       - pattern-either:
@@ -271,6 +273,7 @@ models:
           - pattern: Number($VALUE)
           - pattern: parseInt($VALUE, ...)
           - pattern: parseFloat($VALUE)
+          - pattern: BigInt($VALUE)
   c.external_input:
     pattern-sources:
       - pattern-either:
@@ -690,6 +693,10 @@ models:
       - pattern-either:
           - pattern: Integer.parseInt($VALUE)
           - pattern: Long.parseLong($VALUE)
+          - pattern: new java.math.BigInteger($VALUE)
+          - pattern: new java.math.BigDecimal($VALUE)
+          - pattern: new BigInteger($VALUE)
+          - pattern: new BigDecimal($VALUE)
   csharp.aspnet_request:
     source_context: request_input
     pattern-sources:
