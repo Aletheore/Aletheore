@@ -2904,3 +2904,15 @@ tests passed with the graph and shared-model suites (**161 passed**); Ruff,
 YAML parsing, and `git diff --check` passed. Complex `PathBuf` transformations,
 aliases, and custom containment wrappers remain outside this pass; findings
 stay low-confidence candidates.
+
+### Aletheore-native Kotlin cross-file path candidate (2026-12-21)
+
+The native Kotlin route graph follows request-derived values through resolved
+cross-file calls into Java NIO `Files` and Kotlin `File` read, write, delete,
+and metadata methods. Findings carry CWE-22 and map to CLI
+`request-input-to-path-traversal`. Values assigned from `File.name` use the
+shared sanitizer registry. Positive, safe-control, and CLI integration tests
+passed with the graph and shared-model suites (**164 passed**); Ruff, YAML
+parsing, and `git diff --check` passed. Aliases, custom path wrappers, and
+more complex NIO containment checks remain unmodeled, so findings stay
+low-confidence candidates.

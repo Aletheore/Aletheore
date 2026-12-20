@@ -484,6 +484,7 @@ def annotate_route_reachable_findings(
                             "ruby-graph-cross-file-path-traversal",
                             "php-graph-cross-file-path-traversal",
                             "rust-graph-cross-file-path-traversal",
+                            "kotlin-graph-cross-file-path-traversal",
                         }
                         else "request-input-to-sql"
                     ),

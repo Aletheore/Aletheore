@@ -1172,6 +1172,7 @@ runtime_models:
     android: ['\bintent\s*\.\s*(?:getStringExtra|getIntExtra|getData)\s*\(']
     ktor: ['\bcall\s*\.\s*request\s*\.\s*(?:queryParameters|headers)\b', '\bcall\s*\.\s*receive\s*(?:<[^>]+>)?\s*\(']
     spring: ['@(?:RequestParam|PathVariable|RequestBody|RequestHeader)\b']
+    path-sanitizers: [name]
   swift:
     common: ['\b(?:request|req)\s*\.\s*(?:url|query|httpBody|allHTTPHeaderFields)\b', '\b(?:queryItems|pathParameters|routeParameters)\b', '@(?:Query|Path|Body|Header)\b']
     kitura: ['\brequest\s*\.\s*(?:queryParameters|urlParameters|body)\b']
