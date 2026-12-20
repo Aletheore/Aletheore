@@ -429,3 +429,87 @@ def test_cargo_root_manifest_symlink_is_not_followed(tmp_path):
 
     assert result["findings"][0]["reachability"]["status"] == "unknown"
     assert result["findings"][0]["reachability_scan_skips"][0]["reason"] == "Cargo root manifest symlinks are not followed"
+
+
+def _pypi_finding(package="sample-lib"):
+    return {"ecosystem": "PyPI", "package": package, "advisory_id": "PYSEC-2026-1234"}
+
+
+def test_pypi_normalized_module_import_uses_internal_route_graph(tmp_path):
+    (tmp_path / "app.py").write_text(
+        "import sample_lib.api as api\ndef handler(request):\n    return api.parse(request.data)\n",
+        encoding="utf-8",
+    )
+    result = {"findings": [_pypi_finding()]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(), [{"file": "app.py", "handler": "handler", "path": "/parse"}]
+    )
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "package_call_reachable"
+    assert reachability["calls"] == [{"path": "app.py", "line": 3}]
+
+
+def test_pypi_named_import_alias_follows_python_cross_file_edge(tmp_path):
+    (tmp_path / "app.py").write_text("def handler(request):\n    return helper.run(request)\n", encoding="utf-8")
+    (tmp_path / "helper.py").write_text(
+        "from sample_lib import parse as do_parse\ndef run(request):\n    return do_parse(request.data)\n",
+        encoding="utf-8",
+    )
+    graph = CallGraph(edges={CallEdge(
+        caller_file="app.py", caller="handler", line=2,
+        callee_file="helper.py", callee="run", confidence="resolved", callee_line=2,
+    )})
+    result = {"findings": [_pypi_finding()]}
+
+    annotate_sca_reachability(
+        result, tmp_path, graph, [{"file": "app.py", "handler": "handler", "path": "/run"}]
+    )
+
+    assert result["findings"][0]["reachability"]["status"] == "package_call_reachable"
+    assert result["findings"][0]["reachability"]["calls"] == [{"path": "helper.py", "line": 3}]
+
+
+def test_pypi_distribution_with_differently_named_module_stays_unknown(tmp_path):
+    (tmp_path / "app.py").write_text("import PIL\ndef handler():\n    return PIL.Image.open('x')\n", encoding="utf-8")
+    result = {"findings": [_pypi_finding("Pillow")]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(), [{"file": "app.py", "handler": "handler", "path": "/run"}]
+    )
+
+    assert result["findings"][0]["reachability"]["status"] == "unknown"
+    assert "differently named import module" in result["findings"][0]["reachability"]["basis"]
+
+
+def test_pypi_dynamic_import_stays_unknown(tmp_path):
+    (tmp_path / "app.py").write_text(
+        "import importlib\ndef handler():\n    return importlib.import_module('sample_lib')\n",
+        encoding="utf-8",
+    )
+    result = {"findings": [_pypi_finding()]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(), [{"file": "app.py", "handler": "handler", "path": "/run"}]
+    )
+
+    assert result["findings"][0]["reachability"]["status"] == "unknown"
+    assert "indirectly, dynamically" in result["findings"][0]["reachability"]["basis"]
+
+
+def test_pypi_local_module_shadow_stays_unknown(tmp_path):
+    (tmp_path / "sample_lib").mkdir()
+    (tmp_path / "sample_lib" / "__init__.py").write_text("def parse(value): return value\n", encoding="utf-8")
+    (tmp_path / "app.py").write_text(
+        "import sample_lib.api as api\ndef handler(request):\n    return api.parse(request.data)\n",
+        encoding="utf-8",
+    )
+    result = {"findings": [_pypi_finding()]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(), [{"file": "app.py", "handler": "handler", "path": "/run"}]
+    )
+
+    assert result["findings"][0]["reachability"]["status"] == "unknown"
+    assert "shadowed by a local module" in result["findings"][0]["reachability"]["basis"]

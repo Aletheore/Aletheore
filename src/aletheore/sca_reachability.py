@@ -15,6 +15,7 @@ from collections import deque
 from pathlib import Path
 
 import tree_sitter_go
+import tree_sitter_python
 import tree_sitter_rust
 from tree_sitter import Language, Node, Parser
 
@@ -487,6 +488,171 @@ def _rust_imported_packages(repo_path: Path, package_names: set[str]) -> tuple[l
     return calls, skips, uncertain_packages
 
 
+def _python_imported_packages(
+    repo_path: Path, package_names: set[str]
+) -> tuple[list[dict], list[dict], set[str], set[str]]:
+    """Collect direct PyPI package calls only where dist and import roots normalize exactly."""
+    from .call_edges.python import _own_names
+
+    parser = Parser(Language(tree_sitter_python.language()))
+    package_by_root = {
+        re.sub(r"[-_.]+", "-", package).casefold(): package
+        for package in package_names if isinstance(package, str)
+    }
+    calls: list[dict] = []
+    skips: list[dict] = []
+    uncertain_packages: set[str] = set()
+    recognized_packages: set[str] = set()
+    # This iterator is one-shot; the local-module inventory and parse pass both
+    # need to see the same repository files.
+    source_paths = list(_iter_source_files(repo_path))
+    local_modules: set[str] = set()
+    for source_path in source_paths:
+        if source_path.suffix != ".py":
+            continue
+        parts = source_path.relative_to(repo_path).parts
+        if len(parts) == 1:
+            local_modules.add(source_path.stem)
+        elif parts[0] == "src" and len(parts) >= 2:
+            local_modules.add(parts[1])
+        else:
+            local_modules.add(parts[0])
+    files_seen = 0
+    for path in source_paths:
+        if path.suffix != ".py":
+            continue
+        files_seen += 1
+        relative = path.relative_to(repo_path).as_posix()
+        if files_seen > _MAX_SOURCE_FILES:
+            skips.append({"reason": f"Python source scan reached its {_MAX_SOURCE_FILES}-file limit"})
+            break
+        source = read_bytes_or_none(path, max_bytes=_MAX_SOURCE_FILE_BYTES)
+        if source is None:
+            skips.append({"path": relative, "reason": "Python source was unreadable or exceeded the analysis size limit"})
+            continue
+        tree = parser.parse(source)
+        if tree.root_node.has_error:
+            skips.append({"path": relative, "reason": "Python source did not parse cleanly"})
+            continue
+
+        bindings: dict[str, str] = {}
+        local_names_by_function: dict[int, set[str]] = {}
+
+        def module_root(node: Node | None) -> str | None:
+            if node is None or node.type == "relative_import":
+                return None
+            text = _text(source, node)
+            root = text.split(".", 1)[0]
+            package = package_by_root.get(root.replace("_", "-").casefold())
+            if package is None:
+                return None
+            recognized_packages.add(package)
+            if root in local_modules:
+                uncertain_packages.add(package)
+                return None
+            return package
+
+        def add_binding(node: Node | None, package: str | None) -> None:
+            if node is None or package is None:
+                return
+            bindings[_text(source, node)] = package
+
+        for top in tree.root_node.named_children:
+            if top.type == "import_statement":
+                for imported in top.named_children:
+                    target = imported.child_by_field_name("name") if imported.type == "aliased_import" else imported
+                    package = module_root(target)
+                    if imported.type == "aliased_import":
+                        add_binding(imported.child_by_field_name("alias"), package)
+                    elif imported.type == "dotted_name" and imported.named_children:
+                        add_binding(imported.named_children[0], package)
+            elif top.type == "import_from_statement":
+                module = top.child_by_field_name("module_name")
+                package = module_root(module)
+                for imported in top.named_children:
+                    if imported == module:
+                        continue
+                    if imported.type == "aliased_import":
+                        add_binding(imported.child_by_field_name("alias"), package)
+                    elif imported.type == "dotted_name" and imported.named_children:
+                        add_binding(imported.named_children[0], package)
+                    elif imported.type in {"wildcard_import", "import_star"} and package:
+                        uncertain_packages.add(package)
+
+        def enclosing_function(node: Node) -> tuple[str, Node] | None:
+            functions: list[str] = []
+            class_names: list[str] = []
+            current = node.parent
+            while current is not None:
+                if current.type in {"function_definition", "async_function_definition"}:
+                    name = current.child_by_field_name("name")
+                    if name is not None:
+                        functions.append(_text(source, name))
+                        function_node = current
+                elif current.type == "class_definition":
+                    name = current.child_by_field_name("name")
+                    if name is not None:
+                        class_names.append(_text(source, name))
+                current = current.parent
+            if not functions:
+                return None
+            qualified = ".".join([*reversed(class_names), *reversed(functions)])
+            return qualified, function_node
+
+        stack = [tree.root_node]
+        while stack:
+            node = stack.pop()
+            if node.type == "call":
+                function = node.child_by_field_name("function")
+                if function is not None:
+                    if function.type == "identifier":
+                        local = _text(source, function)
+                    elif function.type == "attribute":
+                        obj = function.child_by_field_name("object")
+                        local = _text(source, obj).split(".", 1)[0] if obj is not None else ""
+                    else:
+                        local = ""
+                    package = bindings.get(local)
+                    context = enclosing_function(node)
+                    if package and context:
+                        function_key = context[1].start_byte
+                        if function_key not in local_names_by_function:
+                            local_names_by_function[function_key] = _own_names(context[1], source)[0]
+                        if local not in local_names_by_function[function_key]:
+                            calls.append({"file": relative, "caller": context[0], "line": node.start_point[0] + 1, "package": package})
+                        else:
+                            uncertain_packages.add(package)
+                    elif package:
+                        uncertain_packages.add(package)
+                    if function.type == "identifier" and _text(source, function) in {"__import__", "import_module"}:
+                        args = node.child_by_field_name("arguments")
+                        for arg in args.named_children if args is not None else []:
+                            if arg.type == "string":
+                                literal = _text(source, arg).strip("\\\"'").split(".", 1)[0]
+                                package = package_by_root.get(literal.replace("_", "-").casefold())
+                                if package:
+                                    uncertain_packages.add(package)
+                    elif function.type == "attribute" and _text(source, function.child_by_field_name("attribute")) == "import_module":
+                        args = node.child_by_field_name("arguments")
+                        if args is not None and args.named_children and args.named_children[0].type == "string":
+                            literal = _text(source, args.named_children[0]).strip("\\\"'").split(".", 1)[0]
+                            package = package_by_root.get(literal.replace("_", "-").casefold())
+                            if package:
+                                uncertain_packages.add(package)
+            elif node.type == "identifier" and _text(source, node) in bindings:
+                current = node.parent
+                under_import = False
+                while current is not None:
+                    if current.type in {"import_statement", "import_from_statement"}:
+                        under_import = True
+                        break
+                    current = current.parent
+                if not under_import:
+                    uncertain_packages.add(bindings[_text(source, node)])
+            stack.extend(reversed(node.named_children))
+    return calls, skips, uncertain_packages, recognized_packages
+
+
 def _walk_nodes(root: Node):
     stack = [root]
     while stack:
@@ -709,6 +875,25 @@ def annotate_sca_reachability(
         cargo_calls, cargo_skips, cargo_uncertain_packages = [], [], set()
         cargo_reachable, cargo_graph_reason = set(), None
 
+    pypi_findings = [
+        finding for finding in findings
+        if isinstance(finding, dict) and _ecosystem(finding) == "pypi"
+    ]
+    if pypi_findings:
+        pypi_names = {
+            finding["package"] for finding in pypi_findings
+            if isinstance(finding.get("package"), str)
+        }
+        pypi_calls, pypi_skips, pypi_uncertain_packages, pypi_recognized_packages = _python_imported_packages(
+            repo_path, pypi_names
+        )
+        pypi_reachable, pypi_graph_reason = _reachable_import_callers(
+            call_graph, pypi_calls, endpoints or [], {"python"}, "Python"
+        )
+    else:
+        pypi_calls, pypi_skips, pypi_uncertain_packages, pypi_recognized_packages = [], [], set(), set()
+        pypi_reachable, pypi_graph_reason = set(), None
+
     for finding in findings:
         if not isinstance(finding, dict):
             continue
@@ -718,6 +903,8 @@ def annotate_sca_reachability(
             finding.setdefault("reachability_scan_skips", npm_skips[:20])
         if cargo_skips and _ecosystem(finding) == "crates.io":
             finding.setdefault("reachability_scan_skips", cargo_skips[:20])
+        if pypi_skips and _ecosystem(finding) == "pypi":
+            finding.setdefault("reachability_scan_skips", pypi_skips[:20])
         affected = finding.get("go_affected_imports")
         if _ecosystem(finding) == "npm":
             package_name = finding.get("package")
@@ -791,6 +978,46 @@ def annotate_sca_reachability(
                 finding["reachability"] = {
                     "status": "no_static_package_call",
                     "basis": "no direct call through a matching declared Cargo crate import was found, and no supported indirect crate use was detected",
+                }
+            continue
+        if _ecosystem(finding) == "pypi":
+            package_name = finding.get("package")
+            matches = [call for call in pypi_calls if call.get("package") == package_name]
+            if matches and pypi_graph_reason is None:
+                reached_calls = [call for call in matches if (call["file"], call["caller"]) in pypi_reachable]
+                if reached_calls:
+                    finding["reachability"] = {
+                        "status": "package_call_reachable",
+                        "basis": "a direct call through an exactly normalized PyPI import root is on an Aletheore route-reachable call path; this does not identify an advisory-vulnerable symbol",
+                        "calls": [{"path": call["file"], "line": call["line"]} for call in reached_calls[:10]],
+                    }
+                else:
+                    finding["reachability"] = {
+                        "status": "package_call_unresolved",
+                        "basis": "a direct call through an exactly normalized PyPI import root was found, but no route-reachable graph path was resolved",
+                        "calls": [{"path": call["file"], "line": call["line"]} for call in matches[:10]],
+                    }
+            elif matches:
+                finding["reachability"] = {"status": "unknown", "basis": pypi_graph_reason}
+            elif pypi_skips:
+                finding["reachability"] = {
+                    "status": "unknown",
+                    "basis": "the bounded Python source pass skipped files, so absence of a direct package call is inconclusive",
+                }
+            elif package_name in pypi_uncertain_packages:
+                finding["reachability"] = {
+                    "status": "unknown",
+                    "basis": "the PyPI import is used indirectly, dynamically, or shadowed by a local module, outside the direct-call model",
+                }
+            elif package_name in pypi_recognized_packages and pypi_graph_reason is None:
+                finding["reachability"] = {
+                    "status": "no_static_package_call",
+                    "basis": "an exactly normalized PyPI import root was found, but no direct package call was identified",
+                }
+            else:
+                finding["reachability"] = {
+                    "status": "unknown",
+                    "basis": "the PyPI distribution may expose a differently named import module, so absence of a matching module is inconclusive",
                 }
             continue
         if _ecosystem(finding) != "go" or not isinstance(affected, list):

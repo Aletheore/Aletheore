@@ -2425,6 +2425,24 @@ does not prove that the advisory-vulnerable symbol was called. The normal CLI
 reports Cargo counts. Focused SCA, CLI, and evidence tests passed (**63
 tests**); the broader SCA, Go/Rust/TypeScript graph, dependency,
 route-orchestrator, CLI, and evidence selection passed (**306 tests**).
+
+### PyPI package-call route reachability (2026-12-21)
+
+PyPI advisories now receive package-call reachability when an installed
+distribution name and imported module root normalize exactly (hyphens,
+underscores, and periods). Direct calls through imported names are associated
+with their Python function and checked against Aletheore's resolved route call
+graph, including cross-file edges. These annotations are evidence only: they
+do not identify an advisory-vulnerable symbol and never suppress an advisory.
+
+Dynamic imports, indirect imported values, local modules that shadow the
+matching import root, files skipped by the bounded parser pass, failed graph
+extraction, and distributions with differently named import modules remain
+`unknown`. A matched import with no direct calls is only reported as
+`no_static_package_call` when the route graph is available. The CLI summary
+includes PyPI counts. Focused tests cover normalized module roots, named import
+aliases across a resolved edge, dynamic imports, local shadowing, and an
+unmatched distribution/module name.
 Ruff and `git diff --check` passed. This does not establish that reachable
 package calls invoke vulnerable functionality or that package-use mapping is
 complete.

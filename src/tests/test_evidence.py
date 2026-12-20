@@ -311,6 +311,43 @@ def test_scan_repository_enriches_cargo_sca_with_internal_route_graph(tmp_path):
     assert stored["reachability"]["calls"] == [{"path": "src/lib.rs", "line": 2}]
 
 
+def test_scan_repository_enriches_pypi_sca_with_internal_route_graph(tmp_path):
+    repo = make_repo(tmp_path)
+    (repo / "app.py").write_text(
+        "import sample_lib.api as api\ndef handler(request):\n    return api.parse(request.data)\n",
+        encoding="utf-8",
+    )
+    finding = {
+        "ecosystem": "PyPI",
+        "package": "sample-lib",
+        "installed_version": "1.2.3",
+        "advisory_id": "PYSEC-2026-1234",
+    }
+    with (
+        patch("aletheore.evidence.check_dependency_vulnerabilities") as mock_check,
+        patch("aletheore.evidence.map_api_endpoints") as mock_endpoints,
+    ):
+        mock_check.return_value = {"checked": True, "reason": None, "findings": [finding]}
+        mock_endpoints.return_value = {
+            "checked": True,
+            "reason": None,
+            "endpoints": [{"file": "app.py", "handler": "handler", "path": "/parse"}],
+        }
+        evidence = scan_repository(
+            repo,
+            check_licenses=False,
+            scan_git_history=False,
+            map_schema=False,
+            check_static_analysis=False,
+            analyze_architecture=False,
+            check_hotspots=False,
+        )
+
+    stored = evidence["security"]["dependency_vulnerabilities"]["findings"][0]
+    assert stored["reachability"]["status"] == "package_call_reachable"
+    assert stored["reachability"]["calls"] == [{"path": "app.py", "line": 3}]
+
+
 def test_scan_repository_reports_the_same_file_count_across_repeated_scans(tmp_path):
     # _ensure_aletheore_dir_gitignored used to run only in write_evidence,
     # after the file-counting walk below had already happened - so the
