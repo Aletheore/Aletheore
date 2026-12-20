@@ -59,6 +59,16 @@ PyYAML documents that `safe_load` restricts object construction, while YAML
 anchors and aliases remain part of the format. See the
 [PyYAML documentation](https://pyyaml.org/wiki/PyYAMLDocumentation).
 
+### Q8: Python implicit text encoding
+
+The portability hint now covers no-argument `Path.open()`, built-in
+`open()`/`builtins.open()`, and `io.open()` in addition to `Path.read_text()`
+and `write_text()`. It also recognizes the common explicit text modes `r`,
+`w`, `a`, and `x`, plus the `newline=` form when no encoding is supplied.
+Controls keep explicit UTF-8 (including alongside `newline=`) and binary `rb`
+calls quiet. The complete deterministic fixture/catalog suite passed
+(**13 tests**).
+
 ### ReDoS quantified-alternation precision
 
 The generic ReDoS hint previously treated every quantified alternation as
