@@ -70,6 +70,20 @@ def test_go_symbol_absence_is_distinguished_from_unknown_entrypoint(tmp_path):
     assert result["findings"][0]["reachability"]["status"] == "no_static_reference"
 
 
+def test_go_symbol_absence_is_unknown_for_dot_imported_affected_package(tmp_path):
+    (tmp_path / "main.go").write_text(
+        'package main\nimport . "example.com/vuln/parser"\nfunc main() {}\nfunc helper() { Parse() }\n',
+        encoding="utf-8",
+    )
+    result = {"findings": [_finding()]}
+
+    annotate_sca_reachability(result, tmp_path, CallGraph())
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "unknown"
+    assert "dot-imported" in reachability["basis"]
+
+
 def test_go_symbol_absence_is_unknown_when_source_was_skipped(tmp_path):
     (tmp_path / "main.go").write_bytes(b"package main\n" + b" " * (2 * 1024 * 1024 + 10))
     result = {"findings": [_finding()]}

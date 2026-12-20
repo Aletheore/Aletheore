@@ -47,11 +47,12 @@ def _go_function_name(node, source: bytes) -> str | None:
     return f"{match.group(1)}.{simple}" if match else simple
 
 
-def _go_external_calls(repo_path: Path) -> tuple[list[dict], list[dict], list[dict]]:
+def _go_external_calls(repo_path: Path) -> tuple[list[dict], list[dict], list[dict], set[str]]:
     parser = Parser(Language(tree_sitter_go.language()))
     calls: list[dict] = []
     functions: list[dict] = []
     scan_skips: list[dict] = []
+    dot_imports: set[str] = set()
     go_files_seen = 0
     for path in _iter_source_files(repo_path):
         if path.suffix != ".go":
@@ -59,7 +60,7 @@ def _go_external_calls(repo_path: Path) -> tuple[list[dict], list[dict], list[di
         go_files_seen += 1
         if go_files_seen > _MAX_GO_FILES:
             scan_skips.append({"reason": f"Go source scan reached its {_MAX_GO_FILES}-file limit"})
-            return calls, scan_skips, functions
+            return calls, scan_skips, functions, dot_imports
         relative = path.relative_to(repo_path).as_posix()
         source = read_bytes_or_none(path, max_bytes=_MAX_GO_FILE_BYTES)
         if source is None:
@@ -88,7 +89,9 @@ def _go_external_calls(repo_path: Path) -> tuple[list[dict], list[dict], list[di
                 package_path = raw_path[1:-1]
                 alias_node = spec.child_by_field_name("name")
                 alias = _text(source, alias_node) if alias_node is not None else package_path.rsplit("/", 1)[-1]
-                if alias not in {"_", "."}:
+                if alias == ".":
+                    dot_imports.add(package_path)
+                elif alias != "_":
                     imports[alias] = package_path
 
         stack = [tree.root_node]
@@ -129,7 +132,7 @@ def _go_external_calls(repo_path: Path) -> tuple[list[dict], list[dict], list[di
                                         "symbol": _text(source, field),
                                     })
                     work.extend(reversed(child.children))
-    return calls, scan_skips, functions
+    return calls, scan_skips, functions, dot_imports
 
 
 def _reachable_functions(
@@ -200,8 +203,9 @@ def annotate_sca_reachability(
     go_calls: list[dict] = []
     functions: list[dict] = []
     scan_skips: list[dict] = []
+    dot_imports: set[str] = set()
     if go_findings:
-        go_calls, scan_skips, functions = _go_external_calls(repo_path)
+        go_calls, scan_skips, functions, dot_imports = _go_external_calls(repo_path)
         reachable, graph_reason = _reachable_functions(call_graph, functions, endpoints or [])
         if not functions:
             graph_reason = graph_reason or "No parseable Go functions were found"
@@ -266,6 +270,11 @@ def annotate_sca_reachability(
                 finding["reachability"] = {
                     "status": "unknown",
                     "basis": "the bounded Go source pass skipped files, so absence of a call cannot be established",
+                }
+            elif any(path in dot_imports for path, _ in symbols):
+                finding["reachability"] = {
+                    "status": "unknown",
+                    "basis": "an affected Go package is dot-imported, so direct calls may lack a package qualifier",
                 }
             else:
                 finding["reachability"] = {
