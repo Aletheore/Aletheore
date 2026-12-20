@@ -8865,6 +8865,82 @@ def _enrich_play_action_builders(endpoints: list[dict], repo_path: Path, source_
             endpoint["middleware"] = list(dict.fromkeys([*(endpoint.get("middleware") or []), builder.group(1)]))
 
 
+def _enrich_aspect_annotations(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """A project annotation on a handler (`@ApiKeySecured`) that an `@Aspect` class enforces by answering 401/403: required, unless the
+    annotation is switched off at the use site (`mandatory = false`) or its default is off."""
+    from .auth_resolver import _REJECTS
+    wanted = [e for e in endpoints if str(e.get("framework", "")).startswith("spring") and (e.get("auth") or {}).get("required") is None
+              and str(e.get("file", "")).endswith((".kt", ".java"))]
+    if not wanted:
+        return
+    enforced: dict[str, bool] = {}
+    for path in source_paths:
+        if path.suffix not in (".kt", ".java"):
+            continue
+        data = read_bytes_or_none(path)
+        if not data or b"@Aspect" not in data:
+            continue
+        text = data.decode(errors="replace")
+        if not _REJECTS.search(text) or not re.search(r"authorization|token|api[_-]?key|credential", text, re.I):
+            continue
+        for name in re.findall(r"@([A-Z]\w+)", re.sub(r"@(?:Aspect|Component|Around|Before|After|Pointcut|Throws|Autowired|Override|Service)\b", "", text)):
+            enforced[name] = True
+        for name in re.findall(r"\b([A-Z]\w+)::class\.java", text):
+            enforced[name] = True
+    if not enforced:
+        return
+    defaults: dict[str, bool | None] = {}
+    for path in source_paths:
+        if path.suffix in (".kt", ".java"):
+            data = read_bytes_or_none(path)
+            if data and b"annotation class" in data or data and b"@interface" in data:
+                for match in re.finditer(r"annotation\s+class\s+(\w+)\s*\(([^)]*)\)|@interface\s+(\w+)", data.decode(errors="replace")):
+                    name = match.group(1) or match.group(3)
+                    flag = re.search(r"(?:mandatory|required)\s*:\s*Boolean\s*=\s*(true|false)", match.group(2) or "")
+                    defaults[name] = (flag.group(1) == "true") if flag else True
+    files: dict[str, list[str]] = {}
+    for endpoint in wanted:
+        rel = endpoint["file"]
+        if rel not in files:
+            data = read_bytes_or_none(repo_path / rel)
+            files[rel] = data.decode(errors="replace").splitlines() if data else []
+        lines = files[rel]
+        start = max(0, int(endpoint.get("line") or 1) - 1)
+        above = "\n".join(lines[start:start + 1] + _annotation_lines_above(lines, start - 1) + _annotation_lines_above(lines, start))
+        for name, arguments in re.findall(r"@([A-Z]\w+)(\([^)]*\))?", above):
+            if name in enforced and name in defaults:
+                switched = re.search(r"(?:mandatory|required)\s*=\s*(true|false)", arguments)
+                required = (switched.group(1) == "true") if switched else bool(defaults[name])
+                endpoint["auth"] = {"evidence": [f"@{name}{arguments}"], "source": "project annotation enforced by an aspect that answers 401/403", "required": required}
+                break
+
+
+def _enrich_vapor_middlewares(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """Vapor route tables: `.init(method: .get, paths: [..], closure: h, middlewares: [authMiddleware])` where the variable holds
+    `AuthMiddleware()`; the type is the middleware."""
+    wanted = [e for e in endpoints if e.get("framework") == "vapor" and str(e.get("file", "")).endswith(".swift")]
+    if not wanted:
+        return
+    files: dict[str, str] = {}
+    for endpoint in wanted:
+        rel = endpoint["file"]
+        if rel not in files:
+            data = read_bytes_or_none(repo_path / rel)
+            files[rel] = data.decode(errors="replace") if data else ""
+        text = files[rel]
+        lines = text.splitlines()
+        statement = _statement_text(lines, int(endpoint.get("line") or 0), 4)
+        block = re.search(r"\bmiddlewares\s*:\s*\[([^\]]*)\]", statement)
+        if not block:
+            continue
+        found = []
+        for name in re.findall(r"[A-Za-z_]\w*", block.group(1)):
+            created = re.search(r"\b(?:let|var)\s+" + re.escape(name) + r"\s*(?::\s*\w+\s*)?=\s*([A-Z]\w*)\s*\(", text)
+            found.append(created.group(1) if created else name)
+        if found:
+            endpoint["middleware"] = list(dict.fromkeys([*(endpoint.get("middleware") or []), *found]))
+
+
 def _enrich_spring_advice_statuses(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
     """Attach an advice status only when a route method declares that exact exception type."""
     advice: dict[str, set[int]] = {}
@@ -9683,6 +9759,8 @@ def map_api_endpoints(
     _enrich_drash_services(endpoints, repo_path, source_paths)
     _enrich_masonite_middleware(endpoints, repo_path, source_paths)
     _enrich_play_action_builders(endpoints, repo_path, source_paths)
+    _enrich_aspect_annotations(endpoints, repo_path, source_paths)
+    _enrich_vapor_middlewares(endpoints, repo_path, source_paths)
     _enrich_moleculer_action_auth(endpoints, repo_path, source_paths)
 
     named_candidates: list[str] = []

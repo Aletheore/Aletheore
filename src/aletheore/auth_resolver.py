@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-_SOURCE_SUFFIXES = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".py", ".go", ".php", ".kt", ".java", ".cs", ".rb", ".scala", ".rs"}
+_SOURCE_SUFFIXES = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".py", ".go", ".php", ".kt", ".java", ".cs", ".rb", ".scala", ".rs", ".swift", ".ex", ".exs", ".dart", ".cr"}
 _MAX_FILE_BYTES = 400_000
 _MAX_BODY_CHARS = 6000
 _MAX_NAMES = 300
@@ -20,7 +20,7 @@ _OPTIONAL = re.compile(r"optional|anonymous|allowanonymous|guest|public|maybe|tr
 _OPTIONAL_BODY = re.compile(r"optional|anonymous|allowanonymous|guest|try[_-]?auth", re.I)  # `public` is a modifier in a body, not a policy
 _REJECTS = re.compile(
     r"\b40[13]\b|Unauthori[sz]ed|Forbidden|Unauthenticated|NotAuthenticated|AuthenticationFailed|AuthenticationError|PermissionDenied|"
-    r"AbortWithStatus|HTTPException|\babort\(\s*40[13]|\bHttpStatus\.(?:UNAUTHORIZED|FORBIDDEN)|StatusCodes?\.(?:Status40[13]|UNAUTHORIZED|FORBIDDEN)")
+    r"AbortWithStatus|makeFailedFuture|Abort\(\s*\.unauthorized|\.unauthorized\b|HTTPException|SC_UNAUTHORIZED|SC_FORBIDDEN|\babort\(\s*40[13]|\bHttpStatus\.(?:UNAUTHORIZED|FORBIDDEN)|StatusCodes?\.(?:Status40[13]|UNAUTHORIZED|FORBIDDEN)")
 _CREDENTIALS = re.compile(r"authenticat\w*|authorization|bearer|jwt|session|cookie|api[_-]?key|x-auth|auth[_-]?token|access[_-]?token|\btoken\b|credential|principal|current_user|currentUser|\buser\b", re.I)
 # the request is let through when credentials are missing: `if (!token) return next()`
 _MISSING_PASSES = re.compile(r"if\s*\(?\s*(?:!|not\s+)\s*\w*(?:token|auth|header|user|session)\w*\s*\)?\s*:?\s*\{?\s*return\s+(?:next|None|null|true|await next|handler)", re.I)
@@ -33,7 +33,7 @@ _DEFINITIONS = (
     r"(?:public\s+|private\s+|async\s+)*{n}\s*\([^)]*\)\s*(?::\s*[\w<>\[\]|, ]+)?\s*\{{",
     r"def\s+{n}\s*\(",
     r"func\s+(?:\([^)]*\)\s*)?{n}\s*\(",
-    r"(?:abstract\s+|final\s+|open\s+|public\s+)*class\s+{n}\b",
+    r"(?:abstract\s+|final\s+|open\s+|public\s+)*(?:class|struct|actor|object)\s+{n}\b",
     r"fun\s+{n}\s*\(",
     r"(?:^|[\s,.{{])(?:exports\.)?{n}\s*[:=]\s*(?:expressjwt|jwt|passport\.authenticate)\s*\(",
 )
@@ -110,6 +110,9 @@ def classify_body(name: str, body: str) -> bool | None:
         return None
     if _REJECTS.search(code):
         return True
+    # `guard let token = ..token else { throw/return a failure }`: missing credentials stop the request
+    if re.search(r"guard\s+let\s+\w*(?:token|auth|credential|bearer|session)\w*[^{]*\belse\s*\{\s*(?:throw|return\s+[^\n]*(?:fail|error|Error))", code, re.I):
+        return True
     # a Nest/ASP.NET-style guard answers with a boolean computed from the request instead of an explicit status
     if re.search(r"canActivate|CanActivate|IAuthorizationFilter|OnAuthorization", code) and re.search(r"return\s+(?!true\s*;)[^;]+;", code):
         return True
@@ -161,6 +164,10 @@ class AuthResolver:
                         rel = path.name
                     verdicts[leaf].append((classify_body(leaf, body), f"{rel}:{line}"))
                     # FastAPI: a dependency that itself depends on a rejecting dependency (`token = Depends(get_authorization_header())`)
+                    # a collaborator the body owns (`let useCase = AuthenticateMiddlewareUseCase()`) may be what rejects
+                    for owned in re.findall(r"\b(?:let|var|val|lazy\s+val)\s+\w+\s*(?::\s*\w+\s*)?=\s*(?:new\s+)?([A-Z]\w*)\s*\(\s*\)", body):
+                        if owned != leaf:
+                            dependencies.setdefault(leaf, set()).add(owned)
                     for dependency in re.findall(r"(?:Depends|Security)\(\s*(\w+)\s*(\((?:[^()]|\([^()]*\))*\))?", body):
                         if not re.search(r"required\s*=\s*False|auto_error\s*=\s*False|optional", dependency[1], re.I) and dependency[0] != leaf:
                             dependencies.setdefault(leaf, set()).add(dependency[0])
