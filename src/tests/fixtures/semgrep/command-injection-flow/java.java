@@ -20,5 +20,9 @@ class NumericCommandController {
         int count = Integer.parseInt(System.getenv("COUNT"));
         // ok: command-injection-java-taint-hint
         new ProcessBuilder("sh", "-c", "echo " + count).start();
+
+        long sequence = Long.parseLong(System.getenv("SEQUENCE"));
+        // ok: command-injection-java-taint-hint
+        new ProcessBuilder("sh", "-c", "echo " + sequence).start();
     }
 }

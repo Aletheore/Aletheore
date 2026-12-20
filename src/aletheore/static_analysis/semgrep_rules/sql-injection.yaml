@@ -479,6 +479,8 @@ rules:
       taint_source_models:
         - java.servlet_request_fields
         - java.spring_handler_parameters
+      taint_sanitizer_models:
+        - java.numeric_scalar
       hint: true
       fix: "Use PreparedStatement parameters; do not concatenate request values into SQL text."
       references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
@@ -693,11 +695,6 @@ rules:
           - patterns:
               - pattern: $JDBC.batchUpdate($SQL, ...)
               - pattern-not: $JDBC.batchUpdate("...", ...)
-    # Numeric parsing removes SQL metacharacters by producing a number.
-    pattern-sanitizers:
-      - pattern-either:
-          - pattern: Integer.parseInt($VALUE)
-          - pattern: Long.parseLong($VALUE)
   - id: sql-injection-kotlin-hint
     languages: [kotlin]
     mode: taint

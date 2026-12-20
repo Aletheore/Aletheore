@@ -35,4 +35,8 @@ void numericIdIsNotSqlSyntax(HttpServletRequest request, JdbcTemplate jdbc) {
     int id = Integer.parseInt(request.getParameter("id"));
     // ok: sql-injection-java-hint
     jdbc.query("SELECT * FROM accounts WHERE id = " + id, rowMapper);
+
+    long sequence = Long.parseLong(request.getParameter("sequence"));
+    // ok: sql-injection-java-hint
+    jdbc.query("SELECT * FROM accounts WHERE sequence = " + sequence, rowMapper);
 }

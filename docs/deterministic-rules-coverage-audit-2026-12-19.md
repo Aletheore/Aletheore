@@ -1645,10 +1645,13 @@ and path traversal now share `java.servlet_request_fields` for servlet
 parameters, headers, request paths, query strings, and cookies; Spring handler
 arguments for `@RequestParam`, `@PathVariable`, `@RequestBody`, and
 `@CookieValue` plus `@RequestHeader` now share
-`java.spring_handler_parameters`. Cookie-loop extraction remains rule-local
-because it requires loop context. The Java SQL, command-injection, SSRF, and
+`java.spring_handler_parameters`; `Integer.parseInt` and `Long.parseLong` are
+shared as `java.numeric_scalar` between SQL and command-injection rules.
+Cookie-loop extraction remains rule-local because it requires loop context.
+The Java SQL, command-injection, SSRF, and
 path-traversal fixture families pass against the compiled models, including
-no-argument and fully qualified request-body annotation forms.
+no-argument and fully qualified request-body annotation forms. Numeric safe
+controls cover both Java conversion methods in SQL and command injection.
 Ruby SQL injection, command injection, SSRF, and
 path traversal now share `ruby.rails_request_params` for `params[...]` and
 `request.params[...]`; command injection keeps its separate environment source.

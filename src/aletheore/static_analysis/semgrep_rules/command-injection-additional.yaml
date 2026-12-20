@@ -9,6 +9,8 @@ rules:
       taint_source_models:
         - java.servlet_request_fields
         - java.spring_handler_parameters
+      taint_sanitizer_models:
+        - java.numeric_scalar
       hint: true
       cwe: "CWE-78"
       fix: "Do not pass request data to a shell interpreter. Use a fixed executable and validated arguments."
@@ -23,11 +25,6 @@ rules:
           - pattern: new ProcessBuilder("sh", "-c", $CMD, ...)
           - pattern: new ProcessBuilder("bash", "-c", $CMD, ...)
           - pattern: Runtime.getRuntime().exec(new String[] {"sh", "-c", $CMD, ...})
-    # Numeric parsing removes shell metacharacters by producing a number.
-    pattern-sanitizers:
-      - pattern-either:
-          - pattern: Integer.parseInt($VALUE)
-          - pattern: Long.parseLong($VALUE)
   - id: command-injection-go-hint
     languages: [go]
     mode: taint

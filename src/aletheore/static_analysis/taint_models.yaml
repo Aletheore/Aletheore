@@ -316,6 +316,11 @@ models:
               $RET $FUNC(..., @org.springframework.web.bind.annotation.RequestBody $TYPE $PARAM, ...) {
                 ...
               }
+  java.numeric_scalar:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: Integer.parseInt($VALUE)
+          - pattern: Long.parseLong($VALUE)
   ruby.rails_request_params:
     pattern-sources:
       - pattern-either:
