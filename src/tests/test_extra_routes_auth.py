@@ -179,3 +179,14 @@ return array(
 """)
     found = {e["path"]: (e.get("auth") or {}).get("required") for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "laminas"}
     assert found == {"/user": None, "/user/login": False, "/user/profile": True}
+
+
+def test_qwik_layout_on_request_guards_routes_beneath_it(tmp_path):
+    (tmp_path / "src/routes/app/me").mkdir(parents=True)
+    (tmp_path / "src/routes/open").mkdir(parents=True)
+    (tmp_path / "src/routes/app/layout.tsx").write_text("import { type RequestHandler } from '@builder.io/qwik-city';\nexport const onRequest: RequestHandler = async ({ sharedMap, redirect }) => {\n  const email = sharedMap.get('session')?.user?.email || null;\n  if (!email) {\n    throw redirect(307, '/');\n  }\n};\n")
+    (tmp_path / "src/routes/app/me/index.tsx").write_text("import { component$ } from '@builder.io/qwik';\nexport const onGet = ({ json }) => json(200, {});\nexport default component$(() => <p>me</p>);\n")
+    (tmp_path / "src/routes/open/index.tsx").write_text("import { component$ } from '@builder.io/qwik';\nexport const onGet = ({ json }) => json(200, {});\nexport default component$(() => <p>x</p>);\n")
+    (tmp_path / "package.json").write_text('{"dependencies": {"@builder.io/qwik-city": "1"}}')
+    found = {e["path"]: (e.get("auth") or {}).get("required") for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "qwik"}
+    assert found.get("/app/me") is True and found.get("/open") is None, found

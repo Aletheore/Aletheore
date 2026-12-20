@@ -9286,6 +9286,44 @@ def _enrich_extra_framework_auth(endpoints: list[dict], repo_path: Path, source_
                 endpoint["auth"] = {"evidence": [f"{middleware_file}: {hit.group(1)}"], "source": "Dart Frog middleware", "required": True}
                 break
 
+    # Qwik City: `layout.tsx` / `plugin@x.ts` `onRequest` handlers run for every route beneath them
+    qwik = [e for e in endpoints if e.get("framework") == "qwik" and (e.get("auth") or {}).get("required") is None]
+    if qwik:
+        verdicts: dict[str, str | None] = {}
+
+        def qwik_guard(rel: str) -> str | None:
+            if rel not in verdicts:
+                text = read(rel)
+                verdicts[rel] = None
+                hit = re.search(r"export\s+const\s+onRequest\b[^=]*=\s*(?:async\s*)?\(?", text)
+                if hit:
+                    body = text[hit.end(): hit.end() + 1500]
+                    nxt = re.search(r"\n(?:export\s|const\s|function\s)", body)
+                    body = body[: nxt.start()] if nxt else body
+                    redirected = re.search(r"if\s*\(\s*!\s*(?:[\w$]+\??\.)*(?:session|user|currentUser|email|token|jwt|userId|auth\w*)\s*\)\s*\{?\s*(?:throw\s+|return\s+)?\w*\.?(?:redirect|error|fail)\s*\(", body, re.I)
+                    if redirected:
+                        verdicts[rel] = "onRequest rejects callers without a session"
+            return verdicts[rel]
+
+        for endpoint in qwik:
+            parts = Path(endpoint["file"]).parts
+            if "routes" not in parts:
+                continue
+            root = parts.index("routes")
+            for depth in range(len(parts) - 1, root, -1):
+                directory = Path(*parts[:depth])
+                found = None
+                for candidate in sorted((repo_path / directory).glob("layout*.ts*")) + sorted((repo_path / directory).glob("plugin*.ts")):
+                    if candidate.name.startswith("layout") and not candidate.name.startswith(("layout.", "layout!", "layout-")):
+                        continue
+                    note = qwik_guard(str(candidate.relative_to(repo_path)))
+                    if note:
+                        found = (str(candidate.relative_to(repo_path)), note)
+                        break
+                if found:
+                    endpoint["auth"] = {"evidence": [f"{found[0]}: {found[1]}"], "source": "Qwik City layout onRequest", "required": True}
+                    break
+
     # Laminas/Zend MVC: access guards keyed by route name (BjyAuthorize route guard, Lmc/ZfcRbac RouteGuard)
     laminas = [e for e in endpoints if e.get("framework") == "laminas"]
     if laminas:
