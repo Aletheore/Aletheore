@@ -17,6 +17,8 @@ rules:
       taint_source_models:
         - javascript.web_request_fields
         - javascript.process_environment
+      taint_sanitizer_models:
+        - javascript.numeric_scalar
       cwe: "CWE-78"
       references:
         - https://owasp.org/www-community/attacks/Command_Injection
@@ -39,9 +41,3 @@ rules:
           - metavariable-pattern:
               metavariable: $OPTIONS
               pattern: '{ ..., shell: true, ... }'
-    # Numeric parsing removes shell metacharacters by producing a number.
-    pattern-sanitizers:
-      - pattern-either:
-          - pattern: Number($VALUE)
-          - pattern: parseInt($VALUE, ...)
-          - pattern: parseFloat($VALUE)

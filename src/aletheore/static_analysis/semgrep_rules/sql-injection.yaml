@@ -93,6 +93,8 @@ rules:
       confidence: MEDIUM
       taint_source_models:
         - javascript.web_request_fields
+      taint_sanitizer_models:
+        - javascript.numeric_scalar
       hint: true
       fix: "Bind request values with the database driver's parameter API; keep SQL structure separate from input."
       references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
@@ -104,12 +106,6 @@ rules:
           - pattern: $DB.raw($SQL)
           - pattern: $SEQUELIZE.query($SQL)
           - pattern: $KNEX.raw($SQL)
-    # Numeric parsing removes SQL metacharacters by producing a number.
-    pattern-sanitizers:
-      - pattern-either:
-          - pattern: Number($VALUE)
-          - pattern: parseInt($VALUE, ...)
-          - pattern: parseFloat($VALUE)
   - id: sql-injection-typescript-hint
     languages: [typescript]
     mode: taint
@@ -128,6 +124,8 @@ rules:
       confidence: MEDIUM
       taint_source_models:
         - javascript.web_request_fields
+      taint_sanitizer_models:
+        - javascript.numeric_scalar
       hint: true
       fix: "Bind request values with the database driver's parameter API; keep SQL structure separate from input."
       references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
@@ -137,12 +135,6 @@ rules:
           - pattern: $DB.query($SQL)
           - pattern: $DB.execute($SQL)
           - pattern: $DB.raw($SQL)
-    # Numeric parsing removes SQL metacharacters by producing a number.
-    pattern-sanitizers:
-      - pattern-either:
-          - pattern: Number($VALUE)
-          - pattern: parseInt($VALUE, ...)
-          - pattern: parseFloat($VALUE)
   - id: sql-injection-go-hint
     languages: [go]
     mode: taint

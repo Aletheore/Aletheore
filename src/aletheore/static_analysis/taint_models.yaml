@@ -185,6 +185,12 @@ models:
           - pattern: process.argv[$INDEX]
           - pattern: process.env.$FIELD
           - pattern: process.env[$FIELD]
+  javascript.numeric_scalar:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: Number($VALUE)
+          - pattern: parseInt($VALUE, ...)
+          - pattern: parseFloat($VALUE)
   c.external_input:
     pattern-sources:
       - pattern-either:
