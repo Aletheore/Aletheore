@@ -134,6 +134,23 @@ models:
       - pattern-either:
           - pattern: werkzeug.utils.safe_join(...)
           - pattern: django.utils._os.safe_join(...)
+          - pattern: Path($ROOT).resolve().joinpath($VALUE).resolve().relative_to(Path($ROOT).resolve())
+          - pattern: pathlib.Path($ROOT).resolve().joinpath($VALUE).resolve().relative_to(pathlib.Path($ROOT).resolve())
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              if os.path.commonpath([$ROOT, $VALUE]) == $ROOT:
+                ...
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              if os.path.commonpath(($ROOT, $VALUE)) == $ROOT:
+                ...
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              if $VALUE.is_relative_to($ROOT):
+                ...
   archive.python_member_name:
     pattern-sources:
       - pattern: $ENTRY.filename

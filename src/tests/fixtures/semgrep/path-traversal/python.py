@@ -41,3 +41,20 @@ def pathlib_download(request):
     Path(request.data.get("path")).open()
     # ok: path-traversal-python-hint
     pathlib.Path("/srv/data/report.txt").open()
+
+# A bare commonpath result does not enforce containment.
+import os
+root = "/srv/data"
+unchecked_path = os.path.commonpath([root, request.args.get("path")])
+# ruleid-next-line: path-traversal-python-hint
+open(unchecked_path)
+
+# Containment predicates and relative_to rejection establish safe paths.
+candidate = request.args.get("path")
+if os.path.commonpath([root, candidate]) == root:
+    # ok: path-traversal-python-hint
+    open(candidate)
+
+safe_relative = Path(root).resolve().joinpath(request.args.get("path")).resolve().relative_to(Path(root).resolve())
+# ok: path-traversal-python-hint
+open(safe_relative)
