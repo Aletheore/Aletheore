@@ -1686,3 +1686,24 @@ are held-out precision evidence. Promotion requires pinned repositories that
 were not used while tuning, deterministic sampling, and manual review of both
 alerts and safe code. No confidence promotion is justified by the current
 evidence.
+
+### Java SQL findings in provably dead branches (2026-12-20)
+
+The OWASP Java SQL audit identified safe cases where a constant condition
+selects a literal assignment while request-derived data is confined to an
+unreachable branch. A conservative Java post-filter now removes a local
+`sql-injection-java-hint` result only when tree-sitter can prove that branch
+dead, the selected assignment is constant, the assigned value reaches the SQL
+sink, and the value is not reassigned before that sink. Unknown conditions,
+parse errors, unsupported syntax, and ambiguous assignments keep the finding.
+This complements sanitizer models; it does not claim general path-sensitive or
+cross-file taint.
+
+On a fresh single-rule scan of the pinned OWASP Benchmark Java checkout, the
+rule produced 40 findings (26 vulnerable-labeled and 14 safe-labeled cases).
+The post-filter removed three safe-labeled findings (BenchmarkTest00104,
+BenchmarkTest00105, and BenchmarkTest00114), removed no vulnerable-labeled
+findings, and left 37 findings (26 vulnerable, 11 safe). This is same-corpus
+development evidence, not held-out precision. It does not replace a full
+catalog rerun or establish production-repository precision. Six focused
+synthetic branch tests and the scanner regression suite passed (50 tests total).
