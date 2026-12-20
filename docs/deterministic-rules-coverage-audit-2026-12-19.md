@@ -2399,11 +2399,13 @@ over resolved internal call edges, including across files. Findings use package-
 evidence is not confused with an advisory-listed vulnerable-symbol match;
 all package advisories remain in the result. Parse/size skips, missing route
 roots, or failed graph extraction leave reachability unknown. Dynamic imports,
-computed property dispatch, shadowed imports (skipped conservatively), and
-ecosystem aliases remain outside this first npm adapter. The regular CLI
+computed property dispatch, side-effect-only imports, and indirect uses now
+remain `unknown` rather than being counted as no package call. Shadowed
+bindings are also kept unknown, and npm aliases remain outside this adapter.
+The regular CLI
 shows npm package-call counts alongside Go vulnerable-symbol counts.
-Focused SCA, CLI, and evidence tests passed (**54 tests**); the broader SCA,
+Focused SCA, CLI, and evidence tests passed (**57 tests**); the broader SCA,
 dependency, Go/TypeScript call-edge, route-orchestrator, CLI, and evidence
-selection passed (**290 tests**). Ruff and `git diff --check` passed. This
+selection passed (**293 tests**). Ruff and `git diff --check` passed. This
 does not establish that a reachable package call invokes the vulnerable
 functionality or that package usage analysis is complete.

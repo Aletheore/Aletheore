@@ -34,12 +34,13 @@ def _text(source: bytes, node) -> str:
     return source[node.start_byte:node.end_byte].decode("utf-8", errors="replace")
 
 
-def _js_imported_packages(repo_path: Path) -> tuple[list[dict], list[dict]]:
+def _js_imported_packages(repo_path: Path) -> tuple[list[dict], list[dict], set[str]]:
     """Collect direct npm package calls and their enclosing local functions."""
     from .scanner import graph as graph_scanner
 
     calls: list[dict] = []
     skips: list[dict] = []
+    uncertain_packages: set[str] = set()
     files_seen = 0
     for path in _iter_source_files(repo_path):
         if path.suffix not in _JS_EXTENSIONS:
@@ -75,6 +76,14 @@ def _js_imported_packages(repo_path: Path) -> tuple[list[dict], list[dict]]:
                 if local:
                     bindings[local] = package
 
+        def package_for_specifier(specifier_node: Node | None) -> str | None:
+            if specifier_node is None:
+                return None
+            specifier = _text(source, specifier_node).strip("\\\"'")
+            if not specifier or specifier.startswith((".", "/", "#")):
+                return None
+            return "/".join(specifier.split("/")[:2]) if specifier.startswith("@") else specifier.split("/")[0]
+
         for top in tree.root_node.named_children:
             if top.type == "import_statement":
                 clause = next((child for child in top.named_children if child.type == "import_clause"), None)
@@ -92,7 +101,12 @@ def _js_imported_packages(repo_path: Path) -> tuple[list[dict], list[dict]]:
                                 alias = item.child_by_field_name("alias") or item.child_by_field_name("name")
                                 if alias is not None:
                                     locals_by_package.append(_text(source, alias))
-                add_import(top.child_by_field_name("source"), locals_by_package)
+                source_specifier = top.child_by_field_name("source")
+                add_import(source_specifier, locals_by_package)
+                if not locals_by_package:
+                    side_effect_package = package_for_specifier(source_specifier)
+                    if side_effect_package:
+                        uncertain_packages.add(side_effect_package)
             elif top.type in {"lexical_declaration", "variable_declaration"}:
                 for declaration in top.named_children:
                     if declaration.type != "variable_declarator":
@@ -161,14 +175,33 @@ def _js_imported_packages(repo_path: Path) -> tuple[list[dict], list[dict]]:
                 function = node.child_by_field_name("function")
                 if function is not None:
                     local = _text(source, function)
+                    args = node.child_by_field_name("arguments")
+                    if local in {"import", "require"} and args is not None and args.named_children:
+                        unresolved_package = package_for_specifier(args.named_children[0])
+                        if unresolved_package:
+                            uncertain_packages.add(unresolved_package)
                     if "." in local:
                         local = local.split(".", 1)[0].strip("() ")
                     package = bindings.get(local)
                     context = enclosing_function(node)
                     if package and context and not shadowed_in_function(local, context[1]):
                         calls.append({"file": relative, "caller": context[0], "line": node.start_point[0] + 1, "package": package})
+            elif node.type == "identifier" and _text(source, node) in bindings:
+                current = node.parent
+                declaration = False
+                while current is not None:
+                    if current.type == "import_statement":
+                        declaration = True
+                        break
+                    if current.type == "variable_declarator":
+                        name = current.child_by_field_name("name")
+                        declaration = name is not None and name.start_byte <= node.start_byte < name.end_byte
+                        break
+                    current = current.parent
+                if not declaration:
+                    uncertain_packages.add(bindings[_text(source, node)])
             stack.extend(reversed(node.named_children))
-    return calls, skips
+    return calls, skips, uncertain_packages
 
 
 def _reachable_js_callers(
@@ -405,10 +438,10 @@ def annotate_sca_reachability(
     npm_calls: list[dict] = []
     npm_skips: list[dict] = []
     if npm_findings:
-        npm_calls, npm_skips = _js_imported_packages(repo_path)
+        npm_calls, npm_skips, npm_uncertain_packages = _js_imported_packages(repo_path)
         npm_reachable, npm_graph_reason = _reachable_js_callers(call_graph, npm_calls, endpoints or [])
     else:
-        npm_reachable, npm_graph_reason = set(), None
+        npm_reachable, npm_graph_reason, npm_uncertain_packages = set(), None, set()
 
     for finding in findings:
         if not isinstance(finding, dict):
@@ -441,6 +474,11 @@ def annotate_sca_reachability(
                 finding["reachability"] = {
                     "status": "unknown",
                     "basis": "the bounded JavaScript/TypeScript source pass skipped files, so absence of a direct package call is inconclusive",
+                }
+            elif package_name in npm_uncertain_packages:
+                finding["reachability"] = {
+                    "status": "unknown",
+                    "basis": "the npm package binding is used through dynamic import, computed dispatch, or an indirect value, outside the direct-call model",
                 }
             elif npm_graph_reason is not None:
                 finding["reachability"] = {"status": "unknown", "basis": npm_graph_reason}

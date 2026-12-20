@@ -1,3 +1,5 @@
+import pytest
+
 from aletheore.call_edges import CallEdge, CallGraph
 from aletheore.sca_reachability import annotate_sca_reachability, _reachable_functions
 from aletheore.vulnerabilities import _go_affected_imports
@@ -267,4 +269,20 @@ def test_npm_import_binding_shadowed_by_handler_parameter_is_not_counted(tmp_pat
 
     annotate_sca_reachability(result, tmp_path, graph, [{"file": "handler.js", "handler": "handler", "path": "/run"}])
 
-    assert result["findings"][0]["reachability"]["status"] == "no_static_package_call"
+    assert result["findings"][0]["reachability"]["status"] == "unknown"
+
+
+@pytest.mark.parametrize("source", [
+    'export async function handler() { const mod = await import("@scope/vuln"); return mod.parse(); }\n',
+    'const vuln = require("@scope/vuln");\nexport function handler(req) { return vuln[req.method](); }\n',
+    'import "@scope/vuln";\nexport function handler() {}\n',
+])
+def test_npm_dynamic_computed_or_side_effect_package_use_stays_unknown(tmp_path, source):
+    (tmp_path / "handler.js").write_text(source, encoding="utf-8")
+    result = {"findings": [_npm_finding()]}
+
+    annotate_sca_reachability(result, tmp_path, CallGraph(), [{"file": "handler.js", "handler": "handler", "path": "/run"}])
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "unknown"
+    assert "outside the direct-call model" in reachability["basis"]
