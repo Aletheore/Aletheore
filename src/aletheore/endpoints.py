@@ -1545,7 +1545,7 @@ _AUTH_FALSE_PATTERNS = re.compile(
 _AUTH_TRUE_PATTERNS = re.compile(
     r"(?<![\w.])(?:login_required|fresh_jwt_required|verify_jwt_in_request|permission_required|staff_member_required|"
     r"superuser_required|user_passes_test)\b|(?<![\w.])jwt_required\b|\bIsAuthenticated\b|\bIsAdminUser\b|\bDjangoModelPermissions\b|"
-    r"\bDjangoObjectPermissions\b|\bAuthGuard\s*\(|\bauthenticate_\w+!|"
+    r"\bDjangoObjectPermissions\b|\bJwtAuthentication\b|\bAuthGuard\s*\(|\bauthenticate_\w+!|"
     r"\bdoorkeeper_authorize!|passport\.authenticate\s*\(|(?<![\w.])(?:expressjwt|expressJwt|jwt)\s*\(|"
     r"\bmiddleware\.(?:JWT|JWTWithConfig|BasicAuth|BasicAuthWithConfig|KeyAuth|KeyAuthWithConfig)\b|\bgin\.BasicAuth\b|"
     r"^authenticate\b|\bIsGranted\s*\(\s*['\"](?:ROLE_|IS_AUTHENTICATED)|\bSecurity\s*\(|\bHTTPBearer\b|\bHTTPBasic\b|"
@@ -1554,7 +1554,7 @@ _AUTH_TRUE_PATTERNS = re.compile(
 
 
 _LARAVEL_AUTH_TRUE = re.compile(r"^auth(?:$|[:.])|^can:|^password\.confirm\b")
-_LARAVEL_AUTH_FALSE = re.compile(r"^guest(?:$|:)")
+_LARAVEL_AUTH_FALSE = re.compile(r"^guest(?:$|:)|^auth[\w.]*:optional\b")
 
 
 def _framework_auth_policy(entries: list, framework: str | None = None) -> tuple[bool | None, list[str]]:
@@ -7882,6 +7882,216 @@ def _enrich_django_view_metadata(endpoints: list[dict], repo_path: Path, source_
             endpoint["auth"] = metadata["auth"]
 
 
+_LARAVEL_CTOR_MIDDLEWARE = re.compile(
+    r"\$this->middleware\(\s*(['\"])(?P<name>[^'\"]+)\1\s*(?:,\s*(?P<options>\[.*?\]))?\s*\)(?P<chain>(?:\s*->\s*(?:only|except)\([^)]*\))*)", re.S)
+
+
+def _laravel_names(text: str) -> list[str]:
+    return re.findall(r"['\"]([A-Za-z_]\w*)['\"]", text or "")
+
+
+def _laravel_controller_middleware(class_source: str) -> list[tuple[str, set[str], set[str]]]:
+    """`$this->middleware('auth', ['except' => 'index'])` and `$this->middleware('auth')->only('store')` in a controller
+    constructor: (middleware, only-methods, except-methods)."""
+    found = []
+    for match in _LARAVEL_CTOR_MIDDLEWARE.finditer(class_source):
+        only, except_ = set(), set()
+        options = match.group("options") or ""
+        for key, target in (("only", only), ("except", except_)):
+            option = re.search(rf"['\"]{key}['\"]\s*=>\s*(\[[^\]]*\]|['\"][^'\"]+['\"])", options)
+            if option:
+                target.update(_laravel_names(option.group(1)))
+        for kind, body in re.findall(r"->\s*(only|except)\(([^)]*)\)", match.group("chain") or ""):
+            (only if kind == "only" else except_).update(_laravel_names(body))
+        found.append((match.group("name"), only, except_))
+    return found
+
+
+def _enrich_laravel_controller_middleware(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """Middleware a Laravel/Lumen controller attaches in its constructor applies to the routes whose action it handles."""
+    wanted = [e for e in endpoints if e.get("framework") in ("laravel", "lumen") and "@" in str(e.get("handler") or "")]
+    if not wanted:
+        return
+    by_class: dict[str, list[Path]] = {}
+    for path in source_paths:
+        if path.suffix == ".php" and "Controller" in path.stem:
+            by_class.setdefault(path.stem, []).append(path)
+    cache: dict[Path, list] = {}
+    for endpoint in wanted:
+        controller, _, action = str(endpoint["handler"]).rpartition("@")
+        candidates = by_class.get(controller.rsplit("\\", 1)[-1], [])
+        if len(candidates) != 1:
+            continue
+        if candidates[0] not in cache:
+            data = read_bytes_or_none(candidates[0])
+            cache[candidates[0]] = _laravel_controller_middleware(data.decode(errors="replace")) if data else []
+        applied = [name for name, only, except_ in cache[candidates[0]] if (not only or action in only) and action not in except_]
+        if applied:
+            endpoint["middleware"] = list(dict.fromkeys([*(endpoint.get("middleware") or []), *applied]))
+
+
+def _statement_end(text: str, start: int) -> int:
+    """Index of the `;` that ends the statement beginning at `start` (outside brackets and strings)."""
+    depth, quote, i = 0, "", start
+    while i < len(text):
+        ch = text[i]
+        if quote:
+            if ch == "\\":
+                i += 1
+            elif ch == quote:
+                quote = ""
+        elif ch in "'\"":
+            quote = ch
+        elif ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif ch == ";" and depth <= 0:
+            return i
+        i += 1
+    return len(text)
+
+
+def _matching_paren(text: str, open_at: int) -> int:
+    depth, quote, i = 0, "", open_at
+    while i < len(text):
+        ch = text[i]
+        if quote:
+            if ch == "\\":
+                i += 1
+            elif ch == quote:
+                quote = ""
+        elif ch in "'\"":
+            quote = ch
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return len(text)
+
+
+def _slim_container_classes(texts: list[str]) -> dict[str, str]:
+    """`$container['jwt'] = function ($c) { ... return new \\Slim\\Middleware\\JwtAuthentication($settings); }` -> {'jwt': 'JwtAuthentication'}."""
+    classes: dict[str, str] = {}
+    for text in texts:
+        for match in re.finditer(r"\$\w+\[\s*['\"]([\w.\-]+)['\"]\s*\]\s*=\s*(?:function|fn)?", text):
+            window = text[match.end():_statement_end(text, match.end()) + 1]
+            created = re.search(r"new\s+\\?(?:[\w]+\\)*(\w+)\s*\(", window)
+            if created:
+                classes[match.group(1)] = created.group(1)
+    return classes
+
+
+def _slim_added(text: str, start: int, end: int, containers: dict[str, str]) -> list[str]:
+    """Middleware named in the `->add(...)` calls of text[start:end]: `->add($jwt)` where `$jwt = $this->getContainer()->get('jwt')`,
+    `->add(new Auth())`, `->add(Auth::class)`."""
+    names = []
+    for match in re.finditer(r"->\s*add\(\s*(.*?)\)\s*(?=->|;|$)", text[start:end], re.S):
+        argument = match.group(1).strip()
+        variable = re.fullmatch(r"\$(\w+)", argument)
+        if variable:
+            assigned = re.search(r"\$" + variable.group(1) + r"\s*=\s*[^;]*?->get\(\s*['\"]([\w.\-]+)['\"]", text)
+            key = assigned.group(1) if assigned else None
+            names.append(containers.get(key, key) if key else variable.group(1))
+            continue
+        created = re.match(r"new\s+\\?(?:\w+\\)*(\w+)", argument) or re.match(r"\\?(?:\w+\\)*(\w+)::class", argument)
+        names.append(created.group(1) if created else argument)
+    return names
+
+
+def _enrich_slim_middleware(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """Slim route middleware: `$app->get(..)->add($mw)` on the route and `$app->group(..., fn)->add($mw)` on the group."""
+    wanted = [e for e in endpoints if e.get("framework") == "slim"]
+    if not wanted:
+        return
+    containers = _slim_container_classes([data.decode(errors="replace") for p in source_paths if p.suffix == ".php"
+                                          for data in [read_bytes_or_none(p)] if data and b"container" in data.lower()])
+    texts: dict[str, str] = {}
+    for endpoint in wanted:
+        rel = endpoint.get("file", "")
+        if rel not in texts:
+            data = read_bytes_or_none(repo_path / rel)
+            texts[rel] = data.decode(errors="replace") if data else ""
+        text = texts[rel]
+        line_start = 0
+        for _ in range(max(1, int(endpoint.get("line") or 1)) - 1):
+            line_start = text.find("\n", line_start) + 1
+            if line_start == 0:
+                break
+        added = _slim_added(text, line_start, _statement_end(text, line_start), containers)
+        for group in re.finditer(r"->\s*group\(", text):
+            close = _matching_paren(text, group.end() - 1)
+            if group.start() < line_start < close:
+                added.extend(_slim_added(text, close, _statement_end(text, close), containers))
+        if added:
+            endpoint["middleware"] = list(dict.fromkeys([*(endpoint.get("middleware") or []), *added]))
+
+
+_YII_AUTHENTICATORS = frozenset({"HttpBearerAuth", "HttpBasicAuth", "QueryParamAuth", "HttpHeaderAuth", "CompositeAuth", "JwtHttpBearerAuth"})
+
+
+def _yii_class_chain(start: str, by_class: dict[str, list[Path]], texts: dict[Path, str]) -> list[str]:
+    """Source text of a Yii controller class, then its parents (`extends`), each followed by the traits it `use`s: first wins on conflicts."""
+    chain, seen, name = [], set(), start
+    for _ in range(5):
+        files = by_class.get(name, [])
+        if len(files) != 1 or name in seen:
+            break
+        seen.add(name)
+        if files[0] not in texts:
+            data = read_bytes_or_none(files[0])
+            texts[files[0]] = data.decode(errors="replace") if data else ""
+        text = texts[files[0]]
+        chain.append(text)
+        for trait in re.findall(r"^\s*use\s+([\w\\]+)\s*;", text[text.find("class "):], re.M):
+            trait_files = by_class.get(trait.rsplit("\\", 1)[-1], [])
+            if len(trait_files) == 1:
+                data = read_bytes_or_none(trait_files[0])
+                chain.append(data.decode(errors="replace") if data else "")
+        parent = re.search(r"class\s+\w+\s+extends\s+\\?(?:[\w]+\\)*(\w+)", text)
+        if not parent:
+            break
+        name = parent.group(1)
+    return chain
+
+
+def _enrich_yii2_authenticator(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """Yii2 `authenticator` behavior (HttpBearerAuth and friends) declared on a controller, its parents or its traits; `except` and
+    `optional` name the actions that skip it."""
+    wanted = [e for e in endpoints if e.get("framework") == "yii2" and e.get("controller")]
+    if not wanted:
+        return
+    by_class: dict[str, list[Path]] = {}
+    for path in source_paths:
+        if path.suffix == ".php":
+            by_class.setdefault(path.stem, []).append(path)
+    texts: dict[Path, str] = {}
+    for endpoint in wanted:
+        class_name = "".join(part.capitalize() for part in re.split(r"[-_]", str(endpoint["controller"]))) + "Controller"
+        chain = _yii_class_chain(class_name, by_class, texts)
+        if not chain:
+            continue
+        authenticator = next((m.group(1) for text in chain for m in [re.search(r"['\"]authenticator['\"]\s*=>\s*\[\s*['\"]class['\"]\s*=>\s*(?:[\w\\]*\\)?(\w+)::class", text)] if m), None)
+        if authenticator not in _YII_AUTHENTICATORS or any(re.search(r"unset\(\s*\$behaviors\[\s*['\"]authenticator['\"]", text) for text in chain):
+            continue
+        skipped: set[str] = set()
+        for key in ("except", "optional"):
+            for text in chain[:1] + chain[1:]:
+                for match in re.finditer(r"['\"]authenticator['\"]\s*\]?\s*(?:\[\s*['\"]" + key + r"['\"]\s*\]\s*=|=>\s*\[[^\]]*?['\"]" + key + r"['\"]\s*=>)\s*\[([^\]]*)\]", text):
+                    skipped.update(re.findall(r"['\"]([\w-]+)['\"]", match.group(1)))
+        # `'optional' => ['options']` written beside the class in the trait
+        for text in chain:
+            for match in re.finditer(r"['\"]optional['\"]\s*=>\s*\[([^\]]*)\]", text):
+                skipped.update(re.findall(r"['\"]([\w-]+)['\"]", match.group(1)))
+        if str(endpoint.get("handler")) in skipped or endpoint.get("method") == "OPTIONS":
+            continue
+        if (endpoint.get("auth") or {}).get("required") is None:
+            endpoint["auth"] = {"evidence": [f"authenticator: {authenticator}"], "source": "Yii2 authenticator behavior", "required": True}
+
+
 def _enrich_spring_advice_statuses(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
     """Attach an advice status only when a route method declares that exact exception type."""
     advice: dict[str, set[int]] = {}
@@ -8685,6 +8895,9 @@ def map_api_endpoints(
     _enrich_fastapi_inherited_dependencies(endpoints, repo_path, source_paths, parsers["py"])
     _enrich_django_view_metadata(endpoints, repo_path, source_paths, parsers["py"])
     _enrich_spring_advice_statuses(endpoints, repo_path, source_paths)
+    _enrich_laravel_controller_middleware(endpoints, repo_path, source_paths)
+    _enrich_slim_middleware(endpoints, repo_path, source_paths)
+    _enrich_yii2_authenticator(endpoints, repo_path, source_paths)
 
     named_candidates: list[str] = []
     for endpoint in endpoints:

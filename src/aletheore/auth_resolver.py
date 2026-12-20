@@ -144,4 +144,25 @@ class AuthResolver:
         for full, leaf in wanted.items():
             found = verdicts.get(leaf, [])
             self.results[full] = (True, found[0][1]) if found and all(v is True for v, _ in found) else None
+        # a registered alias (`'auth.api' => AuthenticateWithJWT::class` in Kernel.php or bootstrap/app.php) resolves through its class
+        for full in wanted:
+            if self.results[full] is None:
+                target = self._alias_class(full)
+                if target:
+                    self.results[full] = self.resolve([target]).get(target)
         return self.results
+
+    def _alias_class(self, name: str) -> str | None:
+        pattern = re.compile(r"['\"]" + re.escape(name) + r"['\"]\s*=>\s*[\\\w]*?(\w+)::class")
+        for path in self.source_paths:
+            if path.suffix != ".php":
+                continue
+            try:
+                if path.stat().st_size > _MAX_FILE_BYTES:
+                    continue
+                match = pattern.search(path.read_text(encoding="utf-8", errors="replace"))
+            except OSError:
+                continue
+            if match:
+                return match.group(1)
+        return None
