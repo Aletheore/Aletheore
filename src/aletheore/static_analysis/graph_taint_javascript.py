@@ -23,6 +23,7 @@ from aletheore.static_analysis.graph_taint import (
     _call_function_name,
     _contains_identifier,
     _edge_call,
+    _route_parameter_names,
     _route_functions,
     _text,
     _walk,
@@ -218,11 +219,12 @@ def find_javascript_graph_sql_candidates(
     seen = set()
     for root in _route_functions(functions, endpoints):
         root_body = root.node.child_by_field_name("body")
+        route_parameters = _route_parameter_names(root, endpoints)
         sources = [node for node in _walk_js_scope(root_body) if node.type in {"call_expression", "member_expression", "subscript_expression"} and _js_is_source(node, root.source)] if root_body is not None else []
-        if not sources:
+        if not sources and not route_parameters:
             continue
-        source_line = min(node.start_point[0] + 1 for node in sources)
-        pending: list[tuple[_Function, frozenset[str], tuple[dict, ...]]] = [(root, frozenset(), ())]
+        source_line = min((node.start_point[0] + 1 for node in sources), default=root.line)
+        pending: list[tuple[_Function, frozenset[str], tuple[dict, ...]]] = [(root, frozenset(route_parameters), ())]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
             current, seeds, path = pending.pop()
             state = (current.key, seeds, root.path, source_line)

@@ -245,3 +245,39 @@ def test_javascript_graph_taint_is_integrated_into_route_annotation(tmp_path):
     assert finding["tool"] == "aletheore_graph"
     assert finding["path"] == "db.js"
     assert evidence["dataflow_paths"][0]["category"] == "request-input-to-sql"
+
+
+def test_python_graph_taint_seeds_framework_path_parameter_handler_argument(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(item_id):\n    run_query(item_id)\n',
+        'def run_query(value):\n    cursor.execute("SELECT * FROM items WHERE id=" + value)\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(
+        repo, build_call_graph(repo),
+        [{"file": "app.py", "handler": "handler", "path": "/items/<int:item_id>"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["flow_source"] == {"file": "app.py", "line": 2}
+    assert finding["path"] == "db.py"
+
+
+def test_javascript_graph_taint_seeds_express_path_parameter_handler_argument(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { runQuery } = require("./db");\nfunction handler(itemId) { runQuery(itemId); }\n',
+        'function runQuery(value) { db.execute("SELECT * FROM items WHERE id=" + value); }\nmodule.exports = { runQuery };\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/items/:itemId"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["flow_source"] == {"file": "app.js", "line": 2}
+    assert finding["path"] == "db.js"

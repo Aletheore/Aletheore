@@ -2488,5 +2488,6 @@ complete.
 ### Aletheore-native JavaScript/TypeScript cross-file SQL candidates (2026-12-21)
 
 - Added a second native graph-taint adapter for JavaScript and TypeScript, integrated into the route-reachability annotation pipeline alongside Python. It uses Aletheore's resolved call edges and emits low-confidence, hint-only candidates with source and call-hop evidence.
-- The focused checks cover a CommonJS JavaScript request-to-SQL flow, a parameterized TypeScript control, and orchestrator/dataflow integration. The focused graph-taint test module passes 13 tests.
+- Added route-template parameter seeding in the shared graph-taint layer. Python and JavaScript handlers whose arguments match Flask/FastAPI/Django-style `<name>` or Express-style `:name` route parameters can now carry that input across resolved calls.
+- The focused checks cover CommonJS JavaScript and TypeScript, parameterized SQL controls, orchestrator/dataflow integration, and route-parameter flows in Python and JavaScript. The focused graph-taint test module passes 15 tests.
 - This is an additional Aletheore-owned analysis signal; Semgrep remains in the pipeline and can corroborate the same sink. It is not a claim of general JavaScript/TypeScript taint coverage: framework-specific sources, sanitizer semantics, callback/async propagation, and broader SQL sink APIs still need held-out validation. Other supported languages still need native adapters.

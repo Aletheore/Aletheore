@@ -33,6 +33,11 @@ _SQL_LITERAL = re.compile(r"\b(?:SELECT|INSERT|UPDATE|DELETE|REPLACE|ALTER|DROP|
 _SQL_SINKS = {"execute", "executemany", "executescript", "query", "raw", "executesql", "exec_driver_sql"}
 _NUMERIC_SANITIZERS = {"int", "float", "decimal", "Decimal"}
 _CALLABLES = {"function_definition", "async_function_definition"}
+_ROUTE_PARAMETER = re.compile(
+    r"\{(?:[A-Za-z_]\w*:)?([A-Za-z_]\w*)\}"
+    r"|<(?:(?:int|float|path|string|uuid|any):)?([A-Za-z_]\w*)>"
+    r"|(?<!:):([A-Za-z_]\w*)"
+)
 
 
 @dataclass(frozen=True)
@@ -245,6 +250,26 @@ def _route_functions(
     return roots
 
 
+def _route_parameter_names(function: _Function, endpoints: list[dict]) -> set[str]:
+    """Return handler arguments named by matched route-template parameters."""
+    names: set[str] = set()
+    for endpoint in endpoints:
+        if not isinstance(endpoint, dict) or endpoint.get("file") != function.path:
+            continue
+        handler = endpoint.get("handler")
+        route = endpoint.get("path")
+        if not isinstance(handler, str) or not isinstance(route, str):
+            continue
+        if re.split(r"[.#:]", handler)[-1] != function.name.rsplit(".", 1)[-1]:
+            continue
+        route_names = {next(group for group in match.groups() if group) for match in _ROUTE_PARAMETER.finditer(route)}
+        names.update(route_names.intersection(function.parameters))
+        # Django and some adapters expose matched path values in kwargs.
+        if route_names and any(parameter in {"kwargs", "path_params", "pathParameters"} for parameter in function.parameters):
+            names.update({parameter for parameter in function.parameters if parameter in {"kwargs", "path_params", "pathParameters"}})
+    return names
+
+
 def _sql_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
     if _call_function_name(call, function.source).casefold() not in _SQL_SINKS:
         return False
@@ -303,14 +328,15 @@ def find_python_graph_sql_candidates(
     states_seen: set[tuple[tuple[str, str], frozenset[str], str, int]] = set()
     for root in _route_functions(functions, endpoints):
         root_body = root.node.child_by_field_name("body")
+        route_parameters = _route_parameter_names(root, endpoints)
         root_sources = [
             node for node in _walk_scope(root_body)
             if node.type in {"call", "attribute", "subscript"} and _is_request_source(node, root.source)
         ] if root_body is not None else []
-        if not root_sources:
+        if not root_sources and not route_parameters:
             continue
-        source_line = min(node.start_point[0] + 1 for node in root_sources)
-        pending: list[tuple[_Function, frozenset[str], tuple[dict, ...]]] = [(root, frozenset(), ())]
+        source_line = min((node.start_point[0] + 1 for node in root_sources), default=root.line)
+        pending: list[tuple[_Function, frozenset[str], tuple[dict, ...]]] = [(root, frozenset(route_parameters), ())]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
             current, current_names_frozen, path = pending.pop()
             state = (current.key, current_names_frozen, root.path, source_line)
