@@ -1272,6 +1272,51 @@ def test_cpp_graph_memory_taint_keeps_bounded_snprintf_quiet(tmp_path):
     assert skipped == []
 
 
+def test_c_graph_taint_follows_environment_input_to_cross_file_curl_url(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <stdlib.h>\nvoid configure(const char *); int main() { configure(getenv("TARGET_URL")); return 0; }\n',
+        '#include <curl/curl.h>\nvoid configure(const char *url) { CURL *client = curl_easy_init(); curl_easy_setopt(client, CURLOPT_URL, url); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "c-cpp-graph-untrusted-ssrf-url"
+    assert finding["cwe"] == ["CWE-918"]
+    assert finding["path"] == "helper.c"
+
+
+def test_cpp_graph_taint_follows_environment_input_to_cross_file_curl_url(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".cpp",
+        '#include <cstdlib>\nvoid configure(const char *); int main() { configure(std::getenv("TARGET_URL")); return 0; }\n',
+        '#include <curl/curl.h>\nvoid configure(const char *url) { CURL *client = curl_easy_init(); curl_easy_setopt(client, CURLOPT_URL, url); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "c-cpp-graph-untrusted-ssrf-url"
+    assert finding["cwe"] == ["CWE-918"]
+    assert finding["path"] == "helper.cpp"
+
+
+def test_c_cpp_graph_taint_keeps_fixed_curl_url_quiet(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <stdlib.h>\nvoid configure(const char *); int main() { configure(getenv("TARGET_URL")); return 0; }\n',
+        '#include <curl/curl.h>\nvoid configure(const char *_url) { CURL *client = curl_easy_init(); curl_easy_setopt(client, CURLOPT_URL, "https://api.example.test/status"); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    assert findings == []
+    assert skipped == []
+
+
 def test_c_cpp_memory_candidates_are_emitted_without_route_endpoints(tmp_path):
     repo = _c_repo(
         tmp_path, ".c",

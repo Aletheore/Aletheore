@@ -208,6 +208,16 @@ def _sink_tainted(function: dict, call, tainted: set[str]) -> tuple[bool, str | 
     return False, None
 
 
+def _ssrf_sink_tainted(function: dict, call, tainted: set[str]) -> bool:
+    name = _call_name(call, function["source"])
+    args = _arguments(call)
+    if name == "curl_easy_setopt" and len(args) >= 3:
+        option = _text(function["source"], args[1])
+        return "CURLOPT_URL" in option and _contains(args[2], function["source"], tainted)
+    qualified = _text(function["source"], call.child_by_field_name("function"))
+    return bool(args) and name.casefold() in {"get", "post", "put", "delete"} and "cpr::" in qualified and _contains(args[0], function["source"], tainted)
+
+
 def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) -> tuple[list[dict], list[dict]]:
     if call_graph is None:
         return [], [{"reason": "Aletheore call graph is unavailable for C/C++ graph-memory analysis"}]
@@ -238,20 +248,30 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                 for sink in current["calls"]:
                     tainted = _tainted_names(current, set(tainted_names), sink.start_byte)
                     vulnerable, cwe = _sink_tainted(current, sink, tainted)
-                    if not vulnerable:
+                    ssrf = _ssrf_sink_tainted(current, sink, tainted)
+                    if not vulnerable and not ssrf:
                         continue
                     line = sink.start_point[0] + 1
-                    identity = (current["path"], line, root["path"], source_line)
+                    rule_id = "c-cpp-graph-untrusted-ssrf-url" if ssrf else "c-cpp-graph-untrusted-buffer-operation"
+                    identity = (current["path"], line, root["path"], source_line, rule_id)
                     if identity in seen:
                         continue
                     seen.add(identity)
                     findings.append({
-                        "tool": "aletheore_graph", "rule_id": "c-cpp-graph-untrusted-buffer-operation",
-                        "rule_name": "External input may reach an unbounded C/C++ buffer operation through resolved calls",
-                        "severity": "info", "type": "vulnerability", "category": "security", "cwe": [cwe or "CWE-120"],
-                        "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_memory_candidate",
+                        "tool": "aletheore_graph", "rule_id": rule_id,
+                        "rule_name": (
+                            "External input may reach an outbound HTTP URL through resolved C/C++ calls"
+                            if ssrf else "External input may reach an unbounded C/C++ buffer operation through resolved calls"
+                        ),
+                        "severity": "info", "type": "vulnerability", "category": "security",
+                        "cwe": ["CWE-918" if ssrf else (cwe or "CWE-120")],
+                        "confidence": "LOW", "hint": True,
+                        "evidence_type": "internal_graph_taint_candidate" if ssrf else "internal_graph_memory_candidate",
                         "request_input_flow": True, "path": current["path"], "line": line,
-                        "message": "External C/C++ input may reach an unbounded buffer operation through Aletheore's resolved call graph; validate lengths and use bounded APIs.",
+                        "message": (
+                            "External C/C++ input reaches an outbound HTTP URL setting through Aletheore's resolved call graph; validate the destination against an explicit allowlist."
+                            if ssrf else "External C/C++ input may reach an unbounded buffer operation through Aletheore's resolved call graph; validate lengths and use bounded APIs."
+                        ),
                         "flow_source": {"file": root["path"], "line": source_line or root["line"]}, "flow_hops": list(hops),
                     })
             for edge in outgoing.get((current["path"], current["name"]), ()):

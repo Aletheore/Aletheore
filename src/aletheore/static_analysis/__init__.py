@@ -395,7 +395,11 @@ def annotate_route_reachable_findings(
             if isinstance(paths, list):
                 paths.extend({
                     "tool": finding["tool"], "rule_id": finding["rule_id"],
-                    "category": "request-input-to-buffer",
+                    "category": (
+                        "request-input-to-ssrf"
+                        if finding.get("rule_id") == "c-cpp-graph-untrusted-ssrf-url"
+                        else "request-input-to-buffer"
+                    ),
                     "source": finding["flow_source"], "hops": finding["flow_hops"],
                     "sink": {"file": finding["path"], "line": finding["line"]},
                     "evidence_type": finding["evidence_type"],

@@ -2679,3 +2679,15 @@ category. The expanded graph, model, and orchestrator selection passed **130
 tests**; Ruff and `git diff --check` passed. These patterns do not establish
 that destinations resolve to external or sensitive networks, and do not model
 redirects, DNS rebinding, allowlists, or every client API.
+
+### Aletheore-native cross-file C and C++ SSRF URL candidates (2026-12-21)
+
+The C/C++ graph pass now follows external values through resolved calls into
+libcurl `curl_easy_setopt(..., CURLOPT_URL, value)` and supported CPR HTTP URL
+methods. C and C++ positives use environment input and cross-file helpers; a
+fixed libcurl URL remains quiet. Findings carry CWE-918 and the scanner exports
+their source, call hops, and sink under `request-input-to-ssrf`. The complete
+native graph-taint, model, and orchestrator selection passed **133 tests**;
+Ruff and `git diff --check` passed. This detects configured URL candidates,
+not whether the handle is eventually performed or the destination is
+reachable, so results remain LOW-confidence hints.
