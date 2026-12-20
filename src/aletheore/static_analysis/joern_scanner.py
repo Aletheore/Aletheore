@@ -328,7 +328,8 @@ def _check_joern_python(repo_path: Path, timeout: int) -> dict:
     paths = [path for path in paths if len(filter_findings([{"path": location["file"]} for location in [path["source"], *path["hops"], path["sink"]]], repo_path)) == len(path["hops"]) + 2]
     findings = [{
         "tool": "joern", "rule_id": path["rule_id"], "rule_name": path["rule_name"],
-        "severity": "minor", "type": "vulnerability", "category": "security", "cwe": ["CWE-89"],
+        "severity": "minor", "type": "vulnerability", "category": "security",
+        "cwe": [path.get("cwe", "CWE-89")],
         "confidence": "LOW", "hint": True, "evidence_type": "cross_file_candidate",
         "request_input_flow": True, "flow_source": path["source"], "flow_hops": path["hops"],
         "path": path["sink"]["file"], "line": path["sink"].get("line"), "message": path["message"],

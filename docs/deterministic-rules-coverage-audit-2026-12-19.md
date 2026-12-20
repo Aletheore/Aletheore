@@ -2092,3 +2092,14 @@ without CWE metadata do not receive this route-aware confidence adjustment.
 The focused route/orchestrator and Joern scanner tests passed (**51 tests**);
 Ruff and `git diff --check` passed. Live Joern integration remains unavailable
 locally because Joern is not installed.
+
+### Python Joern cross-file request-to-command flow (2026-12-20)
+
+The Python Joern CPG adapter now reports request-derived values that cross a
+uniquely resolved helper into `os.system` or `os.popen` as separate CWE-78
+candidates. Other methods named `system` are not treated as OS command sinks;
+SQL findings retain CWE-89. A synthetic exported-CPG regression verifies the
+cross-file request-to-command flow, a bound-SQL control, and an unrelated
+`system` method without requiring Joern binaries. The synthetic extraction and
+scanner tests passed (**22 tests**); Ruff and `git diff --check` passed. Live
+Joern integration remains unverified locally because Joern is not installed.

@@ -237,13 +237,27 @@ def extract_python_request_sql_flows(export_dir: Path, repo_path: Path) -> list[
                     if nodes.get(parameter_id, {}).get("NAME", "").startswith("kwargs")
                 )
     sources = sorted(set(sources))
-    sinks: list[tuple[str, str]] = []
+    sinks: list[tuple[str, str, str, str, str, str]] = []
     for call_id, call in nodes.items():
-        if call.get(":LABEL") != "CALL" or call.get("NAME", "").casefold() not in _PYTHON_SQL_SINK_NAMES:
+        if call.get(":LABEL") != "CALL":
+            continue
+        name = call.get("NAME", "").casefold()
+        full_name = call.get("METHOD_FULL_NAME", "").casefold()
+        if name in _PYTHON_SQL_SINK_NAMES:
+            sink_type, rule_id, rule_name, cwe = (
+                "sql", "python-cross-file-sql-injection",
+                "Request input reaches SQL text across files", "CWE-89",
+            )
+        elif name in {"system", "popen"} and full_name.startswith("os."):
+            sink_type, rule_id, rule_name, cwe = (
+                "command", "python-cross-file-command-injection",
+                "Request input reaches an OS command across files", "CWE-78",
+            )
+        else:
             continue
         for argument_id in set(arguments.get(call_id, ())):
             if nodes.get(argument_id, {}).get("ARGUMENT_INDEX") == "1":
-                sinks.append((call_id, argument_id))
+                sinks.append((call_id, argument_id, sink_type, rule_id, rule_name, cwe))
 
     path_file: dict[str, str] = {}
     for data_path in export_dir.rglob("nodes_METHOD_data.csv"):
@@ -287,7 +301,7 @@ def extract_python_request_sql_flows(export_dir: Path, repo_path: Path) -> list[
         return item
 
     output: list[dict] = []
-    for sink_call, sink_argument in sinks:
+    for sink_call, sink_argument, sink_type, rule_id, rule_name, cwe in sinks:
         queue = deque([sink_argument])
         next_node: dict[str, str | None] = {sink_argument: None}
         found_sources: list[str] = []
@@ -320,15 +334,20 @@ def extract_python_request_sql_flows(export_dir: Path, repo_path: Path) -> list[
             seen_source_locations.add(identity)
             output.append({
                 "tool": "joern",
-                "rule_id": "python-cross-file-sql-injection",
-                "rule_name": "Request input reaches SQL text across files",
+                "rule_id": rule_id,
+                "rule_name": rule_name,
                 "level": "warning",
-                "message": "Request input reaches the SQL text argument through a resolved cross-file call path.",
+                "message": (
+                    "Request input reaches an OS command through a resolved cross-file call path."
+                    if sink_type == "command"
+                    else "Request input reaches the SQL text argument through a resolved cross-file call path."
+                ),
                 "source": locations[0],
                 "hops": locations[1:-1],
                 "sink": locations[-1],
                 "confidence": "matched",
                 "evidence_type": "static",
+                "cwe": cwe,
             })
             if len(output) >= _MAX_FLOW_PATHS:
                 break
