@@ -2610,3 +2610,14 @@ TOCTOU coverage remains partial across supported languages and does not prove
 that a race is exploitable. The full marked-line catalog, shared-model tests,
 and graph-model tests passed **43 tests**. Ruff and `git diff --check` passed;
 the catalog now contains 469 rules.
+
+### TOCTOU path check hints across six more languages (2026-12-21)
+
+Added paired positive and safe-control fixtures for PHP, Ruby, C#, Rust,
+Kotlin, and Swift. These checks look for a same-path file existence test
+followed by selected read/open APIs in the guarded block. They remain
+LOW-confidence INFO hints: syntax matching cannot establish attacker control,
+the exact race window, filesystem semantics, or exploitability, and framework
+or API variants outside these patterns remain uncovered. The catalog now has
+475 rules. The complete marked-line Semgrep catalog plus shared taint and graph
+model tests passed (**43 passed**); Ruff and `git diff --check` passed.

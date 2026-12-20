@@ -71,6 +71,12 @@ AUDITED_SECURITY_RULE_PATTERNS = (
     "c-check-then-use-race",
     "javascript-toctou-path-hint",
     "java-toctou-path-hint",
+    "php-toctou-path-hint",
+    "ruby-toctou-path-hint",
+    "csharp-toctou-path-hint",
+    "rust-toctou-path-hint",
+    "kotlin-toctou-path-hint",
+    "swift-toctou-path-hint",
     "infrastructure-public-or-unencrypted-resource",
     "c-predictable-temp-file",
     "java-unsafe-deserialization",
@@ -1358,6 +1364,18 @@ CASES = [
     ("javascript-toctou-path-hint", "toctou/safe.ts"),
     ("java-toctou-path-hint", "toctou/unsafe.java"),
     ("java-toctou-path-hint", "toctou/safe.java"),
+    ("php-toctou-path-hint", "toctou/unsafe.php"),
+    ("php-toctou-path-hint", "toctou/safe.php"),
+    ("ruby-toctou-path-hint", "toctou/unsafe.rb"),
+    ("ruby-toctou-path-hint", "toctou/safe.rb"),
+    ("csharp-toctou-path-hint", "toctou/unsafe.cs"),
+    ("csharp-toctou-path-hint", "toctou/safe.cs"),
+    ("rust-toctou-path-hint", "toctou/unsafe.rs"),
+    ("rust-toctou-path-hint", "toctou/safe.rs"),
+    ("kotlin-toctou-path-hint", "toctou/unsafe.kt"),
+    ("kotlin-toctou-path-hint", "toctou/safe.kt"),
+    ("swift-toctou-path-hint", "toctou/unsafe.swift"),
+    ("swift-toctou-path-hint", "toctou/safe.swift"),
     ("c-format-string-taint", "format-string/unsafe.c"),
     ("c-format-string-taint", "format-string/safe.c"),
     ("c-format-string-taint", "format-string/unsafe.cpp"),
@@ -1956,7 +1974,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 469
+    assert len(rules) == 475
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")
