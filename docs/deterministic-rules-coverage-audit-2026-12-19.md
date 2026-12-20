@@ -1708,14 +1708,19 @@ findings in graph-unreachable modules as hints. Those features provide context
 for findings but do not propagate taint across calls.
 
 The optional Joern integration also does not yet close this gap across the
-execution, and its other custom query is a Go cache-trust check. No Joern CLI
-or frontend is installed in the local validation environment, so expanding
-this integration cannot be claimed tested here. The next engine work needs
-language-specific source/sink models and multi-file vulnerable/fixed fixtures,
-then real frontend runs before any new cross-file finding is surfaced. Joern's
-[documented frontends](https://docs.joern.io/frontends/) can guide staged
-coverage, but the repository's current query is narrower than frontend
-availability.
+execution, and its other custom query is a Go cache-trust check. Joern 4.0.631
+is installed at `/Users/arihantkaul/bin/joern/joern-cli`; its frontend list
+includes the supported scanner languages, and `joern-parse` successfully built
+a Python CPG for a two-file request-to-SQL fixture. Query execution is still
+unverified: the repository's Go query, Joern's bundled `list-funcs.sc`, and a
+trivial `println` script all fail with `Error during compilation: null` under
+the installed launcher. This also fails before any query-specific code runs,
+so no cross-file finding is enabled. The next engine work needs to resolve
+the Joern script-runner failure, then run language-specific source/sink models
+against multi-file vulnerable/fixed fixtures before any new cross-file finding
+is surfaced. Joern's [documented frontends](https://docs.joern.io/frontends/)
+can guide staged coverage, but frontend availability alone does not establish
+working query execution.
 
 Rule maturity remains a separate requirement. LOW-confidence INFO hints stay
 non-blocking; neither planted vulnerability corpora nor development snapshots
