@@ -52,7 +52,7 @@ def _go_external_calls(repo_path: Path) -> tuple[list[dict], list[dict], list[di
     calls: list[dict] = []
     functions: list[dict] = []
     scan_skips: list[dict] = []
-    dot_imports: set[str] = set()
+    unresolved_imports: set[str] = set()
     go_files_seen = 0
     for path in _iter_source_files(repo_path):
         if path.suffix != ".go":
@@ -60,7 +60,7 @@ def _go_external_calls(repo_path: Path) -> tuple[list[dict], list[dict], list[di
         go_files_seen += 1
         if go_files_seen > _MAX_GO_FILES:
             scan_skips.append({"reason": f"Go source scan reached its {_MAX_GO_FILES}-file limit"})
-            return calls, scan_skips, functions, dot_imports
+            return calls, scan_skips, functions, unresolved_imports
         relative = path.relative_to(repo_path).as_posix()
         source = read_bytes_or_none(path, max_bytes=_MAX_GO_FILE_BYTES)
         if source is None:
@@ -89,9 +89,11 @@ def _go_external_calls(repo_path: Path) -> tuple[list[dict], list[dict], list[di
                 package_path = raw_path[1:-1]
                 alias_node = spec.child_by_field_name("name")
                 alias = _text(source, alias_node) if alias_node is not None else package_path.rsplit("/", 1)[-1]
-                if alias == ".":
-                    dot_imports.add(package_path)
-                elif alias != "_":
+                if alias_node is None or alias == ".":
+                    # Go's declared package name need not equal the final path component.
+                    # Keep absence unknown unless a qualified call positively matched.
+                    unresolved_imports.add(package_path)
+                if alias not in {"_", "."}:
                     imports[alias] = package_path
 
         stack = [tree.root_node]
@@ -132,7 +134,7 @@ def _go_external_calls(repo_path: Path) -> tuple[list[dict], list[dict], list[di
                                         "symbol": _text(source, field),
                                     })
                     work.extend(reversed(child.children))
-    return calls, scan_skips, functions, dot_imports
+    return calls, scan_skips, functions, unresolved_imports
 
 
 def _reachable_functions(
@@ -203,9 +205,9 @@ def annotate_sca_reachability(
     go_calls: list[dict] = []
     functions: list[dict] = []
     scan_skips: list[dict] = []
-    dot_imports: set[str] = set()
+    unresolved_imports: set[str] = set()
     if go_findings:
-        go_calls, scan_skips, functions, dot_imports = _go_external_calls(repo_path)
+        go_calls, scan_skips, functions, unresolved_imports = _go_external_calls(repo_path)
         reachable, graph_reason = _reachable_functions(call_graph, functions, endpoints or [])
         if not functions:
             graph_reason = graph_reason or "No parseable Go functions were found"
@@ -271,15 +273,15 @@ def annotate_sca_reachability(
                     "status": "unknown",
                     "basis": "the bounded Go source pass skipped files, so absence of a call cannot be established",
                 }
-            elif any(path in dot_imports for path, _ in symbols):
+            elif any(path in unresolved_imports for path, _ in symbols):
                 finding["reachability"] = {
                     "status": "unknown",
-                    "basis": "an affected Go package is dot-imported, so direct calls may lack a package qualifier",
+                    "basis": "an affected Go package uses an inferred or dot-imported name, so absence of a direct call is inconclusive",
                 }
             else:
                 finding["reachability"] = {
                     "status": "no_static_reference",
-                    "basis": "no direct imported call to an advisory-listed Go symbol was found; reflection and dot imports are not modeled",
+                    "basis": "no direct imported call to an advisory-listed Go symbol was found; reflection and function-value dispatch are not modeled",
                 }
         else:
             finding["reachability"] = {"status": "unknown", "basis": graph_reason or "Go symbol analysis was unavailable"}

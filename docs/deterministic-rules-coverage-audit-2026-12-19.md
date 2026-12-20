@@ -2375,3 +2375,16 @@ database schema](https://go.dev/doc/security/vuln/database) documents the
 `affected[].ecosystem_specific.imports` path/symbol fields that support this
 first adapter. SCA extraction, graph reachability, evidence integration and
 CLI tests passed (**144 tests**, 2.64 seconds).
+
+### Conservative Go imported-symbol name handling (2026-12-21)
+
+Go SCA symbol reachability now treats absent calls as `unknown` when an
+advisory-affected package was imported without an explicit alias. Go's package
+clause name can differ from the final import-path component, and dot imports
+also omit the qualifier, so a guessed alias cannot support a reliable absence
+claim. Qualified calls that do match still use Aletheore's call graph to
+establish reachable or referenced-unresolved status. This changes only the
+reachability annotation; package advisories remain visible. The focused SCA
+and evidence regression selection passed (11 tests), with Ruff and
+`git diff --check` clean. Reflection and function-value dispatch remain outside
+the direct-call model.
