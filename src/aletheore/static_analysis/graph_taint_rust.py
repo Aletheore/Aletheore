@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from tree_sitter import Parser
@@ -177,6 +178,26 @@ def _rust_is_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
     return bool(args) and _contains_identifier(args[0], function.source, tainted)
 
 
+def _rust_is_command_sink(function: _Function, call, tainted: set[str]) -> bool:
+    """Match tainted arguments only when the same statement invokes a shell with -c."""
+    if _rust_call_name(call, function.source) not in {"arg", "args"}:
+        return False
+    args = _rust_arguments(call)
+    if not args or not any(_contains_identifier(arg, function.source, tainted) for arg in args):
+        return False
+    statement = call
+    while statement is not None and statement.type not in {"expression_statement", "let_declaration"}:
+        statement = statement.parent
+    text = _text(function.source, statement or call)
+    launches_shell = re.search(
+        r"(?:Command|ProcessCommand)::new\s*\(\s*\"(?:sh|bash|zsh|cmd|powershell)\"\s*\)",
+        text,
+        re.IGNORECASE,
+    )
+    invokes_command_mode = re.search(r"\.arg\s*\(\s*\"(?:-c|/c|-command)\"\s*\)", text, re.IGNORECASE)
+    return launches_shell is not None and invokes_command_mode is not None
+
+
 def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, endpoints: list[dict]) -> tuple[list[dict], list[dict]]:
     if call_graph is None:
         return [], [{"reason": "Aletheore call graph is unavailable for Rust graph-taint analysis"}]
@@ -212,10 +233,15 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     tainted = _rust_tainted_names_at(current, set(seed_names), sink.start_byte)
                     sql_flow = _rust_is_sql_sink(current, sink, tainted)
                     ssrf_flow = _rust_is_ssrf_sink(current, sink, tainted)
-                    if not sql_flow and not ssrf_flow:
+                    command_flow = _rust_is_command_sink(current, sink, tainted)
+                    if not sql_flow and not ssrf_flow and not command_flow:
                         continue
                     line = sink.start_point[0] + 1
-                    rule_id = "rust-graph-cross-file-ssrf" if ssrf_flow else "rust-graph-cross-file-sql-injection"
+                    rule_id = (
+                        "rust-graph-cross-file-ssrf" if ssrf_flow else
+                        "rust-graph-cross-file-command-injection" if command_flow else
+                        "rust-graph-cross-file-sql-injection"
+                    )
                     identity = (current.path, line, root.path, source_line, rule_id)
                     if identity in seen:
                         continue
@@ -224,15 +250,17 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         "tool": "aletheore_graph", "rule_id": rule_id,
                         "rule_name": (
                             "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
-                            if ssrf_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                            if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
+                            if command_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-89"],
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "message": (
                             "Request-derived Rust input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
-                            if ssrf_flow else "Request-derived Rust input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values with the database API."
+                            if ssrf_flow else "Request-derived Rust input reaches shell execution through Aletheore's resolved cross-file call graph; avoid shell interpreters or pass validated arguments separately."
+                            if command_flow else "Request-derived Rust input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values with the database API."
                         ),
                         "flow_source": {"file": root.path, "line": source_line}, "flow_hops": list(hops),
                     })

@@ -2715,3 +2715,16 @@ graph candidates unless route evidence promotes them; aliases and framework
 specific command wrappers are not fully modeled. The focused positive,
 safe-control, and CLI dataflow tests passed (**6 passed**); Ruff and
 `git diff --check` passed.
+
+### Aletheore-native Rust shell-command flow (2026-12-21)
+
+The Rust route graph now follows a route parameter across a resolved module
+call into tainted arguments on `std::process::Command` only when the same
+statement explicitly launches a recognized shell and supplies `-c`, `/c`, or
+`-Command`. Direct execution with an argument vector stays quiet. Findings
+carry CWE-78 and export source, call hops, sink, and the same
+`request-input-to-command-injection` CLI category used by Python and
+JavaScript/TypeScript. Positive, safe-control, and CLI-path tests passed
+(**3 passed**); Ruff and `git diff --check` passed. Shell aliases, builder
+chains split across statements, and nonstandard process wrappers are not
+modeled.

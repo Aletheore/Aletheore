@@ -1106,6 +1106,58 @@ def test_rust_graph_taint_keeps_bound_sql_query_quiet(tmp_path):
     assert skipped == []
 
 
+def test_rust_graph_taint_follows_route_parameter_to_cross_file_shell_command(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'pub fn handler(command: String) { db::run(command); }\n',
+        'use std::process::Command;\npub fn run(value: String) { Command::new("sh").arg("-c").arg(value).status(); }\n',
+    )
+
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/run/{command}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "rust-graph-cross-file-command-injection"
+    assert finding["cwe"] == ["CWE-78"]
+    assert finding["path"] == "src/db.rs" and finding["line"] == 2
+
+
+def test_rust_graph_taint_keeps_direct_process_arguments_quiet(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'pub fn handler(command: String) { db::run(command); }\n',
+        'use std::process::Command;\npub fn run(value: String) { Command::new("tool").arg(value).status(); }\n',
+    )
+
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/run/{command}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_rust_native_graph_command_flow_is_mapped_to_cli_dataflow(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'pub fn handler(command: String) { db::run(command); }\n',
+        'use std::process::Command;\npub fn run(value: String) { Command::new("sh").arg("-c").arg(value).status(); }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "src/lib.rs", "handler": "handler", "path": "/run/{command}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["rust"]))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "rust-graph-cross-file-command-injection"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-command-injection"
+
+
 def test_rust_graph_taint_resolves_impl_method_as_route_handler(tmp_path):
     repo = _rust_repo(
         tmp_path,
