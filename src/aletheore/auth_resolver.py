@@ -129,7 +129,7 @@ class AuthResolver:
             try:
                 if path.stat().st_size > _MAX_FILE_BYTES:
                     continue
-                text = path.read_text(errors="replace")
+                text = path.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
             for leaf in leaves:
