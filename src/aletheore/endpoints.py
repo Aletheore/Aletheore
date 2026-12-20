@@ -9171,6 +9171,148 @@ def _add_extra_framework_routes(endpoints: list[dict], repo_path: Path, source_p
                 continue
             seen.add(key)
             endpoints.append(entry)
+    _refine_extra_framework_routes(endpoints, repo_path, source_paths)
+
+
+def _refine_extra_framework_routes(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """Narrow what the text readers could not say alone: the verbs a Restlet resource class answers, the Hertz label on Gin-shaped routes,
+    and the conventions (web2py, Grails) that a repository's own routing file can rewrite."""
+    # Restlet: `router.attach("/items", ItemResource.class)` answers the verbs the resource class declares
+    by_stem: dict[str, list[Path]] = {}
+    restlet = [e for e in endpoints if e.get("framework") == "restlet" and e.get("method") == "ANY"]
+    if restlet:
+        for path in source_paths:
+            if path.suffix == ".java":
+                by_stem.setdefault(path.stem, []).append(path)
+        for endpoint in restlet:
+            candidates = by_stem.get(str(endpoint.get("handler")), [])
+            if len(candidates) != 1:
+                continue
+            data = read_bytes_or_none(candidates[0])
+            if not data:
+                continue
+            text = data.decode(errors="replace")
+            verbs = list(dict.fromkeys(
+                [m.group(1).upper() for m in re.finditer(r"@(Get|Post|Put|Delete|Patch|Options|Head)\b", text)]
+                + [m.group(1).upper() for m in re.finditer(r"public\s+[\w<>\[\]., ?]+\s+(get|post|put|delete|patch)\s*\(", text)]))
+            if verbs:
+                endpoint["method"] = verbs[0]
+                endpoint["note"] = None
+                for verb in verbs[1:]:
+                    endpoints.append({**endpoint, "method": verb})
+    # Hertz serves the Gin-shaped `h.GET("/x", handler)`; label the routes from files that import it
+    hertz_files: dict[str, bool] = {}
+    for endpoint in endpoints:
+        if endpoint.get("framework") in ("gin",) and str(endpoint.get("file", "")).endswith(".go"):
+            rel = endpoint["file"]
+            if rel not in hertz_files:
+                data = read_bytes_or_none(repo_path / rel)
+                hertz_files[rel] = bool(data and b"cloudwego/hertz" in data)
+            if hertz_files[rel]:
+                endpoint["framework"] = "hertz"
+    # web2py: a `routes.py` (routes_in / routes_out) rewrites the default /app/controller/function URLs
+    web2py = [e for e in endpoints if e.get("framework") == "web2py"]
+    if web2py and any(p.name in ("routes.py", "routes.example.py") and b"routes_in" in (read_bytes_or_none(p) or b"") and not p.name.endswith("example.py") for p in source_paths):
+        for endpoint in web2py:
+            endpoint["unresolved"] = True
+            endpoint["note"] = (endpoint.get("note") or "") + "; this application has a routes.py that can rewrite the URL"
+    # Grails: `/$controller/$action?/$id?` is a default mapping; without it in UrlMappings the convention route is not served
+    grails = [e for e in endpoints if e.get("framework") == "grails" and "reachable at /controller/action" in str(e.get("note") or "")]
+    if grails:
+        mappings = [p for p in source_paths if p.name in ("UrlMappings.groovy",)]
+        texts = [(read_bytes_or_none(p) or b"").decode(errors="replace") for p in mappings]
+        if texts and not any("$controller" in t for t in texts):
+            for endpoint in grails:
+                endpoint["unresolved"] = True
+                endpoint["note"] = str(endpoint["note"]) + "; this application's UrlMappings has no `/$controller/$action?` mapping, so the convention route may not be served"
+
+
+def _enrich_extra_framework_auth(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """Auth that lives outside the route's own file for the frameworks added in `extra_routes`: tRPC procedure bases, Dart Frog
+    `_middleware.dart` files, and Silex access rules."""
+    from .auth_resolver import classify_body
+    texts: dict[str, str] = {}
+
+    def read(rel: str) -> str:
+        if rel not in texts:
+            data = read_bytes_or_none(repo_path / rel)
+            texts[rel] = data.decode(errors="replace") if data else ""
+        return texts[rel]
+
+    # tRPC: `export const protectedProcedure = t.procedure.use(isAuthed)`, with `isAuthed` throwing TRPCError UNAUTHORIZED
+    trpc = [e for e in endpoints if e.get("framework") == "trpc" and (e.get("auth") or {}).get("required") is None and e.get("middleware")]
+    if trpc:
+        definitions: dict[str, str] = {}
+        for path in source_paths:
+            if path.suffix in (".ts", ".tsx", ".js", ".mjs"):
+                data = read_bytes_or_none(path)
+                if data and (b"procedure" in data or b"middleware" in data):
+                    text = data.decode(errors="replace")
+                    for m in re.finditer(r"(?:export\s+)?(?:const|let)\s+(\w+)\s*=\s*", text):
+                        statement = text[m.end(): m.end() + 1500]
+                        if "procedure" in statement[:80] or "middleware" in statement[:80] or ".use(" in statement[:200]:
+                            definitions.setdefault(m.group(1), statement)
+        for endpoint in trpc:
+            for name in endpoint["middleware"]:
+                seen, queue = set(), [name]
+                verdict = None
+                while queue and verdict is None:
+                    current = queue.pop()
+                    if current in seen or current not in definitions:
+                        continue
+                    seen.add(current)
+                    body = definitions[current]
+                    if classify_body(current, body[: body.find("\n\n") if "\n\n" in body else 1500]):
+                        verdict = current
+                        break
+                    queue.extend(re.findall(r"\.use\(\s*(\w+)\s*\)", body[:300]))
+                    queue.extend(re.findall(r"\b(\w+Procedure)\b", body[:60]))
+                if verdict:
+                    endpoint["auth"] = {"evidence": [f"{name} -> {verdict} rejects unauthenticated calls"], "source": "tRPC procedure base", "required": True}
+                    break
+
+    # Dart Frog: a `_middleware.dart` in the route's directory or above it that applies an authentication middleware
+    dart = [e for e in endpoints if e.get("framework") == "dart_frog" and (e.get("auth") or {}).get("required") is None]
+    for endpoint in dart:
+        parts = Path(endpoint["file"]).parts
+        if "routes" not in parts:
+            continue
+        root = parts.index("routes")
+        for depth in range(len(parts) - 1, root, -1):
+            middleware_file = str(Path(*parts[:depth]) / "_middleware.dart")
+            text = read(middleware_file) if (repo_path / middleware_file).exists() else ""
+            hit = re.search(r"\b(bearerAuthentication|basicAuthentication|\w*[Aa]uthenticat\w*)\s*[<(]", text)
+            if hit and "provider<" not in hit.group(0).lower():
+                endpoint["auth"] = {"evidence": [f"{middleware_file}: {hit.group(1)}"], "source": "Dart Frog middleware", "required": True}
+                break
+
+    # Silex: `'security.access_rules' => [['^/admin', 'ROLE_ADMIN']]` and `->secure('ROLE_X')`
+    silex = [e for e in endpoints if e.get("framework") == "silex" and (e.get("auth") or {}).get("required") is None]
+    if silex:
+        rules: list[tuple[str, str]] = []
+        for path in source_paths:
+            if path.suffix == ".php":
+                data = read_bytes_or_none(path)
+                if data and b"access_rules" in data:
+                    text = data.decode(errors="replace")
+                    block = re.search(r"access_rules['\"]\]?\s*(?:=>|=)\s*\[(.*?)\]\s*\]", text, re.S)
+                    if block:
+                        rules.extend(re.findall(r"\[\s*['\"]([^'\"]+)['\"]\s*,\s*['\"]?([^'\",\]]+)", block.group(1)))
+        for endpoint in silex:
+            for pattern, role in rules:
+                try:
+                    hit = re.match(pattern, endpoint["path"])
+                except re.error:
+                    continue
+                if hit:
+                    endpoint["auth"] = {"evidence": [f"access_rules {pattern} -> {role.strip()}"], "source": "Silex security access rule",
+                                        "required": role.strip() not in ("IS_AUTHENTICATED_ANONYMOUSLY", "PUBLIC_ACCESS")}
+                    break
+            else:
+                text = read(endpoint["file"])
+                line = text.splitlines()[int(endpoint.get("line") or 1) - 1: int(endpoint.get("line") or 1) + 3]
+                if re.search(r"->secure\(", " ".join(line)):
+                    endpoint["auth"] = {"evidence": ["->secure(...)"], "source": "Silex route security", "required": True}
 
 
 def _enrich_spring_advice_statuses(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
@@ -9975,6 +10117,7 @@ def map_api_endpoints(
     _enrich_additional_framework_metadata(endpoints, repo_path, source_paths, parsers)
     _enrich_fastapi_inherited_dependencies(endpoints, repo_path, source_paths, parsers["py"])
     _add_extra_framework_routes(endpoints, repo_path, source_paths)
+    _enrich_extra_framework_auth(endpoints, repo_path, source_paths)
     _enrich_django_view_metadata(endpoints, repo_path, source_paths, parsers["py"])
     _enrich_spring_advice_statuses(endpoints, repo_path, source_paths)
     _enrich_laravel_controller_middleware(endpoints, repo_path, source_paths)

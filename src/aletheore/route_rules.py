@@ -116,6 +116,10 @@ RULES += [
         "framework": "silex", "language": "php", "gate": [b"Silex\\"], "receiver": r"\$\w+",
         "verbs": {**_LOWER_VERBS, "match": "ANY"}, "group": None, "slash": True, "handler": 1,
     },
+    {   # Silex skeleton controllers (PHP): `$app->get('/x', function () use ($app) {..})` in a file that does not import Silex
+        "framework": "silex", "language": "php", "gate": [b"use ($app)"], "receiver": r"\$app",
+        "verbs": {**_LOWER_VERBS, "match": "ANY"}, "group": None, "slash": True, "handler": 1,
+    },
     {   # Iris (Go): app.Get("/x", h); api := app.Party("/api"); api.Post(...)
         "framework": "iris", "language": "go", "gate": [b"kataras/iris"], "receiver": r"\w+",
         "verbs": {**_TITLE_VERBS, "Any": "ANY"}, "group": {"names": ["Party", "PartyFunc"], "prefix": {"arg": 0}, "bind": True},
