@@ -1851,3 +1851,11 @@ HTML encoder/sanitizer patterns. The rule-local source and sanitizer blocks
 were removed while retaining their modeled patterns. A structural test covers
 all 13 rules. The all-language marked-line replay passed, together with the
 model catalog, scanner, and Java branch tests (61 passed).
+
+### Shared archive-member path models (2026-12-20)
+
+Python, JavaScript, Go, and Java archive-slip rules now reference shared
+archive-member source and basename-sanitizer models. This preserves the prior
+member-name APIs and basename controls while removing duplicated rule-local
+definitions. The model catalog guard and marked-line fixtures are pending for
+this follow-up. They passed together (four tests total).

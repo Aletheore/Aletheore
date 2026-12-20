@@ -68,6 +68,14 @@ def test_high_traffic_security_rules_use_shared_source_sanitizer_models():
         "ruby-xss-taint": ("ruby.rails_request_params", "ruby.html_escape"),
         "rust-xss-taint": ("rust.cli_and_query_input", "rust.html_sanitizer"),
         "swift-xss-taint": ("swift.external_input", "swift.html_sanitizer"),
+        "python-archive-path-traversal": (
+            "archive.python_member_name", "archive.python_member_basename",
+        ),
+        "javascript-archive-path-traversal": (
+            "archive.javascript_member_name", "archive.javascript_member_basename",
+        ),
+        "go-archive-path-traversal": ("archive.go_member_name", "archive.go_member_basename"),
+        "java-archive-path-traversal": ("archive.java_member_name", "archive.java_member_basename"),
     }
     found = {}
     for path in (root / "semgrep_rules").glob("*.yaml"):
@@ -85,6 +93,8 @@ def test_high_traffic_security_rules_use_shared_source_sanitizer_models():
                 "numeric_scalar", "shell_argument", "path_containment", "html_sanitizer",
                 "html_output_sanitizer", "template_html_sanitizer", "html_xml_sanitizer",
                 "html_encoder", "html_encode", "html_escape",
+                "python_member_basename", "javascript_member_basename", "go_member_basename",
+                "java_member_basename",
             }
             assert tuple(source_models) == tuple(
                 item for item in required if item.rsplit(".", 1)[-1] not in sanitizer_suffixes

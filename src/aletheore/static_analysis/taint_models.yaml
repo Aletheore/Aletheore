@@ -134,6 +134,17 @@ models:
       - pattern-either:
           - pattern: werkzeug.utils.safe_join(...)
           - pattern: django.utils._os.safe_join(...)
+  archive.python_member_name:
+    pattern-sources:
+      - pattern: $ENTRY.filename
+      - pattern: $ENTRY.name
+  archive.python_member_basename:
+    pattern-sanitizers:
+      - pattern: os.path.basename(...)
+      - pattern: pathlib.Path(...).name
+      - pattern: Path(...).name
+      - pattern: PurePath(...).name
+      - pattern: PureWindowsPath(...).name
   python.shell_argument:
     pattern-sanitizers:
       - pattern: shlex.quote(...)
@@ -213,6 +224,16 @@ models:
           - pattern: document.URL
           - pattern: document.documentURI
           - pattern: document.referrer
+  archive.javascript_member_name:
+    pattern-sources:
+      - pattern: $ENTRY.entryName
+      - pattern: $ENTRY.fileName
+      - pattern: $ENTRY.name
+  archive.javascript_member_basename:
+    pattern-sanitizers:
+      - pattern: path.basename(...)
+      - pattern: path.win32.basename(...)
+      - pattern: basename(...)
   javascript.html_sanitizer:
     pattern-sanitizers:
       - pattern: DOMPurify.sanitize(...)
@@ -331,6 +352,12 @@ models:
   go.template_html_sanitizer:
     pattern-sanitizers:
       - pattern: template.HTMLEscapeString(...)
+  archive.go_member_name:
+    pattern-sources:
+      - pattern: $HEADER.Name
+  archive.go_member_basename:
+    pattern-sanitizers:
+      - pattern: filepath.Base(...)
   go.gin_request_fields:
     source_context: request_input
     pattern-sources:
@@ -441,6 +468,14 @@ models:
           - pattern: org.springframework.web.util.HtmlUtils.htmlEscape(...)
           - pattern: org.apache.commons.text.StringEscapeUtils.escapeHtml4(...)
           - pattern: org.owasp.esapi.ESAPI.encoder().encodeForHTML(...)
+  archive.java_member_name:
+    pattern-sources:
+      - pattern: $ENTRY.getName()
+  archive.java_member_basename:
+    pattern-sanitizers:
+      - pattern: Paths.get(...).getFileName()
+      - pattern: Path.of(...).getFileName()
+      - pattern: new File(...).getName()
   java.spring_handler_parameters:
     source_context: request_input
     pattern-sources:
