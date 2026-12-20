@@ -49,12 +49,14 @@ unchecked_path = os.path.commonpath([root, request.args.get("path")])
 # ruleid-next-line: path-traversal-python-hint
 open(unchecked_path)
 
-# Containment predicates and relative_to rejection establish safe paths.
+# A lexical commonpath check is not a sanitizer: unresolved `..` components
+# can still escape the intended directory.
 candidate = request.args.get("path")
 if os.path.commonpath([root, candidate]) == root:
-    # ok: path-traversal-python-hint
+    # ruleid-next-line: path-traversal-python-hint
     open(candidate)
 
+# A resolved path followed by relative_to is an explicit containment proof.
 safe_relative = Path(root).resolve().joinpath(request.args.get("path")).resolve().relative_to(Path(root).resolve())
 # ok: path-traversal-python-hint
 open(safe_relative)
