@@ -6,7 +6,7 @@ import yaml
 from aletheore.static_analysis.taint_models import materialize_semgrep_rules
 
 
-def test_c_and_cpp_high_traffic_rules_use_shared_source_sanitizer_models():
+def test_high_traffic_security_rules_use_shared_source_sanitizer_models():
     root = Path(__file__).resolve().parents[1] / "aletheore" / "static_analysis"
     expected = {
         "sql-injection-c-hint": ("c.command_line_environment", "c.web_request_fields", "c.numeric_scalar"),
@@ -17,6 +17,40 @@ def test_c_and_cpp_high_traffic_rules_use_shared_source_sanitizer_models():
         "ssrf-cpp-hint": ("cpp.command_line_environment",),
         "command-injection-c-hint": ("c.command_line_environment", "c.numeric_scalar"),
         "command-injection-cpp-hint": ("cpp.command_line_environment", "cpp.numeric_scalar"),
+        "command-injection-java-taint-hint": (
+            "java.servlet_request_fields", "java.spring_handler_parameters",
+            "java.process_environment", "java.numeric_scalar",
+        ),
+        "command-injection-csharp-hint": (
+            "csharp.aspnet_request", "csharp.process_environment", "csharp.numeric_scalar",
+        ),
+        "python-command-injection": (
+            "python.flask_request", "python.django_request", "python.fastapi_request",
+            "python.interactive_input", "python.process_environment", "python.numeric_scalar",
+            "python.shell_argument",
+        ),
+        "command-injection-ruby-hint": (
+            "ruby.rails_request_params", "ruby.process_environment", "ruby.numeric_scalar",
+            "ruby.shell_argument",
+        ),
+        "command-injection-php-hint": (
+            "php.web_request_fields", "php.process_environment", "php.numeric_scalar",
+            "php.shell_argument",
+        ),
+        "path-traversal-python-hint": (
+            "python.flask_request", "python.django_request", "python.fastapi_request",
+            "python.interactive_input", "python.path_containment",
+        ),
+        "path-traversal-java-hint": (
+            "java.servlet_request_fields", "java.spring_handler_parameters",
+        ),
+        "ssrf-java-hint": (
+            "java.servlet_request_fields", "java.spring_handler_parameters",
+        ),
+        "sql-injection-java-hint": (
+            "java.servlet_request_fields", "java.spring_handler_parameters", "java.numeric_scalar",
+        ),
+        "sql-injection-rust-hint": ("rust.cli_and_query_input", "rust.numeric_scalar"),
     }
     found = {}
     for path in (root / "semgrep_rules").glob("*.yaml"):
@@ -30,8 +64,13 @@ def test_c_and_cpp_high_traffic_rules_use_shared_source_sanitizer_models():
             source_models = metadata.get("taint_source_models") or []
             sanitizer_models = metadata.get("taint_sanitizer_models") or []
             required = expected[rule_id]
-            assert tuple(source_models) == tuple(item for item in required if ".numeric_scalar" not in item)
-            assert tuple(sanitizer_models) == tuple(item for item in required if ".numeric_scalar" in item)
+            sanitizer_suffixes = ("numeric_scalar", "shell_argument", "path_containment")
+            assert tuple(source_models) == tuple(
+                item for item in required if item.rsplit(".", 1)[-1] not in sanitizer_suffixes
+            )
+            assert tuple(sanitizer_models) == tuple(
+                item for item in required if item.rsplit(".", 1)[-1] in sanitizer_suffixes
+            )
             assert "pattern-sources" not in rule
             assert "pattern-sanitizers" not in rule
     assert set(found) == set(expected)

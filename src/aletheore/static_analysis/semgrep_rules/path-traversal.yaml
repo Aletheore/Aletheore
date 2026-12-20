@@ -12,6 +12,8 @@ rules:
         - python.django_request
         - python.fastapi_request
         - python.interactive_input
+      taint_sanitizer_models:
+        - python.path_containment
       hint: true
       fix: "Resolve the candidate path and verify it remains beneath the intended root before any file access."
       references: ["https://cwe.mitre.org/data/definitions/22.html", "https://owasp.org/www-community/attacks/Path_Traversal"]
@@ -31,10 +33,6 @@ rules:
           - pattern: pathlib.Path($PATH).write_text(...)
           - pattern: pathlib.Path($PATH).read_bytes(...)
           - pattern: pathlib.Path($PATH).write_bytes(...)
-    pattern-sanitizers:
-      - pattern-either:
-          - pattern: werkzeug.utils.safe_join(...)
-          - pattern: django.utils._os.safe_join(...)
 
   - id: path-traversal-javascript-hint
     languages: [javascript]
@@ -159,35 +157,6 @@ rules:
       fix: "Resolve the candidate path and verify it remains beneath the intended root before any file access."
       references: ["https://cwe.mitre.org/data/definitions/22.html", "https://owasp.org/www-community/attacks/Path_Traversal"]
     message: Request-controlled data may reach a filesystem path; resolve it and enforce containment beneath the intended root.
-    pattern-sources:
-      # Servlet cookie values are attacker-controlled even when the array and
-      # Cookie objects are stored before the selected value reaches a path.
-      - patterns:
-          - pattern: $COOKIE.getValue()
-          - pattern-inside: |
-              $RET $FUNC(...) {
-                ...
-                javax.servlet.http.Cookie[] $COOKIES = $REQ.getCookies();
-                ...
-                for (javax.servlet.http.Cookie $COOKIE : $COOKIES) {
-                  ...
-                }
-                ...
-              }
-      # Keep imported/simple Cookie declarations equivalent to the fully
-      # qualified servlet form above.
-      - patterns:
-          - pattern: $COOKIE.getValue()
-          - pattern-inside: |
-              $RET $FUNC(...) {
-                ...
-                Cookie[] $COOKIES = $REQ.getCookies();
-                ...
-                for (Cookie $COOKIE : $COOKIES) {
-                  ...
-                }
-                ...
-              }
     pattern-sinks:
       - pattern-either:
           - pattern: new FileInputStream($PATH)

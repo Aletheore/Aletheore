@@ -280,81 +280,12 @@ rules:
       fix: "Use a parameterized query API such as sqlx bind parameters; do not format input into SQL text."
       references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
     message: Untrusted input may reach a SQL execution call; use parameter binding.
-    pattern-sources:
-      # Typed request extractors are common in Rust web handlers. Model the
-      # handler-bound value itself as the source so fields derived from the
-      # parsed query/path/body remain tainted through SQL construction.
-      - patterns:
-          - pattern: $VALUE
-          - pattern-inside: |
-              async fn $HANDLER(..., axum::extract::Query($VALUE): axum::extract::Query<$TYPE>, ...) { ... }
-      - patterns:
-          - pattern: $VALUE
-          - pattern-inside: |
-              async fn $HANDLER(..., Query($VALUE): Query<$TYPE>, ...) { ... }
-          - pattern-inside: |
-              use axum::extract::Query;
-              ...
-      - patterns:
-          - pattern: $VALUE
-          - pattern-inside: |
-              async fn $HANDLER(..., axum::extract::Path($VALUE): axum::extract::Path<$TYPE>, ...) { ... }
-      - patterns:
-          - pattern: $VALUE
-          - pattern-inside: |
-              async fn $HANDLER(..., axum::Json($VALUE): axum::Json<$TYPE>, ...) { ... }
-      - patterns:
-          - pattern: $VALUE
-          - pattern-inside: |
-              async fn $HANDLER(..., Json($VALUE): Json<$TYPE>, ...) { ... }
-          - pattern-inside: |
-              use axum::Json;
-              ...
-      - patterns:
-          - pattern: $VALUE
-          - pattern-inside: |
-              async fn $HANDLER(..., axum::Form($VALUE): axum::Form<$TYPE>, ...) { ... }
-      - patterns:
-          - pattern: $VALUE
-          - pattern-inside: |
-              async fn $HANDLER(..., actix_web::web::Query($VALUE): actix_web::web::Query<$TYPE>, ...) { ... }
-      - patterns:
-          - pattern: $VALUE
-          - pattern-inside: |
-              async fn $HANDLER(..., web::Query($VALUE): web::Query<$TYPE>, ...) { ... }
-          - pattern-inside: |
-              use actix_web::web;
-              ...
-      - patterns:
-          - pattern: $VALUE
-          - pattern-inside: |
-              async fn $HANDLER(..., actix_web::web::Path($VALUE): actix_web::web::Path<$TYPE>, ...) { ... }
-      - patterns:
-          - pattern: $VALUE
-          - pattern-inside: |
-              async fn $HANDLER(..., actix_web::web::Json($VALUE): actix_web::web::Json<$TYPE>, ...) { ... }
-      - patterns:
-          - pattern: $VALUE
-          - pattern-inside: |
-              async fn $HANDLER(..., web::Json($VALUE): web::Json<$TYPE>, ...) { ... }
-          - pattern-inside: |
-              use actix_web::web;
-              ...
-      - patterns:
-          - pattern: $VALUE
-          - pattern-inside: |
-              async fn $HANDLER(..., actix_web::web::Form($VALUE): actix_web::web::Form<$TYPE>, ...) { ... }
     pattern-sinks:
       - pattern-either:
           - pattern: sqlx::query($SQL)
           - pattern: sqlx::query_as!($TYPE, $SQL, ...)
           - pattern: diesel::sql_query($SQL)
     # Numeric parsing removes SQL metacharacters by producing a number.
-    pattern-sanitizers:
-      - pattern-either:
-          - pattern: $VALUE.parse::<i64>()
-          - pattern: $VALUE.parse::<i64>().unwrap()
-          - pattern: $VALUE.parse::<i64>().expect(...)
   - id: sql-injection-java-hint
     languages: [java]
     mode: taint
@@ -372,33 +303,6 @@ rules:
       fix: "Use PreparedStatement parameters; do not concatenate request values into SQL text."
       references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
     message: Untrusted input may reach a SQL execution call; use parameter binding.
-    pattern-sources:
-      # Cookie values are attacker-controlled, but the array and cookie object
-      # are often stored before getValue() reaches the dynamic query.
-      - patterns:
-          - pattern: $COOKIE.getValue()
-          - pattern-inside: |
-              $RET $FUNC(...) {
-                ...
-                javax.servlet.http.Cookie[] $COOKIES = $REQ.getCookies();
-                ...
-                for (javax.servlet.http.Cookie $COOKIE : $COOKIES) {
-                  ...
-                }
-                ...
-              }
-      - patterns:
-          - pattern: $COOKIE.getValue()
-          - pattern-inside: |
-              $RET $FUNC(...) {
-                ...
-                Cookie[] $COOKIES = $REQ.getCookies();
-                ...
-                for (Cookie $COOKIE : $COOKIES) {
-                  ...
-                }
-                ...
-              }
     # Deliberately do not add a global SQL-escaping sanitizer here: escaping
     # safety depends on the driver, SQL dialect, character set, and value
     # context. The sink models instead target dynamic SQL text, while literal

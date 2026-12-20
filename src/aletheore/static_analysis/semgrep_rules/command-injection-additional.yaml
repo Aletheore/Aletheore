@@ -9,6 +9,7 @@ rules:
       taint_source_models:
         - java.servlet_request_fields
         - java.spring_handler_parameters
+        - java.process_environment
       taint_sanitizer_models:
         - java.numeric_scalar
       hint: true
@@ -16,10 +17,6 @@ rules:
       fix: "Do not pass request data to a shell interpreter. Use a fixed executable and validated arguments."
       references: ["https://owasp.org/www-community/attacks/Command_Injection"]
     message: Request input may reach a shell command; use a fixed executable and validated argument list.
-    pattern-sources:
-      - pattern-either:
-          - pattern: System.getenv(...)
-          - pattern: System.getProperty(...)
     pattern-sinks:
       - pattern-either:
           - pattern: new ProcessBuilder("sh", "-c", $CMD, ...)
@@ -62,6 +59,7 @@ rules:
         - ruby.process_environment
       taint_sanitizer_models:
         - ruby.numeric_scalar
+        - ruby.shell_argument
       hint: true
       cwe: "CWE-78"
       fix: "Use a fixed executable and pass user values as separate arguments; avoid interpolated shell command strings."
@@ -74,8 +72,6 @@ rules:
           - pattern: Kernel.system($CMD)
           - pattern: Kernel.exec($CMD)
           - pattern: IO.popen($CMD)
-    pattern-sanitizers:
-      - pattern: Shellwords.escape(...)
   - id: command-injection-php-hint
     languages: [php]
     mode: taint
@@ -88,6 +84,7 @@ rules:
         - php.process_environment
       taint_sanitizer_models:
         - php.numeric_scalar
+        - php.shell_argument
       hint: true
       cwe: "CWE-78"
       fix: "Avoid shell command functions for request data. Use a fixed executable and validated arguments with a safe process API."
@@ -100,8 +97,6 @@ rules:
           - pattern: shell_exec($CMD)
           - pattern: passthru($CMD)
           - pattern: popen($CMD, ...)
-    pattern-sanitizers:
-      - pattern: escapeshellarg(...)
   - id: command-injection-c-hint
     languages: [c]
     mode: taint
@@ -158,6 +153,7 @@ rules:
       confidence: MEDIUM
       taint_source_models:
         - csharp.aspnet_request
+        - csharp.process_environment
       taint_sanitizer_models:
         - csharp.numeric_scalar
       hint: true
@@ -165,10 +161,6 @@ rules:
       fix: "Do not pass request data as an executable or to cmd.exe. Use a fixed executable with validated arguments."
       references: ["https://owasp.org/www-community/attacks/Command_Injection"]
     message: Request data may control a process executable or cmd.exe command; use a fixed executable and validated arguments.
-    pattern-sources:
-      - pattern-either:
-          - pattern: Environment.GetEnvironmentVariable(...)
-          - pattern: System.Environment.GetEnvironmentVariable(...)
     pattern-sinks:
       - pattern-either:
           - pattern: Process.Start($CMD)

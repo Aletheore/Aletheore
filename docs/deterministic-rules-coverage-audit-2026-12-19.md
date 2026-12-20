@@ -1825,5 +1825,19 @@ now reference shared command-line/environment source models. C additionally
 shares the libmicrohttpd request-value source; C++ shares Crow URL parameters.
 SQL and command rules use shared numeric-conversion sanitizer models. These
 eight rules no longer declare source or sanitizer patterns inline. The exact
-fixture replay still needs to confirm positive flows and quiet safe controls
-after model expansion.
+marked-line fixture replay passed for the positive flows and safe controls
+after model expansion (the broader run had 60 passing tests; its only failure
+was a rule-ID typo in a new structural assertion, fixed and rerun separately).
+
+### Shared Java, Rust and shell sanitizer/source models (2026-12-20)
+
+Java servlet cookie-loop values are now part of the shared servlet request
+model, used by SQL injection and path traversal; Spring request-header values
+are shared across the existing models, and command injection reuses one shared
+Java environment source. Rust SQL uses its existing shared Axum/Actix extractor
+and numeric models, including imported Actix `web::Json` forms. C# command
+injection now shares its environment model. Python path containment and shell
+quoting, Ruby shell argument escaping, and PHP shell argument escaping are
+named shared sanitizer models rather than rule-local patterns. The marked-line
+replay and scanner tests passed (60 tests); the separate model-catalog guard
+then passed all three tests.

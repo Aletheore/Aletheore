@@ -166,15 +166,6 @@ rules:
       fix: "Validate destination host and scheme against an allowlist, disable or revalidate redirects, and guard private-network destinations."
       references: ["https://owasp.org/www-community/attacks/Server_Side_Request_Forgery", "https://cwe.mitre.org/data/definitions/918.html"]
     message: Untrusted input may control an outbound URL; validate destinations and redirects against an allowlist.
-    pattern-sources:
-      # Spring MVC handler arguments are populated from attacker-controlled
-      # query and path values, so track the bound parameter itself.
-      - patterns:
-          - pattern: $PARAM
-          - pattern-inside: |
-              $RET $FUNC(..., @RequestHeader(...) $TYPE $PARAM, ...) {
-                ...
-              }
     pattern-sinks:
       - pattern-either:
           - pattern: new URL($URL).openStream(...)

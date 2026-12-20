@@ -129,6 +129,14 @@ models:
       - pattern-either:
           - pattern: int($VALUE)
           - pattern: float($VALUE)
+  python.path_containment:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: werkzeug.utils.safe_join(...)
+          - pattern: django.utils._os.safe_join(...)
+  python.shell_argument:
+    pattern-sanitizers:
+      - pattern: shlex.quote(...)
   javascript.web_request_fields:
     source_context: request_input
     pattern-sources:
@@ -326,6 +334,35 @@ models:
           - pattern: $REQ.getServletPath()
           - pattern: $REQ.getCookies()
           - pattern: $REQ.getQueryString()
+      - patterns:
+          - pattern: $COOKIE.getValue()
+          - pattern-inside: |
+              $RET $FUNC(...) {
+                ...
+                javax.servlet.http.Cookie[] $COOKIES = $REQ.getCookies();
+                ...
+                for (javax.servlet.http.Cookie $COOKIE : $COOKIES) {
+                  ...
+                }
+                ...
+              }
+      - patterns:
+          - pattern: $COOKIE.getValue()
+          - pattern-inside: |
+              $RET $FUNC(...) {
+                ...
+                Cookie[] $COOKIES = $REQ.getCookies();
+                ...
+                for (Cookie $COOKIE : $COOKIES) {
+                  ...
+                }
+                ...
+              }
+  java.process_environment:
+    pattern-sources:
+      - pattern-either:
+          - pattern: System.getenv(...)
+          - pattern: System.getProperty(...)
   java.spring_handler_parameters:
     source_context: request_input
     pattern-sources:
@@ -484,6 +521,11 @@ models:
           - pattern: long.Parse($VALUE)
           - pattern: Convert.ToInt32($VALUE)
           - pattern: Convert.ToInt64($VALUE)
+  csharp.process_environment:
+    pattern-sources:
+      - pattern-either:
+          - pattern: Environment.GetEnvironmentVariable(...)
+          - pattern: System.Environment.GetEnvironmentVariable(...)
   csharp.html_encode:
     pattern-sanitizers:
       - pattern-either:
@@ -504,6 +546,11 @@ models:
       - pattern-either:
           - pattern: Integer($VALUE)
           - pattern: Float($VALUE)
+  ruby.shell_argument:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: Shellwords.escape(...)
+          - pattern: ::Shellwords.escape(...)
   php.web_request_fields:
     source_context: request_input
     pattern-sources:
@@ -537,6 +584,9 @@ models:
           - pattern: (float) $VALUE
           - pattern: intval($VALUE)
           - pattern: floatval($VALUE)
+  php.shell_argument:
+    pattern-sanitizers:
+      - pattern: escapeshellarg(...)
   swift.external_input:
     pattern-sources:
       - pattern-either:
@@ -621,6 +671,17 @@ models:
       - patterns:
           - pattern: $VALUE
           - pattern-inside: |
+              async fn $HANDLER(..., actix_web::web::Json($VALUE): actix_web::web::Json<$TYPE>, ...) { ... }
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., web::Json($VALUE): web::Json<$TYPE>, ...) { ... }
+          - pattern-inside: |
+              use actix_web::web;
+              ...
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
               async fn $HANDLER(..., actix_web::web::Path($VALUE): actix_web::web::Path<$TYPE>, ...) { ... }
       - patterns:
           - pattern: $VALUE
@@ -658,6 +719,7 @@ models:
           - pattern: $VALUE.parse::<u64>()
           - pattern: $VALUE.parse::<u64>().unwrap()
           - pattern: $VALUE.parse::<i64>().expect(...)
+          - pattern: $VALUE.parse::<i64>()
   kotlin.web_request_fields:
     source_context: request_input
     pattern-sources:

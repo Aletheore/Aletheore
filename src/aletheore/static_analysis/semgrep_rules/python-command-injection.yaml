@@ -14,6 +14,7 @@ rules:
         - python.process_environment
       taint_sanitizer_models:
         - python.numeric_scalar
+        - python.shell_argument
       cwe: "CWE-78"
       references:
         - https://owasp.org/www-community/attacks/Command_Injection
@@ -27,5 +28,3 @@ rules:
           - pattern: os.popen($CMD)
           - pattern: subprocess.$METHOD($CMD, ..., shell=True, ...)
           - pattern: asyncio.create_subprocess_shell($CMD, ...)
-    pattern-sanitizers:
-      - pattern: shlex.quote(...)
