@@ -610,16 +610,18 @@ def extract_kotlin_request_sql_flows(export_dir: Path, repo_path: Path) -> list[
             r"^\s*(?:call\s*\.\s*request\s*\.\s*(?:queryParameters|headers|cookies)"
             r"|call\s*\.\s*(?:parameters|request\.receive))\b"
         ),
-        sink_names={"query", "execute", "executeQuery", "executeUpdate", "raw", "prepareStatement", "update", "exec"},
+        sink_names={"query", "execute", "executeQuery", "executeUpdate", "raw", "prepareStatement", "update", "exec", "command", "<init>"},
         rule_id="kotlin-cross-file-sql-injection",
         rule_name="Ktor request input may reach dynamic SQL across files",
+        sink_argument_indexes={"exec": {"1"}, "command": {"1"}, "<init>": {"1"}},
         sink_kinds={
-            "exec": (
+            name: (
                 "command",
                 "kotlin-cross-file-command-injection",
                 "Ktor request input may reach JVM process execution across files",
                 "CWE-78",
-            ),
+            )
+            for name in ("exec", "command", "<init>")
         },
     )
 
@@ -878,6 +880,7 @@ def _extract_request_sql_flows(
             r"(?:^|[.:/])(?:System\.Diagnostics\.)?Process\.Start(?:$|[:(])|"
             r"(?:^|[.:/])(?:std::process::)?Command(?:::|\.)new(?:$|[:(])|"
             r"(?:^|[.:/])(?:java\.lang\.)?Runtime\.exec(?:$|[:(])|"
+            r"(?:^|[.:/])(?:java\.lang\.)?ProcessBuilder\.(?:<init>|command)(?:$|[:(])|"
             r"^(?:std::)?(?:system|popen)(?:$|[:(])|"
             r"^(?:php::|\\)?(?:system|exec|shell_exec|passthru|popen|proc_open)(?:$|[:(])|"
             r"^(?:Kernel|IO|Process)\.(?:system|exec|spawn|popen)(?:$|[:(])|"
