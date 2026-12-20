@@ -706,6 +706,66 @@ def test_java_graph_taint_follows_route_parameter_to_cross_file_ssrf(tmp_path):
     assert finding["path"] == "Fetcher.java" and finding["line"] == 1
 
 
+def test_java_graph_taint_follows_route_parameter_to_cross_file_file_read(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { String handler(String fileName) { return Storage.read(fileName); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Storage.java").write_text(
+        'class Storage { static String read(String name) throws Exception { return java.nio.file.Files.readString(java.nio.file.Path.of(name)); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/files/{fileName}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "java-graph-cross-file-path-traversal"
+    assert finding["cwe"] == ["CWE-22"]
+
+
+def test_java_graph_taint_keeps_path_filename_control_quiet(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { String handler(String fileName) { return Storage.read(fileName); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Storage.java").write_text(
+        'class Storage { static String read(String name) throws Exception { '
+        'java.nio.file.Path safe = java.nio.file.Path.of(name).getFileName(); '
+        'return java.nio.file.Files.readString(safe); } }\n', encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/files/{fileName}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_java_native_path_flow_is_mapped_into_cli_dataflow(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { String handler(String fileName) { return Storage.read(fileName); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Storage.java").write_text(
+        'class Storage { static String read(String name) throws Exception { return java.nio.file.Files.readString(java.nio.file.Path.of(name)); } }\n',
+        encoding="utf-8",
+    )
+    modules, _graph, _warnings = build_module_graph(tmp_path)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules,
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/files/{fileName}"}],
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+    )
+
+    assert evidence["findings"][0]["rule_id"] == "java-graph-cross-file-path-traversal"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-path-traversal"
+
+
 def test_java_graph_taint_keeps_fixed_outbound_url_quiet(tmp_path):
     (tmp_path / "Controller.java").write_text(
         'class Controller { String handler(String url) { return Fetcher.load(url); } }\n', encoding="utf-8"

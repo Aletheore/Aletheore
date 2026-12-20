@@ -2844,3 +2844,16 @@ shared taint models, and the existing graph suite passed (**146 passed**);
 Ruff, YAML parsing, and `git diff --check` passed. The model does not yet
 resolve filesystem aliases or prove containment through custom helpers, and
 the path analysis remains a low-confidence candidate.
+
+### Aletheore-native Java cross-file path candidate (2026-12-21)
+
+The native Java route graph now follows route parameters through resolved
+cross-file calls into `java.nio.file.Files` read, write, metadata, and delete
+operations. It emits CWE-22 and maps the source and sink to CLI
+`request-input-to-path-traversal` dataflow. A value assigned from
+`Path.getFileName()` is removed from path taint using the shared sanitizer
+registry. Cross-file positive, safe-control, and CLI integration tests passed
+with the graph and shared-model suites (**149 passed**); Ruff, YAML parsing,
+and `git diff --check` passed. This pass does not prove containment through
+custom path helpers or link constructor-based `File`/stream sinks; it remains
+a low-confidence candidate.

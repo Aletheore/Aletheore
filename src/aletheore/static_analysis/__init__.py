@@ -479,6 +479,7 @@ def annotate_route_reachable_findings(
                         if finding.get("rule_id") in {
                             "python-graph-cross-file-path-traversal",
                             "javascript-graph-cross-file-path-traversal",
+                            "java-graph-cross-file-path-traversal",
                         }
                         else "request-input-to-sql"
                     ),

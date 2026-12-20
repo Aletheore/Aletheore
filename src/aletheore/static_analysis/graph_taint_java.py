@@ -24,7 +24,7 @@ from aletheore.static_analysis.graph_taint import (
     _text,
     _walk,
 )
-from aletheore.static_analysis.graph_taint_models import is_numeric_sanitizer, request_source_text
+from aletheore.static_analysis.graph_taint_models import is_numeric_sanitizer, is_path_sanitizer, request_source_text
 
 _JAVA_FUNCTIONS = {"method_declaration", "constructor_declaration"}
 _JAVA_SCOPE_BOUNDARIES = _JAVA_FUNCTIONS | {"lambda_expression", "class_body"}
@@ -152,6 +152,49 @@ def _java_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
     return tainted
 
 
+def _java_path_tainted_names_at(function: _Function, seeds: set[str], before_byte: int) -> set[str]:
+    tainted = set(seeds)
+    for declaration in function.assignments:
+        if declaration.start_byte >= before_byte:
+            break
+        declarators = [declaration] if declaration.type == "assignment_expression" else [n for n in _walk(declaration) if n.type == "variable_declarator"]
+        for assignment in declarators:
+            left = assignment.child_by_field_name("left") if assignment.type == "assignment_expression" else assignment.child_by_field_name("name")
+            right = assignment.child_by_field_name("right") if assignment.type == "assignment_expression" else assignment.child_by_field_name("value")
+            if left is None or right is None or left.type != "identifier":
+                continue
+            name = _text(function.source, left)
+            if right.type == "method_invocation" and is_path_sanitizer(
+                "java", _java_call_name(right, function.source),
+            ):
+                tainted.discard(name)
+            elif _java_is_source(right, function.source) or _contains_identifier(right, function.source, tainted):
+                tainted.add(name)
+            else:
+                tainted.discard(name)
+    return tainted
+
+
+def _java_path_traversal_sink(function: _Function, call, tainted: set[str]) -> bool:
+    name = _java_call_name(call, function.source).casefold()
+    receiver = _text(function.source, call.child_by_field_name("object")).casefold()
+    if "files" not in receiver or name not in {
+        "readallbytes", "readstring", "newinputstream", "newbufferedreader",
+        "newoutputstream", "write", "delete", "deleteifexists", "exists",
+        "isregularfile", "isdirectory",
+    }:
+        return False
+    arguments = _java_arguments(call, function.source)
+    if not arguments:
+        return False
+    path = arguments[0]
+    if path.type == "method_invocation" and is_path_sanitizer(
+        "java", _java_call_name(path, function.source),
+    ):
+        return False
+    return _java_is_source(path, function.source) or _contains_identifier(path, function.source, tainted)
+
+
 def _java_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
     if _java_call_name(call, function.source) not in _JAVA_SQL_SINKS:
         return False
@@ -264,12 +307,15 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     sql_flow = _java_is_sql_sink(current, sink, names)
                     ssrf_flow = _java_ssrf_sink(current, sink, names)
                     command_flow = _java_command_sink(current, sink, names)
-                    if not sql_flow and not ssrf_flow and not command_flow:
+                    path_names = _java_path_tainted_names_at(current, set(seed_names), sink.start_byte)
+                    path_flow = _java_path_traversal_sink(current, sink, path_names)
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow:
                         continue
                     line = sink.start_point[0] + 1
                     rule_id = (
                         "java-graph-cross-file-ssrf" if ssrf_flow else
                         "java-graph-cross-file-command-injection" if command_flow else
+                        "java-graph-cross-file-path-traversal" if path_flow else
                         "java-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, line, root.path, source_line, rule_id)
@@ -282,15 +328,17 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                             "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
                             if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
                             if command_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                            if not path_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-89"],
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "message": (
                             "Request-derived Java input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
                             if ssrf_flow else "Request-derived Java input reaches shell execution through Aletheore's resolved cross-file call graph; avoid shell interpreters or use a strict allowlist."
                             if command_flow else "Request-derived Java input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters."
+                            if not path_flow else "Request-derived Java input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
                         ),
                         "flow_source": {"file": root.path, "line": source_line}, "flow_hops": list(hops),
                     })
