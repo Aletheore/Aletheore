@@ -399,6 +399,8 @@ def annotate_route_reachable_findings(
                     "category": (
                         "request-input-to-ssrf"
                         if finding.get("rule_id") == "c-cpp-graph-untrusted-ssrf-url"
+                        else "external-input-to-command-injection"
+                        if finding.get("rule_id") == "c-cpp-graph-cross-file-command-injection"
                         else "request-input-to-buffer"
                     ),
                     "source": finding["flow_source"], "hops": finding["flow_hops"],
@@ -466,7 +468,11 @@ def annotate_route_reachable_findings(
                             "javascript-graph-cross-file-command-injection",
                             "java-graph-cross-file-command-injection",
                             "go-graph-cross-file-command-injection",
+                            "csharp-graph-cross-file-command-injection",
+                            "php-graph-cross-file-command-injection",
+                            "kotlin-graph-cross-file-command-injection",
                             "ruby-graph-cross-file-command-injection",
+                            "swift-graph-cross-file-command-injection",
                             "rust-graph-cross-file-command-injection",
                         }
                         else "request-input-to-sql"

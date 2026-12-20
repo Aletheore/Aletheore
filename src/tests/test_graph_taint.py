@@ -795,6 +795,69 @@ def test_csharp_graph_taint_keeps_raw_sql_parameters_quiet(tmp_path):
     assert skipped == []
 
 
+def test_csharp_graph_taint_follows_route_parameter_to_cross_file_shell_command(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public void Handler([FromRoute] string command) { Runner.Run(command); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Runner.cs").write_text(
+        'class Runner { public static void Run(string value) { Process.Start("cmd.exe", "/c " + value); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/run/{command}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "csharp-graph-cross-file-command-injection"
+    assert finding["cwe"] == ["CWE-78"]
+    assert finding["path"] == "Runner.cs" and finding["line"] == 1
+
+
+def test_csharp_graph_taint_keeps_direct_process_arguments_quiet(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public void Handler([FromRoute] string command) { Runner.Run(command); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Runner.cs").write_text(
+        'class Runner { public static void Run(string value) { Process.Start("tool.exe", value); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/run/{command}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_csharp_native_graph_command_flow_is_mapped_to_cli_dataflow(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public void Handler([FromRoute] string command) { Runner.Run(command); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Runner.cs").write_text(
+        'class Runner { public static void Run(string value) { Process.Start("cmd.exe", "/c " + value); } }\n',
+        encoding="utf-8",
+    )
+    modules, _graph, _warnings = build_module_graph(tmp_path)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/run/{command}"}]
+
+    annotate_route_reachable_findings(
+        evidence, modules, endpoints, tmp_path, build_call_graph(tmp_path, ["csharp"])
+    )
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "csharp-graph-cross-file-command-injection"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-command-injection"
+
+
 def test_csharp_graph_taint_is_integrated_into_route_dataflow(tmp_path):
     (tmp_path / "Controller.cs").write_text(
         'class Controller { public void Handler([FromRoute] string itemId) { Db.Run(itemId); } }\n', encoding="utf-8"
@@ -1049,6 +1112,74 @@ def test_php_graph_taint_keeps_prepared_query_quiet(tmp_path):
 
     assert findings == []
     assert skipped == []
+
+
+def test_php_graph_taint_follows_route_parameter_to_cross_file_shell_command(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($command) { Runner::run($command); } }\n',
+        'class Runner { public static function run($value) { system("tool " . $value); } }\n',
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/run/{command}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "php-graph-cross-file-command-injection"
+    assert finding["cwe"] == ["CWE-78"]
+    assert finding["path"] == "Db.php" and finding["line"] == 2
+
+
+def test_php_graph_taint_keeps_separate_command_arguments_quiet(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($command) { Runner::run($command); } }\n',
+        'class Runner { public static function run($value) { system("tool", $value); } }\n',
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/run/{command}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_php_graph_taint_keeps_escaped_shell_argument_quiet(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($command) { Runner::run($command); } }\n',
+        'class Runner { public static function run($value) { system("tool " . escapeshellarg($value)); } }\n',
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/run/{command}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_php_native_graph_command_flow_is_mapped_to_cli_dataflow(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($command) { Runner::run($command); } }\n',
+        'class Runner { public static function run($value) { system("tool " . $value); } }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.php", "handler": "Controller::handler", "path": "/run/{command}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["php"]))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "php-graph-cross-file-command-injection"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-command-injection"
 
 
 def test_php_graph_taint_is_integrated_into_route_dataflow(tmp_path):
@@ -1466,6 +1597,58 @@ def test_kotlin_graph_taint_keeps_bound_raw_query_quiet(tmp_path):
     assert skipped == []
 
 
+def test_kotlin_graph_taint_follows_route_parameter_to_cross_file_shell_command(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(command: String) { Runner.run(command) } }\n',
+        'object Runner { fun run(value: String) { ProcessBuilder("sh", "-c", value).start() } }\n',
+    )
+
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        repo, build_call_graph(repo, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/run/{command}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "kotlin-graph-cross-file-command-injection"
+    assert finding["cwe"] == ["CWE-78"]
+    assert finding["path"] == "Db.kt"
+
+
+def test_kotlin_graph_taint_keeps_direct_process_arguments_quiet(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(command: String) { Runner.run(command) } }\n',
+        'object Runner { fun run(value: String) { ProcessBuilder("tool", value).start() } }\n',
+    )
+
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        repo, build_call_graph(repo, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/run/{command}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_kotlin_native_graph_command_flow_is_mapped_to_cli_dataflow(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(command: String) { Runner.run(command) } }\n',
+        'object Runner { fun run(value: String) { ProcessBuilder("sh", "-c", value).start() } }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/run/{command}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["kotlin"]))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "kotlin-graph-cross-file-command-injection"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-command-injection"
+
+
 def test_kotlin_graph_taint_is_integrated_into_route_dataflow(tmp_path):
     repo = _kotlin_repo(
         tmp_path,
@@ -1556,6 +1739,58 @@ def test_swift_graph_taint_keeps_bound_query_quiet(tmp_path):
 
     assert findings == []
     assert skipped == []
+
+
+def test_swift_graph_taint_follows_route_parameter_to_cross_file_shell_command(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(command: String) { Runner.run(value: command) } }\n',
+        'struct Runner { static func run(value: String) { system("tool " + value) } }\n',
+    )
+
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/run/{command}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "swift-graph-cross-file-command-injection"
+    assert finding["cwe"] == ["CWE-78"]
+    assert finding["path"] == "Db.swift"
+
+
+def test_swift_graph_taint_keeps_fixed_system_command_quiet(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(command: String) { Runner.run(value: command) } }\n',
+        'struct Runner { static func run(value: String) { system("echo fixed") } }\n',
+    )
+
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/run/{command}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_swift_native_graph_command_flow_is_mapped_to_cli_dataflow(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(command: String) { Runner.run(value: command) } }\n',
+        'struct Runner { static func run(value: String) { system("tool " + value) } }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/run/{command}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["swift"]))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "swift-graph-cross-file-command-injection"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-command-injection"
 
 
 def test_swift_graph_taint_is_integrated_into_route_dataflow(tmp_path):
@@ -1667,6 +1902,66 @@ def test_c_cpp_graph_taint_keeps_fixed_curl_url_quiet(tmp_path):
 
     assert findings == []
     assert skipped == []
+
+
+def test_c_graph_taint_follows_environment_input_to_cross_file_shell_command(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <stdlib.h>\nvoid run_command(const char *); int main() { run_command(getenv("COMMAND")); return 0; }\n',
+        '#include <stdlib.h>\nvoid run_command(const char *value) { system(value); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "c-cpp-graph-cross-file-command-injection"
+    assert finding["cwe"] == ["CWE-78"]
+    assert finding["path"] == "helper.c"
+
+
+def test_cpp_graph_taint_follows_environment_input_to_cross_file_shell_command(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".cpp",
+        '#include <cstdlib>\nvoid run_command(const char *); int main() { run_command(std::getenv("COMMAND")); return 0; }\n',
+        '#include <cstdlib>\nvoid run_command(const char *value) { system(value); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "c-cpp-graph-cross-file-command-injection"
+    assert finding["cwe"] == ["CWE-78"]
+    assert finding["path"] == "helper.cpp"
+
+
+def test_c_cpp_graph_taint_keeps_fixed_shell_command_quiet(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <stdlib.h>\nvoid run_command(const char *); int main() { run_command(getenv("COMMAND")); return 0; }\n',
+        '#include <stdlib.h>\nvoid run_command(const char *value) { system("echo fixed"); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_c_cpp_native_graph_command_flow_is_mapped_to_cli_dataflow(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <stdlib.h>\nvoid run_command(const char *); int main() { run_command(getenv("COMMAND")); return 0; }\n',
+        '#include <stdlib.h>\nvoid run_command(const char *value) { system(value); }\n',
+    )
+    result = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(result, [], [], repo, build_call_graph(repo, ["c"]))
+
+    finding, = result["findings"]
+    assert finding["rule_id"] == "c-cpp-graph-cross-file-command-injection"
+    assert result["dataflow_paths"][0]["category"] == "external-input-to-command-injection"
 
 
 def test_c_cpp_memory_candidates_are_emitted_without_route_endpoints(tmp_path):

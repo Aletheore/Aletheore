@@ -2763,3 +2763,55 @@ argument execution stays quiet. Findings carry CWE-78 and use the shared
 safe process-argument control, and CLI integration passed (**4 passed**);
 Ruff and `git diff --check` passed. Builder objects assigned in an earlier
 statement and nonstandard shell wrappers remain outside this bounded pass.
+
+### Aletheore-native C# shell-command flow (2026-12-21)
+
+The C# route graph now follows request parameters through resolved calls into
+`Process.Start("cmd.exe", "/c " + value)` and the equivalent PowerShell
+`-Command` form. It requires a literal shell executable and shell-mode flag;
+direct `Process.Start("tool.exe", value)` stays quiet. Findings carry CWE-78
+and export under `request-input-to-command-injection`. Positive, safe-control,
+and CLI integration tests passed (**3 passed**); Ruff and `git diff --check`
+passed. `ProcessStartInfo` objects assembled or configured separately are not
+yet linked to their eventual `Process.Start` call.
+
+### Aletheore-native PHP shell-command flow (2026-12-21)
+
+The PHP route graph now follows request parameters into `system`, `exec`,
+`shell_exec`, `passthru`, `popen`, and `proc_open` command strings. It checks
+the command argument rather than separate program arguments and suppresses
+modeled `escapeshellarg`/`escapeshellcmd` wrappers. Findings carry CWE-78 and
+export under `request-input-to-command-injection`. Positive, separate-argument
+and escaped controls, plus CLI integration passed (**4 passed**); Ruff and
+`git diff --check` passed. Backticks and custom command wrappers remain
+outside the graph pass.
+
+### Aletheore-native Kotlin shell-command flow (2026-12-21)
+
+The Kotlin route graph follows request parameters through resolved calls into
+`ProcessBuilder("sh", "-c", value).start()` and matching explicit
+`Runtime.exec` shell forms. Direct `ProcessBuilder("tool", value)` execution
+stays quiet. Findings carry CWE-78 and map to
+`request-input-to-command-injection`. Positive, safe-control, and CLI
+integration tests passed (**3 passed**); Ruff and `git diff --check` passed.
+Builders stored for later use and shell aliases remain unmodeled.
+
+### Aletheore-native Swift shell-command flow (2026-12-21)
+
+The Swift route graph follows request parameters through resolved calls into
+the shell-invoking `system` and `popen` APIs. A fixed command remains quiet.
+Findings carry CWE-78 and map to `request-input-to-command-injection`.
+Positive, fixed-command safe-control, and CLI integration tests passed
+(**3 passed**); Ruff and `git diff --check` passed. Swift `Process` objects
+configured through separate property assignments and wrappers are not linked
+to their eventual `run()` call by this pass.
+
+### Aletheore-native C and C++ shell-command flow (2026-12-21)
+
+The C/C++ graph pass follows external values through resolved calls into
+`system` and `popen`. It exports CWE-78 with source and call-hop evidence under
+`external-input-to-command-injection`; fixed shell commands stay quiet. C and
+C++ positives, a safe control, and CLI dataflow mapping passed (**4 passed**);
+Ruff and `git diff --check` passed. The source is external process input such
+as environment values, not a mapped HTTP route, and this does not follow
+custom shell wrappers or prove every input is attacker-controlled.

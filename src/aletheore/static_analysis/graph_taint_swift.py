@@ -166,6 +166,13 @@ def _swift_is_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
     return bool(args) and _swift_contains(args[0], function.source, tainted)
 
 
+def _swift_is_command_sink(function: _Function, call, tainted: set[str]) -> bool:
+    if _swift_call_name(call, function.source).casefold() not in {"system", "popen"}:
+        return False
+    args = _swift_arguments(call)
+    return bool(args) and _swift_contains(args[0], function.source, tainted)
+
+
 def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, endpoints: list[dict]) -> tuple[list[dict], list[dict]]:
     if call_graph is None:
         return [], [{"reason": "Aletheore call graph is unavailable for Swift graph-taint analysis"}]
@@ -207,10 +214,15 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
                     tainted = _swift_tainted_names_at(current, set(seed_names), sink.start_byte)
                     sql_flow = _swift_is_sql_sink(current, sink, tainted)
                     ssrf_flow = _swift_is_ssrf_sink(current, sink, tainted)
-                    if not sql_flow and not ssrf_flow:
+                    command_flow = _swift_is_command_sink(current, sink, tainted)
+                    if not sql_flow and not ssrf_flow and not command_flow:
                         continue
                     line = sink.start_point[0] + 1
-                    rule_id = "swift-graph-cross-file-ssrf" if ssrf_flow else "swift-graph-cross-file-sql-injection"
+                    rule_id = (
+                        "swift-graph-cross-file-ssrf" if ssrf_flow else
+                        "swift-graph-cross-file-command-injection" if command_flow else
+                        "swift-graph-cross-file-sql-injection"
+                    )
                     identity = (current.path, line, root.path, source_line, rule_id)
                     if identity in seen:
                         continue
@@ -219,15 +231,17 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
                         "tool": "aletheore_graph", "rule_id": rule_id,
                         "rule_name": (
                             "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
-                            if ssrf_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                            if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
+                            if command_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-89"],
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "message": (
                             "Request-derived Swift input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
-                            if ssrf_flow else "Request-derived Swift input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
+                            if ssrf_flow else "Request-derived Swift input reaches a shell command through Aletheore's resolved cross-file call graph; avoid system/popen or use fixed command arguments."
+                            if command_flow else "Request-derived Swift input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
                         ),
                         "flow_source": {"file": root.path, "line": source_line}, "flow_hops": list(hops),
                     })

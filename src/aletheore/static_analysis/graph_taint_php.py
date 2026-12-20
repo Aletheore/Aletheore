@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from tree_sitter import Parser
@@ -155,6 +156,25 @@ def _php_is_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
     )
 
 
+def _php_is_command_sink(function: _Function, call, tainted: set[str]) -> bool:
+    if _php_call_name(call, function.source).casefold() not in {
+        "system", "exec", "shell_exec", "passthru", "popen", "proc_open",
+    }:
+        return False
+    args = _php_arguments(call)
+    if not args or not (_php_is_source(args[0], function.source) or _php_contains(args[0], function.source, tainted)):
+        return False
+    text = re.sub(
+        r"\b(?:escapeshellarg|escapeshellcmd)\s*\([^()]*\)",
+        "",
+        _text(function.source, args[0]),
+        flags=re.IGNORECASE,
+    )
+    return request_source_text("php", text) or any(
+        re.search(rf"\${re.escape(name)}\b", text) for name in tainted
+    )
+
+
 def _php_edge_call(function: _Function, edge: CallEdge):
     possible = []
     for call in function.calls:
@@ -214,10 +234,15 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
                     tainted = _php_tainted_names_at(current, set(seed_names), sink.start_byte)
                     sql_flow = _php_is_sql_sink(current, sink, tainted)
                     ssrf_flow = _php_is_ssrf_sink(current, sink, tainted)
-                    if not sql_flow and not ssrf_flow:
+                    command_flow = _php_is_command_sink(current, sink, tainted)
+                    if not sql_flow and not ssrf_flow and not command_flow:
                         continue
                     line = sink.start_point[0] + 1
-                    rule_id = "php-graph-cross-file-ssrf" if ssrf_flow else "php-graph-cross-file-sql-injection"
+                    rule_id = (
+                        "php-graph-cross-file-ssrf" if ssrf_flow else
+                        "php-graph-cross-file-command-injection" if command_flow else
+                        "php-graph-cross-file-sql-injection"
+                    )
                     identity = (current.path, line, root.path, source_line, rule_id)
                     if identity in seen:
                         continue
@@ -226,15 +251,17 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
                         "tool": "aletheore_graph", "rule_id": rule_id,
                         "rule_name": (
                             "Request input may reach an outbound URL through a resolved cross-file call path"
-                            if ssrf_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                            if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
+                            if command_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-89"],
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "message": (
                             "Request-derived PHP input reaches an outbound URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
-                            if ssrf_flow else "Request-derived PHP input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
+                            if ssrf_flow else "Request-derived PHP input reaches shell execution through Aletheore's resolved cross-file call graph; use escapeshellarg or avoid shell execution."
+                            if command_flow else "Request-derived PHP input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
                         ),
                         "flow_source": {"file": root.path, "line": source_line}, "flow_hops": list(hops),
                     })
