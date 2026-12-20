@@ -2032,3 +2032,14 @@ sinks, covering commands created first and populated later. A live Semgrep
 fixture finds request-derived SQL assigned through a local variable and keeps
 request data passed only to `Parameters.AddWithValue` quiet. The complete
 deterministic marked-line replay passed (1 test, 73.57 seconds).
+
+### C# Dapper SQL sinks and bound-value precision (2026-12-20)
+
+The C# SQL rule now models Dapper's `Query`, `QueryAsync`, `Execute`,
+`ExecuteAsync`, and scalar-query connection methods. A concatenated request
+value reaching the first SQL-text argument is detected; a request value passed
+as a separate parameter to a literal SQL string stays quiet. Literal-query
+exclusions are necessary because Semgrep otherwise treats taint in Dapper's
+parameter argument as taint on the whole call expression. The complete
+deterministic fixture/catalog module passed (**13 tests**, 40.61 seconds),
+including marked-line and safe-control checks.

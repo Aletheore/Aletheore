@@ -635,6 +635,27 @@ rules:
           # `SqlCommand.CommandText` is often populated after construction;
           # tracking the property assignment catches that ADO.NET sink shape.
           - pattern: $COMMAND.CommandText = $SQL
+          # Dapper executes SQL through extension methods on the connection.
+          # Only the first argument is SQL text; separately bound values stay
+          # outside the sink expression.
+          - patterns:
+              - pattern: $DB.Query($SQL, ...)
+              - pattern-not: $DB.Query("...", ...)
+          - patterns:
+              - pattern: $DB.QueryAsync($SQL, ...)
+              - pattern-not: $DB.QueryAsync("...", ...)
+          - patterns:
+              - pattern: $DB.Execute($SQL, ...)
+              - pattern-not: $DB.Execute("...", ...)
+          - patterns:
+              - pattern: $DB.ExecuteAsync($SQL, ...)
+              - pattern-not: $DB.ExecuteAsync("...", ...)
+          - patterns:
+              - pattern: $DB.ExecuteScalar($SQL, ...)
+              - pattern-not: $DB.ExecuteScalar("...", ...)
+          - patterns:
+              - pattern: $DB.ExecuteScalarAsync($SQL, ...)
+              - pattern-not: $DB.ExecuteScalarAsync("...", ...)
   - id: sql-injection-swift-hint
     languages: [swift]
     mode: taint
