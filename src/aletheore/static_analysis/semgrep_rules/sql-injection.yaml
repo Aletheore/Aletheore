@@ -274,6 +274,8 @@ rules:
       confidence: MEDIUM
       taint_source_models:
         - rust.cli_and_query_input
+      taint_sanitizer_models:
+        - rust.numeric_scalar
       hint: true
       fix: "Use a parameterized query API such as sqlx bind parameters; do not format input into SQL text."
       references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]

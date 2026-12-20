@@ -7,23 +7,15 @@ rules:
       category: security
       confidence: MEDIUM
       cwe: "CWE-78"
+      taint_source_models: [rust.cli_and_query_input]
+      taint_sanitizer_models: [rust.numeric_scalar]
       references:
         - https://owasp.org/www-community/attacks/Command_Injection
       fix: "Untrusted input reaches a shell interpreter command. Avoid `sh -c` with dynamic text; use a fixed executable and validated argument values."
     message: >
       Untrusted input reaches a shell interpreter command. Avoid `sh -c` with
       dynamic text; use a fixed executable and validated argument values.
-    pattern-sources:
-      - pattern-either:
-          - pattern: std::env::args().$METHOD(...)
-          - pattern: std::env::var(...)
     pattern-sinks:
       - pattern-either:
           - pattern: std::process::Command::new("sh").arg("-c").arg($CMD)
           - pattern: std::process::Command::new("bash").arg("-c").arg($CMD)
-    # Numeric parsing removes shell metacharacters by producing a number.
-    pattern-sanitizers:
-      - pattern-either:
-          - pattern: $VALUE.parse::<i64>()
-          - pattern: $VALUE.parse::<i64>().unwrap()
-          - pattern: $VALUE.parse::<i64>().expect(...)

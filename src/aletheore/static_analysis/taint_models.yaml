@@ -529,7 +529,92 @@ models:
     pattern-sources:
       - pattern-either:
           - pattern: std::env::args().$METHOD(...)
+          - pattern: std::env::var(...)
           - pattern: $REQ.uri().query()
+      # Axum and Actix bind externally controlled query, path, JSON and form
+      # values as handler parameters. Keep these sources in the shared model
+      # so all Rust sink rules agree on framework input semantics.
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., axum::extract::Query($VALUE): axum::extract::Query<$TYPE>, ...) { ... }
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., Query($VALUE): Query<$TYPE>, ...) { ... }
+          - pattern-inside: |
+              use axum::extract::Query;
+              ...
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., axum::extract::Path($VALUE): axum::extract::Path<$TYPE>, ...) { ... }
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., axum::Json($VALUE): axum::Json<$TYPE>, ...) { ... }
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., Json($VALUE): Json<$TYPE>, ...) { ... }
+          - pattern-inside: |
+              use axum::Json;
+              ...
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., axum::Form($VALUE): axum::Form<$TYPE>, ...) { ... }
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., actix_web::web::Query($VALUE): actix_web::web::Query<$TYPE>, ...) { ... }
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., web::Query($VALUE): web::Query<$TYPE>, ...) { ... }
+          - pattern-inside: |
+              use actix_web::web;
+              ...
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., actix_web::web::Path($VALUE): actix_web::web::Path<$TYPE>, ...) { ... }
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., actix_web::web::Json($VALUE): actix_web::web::Json<$TYPE>, ...) { ... }
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., web::Json($VALUE): web::Json<$TYPE>, ...) { ... }
+          - pattern-inside: |
+              use actix_web::web;
+              ...
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., actix_web::web::Form($VALUE): actix_web::web::Form<$TYPE>, ...) { ... }
+  rust.numeric_scalar:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: $VALUE.parse::<i8>()
+          - pattern: $VALUE.parse::<i8>().unwrap()
+          - pattern: $VALUE.parse::<i16>()
+          - pattern: $VALUE.parse::<i16>().unwrap()
+          - pattern: $VALUE.parse::<i32>()
+          - pattern: $VALUE.parse::<i32>().unwrap()
+          - pattern: $VALUE.parse::<i64>()
+          - pattern: $VALUE.parse::<i64>().unwrap()
+          - pattern: $VALUE.parse::<u8>()
+          - pattern: $VALUE.parse::<u8>().unwrap()
+          - pattern: $VALUE.parse::<u16>()
+          - pattern: $VALUE.parse::<u16>().unwrap()
+          - pattern: $VALUE.parse::<u32>()
+          - pattern: $VALUE.parse::<u32>().unwrap()
+          - pattern: $VALUE.parse::<u32>().expect(...)
+          - pattern: $VALUE.parse::<u64>()
+          - pattern: $VALUE.parse::<u64>().unwrap()
+          - pattern: $VALUE.parse::<i64>().expect(...)
   kotlin.web_request_fields:
     pattern-sources:
       - pattern-either:

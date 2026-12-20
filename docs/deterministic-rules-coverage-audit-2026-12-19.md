@@ -1744,3 +1744,17 @@ findings, and left 37 findings (26 vulnerable, 11 safe). This is same-corpus
 development evidence, not held-out precision. It does not replace a full
 catalog rerun or establish production-repository precision. Six focused
 synthetic branch tests and the scanner regression suite passed (50 tests total).
+
+### Shared Rust framework taint models (2026-12-20)
+
+Rust request sources and scalar numeric sanitizers are now defined in the
+shared taint-model library. The model covers CLI arguments, environment values,
+URI query data, and typed Axum/Actix query, path, JSON, and form extractors.
+SQL injection, command injection, SSRF, and path traversal use the shared
+request source model; SQL and command injection also use the shared numeric
+sanitizer model. SQL retains explicit extractor sources for its additional
+import-alias cases, so this is a consolidation plus shared coverage rather
+than a claim that every local pattern has been eliminated. The full
+deterministic-rule marked-line fixture replay and taint-model tests passed
+(3 tests, 74.10 seconds); local pytest warns that its configured timeout
+options are unknown because the pytest-timeout plugin is absent.
