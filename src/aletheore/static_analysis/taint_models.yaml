@@ -236,6 +236,15 @@ models:
           - metavariable-regex:
               metavariable: $METHOD
               regex: "(?i)^(get|post|put|patch|delete|all|use)$"
+  javascript.browser_url_input:
+    source_context: request_input
+    pattern-sources:
+      - pattern-either:
+          - pattern: location.search
+          - pattern: location.hash
+          - pattern: window.location.search
+          - pattern: window.location.hash
+          - pattern: new URLSearchParams(...).get(...)
   javascript.browser_html_sources:
     source_context: request_input
     pattern-sources:

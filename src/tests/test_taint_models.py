@@ -27,6 +27,9 @@ def test_high_traffic_security_rules_use_shared_source_sanitizer_models():
         "php-ldap-injection": ("php.web_request_fields",),
         "python-ldap-injection": ("python.flask_request", "python.django_request"),
         "ruby-ldap-injection": ("ruby.rails_request_params",),
+        "java-jndi-injection": ("java.servlet_request_fields",),
+        "java-xpath-injection": ("java.servlet_request_fields",),
+        "javascript-xpath-injection": ("javascript.browser_url_input",),
         "path-traversal-javascript-hint": (
             "javascript.web_request_fields", "javascript.path_containment",
         ),

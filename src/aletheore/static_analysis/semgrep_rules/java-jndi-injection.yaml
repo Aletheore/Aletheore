@@ -7,12 +7,11 @@ rules:
       category: security
       confidence: MEDIUM
       cwe: "CWE-90"
+      taint_source_models: [java.servlet_request_fields]
       references:
         - https://cwe.mitre.org/data/definitions/90.html
         - https://owasp.org/www-community/vulnerabilities/LDAP_injection
       fix: "Do not use request-controlled names or filters in JNDI lookups; map user choices to server-owned identifiers."
     message: Request data reaches a JNDI lookup name; resolve only server-owned names or allowlisted identifiers.
-    pattern-sources:
-      - pattern: $REQUEST.getParameter(...)
     pattern-sinks:
       - pattern: $CONTEXT.lookup($NAME)

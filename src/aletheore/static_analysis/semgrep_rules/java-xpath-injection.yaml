@@ -7,13 +7,12 @@ rules:
       category: security
       confidence: MEDIUM
       cwe: "CWE-643"
+      taint_source_models: [java.servlet_request_fields]
       references:
         - https://cwe.mitre.org/data/definitions/643.html
         - https://owasp.org/www-community/attacks/XPATH_Injection
       fix: "Use XPath variables or bind values through a structured query API instead of concatenating request input into an expression."
     message: Request data reaches an XPath expression; bind values through the XPath API instead of building query text.
-    pattern-sources:
-      - pattern: $REQUEST.getParameter(...)
     pattern-sinks:
       - pattern-either:
           - pattern: $XPATH.evaluate($EXPRESSION, ...)
