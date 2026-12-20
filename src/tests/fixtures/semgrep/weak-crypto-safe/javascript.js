@@ -1,5 +1,8 @@
 const crypto = require("crypto");
 
+// ok: weak-crypto-prng
+const animationJitter = Math.random();
+
 // ok: weak-crypto-ecb
 const mode = "aes-256-gcm";
 // ok: weak-crypto-prng

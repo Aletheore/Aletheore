@@ -2,7 +2,12 @@
 
 import hashlib
 import os
+import random
 import secrets
+
+# ok: weak-crypto-prng
+regions = ["west", "east"]
+region = random.choice(regions)
 
 
 # ok: weak-crypto-ecb

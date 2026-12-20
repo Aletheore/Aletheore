@@ -9,11 +9,11 @@ rules:
       references:
         - https://cwe.mitre.org/data/definitions/338.html
         - https://csrc.nist.gov/pubs/sp/800/90/a/r1/final
-      fix: "Review this non-cryptographic random generator if its output protects secrets, keys, tokens or security-sensitive identifiers. Use the language's cryptographic random API for those purposes."
+      fix: "If this value protects a secret, key, token or authentication flow, replace the non-cryptographic generator with the language's cryptographic random API. This lexical hint only recognizes security-sensitive names on the same line."
     message: >
-      Review this non-cryptographic random generator if its output protects
-      secrets, keys, tokens or security-sensitive identifiers. Use the language's
-      cryptographic random API for those purposes.
+      A non-cryptographic random generator is used for a value named like a
+      secret, key, token or authentication value. Use a cryptographic random API
+      when the value protects a security boundary.
     paths:
       include:
         - "**/*.py"
@@ -35,4 +35,4 @@ rules:
         - "**/*.cs"
         - "**/*.swift"
     pattern-regex: >-
-      (?i)(?:\brandom\.(?:random|randint|choice|randrange)\s*\(|\bMath\.random\s*\(|\b(?:math/rand|rand)\.(?:Int|Intn|Float64|Int31|Int63)\s*\(|\b(?:SmallRng|StepRng)\b|\b(?:new\s+)?(?:java\.util\.)?Random\s*\(|\b(?:mt_rand|rand)\s*\(|\bnew\s+Random\s*\(|\bGK(?:RandomSource|LinearCongruentialRandomSource)\b)
+      (?i)(?=[^\r\n]*\b(?:key|token|password|passwd|secret|credential|authorization|session|csrf|nonce|salt)\b)[^\r\n]*(?:\brandom\.(?:random|randint|choice|randrange)\s*\(|\bMath\.random\s*\(|\b(?:math/rand|rand)\.(?:Int|Intn|Float64|Int31|Int63)\s*\(|\b(?:SmallRng|StepRng)\b|\b(?:new\s+)?(?:java\.util\.)?Random\s*\(|\b(?:mt_rand|rand)\s*\(|\bnew\s+Random\s*\(|\bGK(?:RandomSource|LinearCongruentialRandomSource)\b)

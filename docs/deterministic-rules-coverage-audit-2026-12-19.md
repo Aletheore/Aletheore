@@ -1473,6 +1473,13 @@ baseline. This is a rule-specific noise reduction on one repository, not a
 claim that the scanner's complete result set has known precision; the full
 catalog still needs independent multi-repository held-out evaluation.
 
+A third review found 11 weak-PRNG hits: synthetic finding-data generation and
+decorative UI shuffle randomness. That rule now requires a same-line
+security-sensitive name, and a focused rerun produced zero findings. This
+intentionally trades recall for precision on a lexical hint; it misses values
+assigned to generic names or linked across lines. This is another
+rule-specific noise reduction on the same repository, not a precision estimate.
+
 ### Cross-file taint and rule maturity status
 
 The shipped Semgrep OSS engine performs taint analysis within a single file

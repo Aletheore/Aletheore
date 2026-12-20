@@ -1,5 +1,8 @@
 import { randomBytes, createHash } from "node:crypto";
 
+// ok: weak-crypto-prng
+const animationJitter: number = Math.random();
+
 // ok: weak-crypto-ecb
 const mode = "aes-256-gcm";
 // ok: weak-crypto-prng
