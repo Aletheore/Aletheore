@@ -286,8 +286,11 @@ def struts(text: str, rel: str) -> list[dict]:
 
 def _vaadin(text: str, rel: str) -> list[dict]:
     out = []
-    for m in re.finditer(r"((?:@\w+(?:\([^)]*\))?\s*)*)@Route\(([^)]*)\)\s*((?:@\w+(?:\([^)]*\))?\s*)*)(?:public\s+)?class\s+(\w+)", text):
-        value = re.search(r"(?:value\s*=\s*)?\"([^\"]*)\"", m.group(2))
+    for m in re.finditer(r"((?:@\w+(?:\([^)]*\))?\s*)*)@Route(?:\(([^)]*)\))?\s*((?:@\w+(?:\([^)]*\))?\s*)*)(?:public\s+)?class\s+(\w+)", text):
+        value = re.search(r"(?:value\s*=\s*)?\"([^\"]*)\"", m.group(2) or "")
+        if not value and not re.search(r"\"", m.group(2) or ""):  # `@Route` alone: the path comes from the class name (`MainView` is the root)
+            implicit = re.sub(r"View$", "", m.group(4))
+            value = re.match(r"(.*)", "" if implicit in ("Main", "") else re.sub(r"(?<!^)([A-Z])", r"-\1", implicit).lower())
         annotations = m.group(1) + m.group(3)
         if "@AnonymousAllowed" in annotations:
             authz = _auth(False, "@AnonymousAllowed", "Vaadin access annotation")

@@ -110,3 +110,10 @@ def test_grails_convention_routes_are_unresolved_without_the_default_mapping(tmp
     (tmp_path / "grails-app" / "controllers" / "UrlMappings.groovy").write_text('class UrlMappings {\n  static mappings = {\n    "/api/books"(controller: "book", action: "show")\n  }\n}\n')
     convention = [e for e in map_api_endpoints(tmp_path)["endpoints"] if e["path"] == "/book/show"]
     assert convention and convention[0]["unresolved"]
+
+
+def test_vaadin_bare_route_uses_the_class_name(tmp_path):
+    (tmp_path / "MainView.java").write_text("import com.vaadin.flow.router.Route;\n@Route\npublic class MainView extends Div {}\n")
+    (tmp_path / "UserListView.java").write_text("import com.vaadin.flow.router.Route;\n@Route\n@PermitAll\npublic class UserListView extends Div {}\n")
+    found = {e["path"]: (e.get("auth") or {}).get("required") for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "vaadin"}
+    assert found == {"/": None, "/user-list": True}
