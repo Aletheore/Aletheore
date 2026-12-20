@@ -370,6 +370,33 @@ development baseline only. They do not establish held-out or public-repository
 precision and do not justify promoting hints. Rule-level flow refinement and
 independent review remain necessary.
 
+## Java SQL constant switch follow-up — 2026-12-20
+
+The constant-branch proof also handles ordinary Java `switch` statements. This
+closes a distinct gap exposed by `BenchmarkTest00191`, where a constant
+`charAt` selector chooses a literal SQL component while request-derived
+assignments occur only in other switch cases. A fresh Semgrep 1.177.0 run of
+the focused Java SQL rule covered 2,740 files, ran one applicable rule, parsed
+approximately 100% of lines, and reported no errors or timeouts. The raw rule
+produced 364 findings. The structural post-filter removed 21 cases, all
+safe-labeled and none vulnerable-labeled. The filtered result is 227 TP, 116
+FP, 45 FN and 116 TN across 504 CWE-89 cases (66.2% precision, 83.5% recall),
+compared with 227 TP, 137 FP, 45 FN and 95 TN before filtering. Removed
+safe-labeled cases: BenchmarkTest00104, BenchmarkTest00105, BenchmarkTest00114,
+BenchmarkTest00191, BenchmarkTest00329, BenchmarkTest00333,
+BenchmarkTest00340, BenchmarkTest00343, BenchmarkTest00344,
+BenchmarkTest00430, BenchmarkTest00436, BenchmarkTest00437,
+BenchmarkTest00514, BenchmarkTest00517, BenchmarkTest00601,
+BenchmarkTest00605, BenchmarkTest00763, BenchmarkTest00772,
+BenchmarkTest00774, BenchmarkTest00838 and BenchmarkTest00851. This is still
+development evidence from the inspected corpus, not held-out precision. The
+raw and filtered Semgrep JSON SHA-256 values are respectively
+`d2ee90ab9d144521f255b493106c51ed56c3fe137d63272ba9b7b4ed2e17729e` and
+`80924b99b35eea16b1c7f0cbbc2888573c4c88ace0bec99f9dda7916d41d6e0c`;
+the structural filter SHA-256 is
+`4c869bab79b6266ba8487a67649b72b119cfac9a7a9c58f2345e1b87600f7f42`. The
+Java branch tests and Semgrep scanner regression tests passed (52 tests).
+
 ## Limits
 
 This is a controlled, planted benchmark, not a representative production-repository precision score. Its labels are per test case and CWE; a case-level label cannot establish that every individual alert on a vulnerable file is exploitable. Results for other CWEs, rules without CWE metadata, and non-security checks were excluded rather than guessed. The revised cookie rule was changed after inspecting this benchmark's safe cases, so the revised score is development evidence, not a held-out result. The precision target in the backlog still requires manually reviewed hits from public repositories; this score does not meet or claim that target.

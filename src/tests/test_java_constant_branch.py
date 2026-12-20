@@ -50,6 +50,32 @@ def test_constant_switch_and_char_at_dead_input_are_recognized(tmp_path):
     )
 
 
+def test_constant_switch_statement_excludes_unselected_tainted_cases(tmp_path):
+    assert _check(
+        tmp_path,
+        'String input = request.getParameter("q");\n'
+        'String choice = "ABC";\n'
+        'char target = choice.charAt(1);\n'
+        'String query;\n'
+        "switch (target) { case 'A': query = input; break; case 'B': query = \"fixed\"; break; case 'C': query = input; break; default: query = \"also fixed\"; break; }\n"
+        'statement.execute(query);',
+        8,
+    )
+
+
+def test_constant_switch_statement_keeps_selected_tainted_case(tmp_path):
+    assert not _check(
+        tmp_path,
+        'String input = request.getParameter("q");\n'
+        'String choice = "ABC";\n'
+        'char target = choice.charAt(0);\n'
+        'String query;\n'
+        "switch (target) { case 'A': query = input; break; case 'B': query = \"fixed\"; break; default: query = \"fixed\"; break; }\n"
+        'statement.execute(query);',
+        8,
+    )
+
+
 def test_unknown_or_overflowing_conditions_remain_findings(tmp_path):
     assert not _check(
         tmp_path,

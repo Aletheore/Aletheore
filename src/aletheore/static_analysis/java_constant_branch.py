@@ -349,7 +349,7 @@ def _dead_assignments(method: Node, source: bytes, cookie_source_present: bool) 
             if name and _eval_constant(live, source, _constant_environment_before(method, source, node.start_byte)) is not _UNKNOWN:
                 if _is_tainted_expression(unreachable, tainted_names, source, cookie_source_present):
                     dead.append((name, node.end_byte, node.end_point.row + 1))
-        elif node.type == "switch_expression":
+        elif node.type in {"switch_expression", "switch_statement"}:
             selector = node.child_by_field_name("condition")
             body = node.child_by_field_name("body")
             selected = _eval_constant(selector, source, _constant_environment_before(method, source, node.start_byte))
