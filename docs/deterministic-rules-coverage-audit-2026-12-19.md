@@ -2550,6 +2550,12 @@ complete.
 - Covers candidate sinks including `strcpy`, `strcat`, `sprintf`, `vsprintf`, `memcpy`, `memmove`, `bcopy`, and `gets`. `snprintf` is a quiet bounded control. The analysis runs in CLI scans without requiring web routes and emits source/hops/sink dataflow evidence.
 - C/C++ graph-memory, graph-taint, orchestrator, and resolver tests pass 92 cases. This is a conservative candidate check, not a proof of buffer size or memory safety; pointer aliasing, C++ object/string semantics, bounded-size errors, and held-out precision remain open.
 
+### Aletheore-native C/C++ cross-file SQL candidates (2026-12-21)
+
+- Extended the native C/C++ graph pass to follow external input over resolved calls into SQL-text arguments for SQLite, MySQL, PostgreSQL, and ODBC APIs. Findings carry CWE-89 and source/call-hop/sink evidence into CLI `dataflow_paths`.
+- The matcher checks the query-text argument only; a fixed prepared statement with tainted values passed separately to a bind API remains quiet. C and C++ cross-file positive, prepared-value negative, and CLI mapping tests pass. The graph-taint and route-orchestrator selection passed **186 tests**, and Ruff plus `git diff --check` passed.
+- This is a bounded direct-argument candidate model. It does not model SQL object state, query-builder semantics, aliases, or general parameterization flows, and it has not had held-out precision validation.
+
 ### Shared source and sanitizer models (2026-12-21)
 
 - Added a `runtime_models` section to the existing `taint_models.yaml`; the Semgrep rule materializer and native graph propagation now read source/sanitizer definitions from the same registry file. `graph_taint_models.py` is the runtime accessor, preserving the existing `taint_models.py` materializer and its tests.

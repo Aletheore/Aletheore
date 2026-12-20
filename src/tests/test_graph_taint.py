@@ -2630,6 +2630,50 @@ def test_cpp_graph_path_flow_follows_external_input_to_open(tmp_path):
     assert finding["path"] == "helper.cpp"
 
 
+def test_c_graph_taint_follows_external_input_to_cross_file_sql_text(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <stdlib.h>\nvoid run_query(const char *); int main() { run_query(getenv("QUERY")); return 0; }\n',
+        '#include <sqlite3.h>\nvoid run_query(const char *sql) { sqlite3_exec(db, sql, 0, 0, 0); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "c-cpp-graph-cross-file-sql-injection"
+    assert finding["cwe"] == ["CWE-89"]
+    assert finding["path"] == "helper.c"
+
+
+def test_cpp_graph_taint_keeps_fixed_sql_text_with_bound_value_quiet(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".cpp",
+        '#include <cstdlib>\nvoid bind_filter(const char *); int main() { bind_filter(std::getenv("FILTER")); return 0; }\n',
+        '#include <sqlite3.h>\nvoid bind_filter(const char *value) { sqlite3_stmt *stmt; sqlite3_prepare_v2(db, "select * from items where name = ?", -1, &stmt, nullptr); sqlite3_bind_text(stmt, 1, value, -1, SQLITE_TRANSIENT); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_c_cpp_graph_sql_flow_is_mapped_to_cli_dataflow(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <stdlib.h>\nvoid run_query(const char *); int main() { run_query(getenv("QUERY")); return 0; }\n',
+        '#include <sqlite3.h>\nvoid run_query(const char *sql) { sqlite3_exec(db, sql, 0, 0, 0); }\n',
+    )
+    result = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(result, [], [], repo, build_call_graph(repo, ["c"]))
+
+    finding, = result["findings"]
+    assert finding["rule_id"] == "c-cpp-graph-cross-file-sql-injection"
+    assert result["dataflow_paths"][0]["category"] == "external-input-to-sql-injection"
+
+
 def test_c_cpp_memory_candidates_are_emitted_without_route_endpoints(tmp_path):
     repo = _c_repo(
         tmp_path, ".c",

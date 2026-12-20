@@ -403,6 +403,8 @@ def annotate_route_reachable_findings(
                         if finding.get("rule_id") == "c-cpp-graph-cross-file-command-injection"
                         else "external-input-to-path-traversal"
                         if finding.get("rule_id") == "c-cpp-graph-external-input-path-traversal"
+                        else "external-input-to-sql-injection"
+                        if finding.get("rule_id") == "c-cpp-graph-cross-file-sql-injection"
                         else "request-input-to-buffer"
                     ),
                     "source": finding["flow_source"], "hops": finding["flow_hops"],

@@ -26,6 +26,11 @@ _INPUT_CALLS = {"getenv", "secure_getenv", "read", "pread", "recv", "recvfrom", 
 _BUFFER_SINKS = {"strcpy", "strcat", "sprintf", "vsprintf", "memcpy", "memmove", "bcopy", "gets"}
 _SHELL_SINKS = {"system", "popen"}
 _PATH_SINKS = {"fopen", "freopen", "open", "openat", "creat", "remove", "unlink", "rename", "stat", "lstat", "access", "opendir"}
+_SQL_SINK_ARGUMENTS = {
+    "sqlite3_exec": 1, "sqlite3_prepare": 1, "sqlite3_prepare_v2": 1,
+    "sqlite3_prepare_v3": 1, "mysql_query": 1, "mysql_real_query": 1,
+    "PQexec": 1, "PQexecParams": 1, "SQLExecDirect": 1,
+}
 
 
 def _is_external_source(text: str) -> bool:
@@ -235,6 +240,13 @@ def _path_sink_tainted(function: dict, call, tainted: set[str]) -> bool:
     return any(_contains(arg, function["source"], tainted) for arg in paths)
 
 
+def _sql_sink_tainted(function: dict, call, tainted: set[str]) -> bool:
+    """Check only SQL-text arguments; separately bound values stay quiet."""
+    index = _SQL_SINK_ARGUMENTS.get(_call_name(call, function["source"]))
+    args = _arguments(call)
+    return index is not None and index < len(args) and _contains(args[index], function["source"], tainted)
+
+
 def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) -> tuple[list[dict], list[dict]]:
     if call_graph is None:
         return [], [{"reason": "Aletheore call graph is unavailable for C/C++ graph-memory analysis"}]
@@ -268,13 +280,15 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                     ssrf = _ssrf_sink_tainted(current, sink, tainted)
                     command = _command_sink_tainted(current, sink, tainted)
                     path_flow = _path_sink_tainted(current, sink, tainted)
-                    if not vulnerable and not ssrf and not command and not path_flow:
+                    sql = _sql_sink_tainted(current, sink, tainted)
+                    if not vulnerable and not ssrf and not command and not path_flow and not sql:
                         continue
                     line = sink.start_point[0] + 1
                     rule_id = (
                         "c-cpp-graph-untrusted-ssrf-url" if ssrf else
                         "c-cpp-graph-cross-file-command-injection" if command else
                         "c-cpp-graph-external-input-path-traversal" if path_flow else
+                        "c-cpp-graph-cross-file-sql-injection" if sql else
                         "c-cpp-graph-untrusted-buffer-operation"
                     )
                     identity = (current["path"], line, root["path"], source_line, rule_id)
@@ -287,18 +301,20 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                             "External input may reach an outbound HTTP URL through resolved C/C++ calls"
                             if ssrf else "External input may reach shell execution through resolved C/C++ calls"
                             if command else "External input may reach a C/C++ filesystem path through resolved calls"
-                            if path_flow else "External input may reach an unbounded C/C++ buffer operation through resolved calls"
+                            if path_flow else "External input may reach a C/C++ SQL text argument through resolved calls"
+                            if sql else "External input may reach an unbounded C/C++ buffer operation through resolved calls"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf else "CWE-78" if command else "CWE-22" if path_flow else (cwe or "CWE-120")],
+                        "cwe": ["CWE-918" if ssrf else "CWE-78" if command else "CWE-22" if path_flow else "CWE-89" if sql else (cwe or "CWE-120")],
                         "confidence": "LOW", "hint": True,
-                        "evidence_type": "internal_graph_taint_candidate" if ssrf or command or path_flow else "internal_graph_memory_candidate",
+                        "evidence_type": "internal_graph_taint_candidate" if ssrf or command or path_flow or sql else "internal_graph_memory_candidate",
                         "request_input_flow": True, "path": current["path"], "line": line,
                         "message": (
                             "External C/C++ input reaches an outbound HTTP URL setting through Aletheore's resolved call graph; validate the destination against an explicit allowlist."
                             if ssrf else "External C/C++ input reaches shell execution through Aletheore's resolved call graph; avoid system/popen or pass validated arguments to a fixed executable."
                             if command else "External C/C++ input reaches a filesystem path through Aletheore's resolved call graph; validate it against an approved base directory."
-                            if path_flow else "External C/C++ input may reach an unbounded buffer operation through Aletheore's resolved call graph; validate lengths and use bounded APIs."
+                            if path_flow else "External C/C++ input reaches a SQL text argument through Aletheore's resolved call graph; bind values as parameters and keep query structure fixed."
+                            if sql else "External C/C++ input may reach an unbounded buffer operation through Aletheore's resolved call graph; validate lengths and use bounded APIs."
                         ),
                         "flow_source": {"file": root["path"], "line": source_line or root["line"]}, "flow_hops": list(hops),
                     })
