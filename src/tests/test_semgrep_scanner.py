@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -879,6 +880,34 @@ def test_check_semgrep_loads_the_custom_rules_when_the_directory_exists(tmp_path
     assert cmd[cmd.index("--timeout") + 1] == "10"
     assert cmd[cmd.index("--timeout-threshold") + 1] == "3"
     assert cmd[cmd.index("--max-target-bytes") + 1] == "0"
+
+
+def test_semgrep_scans_source_larger_than_default_target_limit(tmp_path):
+    binary = shutil.which("semgrep")
+    if binary is None:
+        pytest.skip("real Semgrep is not installed")
+    rules = tmp_path / "large-file-rule.yaml"
+    rules.write_text(
+        "rules:\n"
+        "  - id: large-file-marker\n"
+        "    languages: [python]\n"
+        "    severity: WARNING\n"
+        "    message: marker found\n"
+        "    pattern: 'print(\"large_marker\")'\n",
+        encoding="utf-8",
+    )
+    target = tmp_path / "large.py"
+    target.write_text('print("large_marker")\n' + ("\n" * 1_100_000), encoding="utf-8")
+    assert target.stat().st_size > 1_000_000
+
+    result = subprocess.run(
+        [binary, "scan", "--config", str(rules), "--max-target-bytes", "0", "--metrics=off", "--json", str(target)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
+    )
+
+    assert result.returncode == 0, result.stderr
+    payload = json.loads(result.stdout)
+    assert any(item.get("check_id", "").endswith("large-file-marker") for item in payload["results"])
 
 
 def test_check_semgrep_still_runs_registry_rules_when_the_custom_rules_directory_is_missing(tmp_path):

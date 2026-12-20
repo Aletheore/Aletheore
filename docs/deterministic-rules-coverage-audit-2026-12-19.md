@@ -1496,8 +1496,10 @@ Semgrep's default 1 MB target-file filter is disabled with
 silently omitted. Per-rule timeouts, the three-timeout threshold, and the
 scanner's scaled process timeout remain in place. The deterministic fixture
 gate no longer imposes its own outer subprocess timeout. Scanner command tests
-assert the zero target limit; `test_semgrep_scanner.py` passed (41 tests) and
-the complete deterministic catalog passed (13 tests).
+assert the zero target limit. A direct real-engine test now scans a 1.1 MB
+Python source file and confirms its marker finding is returned with the zero
+byte limit (103.06 seconds); the full scanner module is rerun with this live
+coverage regression included. The module passed 48 tests in 185.71 seconds.
 
 ### Pinned public-repository noise check
 
