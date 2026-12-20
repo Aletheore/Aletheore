@@ -1181,4 +1181,7 @@ runtime_models:
     vapor: ['\b(?:req|request)\s*\.\s*(?:query|parameters|content)\b']
     path-sanitizers: [lastPathComponent]
   c_cpp:
-    common: ['\b(?:getenv|secure_getenv|read|pread|recv|recvfrom|fgets|fread|gets|scanf|fscanf)\s*\(']
+    common:
+      - '\b(?:getenv|secure_getenv|read|pread|recv|recvfrom|fgets|fread|gets|scanf|fscanf)\s*\('
+      - '\b(?:MHD_lookup_connection_value|mg_get_http_var|mg_http_get_var)\s*\('
+      - '\b(?:req|request)\s*\.\s*(?:url_params|body|headers)\b'

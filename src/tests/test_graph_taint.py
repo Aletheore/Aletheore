@@ -2709,6 +2709,31 @@ def test_c_cpp_graph_sql_flow_is_mapped_to_cli_dataflow(tmp_path):
     assert result["dataflow_paths"][0]["category"] == "external-input-to-sql-injection"
 
 
+@pytest.mark.parametrize("suffix,language,header,handler", [
+    (
+        ".c", "c", "#include <stdlib.h>",
+        'void handler(struct MHD_Connection *connection) { const char *value = MHD_lookup_connection_value(connection, MHD_GET_ARGUMENT_KIND, "q"); run_query(value); }\n',
+    ),
+    (
+        ".cpp", "cpp", "#include <cstdlib>",
+        'void handler(const Request &request) { auto value = request.url_params.get("q"); run_query(value); }\n',
+    ),
+])
+def test_c_cpp_native_graph_tracks_http_request_source_to_sql(tmp_path, suffix, language, header, handler):
+    repo = _c_repo(
+        tmp_path, suffix,
+        f'{header}\nvoid run_query(const char *);\n{handler}',
+        '#include <sqlite3.h>\nvoid run_query(const char *sql) { sqlite3_exec(db, sql, 0, 0, 0); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "c-cpp-graph-cross-file-sql-injection"]
+    assert finding["cwe"] == ["CWE-89"]
+    assert finding["path"] == f"helper{suffix}"
+
+
 def test_c_cpp_memory_candidates_are_emitted_without_route_endpoints(tmp_path):
     repo = _c_repo(
         tmp_path, ".c",
