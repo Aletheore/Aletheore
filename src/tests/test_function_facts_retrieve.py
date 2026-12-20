@@ -125,3 +125,19 @@ def test_clause_guards_render_without_if():
 
 def test_empty_index_says_so(tmp_path: Path):
     assert "not indexed yet" in render_pack("anything", tmp_path)
+
+
+def test_pack_includes_the_handler_of_a_thrown_exception(tmp_path: Path):
+    """The function that turns an exception into a response is not the one that throws it; the pack must carry both."""
+    (tmp_path / "svc.py").write_text(
+        "class OrderRejected(Exception):\n    pass\n\n\n"
+        "def place_order(cart):\n    if not cart:\n        raise OrderRejected('empty cart')\n    return cart\n"
+    )
+    (tmp_path / "errors.py").write_text(
+        "def zz_finish(exc):\n    if isinstance(exc, OrderRejected):\n        return Response(status=422)\n    return Response(status=500)\n"
+    )
+    (tmp_path / "other.py").write_text("".join(f"def place_order_{i}(cart):\n    return cart\n\n\n" for i in range(12)))
+    store.save(tmp_path, extract_repo(tmp_path))
+    pack = render_pack("What happens when place_order is given an empty cart?", tmp_path)
+    assert "handles OrderRejected thrown above" in pack
+    assert "422" in pack

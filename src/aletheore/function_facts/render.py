@@ -255,7 +255,7 @@ def render_pack(question: str, repo, budget_tokens: int = 5000) -> str:
                         continue
                     seen_targets.add(key)
                     next_frontier.append(target)
-                    if target.end_line - target.start_line > 25 or len(target.returns) + len(target.guards) + 3 * len(target.raises) < 3:
+                    if target.end_line - target.start_line > 25 or (len(target.returns) + len(target.guards) + 3 * len(target.raises) < 3 and target.end_line - target.start_line > 8):
                         continue
                     overlap = len(q_words & set(retrieve.tokens(target.qualified_name + " " + target.signature + " " + (target.docstring or ""))))
                     candidates.append((-overlap, depth, len(candidates), target))
@@ -265,6 +265,28 @@ def render_pack(question: str, repo, budget_tokens: int = 5000) -> str:
                 body = _short_body(repo, target)
                 if body:
                     add(body)
+    if kind in ("behavior", "data", "route", "cross") and shown:
+        # the code that turns a thrown exception into a response (a middleware case, a rescue_from, an exception handler)
+        # is a different function from the one that throws, and names the exception type in a guard
+        thrown = []
+        for c in found[:shown]:
+            for r in c.function.raises:
+                name = re.split(r"[.:\\]", r.exc_type.strip())[-1] if r.exc_type else ""
+                if len(name) >= 6 and name not in ("Exception", "Error", "RuntimeError", "Throwable") and name not in thrown:
+                    thrown.append(name)
+        shown_fns = {(c.function.file, c.function.qualified_name) for c in found[:shown]}
+        handlers = 0
+        for name in thrown[:6]:
+            pat = re.compile(r"\b" + re.escape(name) + r"\b")
+            for fn in functions:
+                if handlers >= 2:
+                    break
+                if (fn.file, fn.qualified_name) in shown_fns or fn.end_line - fn.start_line > 120:
+                    continue
+                if any(pat.search(g.condition) for g in fn.guards) and not any(pat.search(r.exc_type or "") for r in fn.raises):
+                    if add(f"  handles {name} thrown above:\n" + render_function(fn, min(1800, max(budget - used - 1, 0)), question + " " + name)):
+                        shown_fns.add((fn.file, fn.qualified_name))
+                        handlers += 1
     if kind != "navigation" and shown:
         used_consts = retrieve.constants_used_by([c.function for c in found[:min(shown, 4)]], repo)
         already = {(t.file, f.name) for t, f in (picked if "picked" in locals() and picked else [])}
