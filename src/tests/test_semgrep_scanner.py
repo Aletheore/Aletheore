@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -253,6 +254,37 @@ def test_test_source_path_detection_covers_every_supported_language(extension):
     assert _is_test_source(f"src/specs/account.spec{extension}")
     assert not _is_test_source(f"src/contest/account{extension}")
     assert not _is_test_source(f"src/contest_routes{extension}")
+
+
+def test_semgrep_scans_h6_in_default_ignored_test_directories(tmp_path):
+    test_source = tmp_path / "tests" / "Clock.py"
+    test_source.parent.mkdir()
+    test_source.write_text('requests.get("https://example.invalid")\n', encoding="utf-8")
+    rule_id = "test-network-or-clock-dependency"
+
+    def fake_run(command, **_kwargs):
+        if str(_CUSTOM_RULES_DIR / f"{rule_id}.yaml") in command and "--config=auto" not in command:
+            stage_dir = next(arg for arg in command if "aletheore-test-hints-" in arg)
+            staged_path = str(Path(stage_dir) / "test_0.py")
+            payload = {"results": [{
+                "check_id": f"local.{rule_id}", "path": staged_path,
+                "start": {"line": 1}, "extra": {"severity": "INFO", "message": "real clock/network",
+                "metadata": {"category": "correctness", "confidence": "LOW"}},
+            }], "errors": [], "paths": {"scanned": [staged_path]}}
+        else:
+            payload = {"results": [], "errors": [], "paths": {"scanned": []}}
+        return _mock_run(0, stdout=json.dumps(payload))
+
+    with patch("aletheore.static_analysis.semgrep_scanner.shutil.which", return_value="/usr/bin/semgrep"), \
+         patch("aletheore.static_analysis.semgrep_scanner._prepare_semgrep_cache", return_value=None), \
+         patch("aletheore.static_analysis.semgrep_scanner.subprocess.run", side_effect=fake_run) as run:
+        result = check_semgrep(tmp_path, timeout=10)
+
+    assert run.call_count == 2
+    finding = next(item for item in result["findings"] if item["rule_id"] == rule_id)
+    assert finding["path"] == "tests/Clock.py"
+    assert finding["test_code"] is True
+    assert finding["hint"] is True
 
 
 def test_check_semgrep_reports_fixpoint_timeouts_and_marks_the_file_incomplete(tmp_path):

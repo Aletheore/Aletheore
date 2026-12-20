@@ -1147,13 +1147,16 @@ evidence.
 
 ### Class-style test filename coverage
 
-The H6 network/clock test hint now recognizes the common `*Test` and `*Tests`
-filename conventions used by Java, Kotlin, C#, PHP, and Swift projects. Added
-one positive fixture for each convention; the full deterministic Semgrep
-catalog gate passed (13 tests). Semgrep's default ignore behavior still skips
-files under conventional `tests/` directories, even when a rule has a matching
-`paths.include`; directory-based test discovery therefore remains an engine
-integration gap and is not claimed as covered by this rule.
+The H6 network/clock test hint recognizes the common `*Test` and `*Tests`
+filename conventions used by Java, Kotlin, C#, PHP, and Swift projects. The
+scanner also stages source links (falling back to copies when the filesystem
+does not allow hard links) for files under conventional `test/`,
+`tests/`, `__tests__/`, `spec/`, and `specs/` directories under neutral test
+filenames, runs only this hint, then maps findings back to their original
+repository paths. It respects repository ignore settings and skips symlinks.
+The scanner unit suite passed (42 tests), the full deterministic Semgrep
+catalog gate passed (13 tests), and a real Semgrep run verified a finding in
+`tests/Clock.py` is returned with its original path and test-hint status.
 
 ### Bounded chained lock-order helper summaries
 

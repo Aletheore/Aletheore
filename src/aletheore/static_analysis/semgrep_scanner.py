@@ -7,6 +7,7 @@ import shutil
 import sqlite3
 import stat
 import subprocess  # nosec B404 - invokes the located Semgrep CLI with shell=False
+import tempfile
 import time
 from pathlib import Path
 
@@ -335,6 +336,87 @@ def _is_test_source(path: str) -> bool:
     )
 
 
+_TEST_DIRECTORY_HINT_RULE = "test-network-or-clock-dependency"
+_TEST_HINT_EXTENSIONS = frozenset({
+    ".c", ".cc", ".cpp", ".cs", ".cxx", ".go", ".h", ".java", ".js",
+    ".jsx", ".kt", ".php", ".py", ".rb", ".rs", ".swift", ".ts", ".tsx",
+})
+
+
+def _run_test_directory_hint_scan(
+    binary: str, repo_path: Path, timeout: int
+) -> tuple[dict | None, str | None]:
+    """Scan conventional test directories despite Semgrep's built-in exclusions.
+
+    Semgrep excludes `test/`, `tests/`, and `spec/` trees before rule-level
+    `paths.include` filters are applied. Stage hard links under neutral test
+    filenames and run only H6 so test-only findings remain available without
+    changing the repository's ignore behavior for other rules.
+    """
+    from aletheore.repo_config import is_ignored, load_repo_config
+
+    ignored_names = set(excluded_dir_names(repo_path))
+    ignored_paths = load_repo_config(repo_path)["ignored_paths"]
+    candidates: list[tuple[Path, str]] = []
+    for path in repo_path.rglob("*"):
+        if path.is_symlink() or not path.is_file():
+            continue
+        relative = path.relative_to(repo_path).as_posix()
+        parts = relative.split("/")
+        if ignored_names.intersection(parts) or is_ignored(relative, ignored_paths):
+            continue
+        if not any(part.lower() in _TEST_DIRECTORY_NAMES for part in parts[:-1]):
+            continue
+        if path.suffix.lower() not in _TEST_HINT_EXTENSIONS:
+            continue
+        candidates.append((path, relative))
+    if not candidates:
+        return None, None
+
+    with tempfile.TemporaryDirectory(prefix="aletheore-test-hints-") as temp_dir:
+        stage = Path(temp_dir)
+        original_by_staged: dict[str, Path] = {}
+        for index, (source, _relative) in enumerate(candidates):
+            staged = stage / f"test_{index}{source.suffix.lower()}"
+            try:
+                os.link(source, staged)
+            except OSError:
+                try:
+                    shutil.copyfile(source, staged)
+                except OSError as exc:
+                    return None, f"could not stage test source {source}: {exc}"
+            original_by_staged[str(staged)] = source
+
+        payload, error = _run_semgrep_payload(
+            binary,
+            [str(_CUSTOM_RULES_DIR / f"{_TEST_DIRECTORY_HINT_RULE}.yaml")],
+            [str(stage)],
+            repo_path,
+            timeout,
+        )
+        if error or payload is None:
+            return None, error or "Semgrep produced no test-directory hint payload"
+        for section in ("results", "errors"):
+            entries = payload.get(section)
+            if not isinstance(entries, list):
+                continue
+            for item in entries:
+                if not isinstance(item, dict) or not isinstance(item.get("path"), str):
+                    continue
+                original = original_by_staged.get(item["path"])
+                if original is not None:
+                    item["path"] = str(original)
+        paths = payload.get("paths")
+        if isinstance(paths, dict):
+            scanned = paths.get("scanned")
+            if isinstance(scanned, list):
+                paths["scanned"] = [
+                    str(original_by_staged.get(item, item)) if isinstance(item, str) else item
+                    for item in scanned
+                ]
+        return payload, None
+
+
 def _normalize_cwe(value: object) -> list[str]:
     """Extract canonical CWE identifiers from Semgrep's scalar or list metadata."""
     values = value if isinstance(value, list) else [value]
@@ -594,6 +676,13 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
     if cache_plan is not None and has_custom_rules:
         _cache_custom_results(repo_path, cache_plan, payload, custom_rule_ids)
 
+    test_directory_error = None
+    if has_custom_rules and _TEST_DIRECTORY_HINT_RULE in custom_rule_ids:
+        test_payload, test_directory_error = _run_test_directory_hint_scan(binary, repo_path, timeout)
+        if test_payload is not None:
+            payload["results"].extend(test_payload.get("results") or [])
+            payload["errors"].extend(test_payload.get("errors") or [])
+
     findings = []
     for item in payload.get("results", []):
         # `or {}`, not a bare .get(key, {}) default: semgrep can emit an
@@ -681,6 +770,8 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
     # run clean. Include rule and file for timeouts; cap display volume while
     # retaining an overflow count for very large repositories.
     skipped: list[str] = []
+    if test_directory_error:
+        skipped.append(f"test-directory hint scan skipped: {test_directory_error}")
     errors = payload.get("errors") or []
     for error in errors:
         if not isinstance(error, dict):
