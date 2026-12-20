@@ -407,6 +407,7 @@ CASES = [
     ("sql-select-star", "select-star/sql-positive.sql"),
     ("sql-select-star", "select-star/sql-control.sql"),
     ("sql-select-without-limit", "select-limit/python-positive.py"),
+    ("sql-select-without-limit", "select-limit/python-fetchone-safe.py"),
     ("sql-select-without-limit", "select-limit/python-control.py"),
     ("sql-select-without-limit", "select-limit/python-query-property-control.py"),
     ("sql-select-without-limit", "select-limit/python-prose-control.py"),

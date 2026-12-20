@@ -33,7 +33,7 @@ rules:
         - "**/*.cs"
         - "**/*.swift"
     pattern-regex: >-
-      (?ims)(?:["'`]\s*|\(\s*|\bunion\s+(?:all\s+)?)(?:select)\s+(?:distinct\s+)?(?:\*|[\w`".$]+(?:\s*,\s*[\w`".$]+)*)\s+from\s+[\w`".$]+(?:\s+(?:as\s+)?(?!where\b|join\b|left\b|right\b|inner\b|outer\b|cross\b|group\b|order\b|having\b|limit\b|offset\b|union\b|except\b|intersect\b|fetch\b|for\b)[a-z_][\w$]*)?(?=\s*(?:;|["'`]|$|\b(?:where\b|join\b|left\s+join\b|right\s+join\b|inner\s+join\b|outer\s+join\b|cross\s+join\b|group\s+by\b|order\s+by\b|having\b|limit\b|offset\b|union\b|except\b|intersect\b|fetch\b|for\b)))(?![^;]{0,400}\blimit\b)[^;]{0,400}(?:;|["'`]|$)
+      (?ims)(?:["'`]\s*|\(\s*|\bunion\s+(?:all\s+)?)(?:select)\s+(?:distinct\s+)?(?:\*|[\w`".$]+(?:\s*,\s*[\w`".$]+)*)\s+from\s+[\w`".$]+(?:\s+(?:as\s+)?(?!where\b|join\b|left\b|right\b|inner\b|outer\b|cross\b|group\b|order\b|having\b|limit\b|offset\b|union\b|except\b|intersect\b|fetch\b|for\b)[a-z_][\w$]*)?(?=\s*(?:;|["'`]|$|\b(?:where\b|join\b|left\s+join\b|right\s+join\b|inner\s+join\b|outer\s+join\b|cross\s+join\b|group\s+by\b|order\s+by\b|having\b|limit\b|offset\b|union\b|except\b|intersect\b|fetch\b|for\b)))(?![^;]{0,400}(?:\blimit\b|\.\s*(?:fetchone|first)\s*\())[^;]{0,400}(?:;|["'`]|$)
 
   - id: sql-select-without-limit-sql
     languages: [generic]
