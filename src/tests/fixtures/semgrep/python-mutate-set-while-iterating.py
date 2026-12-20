@@ -15,6 +15,11 @@ def pop_one(values):
         values.pop()  # ruleid: python-mutate-set-while-iterating
 
 
+def clear_values(values):
+    for item in values:
+        values.clear()  # ruleid: python-mutate-set-while-iterating
+
+
 def remove_from_snapshot(values):
     for item in list(values):
         values.discard(item)

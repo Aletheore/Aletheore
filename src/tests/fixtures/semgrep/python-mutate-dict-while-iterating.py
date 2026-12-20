@@ -16,6 +16,11 @@ def pop_obsolete(mapping):
             mapping.pop(key)  # ruleid: python-mutate-dict-while-iterating
 
 
+def clear_mapping(mapping):
+    for key in mapping:
+        mapping.clear()  # ruleid: python-mutate-dict-while-iterating
+
+
 def update_after_snapshot(mapping):
     additions = {}
     for key in list(mapping):

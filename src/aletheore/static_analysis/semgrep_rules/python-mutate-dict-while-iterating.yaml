@@ -22,3 +22,13 @@ rules:
           - pattern-inside: |
               for $ITER in $MAPPING:
                 ...
+      - patterns:
+          - pattern: $MAPPING.popitem()
+          - pattern-inside: |
+              for $ITER in $MAPPING:
+                ...
+      - patterns:
+          - pattern: $MAPPING.clear()
+          - pattern-inside: |
+              for $ITER in $MAPPING:
+                ...

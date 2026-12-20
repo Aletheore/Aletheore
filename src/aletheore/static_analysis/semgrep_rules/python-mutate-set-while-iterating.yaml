@@ -27,3 +27,8 @@ rules:
           - pattern-inside: |
               for $ITEM in $VALUES:
                 ...
+      - patterns:
+          - pattern: $VALUES.clear()
+          - pattern-inside: |
+              for $ITEM in $VALUES:
+                ...
