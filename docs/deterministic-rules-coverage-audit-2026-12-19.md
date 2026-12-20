@@ -1592,6 +1592,18 @@ Simple local collection and view aliases also pass positive fixtures, while
 mutating a distinct output mapping remains quiet. A set alias fixture also
 passes the same full-catalog fixture replay.
 
+### Python parser recursion handling (Q2)
+
+Expanded the missing-`RecursionError` rule to cover `json.load`, common YAML
+load variants, and `toml`/`tomli`/`tomllib` load and loads APIs, alongside
+existing JSON/YAML/TOML string parsing. Added positive fixtures for JSON file
+loading, TOML file loading, and YAML `full_load`; the existing caught-
+`RecursionError` function remains a safe control. This remains a syntax-level
+hint and does not prove that the parsed value is deeply nested or untrusted.
+
+The full Semgrep fixture replay passed (**1 passed**) with all marked lines
+matching. The full 13-test deterministic catalog module is being rerun.
+
 ### Cross-file taint and rule maturity status
 
 The shipped Semgrep OSS engine performs taint analysis within a single file
