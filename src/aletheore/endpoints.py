@@ -9148,6 +9148,11 @@ def _add_extra_framework_routes(endpoints: list[dict], repo_path: Path, source_p
     seen = {(e.get("method"), str(e.get("path", "")).rstrip("/"), e.get("file")) for e in endpoints}
     # the default `controller/action` route of a Yii2 action is only the answer when the application lists no URL rules of its own
     yii_rules = any(str(e.get("framework", "")).startswith("yii") for e in endpoints)
+    # `server/api/x.get.ts` is a route only in a Nitro (or h3) project; Nuxt projects are listed by their own rule
+    nitro_repo = any(
+        p.name.startswith("nitro.config") or (p.name == "package.json" and re.search(rb'"(?:nitropack|nitro|h3)"', read_bytes_or_none(p) or b""))
+        for p in repo_path.glob("*") if p.is_file()
+    )
     for path in source_paths:
         if not _extra_wants(path.suffix):
             continue
@@ -9162,7 +9167,7 @@ def _add_extra_framework_routes(endpoints: list[dict], repo_path: Path, source_p
         rel = _rel(repo_path, path)
         for entry in extract_extra_routes(data.decode(errors="replace"), rel, path.suffix):
             key = (entry["method"], entry["path"].rstrip("/"), entry["file"])
-            if key in seen or (yii_rules and entry["framework"] == "yii2"):
+            if key in seen or (yii_rules and entry["framework"] == "yii2") or (entry["framework"] == "nitro" and not nitro_repo):
                 continue
             seen.add(key)
             endpoints.append(entry)

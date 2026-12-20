@@ -103,6 +103,8 @@ def test_framework_routes_are_listed(tmp_path, name):
     rel, content, expected = SNIPPETS[name]
     path = tmp_path / rel
     path.parent.mkdir(parents=True, exist_ok=True)
+    if name.startswith("nitro"):
+        (tmp_path / "nitro.config.ts").write_text("export default defineNitroConfig({})\n")
     path.write_text(content)
     found = {(e["method"], e["path"].rstrip("/") or "/") for e in map_api_endpoints(tmp_path)["endpoints"]}
     for method, route in expected:
