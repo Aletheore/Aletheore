@@ -1381,3 +1381,12 @@ fixed destinations and paths, and HTML-cleaned responses. Vapor documents
 `req.content.decode(MyPayload.self)` as its synchronous request-body decoding
 API ([upgrade guide](https://docs.vapor.codes/upgrading/)). This models string
 bodies; it does not claim to track fields of arbitrary decoded structs.
+
+### Go SQL driver sinks
+
+The Go SQL rule now recognizes SQLx `Queryx`, `QueryRowx`, `NamedQuery`, and
+`NamedExec`, PostgreSQL context-first `Query`/`QueryRow`/`Exec`/`Prepare`, and
+GORM `Raw`. The expanded patterns keep the SQL argument distinct from bound
+values. Driver fixtures cover unsafe request-derived query strings and quiet
+placeholder-bound controls. These APIs are documented by [pgxpool](https://pkg.go.dev/github.com/jackc/pgx/v5/pgxpool),
+[SQLX](https://jmoiron.github.io/sqlx/), and [GORM](https://gorm.io/docs/sql_builder.html).

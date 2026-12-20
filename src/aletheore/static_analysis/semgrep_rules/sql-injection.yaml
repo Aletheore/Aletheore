@@ -327,29 +327,114 @@ rules:
     pattern-sinks:
       - pattern-either:
           - patterns:
-              - pattern: $DB.Query($SQL)
+              - pattern: $DB.Query($SQL, ...)
               - pattern-not: $DB.Query("...", ...)
+              - pattern-not-inside: |
+                  func $HANDLER(..., $DB *pgxpool.Pool, ...) {
+                    ...
+                  }
+              - pattern-not-inside: |
+                  func $HANDLER(..., $DB *pgx.Conn, ...) {
+                    ...
+                  }
+              - pattern-not-inside: |
+                  func $HANDLER(..., $DB pgx.Tx, ...) {
+                    ...
+                  }
           - patterns:
-              - pattern: $DB.QueryContext($DBCTX, $SQL)
+              - pattern: $DB.QueryContext($DBCTX, $SQL, ...)
               - pattern-not: $DB.QueryContext($DBCTX, "...", ...)
           - patterns:
-              - pattern: $DB.Exec($SQL)
+              - pattern: $DB.Exec($SQL, ...)
               - pattern-not: $DB.Exec("...", ...)
+              - pattern-not-inside: |
+                  func $HANDLER(..., $DB *pgxpool.Pool, ...) {
+                    ...
+                  }
+              - pattern-not-inside: |
+                  func $HANDLER(..., $DB *pgx.Conn, ...) {
+                    ...
+                  }
+              - pattern-not-inside: |
+                  func $HANDLER(..., $DB pgx.Tx, ...) {
+                    ...
+                  }
           - patterns:
-              - pattern: $DB.ExecContext($DBCTX, $SQL)
+              - pattern: $DB.ExecContext($DBCTX, $SQL, ...)
               - pattern-not: $DB.ExecContext($DBCTX, "...", ...)
           - patterns:
-              - pattern: $DB.QueryRow($SQL)
+              - pattern: $DB.QueryRow($SQL, ...)
               - pattern-not: $DB.QueryRow("...", ...)
+              - pattern-not-inside: |
+                  func $HANDLER(..., $DB *pgxpool.Pool, ...) {
+                    ...
+                  }
+              - pattern-not-inside: |
+                  func $HANDLER(..., $DB *pgx.Conn, ...) {
+                    ...
+                  }
+              - pattern-not-inside: |
+                  func $HANDLER(..., $DB pgx.Tx, ...) {
+                    ...
+                  }
           - patterns:
-              - pattern: $DB.QueryRowContext($DBCTX, $SQL)
+              - pattern: $DB.QueryRowContext($DBCTX, $SQL, ...)
               - pattern-not: $DB.QueryRowContext($DBCTX, "...", ...)
           - patterns:
-              - pattern: $DB.Prepare($SQL)
+              - pattern: $DB.Prepare($SQL, ...)
               - pattern-not: $DB.Prepare("...")
+              - pattern-not-inside: |
+                  func $HANDLER(..., $DB *pgxpool.Pool, ...) {
+                    ...
+                  }
+              - pattern-not-inside: |
+                  func $HANDLER(..., $DB *pgx.Conn, ...) {
+                    ...
+                  }
+              - pattern-not-inside: |
+                  func $HANDLER(..., $DB pgx.Tx, ...) {
+                    ...
+                  }
           - patterns:
-              - pattern: $DB.PrepareContext($DBCTX, $SQL)
+              - pattern: $DB.PrepareContext($DBCTX, $SQL, ...)
               - pattern-not: $DB.PrepareContext($DBCTX, "...")
+          # Common Go SQL driver extensions and PostgreSQL pool calls accept
+          # the SQL statement as the first argument after context.
+          - patterns:
+              - pattern: $DB.Queryx($SQL, ...)
+              - focus-metavariable: $SQL
+          - patterns:
+              - pattern: $DB.QueryRowx($SQL, ...)
+              - focus-metavariable: $SQL
+          - patterns:
+              - pattern: $DB.NamedQuery($SQL, ...)
+              - focus-metavariable: $SQL
+          - patterns:
+              - pattern: $DB.NamedExec($SQL, ...)
+              - focus-metavariable: $SQL
+          - patterns:
+              - pattern: $DB.Raw($SQL, ...)
+              - focus-metavariable: $SQL
+      - patterns:
+          - pattern-either:
+              - pattern: $DB.Query($DBCTX, $SQL, ...)
+              - pattern: $DB.QueryRow($DBCTX, $SQL, ...)
+              - pattern: $DB.Exec($DBCTX, $SQL, ...)
+              - pattern: $DB.Prepare($DBCTX, $NAME, $SQL)
+          - focus-metavariable: $SQL
+          - pattern-either:
+              - pattern-inside: |
+                  func $HANDLER(..., $DB *pgxpool.Pool, ...) {
+                    ...
+                  }
+              - pattern-inside: |
+                  func $HANDLER(..., $DB *pgx.Conn, ...) {
+                    ...
+                  }
+              - pattern-inside: |
+                  func $HANDLER(..., $DB pgx.Tx, ...) {
+                    ...
+                  }
     # Atoi/ParseInt yield integer values even though they also return an error.
     # The side-effect sanitizer covers the assigned numeric value; Itoa emits
     # only a decimal representation of that value.

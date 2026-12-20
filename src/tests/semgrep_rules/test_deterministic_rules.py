@@ -207,6 +207,7 @@ CASES = [
     ("sql-injection-javascript-hint", "sql-injection/javascript.js"),
     ("sql-injection-typescript-hint", "sql-injection/typescript.ts"),
     ("sql-injection-go-hint", "sql-injection/go.go"),
+    ("sql-injection-go-hint", "sql-injection/go-drivers.go"),
     ("sql-injection-go-hint", "sql-injection/go-gin-context.go"),
     ("sql-injection-rust-hint", "sql-injection/rust.rs"),
     ("sql-injection-rust-hint", "sql-injection/rust-web-frameworks.rs"),
