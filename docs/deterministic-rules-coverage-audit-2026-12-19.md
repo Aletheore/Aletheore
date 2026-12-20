@@ -1579,9 +1579,9 @@ assignments, which Python permits without invalidating iteration; that broader
 pattern was removed after the fixture gate exposed the false positive. These
 rules cover dictionary `del`/`pop`/`popitem`/`clear` while iterating directly,
 through `keys()`, `items()`, and `values()` views, or through a simple local
-alias of the collection or one of those views, plus set
-`remove`/`discard`/`pop`/`clear` forms from Q15. They do not claim to detect
-every mutation method or alias flow.
+alias of the collection or one of those views. Set `remove`/`discard`/`pop`/
+`clear` forms are covered directly and through a simple local alias. These
+rules do not claim to detect every mutation method or alias flow.
 
 The deterministic rule fixture replay passed (**1 passed**) after narrowing.
 The full catalog test module passed (**13 tests**) after adding the set rule
@@ -1589,7 +1589,8 @@ and updating the catalog count assertion from 465 to 466. Ruff and
 `git diff --check` passed. A second full-catalog fixture replay passed after
 adding `popitem()` and `clear()` cases and direct dictionary view loops.
 Simple local collection and view aliases also pass positive fixtures, while
-mutating a distinct output mapping remains quiet.
+mutating a distinct output mapping remains quiet. A set alias fixture also
+passes the same full-catalog fixture replay.
 
 ### Cross-file taint and rule maturity status
 

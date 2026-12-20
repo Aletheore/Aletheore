@@ -32,3 +32,14 @@ rules:
           - pattern-inside: |
               for $ITEM in $VALUES:
                 ...
+      - patterns:
+          - pattern-either:
+              - pattern: $VALUES.remove(...)
+              - pattern: $VALUES.discard(...)
+              - pattern: $VALUES.pop()
+              - pattern: $VALUES.clear()
+          - pattern-inside: |
+              $ALIAS = $VALUES
+              ...
+              for $ITEM in $ALIAS:
+                ...
