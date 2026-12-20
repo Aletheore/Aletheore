@@ -231,6 +231,7 @@ CASES = [
     ("sql-injection-c-hint", "sql-injection/c.c"),
     ("sql-injection-cpp-hint", "sql-injection/cpp.cpp"),
     ("sql-injection-csharp-hint", "sql-injection/csharp.cs"),
+    ("sql-injection-csharp-hint", "sql-injection/csharp-request-body.cs"),
     ("sql-injection-swift-hint", "sql-injection/swift.swift"),
     ("sql-injection-swift-hint", "swift-request-body-taint.swift"),
     ("sql-injection-dynamic-sql-execute-immediate-hint", "sql-injection/dynamic-sql.sql"),

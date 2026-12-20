@@ -1430,3 +1430,8 @@ Fixtures pair each unsafe use with a bound SQL query, fixed URL/path, or cleaned
 HTML response. The complete catalog passed (13 tests). Its outer Semgrep
 subprocess budget is now 120 seconds because repeated full-catalog runs varied
 from about 38 to 74 seconds locally; the per-rule timeout remains 10 seconds.
+
+C# SQL taint now models fields on typed ASP.NET MVC `[FromBody]` parameters.
+Dynamic SQL reaching `FromSqlRaw` is positive, while the same field passed as
+an interpolated-query argument remains quiet. The full deterministic catalog
+passed (13 tests).

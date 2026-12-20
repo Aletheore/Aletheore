@@ -1026,6 +1026,12 @@ rules:
           - pattern: Request.Query[$KEY]
           - pattern: Request.Form[$KEY]
           - pattern: $REQ.QueryString[$KEY]
+      - patterns:
+          - pattern: $PARAM.$FIELD
+          - pattern-inside: |
+              $RETURN $HANDLER(..., [FromBody] $TYPE $PARAM, ...) {
+                ...
+              }
     pattern-sinks:
       - pattern-either:
           - pattern: $DB.FromSqlRaw($SQL)
