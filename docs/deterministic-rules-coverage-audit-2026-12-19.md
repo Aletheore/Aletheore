@@ -2497,3 +2497,9 @@ complete.
 - Added a Java adapter using resolved Aletheore call edges. It seeds Spring/JAX-RS-style request parameters and route-template handler arguments, transfers explicit values through resolved local calls, and recognizes dynamic SQL at common JDBC/JPA sink methods.
 - Added positive, parameterized-query control, and route-annotation/dataflow integration tests. The focused graph-taint module passes 18 tests across Python, JavaScript, TypeScript, and Java.
 - Java coverage remains bounded to explicit argument transfer and simple local assignments. Field/alias mutation, framework-specific sanitizer models, async/callback paths, and broader SQL API validation remain open. The remaining supported languages also need native adapters.
+
+### Aletheore-native C# cross-file SQL candidates (2026-12-21)
+
+- Added a C# adapter over resolved Aletheore call edges. It seeds route-template and ASP.NET binding-attribute parameters, transfers explicit values through local calls, and checks dynamic raw SQL API arguments.
+- Positive flow, raw SQL parameter control, and orchestrator/dataflow integration tests cover the adapter. Graph-taint tests pass for Python, JavaScript, TypeScript, Java, and C#.
+- C# handling remains limited to explicit parameters and simple local assignments. `SqlCommand` property/constructor-based execution, alias/field mutation, broad framework source/sanitizer semantics, and held-out validation remain open. Other supported languages still need native adapters.

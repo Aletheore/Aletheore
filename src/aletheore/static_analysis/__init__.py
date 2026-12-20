@@ -383,12 +383,14 @@ def annotate_route_reachable_findings(
         from aletheore.static_analysis.graph_taint import find_python_graph_sql_candidates
         from aletheore.static_analysis.graph_taint_javascript import find_javascript_graph_sql_candidates
         from aletheore.static_analysis.graph_taint_java import find_java_graph_sql_candidates
+        from aletheore.static_analysis.graph_taint_csharp import find_csharp_graph_sql_candidates
 
         python_candidates, graph_taint_skips = find_python_graph_sql_candidates(repo_path, call_graph, endpoints)
         javascript_candidates, javascript_skips = find_javascript_graph_sql_candidates(repo_path, call_graph, endpoints)
         java_candidates, java_skips = find_java_graph_sql_candidates(repo_path, call_graph, endpoints)
-        candidates = [*python_candidates, *javascript_candidates, *java_candidates]
-        graph_taint_skips.extend([*javascript_skips, *java_skips])
+        csharp_candidates, csharp_skips = find_csharp_graph_sql_candidates(repo_path, call_graph, endpoints)
+        candidates = [*python_candidates, *javascript_candidates, *java_candidates, *csharp_candidates]
+        graph_taint_skips.extend([*javascript_skips, *java_skips, *csharp_skips])
         if candidates:
             findings.extend(candidates)
             static_analysis["findings"] = _deduplicate_graph_candidates(findings)

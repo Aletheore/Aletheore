@@ -1,0 +1,264 @@
+"""Bounded Aletheore-native C# cross-file SQL candidates."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from tree_sitter import Parser
+
+from aletheore.call_edges.model import CallEdge, CallGraph
+from aletheore.safe_io import read_bytes_or_none
+from aletheore.scanner.graph import CSHARP_LANGUAGE, _iter_source_files
+from aletheore.static_analysis.graph_taint import (
+    _Function,
+    _MAX_AST_NODES_PER_FILE,
+    _MAX_CALL_EDGES,
+    _MAX_FLOW_STATES,
+    _MAX_PYTHON_FILE_BYTES,
+    _MAX_PYTHON_FILES,
+    _SQL_LITERAL,
+    _contains_identifier,
+    _route_parameter_names,
+    _route_functions,
+    _text,
+    _walk,
+)
+
+_CSHARP_FUNCTIONS = {"method_declaration", "constructor_declaration"}
+_CSHARP_SOURCE = re.compile(
+    r"(?:\b(?:request|req|httpRequest)\s*\.\s*(?:Query|Form|RouteValues|Headers|Body)\b"
+    r"|\bHttpContext\s*\.\s*Request\s*\.\s*(?:Query|Form|RouteValues|Headers|Body)\b)",
+    re.IGNORECASE,
+)
+_CSHARP_ANNOTATED_SOURCE = re.compile(r"\[(?:FromQuery|FromRoute|FromForm|FromHeader|FromBody)\b")
+_CSHARP_SQL_SINKS = {"ExecuteSqlRaw", "FromSqlRaw", "ExecuteSqlCommand", "ExecuteSqlCommandAsync", "SqlQueryRaw"}
+_CSHARP_SANITIZERS = {"Parse", "TryParse", "ToInt32", "ToInt64", "ToDecimal", "ToDouble", "ToSingle"}
+
+
+def _csharp_name(node, source: bytes) -> str:
+    name = node.child_by_field_name("name")
+    if name is not None:
+        return _text(source, name)
+    function = node.child_by_field_name("function")
+    if function is not None:
+        candidate = function.child_by_field_name("name")
+        if candidate is not None:
+            return _text(source, candidate)
+        return _text(source, function).rsplit(".", 1)[-1]
+    return ""
+
+
+def _csharp_qualified_name(node, source: bytes) -> str:
+    parts = [_csharp_name(node, source)]
+    current = node.parent
+    while current is not None:
+        if current.type in {"class_declaration", "struct_declaration", "record_declaration", "record_struct_declaration", "interface_declaration"}:
+            name = current.child_by_field_name("name")
+            if name is not None:
+                parts.append(_text(source, name))
+        current = current.parent
+    return ".".join(reversed([part for part in parts if part]))
+
+
+def _csharp_parameters(node, source: bytes) -> tuple[str, ...]:
+    params = node.child_by_field_name("parameters")
+    if params is None:
+        params = next((child for child in node.named_children if child.type == "parameter_list"), None)
+    if params is None:
+        return ()
+    return tuple(
+        _text(source, name)
+        for parameter in params.named_children
+        if parameter.type == "parameter"
+        and (name := parameter.child_by_field_name("name")) is not None
+        and name.type == "identifier"
+    )
+
+
+def _csharp_functions(repo_path: Path):
+    indexed: dict[tuple[str, str], list[_Function]] = {}
+    skipped: list[dict] = []
+    parser = Parser(CSHARP_LANGUAGE)
+    files_seen = 0
+    for path in _iter_source_files(repo_path):
+        if path.suffix != ".cs":
+            continue
+        files_seen += 1
+        relative = path.relative_to(repo_path).as_posix()
+        if files_seen > _MAX_PYTHON_FILES:
+            skipped.append({"reason": f"C# graph-taint pass reached its {_MAX_PYTHON_FILES}-file limit"})
+            break
+        source = read_bytes_or_none(path, max_bytes=_MAX_PYTHON_FILE_BYTES)
+        if source is None:
+            skipped.append({"path": relative, "reason": "C# file was unreadable or exceeded the graph-taint size limit"})
+            continue
+        tree = parser.parse(source)
+        if tree.root_node.has_error:
+            skipped.append({"path": relative, "reason": "C# file did not parse cleanly for graph-taint analysis"})
+            continue
+        if sum(1 for _ in _walk(tree.root_node)) > _MAX_AST_NODES_PER_FILE:
+            skipped.append({"path": relative, "reason": f"C# AST exceeded its {_MAX_AST_NODES_PER_FILE}-node graph-taint limit"})
+            continue
+        for node in _walk(tree.root_node):
+            if node.type not in _CSHARP_FUNCTIONS:
+                continue
+            body = node.child_by_field_name("body")
+            scoped = tuple(_walk(body)) if body is not None else ()
+            fn = _Function(
+                relative, _csharp_qualified_name(node, source), node.start_point[0] + 1,
+                node, source, _csharp_parameters(node, source),
+                tuple(sorted((item for item in scoped if item.type in {"variable_declaration", "assignment_expression"}), key=lambda item: item.start_byte)),
+                tuple(sorted((item for item in scoped if item.type == "invocation_expression"), key=lambda item: item.start_byte)),
+            )
+            indexed.setdefault(fn.key, []).append(fn)
+    return indexed, skipped
+
+
+def _csharp_is_source(node, source: bytes) -> bool:
+    return bool(_CSHARP_SOURCE.search(_text(source, node)))
+
+
+def _csharp_is_sanitized(node, source: bytes) -> bool:
+    if node.type != "invocation_expression":
+        return False
+    function = node.child_by_field_name("function")
+    name = _csharp_name(node, source)
+    return name in _CSHARP_SANITIZERS and _text(source, function).split(".", 1)[0] in {"int", "Int32", "long", "Int64", "decimal", "Decimal", "Convert"}
+
+
+def _csharp_arguments(node):
+    arguments = node.child_by_field_name("arguments")
+    if arguments is None:
+        arguments = next((child for child in node.named_children if child.type == "argument_list"), None)
+    return list(arguments.named_children) if arguments is not None else []
+
+
+def _csharp_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None) -> set[str]:
+    names = set(seeds)
+    for item in function.assignments:
+        if before_byte is not None and item.start_byte >= before_byte:
+            break
+        if item.type == "variable_declaration":
+            declarations = [node for node in _walk(item) if node.type == "variable_declarator"]
+        else:
+            declarations = [item]
+        for assignment in declarations:
+            left = assignment.child_by_field_name("left") or assignment.child_by_field_name("name")
+            right = assignment.child_by_field_name("right") or assignment.child_by_field_name("value")
+            if left is None or right is None or left.type != "identifier":
+                continue
+            name = _text(function.source, left)
+            if _csharp_is_sanitized(right, function.source):
+                names.discard(name)
+            elif _csharp_is_source(right, function.source) or _contains_identifier(right, function.source, names):
+                names.add(name)
+            else:
+                names.discard(name)
+    return names
+
+
+def _csharp_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
+    if _csharp_name(call, function.source) not in _CSHARP_SQL_SINKS:
+        return False
+    args = _csharp_arguments(call)
+    if not args:
+        return False
+    query = args[0]
+    if _csharp_is_sanitized(query, function.source):
+        return False
+    if not (_csharp_is_source(query, function.source) or _contains_identifier(query, function.source, tainted)):
+        return False
+    return any(node.type in {"string_literal", "interpolated_string_expression", "string_content"} and _SQL_LITERAL.search(_text(function.source, node)) for node in _walk(query))
+
+
+def _csharp_edge_call(function: _Function, edge: CallEdge):
+    possible = []
+    for call in function.calls:
+        if call.start_point[0] + 1 != edge.line or _csharp_name(call, function.source) != edge.callee.rsplit(".", 1)[-1]:
+            continue
+        function_node = call.child_by_field_name("function")
+        name_node = function_node.child_by_field_name("name") if function_node is not None else None
+        if edge.col and name_node is not None and name_node.start_point[1] != edge.col:
+            continue
+        possible.append(call)
+    return possible[0] if len(possible) == 1 else None
+
+
+def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, endpoints: list[dict]) -> tuple[list[dict], list[dict]]:
+    if call_graph is None:
+        return [], [{"reason": "Aletheore call graph is unavailable for C# graph-taint analysis"}]
+    if "csharp" in set(getattr(call_graph, "failed_languages", ())):
+        return [], [{"reason": "Aletheore C# call-graph extraction failed"}]
+    edges = [edge for edge in call_graph.edges if edge.confidence == "resolved"]
+    if len(edges) > _MAX_CALL_EDGES:
+        return [], [{"reason": f"C# graph-taint pass exceeded its {_MAX_CALL_EDGES}-edge limit"}]
+    functions, skipped = _csharp_functions(repo_path)
+    unique = {key: values[0] for key, values in functions.items() if len(values) == 1}
+    outgoing: dict[tuple[str, str], list[CallEdge]] = {}
+    for edge in edges:
+        outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
+    findings: list[dict] = []
+    seen = set()
+    states_seen = set()
+    for root in _route_functions(functions, endpoints):
+        body = root.node.child_by_field_name("body")
+        sources = [node for node in _walk(body) if node.type in {"invocation_expression", "member_access_expression", "element_access_expression"} and _csharp_is_source(node, root.source)] if body is not None else []
+        route_params = _route_parameter_names(root, endpoints)
+        annotated = set()
+        params = root.node.child_by_field_name("parameters")
+        if params is not None:
+            for parameter in params.named_children:
+                name = parameter.child_by_field_name("name")
+                if name is not None and _CSHARP_ANNOTATED_SOURCE.search(_text(root.source, parameter)):
+                    annotated.add(_text(root.source, name))
+        seeds = route_params | annotated
+        if not sources and not seeds:
+            continue
+        source_line = min((node.start_point[0] + 1 for node in sources), default=root.line)
+        pending: list[tuple[_Function, frozenset[str], tuple[dict, ...]]] = [(root, frozenset(seeds), ())]
+        while pending and len(states_seen) < _MAX_FLOW_STATES:
+            current, seed_names, hops = pending.pop()
+            state = (current.key, seed_names, root.path, source_line)
+            if state in states_seen:
+                continue
+            states_seen.add(state)
+            if current.path != root.path or any(hop["file"] != root.path for hop in hops):
+                for sink in current.calls:
+                    tainted = _csharp_tainted_names_at(current, set(seed_names), sink.start_byte)
+                    if not _csharp_is_sql_sink(current, sink, tainted):
+                        continue
+                    line = sink.start_point[0] + 1
+                    identity = (current.path, line, root.path, source_line)
+                    if identity in seen:
+                        continue
+                    seen.add(identity)
+                    findings.append({
+                        "tool": "aletheore_graph", "rule_id": "csharp-graph-cross-file-sql-injection",
+                        "rule_name": "Request input may reach dynamic SQL through a resolved cross-file call path",
+                        "severity": "info", "type": "vulnerability", "category": "security", "cwe": ["CWE-89"],
+                        "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
+                        "request_input_flow": True, "path": current.path, "line": line,
+                        "message": "Request-derived C# input reaches dynamic SQL through Aletheore's resolved cross-file call graph; use query parameters.",
+                        "flow_source": {"file": root.path, "line": source_line}, "flow_hops": list(hops),
+                    })
+            for edge in outgoing.get(current.key, ()):
+                target = unique.get((edge.callee_file, edge.callee))
+                if target is None or target.line != edge.callee_line:
+                    continue
+                call = _csharp_edge_call(current, edge)
+                if call is None:
+                    continue
+                args = _csharp_arguments(call)
+                tainted = _csharp_tainted_names_at(current, set(seed_names), call.start_byte)
+                transferred = {
+                    parameter for index, parameter in enumerate(target.parameters)
+                    if index < len(args) and not _csharp_is_sanitized(args[index], current.source)
+                    and (_csharp_is_source(args[index], current.source) or _contains_identifier(args[index], current.source, tainted))
+                }
+                if transferred:
+                    pending.append((target, frozenset(transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
+        if len(states_seen) >= _MAX_FLOW_STATES:
+            skipped.append({"reason": f"C# graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
+            break
+    return findings, skipped
