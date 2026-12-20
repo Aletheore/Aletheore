@@ -447,6 +447,7 @@ def annotate_route_reachable_findings(
                             "python-graph-cross-file-ssrf",
                             "javascript-graph-cross-file-ssrf",
                             "java-graph-cross-file-ssrf",
+                            "go-graph-cross-file-ssrf",
                         }
                         else "request-input-to-sql"
                     ),

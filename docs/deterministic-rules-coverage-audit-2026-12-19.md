@@ -2654,3 +2654,14 @@ fixed destinations stay quiet. Java positive and safe-control cases pass with
 the graph-taint, shared-model, and orchestrator selection (**116 passed**).
 Ruff and `git diff --check` pass. This bounded hint does not model redirects,
 DNS/IP resolution, destination allowlists, or all Java HTTP clients.
+
+### Aletheore-native cross-file Go SSRF candidates (2026-12-21)
+
+Go route-parameter values now flow across resolved calls into `net/http`
+`Get`, `Post`, `PostForm`, `NewRequest`, and `NewRequestWithContext` URL
+arguments. Findings carry CWE-918 and are exported as
+`request-input-to-ssrf` dataflow paths. Positive and fixed-URL Go cases pass
+with the Python, JavaScript/TypeScript, Java, graph-model, and orchestrator
+selection (**118 passed**); Ruff and `git diff --check` pass. This does not
+follow `http.Client.Do` request objects or validate redirect, DNS, IP, or
+allowlist behavior.

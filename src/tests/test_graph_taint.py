@@ -618,6 +618,41 @@ def test_go_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     assert finding["path"] == "db/db.go"
 
 
+def test_go_graph_taint_follows_route_parameter_to_cross_file_ssrf(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(target string) { db.Fetch(target) }\n',
+        'import "net/http"\nfunc Fetch(url string) { http.Get(url) }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/proxy/{target}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "go-graph-cross-file-ssrf"
+    assert finding["cwe"] == ["CWE-918"]
+    assert finding["path"] == "db/db.go" and finding["line"] == 3
+
+
+def test_go_graph_taint_keeps_fixed_outbound_url_quiet(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(target string) { db.Fetch(target) }\n',
+        'import "net/http"\nfunc Fetch(_url string) { http.Get("https://api.example.test/status") }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/proxy/{target}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
 def test_go_graph_taint_keeps_parameterized_query_quiet(tmp_path):
     repo = _go_repo(
         tmp_path,

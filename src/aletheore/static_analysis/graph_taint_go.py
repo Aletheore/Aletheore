@@ -27,6 +27,7 @@ from aletheore.static_analysis.graph_taint_models import is_numeric_sanitizer, r
 
 _GO_FUNCTIONS = {"function_declaration", "method_declaration"}
 _GO_SQL_SINKS = {"Query", "QueryContext", "QueryRow", "QueryRowContext", "Exec", "ExecContext", "Prepare", "PrepareContext", "Raw"}
+_GO_HTTP_METHODS = {"Get", "Post", "PostForm"}
 
 
 def _go_function_name(node, source: bytes) -> str:
@@ -175,6 +176,24 @@ def _go_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
     return any(node.type in {"interpreted_string_literal", "raw_string_literal"} and _SQL_LITERAL.search(_text(function.source, node)) for node in _walk(query))
 
 
+def _go_is_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
+    function_node = call.child_by_field_name("function")
+    qualified = _text(function.source, function_node)
+    name = _go_call_name(call, function.source)
+    if qualified.startswith("http.") and name in _GO_HTTP_METHODS:
+        url_index = 0
+    elif qualified.startswith("http.") and name == "NewRequest":
+        url_index = 1
+    elif qualified.startswith("http.") and name == "NewRequestWithContext":
+        url_index = 2
+    else:
+        return False
+    args = _go_arguments(call)
+    return len(args) > url_index and not _go_is_sanitized(args[url_index], function.source) and (
+        _go_is_source(args[url_index], function.source) or _contains_identifier(args[url_index], function.source, tainted)
+    )
+
+
 def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, endpoints: list[dict]) -> tuple[list[dict], list[dict]]:
     if call_graph is None:
         return [], [{"reason": "Aletheore call graph is unavailable for Go graph-taint analysis"}]
@@ -208,20 +227,30 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
             if current.path != root.path or any(hop["file"] != root.path for hop in hops):
                 for sink in current.calls:
                     tainted = _go_tainted_names_at(current, set(seed_names), sink.start_byte)
-                    if not _go_is_sql_sink(current, sink, tainted):
+                    sql_flow = _go_is_sql_sink(current, sink, tainted)
+                    ssrf_flow = _go_is_ssrf_sink(current, sink, tainted)
+                    if not sql_flow and not ssrf_flow:
                         continue
                     line = sink.start_point[0] + 1
-                    identity = (current.path, line, root.path, source_line)
+                    rule_id = "go-graph-cross-file-ssrf" if ssrf_flow else "go-graph-cross-file-sql-injection"
+                    identity = (current.path, line, root.path, source_line, rule_id)
                     if identity in seen:
                         continue
                     seen.add(identity)
                     findings.append({
-                        "tool": "aletheore_graph", "rule_id": "go-graph-cross-file-sql-injection",
-                        "rule_name": "Request input may reach dynamic SQL through a resolved cross-file call path",
-                        "severity": "info", "type": "vulnerability", "category": "security", "cwe": ["CWE-89"],
+                        "tool": "aletheore_graph", "rule_id": rule_id,
+                        "rule_name": (
+                            "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
+                            if ssrf_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                        ),
+                        "severity": "info", "type": "vulnerability", "category": "security",
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
-                        "message": "Request-derived Go input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters.",
+                        "message": (
+                            "Request-derived Go input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
+                            if ssrf_flow else "Request-derived Go input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
+                        ),
                         "flow_source": {"file": root.path, "line": source_line}, "flow_hops": list(hops),
                     })
             for edge in outgoing.get(current.key, ()):
