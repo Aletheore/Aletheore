@@ -2030,6 +2030,14 @@ tests in 191.06 seconds. The broader deterministic, taint, Java precision,
 path-containment, Joern, and dependency regression selection passed 187 tests
 in 344.59 seconds. The added Rust/Swift bound-query controls passed separately.
 
+Rust request values now also follow unique helper calls into the first
+argument of the resolved `std::process::Command::new` constructor, identifying
+request-controlled executable selection as a CWE-78 candidate. An exported-
+CPG test distinguishes that standard API from an unrelated custom `new`
+method. The synthetic CPG extraction module passed five tests. Live Rust Joern
+integration is not verified in this environment because the optional Joern
+tools are unavailable.
+
 ### OWASP Java SQL precision after proof-based filtering (2026-12-20)
 
 A fresh Semgrep 1.190.0 single-rule replay on OWASP Benchmark commit

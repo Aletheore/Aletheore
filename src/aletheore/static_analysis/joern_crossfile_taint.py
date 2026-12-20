@@ -670,7 +670,7 @@ def extract_csharp_request_sql_flows(export_dir: Path, repo_path: Path) -> list[
 
 
 def extract_rust_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dict]:
-    """Extract Axum/Actix request values into SQLx/Diesel/Rusqlite calls."""
+    """Extract Axum/Actix request values into SQL and process sinks."""
     return _extract_request_sql_flows(
         export_dir,
         repo_path,
@@ -678,9 +678,18 @@ def extract_rust_request_sql_flows(export_dir: Path, repo_path: Path) -> list[di
             r"\b(?:Query|Path|Json|Form|web::Query|web::Path|web::Json|web::Form)\s*(?:<[^>]+>)?\s*\("
             r"|\b(?:query|query_as|query_scalar|sql_query)\s*\(\s*format!\s*\(",
         ),
-        sink_names={"query", "query_as", "query_scalar", "sql_query", "execute", "load", "get_result", "first", "batch_execute"},
+        sink_names={"query", "query_as", "query_scalar", "sql_query", "execute", "load", "get_result", "first", "batch_execute", "new"},
         rule_id="rust-cross-file-sql-injection",
         rule_name="Rust web request input may reach dynamic SQL across files",
+        sink_argument_indexes={"new": {"1"}},
+        sink_kinds={
+            "new": (
+                "command",
+                "rust-cross-file-command-injection",
+                "Rust web request input may select a process executable across files",
+                "CWE-78",
+            ),
+        },
         require_sql_keyword=False,
     )
 
@@ -809,7 +818,8 @@ def _extract_request_sql_flows(
         )
         command_api = bool(re.search(
             r"(?:^|[.:/])(?:child_process|node:child_process)\.exec(?:sync)?$|"
-            r"(?:^|[.:/])(?:System\.Diagnostics\.)?Process\.Start(?:$|[:(])",
+            r"(?:^|[.:/])(?:System\.Diagnostics\.)?Process\.Start(?:$|[:(])|"
+            r"(?:^|[.:/])(?:std::process::)?Command(?:::|\.)new(?:$|[:(])",
             call.get("METHOD_FULL_NAME", ""),
             re.IGNORECASE,
         ))

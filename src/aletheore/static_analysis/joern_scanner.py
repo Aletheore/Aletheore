@@ -56,7 +56,7 @@ def _store_dataflow_paths(repo_path: Path, paths: list[dict]) -> None:
         "coverage": {
             **data.get("coverage", {}),
             "joern_paths_imported": len(paths),
-            "joern_scope": "Go HTTP-to-command; JavaScript/TypeScript request-to-shell; and C/C++/C#/Python/Java/JavaScript/TypeScript/Kotlin/PHP/Ruby/Rust/Swift request-to-SQL graph-reachable candidate flows",
+            "joern_scope": "Go HTTP-to-command; JavaScript/TypeScript request-to-shell; C# request-to-Process.Start arguments; Rust request-to-process executable selection; and C/C++/C#/Python/Java/JavaScript/TypeScript/Kotlin/PHP/Ruby/Rust/Swift request-to-SQL graph-reachable candidate flows",
         },
     }
     temporary = target.with_suffix(".json.tmp")
@@ -468,7 +468,7 @@ def _check_joern_csharp(repo_path: Path, timeout: int) -> dict:
 
 
 def _check_joern_rust(repo_path: Path, timeout: int) -> dict:
-    """Run Rust CPG export and expose request-to-SQL candidate flows."""
+    """Run Rust CPG export and expose request-to-SQL/process candidates."""
     from aletheore.static_analysis.joern_crossfile_taint import extract_rust_request_sql_flows
 
     return _check_joern_export(repo_path, timeout, language="Rust", frontend="rust", extractor=extract_rust_request_sql_flows, tool_label="Rust")
