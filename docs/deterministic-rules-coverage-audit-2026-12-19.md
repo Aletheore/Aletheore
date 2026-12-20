@@ -1435,3 +1435,29 @@ C# SQL taint now models fields on typed ASP.NET MVC `[FromBody]` parameters.
 Dynamic SQL reaching `FromSqlRaw` is positive, while the same field passed as
 an interpolated-query argument remains quiet. The full deterministic catalog
 passed (13 tests).
+
+### Cross-file taint and rule maturity status
+
+The shipped Semgrep OSS engine performs taint analysis within a single file
+and function; it does not provide cross-file interprocedural taint ([engine
+scope](https://docs.semgrep.dev/semgrep-code/semgrep-pro-engine-intro)). Aletheore's
+code graph is used for bounded route reachability annotations and for marking
+findings in graph-unreachable modules as hints. Those features provide context
+for findings but do not propagate taint across calls.
+
+The optional Joern integration also does not yet close this gap across the
+execution, and its other custom query is a Go cache-trust check. No Joern CLI
+or frontend is installed in the local validation environment, so expanding
+this integration cannot be claimed tested here. The next engine work needs
+language-specific source/sink models and multi-file vulnerable/fixed fixtures,
+then real frontend runs before any new cross-file finding is surfaced. Joern's
+[documented frontends](https://docs.joern.io/frontends/) can guide staged
+coverage, but the repository's current query is narrower than frontend
+availability.
+
+Rule maturity remains a separate requirement. LOW-confidence INFO hints stay
+non-blocking; neither planted vulnerability corpora nor development snapshots
+are held-out precision evidence. Promotion requires pinned repositories that
+were not used while tuning, deterministic sampling, and manual review of both
+alerts and safe code. No confidence promotion is justified by the current
+evidence.
