@@ -320,6 +320,56 @@ Java servlet XSS filtered result `05fc7ce52aa1e9ecc4ad8bc5ff7e12bf468d0d8d8209f0
 These focused runs are development evidence on the already inspected planted
 corpus, are not held out, and do not promote the rules out of INFO hint status.
 
+## Full catalog evaluation — PR #1942 head `0071a832` (2026-12-20)
+
+The then-current 464-rule catalog (`0071a832e8e7dd8d2e081428260fabd452268e24`;
+catalog SHA-256 `17467ebc26324f87301a1fede0fd7b32cc71e9f5c42657e61c3b40ada7302786`)
+was run with Semgrep OSS 1.177.0 against the same pinned 2,740-file Java
+benchmark. The scan used four jobs, a 10-second per-rule timeout,
+`--timeout-threshold 3`, and `--max-target-bytes 0` (no file-size cap). It
+completed in approximately 132 seconds with 79 applicable rules, 2,287
+findings, no scan errors or taint fixpoint timeouts, and all source files
+parsed. Scan JSON SHA-256:
+`f6483bbfd6eebba0032b730d902523c7bf35d4cb13c1668f8596d723725c6223`.
+
+The scorer considered 2,614 cases across 10 CWEs represented in both the
+benchmark labels and security rules; 126 cases were unscorable. A case is a
+true positive only when a security finding carries the case's expected CWE.
+
+| Case-level outcome | Count |
+| --- | ---: |
+| True positives | 495 |
+| False positives | 301 |
+| False negatives | 837 |
+| True negatives | 981 |
+| Precision | 62.2% |
+| Recall | 37.2% |
+| Specificity | 76.5% |
+| F1 | 46.5% |
+
+| CWE family | TP | FP | FN | TN | Precision | Recall |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| CWE-22 path traversal | 49 | 44 | 84 | 91 | 52.7% | 36.8% |
+| CWE-78 command injection | 46 | 49 | 80 | 76 | 48.4% | 36.5% |
+| CWE-79 XSS | 102 | 40 | 144 | 169 | 71.8% | 41.5% |
+| CWE-89 SQL injection | 227 | 137 | 45 | 95 | 62.4% | 83.5% |
+| CWE-90 LDAP injection | 4 | 4 | 23 | 28 | 50.0% | 14.8% |
+| CWE-327 weak crypto | 0 | 27 | 130 | 89 | 0.0% | 0.0% |
+| CWE-328 weak hash | 28 | 0 | 101 | 107 | 100.0% | 21.7% |
+| CWE-330 randomness | 0 | 0 | 218 | 275 | n/a | 0.0% |
+| CWE-614 cookie flags | 36 | 0 | 0 | 31 | 100.0% | 100.0% |
+| CWE-643 XPath injection | 3 | 0 | 12 | 20 | 100.0% | 20.0% |
+
+There were 801 comparable findings: 500 matched vulnerable cases and 301
+matched safe cases (finding-level precision 62.4%). The 796 unique
+rule/test-case pairs contained 495 vulnerable matches and 301 safe-case
+alerts. SQL injection is still a major noise source (137 safe cases), as are
+the structural command-injection hint (49) and path-traversal hint (44).
+Because this is the same inspected planted corpus, these counts are a
+development baseline only. They do not establish held-out or public-repository
+precision and do not justify promoting hints. Rule-level flow refinement and
+independent review remain necessary.
+
 ## Limits
 
 This is a controlled, planted benchmark, not a representative production-repository precision score. Its labels are per test case and CWE; a case-level label cannot establish that every individual alert on a vulnerable file is exploitable. Results for other CWEs, rules without CWE metadata, and non-security checks were excluded rather than guessed. The revised cookie rule was changed after inspecting this benchmark's safe cases, so the revised score is development evidence, not a held-out result. The precision target in the backlog still requires manually reviewed hits from public repositories; this score does not meet or claim that target.
