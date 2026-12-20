@@ -2192,3 +2192,18 @@ file, while a separate fixed-command sink stays quiet. The focused Joern CPG
 extraction suite passed (**11 tests**); Ruff and `git diff --check` passed.
 Live Joern integration remains unverified locally because Joern is not
 installed.
+
+### DAST CWE metadata for confirmed web/API outcomes (2026-12-20)
+
+The DAST engine now carries CWE metadata for three outcomes with direct
+evidence: a disallowed role receiving a successful response (CWE-862), an
+arbitrary origin reflected with credentialed browser reads (CWE-942), and a
+query probe causing an external redirect (CWE-601). The mappings follow
+MITRE's [missing authorization](https://cwe.mitre.org/data/definitions/862.html),
+[permissive cross-domain policy](https://cwe.mitre.org/data/definitions/942.html),
+and [untrusted URL redirection](https://cwe.mitre.org/data/definitions/601.html)
+descriptions. Informational reflection and missing-header observations remain
+unclassified because they do not establish those weaknesses. DAST SARIF now
+preserves the CWE on both rule metadata and results. All DAST tests passed
+(**96 tests**, including local HTTP integration); Ruff and `git diff --check`
+passed.

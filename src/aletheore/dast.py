@@ -63,6 +63,11 @@ _REDIRECT_PARAMETER_NAMES = {
     "callback", "continue", "destination", "next", "next_url", "redirect",
     "redirect_to", "redirect_uri", "return", "return_to", "return_url", "url",
 }
+_DAST_RULE_CWES = {
+    "authorization-boundary-violation": ["CWE-862"],
+    "cors-reflected-origin-credentials": ["CWE-942"],
+    "external-open-redirect": ["CWE-601"],
+}
 
 
 def _validate_dast_timeout(timeout: float) -> float:
@@ -100,6 +105,9 @@ def _finding(
     }
     if parameter is not None:
         finding["parameter"] = parameter
+    cwe = _DAST_RULE_CWES.get(rule_id)
+    if cwe:
+        finding["cwe"] = list(cwe)
     return finding
 
 
@@ -1603,12 +1611,16 @@ def dast_to_sarif(result: dict) -> dict:
             "id": rule_id,
             "name": rule_id.rsplit("/", 1)[-1],
             "shortDescription": {"text": f"Dynamic security check: {rule_id}"},
-            "properties": {"tags": ["security", "dynamic-analysis"]},
+            "properties": {
+                "tags": ["security", "dynamic-analysis"],
+                **({"cwe": _DAST_RULE_CWES[rule_id]} if rule_id in _DAST_RULE_CWES else {}),
+            },
         }
         for rule_id in rule_ids
     ]
     sarif_results = []
     for finding in findings:
+        cwe = finding.get("cwe") or _DAST_RULE_CWES.get(finding.get("rule_id"))
         finding_result = {
             "ruleId": finding.get("rule_id", "aletheore/dast"),
             "level": severity_level.get(finding.get("severity"), "note"),
@@ -1620,6 +1632,7 @@ def dast_to_sarif(result: dict) -> dict:
                 "evidence": finding.get("evidence"),
                 "hint": finding.get("hint", False),
                 "evidenceType": finding.get("evidence_type"),
+                **({"cwe": cwe} if cwe else {}),
             },
         }
         file_path = finding.get("file")
