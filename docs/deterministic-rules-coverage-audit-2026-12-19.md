@@ -2515,3 +2515,9 @@ complete.
 - Added PHP graph taint over resolved function and method edges. It recognizes request superglobals and request-object input patterns, seeds route-template handler arguments, and follows explicit PHP variable arguments into SQL query APIs.
 - Positive route-to-query, prepared-query control, and CLI dataflow integration tests were added. The PHP target lookup accounts for the extractor's unqualified method callee names while requiring a unique same-file definition.
 - This adapter does not yet model framework-specific request wrappers, query builders, aliases, prepared-statement execution sequences, or broad sanitizer behavior. The remaining supported languages and held-out validation remain outstanding.
+
+### Aletheore-native Ruby cross-file SQL candidates (2026-12-21)
+
+- Added Ruby graph taint over resolved method/function edges. It seeds route-template handler arguments, recognizes common Rails request parameter access, and follows explicit arguments into common dynamic SQL APIs.
+- Tests cover a route-to-query flow, a bound-query control, and CLI dataflow integration. The graph-taint, orchestrator, and Ruby call-edge selection passes 77 tests.
+- Ruby source and SQL API models remain incomplete for custom request wrappers, ActiveRecord query-builder chains, aliases, and sanitizer semantics. Remaining supported languages and held-out precision validation are still outstanding.

@@ -10,6 +10,7 @@ from aletheore.static_analysis.graph_taint_java import find_java_graph_sql_candi
 from aletheore.static_analysis.graph_taint_csharp import find_csharp_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_go import find_go_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_php import find_php_graph_sql_candidates
+from aletheore.static_analysis.graph_taint_ruby import find_ruby_graph_sql_candidates
 import aletheore.static_analysis.graph_taint as graph_taint
 
 
@@ -532,4 +533,61 @@ def test_php_graph_taint_is_integrated_into_route_dataflow(tmp_path):
 
     finding, = evidence["findings"]
     assert finding["rule_id"] == "php-graph-cross-file-sql-injection"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-sql"
+
+
+def _ruby_repo(tmp_path: Path, handler: str, helper: str) -> Path:
+    (tmp_path / "controller.rb").write_text(handler, encoding="utf-8")
+    (tmp_path / "db.rb").write_text(helper, encoding="utf-8")
+    return tmp_path
+
+
+def test_ruby_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(item_id)\n    Db.run(item_id)\n  end\nend\n',
+        'class Db\n  def self.run(value)\n    conn.execute("SELECT * FROM items WHERE id=" + value)\n  end\nend\n',
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/items/{item_id}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "ruby-graph-cross-file-sql-injection"
+    assert finding["path"] == "db.rb"
+
+
+def test_ruby_graph_taint_keeps_parameterized_query_quiet(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(item_id)\n    Db.run(item_id)\n  end\nend\n',
+        'class Db\n  def self.run(value)\n    conn.exec_query("SELECT * FROM items WHERE id = ?", "SQL", [value])\n  end\nend\n',
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/items/{item_id}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_ruby_graph_taint_is_integrated_into_route_dataflow(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(item_id)\n    Db.run(item_id)\n  end\nend\n',
+        'class Db\n  def self.run(value)\n    conn.execute("SELECT * FROM items WHERE id=" + value)\n  end\nend\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "controller.rb", "handler": "Controller.handler", "path": "/items/{item_id}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["ruby"]))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "ruby-graph-cross-file-sql-injection"
     assert evidence["dataflow_paths"][0]["category"] == "request-input-to-sql"

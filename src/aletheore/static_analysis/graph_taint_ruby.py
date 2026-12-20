@@ -1,0 +1,226 @@
+"""Bounded Aletheore-native Ruby cross-file SQL candidates."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from tree_sitter import Parser
+
+from aletheore.call_edges.model import CallEdge, CallGraph
+from aletheore.safe_io import read_bytes_or_none
+from aletheore.scanner.graph import RUBY_LANGUAGE, _iter_source_files
+from aletheore.static_analysis.graph_taint import (
+    _Function,
+    _MAX_AST_NODES_PER_FILE,
+    _MAX_CALL_EDGES,
+    _MAX_FLOW_STATES,
+    _MAX_PYTHON_FILE_BYTES,
+    _MAX_PYTHON_FILES,
+    _SQL_LITERAL,
+    _contains_identifier,
+    _route_parameter_names,
+    _route_functions,
+    _text,
+    _walk,
+)
+
+_RUBY_FUNCTIONS = {"method", "singleton_method"}
+_RUBY_SOURCE = re.compile(
+    r"(?:\bparams\b|\brequest\s*\.\s*(?:params|query_parameters|request_parameters)\b"
+    r"|\b(?:request|req)\s*\.\s*(?:GET|POST)\b)",
+    re.IGNORECASE,
+)
+_RUBY_SQL_SINKS = {"execute", "exec_query", "exec_insert", "exec_update", "exec_delete", "select_all", "find_by_sql"}
+
+
+def _ruby_name(node, source: bytes) -> str:
+    name = node.child_by_field_name("name") or node.child_by_field_name("method")
+    return _text(source, name) if name is not None else ""
+
+
+def _ruby_qualified_name(node, source: bytes) -> str:
+    method = _ruby_name(node, source)
+    current = node.parent
+    while current is not None:
+        if current.type in {"class", "module"}:
+            name = current.child_by_field_name("name")
+            if name is not None:
+                return f"{_text(source, name).replace('::', '.')}.{method}"
+        current = current.parent
+    return method
+
+
+def _ruby_parameters(node, source: bytes) -> tuple[str, ...]:
+    params = node.child_by_field_name("parameters")
+    if params is None:
+        return ()
+    return tuple(
+        _text(source, item).lstrip("*")
+        for item in _walk(params)
+        if item.type == "identifier" and item.parent is not None
+        and item.parent.type in {"method_parameters", "optional_parameter", "keyword_parameter", "splat_parameter", "hash_splat_parameter", "block_parameter"}
+    )
+
+
+def _ruby_functions(repo_path: Path):
+    indexed: dict[tuple[str, str], list[_Function]] = {}
+    skipped: list[dict] = []
+    parser = Parser(RUBY_LANGUAGE)
+    files_seen = 0
+    for path in _iter_source_files(repo_path):
+        if path.suffix != ".rb":
+            continue
+        files_seen += 1
+        relative = path.relative_to(repo_path).as_posix()
+        if files_seen > _MAX_PYTHON_FILES:
+            skipped.append({"reason": f"Ruby graph-taint pass reached its {_MAX_PYTHON_FILES}-file limit"})
+            break
+        source = read_bytes_or_none(path, max_bytes=_MAX_PYTHON_FILE_BYTES)
+        if source is None:
+            skipped.append({"path": relative, "reason": "Ruby file was unreadable or exceeded the graph-taint size limit"})
+            continue
+        tree = parser.parse(source)
+        if tree.root_node.has_error:
+            skipped.append({"path": relative, "reason": "Ruby file did not parse cleanly for graph-taint analysis"})
+            continue
+        if sum(1 for _ in _walk(tree.root_node)) > _MAX_AST_NODES_PER_FILE:
+            skipped.append({"path": relative, "reason": f"Ruby AST exceeded its {_MAX_AST_NODES_PER_FILE}-node graph-taint limit"})
+            continue
+        for node in _walk(tree.root_node):
+            if node.type not in _RUBY_FUNCTIONS:
+                continue
+            body = node.child_by_field_name("body")
+            scoped = tuple(_walk(body)) if body is not None else ()
+            fn = _Function(
+                relative, _ruby_qualified_name(node, source), node.start_point[0] + 1,
+                node, source, _ruby_parameters(node, source),
+                tuple(sorted((item for item in scoped if item.type in {"assignment", "operator_assignment"}), key=lambda item: item.start_byte)),
+                tuple(sorted((item for item in scoped if item.type == "call"), key=lambda item: item.start_byte)),
+            )
+            indexed.setdefault(fn.key, []).append(fn)
+    return indexed, skipped
+
+
+def _ruby_is_source(node, source: bytes) -> bool:
+    return bool(_RUBY_SOURCE.search(_text(source, node)))
+
+
+def _ruby_call_name(call, source: bytes) -> str:
+    method = call.child_by_field_name("method")
+    return _text(source, method).lstrip(":") if method is not None else ""
+
+
+def _ruby_arguments(call):
+    arguments = call.child_by_field_name("arguments")
+    return list(arguments.named_children) if arguments is not None else []
+
+
+def _ruby_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None) -> set[str]:
+    names = set(seeds)
+    for assignment in function.assignments:
+        if before_byte is not None and assignment.start_byte >= before_byte:
+            break
+        left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
+        if left is None or right is None or left.type != "identifier":
+            continue
+        name = _text(function.source, left)
+        if _ruby_is_source(right, function.source) or _contains_identifier(right, function.source, names):
+            names.add(name)
+        else:
+            names.discard(name)
+    return names
+
+
+def _ruby_edge_call(function: _Function, edge: CallEdge):
+    possible = []
+    for call in function.calls:
+        method = call.child_by_field_name("method")
+        if method is None or method.start_point[0] + 1 != edge.line or _text(function.source, method) != edge.callee.rsplit(".", 1)[-1]:
+            continue
+        if edge.col and method.start_point[1] != edge.col:
+            continue
+        possible.append(call)
+    return possible[0] if len(possible) == 1 else None
+
+
+def _ruby_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
+    if _ruby_call_name(call, function.source).lower() not in _RUBY_SQL_SINKS:
+        return False
+    args = _ruby_arguments(call)
+    if not args or not _contains_identifier(args[0], function.source, tainted):
+        return False
+    return any(node.type in {"string", "string_content", "interpolation"} and _SQL_LITERAL.search(_text(function.source, node)) for node in _walk(args[0]))
+
+
+def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, endpoints: list[dict]) -> tuple[list[dict], list[dict]]:
+    if call_graph is None:
+        return [], [{"reason": "Aletheore call graph is unavailable for Ruby graph-taint analysis"}]
+    if "ruby" in set(getattr(call_graph, "failed_languages", ())):
+        return [], [{"reason": "Aletheore Ruby call-graph extraction failed"}]
+    edges = [edge for edge in call_graph.edges if edge.confidence == "resolved"]
+    if len(edges) > _MAX_CALL_EDGES:
+        return [], [{"reason": f"Ruby graph-taint pass exceeded its {_MAX_CALL_EDGES}-edge limit"}]
+    functions, skipped = _ruby_functions(repo_path)
+    unique = {key: values[0] for key, values in functions.items() if len(values) == 1}
+    outgoing: dict[tuple[str, str], list[CallEdge]] = {}
+    for edge in edges:
+        outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
+    findings: list[dict] = []
+    seen = set()
+    states_seen = set()
+    for root in _route_functions(functions, endpoints):
+        body = root.node.child_by_field_name("body")
+        sources = [node for node in _walk(body) if node.type in {"call", "element_reference", "identifier", "call_with_block"} and _ruby_is_source(node, root.source)] if body is not None else []
+        route_params = _route_parameter_names(root, endpoints)
+        if not sources and not route_params:
+            continue
+        source_line = min((node.start_point[0] + 1 for node in sources), default=root.line)
+        pending: list[tuple[_Function, frozenset[str], tuple[dict, ...]]] = [(root, frozenset(route_params), ())]
+        while pending and len(states_seen) < _MAX_FLOW_STATES:
+            current, seed_names, hops = pending.pop()
+            state = (current.key, seed_names, root.path, source_line)
+            if state in states_seen:
+                continue
+            states_seen.add(state)
+            if current.path != root.path or any(hop["file"] != root.path for hop in hops):
+                for sink in current.calls:
+                    tainted = _ruby_tainted_names_at(current, set(seed_names), sink.start_byte)
+                    if not _ruby_is_sql_sink(current, sink, tainted):
+                        continue
+                    line = sink.start_point[0] + 1
+                    identity = (current.path, line, root.path, source_line)
+                    if identity in seen:
+                        continue
+                    seen.add(identity)
+                    findings.append({
+                        "tool": "aletheore_graph", "rule_id": "ruby-graph-cross-file-sql-injection",
+                        "rule_name": "Request input may reach dynamic SQL through a resolved cross-file call path",
+                        "severity": "info", "type": "vulnerability", "category": "security", "cwe": ["CWE-89"],
+                        "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
+                        "request_input_flow": True, "path": current.path, "line": line,
+                        "message": "Request-derived Ruby input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters.",
+                        "flow_source": {"file": root.path, "line": source_line}, "flow_hops": list(hops),
+                    })
+            for edge in outgoing.get(current.key, ()):
+                target = unique.get((edge.callee_file, edge.callee))
+                if target is None:
+                    matches = [item for (path, name), item in unique.items() if path == edge.callee_file and name.rsplit(".", 1)[-1] == edge.callee.rsplit(".", 1)[-1]]
+                    target = matches[0] if len(matches) == 1 else None
+                if target is None or target.line != edge.callee_line:
+                    continue
+                call = _ruby_edge_call(current, edge)
+                if call is None:
+                    continue
+                args = _ruby_arguments(call)
+                tainted = _ruby_tainted_names_at(current, set(seed_names), call.start_byte)
+                transferred = {
+                    parameter for index, parameter in enumerate(target.parameters)
+                    if index < len(args) and (_ruby_is_source(args[index], current.source) or _contains_identifier(args[index], current.source, tainted))
+                }
+                if transferred:
+                    pending.append((target, frozenset(transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
+        if len(states_seen) >= _MAX_FLOW_STATES:
+            skipped.append({"reason": f"Ruby graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
+            break
+    return findings, skipped
