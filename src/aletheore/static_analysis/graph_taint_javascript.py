@@ -1,0 +1,274 @@
+"""Bounded Aletheore-native JavaScript/TypeScript cross-file SQL candidates."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from tree_sitter import Parser
+
+from aletheore.call_edges.model import CallGraph, CallEdge
+from aletheore.safe_io import read_bytes_or_none
+from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION, _iter_source_files
+from aletheore.static_analysis.graph_taint import (
+    _Function,
+    _MAX_AST_NODES_PER_FILE,
+    _MAX_CALL_EDGES,
+    _MAX_FLOW_STATES,
+    _MAX_PYTHON_FILE_BYTES,
+    _MAX_PYTHON_FILES,
+    _SQL_LITERAL,
+    _SQL_SINKS,
+    _call_arguments,
+    _call_function_name,
+    _contains_identifier,
+    _edge_call,
+    _route_functions,
+    _text,
+    _walk,
+)
+
+_JS_EXTENSIONS = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"}
+_JS_FUNCTIONS = {
+    "function_declaration", "function_expression", "generator_function",
+    "generator_function_declaration", "arrow_function", "method_definition",
+}
+_JS_SOURCE = re.compile(
+    r"(?:\b(?:req|request)\s*\.\s*(?:query|params|body)\b"
+    r"|\bctx\s*\.\s*request\s*\.\s*(?:query|body)\b)",
+    re.IGNORECASE,
+)
+
+
+def _walk_js_scope(node):
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        yield current
+        if current is not node and current.type in _JS_FUNCTIONS:
+            continue
+        stack.extend(reversed(current.named_children))
+
+
+def _js_name(node, source: bytes) -> str:
+    name = node.child_by_field_name("name")
+    if name is not None:
+        return _text(source, name)
+    current = node.parent
+    for _ in range(5):
+        if current is None:
+            break
+        if current.type in {"variable_declarator", "assignment_expression"}:
+            assigned = current.child_by_field_name("name") or current.child_by_field_name("left")
+            if assigned is not None and assigned.type == "identifier":
+                return _text(source, assigned)
+        current = current.parent
+    return "<anonymous>"
+
+
+def _js_qualified_name(node, source: bytes) -> str:
+    parts = [_js_name(node, source)]
+    current = node.parent
+    while current is not None:
+        if current.type in {"class_declaration", "class", "function_declaration", "method_definition"}:
+            name = current.child_by_field_name("name")
+            if name is not None:
+                parts.append(_text(source, name))
+        current = current.parent
+    return ".".join(reversed([part for part in parts if part]))
+
+
+def _js_parameters(node, source: bytes) -> tuple[str, ...]:
+    parameters = node.child_by_field_name("parameters")
+    if parameters is None:
+        parameter = node.child_by_field_name("parameter")
+        if parameter is not None:
+            return (_text(source, parameter),) if parameter.type == "identifier" else ()
+        return ()
+    names = []
+    for item in parameters.named_children:
+        name = item
+        if item.type in {"required_parameter", "optional_parameter", "rest_pattern"}:
+            name = item.child_by_field_name("pattern") or item.child_by_field_name("name") or (
+                item.named_children[0] if item.named_children else item
+            )
+        if name.type == "identifier":
+            names.append(_text(source, name))
+    return tuple(names)
+
+
+def _js_functions(repo_path: Path):
+    indexed: dict[tuple[str, str], list[_Function]] = {}
+    skipped: list[dict] = []
+    parser_by_language = {}
+    files_seen = 0
+    for path in _iter_source_files(repo_path):
+        if path.suffix not in _JS_EXTENSIONS:
+            continue
+        files_seen += 1
+        relative = path.relative_to(repo_path).as_posix()
+        if files_seen > _MAX_PYTHON_FILES:
+            skipped.append({"reason": f"JavaScript/TypeScript graph-taint pass reached its {_MAX_PYTHON_FILES}-file limit"})
+            break
+        source = read_bytes_or_none(path, max_bytes=_MAX_PYTHON_FILE_BYTES)
+        if source is None:
+            skipped.append({"path": relative, "reason": "JavaScript/TypeScript file was unreadable or exceeded the graph-taint size limit"})
+            continue
+        language = LANGUAGE_BY_EXTENSION[path.suffix][1]
+        parser = parser_by_language.setdefault(path.suffix, Parser(language))
+        tree = parser.parse(source)
+        if tree.root_node.has_error:
+            skipped.append({"path": relative, "reason": "JavaScript/TypeScript file did not parse cleanly for graph-taint analysis"})
+            continue
+        if sum(1 for _ in _walk(tree.root_node)) > _MAX_AST_NODES_PER_FILE:
+            skipped.append({"path": relative, "reason": f"JavaScript/TypeScript AST exceeded its {_MAX_AST_NODES_PER_FILE}-node graph-taint limit"})
+            continue
+        for node in _walk(tree.root_node):
+            if node.type not in _JS_FUNCTIONS:
+                continue
+            name = _js_qualified_name(node, source)
+            body = node.child_by_field_name("body")
+            scoped_nodes = tuple(_walk_js_scope(body)) if body is not None else ()
+            function = _Function(
+                relative, name, node.start_point[0] + 1, node, source,
+                _js_parameters(node, source),
+                tuple(sorted((item for item in scoped_nodes if item.type in {"variable_declarator", "assignment_expression"}), key=lambda item: item.start_byte)),
+                tuple(sorted((item for item in scoped_nodes if item.type == "call_expression"), key=lambda item: item.start_byte)),
+            )
+            indexed.setdefault(function.key, []).append(function)
+    return indexed, skipped
+
+
+def _js_is_source(node, source: bytes) -> bool:
+    return bool(_JS_SOURCE.search(_text(source, node)))
+
+
+def _js_is_sanitized(node, source: bytes) -> bool:
+    if node.type != "call_expression":
+        return False
+    function = node.child_by_field_name("function")
+    return _text(source, function).rsplit(".", 1)[-1] in {"Number", "parseInt", "parseFloat", "BigInt"}
+
+
+def _js_assignments(function: _Function):
+    for assignment in function.assignments:
+        if assignment.type == "variable_declarator":
+            left, right = assignment.child_by_field_name("name"), assignment.child_by_field_name("value")
+        else:
+            left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
+        if left is not None and right is not None and left.type == "identifier":
+            yield assignment, left, right
+
+
+def _js_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None) -> set[str]:
+    names = set(seeds)
+    for assignment, left, right in _js_assignments(function):
+        if before_byte is not None and assignment.start_byte >= before_byte:
+            break
+        name = _text(function.source, left)
+        if _js_is_sanitized(right, function.source):
+            names.discard(name)
+        elif _js_is_source(right, function.source) or _contains_identifier(right, function.source, names):
+            names.add(name)
+        else:
+            names.discard(name)
+    return names
+
+
+def _js_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
+    if _call_function_name(call, function.source).casefold() not in _SQL_SINKS:
+        return False
+    positional, _keywords = _call_arguments(call, function.source)
+    if not positional:
+        return False
+    query = positional[0]
+    if _js_is_sanitized(query, function.source):
+        return False
+    if not (_js_is_source(query, function.source) or _contains_identifier(query, function.source, tainted)):
+        return False
+    if any(node.type in {"string", "template_string", "string_fragment"} and _SQL_LITERAL.search(_text(function.source, node)) for node in _walk(query)):
+        return True
+    for _assignment, left, right in _js_assignments(function):
+        if left.start_byte >= call.start_byte or _text(function.source, left) not in tainted:
+            continue
+        if any(node.type in {"string", "template_string", "string_fragment"} and _SQL_LITERAL.search(_text(function.source, node)) for node in _walk(right)):
+            return True
+    return False
+
+
+def find_javascript_graph_sql_candidates(
+    repo_path: Path,
+    call_graph: CallGraph | None,
+    endpoints: list[dict],
+) -> tuple[list[dict], list[dict]]:
+    if call_graph is None:
+        return [], [{"reason": "Aletheore call graph is unavailable for JavaScript/TypeScript graph-taint analysis"}]
+    if "typescript" in set(getattr(call_graph, "failed_languages", ())):
+        return [], [{"reason": "Aletheore JavaScript/TypeScript call-graph extraction failed"}]
+    edges = [edge for edge in call_graph.edges if edge.confidence == "resolved"]
+    if len(edges) > _MAX_CALL_EDGES:
+        return [], [{"reason": f"JavaScript/TypeScript graph-taint pass exceeded its {_MAX_CALL_EDGES}-edge limit"}]
+    functions, skipped = _js_functions(repo_path)
+    by_key = {key: values[0] for key, values in functions.items() if len(values) == 1}
+    outgoing: dict[tuple[str, str], list[CallEdge]] = {}
+    for edge in edges:
+        outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
+    findings: list[dict] = []
+    states_seen = set()
+    seen = set()
+    for root in _route_functions(functions, endpoints):
+        root_body = root.node.child_by_field_name("body")
+        sources = [node for node in _walk_js_scope(root_body) if node.type in {"call_expression", "member_expression", "subscript_expression"} and _js_is_source(node, root.source)] if root_body is not None else []
+        if not sources:
+            continue
+        source_line = min(node.start_point[0] + 1 for node in sources)
+        pending: list[tuple[_Function, frozenset[str], tuple[dict, ...]]] = [(root, frozenset(), ())]
+        while pending and len(states_seen) < _MAX_FLOW_STATES:
+            current, seeds, path = pending.pop()
+            state = (current.key, seeds, root.path, source_line)
+            if state in states_seen:
+                continue
+            states_seen.add(state)
+            cross_file = current.path != root.path or any(item["file"] != root.path for item in path)
+            if cross_file:
+                for sink in current.calls:
+                    tainted = _js_tainted_names_at(current, set(seeds), sink.start_byte)
+                    if not _js_sql_sink(current, sink, tainted):
+                        continue
+                    sink_line = sink.start_point[0] + 1
+                    identity = (current.path, sink_line, root.path, source_line)
+                    if identity in seen:
+                        continue
+                    seen.add(identity)
+                    findings.append({
+                        "tool": "aletheore_graph", "rule_id": "javascript-graph-cross-file-sql-injection",
+                        "rule_name": "Request input may reach dynamic SQL through a resolved cross-file call path",
+                        "severity": "info", "type": "vulnerability", "category": "security",
+                        "cwe": ["CWE-89"], "confidence": "LOW", "hint": True,
+                        "evidence_type": "internal_graph_taint_candidate", "request_input_flow": True,
+                        "path": current.path, "line": sink_line,
+                        "message": "Request-derived JavaScript/TypeScript input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters.",
+                        "flow_source": {"file": root.path, "line": source_line}, "flow_hops": list(path),
+                    })
+            for edge in outgoing.get(current.key, ()):
+                target = by_key.get((edge.callee_file, edge.callee))
+                if target is None or target.line != edge.callee_line:
+                    continue
+                call = _edge_call(current, edge)
+                if call is None:
+                    continue
+                positional, keywords = _call_arguments(call, current.source)
+                tainted = _js_tainted_names_at(current, set(seeds), call.start_byte)
+                transferred = set()
+                for index, parameter in enumerate(target.parameters):
+                    argument = keywords.get(parameter) if parameter in keywords else (positional[index] if index < len(positional) else None)
+                    if argument is None or _js_is_sanitized(argument, current.source):
+                        continue
+                    if _js_is_source(argument, current.source) or _contains_identifier(argument, current.source, tainted):
+                        transferred.add(parameter)
+                if transferred:
+                    pending.append((target, frozenset(transferred), (*path, {"file": current.path, "line": edge.line, "callee": edge.callee})))
+        if len(states_seen) >= _MAX_FLOW_STATES:
+            skipped.append({"reason": f"JavaScript/TypeScript graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
+            break
+    return findings, skipped

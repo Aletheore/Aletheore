@@ -2484,3 +2484,9 @@ paths.
 Ruff and `git diff --check` passed. This does not establish that reachable
 package calls invoke vulnerable functionality or that package-use mapping is
 complete.
+
+### Aletheore-native JavaScript/TypeScript cross-file SQL candidates (2026-12-21)
+
+- Added a second native graph-taint adapter for JavaScript and TypeScript, integrated into the route-reachability annotation pipeline alongside Python. It uses Aletheore's resolved call edges and emits low-confidence, hint-only candidates with source and call-hop evidence.
+- The focused checks cover a CommonJS JavaScript request-to-SQL flow, a parameterized TypeScript control, and orchestrator/dataflow integration. The focused graph-taint test module passes 13 tests.
+- This is an additional Aletheore-owned analysis signal; Semgrep remains in the pipeline and can corroborate the same sink. It is not a claim of general JavaScript/TypeScript taint coverage: framework-specific sources, sanitizer semantics, callback/async propagation, and broader SQL sink APIs still need held-out validation. Other supported languages still need native adapters.

@@ -5,6 +5,7 @@ from aletheore.call_edges.model import CallEdge, CallGraph
 from aletheore.scanner.graph import build_module_graph
 from aletheore.static_analysis import annotate_route_reachable_findings
 from aletheore.static_analysis.graph_taint import find_python_graph_sql_candidates
+from aletheore.static_analysis.graph_taint_javascript import find_javascript_graph_sql_candidates
 import aletheore.static_analysis.graph_taint as graph_taint
 
 
@@ -183,3 +184,64 @@ def test_internal_graph_taint_reports_ast_size_limit(tmp_path, monkeypatch):
 
     assert findings == []
     assert skipped and "AST exceeded" in skipped[0]["reason"]
+
+
+def _js_repo(tmp_path: Path, extension: str, route: str, helper: str) -> Path:
+    (tmp_path / f"app{extension}").write_text(route, encoding="utf-8")
+    (tmp_path / f"db{extension}").write_text(helper, encoding="utf-8")
+    return tmp_path
+
+
+def test_javascript_graph_taint_follows_request_input_to_cross_file_dynamic_sql(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { runQuery } = require("./db");\nfunction handler(req) { runQuery(req.query.id); }\n',
+        'function runQuery(value) { db.execute("SELECT * FROM items WHERE id=" + value); }\nmodule.exports = { runQuery };\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/items"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "javascript-graph-cross-file-sql-injection"
+    assert finding["flow_source"] == {"file": "app.js", "line": 2}
+    assert finding["path"] == "db.js" and finding["line"] == 1
+
+
+def test_typescript_graph_taint_keeps_parameterized_sql_quiet(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".ts",
+        'import { runQuery } from "./db";\nexport function handler(req: RequestLike) { runQuery(req.query.id); }\n',
+        'export function runQuery(value: string) { db.execute("SELECT * FROM items WHERE id = ?", [value]); }\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["typescript"]),
+        [{"file": "app.ts", "handler": "handler", "path": "/items"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_javascript_graph_taint_is_integrated_into_route_annotation(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { runQuery } = require("./db");\nfunction handler(req) { runQuery(req.query.id); }\n',
+        'function runQuery(value) { db.execute("SELECT * FROM items WHERE id=" + value); }\nmodule.exports = { runQuery };\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, [{"file": "app.js", "handler": "handler", "path": "/items"}],
+        repo, build_call_graph(repo, ["javascript"]),
+    )
+
+    finding, = evidence["findings"]
+    assert finding["tool"] == "aletheore_graph"
+    assert finding["path"] == "db.js"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-sql"

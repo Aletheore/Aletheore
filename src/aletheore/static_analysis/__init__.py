@@ -381,8 +381,12 @@ def annotate_route_reachable_findings(
 
     if repo_path is not None and call_graph is not None:
         from aletheore.static_analysis.graph_taint import find_python_graph_sql_candidates
+        from aletheore.static_analysis.graph_taint_javascript import find_javascript_graph_sql_candidates
 
-        candidates, graph_taint_skips = find_python_graph_sql_candidates(repo_path, call_graph, endpoints)
+        python_candidates, graph_taint_skips = find_python_graph_sql_candidates(repo_path, call_graph, endpoints)
+        javascript_candidates, javascript_skips = find_javascript_graph_sql_candidates(repo_path, call_graph, endpoints)
+        candidates = [*python_candidates, *javascript_candidates]
+        graph_taint_skips.extend(javascript_skips)
         if candidates:
             findings.extend(candidates)
             static_analysis["findings"] = _deduplicate_graph_candidates(findings)
