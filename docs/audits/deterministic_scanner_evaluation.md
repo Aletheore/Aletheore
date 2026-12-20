@@ -35,6 +35,18 @@ helper sink, and keep bound-parameter and reassigned-value controls quiet.
 This does not establish held-out precision or sanitizer completeness;
 benchmark those before promoting the hint tier or expanding the model.
 
+**OWASP Java SQL precision replay (2026-12-20)**: A single-rule replay using
+Semgrep 1.190.0 on OWASP Benchmark commit
+`86d670ff5ef683a73ba81926c7ba69412e77d364` produced 364 findings with no
+Semgrep errors. Scored against the benchmark's CWE-89 labels, this was 227 TP,
+137 FP, 45 FN and 95 TN before the existing Java dead-branch proof. Applying
+that proof removed 120 findings and no vulnerable-labeled cases: 227 TP, 17
+FP, 45 FN and 215 TN (93.0% precision, 83.5% recall). This is same-corpus
+development evidence; it is not held-out repository precision and does not
+justify promoting SQL findings above the hint tier. The raw scan JSON SHA-256
+is `d0f127696f967022fe685ea89ba619003a90cf272275473402017e40f46c5c7d`; the
+filtered JSON SHA-256 is `c4f50957e7c900876f785f3a11ae47227b9c14b86152e46bf579f4f43495c960`.
+
 ## Context
 
 A full night of testing (2026-09-20) established a real, repeatable gap: 8 models
