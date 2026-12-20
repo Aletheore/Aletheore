@@ -59,6 +59,46 @@ rules:
       - pattern: xmlSubstituteEntitiesDefault(1)
       - pattern: xmlThrDefSubstituteEntitiesDefaultValue(1)
       - pattern: xmlThrDefLoadExtDtdDefaultValue(1)
+      - patterns:
+          - pattern: xmlReadMemory(..., $OPTIONS)
+          - metavariable-regex:
+              metavariable: $OPTIONS
+              regex: '(?s)^(?=.*\bXML_PARSE_(?:DTDATTR|DTDVALID)\b)(?!.*\bXML_PARSE_NO_XXE\b).*$'
+      - patterns:
+          - pattern: xmlReadFile(..., $OPTIONS)
+          - metavariable-regex:
+              metavariable: $OPTIONS
+              regex: '(?s)^(?=.*\bXML_PARSE_(?:DTDATTR|DTDVALID)\b)(?!.*\bXML_PARSE_NO_XXE\b).*$'
+      - patterns:
+          - pattern: xmlReadDoc(..., $OPTIONS)
+          - metavariable-regex:
+              metavariable: $OPTIONS
+              regex: '(?s)^(?=.*\bXML_PARSE_(?:DTDATTR|DTDVALID)\b)(?!.*\bXML_PARSE_NO_XXE\b).*$'
+      - patterns:
+          - pattern: xmlCtxtReadMemory($CTXT, ..., $OPTIONS)
+          - metavariable-regex:
+              metavariable: $OPTIONS
+              regex: '(?s)^(?=.*\bXML_PARSE_(?:DTDATTR|DTDVALID)\b)(?!.*\bXML_PARSE_NO_XXE\b).*$'
+      - patterns:
+          - pattern: xmlCtxtReadFile($CTXT, ..., $OPTIONS)
+          - metavariable-regex:
+              metavariable: $OPTIONS
+              regex: '(?s)^(?=.*\bXML_PARSE_(?:DTDATTR|DTDVALID)\b)(?!.*\bXML_PARSE_NO_XXE\b).*$'
+      - patterns:
+          - pattern: xmlCtxtReadDoc($CTXT, ..., $OPTIONS)
+          - metavariable-regex:
+              metavariable: $OPTIONS
+              regex: '(?s)^(?=.*\bXML_PARSE_(?:DTDATTR|DTDVALID)\b)(?!.*\bXML_PARSE_NO_XXE\b).*$'
+      - patterns:
+          - pattern: xmlCtxtSetOptions($CTXT, $OPTIONS)
+          - metavariable-regex:
+              metavariable: $OPTIONS
+              regex: '(?s)^(?=.*\bXML_PARSE_(?:DTDATTR|DTDVALID)\b)(?!.*\bXML_PARSE_NO_XXE\b).*$'
+      - patterns:
+          - pattern: xmlCtxtUseOptions($CTXT, $OPTIONS)
+          - metavariable-regex:
+              metavariable: $OPTIONS
+              regex: '(?s)^(?=.*\bXML_PARSE_(?:DTDATTR|DTDVALID)\b)(?!.*\bXML_PARSE_NO_XXE\b).*$'
       - pattern: xmlReadFile(..., ..., XML_PARSE_NOENT)
       - pattern: xmlReadFile(..., ..., XML_PARSE_DTDLOAD)
       - pattern: xmlReadFile(..., ..., $FLAGS | XML_PARSE_NOENT)
