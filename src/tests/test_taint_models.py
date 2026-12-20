@@ -200,3 +200,13 @@ def test_unknown_taint_model_fails_compilation(tmp_path):
 
     with pytest.raises(ValueError, match="unknown taint model"):
         materialize_semgrep_rules(rules_dir, models_path, tmp_path / "out")
+
+
+def test_python_path_model_includes_realpath_containment_checks(tmp_path):
+    root = Path(__file__).resolve().parents[1] / "aletheore" / "static_analysis"
+    compiled_dir = materialize_semgrep_rules(root / "semgrep_rules", root / "taint_models.yaml", tmp_path)
+    document = yaml.safe_load((compiled_dir / "path-traversal.yaml").read_text(encoding="utf-8"))
+    rule = next(item for item in document["rules"] if item["id"] == "path-traversal-python-hint")
+    sanitizers = rule["pattern-sanitizers"]
+    assert any("os.path.commonpath" in str(pattern) for pattern in sanitizers)
+    assert any("is_relative_to" in str(pattern) for pattern in sanitizers)

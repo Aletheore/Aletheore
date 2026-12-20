@@ -2331,3 +2331,15 @@ so it cannot alone promote a finding to a confirmed flow. The full-repo CLI
 scan path supplies the uncapped graph to this annotation step; results remain
 available through ordinary scan output and AIR. Focused static-analysis,
 Joern-adapter, and CLI tests passed (**81 tests**, 6.57 seconds).
+
+### Python path-containment sanitizer model (2026-12-20)
+
+The shared Python path sanitizer now recognizes `os.path.commonpath` checks
+over real paths and `Path.resolve().is_relative_to` containment checks, in
+addition to the existing framework `safe_join` and `relative_to` forms. This
+reduces repeated safe-case alerts without treating normalization alone as
+containment. The model compilation and targeted containment tests passed
+(**5 tests**, 5.20 seconds). A live Semgrep check could not finish in this
+environment: the full wrapper hit its 60-second limit and a scan restricted
+to the path rule timed out at 90 seconds, so engine-level precision for these
+new patterns remains unverified here.

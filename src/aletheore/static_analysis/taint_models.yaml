@@ -147,6 +147,16 @@ models:
           - pattern: django.utils._os.safe_join(...)
           - pattern: Path($ROOT).resolve().joinpath($VALUE).resolve().relative_to(Path($ROOT).resolve())
           - pattern: pathlib.Path($ROOT).resolve().joinpath($VALUE).resolve().relative_to(pathlib.Path($ROOT).resolve())
+      - patterns:
+          - pattern: $PATH
+          - pattern-inside: |
+              if os.path.commonpath([os.path.realpath($ROOT), os.path.realpath($PATH)]) == os.path.realpath($ROOT):
+                ...
+      - patterns:
+          - pattern: $PATH
+          - pattern-inside: |
+              if Path($PATH).resolve().is_relative_to(Path($ROOT).resolve()):
+                ...
   archive.python_member_name:
     pattern-sources:
       - pattern: $ENTRY.filename
