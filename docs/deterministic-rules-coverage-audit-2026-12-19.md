@@ -1672,8 +1672,12 @@ for integer/float parsing. `Shellwords.escape` remains a command-specific
 sanitizer. The existing positive, bound-query, fixed-argument, and numeric safe
 fixtures pass in the full catalog replay.
 Eight PHP taint rules now share `php.web_request_fields` for indexed `$_GET`,
-`$_POST`, and `$_REQUEST` values, with a new framework guard checking that
-each rule retains those request sources. Four Swift SQL injection, command
+`$_POST`, `$_REQUEST`, cookies, filtered inputs, and decoded JSON body fields;
+command injection also shares `php.process_environment`. SQL and command
+injection use shared numeric cast/conversion sanitizers, while shell escaping
+remains command-specific. Cookie, filter-input, JSON-body, and numeric safe
+controls passed the complete fixture replay. A framework guard checks that
+each PHP rule retains its shared request model. Four Swift SQL injection, command
 injection, SSRF, and path traversal rules share `swift.external_input` for
 command-line, process environment, Vapor query fields, raw body text, and
 decoded body fields; the guard checks all four rules retain the model sources.

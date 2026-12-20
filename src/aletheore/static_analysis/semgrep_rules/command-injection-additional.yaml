@@ -85,14 +85,14 @@ rules:
       confidence: MEDIUM
       taint_source_models:
         - php.web_request_fields
+        - php.process_environment
+      taint_sanitizer_models:
+        - php.numeric_scalar
       hint: true
       cwe: "CWE-78"
       fix: "Avoid shell command functions for request data. Use a fixed executable and validated arguments with a safe process API."
       references: ["https://owasp.org/www-community/attacks/Command_Injection"]
     message: PHP request data may reach a shell command; avoid shell execution or validate arguments strictly.
-    pattern-sources:
-      - pattern-either:
-          - pattern: $_ENV[...]
     pattern-sinks:
       - pattern-either:
           - pattern: system($CMD)
@@ -102,11 +102,6 @@ rules:
           - pattern: popen($CMD, ...)
     pattern-sanitizers:
       - pattern: escapeshellarg(...)
-      - pattern-either:
-          - pattern: (int) $VALUE
-          - pattern: (float) $VALUE
-          - pattern: intval($VALUE)
-          - pattern: floatval($VALUE)
   - id: command-injection-c-hint
     languages: [c]
     mode: taint

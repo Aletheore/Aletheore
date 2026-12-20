@@ -468,6 +468,32 @@ models:
           - pattern: $_GET[...]
           - pattern: $_POST[...]
           - pattern: $_REQUEST[...]
+          - pattern: $_COOKIE[...]
+          - pattern: filter_input(INPUT_GET, ...)
+          - pattern: filter_input(INPUT_POST, ...)
+          - pattern: filter_input(INPUT_COOKIE, ...)
+          - pattern: filter_input_array(INPUT_GET, ...)
+          - pattern: filter_input_array(INPUT_POST, ...)
+      - patterns:
+          - pattern: $BODY->$FIELD
+          - pattern-inside: |
+              $BODY = json_decode(file_get_contents("php://input"), ...);
+              ...
+      - patterns:
+          - pattern: $BODY[$FIELD]
+          - pattern-inside: |
+              $BODY = json_decode(file_get_contents("php://input"), ...);
+              ...
+  php.process_environment:
+    pattern-sources:
+      - pattern: $_ENV[...]
+  php.numeric_scalar:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: (int) $VALUE
+          - pattern: (float) $VALUE
+          - pattern: intval($VALUE)
+          - pattern: floatval($VALUE)
   swift.external_input:
     pattern-sources:
       - pattern-either:

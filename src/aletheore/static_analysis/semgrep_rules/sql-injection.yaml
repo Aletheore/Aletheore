@@ -636,21 +636,12 @@ rules:
       confidence: MEDIUM
       taint_source_models:
         - php.web_request_fields
+      taint_sanitizer_models:
+        - php.numeric_scalar
       hint: true
       fix: "Bind request values with the database driver's parameter API; keep SQL structure separate from input."
       references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
     message: A value from a PHP request superglobal may reach a SQL execution call; use parameter binding.
-    pattern-sources:
-      - patterns:
-          - pattern: $BODY->$FIELD
-          - pattern-inside: |
-              $BODY = json_decode(file_get_contents("php://input"), ...);
-              ...
-      - patterns:
-          - pattern: $BODY[$FIELD]
-          - pattern-inside: |
-              $BODY = json_decode(file_get_contents("php://input"), ...);
-              ...
     pattern-sinks:
       - pattern-either:
           - pattern: $DB->query($SQL)
@@ -658,13 +649,6 @@ rules:
           - pattern: mysqli_query($DB, $SQL)
           - pattern: mysqli_multi_query($DB, $SQL)
           - pattern: $PDO->query($SQL)
-    # Numeric parsing removes SQL metacharacters by producing a number.
-    pattern-sanitizers:
-      - pattern-either:
-          - pattern: (int) $VALUE
-          - pattern: (float) $VALUE
-          - pattern: intval($VALUE)
-          - pattern: floatval($VALUE)
   - id: sql-injection-c-hint
     languages: [c]
     mode: taint

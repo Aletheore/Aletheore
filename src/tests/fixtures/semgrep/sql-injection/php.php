@@ -13,3 +13,9 @@ $pdo->query($rawQuery);
 $safeId = (int) $_GET["id"];
 // ok: sql-injection-php-hint
 $db->query("SELECT * FROM accounts WHERE id = " . $safeId);
+$safeFloat = floatval($_GET["score"]);
+// ok: sql-injection-php-hint
+$db->query("SELECT * FROM accounts WHERE score = " . $safeFloat);
+$cookie = $_COOKIE["name"];
+// ruleid-next-line: sql-injection-php-hint
+$db->query("SELECT * FROM accounts WHERE name = '" . $cookie . "'");
