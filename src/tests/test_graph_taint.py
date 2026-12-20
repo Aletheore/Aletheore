@@ -135,6 +135,48 @@ def test_internal_graph_taint_keeps_parameterized_sql_quiet(tmp_path):
     assert skipped == []
 
 
+def test_python_graph_taint_follows_route_input_to_cross_file_shell_command(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("name"))\n',
+        'import os\ndef run_query(value):\n    os.system("tool " + value)\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "python-graph-cross-file-command-injection"
+    assert finding["cwe"] == ["CWE-78"]
+    assert finding["path"] == "db.py" and finding["line"] == 3
+
+
+def test_python_graph_taint_keeps_argument_based_subprocess_quiet(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("name"))\n',
+        'import subprocess\ndef run_query(value):\n    subprocess.run(["tool", value], check=True)\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_python_graph_taint_keeps_shlex_quoted_shell_argument_quiet(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("name"))\n',
+        'import os\nimport shlex\ndef run_query(value):\n    os.system("tool " + shlex.quote(value))\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert findings == []
+    assert skipped == []
+
+
 def test_internal_graph_taint_does_not_propagate_numeric_sanitizer(tmp_path):
     repo = _repo(
         tmp_path,
@@ -334,6 +376,59 @@ def test_javascript_graph_taint_follows_request_input_to_cross_file_fetch_url(tm
     assert finding["rule_id"] == "javascript-graph-cross-file-ssrf"
     assert finding["cwe"] == ["CWE-918"]
     assert finding["path"] == "db.js" and finding["line"] == 1
+
+
+def test_javascript_graph_taint_follows_route_input_to_cross_file_shell_command(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { runCommand } = require("./db");\nfunction handler(req) { runCommand(req.query.name); }\n',
+        'const child_process = require("child_process");\nfunction runCommand(value) { child_process.exec("tool " + value); }\nmodule.exports = { runCommand };\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/run"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "javascript-graph-cross-file-command-injection"
+    assert finding["cwe"] == ["CWE-78"]
+    assert finding["path"] == "db.js" and finding["line"] == 2
+
+
+def test_javascript_graph_taint_keeps_exec_file_arguments_quiet(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { runCommand } = require("./db");\nfunction handler(req) { runCommand(req.query.name); }\n',
+        'const child_process = require("child_process");\nfunction runCommand(value) { child_process.execFile("tool", [value]); }\nmodule.exports = { runCommand };\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/run"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_native_graph_command_flow_is_mapped_to_cli_dataflow_category(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("name"))\n',
+        'import os\ndef run_query(value):\n    os.system("tool " + value)\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(evidence, modules, _route(), repo, build_call_graph(repo))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "python-graph-cross-file-command-injection"
+    assert finding["route_taint_candidate"] is True
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-command-injection"
+    assert evidence["dataflow_paths"][0]["sink"] == {"file": "db.py", "line": 3}
 
 
 def test_typescript_graph_taint_keeps_fixed_fetch_url_quiet(tmp_path):

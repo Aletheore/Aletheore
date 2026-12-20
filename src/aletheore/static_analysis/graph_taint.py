@@ -215,6 +215,52 @@ def _ssrf_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
     )
 
 
+def _command_injection_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
+    """Recognize request-tainted strings passed to Python shell execution APIs."""
+    qualified = _text(function.source, call.child_by_field_name("function")).casefold()
+    positional, keywords = _call_arguments(call, function.source)
+    if qualified in {"os.system", "os.popen", "popen"}:
+        command = positional[0] if positional else keywords.get("cmd")
+        shell_enabled = True
+    elif qualified in {
+        "subprocess.run", "subprocess.popen", "subprocess.call",
+        "subprocess.check_call", "subprocess.check_output",
+    }:
+        command = positional[0] if positional else keywords.get("args")
+        shell = keywords.get("shell")
+        shell_enabled = shell is not None and _text(function.source, shell).strip().casefold() == "true"
+    else:
+        return False
+    if not shell_enabled or command is None or _shell_escaped(command, function.source, tainted):
+        return False
+    return not _is_sanitized(command, function.source) and (
+        _is_request_source(command, function.source) or _contains_identifier(command, function.source, tainted)
+    )
+
+
+def _shell_escaped(node: Node, source: bytes, tainted: set[str]) -> bool:
+    """Return true when every propagated tainted identifier is inside shlex.quote."""
+    tainted_nodes = [current for current in _walk(node)
+                     if current.type == "identifier" and _text(source, current) in tainted]
+    if not tainted_nodes:
+        return False
+    for current in tainted_nodes:
+        parent = current.parent
+        escaped = False
+        while parent is not None and parent != node.parent:
+            if parent.type == "call":
+                function = parent.child_by_field_name("function")
+                if function is not None and _text(source, function).casefold() == "shlex.quote":
+                    escaped = True
+                    break
+            if parent == node:
+                break
+            parent = parent.parent
+        if not escaped:
+            return False
+    return True
+
+
 def _call_arguments(node: Node, source: bytes) -> tuple[list[Node], dict[str, Node]]:
     arguments = node.child_by_field_name("arguments")
     positional: list[Node] = []
@@ -403,12 +449,14 @@ def find_python_graph_sql_candidates(
                     sink_names = _tainted_names_at(current, set(current_names_frozen), sink.start_byte)
                     sql_flow = _sql_sink(current, sink, sink_names)
                     ssrf_flow = _ssrf_sink(current, sink, sink_names)
-                    if not sql_flow and not ssrf_flow:
+                    command_flow = _command_injection_sink(current, sink, sink_names)
+                    if not sql_flow and not ssrf_flow and not command_flow:
                         continue
                     sink_line = sink.start_point[0] + 1
                     rule_id = (
                         "python-graph-cross-file-ssrf"
-                        if ssrf_flow else "python-graph-cross-file-sql-injection"
+                        if ssrf_flow else "python-graph-cross-file-command-injection"
+                        if command_flow else "python-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, sink_line, root.path, source_line, rule_id)
                     if identity in seen:
@@ -420,12 +468,14 @@ def find_python_graph_sql_candidates(
                         "rule_name": (
                             "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
                             if ssrf_flow else
+                            "Request input may reach shell execution through a resolved cross-file call path"
+                            if command_flow else
                             "Request input may reach dynamic SQL through a resolved cross-file call path"
                         ),
                         "severity": "info",
                         "type": "vulnerability",
                         "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-89"],
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-89"],
                         "confidence": "LOW",
                         "hint": True,
                         "evidence_type": "internal_graph_taint_candidate",
@@ -435,6 +485,8 @@ def find_python_graph_sql_candidates(
                         "message": (
                             "Request-derived Python input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
                             if ssrf_flow else
+                            "Request-derived Python input reaches shell execution through Aletheore's resolved cross-file call graph; pass arguments without a shell or use a strict allowlist."
+                            if command_flow else
                             "Request-derived Python input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters."
                         ),
                         "flow_source": {"file": root.path, "line": source_line},

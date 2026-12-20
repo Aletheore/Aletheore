@@ -211,6 +211,30 @@ def _js_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
     )
 
 
+def _js_command_injection_sink(function: _Function, call, tainted: set[str]) -> bool:
+    """Recognize tainted commands passed to Node shell APIs or shell-enabled spawn."""
+    qualified = _text(function.source, call.child_by_field_name("function")).casefold()
+    name = qualified.rsplit(".", 1)[-1]
+    positional, keywords = _call_arguments(call, function.source)
+    if name in {"exec", "execsync"} and any(
+        prefix in qualified for prefix in ("child_process.", "util.promisify(")
+    ):
+        command = positional[0] if positional else keywords.get("command")
+        shell_enabled = True
+    elif name in {"spawn", "spawnsync"} and "child_process." in qualified:
+        command = positional[0] if positional else keywords.get("command")
+        options = positional[2] if len(positional) > 2 else keywords.get("options")
+        shell_enabled = options is not None and any(
+            node.type == "pair" and _text(function.source, node).replace(" ", "").casefold() in {"shell:true", "shell:!0"}
+            for node in _walk(options)
+        )
+    else:
+        return False
+    return shell_enabled and command is not None and not _js_is_sanitized(command, function.source) and (
+        _js_is_source(command, function.source) or _contains_identifier(command, function.source, tainted)
+    )
+
+
 def find_javascript_graph_sql_candidates(
     repo_path: Path,
     call_graph: CallGraph | None,
@@ -251,12 +275,14 @@ def find_javascript_graph_sql_candidates(
                     tainted = _js_tainted_names_at(current, set(seeds), sink.start_byte)
                     sql_flow = _js_sql_sink(current, sink, tainted)
                     ssrf_flow = _js_ssrf_sink(current, sink, tainted)
-                    if not sql_flow and not ssrf_flow:
+                    command_flow = _js_command_injection_sink(current, sink, tainted)
+                    if not sql_flow and not ssrf_flow and not command_flow:
                         continue
                     sink_line = sink.start_point[0] + 1
                     rule_id = (
                         "javascript-graph-cross-file-ssrf"
-                        if ssrf_flow else "javascript-graph-cross-file-sql-injection"
+                        if ssrf_flow else "javascript-graph-cross-file-command-injection"
+                        if command_flow else "javascript-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, sink_line, root.path, source_line, rule_id)
                     if identity in seen:
@@ -266,15 +292,17 @@ def find_javascript_graph_sql_candidates(
                         "tool": "aletheore_graph", "rule_id": rule_id,
                         "rule_name": (
                             "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
-                            if ssrf_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                            if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
+                            if command_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-89"], "confidence": "LOW", "hint": True,
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-89"], "confidence": "LOW", "hint": True,
                         "evidence_type": "internal_graph_taint_candidate", "request_input_flow": True,
                         "path": current.path, "line": sink_line,
                         "message": (
                             "Request-derived JavaScript/TypeScript input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
-                            if ssrf_flow else "Request-derived JavaScript/TypeScript input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters."
+                            if ssrf_flow else "Request-derived JavaScript/TypeScript input reaches shell execution through Aletheore's resolved cross-file call graph; use execFile with an argument array and no shell."
+                            if command_flow else "Request-derived JavaScript/TypeScript input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters."
                         ),
                         "flow_source": {"file": root.path, "line": source_line}, "flow_hops": list(path),
                     })

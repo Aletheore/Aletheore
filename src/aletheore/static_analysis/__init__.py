@@ -460,6 +460,11 @@ def annotate_route_reachable_findings(
                             "kotlin-graph-cross-file-ssrf",
                             "swift-graph-cross-file-ssrf",
                         }
+                        else "request-input-to-command-injection"
+                        if finding.get("rule_id") in {
+                            "python-graph-cross-file-command-injection",
+                            "javascript-graph-cross-file-command-injection",
+                        }
                         else "request-input-to-sql"
                     ),
                     "source": finding["flow_source"],

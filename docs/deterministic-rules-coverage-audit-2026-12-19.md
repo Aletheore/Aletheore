@@ -2702,3 +2702,16 @@ so that combined result can receive the same promotion. HIGH remains reserved
 for confirmed flows; route reachability does not remove the bounded-alias and
 sanitizer limitations. Unit, Python graph integration, and dataflow integration
 tests pass (**3 passed**).
+
+### Aletheore-native cross-file command injection candidates in Python and JavaScript/TypeScript (2026-12-21)
+
+The route graph now follows request-derived handler values across resolved calls
+into Python `os.system`/`os.popen` and `subprocess` APIs with `shell=True`, and
+Node `child_process.exec`/`execSync` and shell-enabled `spawn` calls. Findings
+include CWE-78, source-to-sink hops, and the `request-input-to-command-injection`
+CLI dataflow category. Safe controls cover Python argument-array subprocess,
+Python `shlex.quote`, and Node `execFile` usage. These remain bounded LOW/INFO
+graph candidates unless route evidence promotes them; aliases and framework
+specific command wrappers are not fully modeled. The focused positive,
+safe-control, and CLI dataflow tests passed (**6 passed**); Ruff and
+`git diff --check` passed.
