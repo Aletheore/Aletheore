@@ -1392,3 +1392,10 @@ placeholder-bound controls. These APIs are documented by [pgxpool](https://pkg.g
 [SQLX](https://jmoiron.github.io/sqlx/), and [GORM](https://gorm.io/docs/sql_builder.html).
 The Go request-source model also covers `Request.PathValue`, indexed URL query
 values, and `Form`/`PostForm` maps in addition to the existing value getters.
+
+Go SQL request sources now include fields read from JSON bodies decoded with
+`encoding/json`'s `json.NewDecoder(request.Body).Decode(&value)` and Gin's
+`ShouldBindJSON`/`BindJSON`. The fixture exercises unsafe concatenation from
+both standard-library and Gin decoded fields, plus parameter-bound controls
+for both. Semgrep 1.177.0 passed the focused fixture and complete deterministic
+catalog (13 tests); no generic rule was added for arbitrary custom decoders.
