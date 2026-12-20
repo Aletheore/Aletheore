@@ -252,6 +252,23 @@ rules:
           - pattern: $R.Form[$KEY]
           - pattern: $R.PostForm[$KEY]
           - pattern: $R.PathValue(...)
+      # Mark fields decoded from request JSON bodies as tainted. The focus
+      # keeps the decoder call itself from becoming a broad taint source.
+      - patterns:
+          - pattern: $BODY.$FIELD
+          - pattern-inside: |
+              json.NewDecoder($R.Body).Decode(&$BODY)
+              ...
+      - patterns:
+          - pattern: $BODY.$FIELD
+          - pattern-inside: |
+              $CTX.ShouldBindJSON(&$BODY)
+              ...
+      - patterns:
+          - pattern: $BODY.$FIELD
+          - pattern-inside: |
+              $CTX.BindJSON(&$BODY)
+              ...
       # Scope Gin's generic `Query` method to Gin handler parameters: without
       # this type context it also matches the nested net/http `URL.Query()`
       # accessor and taints the query-values container before numeric parsing.

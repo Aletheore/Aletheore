@@ -209,6 +209,7 @@ CASES = [
     ("sql-injection-go-hint", "sql-injection/go.go"),
     ("sql-injection-go-hint", "sql-injection/go-drivers.go"),
     ("sql-injection-go-hint", "sql-injection/go-gin-context.go"),
+    ("sql-injection-go-hint", "sql-injection/go-json-body.go"),
     ("sql-injection-rust-hint", "sql-injection/rust.rs"),
     ("sql-injection-rust-hint", "sql-injection/rust-web-frameworks.rs"),
     ("sql-injection-rust-hint", "sql-injection/rust-imported-extractors.rs"),
