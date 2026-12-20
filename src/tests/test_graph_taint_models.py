@@ -30,6 +30,9 @@ from aletheore.static_analysis.graph_taint_models import (
         ("swift", "common", "@Query(\"id\") var id: String"),
         ("c", "common", "recv(fd, buffer, size, 0)"),
         ("cpp", "common", "std::getenv(\"INPUT\")"),
+        ("cpp", "common", "std::getline(std::cin, input)"),
+        ("cpp", "common", "std::cin.getline(input, sizeof(input))"),
+        ("c", "common", "getline(&line, &capacity, stdin)"),
     ],
 )
 def test_shared_framework_models_recognize_request_sources(language, framework, source):

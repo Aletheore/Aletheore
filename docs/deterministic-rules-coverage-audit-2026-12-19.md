@@ -2990,4 +2990,6 @@ for both cross-file flows. Also corrected a C SQL fixture marker that pointed
 at the preceding comment instead of the `snprintf` finding. The full
 deterministic Semgrep fixture matcher, shared model checks, and graph-taint
 suite passed (**164 passed**). Held-out precision has not been established by
-this development-corpus change.
+this development-corpus change. The shared runtime registry was then aligned
+with all three line-input forms and direct registry plus graph regressions
+passed (**24 passed**); Ruff passed.
