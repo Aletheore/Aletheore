@@ -15,8 +15,9 @@ bounded request-to-SQL candidate paths for Python, Java, JavaScript, and
 TypeScript, in addition to the existing Go queries. Python covers request
 query/form values and Flask/FastAPI/Django handler parameters; Java covers
 servlet request values passed across uniquely resolved calls; JavaScript and
-TypeScript cover Express/Fastify/Koa-shaped request properties passed through
-a uniquely resolved local helper. SQL findings require the request value to
+TypeScript cover Express/Fastify request properties plus Koa `ctx.query`,
+`ctx.params`, and `ctx.request.body` values passed through a uniquely resolved
+local helper. SQL findings require the request value to
 reach a query-text argument with SQL-like text, which keeps ordinary bound
 parameters quiet. Per-language live fixtures verify vulnerable two-file flows
 and safe controls. Mixed-language repositories run every available adapter,

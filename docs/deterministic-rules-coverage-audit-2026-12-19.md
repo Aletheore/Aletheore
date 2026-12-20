@@ -1919,7 +1919,8 @@ query calls quiet in the live JavaScript and TypeScript fixtures. A dispatcher
 change also ensures Go, Python, Java, JavaScript, and TypeScript adapters can
 run together when their languages coexist in a repository. These candidates
 remain LOW-confidence hints, not held-out precision evidence. The combined
-live Joern/scanner suite passed 28 tests in 43.30 seconds.
+live Joern/scanner suite passed 29 tests in 57.81 seconds, including the Koa
+`ctx.params` route-property case and the Go/JavaScript mixed-dispatch case.
 
 ### OWASP Java SQL precision after proof-based filtering (2026-12-20)
 

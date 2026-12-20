@@ -586,7 +586,9 @@ def extract_javascript_request_sql_flows(export_dir: Path, repo_path: Path) -> l
                 flow_edges.append((argument_id, next(iter(matches))))
 
     request_source = re.compile(
-        r"^\s*(?:req|request|ctx\.request)\s*\.\s*(?:query|params|body|headers|cookies)\b"
+        r"^\s*(?:(?:req|request)\s*\.\s*(?:query|params|body|headers|cookies)"
+        r"|ctx\s*\.\s*(?:query|params|cookies)"
+        r"|ctx\s*\.\s*request\s*\.\s*(?:query|params|body|headers|cookies))\b"
     )
     sources = {
         node_id for node_id, node in nodes.items()

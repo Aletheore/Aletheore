@@ -246,6 +246,32 @@ def test_joern_javascript_typescript_cross_file_sql_flow_and_bound_control(tmp_p
     assert result["findings"][0]["confidence"] == "LOW"
 
 
+def test_joern_koa_context_request_reaches_cross_file_sql(tmp_path):
+    repo = tmp_path / "koa-cross-file"
+    repo.mkdir()
+    (repo / "app.js").write_text(
+        "const Router = require('@koa/router');\n"
+        "const { runQuery } = require('./db');\n"
+        "const router = new Router();\n"
+        "router.get('/items/:id', async ctx => runQuery(ctx.params.id));\n",
+        encoding="utf-8",
+    )
+    (repo / "db.js").write_text(
+        "function runQuery(id) {\n"
+        "  return db.query('SELECT * FROM items WHERE id = ' + id);\n"
+        "}\n"
+        "module.exports = { runQuery };\n",
+        encoding="utf-8",
+    )
+
+    result = check_joern(repo, timeout=120)
+
+    assert result["checked"], result["reason"]
+    assert len(result["dataflow_paths"]) == 1
+    assert result["dataflow_paths"][0]["source"]["file"] == "app.js"
+    assert result["dataflow_paths"][0]["sink"]["file"] == "db.js"
+
+
 def test_joern_dispatches_each_supported_adapter_in_mixed_go_and_javascript_repo(tmp_path, monkeypatch):
     import aletheore.static_analysis.joern_scanner as joern_scanner
 
