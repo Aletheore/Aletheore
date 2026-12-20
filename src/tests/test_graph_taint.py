@@ -5,6 +5,7 @@ from aletheore.call_edges.model import CallEdge, CallGraph
 from aletheore.scanner.graph import build_module_graph
 from aletheore.static_analysis import annotate_route_reachable_findings
 from aletheore.static_analysis.graph_taint import find_python_graph_sql_candidates
+import aletheore.static_analysis.graph_taint as graph_taint
 
 
 def _repo(tmp_path: Path, handler: str, helper: str) -> Path:
@@ -70,6 +71,19 @@ def test_internal_graph_taint_does_not_include_source_assigned_after_the_call(tm
     repo = _repo(
         tmp_path,
         'def handler(request):\n    run_query("fixed")\n    value = request.args.get("id")\n',
+        'def run_query(value):\n    cursor.execute("SELECT * FROM items WHERE id=" + value)\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_internal_graph_taint_does_not_attribute_nested_function_sink_to_handler(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    def nested(value):\n        cursor.execute("SELECT * FROM items WHERE id=" + value)\n    run_query("fixed")\n',
         'def run_query(value):\n    cursor.execute("SELECT * FROM items WHERE id=" + value)\n',
     )
 
@@ -155,3 +169,17 @@ def test_internal_graph_taint_ignores_inferred_call_edges(tmp_path):
 
     assert findings == []
     assert skipped == []
+
+
+def test_internal_graph_taint_reports_ast_size_limit(tmp_path, monkeypatch):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("id"))\n',
+        'def run_query(value):\n    cursor.execute("SELECT * FROM items WHERE id=" + value)\n',
+    )
+    monkeypatch.setattr(graph_taint, "_MAX_AST_NODES_PER_FILE", 1)
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert findings == []
+    assert skipped and "AST exceeded" in skipped[0]["reason"]

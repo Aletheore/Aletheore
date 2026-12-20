@@ -2463,8 +2463,10 @@ conversions and separately bound query values are quiet controls. Unsupported
 language, indirect-call, reassignment, and non-simple alias flows remain
 outside this first internal-graph model. Existing Joern and Semgrep passes
 remain available for broader patterns; other supported-language adapters are
-still outstanding. Eight focused graph-taint tests passed. The combined graph,
-orchestrator, and evidence selection passed (**142 tests**) after integration.
+still outstanding. Ten focused graph-taint tests pass, including nested-scope,
+assignment-order, parameter-binding, sanitizer, multi-hop, and AST-size controls.
+The combined graph, orchestrator, and evidence selection passed (**143 tests**)
+after integration; the focused suite has since added the AST-cap control.
 
 ### Cross-engine duplicate sink handling (2026-12-21)
 

@@ -21,6 +21,7 @@ from aletheore.scanner.graph import _iter_source_files
 
 _MAX_PYTHON_FILES = 5_000
 _MAX_PYTHON_FILE_BYTES = 2 * 1024 * 1024
+_MAX_AST_NODES_PER_FILE = 500_000
 _MAX_CALL_EDGES = 100_000
 _MAX_FLOW_STATES = 100_000
 _REQUEST_SOURCE = re.compile(
@@ -42,6 +43,8 @@ class _Function:
     node: Node
     source: bytes
     parameters: tuple[str, ...]
+    assignments: tuple[Node, ...]
+    calls: tuple[Node, ...]
 
     @property
     def key(self) -> tuple[str, str]:
@@ -59,6 +62,17 @@ def _walk(node: Node):
     while stack:
         current = stack.pop()
         yield current
+        stack.extend(reversed(current.named_children))
+
+
+def _walk_scope(node: Node):
+    """Walk one function body without attributing nested scopes to its caller."""
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        yield current
+        if current is not node and current.type in _CALLABLES:
+            continue
         stack.extend(reversed(current.named_children))
 
 
@@ -111,11 +125,21 @@ def _functions(repo_path: Path) -> tuple[dict[tuple[str, str], list[_Function]],
         if tree.root_node.has_error:
             skipped.append({"path": relative, "reason": "Python file did not parse cleanly for graph-taint analysis"})
             continue
+        if sum(1 for _ in _walk(tree.root_node)) > _MAX_AST_NODES_PER_FILE:
+            skipped.append({"path": relative, "reason": f"Python AST exceeded its {_MAX_AST_NODES_PER_FILE}-node graph-taint limit"})
+            continue
         for node in _walk(tree.root_node):
             if node.type not in _CALLABLES:
                 continue
             name = _qualified_function_name(node, source)
-            function = _Function(relative, name, node.start_point[0] + 1, node, source, _parameter_names(node, source))
+            body = node.child_by_field_name("body")
+            scoped_nodes = tuple(_walk_scope(body)) if body is not None else ()
+            function = _Function(
+                relative, name, node.start_point[0] + 1, node, source,
+                _parameter_names(node, source),
+                tuple(sorted((item for item in scoped_nodes if item.type == "assignment"), key=lambda item: item.start_byte)),
+                tuple(sorted((item for item in scoped_nodes if item.type == "call"), key=lambda item: item.start_byte)),
+            )
             indexed.setdefault(function.key, []).append(function)
     return indexed, skipped
 
@@ -142,11 +166,7 @@ def _tainted_names_at(function: _Function, seeds: set[str], before_byte: int | N
     body = function.node.child_by_field_name("body")
     if body is None:
         return names
-    assignments = sorted(
-        (node for node in _walk(body) if node.type == "assignment"),
-        key=lambda node: node.start_byte,
-    )
-    for assignment in assignments:
+    for assignment in function.assignments:
         if before_byte is not None and assignment.start_byte >= before_byte:
             break
         left = assignment.child_by_field_name("left")
@@ -164,8 +184,7 @@ def _tainted_names_at(function: _Function, seeds: set[str], before_byte: int | N
 
 
 def _call_nodes(function: _Function) -> list[Node]:
-    body = function.node.child_by_field_name("body")
-    return [node for node in _walk(body) if node.type == "call"] if body is not None else []
+    return list(function.calls)
 
 
 def _call_function_name(node: Node, source: bytes) -> str:
@@ -243,8 +262,8 @@ def _sql_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
         for node in _walk(query)
     ):
         return True
-    for node in _walk(function.node.child_by_field_name("body")):
-        if node.type != "assignment" or node.start_byte >= call.start_byte:
+    for node in function.assignments:
+        if node.start_byte >= call.start_byte:
             continue
         left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
         if left is None or right is None or left.type != "identifier" or _text(function.source, left) not in tainted:
@@ -283,10 +302,11 @@ def find_python_graph_sql_candidates(
     seen: set[tuple[str, int, str, int]] = set()
     states_seen: set[tuple[tuple[str, str], frozenset[str], str, int]] = set()
     for root in _route_functions(functions, endpoints):
+        root_body = root.node.child_by_field_name("body")
         root_sources = [
-            node for node in _walk(root.node.child_by_field_name("body"))
-            if _is_request_source(node, root.source)
-        ] if root.node.child_by_field_name("body") is not None else []
+            node for node in _walk_scope(root_body)
+            if node.type in {"call", "attribute", "subscript"} and _is_request_source(node, root.source)
+        ] if root_body is not None else []
         if not root_sources:
             continue
         source_line = min(node.start_point[0] + 1 for node in root_sources)
