@@ -10,12 +10,14 @@ original scratch-directory copy was deleted, re-validated against the same real 
 rest of this doc's findings (Error Prone, Infer, PMD, SpotBugs, Phasar, Graudit, Trivy,
 Reviewdog, Open Code Review) are unchanged - still real research, not yet integrated.
 
-**Cross-file taint status (2026-12-20)**: The active deterministic SAST branch
-still has Joern source-to-sink data-flow only for Go. Route reachability can
-annotate findings in other languages, but that annotation does not prove
-cross-file taint. The optional scanner now reports detected non-Go source
-languages as skipped instead of describing a repository without Go as a clean
-not-applicable run.
+**Cross-file taint status (2026-12-20)**: The optional Joern scanner now has a
+narrow Python request-to-SQL cross-file path in addition to the existing Go
+queries. Python paths are derived from Joern's CPG export, linking reaching
+definitions with uniquely resolved call arguments. Findings remain LOW
+confidence hints pending held-out evaluation; only request query/form access
+and SQL text arguments to `execute`, `executemany` and `raw` are modeled.
+Other detected non-Go languages are still reported as skipped. Route
+reachability annotations elsewhere do not by themselves prove cross-file taint.
 
 The machine does have Joern 4.0.631 installed at
 `/Users/arihantkaul/bin/joern/joern-cli`, outside `PATH`. Its `joern-parse`
@@ -24,10 +26,11 @@ Go and Rust frontends, and it successfully built a CPG for a two-file Python
 request-to-SQL fixture. The query runner has not been validated: `joern
 --script` failed during Scala script compilation for both a new query and the
 existing Go taint query (the interactive attempt also reported an unresolved
-`workspace` symbol). Therefore no cross-file finding was proven, and the
-frontends must not be described as integrated data-flow coverage. Resolve the
-query-runner compatibility issue, validate source-to-sink paths and safe
-controls on held-out projects, then expand the scanner beyond Go.
+`workspace` symbol). The CSV CPG export path avoids that runner. A real-engine
+fixture now proves one request-to-SQL flow across two Python files and keeps a
+parameterized SQL control quiet. This does not establish held-out precision,
+broad framework source coverage, or sanitizer completeness; benchmark those
+before promoting the hint tier or expanding the model.
 
 ## Context
 

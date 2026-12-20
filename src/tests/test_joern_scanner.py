@@ -41,12 +41,13 @@ def test_check_joern_is_checked_true_with_no_findings_when_no_go_source(tmp_path
 )
 def test_check_joern_reports_non_go_languages_as_unanalyzed(tmp_path, filename, language):
     (tmp_path / filename).write_text("source\n")
-    result = check_joern(tmp_path)
+    with patch("aletheore.static_analysis.joern_scanner.shutil.which", return_value=None):
+        result = check_joern(tmp_path)
 
     assert result["checked"] is False
     assert result["skipped_languages"] == [language]
     assert language in result["reason"]
-    assert "not analyzed" in result["reason"]
+    assert "not analyzed" in result["reason"] or "required" in result["reason"]
 
 
 def test_check_joern_reports_not_installed(tmp_path):
