@@ -476,6 +476,17 @@ def extract_java_request_sql_flows(export_dir: Path, repo_path: Path) -> list[di
                 and call_name in {"getForObject", "getForEntity", "postForObject", "postForEntity", "put", "delete", "exchange"}
             )
         )
+        is_file_path_api = (
+            (
+                full_name.startswith((
+                    "java.nio.file.Files.readString", "java.nio.file.Files.readAllBytes",
+                    "java.nio.file.Files.newInputStream", "java.nio.file.Files.newBufferedReader",
+                    "java.nio.file.Paths.get", "java.nio.file.Path.of",
+                    "java.io.FileInputStream.<init>", "java.io.FileReader.<init>",
+                ))
+                and call_name in {"readString", "readAllBytes", "newInputStream", "newBufferedReader", "get", "of", "<init>"}
+            )
+        )
         if call.get(":LABEL") != "CALL":
             continue
         if call_name in sink_names and is_sql_api:
@@ -484,6 +495,8 @@ def extract_java_request_sql_flows(export_dir: Path, repo_path: Path) -> list[di
             sink_kind, rule_id, rule_name, cwe = "command", "java-cross-file-command-injection", "Servlet request input reaches process execution across files", "CWE-78"
         elif is_http_url_api:
             sink_kind, rule_id, rule_name, cwe = "ssrf", "java-cross-file-ssrf", "Servlet request input reaches an HTTP client URL across files", "CWE-918"
+        elif is_file_path_api:
+            sink_kind, rule_id, rule_name, cwe = "path", "java-cross-file-path-traversal", "Servlet request input reaches a filesystem path across files", "CWE-22"
         else:
             continue
         for argument_id in set(arguments.get(call_id, ())):
@@ -567,6 +580,8 @@ def extract_java_request_sql_flows(export_dir: Path, repo_path: Path) -> list[di
                     if sink_kind == "command"
                     else "Servlet request input reaches an HTTP client URL through a resolved cross-file call path."
                     if sink_kind == "ssrf"
+                    else "Servlet request input reaches a filesystem path through a resolved cross-file call path."
+                    if sink_kind == "path"
                     else "Servlet request input reaches SQL text through a resolved cross-file call path."
                 ),
                 "source": locations[0], "hops": locations[1:-1], "sink": locations[-1],
@@ -581,7 +596,7 @@ def extract_java_request_sql_flows(export_dir: Path, repo_path: Path) -> list[di
 
 
 def extract_javascript_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dict]:
-    """Extract request-to-SQL, shell, and HTTP-client paths for JS/TS."""
+    """Extract JS/TS request paths to SQL, shell, HTTP, and filesystem sinks."""
     return _extract_request_sql_flows(
         export_dir,
         repo_path,
@@ -593,6 +608,7 @@ def extract_javascript_request_sql_flows(export_dir: Path, repo_path: Path) -> l
         sink_names={
             "query", "execute", "raw", "all", "run", "exec", "prepare", "execsync",
             "get", "post", "put", "patch", "delete", "request", "fetch", "axios",
+            "readfile", "readfilesync", "writefile", "writefilesync", "createreadstream", "createwritestream", "open", "opensync",
         },
         rule_id="javascript-cross-file-sql-injection",
         rule_name="Request input may reach dynamic SQL across files",
@@ -609,6 +625,10 @@ def extract_javascript_request_sql_flows(export_dir: Path, repo_path: Path) -> l
                 name: ("ssrf", "javascript-cross-file-ssrf", "Request input may reach an HTTP client URL across files", "CWE-918")
                 for name in ("get", "post", "put", "patch", "delete", "request", "fetch", "axios")
             },
+            **{
+                name: ("path", "javascript-cross-file-path-traversal", "Request input may reach a filesystem path across files", "CWE-22")
+                for name in ("readfile", "readfilesync", "writefile", "writefilesync", "createreadstream", "createwritestream", "open", "opensync")
+            },
         },
         sink_full_name_patterns={
             name: re.compile(pattern, re.IGNORECASE)
@@ -621,6 +641,14 @@ def extract_javascript_request_sql_flows(export_dir: Path, repo_path: Path) -> l
                 "request": r"^(?:axios|axios\.default|axios\.AxiosInstance|(?:node:)?https?)(?:\.|$|:)",
                 "fetch": r"^(?:fetch|global\.fetch|window\.fetch|node-fetch|node_fetch)(?:$|:)",
                 "axios": r"^(?:axios|axios\.default)(?:$|:)",
+                "readfile": r"^(?:fs|node:fs|fs\.promises|node:fs\.promises|node:fs/promises)\.readFile(?:$|:)",
+                "readfilesync": r"^(?:fs|node:fs)\.readFileSync(?:$|:)",
+                "writefile": r"^(?:fs|node:fs|fs\.promises|node:fs\.promises|node:fs/promises)\.writeFile(?:$|:)",
+                "writefilesync": r"^(?:fs|node:fs)\.writeFileSync(?:$|:)",
+                "createreadstream": r"^(?:fs|node:fs)\.createReadStream(?:$|:)",
+                "createwritestream": r"^(?:fs|node:fs)\.createWriteStream(?:$|:)",
+                "open": r"^(?:fs|node:fs|fs\.promises|node:fs\.promises|node:fs/promises)\.open(?:$|:)",
+                "opensync": r"^(?:fs|node:fs)\.openSync(?:$|:)",
             }.items()
         },
     )
@@ -1073,7 +1101,7 @@ def _extract_request_sql_flows(
                 selected_kind, selected_id, selected_name, selected_cwe = (
                     "sql", rule_id, rule_name, "CWE-89"
                 )
-            if selected_kind == "ssrf":
+            if selected_kind in {"ssrf", "path"}:
                 full_name_pattern = (sink_full_name_patterns or {}).get(call_name)
                 if full_name_pattern is None or not full_name_pattern.search(
                     call.get("METHOD_FULL_NAME", "")
@@ -1171,6 +1199,8 @@ def _extract_request_sql_flows(
                     if sink_kind == "command"
                     else "A request-derived value reaches an HTTP client URL through a resolved local helper."
                     if sink_kind == "ssrf"
+                    else "A request-derived value reaches a filesystem path through a resolved local helper."
+                    if sink_kind == "path"
                     else "A request-derived value reaches a SQL-like database call through a resolved local helper."
                 ),
                 "source": locations[0], "hops": locations[1:-1], "sink": locations[-1],

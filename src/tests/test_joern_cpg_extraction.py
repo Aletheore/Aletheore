@@ -42,6 +42,10 @@ def test_javascript_cpg_extracts_cross_file_shell_flow_and_ignores_other_exec_me
         ("12", "IDENTIFIER", "command", "command", "client.js", "2"),
         ("13", "CALL", "get", "unrelated.get(command)", "client.js", "3"),
         ("14", "IDENTIFIER", "command", "command", "client.js", "3"),
+        ("15", "CALL", "readFile", "fs.readFile(command)", "client.js", "4"),
+        ("16", "IDENTIFIER", "command", "command", "client.js", "4"),
+        ("17", "CALL", "readFile", "unrelated.readFile(command)", "client.js", "5"),
+        ("18", "IDENTIFIER", "command", "command", "client.js", "5"),
     ]
     _write_csv_pair(
         export,
@@ -51,8 +55,8 @@ def test_javascript_cpg_extracts_cross_file_shell_flow_and_ignores_other_exec_me
             (node_id, label, name, code, filename, line,
              "runCommand" if node_id == "4" else "",
              "1" if node_id == "5" else "",
-             "child_process.exec" if node_id == "6" else "db.exec" if node_id == "7" else "axios.get" if node_id == "11" else "unrelated.get" if node_id == "13" else "",
-             "1" if node_id in {"8", "9", "10", "12", "14"} else "")
+             "child_process.exec" if node_id == "6" else "db.exec" if node_id == "7" else "axios.get" if node_id == "11" else "unrelated.get" if node_id == "13" else "fs.readFile" if node_id == "15" else "unrelated.readFile" if node_id == "17" else "",
+             "1" if node_id in {"8", "9", "10", "12", "14", "16", "18"} else "")
             for node_id, label, name, code, filename, line in nodes if node_id not in {"1", "4"}
         ],
     )
@@ -66,19 +70,19 @@ def test_javascript_cpg_extracts_cross_file_shell_flow_and_ignores_other_exec_me
         ],
     )
     _write_csv_pair(export, "edges_AST", [":START_ID", ":END_ID"], [
-        ("1", "2"), ("1", "3"), ("4", "5"), ("4", "6"), ("4", "7"), ("4", "11"), ("4", "13"), ("6", "8"), ("7", "9"),
+        ("1", "2"), ("1", "3"), ("4", "5"), ("4", "6"), ("4", "7"), ("4", "11"), ("4", "13"), ("4", "15"), ("4", "17"), ("6", "8"), ("7", "9"),
     ])
     _write_csv_pair(export, "edges_ARGUMENT", [":START_ID", ":END_ID"], [
-        ("3", "10"), ("6", "8"), ("7", "9"), ("11", "12"), ("13", "14"),
+        ("3", "10"), ("6", "8"), ("7", "9"), ("11", "12"), ("13", "14"), ("15", "16"), ("17", "18"),
     ])
     _write_csv_pair(export, "edges_REACHING_DEF", [":START_ID", ":END_ID"], [
-        ("2", "10"), ("5", "8"), ("5", "9"), ("5", "12"), ("5", "14"),
+        ("2", "10"), ("5", "8"), ("5", "9"), ("5", "12"), ("5", "14"), ("5", "16"), ("5", "18"),
     ])
 
     paths = extract_javascript_request_sql_flows(export, repo)
 
     assert {path["rule_id"] for path in paths} == {
-        "javascript-cross-file-command-injection", "javascript-cross-file-ssrf",
+        "javascript-cross-file-command-injection", "javascript-cross-file-ssrf", "javascript-cross-file-path-traversal",
     }
     command_path, = [path for path in paths if path["rule_id"] == "javascript-cross-file-command-injection"]
     ssrf_path, = [path for path in paths if path["rule_id"] == "javascript-cross-file-ssrf"]
@@ -88,6 +92,10 @@ def test_javascript_cpg_extracts_cross_file_shell_flow_and_ignores_other_exec_me
     assert ssrf_path["cwe"] == "CWE-918"
     assert ssrf_path["source"]["file"] == "app.js"
     assert ssrf_path["sink"]["file"] == "client.js"
+    path_path, = [path for path in paths if path["rule_id"] == "javascript-cross-file-path-traversal"]
+    assert path_path["cwe"] == "CWE-22"
+    assert path_path["source"]["file"] == "app.js"
+    assert path_path["sink"]["file"] == "client.js"
 
 
 def test_csharp_cpg_extracts_request_to_process_start_arguments_across_files(tmp_path):
@@ -693,24 +701,30 @@ def test_java_cpg_extracts_runtime_exec_but_ignores_unrelated_exec(tmp_path):
         ("12", "IDENTIFIER", "command", "command", "Commands.java", "1", "", "1"),
         ("13", "CALL", "getForObject", "unrelated.getForObject(command)", "Commands.java", "1", "com.example.Unrelated.getForObject:void(java.lang.String)", ""),
         ("14", "IDENTIFIER", "command", "command", "Commands.java", "1", "", "1"),
+        ("15", "CALL", "readString", "Files.readString(Path.of(command))", "Commands.java", "1", "java.nio.file.Files.readString:java.lang.String(java.nio.file.Path)", ""),
+        ("16", "IDENTIFIER", "command", "command", "Commands.java", "1", "", "1"),
+        ("17", "CALL", "readString", "custom.readString(command)", "Commands.java", "1", "example.Custom.readString:String(String)", ""),
+        ("18", "IDENTIFIER", "command", "command", "Commands.java", "1", "", "1"),
     ]
     header = [":ID", ":LABEL", "NAME", "CODE", "FILENAME", "LINE_NUMBER", "METHOD_FULL_NAME", "ARGUMENT_INDEX", "FULL_NAME", "INDEX"]
     _write_csv_pair(export, "nodes_all", header, [(*row, row[6] if row[1] == "METHOD" else "", "1" if row[1] == "METHOD_PARAMETER_IN" else "") for row in nodes])
     _write_csv_pair(export, "nodes_METHOD", [":ID", "FILENAME", "FULL_NAME"], [
         ("1", "Controller.java", "Controller.route"), ("5", "Commands.java", "Commands.helper:void(java.lang.String)"),
     ])
-    _write_csv_pair(export, "edges_AST", [":START_ID", ":END_ID"], [("1", "2"), ("1", "3"), ("5", "6"), ("5", "7"), ("5", "8"), ("5", "11"), ("5", "13")])
-    _write_csv_pair(export, "edges_ARGUMENT", [":START_ID", ":END_ID"], [("3", "4"), ("7", "9"), ("8", "10"), ("11", "12"), ("13", "14")])
-    _write_csv_pair(export, "edges_REACHING_DEF", [":START_ID", ":END_ID"], [("2", "4"), ("6", "9"), ("6", "10"), ("6", "12"), ("6", "14")])
+    _write_csv_pair(export, "edges_AST", [":START_ID", ":END_ID"], [("1", "2"), ("1", "3"), ("5", "6"), ("5", "7"), ("5", "8"), ("5", "11"), ("5", "13"), ("5", "15"), ("5", "17")])
+    _write_csv_pair(export, "edges_ARGUMENT", [":START_ID", ":END_ID"], [("3", "4"), ("7", "9"), ("8", "10"), ("11", "12"), ("13", "14"), ("15", "16"), ("17", "18")])
+    _write_csv_pair(export, "edges_REACHING_DEF", [":START_ID", ":END_ID"], [("2", "4"), ("6", "9"), ("6", "10"), ("6", "12"), ("6", "14"), ("6", "16"), ("6", "18")])
 
     paths = extract_java_request_sql_flows(export, repo)
     assert {path["rule_id"] for path in paths} == {
-        "java-cross-file-command-injection", "java-cross-file-ssrf",
+        "java-cross-file-command-injection", "java-cross-file-ssrf", "java-cross-file-path-traversal",
     }
     command_path, = [path for path in paths if path["rule_id"] == "java-cross-file-command-injection"]
     ssrf_path, = [path for path in paths if path["rule_id"] == "java-cross-file-ssrf"]
     assert command_path["cwe"] == "CWE-78"
     assert ssrf_path["cwe"] == "CWE-918"
+    path_path, = [path for path in paths if path["rule_id"] == "java-cross-file-path-traversal"]
+    assert path_path["cwe"] == "CWE-22"
     for path in paths:
         assert path["source"]["file"] == "Controller.java"
         assert path["sink"]["file"] == "Commands.java"

@@ -3435,9 +3435,10 @@ def scan(
     check_joern: Optional[bool] = typer.Option(
         None,
         "--check-joern/--no-check-joern",
-        help="include the CFG-based asymmetric-cache-trust query (Go only) in static "
-        "analysis - opt-in, off by default with no prompt: requires its separate install "
-        "separately, and a CPG build is real per-scan JVM/parsing cost",
+        help="include bounded cross-file CPG taint and the Go cache-trust query in static analysis "
+        "(Go, C/C++, C#, Java, JavaScript/TypeScript, Kotlin, PHP, Python, Ruby, Rust, Swift) - "
+        "opt-in, off by default with no prompt: requires a compatible Joern toolchain, and CPG builds "
+        "add per-scan JVM/parsing cost",
     ),
     check_infrastructure: Optional[bool] = typer.Option(
         None,

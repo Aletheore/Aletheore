@@ -2309,3 +2309,13 @@ route reachability can raise it to a medium-confidence hint, and live Joern
 validation remains necessary. The combined Joern extraction/scanner, query
 shape, shared-model, and Semgrep scanner suite passed (**87 tests**, 311.60
 seconds), including the uncapped 1.1 MB source regression.
+
+### Cross-file JavaScript and Java request-to-file paths (2026-12-20)
+
+The JavaScript/TypeScript CPG adapter now recognizes Node `fs` read/write,
+stream, and open path arguments only when their resolved full names identify
+the standard filesystem API. The Java adapter recognizes NIO file-read APIs,
+`Paths.get`/`Path.of`, and file-reader constructors. Synthetic cross-file
+fixtures pair each language's framework sink with a same-named custom-method
+control. These are candidate CWE-22 flows; they do not prove path containment
+and remain subject to route and sanitizer evidence.

@@ -11,6 +11,16 @@ from aletheore import cli, credentials, device_auth
 runner = CliRunner()
 
 
+def test_scan_help_exposes_cross_file_security_analysis_in_joern_option():
+    result = runner.invoke(cli.app, ["scan", "--help"], env={"COLUMNS": "240"})
+    assert result.exit_code == 0
+    assert "--check-joern" in result.output
+    assert "bounded cross-file CPG taint" in result.output
+    for language in ("Go", "C/C++", "JavaScript/TypeScript", "Python", "Swift"):
+        assert language in result.output
+    assert "compatible Joern toolchain" in result.output
+
+
 @pytest.mark.parametrize("cmd", [["scan"], ["init"], ["watch"], ["mcp-install"], ["index"], ["dashboard"]])
 def test_missing_path_is_a_clean_error(cmd, tmp_path):
     result = runner.invoke(cli.app, [*cmd, str(tmp_path / "nope")])
