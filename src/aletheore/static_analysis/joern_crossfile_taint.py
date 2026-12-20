@@ -429,20 +429,31 @@ def extract_java_request_sql_flows(export_dir: Path, repo_path: Path) -> list[di
         )
     }
     sink_names = {"execute", "executeQuery", "executeUpdate", "addBatch", "prepareStatement", "prepareCall"}
-    sinks: list[tuple[str, str]] = []
+    sinks: list[tuple[str, str, str, str, str, str]] = []
     for call_id, call in nodes.items():
         full_name = call.get("METHOD_FULL_NAME", "")
+        call_name = call.get("NAME", "")
         is_sql_api = (
             full_name.startswith(("java.sql.Statement.", "java.sql.Connection."))
             or ".JdbcTemplate." in full_name
             or ".EntityManager." in full_name
             or ".Session." in full_name
         )
-        if call.get(":LABEL") != "CALL" or call.get("NAME", "") not in sink_names or not is_sql_api:
+        is_process_api = (
+            full_name.startswith(("java.lang.Runtime.exec", "java.lang.ProcessBuilder.<init>", "java.lang.ProcessBuilder.command"))
+            and call_name in {"exec", "<init>", "command"}
+        )
+        if call.get(":LABEL") != "CALL":
+            continue
+        if call_name in sink_names and is_sql_api:
+            sink_kind, rule_id, rule_name, cwe = "sql", "java-cross-file-sql-injection", "Servlet request input reaches SQL text across files", "CWE-89"
+        elif is_process_api:
+            sink_kind, rule_id, rule_name, cwe = "command", "java-cross-file-command-injection", "Servlet request input reaches process execution across files", "CWE-78"
+        else:
             continue
         for argument_id in set(arguments.get(call_id, ())):
             if nodes.get(argument_id, {}).get("ARGUMENT_INDEX") == "1":
-                sinks.append((call_id, argument_id))
+                sinks.append((call_id, argument_id, sink_kind, rule_id, rule_name, cwe))
 
     file_by_method: dict[str, str] = {}
     for data_path in export_dir.rglob("nodes_METHOD_data.csv"):
@@ -485,7 +496,7 @@ def extract_java_request_sql_flows(export_dir: Path, repo_path: Path) -> list[di
         return result
 
     output: list[dict] = []
-    for _sink_call, sink_argument in sinks:
+    for _sink_call, sink_argument, sink_kind, rule_id, rule_name, cwe in sinks:
         queue = deque([sink_argument])
         next_node: dict[str, str | None] = {sink_argument: None}
         found: list[str] = []
@@ -513,12 +524,17 @@ def extract_java_request_sql_flows(export_dir: Path, repo_path: Path) -> list[di
                 continue
             seen.add(identity)
             output.append({
-                "tool": "joern", "rule_id": "java-cross-file-sql-injection",
-                "rule_name": "Servlet request input reaches SQL text across files",
+                "tool": "joern", "rule_id": rule_id,
+                "rule_name": rule_name,
                 "level": "warning",
-                "message": "Servlet request input reaches SQL text through a resolved cross-file call path.",
+                "message": (
+                    "Servlet request input reaches process execution through a resolved cross-file call path."
+                    if sink_kind == "command"
+                    else "Servlet request input reaches SQL text through a resolved cross-file call path."
+                ),
                 "source": locations[0], "hops": locations[1:-1], "sink": locations[-1],
                 "confidence": "matched", "evidence_type": "static",
+                "cwe": cwe,
             })
             if len(output) >= _MAX_FLOW_PATHS:
                 break

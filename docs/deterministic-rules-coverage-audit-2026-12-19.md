@@ -2103,3 +2103,16 @@ cross-file request-to-command flow, a bound-SQL control, and an unrelated
 `system` method without requiring Joern binaries. The synthetic extraction and
 scanner tests passed (**22 tests**); Ruff and `git diff --check` passed. Live
 Joern integration remains unverified locally because Joern is not installed.
+
+### Java Joern cross-file request-to-process execution (2026-12-20)
+
+The Java CSV CPG adapter now distinguishes request-derived values reaching
+`java.lang.Runtime.exec`, `java.lang.ProcessBuilder` construction, or its
+`command` method from existing SQL sinks and unrelated methods with the same
+short name. Findings carry CWE-78 and retain request-source and intermediate
+locations in the scanner result. A synthetic CPG fixture verifies a servlet
+request value crossing a uniquely resolved helper into `Runtime.exec` while
+excluding an unrelated `exec` method. The focused Joern extraction/scanner
+suite passed (**23 passed, 17 skipped**); Ruff and `git diff --check` passed.
+The live Java Joern integration remains unverified locally because Joern is
+not installed.

@@ -2,6 +2,7 @@ import csv
 
 from aletheore.static_analysis.joern_crossfile_taint import (
     extract_javascript_request_sql_flows,
+    extract_java_request_sql_flows,
     extract_python_request_sql_flows,
 )
 
@@ -106,4 +107,40 @@ def test_python_cpg_extracts_cross_file_os_command_and_keeps_sql_cwe(tmp_path):
     paths = extract_python_request_sql_flows(export, repo)
     assert {path["rule_id"] for path in paths} == {"python-cross-file-command-injection", "python-cross-file-sql-injection"}
     assert {path["cwe"] for path in paths} == {"CWE-78", "CWE-89"}
+
+
+def test_java_cpg_extracts_runtime_exec_but_ignores_unrelated_exec(tmp_path):
+    export = tmp_path / "export"
+    repo = tmp_path / "repo"
+    export.mkdir()
+    repo.mkdir()
+    (repo / "Controller.java").write_text("class Controller { void route(HttpServletRequest request) { helper(request.getParameter(\"cmd\")); } }\n", encoding="utf-8")
+    (repo / "Commands.java").write_text("class Commands { void helper(String command) { Runtime.getRuntime().exec(command); unrelated.exec(command); } }\n", encoding="utf-8")
+    nodes = [
+        ("1", "METHOD", "route", "route", "Controller.java", "1", "Controller.route", ""),
+        ("2", "CALL", "getParameter", "request.getParameter(\"cmd\")", "Controller.java", "1", "javax.servlet.http.HttpServletRequest.getParameter:java.lang.String(java.lang.String)", ""),
+        ("3", "CALL", "helper", "helper(request.getParameter(\"cmd\"))", "Controller.java", "1", "Commands.helper:void(java.lang.String)", ""),
+        ("4", "IDENTIFIER", "value", "request.getParameter(\"cmd\")", "Controller.java", "1", "", "1"),
+        ("5", "METHOD", "helper", "helper", "Commands.java", "1", "Commands.helper:void(java.lang.String)", ""),
+        ("6", "METHOD_PARAMETER_IN", "command", "command", "Commands.java", "1", "", "1"),
+        ("7", "CALL", "exec", "Runtime.getRuntime().exec(command)", "Commands.java", "1", "java.lang.Runtime.exec:java.lang.Process(java.lang.String)", ""),
+        ("8", "CALL", "exec", "unrelated.exec(command)", "Commands.java", "1", "com.example.Unrelated.exec:void(java.lang.String)", ""),
+        ("9", "IDENTIFIER", "command", "command", "Commands.java", "1", "", "1"),
+        ("10", "IDENTIFIER", "command", "command", "Commands.java", "1", "", "1"),
+    ]
+    header = [":ID", ":LABEL", "NAME", "CODE", "FILENAME", "LINE_NUMBER", "METHOD_FULL_NAME", "ARGUMENT_INDEX", "FULL_NAME", "INDEX"]
+    _write_csv_pair(export, "nodes_all", header, [(*row, row[6] if row[1] == "METHOD" else "", "1" if row[1] == "METHOD_PARAMETER_IN" else "") for row in nodes])
+    _write_csv_pair(export, "nodes_METHOD", [":ID", "FILENAME", "FULL_NAME"], [
+        ("1", "Controller.java", "Controller.route"), ("5", "Commands.java", "Commands.helper:void(java.lang.String)"),
+    ])
+    _write_csv_pair(export, "edges_AST", [":START_ID", ":END_ID"], [("1", "2"), ("1", "3"), ("5", "6"), ("5", "7"), ("5", "8")])
+    _write_csv_pair(export, "edges_ARGUMENT", [":START_ID", ":END_ID"], [("3", "4"), ("7", "9"), ("8", "10")])
+    _write_csv_pair(export, "edges_REACHING_DEF", [":START_ID", ":END_ID"], [("2", "4"), ("6", "9"), ("6", "10")])
+
+    paths = extract_java_request_sql_flows(export, repo)
+    assert len(paths) == 1
+    assert paths[0]["rule_id"] == "java-cross-file-command-injection"
+    assert paths[0]["cwe"] == "CWE-78"
+    assert paths[0]["source"]["file"] == "Controller.java"
+    assert paths[0]["sink"]["file"] == "Commands.java"
 
