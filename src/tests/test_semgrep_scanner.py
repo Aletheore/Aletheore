@@ -181,6 +181,66 @@ def test_check_semgrep_normalizes_a_real_finding_shape(tmp_path):
     ]
 
 
+def test_check_semgrep_collapses_overlapping_registry_and_custom_sink_hits(tmp_path):
+    line = "strcpy(destination, untrusted);"
+    payload = {"results": [
+        {
+            "check_id": "registry.c.security.audit.strcpy-overflow",
+            "path": str(tmp_path / "src" / "copy.c"),
+            "start": {"line": 7, "col": 1, "offset": 120},
+            "end": {"line": 7, "col": 30, "offset": 149},
+            "extra": {"severity": "ERROR", "message": "Unbounded copy.", "lines": line,
+                      "metadata": {"category": "security", "cwe": ["CWE-120"]}},
+        },
+        {
+            "check_id": "local.c-buffer-overflow-taint",
+            "path": str(tmp_path / "src" / "copy.c"),
+            "start": {"line": 7, "col": 1, "offset": 120},
+            "end": {"line": 7, "col": 30, "offset": 149},
+            "extra": {"severity": "WARNING", "message": "External data reaches strcpy.",
+                      "lines": line,
+                      "metadata": {"category": "security", "cwe": "CWE-120",
+                                   "confidence": "MEDIUM"}},
+        },
+    ]}
+    with patch("aletheore.static_analysis.semgrep_scanner.shutil.which", return_value="/usr/bin/semgrep"), \
+         patch("aletheore.static_analysis.semgrep_scanner.subprocess.run",
+               return_value=_mock_run(0, stdout=json.dumps(payload))):
+        result = check_semgrep(tmp_path)
+
+    assert len(result["findings"]) == 1
+    assert result["findings"][0]["rule_id"] == "registry.c.security.audit.strcpy-overflow"
+    assert result["findings"][0]["also_matched_by"] == ["c-buffer-overflow-taint"]
+
+
+def test_check_semgrep_keeps_distinct_same_line_sinks(tmp_path):
+    payload = {"results": [
+        {
+            "check_id": "registry.c.security.audit.strcpy-overflow",
+            "path": str(tmp_path / "src" / "copy.c"),
+            "start": {"line": 7, "col": 1, "offset": 120},
+            "end": {"line": 7, "col": 12, "offset": 131},
+            "extra": {"severity": "ERROR", "message": "First sink.",
+                      "metadata": {"category": "security", "cwe": ["CWE-120"]}},
+        },
+        {
+            "check_id": "local.c-buffer-overflow-taint",
+            "path": str(tmp_path / "src" / "copy.c"),
+            "start": {"line": 7, "col": 20, "offset": 139},
+            "end": {"line": 7, "col": 31, "offset": 150},
+            "extra": {"severity": "WARNING", "message": "Second sink.",
+                      "metadata": {"category": "security", "cwe": "CWE-120"}},
+        },
+    ]}
+    with patch("aletheore.static_analysis.semgrep_scanner.shutil.which", return_value="/usr/bin/semgrep"), \
+         patch("aletheore.static_analysis.semgrep_scanner.subprocess.run",
+               return_value=_mock_run(0, stdout=json.dumps(payload))):
+        result = check_semgrep(tmp_path)
+
+    assert len(result["findings"]) == 2
+    assert all("also_matched_by" not in finding for finding in result["findings"])
+
+
 def test_check_semgrep_preserves_rule_confidence_and_reports_partial_skips(tmp_path):
     payload = {
         "results": [{

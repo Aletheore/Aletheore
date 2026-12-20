@@ -35,6 +35,35 @@ rules:
           - pattern: $REQ.path_params.get(...)
           - pattern: $REQ.query_params[...]
           - pattern: $REQ.path_params[...]
+          # Route parameters are request-controlled even when a framework
+          # injects them as ordinary function arguments.
+          - patterns:
+              - pattern: $PARAM
+              - pattern-inside: |
+                  @$APP.$METHOD(...)
+                  def $HANDLER(..., $PARAM, ...):
+                    ...
+              - metavariable-regex:
+                  metavariable: $METHOD
+                  regex: "^(?:route|get|post|put|patch|delete|api_route)$"
+          - patterns:
+              - pattern: $PARAM
+              - pattern-inside: |
+                  @$APP.$METHOD(...)
+                  async def $HANDLER(..., $PARAM, ...):
+                    ...
+              - metavariable-regex:
+                  metavariable: $METHOD
+                  regex: "^(?:route|get|post|put|patch|delete|api_route)$"
+          # Django resolves captured URL path components into view arguments.
+          - patterns:
+              - pattern: $PARAM
+              - pattern-inside: |
+                  def $HANDLER($REQUEST, ..., $PARAM, ...):
+                    ...
+              - metavariable-regex:
+                  metavariable: $REQUEST
+                  regex: "^(?:request|req)$"
           - pattern: input(...)
     pattern-sinks:
       - pattern-either:

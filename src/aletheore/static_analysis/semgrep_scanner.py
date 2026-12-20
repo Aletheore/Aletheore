@@ -684,6 +684,11 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
             payload["errors"].extend(test_payload.get("errors") or [])
 
     findings = []
+    # Semgrep can report one sink from both the registry and a local rule.
+    # Collapse only findings with the same path, line, CWE/category and
+    # overlapping source spans; line-only merging would hide distinct sinks
+    # written on the same line.
+    finding_spans: dict[tuple[str, tuple[str, ...], str, int], list[tuple[int, int, int]]] = {}
     for item in payload.get("results", []):
         # `or {}`, not a bare .get(key, {}) default: semgrep can emit an
         # explicit `null` for a present key (not just omit it), and dict.get's
@@ -762,7 +767,43 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
             # evidence visible while collapsing it with other review hints.
             finding["test_code"] = True
             finding["hint"] = True
-        findings.append(finding)
+        start = item.get("start") or {}
+        end = item.get("end") or {}
+        start_offset = start.get("offset")
+        end_offset = end.get("offset")
+        dedup_key = None
+        if (cwe_ids and type(start_offset) is int and type(end_offset) is int
+                and end_offset > start_offset):
+            dedup_key = (
+                relative_path,
+                tuple(cwe_ids),
+                normalized_category,
+                int(start.get("line", 0)),
+            )
+        duplicate_index = None
+        if dedup_key is not None:
+            for previous_start, previous_end, previous_index in finding_spans.get(dedup_key, []):
+                if start_offset < previous_end and previous_start < end_offset:
+                    duplicate_index = previous_index
+                    break
+        if duplicate_index is None:
+            findings.append(finding)
+            if dedup_key is not None:
+                finding_spans.setdefault(dedup_key, []).append(
+                    (start_offset, end_offset, len(findings) - 1)
+                )
+            continue
+
+        previous = findings[duplicate_index]
+        rule_ids = {previous["rule_id"], *previous.get("also_matched_by", [])}
+        rule_ids.add(normalized_rule_id)
+        severity_rank = {"critical": 4, "major": 3, "minor": 2, "info": 1}
+        if severity_rank.get(finding["severity"], 0) > severity_rank.get(previous["severity"], 0):
+            primary = finding
+        else:
+            primary = previous
+        primary["also_matched_by"] = sorted(rule_ids - {primary["rule_id"]})
+        findings[duplicate_index] = primary
 
     # Semgrep emits partial parse and per-rule timeout details in JSON while
     # still returning a successful scan status. Preserve those omissions in

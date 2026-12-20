@@ -1,0 +1,21 @@
+from flask import Flask
+
+app = Flask(__name__)
+
+
+@app.route("/files/<path:name>")
+def flask_download(name):
+    return open(name, "rb").read()  # ruleid: path-traversal-python-hint
+
+
+@app.get("/files/{name}")
+async def fastapi_download(name: str):
+    return open(name, "rb").read()  # ruleid: path-traversal-python-hint
+
+
+def django_download(request, name):
+    return open(name, "rb").read()  # ruleid: path-traversal-python-hint
+
+
+def read_helper(path):
+    return open(path, "rb").read()  # ok: path-traversal-python-hint

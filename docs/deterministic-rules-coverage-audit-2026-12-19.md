@@ -1520,7 +1520,7 @@ rule-specific noise reduction on the same repository, not a precision estimate.
 A shallow checkout of `pallets/flask` at
 `49943b5a94413a530761350f04e896f76e8d620e` was scanned statically with Semgrep
 OSS 1.177.0 and the 464-rule catalog (final catalog SHA-256
-`8f040af4f251ac307f782bd6ccd88a17de9adaf20346e4a1ad18f4eb87ef1e04`). The
+`0191a256c263a17e7f1f9ad7938d6bf2371bbbe0b0bddbfe8fbe60c37c718cf5`). The
 initial scan covered 162 Git-tracked files, ran 141 applicable rules,
 produced 39 findings, parsed approximately 100% of lines, and had zero
 errors. Reviewing the source contexts found two Python URL/Git dependency
@@ -1550,8 +1550,14 @@ pattern for this strictly shrinking string walk keeps it quiet while retaining
 the unbounded recursion positives. The full catalog gate passed (**13 tests**),
 and the current full scan has 33 findings, zero errors, and zero such first-row
 query alerts. The safe recursion example is quiet; the unrelated
-`stream_with_context` recursion hint remains visible. Current scan JSON SHA-256:
-`5ee8006f1f9fd85b618517fe89010051ee0b90a12845a44471bd5e177f21c8d8`.
+`stream_with_context` recursion hint remains visible. Python path traversal
+also models Flask/FastAPI route parameters and Django view arguments as
+request sources, with a quiet ordinary-helper control. C/C++ buffer overflow
+taint now includes side-effect sources from `recv`, `read`, `fgets`, and
+`fread`, with four unsafe flows and a capacity-aware `snprintf` safe control.
+The deterministic catalog gate passes (**13 tests**). The new route-parameter
+models do not add a Flask hit in this fixed snapshot. Current full-scan JSON
+SHA-256: `d1ab4b30f20053f9fc0e37d9e348447bf2ef836b95a7bfe0ba89e4b4a6493117`.
 The initial JSON SHA-256 was
 `1ba6890fd32f58ec225174bdfbd749d452d061ac156154d0f1229caeef5743de`.
 
