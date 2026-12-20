@@ -2284,3 +2284,13 @@ existing command sinks. The scanner maps these paths to CWE-918, and a mocked
 Joern integration test verifies that category and CWE metadata survive
 normalization. The local test does not compile or execute the Joern Scala
 query; live Joern validation remains necessary.
+
+### C/C++ Joern cross-file request-to-libcurl URL option (2026-12-20)
+
+The C/C++ CPG adapter now recognizes tainted third arguments to
+`curl_easy_setopt` only when the call also specifies `CURLOPT_URL`. This
+avoids treating tainted timeout, TLS, or other option values as SSRF. A
+synthetic C++ CPG test follows an HTTP request value through a uniquely
+resolved helper into `CURLOPT_URL` and confirms that a same-value
+`CURLOPT_TIMEOUT_MS` control stays quiet. Findings carry candidate CWE-918;
+live Joern validation remains necessary.

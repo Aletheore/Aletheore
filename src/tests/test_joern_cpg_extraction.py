@@ -387,6 +387,37 @@ def test_cpp_cpg_extracts_request_to_std_system_across_files(tmp_path):
     assert paths[0]["sink"]["file"] == "commands.cpp"
 
 
+def test_cpp_cpg_extracts_curl_url_option_but_ignores_other_options(tmp_path):
+    export, repo = tmp_path / "export", tmp_path / "repo"
+    export.mkdir()
+    repo.mkdir()
+    nodes = [
+        ("1", "METHOD", "handler", "handler", "controller.cpp", "1", "Handler", ""),
+        ("2", "CALL", "mg_http_get_var", "mg_http_get_var(conn, \"url\", url, sizeof(url))", "controller.cpp", "2", "mg_http_get_var", ""),
+        ("3", "CALL", "run", "Commands::run(url)", "controller.cpp", "3", "Commands::run", ""),
+        ("4", "IDENTIFIER", "url", "mg_http_get_var(conn, \"url\", url, sizeof(url))", "controller.cpp", "3", "", "1"),
+        ("5", "METHOD", "run", "run", "commands.cpp", "1", "Commands::run", ""),
+        ("6", "METHOD_PARAMETER_IN", "url", "url", "commands.cpp", "1", "", "1"),
+        ("7", "CALL", "curl_easy_setopt", "curl_easy_setopt(curl, CURLOPT_URL, url)", "commands.cpp", "2", "curl_easy_setopt", ""),
+        ("8", "IDENTIFIER", "url", "url", "commands.cpp", "2", "", "3"),
+        ("9", "CALL", "curl_easy_setopt", "curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, url)", "commands.cpp", "3", "curl_easy_setopt", ""),
+        ("10", "IDENTIFIER", "url", "url", "commands.cpp", "3", "", "3"),
+    ]
+    header = [":ID", ":LABEL", "NAME", "CODE", "FILENAME", "LINE_NUMBER", "FULL_NAME", "INDEX", "METHOD_FULL_NAME", "ARGUMENT_INDEX"]
+    rows = [(i, label, name, code, file, line, full, index, full if label == "CALL" else "", arg_index) for i, label, name, code, file, line, full, index in nodes for arg_index in ([index] if label in {"IDENTIFIER", "METHOD_PARAMETER_IN"} else [""])]
+    _write_csv_pair(export, "nodes_all", header, rows)
+    _write_csv_pair(export, "nodes_METHOD", [":ID", "FILENAME", "FULL_NAME"], [("1", "controller.cpp", "Handler"), ("5", "commands.cpp", "Commands::run")])
+    _write_csv_pair(export, "edges_AST", [":START_ID", ":END_ID"], [("1", "2"), ("1", "3"), ("5", "6"), ("5", "7"), ("5", "9")])
+    _write_csv_pair(export, "edges_ARGUMENT", [":START_ID", ":END_ID"], [("3", "4"), ("7", "8"), ("9", "10")])
+    _write_csv_pair(export, "edges_REACHING_DEF", [":START_ID", ":END_ID"], [("2", "4"), ("6", "8"), ("6", "10")])
+
+    paths = extract_c_cpp_request_sql_flows(export, repo)
+    assert len(paths) == 1
+    assert paths[0]["rule_id"] == "c-cpp-cross-file-ssrf"
+    assert paths[0]["cwe"] == "CWE-918"
+    assert paths[0]["sink"]["line"] == 2
+
+
 def test_c_cpg_extracts_socket_read_to_system_across_files(tmp_path):
     for index, (source_name, source_call, buffer_index) in enumerate((
         ("recv", "recv(client, command, sizeof(command), 0)", "2"),

@@ -755,7 +755,7 @@ def extract_php_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dic
 
 
 def extract_c_cpp_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dict]:
-    """Extract selected C/C++ external input paths into SQL and shell sinks."""
+    """Extract selected C/C++ external input paths into SQL, shell, and URL sinks."""
     return _extract_request_sql_flows(
         export_dir,
         repo_path,
@@ -767,12 +767,12 @@ def extract_c_cpp_request_sql_flows(export_dir: Path, repo_path: Path) -> list[d
         ),
         sink_names={
             "sqlite3_exec", "sqlite3_prepare", "sqlite3_prepare_v2", "mysql_query",
-            "pqexec", "pqexecparams", "query", "execute", "raw", "system", "popen",
+            "pqexec", "pqexecparams", "query", "execute", "raw", "system", "popen", "curl_easy_setopt",
         },
         rule_id="c-cpp-cross-file-sql-injection",
         rule_name="HTTP request input may reach raw SQL across files",
         sql_argument_indexes={"1", "2"},
-        sink_argument_indexes={"system": {"1"}, "popen": {"1"}},
+        sink_argument_indexes={"system": {"1"}, "popen": {"1"}, "curl_easy_setopt": {"3"}},
         source_argument_indexes={"recv": {"2"}, "read": {"2"}, "fgets": {"1"}, "fread": {"1"}},
         sink_kinds={
             name: (
@@ -782,6 +782,17 @@ def extract_c_cpp_request_sql_flows(export_dir: Path, repo_path: Path) -> list[d
                 "CWE-78",
             )
             for name in ("system", "popen")
+        } | {
+            "curl_easy_setopt": (
+                "ssrf",
+                "c-cpp-cross-file-ssrf",
+                "C/C++ request input may reach a libcurl URL across files",
+                "CWE-918",
+            ),
+        },
+        sink_call_code_patterns={"curl_easy_setopt": re.compile(r"\bCURLOPT_URL\b")},
+        sink_full_name_patterns={
+            "curl_easy_setopt": re.compile(r"^(?:curl_easy_setopt|.*::curl_easy_setopt)(?:$|:)", re.IGNORECASE),
         },
         require_sql_keyword=False,
     )
@@ -921,6 +932,7 @@ def _extract_request_sql_flows(
     sink_argument_indexes: dict[str, set[str]] | None = None,
     source_argument_indexes: dict[str, set[str]] | None = None,
     sink_full_name_patterns: dict[str, re.Pattern[str]] | None = None,
+    sink_call_code_patterns: dict[str, re.Pattern[str]] | None = None,
 ) -> list[dict]:
     nodes: dict[str, dict] = {}
     edges: dict[str, list[tuple[str, str]]] = defaultdict(list)
@@ -1023,6 +1035,9 @@ def _extract_request_sql_flows(
             call_name,
             ("sql", rule_id, rule_name, "CWE-89"),
         )
+        call_code_pattern = (sink_call_code_patterns or {}).get(call_name)
+        if call_code_pattern is not None and not call_code_pattern.search(call.get("CODE", "")):
+            continue
         command_api = bool(re.search(
             r"(?:^|[.:/])(?:child_process|node:child_process)\.exec(?:sync)?$|"
             r"(?:^|[.:/])(?:System\.Diagnostics\.)?Process\.Start(?:$|[:(])|"
