@@ -302,4 +302,16 @@ By kind (coverage, old to new): data 0.442 to 0.619, behavior 0.462 to 0.495, im
 
 By set, coverage rose in ten of twelve (C 0.216 to 0.260, C++ 0.355 to 0.455, Ruby 0.458 to 0.558, Rust 0.547 to 0.647, Go 0.594 to 0.665) and was flat or slightly down on C# (0.483 to 0.480), Express and React (0.397 to 0.380) and Swift (0.439 to 0.420). The share of answers with a wrong claim rose on C# (0.16 to 0.32) and Go (0.46 to 0.50); it fell on most others.
 
-What this does not show: one judging pass, one small model, 300 questions; a difference of a few points on a set is inside the noise. The large-model rerun on the new packs was not done (the account ran out of credits after 50 answers).
+What this does not show: one judging pass, one small model, 300 questions; a difference of a few points on a set is inside the noise.
+
+### Round 4b: a call says which branch it sits in (C# and Go only, 59 questions, one blind pass)
+
+Round 4 raised the share of C# answers with a wrong claim. Cause found in the cards: guards record only branches that leave the function, so `if (favorite != null) { Remove(favorite); }` showed `Remove(favorite)` as a plain call and a reader claimed there was no null check. Each call now carries the nearest enclosing branch (`Remove(favorite)  [only if favorite != null]`).
+
+| Packs | C# coverage / answers with a wrong claim | Go coverage / answers with a wrong claim |
+|---|---|---|
+| round 2 (old) | 0.490 / 16% | 0.591 / 43% |
+| round 4 | 0.493 / 26% | 0.665 / 46% |
+| round 4 plus branch marker | 0.529 / 16% | 0.666 / 43% |
+
+Coverage held and the wrong-claim shares went back to the round 2 level. This is 31 and 28 questions judged once with one small model; a few answers either way move these numbers, so read it as "no longer worse", not as a measured gain. The Go wrong claims were mostly slips in details the pack did show (a nil return read as an empty string, wrong cited lines), which this change does not target. The large-model rerun on the new packs was not done (the account ran out of credits after 50 answers).

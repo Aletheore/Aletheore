@@ -15,6 +15,7 @@ class Call:
     resolved_name: str | None = None
     confidence: str = "unresolved"  # "resolved" | "inferred" | "unresolved" | "external"
     col: int = 0                    # 0-based column of the callee name, to match call-edge rows
+    when: str = ""                  # the nearest enclosing branch the call sits in: `if x != null`, `else of if x != null`
 
 
 @dataclass(frozen=True)

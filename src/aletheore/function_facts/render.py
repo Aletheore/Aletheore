@@ -12,6 +12,8 @@ from .model import FunctionFacts
 def _call(c) -> str:
     args = c.args_text if len(c.args_text) <= 70 else c.args_text[:69] + "…"
     text = f"L{c.line} {c.callee_text}({args})"
+    if c.when:
+        text += f"  [only {c.when}]"
     if c.resolved_file and c.resolved_name:
         text += f" -> {c.resolved_file}:{c.resolved_name}"
     return text

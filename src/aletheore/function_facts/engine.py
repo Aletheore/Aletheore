@@ -14,7 +14,7 @@ from .spec import LanguageSpec
 
 # Bump when what the extractors record changes: stored facts are keyed by file content, so without this an upgraded
 # scanner would keep serving the old facts for every file that did not change.
-EXTRACTOR_VERSION = "2"
+EXTRACTOR_VERSION = "3"
 
 # What a card shows by default; the store keeps four times as many so that a long function (a 700-line `main`) can still
 # surface the call or branch a question asks about: the card picks the lines that match the question when it must cut.
@@ -333,7 +333,7 @@ def _visit(node: Node, spec: LanguageSpec, src: bytes, coll: _Collector) -> None
                 args_text = args_text[1:-1]
             tail = _NAME_TAIL.search(callee_text)
             col = end[1] - len(tail.group()) if tail else end[1]
-            coll.calls.append(((end[0], end[1]), Call(end[0] + 1, callee_text, args_text, col=col)))
+            coll.calls.append(((end[0], end[1]), Call(end[0] + 1, callee_text, args_text, col=col, when=_enclosing_branch(node, spec, src, coll.node))))
     elif kind in spec.assign_nodes:
         left = spec.assign_left(node) if spec.assign_left is not None else node.child_by_field_name("left")
         target = _field_target(left, spec, src) if left is not None else None
@@ -356,6 +356,30 @@ def _visit(node: Node, spec: LanguageSpec, src: bytes, coll: _Collector) -> None
 
 def cap_condition(text: str) -> str:
     return text if len(text) <= CONDITION_CAP else text[: CONDITION_CAP - 1] + "…"
+
+
+def _enclosing_branch(node: Node, spec: LanguageSpec, src: bytes, top: Node) -> str:
+    """The nearest `if` the node sits inside (in its body, or in its else part), as short text. A call that only runs when a
+    condition holds reads as unconditional without this, and a reader then claims the function has no check for it."""
+    child, cur = node, node.parent
+    while cur is not None and cur != top:
+        if cur.type in spec.branch_nodes:
+            if spec.branch_parts is not None:
+                parts = spec.branch_parts(cur, src)
+            else:
+                parts = (cur.child_by_field_name("condition"), cur.child_by_field_name("consequence") or cur.child_by_field_name("body"))
+            if parts is not None and parts[0] is not None:
+                cond, body = parts
+                text = cond if isinstance(cond, str) else text_of(cond, src, 120)
+                if text.startswith("(") and text.endswith(")"):
+                    text = text[1:-1].strip()
+                text = cap_condition(text)[:90]
+                in_cond = not isinstance(cond, str) and cond.start_byte <= child.start_byte and child.end_byte <= cond.end_byte
+                if not in_cond:
+                    in_body = body is not None and body.start_byte <= child.start_byte and child.end_byte <= body.end_byte
+                    return f"if {text}" if in_body else f"else of if {text}"
+        child, cur = cur, cur.parent
+    return ""
 
 
 def _guard_from_branch(node: Node, spec: LanguageSpec, src: bytes, coll: _Collector) -> None:
