@@ -696,7 +696,7 @@ def rust_verbs(text: str, rel: str) -> list[dict]:
     if fw == "nickel":
         for u in re.finditer(r"\b(\w+)\.utilize\(\s*(?:middleware!\s*\{|(\w+))", text):
             if u.group(2):
-                if re.search(r"\bRouter\b|router", u.group(2)) and u.group(2) in text and re.search(r"\b" + u.group(2) + r"\s*=\s*\w*Router::new|let\s+(?:mut\s+)?" + u.group(2) + r"\s*=\s*Nickel::router", text):
+                if re.search(r"\blet\s+(?:mut\s+)?" + re.escape(u.group(2)) + r"\s*(?::[^=]+)?=\s*(?:nickel::)?Nickel::router\(\)", text):
                     mounts.append((u.group(1), u.start(), u.group(2)))
                     continue
                 body = _rust_guard_names(text, u.group(2))
@@ -946,9 +946,10 @@ def laminas_config(text: str, rel: str) -> list[dict]:
             r = re.search(r"'route'\s*=>\s*'([^']*)'", f_text)
             path += r.group(1) if r else ""
             names.append(f["key"])
-        path = re.sub(r"\[/:(\w+)\]", r"/{\1}", path)
+        path = re.sub(r"\[:(\w+)", r"{\1}", path)   # `[:controller[/:action]]` — an optional segment with no slash before the name
         path = re.sub(r"/:(\w+)", r"/{\1}", path)
-        path = re.sub(r"\[:(\w+)\]", r"{\1}", path)
+        if "(" not in path and "\\" not in path:  # `/app[/:controller[/:action]]`: the brackets only mark optional segments
+            path = path.replace("[", "").replace("]", "")
         verb = re.search(r"'verb'\s*=>\s*'([^']+)'", own)
         verbs = [v.strip().upper() for v in verb.group(1).split(",")] if verb else ["ANY"]
         for v in verbs:

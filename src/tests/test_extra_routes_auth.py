@@ -229,3 +229,41 @@ end
 """)
     found = {e["path"]: (e.get("auth") or {}).get("required") for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "padrino"}
     assert found.get("/posts") is None, found
+
+
+def test_laminas_optional_segment_syntax(tmp_path):
+    (tmp_path / "module.config.php").write_text("""<?php
+return array('router' => array('routes' => array(
+  'application' => array('type' => 'Literal', 'options' => array('route' => '/application'),
+    'may_terminate' => true,
+    'child_routes' => array(
+      'default' => array('type' => 'Segment', 'options' => array('route' => '/[:controller[/:action]]')),
+    )),
+)));
+""")
+    paths = {e["path"] for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "laminas"}
+    assert paths == {"/application", "/application/{controller}/{action}"}, paths
+
+
+def test_nickel_guard_before_a_mounted_router(tmp_path):
+    (tmp_path / "main.rs").write_text("""use nickel::{Nickel, HttpRouter};
+fn auth_fn<'mw>(req: &mut Request, res: Response<'mw>) -> MiddlewareResult<'mw> {
+    if let Some(session) = get_session(req) { return res.next_middleware(); }
+    res.redirect("/login")
+}
+fn main() {
+    let mut server = Nickel::new();
+    let mut unauthenticated = Nickel::router();
+    let mut authenticated = Nickel::router();
+    unauthenticated.get("/login", middleware!("form"));
+    authenticated.get(
+        "/",
+        middleware!("home"),
+    );
+    server.utilize(unauthenticated);
+    server.utilize(auth_fn);
+    server.utilize(authenticated);
+}
+""")
+    found = {e["path"]: (e.get("auth") or {}).get("required") for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "nickel"}
+    assert found == {"/login": None, "/": True}
