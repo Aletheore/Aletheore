@@ -3535,7 +3535,7 @@ def _collect_axum_combinators(node: Node, source: bytes) -> list[tuple[str, str]
                 handler = "unknown"
                 if args is not None:
                     named = args.named_children
-                    if named and named[0].type == "identifier":
+                    if named and named[0].type in ("identifier", "scoped_identifier"):
                         handler = source[named[0].start_byte : named[0].end_byte].decode(errors="replace")
                 method = "ANY" if name == "any" else name.upper()
                 results.append((method, handler))
@@ -3551,7 +3551,7 @@ def _collect_axum_combinators(node: Node, source: bytes) -> list[tuple[str, str]
                     handler = "unknown"
                     if args is not None:
                         named = args.named_children
-                        if named and named[0].type == "identifier":
+                        if named and named[0].type in ("identifier", "scoped_identifier"):
                             handler = source[named[0].start_byte : named[0].end_byte].decode(errors="replace")
                     method = "ANY" if field_name == "any" else field_name.upper()
                     results.append((method, handler))
@@ -8388,6 +8388,22 @@ def _go_resolve_variables(names: list[str], source: bytes) -> list[str]:
     return resolved
 
 
+def _echo_skipper_verdict(text: str, method: str, path: str) -> bool | None:
+    """Echo `middleware.JWTWithConfig(JWTConfig{Skipper: func(c) bool { if c.Request().Method == "GET" && c.Path() != "/api/x" { return true }; return false }})`:
+    the JWT check is skipped for the listed methods except the listed paths. Only that exact shape is read; anything else is unknown."""
+    skipper = re.search(r"Skipper\s*:\s*func\s*\([^)]*\)\s*bool\s*\{(.*?)\n\s*\},?\s*(?:\w+\s*:|\))", text, re.S)
+    if not skipper:
+        return None
+    body = skipper.group(1)
+    methods = set(re.findall(r"Method\s*==\s*\"(\w+)\"", body))
+    exceptions = re.findall(r"Path\(\)\s*!=\s*\"([^\"]+)\"", body)
+    if not methods or len(re.findall(r"\breturn\b", body)) != 2 or not re.search(r"return\s+true[\s\S]*return\s+false", body):
+        return None
+    if method.upper() not in methods:
+        return True
+    return True if any(path.rstrip("/").endswith(e.rstrip("/").split("/", 2)[-1].rstrip("/")) and e.rstrip("/").split("/")[-1] == path.rstrip("/").split("/")[-1] for e in exceptions) else False
+
+
 def _enrich_go_route_middleware(endpoints: list[dict], repo_path: Path, source_paths: list[Path], parser: Parser) -> None:
     """Middleware of Gin/Echo/chi routes read from the route's own call and the groups it is registered on, whether or not the handler
     itself could be resolved: scoped `Use`/`Group` calls, middleware passed in the route call, middleware the caller put on a router it
@@ -8436,6 +8452,11 @@ def _enrich_go_route_middleware(endpoints: list[dict], repo_path: Path, source_p
         found += _go_inherited_middleware(call, receiver, source, caller_map)
         found += [_go_text(source, item) for item in trailing]
         found = list(dict.fromkeys(_go_resolve_variables(found, source)))
+        for item in list(found):
+            if "Skipper" in item and re.search(r"JWT", item):
+                verdict = _echo_skipper_verdict(item, str(endpoint.get("method") or ""), str(endpoint.get("path") or ""))
+                if verdict is not None and (endpoint.get("auth") or {}).get("required") is None:
+                    endpoint["auth"] = {"evidence": ["middleware.JWTWithConfig with a method/path Skipper"], "source": "Echo JWT middleware with a skipper", "required": verdict}
         if found:
             endpoint["middleware"] = list(dict.fromkeys([*(endpoint.get("middleware") or []), *found]))
 
@@ -8939,6 +8960,27 @@ def _enrich_vapor_middlewares(endpoints: list[dict], repo_path: Path, source_pat
             found.append(created.group(1) if created else name)
         if found:
             endpoint["middleware"] = list(dict.fromkeys([*(endpoint.get("middleware") or []), *found]))
+
+
+def _enrich_http4s_authed_routes(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """http4s `AuthedRoutes.of[User, F] { case GET -> Root / "x" as user => .. }`: every route in that block is served only to an
+    authenticated user (the AuthMiddleware wrapping it rejects the rest)."""
+    wanted = [e for e in endpoints if str(e.get("file", "")).endswith(".scala") and e.get("framework") in ("http4s", "play_http4s") and (e.get("auth") or {}).get("required") is None]
+    if not wanted:
+        return
+    files: dict[str, str] = {}
+    for endpoint in wanted:
+        rel = endpoint["file"]
+        if rel not in files:
+            data = read_bytes_or_none(repo_path / rel)
+            files[rel] = data.decode(errors="replace") if data else ""
+        text = files[rel]
+        offset = sum(len(item) for item in text.splitlines(keepends=True)[:max(0, int(endpoint.get("line") or 1) - 1)])
+        for block in re.finditer(r"AuthedRoutes\.of(?:\[[^\]]*\])?\s*\{", text):
+            end = _matching_brace_text(text, block.end() - 1)
+            if block.end() - 1 <= offset <= block.end() - 1 + len(end):
+                endpoint["auth"] = {"evidence": ["AuthedRoutes.of"], "source": "http4s AuthedRoutes block", "required": True}
+                break
 
 
 def _enrich_spring_advice_statuses(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
@@ -9761,6 +9803,7 @@ def map_api_endpoints(
     _enrich_play_action_builders(endpoints, repo_path, source_paths)
     _enrich_aspect_annotations(endpoints, repo_path, source_paths)
     _enrich_vapor_middlewares(endpoints, repo_path, source_paths)
+    _enrich_http4s_authed_routes(endpoints, repo_path, source_paths)
     _enrich_moleculer_action_auth(endpoints, repo_path, source_paths)
 
     named_candidates: list[str] = []
