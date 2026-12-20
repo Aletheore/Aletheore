@@ -44,3 +44,16 @@ void numericIdIsNotSqlSyntax(HttpServletRequest request, JdbcTemplate jdbc) {
     // ok: sql-injection-java-hint
     jdbc.query("SELECT * FROM accounts WHERE id = " + bigId, rowMapper);
 }
+
+class BigInteger {
+    private final String raw;
+    BigInteger(String raw) { this.raw = raw; }
+    public String toString() { return raw; }
+}
+
+void customBigIntegerIsNotAStandardSanitizer(HttpServletRequest request, JdbcTemplate jdbc) {
+    BigInteger customId = new BigInteger(request.getParameter("customId"));
+    String query = "SELECT * FROM accounts WHERE id = " + customId;
+    // ruleid-next-line: sql-injection-java-hint
+    jdbc.query(query, rowMapper);
+}

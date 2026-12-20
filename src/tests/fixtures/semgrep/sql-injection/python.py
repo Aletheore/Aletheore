@@ -34,11 +34,21 @@ safe_query = "SELECT * FROM accounts WHERE id = " + str(safe_id)
 db.execute(safe_query)
 
 # Decimal conversion preserves only numeric syntax, like int/float.
-from decimal import Decimal
-safe_decimal = Decimal(request.args.get("amount"))
+import decimal
+safe_decimal = decimal.Decimal(request.args.get("amount"))
 safe_decimal_query = "SELECT * FROM invoices WHERE amount = " + str(safe_decimal)
 # ok: sql-injection-python-hint
 db.execute(safe_decimal_query)
+
+class Decimal:
+    def __init__(self, raw):
+        self.raw = raw
+    def __str__(self):
+        return self.raw
+
+unsafe_custom_decimal = "SELECT * FROM invoices WHERE note = '" + str(Decimal(request.args.get("note"))) + "'"
+# ruleid-next-line: sql-injection-python-hint
+db.execute(unsafe_custom_decimal)
 
 def drf_lookup(request):
     query = "SELECT * FROM accounts WHERE name = '" + request.data.get("name") + "'"
