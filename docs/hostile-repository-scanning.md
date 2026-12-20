@@ -6,19 +6,21 @@ network.
 
 ## What is covered
 
+Rows marked † ship in the trust-boundary pull request (#1956), which builds on #1942; until it merges they describe the intended behaviour.
+
 | Threat | Defence | Where |
 |---|---|---|
-| `.aletheore.json` hides findings (`ignored_paths`, `disabled_checks`, `accepted_secrets`) | Measured and surfaced as `config_warnings`; a PR that adds one shows a "Scan configuration changed" section | `config_suppression.py`, `history.py`, `pr_comment.py`, `evidence.py` |
-| Giant file to dodge the secrets scan | No size cap; files over 10 MB are streamed in windows with overlap, same result as a whole-file scan | `secrets.py` |
-| Source file that makes a compiler read or print files outside the repo (`include_str!`, `#include "/etc/..."`) | Such sources are never handed to the compiler and are reported as `source-reads-outside-repository` | `language_tools.py` |
-| Finding text that breaks out of the PR comment (links, mentions, HTML, images) | Every repository-controlled string is neutralised; tested against a GitHub-flavoured-Markdown renderer | `pr_comment.py` |
+| `.aletheore.json` hides findings (`ignored_paths`, `disabled_checks`, `accepted_secrets`) † | Measured and surfaced as `config_warnings`; a PR that adds one shows a "Scan configuration changed" section | `config_suppression.py`, `history.py`, `pr_comment.py`, `evidence.py` |
+| Giant file to dodge the secrets scan † | No size cap; files over 10 MB are streamed in windows with overlap, same result as a whole-file scan | `secrets.py` |
+| Source file that makes a compiler read or print files outside the repo (`include_str!`, `#include "/etc/..."`) † | Such sources are never handed to the compiler and are reported as `source-reads-outside-repository` | `language_tools.py` |
+| Finding text that breaks out of the PR comment (links, mentions, HTML, images) † | Every repository-controlled string is neutralised; tested against a GitHub-flavoured-Markdown renderer | `pr_comment.py` |
 | Code that runs when the repo is built, installed or opened | Pure-Python hook detectors for all 13 languages plus repo level (npm scripts, `setup.py`, `build.rs`, Gradle, MSBuild, Composer, Gemfile, Package.swift, Makefile, devcontainer, git hooks...); payload signatures decide the tier | `build_hook_scanner.py` |
 | Hooks hidden in committed dependency trees | `node_modules/*/package.json` lifecycle scripts and virtualenv `.pth`, `sitecustomize.py`, `usercustomize.py` are read directly | `build_hook_scanner.py` |
 | Committed binaries and archives | Magic-byte detection (renamed files are found), parsed in a resource-limited subprocess: ELF/PE/Mach-O imports and entropy, .NET member refs, JVM class constant pools, Python `.pyc`, wasm, dex, phar metadata, zip/tar/ar/7z/RAR members with path-traversal, symlink, bomb, encryption and depth limits; secrets and payload signatures inside members | `binary_artifact_scanner.py`, `binary_probe.py` |
 | Payloads hidden from `strings` (XOR/ADD decode loops, stack-built strings) | Optional: when Zword is installed the binary is decompiled, the decode loop (single-byte XOR/ADD/SUB, or repeating-key XOR by known-plaintext attack) or stack string is recovered; RC4 and AES (ECB or CBC, any IV) payloads whose key is stored in the same binary, as a string or as raw bytes beside the ciphertext, are recovered without Zword by trying those bytes as keys from the original file bytes, and payload signatures run on the recovered text | `zword_bridge.py` |
 | Trojan Source, invisible characters, homoglyph identifiers, NUL bytes, whitespace padding | Checked in every source and build file, including `vendor/`, `dist/` and `build/`, ignoring the repo's own `ignored_paths` | `source_integrity_scanner.py` |
-| Parser bombs (deep nesting, huge lines, invalid UTF-8) in any of the 13 languages | A file that exhausts an extractor is reported as skipped with a reason; it never crashes the scan | `scanner/graph.py`, `http_client_calls.py`, `test_hostile_language_matrix.py` |
-| Symlinks to files outside the repo | Never followed | `test_hostile_trust_boundary.py` |
+| Parser bombs (deep nesting, huge lines, invalid UTF-8) in any of the 13 languages † | A file that exhausts an extractor is reported as skipped with a reason; it never crashes the scan | `scanner/graph.py`, `http_client_calls.py`, `test_hostile_language_matrix.py` |
+| Symlinks to files outside the repo † | Never followed | `test_hostile_trust_boundary.py` |
 
 ## Tiers
 
