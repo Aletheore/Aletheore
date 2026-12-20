@@ -34,6 +34,8 @@ def test_high_traffic_security_rules_use_shared_source_sanitizer_models():
         ),
         "path-traversal-ruby-hint": ("ruby.rails_request_params", "ruby.path_containment"),
         "path-traversal-php-hint": ("php.web_request_fields", "php.path_containment"),
+        "path-traversal-rust-hint": ("rust.cli_and_query_input", "rust.path_containment"),
+        "path-traversal-swift-hint": ("swift.external_input", "swift.path_containment"),
         "csharp-process-start-command-injection": (
             "csharp.aspnet_request", "csharp.process_environment",
         ),

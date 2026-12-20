@@ -326,6 +326,26 @@ models:
               if (str_starts_with(realpath($VALUE), realpath($ROOT) . DIRECTORY_SEPARATOR)) {
                 ...
               }
+  rust.path_containment:
+    pattern-sanitizers:
+      - patterns:
+          - pattern: $VALUE_CANON
+          - pattern-inside: |
+              let $ROOT_CANON = $ROOT.canonicalize()?;
+              let $VALUE_CANON = $VALUE.canonicalize()?;
+              if $VALUE_CANON.starts_with(&$ROOT_CANON) {
+                ...
+              }
+  swift.path_containment:
+    pattern-sanitizers:
+      - patterns:
+          - pattern: $VALUE_PATH
+          - pattern-inside: |
+              let $ROOT_PATH = URL(fileURLWithPath: $ROOT).resolvingSymlinksInPath().standardizedFileURL.path
+              let $VALUE_PATH = URL(fileURLWithPath: $VALUE).resolvingSymlinksInPath().standardizedFileURL.path
+              if $VALUE_PATH.hasPrefix($ROOT_PATH + "/") {
+                ...
+              }
   c.command_line_environment:
     pattern-sources:
       - pattern-either:
