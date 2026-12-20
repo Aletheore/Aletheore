@@ -8663,6 +8663,76 @@ def _enrich_django_class_permissions(endpoints: list[dict], repo_path: Path, sou
             endpoint["auth"] = {"evidence": [f"permission_classes = ({', '.join(classes or [])})"], "source": "Django REST Framework permission classes", "required": verdict}
 
 
+def _statement_text(lines: list[str], line: int, limit: int = 8) -> str:
+    """The source of the route call that begins at `line`, continued while its parentheses are open."""
+    text, depth = "", 0
+    for raw in lines[max(0, line - 1):max(0, line - 1) + limit]:
+        text += raw + "\n"
+        depth += raw.count("(") - raw.count(")")
+        if depth <= 0:
+            break
+    return text
+
+
+def _enrich_kotlin_dsl_auth(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """Javalin route roles (`get(handler, Roles.AUTHENTICATED)`, enforced by the repository's `accessManager`) and http4k filters
+    (`"/x" bind GET to tokenAuth.required().then(handler)`)."""
+    wanted = [e for e in endpoints if e.get("framework") in ("javalin", "http4k") and (e.get("auth") or {}).get("required") is None]
+    if not wanted:
+        return
+    enforcing_manager = False
+    if any(e["framework"] == "javalin" for e in wanted):
+        for path in source_paths:
+            if path.suffix in (".kt", ".java"):
+                data = read_bytes_or_none(path)
+                if data and b"accessManager" in data and re.search(rb"ForbiddenResponse|UnauthorizedResponse|HttpStatus\.(?:FORBIDDEN|UNAUTHORIZED)|\b40[13]\b", data):
+                    enforcing_manager = True
+                    break
+    files: dict[str, list[str]] = {}
+    for endpoint in wanted:
+        rel = endpoint.get("file", "")
+        if rel not in files:
+            data = read_bytes_or_none(repo_path / rel)
+            files[rel] = data.decode(errors="replace").splitlines() if data else []
+        statement = _statement_text(files[rel], int(endpoint.get("line") or 0))
+        if endpoint["framework"] == "javalin" and enforcing_manager:
+            roles = re.findall(r"\b(?:Roles?|\w*Role\w*)\.([A-Z_]+)\b", statement)
+            if roles:
+                open_role = any(re.search(r"ANY|ANON|PUBLIC|GUEST|OPEN|NONE|EVERYONE", role) for role in roles)
+                endpoint["auth"] = {"evidence": [", ".join(f"Roles.{role}" for role in roles)], "source": "Javalin route roles enforced by accessManager", "required": not open_role}
+        elif endpoint["framework"] == "http4k":
+            filter_call = re.search(r"\b(\w*[Aa]uth\w*)\.(required|optional)\(\)\s*\.then\(", statement)
+            if filter_call:
+                endpoint["auth"] = {"evidence": [f"{filter_call.group(1)}.{filter_call.group(2)}()"], "source": "http4k authentication filter",
+                                    "required": filter_call.group(2) == "required"}
+
+
+def _enrich_phoenix_plugs(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """Phoenix controller plugs: `plug Guardian.Plug.EnsureAuthenticated when action in [:create, :delete]` (all actions without the guard clause)."""
+    wanted = [e for e in endpoints if e.get("framework") == "phoenix" and (e.get("auth") or {}).get("required") is None and "." in str(e.get("handler") or "")]
+    if not wanted:
+        return
+    files: dict[str, str] = {}
+    for path in source_paths:
+        if path.suffix == ".ex":
+            data = read_bytes_or_none(path)
+            if data and b"use RealWorldWeb" not in data[:0] and re.search(rb"defmodule\s+[\w.]+Controller\b", data):
+                files[path.stem] = data.decode(errors="replace")
+    for endpoint in wanted:
+        controller, _, action = str(endpoint["handler"]).rpartition(".")
+        stem = re.sub(r"(?<!^)(?=[A-Z])", "_", controller.rsplit(".", 1)[-1]).lower()
+        text = files.get(stem)
+        if not text:
+            continue
+        for match in re.finditer(r"plug\(?\s*([\w.]*?(?:EnsureAuthenticated|EnsureNotAuthenticated|RequireAuth\w*))\b([^\n]*(?:\n(?![^\n]*\bplug\b)[^\n]*?){0,3}?)\bwhen\s+action\s+in\s+\[([^\]]*)\]|plug\(?\s*([\w.]*?(?:EnsureAuthenticated|EnsureNotAuthenticated))\s*\)?\s*$", text, re.M):
+            name = match.group(1) or match.group(4)
+            actions = re.findall(r":(\w+)", match.group(3) or "")
+            if actions and action not in actions:
+                continue
+            endpoint["auth"] = {"evidence": [name], "source": "Phoenix controller plug", "required": "EnsureNot" not in name}
+            break
+
+
 def _enrich_spring_advice_statuses(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
     """Attach an advice status only when a route method declares that exact exception type."""
     advice: dict[str, set[int]] = {}
@@ -9476,6 +9546,8 @@ def map_api_endpoints(
     _enrich_go_wrapper_middleware(endpoints, repo_path, source_paths, parsers["go"])
     _enrich_rust_auth_guards(endpoints, repo_path, source_paths)
     _enrich_django_class_permissions(endpoints, repo_path, source_paths)
+    _enrich_kotlin_dsl_auth(endpoints, repo_path, source_paths)
+    _enrich_phoenix_plugs(endpoints, repo_path, source_paths)
 
     named_candidates: list[str] = []
     for endpoint in endpoints:
