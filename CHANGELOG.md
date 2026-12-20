@@ -5,6 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Improved: unbounded-pagination fixtures now mark capped page loops as explicit quiet controls in all 13 supported languages; the full deterministic Semgrep gate verifies the bound does not trigger the hint.
 - Improved: dependency lockfile consistency checks now compare exact declarations in Pipenv, Dart, Elixir, and CocoaPods manifests against their resolved package versions, with both mismatch and matching controls. Maven POM dependencies continue through the advisory scanner because Maven has no standard lockfile.
 - Improved: known-vulnerability checks include released versions of public GitHub-sourced CocoaPods and explicitly report partial coverage for registry pods that cannot be mapped to advisory source coordinates; unsupported pods no longer look like a clean vulnerability scan. Scan output and CLI/MCP descriptions refer to the generic advisory check rather than its backing service.
 - Fixed: the main repository scan now attaches its bounded network-access ledger, so configured dependency-advisory, license, and static-analysis services are visible in evidence.
