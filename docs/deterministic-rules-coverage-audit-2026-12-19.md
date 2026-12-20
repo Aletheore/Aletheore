@@ -1808,3 +1808,12 @@ held-out precision. Ten focused tests passed; broader scanner fixtures remain
 pending at the initial implementation check. A subsequent shared run of the
 helper tests, orchestrator, Semgrep scanner, taint-model tests, and the full
 marked-line deterministic-rule fixture completed with 90 passing tests.
+
+### Uncapped Semgrep repository deadline (2026-12-20)
+
+Semgrep's default 1 MB file target limit remains disabled (`--max-target-bytes
+0`). The outer repo-size-scaled deadline no longer stops at 30 minutes; it now
+continues scaling with file count. Per-rule deadlines and explicit timeout
+omissions remain active. Pytest's configured per-test deadline is already
+disabled (`timeout = 0`); a regression test verifies a 100,000-file estimate
+exceeds the former ceiling.

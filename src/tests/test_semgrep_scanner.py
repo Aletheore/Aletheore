@@ -8,6 +8,7 @@ import pytest
 
 from aletheore.static_analysis.semgrep_scanner import (
     _CUSTOM_RULES_DIR,
+    _scaled_timeout,
     _filter_proven_python_path_containment_findings,
     _relative_path,
     check_semgrep,
@@ -20,6 +21,11 @@ def _mock_run(returncode: int, stdout: str = "", stderr: str = "") -> MagicMock:
     result.stdout = stdout
     result.stderr = stderr
     return result
+
+
+def test_semgrep_outer_timeout_scales_without_a_fixed_ceiling(tmp_path):
+    with patch("aletheore.static_analysis.semgrep_scanner.count_real_files", return_value=100_000):
+        assert _scaled_timeout(tmp_path) == 5_060
 
 
 def test_check_semgrep_reports_not_installed(tmp_path):

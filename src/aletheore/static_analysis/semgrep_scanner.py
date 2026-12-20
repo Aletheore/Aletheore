@@ -40,10 +40,9 @@ _TAINT_MODELS_PATH = Path(__file__).with_name("taint_models.yaml")
 # every large-repo scan's coverage, not just an opt-in one's.
 SEMGREP_BASE_TIMEOUT_SECONDS = 60
 SEMGREP_PER_FILE_SECONDS = 0.05
-# 30 minutes is a real, meaningful cost for an on-by-default check on a
-# large enough repo - flagged in the integration scope doc as worth a
-# second look, not silently accepted as fine just because it's bounded.
-SEMGREP_MAX_TIMEOUT_SECONDS = 1800
+# The outer deadline scales with repository size without a fixed ceiling.
+# Per-rule Semgrep timeouts and visible omission reporting bound individual
+# rules while allowing large repositories the time their file count needs.
 # Semgrep's detected-core default caused wall-clock contention between taint
 # fixpoints on a 4,397-file Django checkout: 8 fixpoint timeout events (2
 # surfaced as errors) at the default job count versus none with four workers,
@@ -86,7 +85,7 @@ _CATEGORY_COUNT_BUCKETS = {
 
 def _scaled_timeout(repo_path: Path) -> int:
     file_count = count_real_files(repo_path)
-    return min(SEMGREP_MAX_TIMEOUT_SECONDS, int(SEMGREP_BASE_TIMEOUT_SECONDS + file_count * SEMGREP_PER_FILE_SECONDS))
+    return int(SEMGREP_BASE_TIMEOUT_SECONDS + file_count * SEMGREP_PER_FILE_SECONDS)
 
 
 _SEMGREP_CACHE_KIND = "semgrep-custom-rules"
