@@ -455,3 +455,16 @@ def test_fastify_plugin_with_a_computed_prefix_is_unresolved_not_unprefixed(tmp_
     assert by_path["/a"]["unresolved"] and by_path["/b"]["unresolved"]
     assert not by_path["/c"]["unresolved"]
     assert "/v1/d" in by_path and not by_path["/v1/d"]["unresolved"]
+
+
+def test_router_use_in_another_file_is_not_ordered_by_byte_offset(tmp_path):
+    # `use` sits far into base.js; the route is near the top of users.js. Byte offsets from two files are not
+    # comparable, so the middleware must still reach the route.
+    routes = _entries(tmp_path, {
+        "base.js": "const express = require('express');\nconst router = express.Router();\n" + "// padding\n" * 80
+                   + "router.use(requireLogin);\nmodule.exports = { router };\n",
+        "users.js": "const express = require('express');\nconst { router } = require('./base');\n"
+                    "router.get('/me', (req, res) => res.send('ok'));\n",
+    })
+    endpoint = next(e for e in routes if e.get("path") == "/me")
+    assert endpoint["middleware"] == ["requireLogin"]

@@ -1114,3 +1114,19 @@ def test_snapshot_order_treats_a_missing_or_non_string_scanned_at_as_oldest(tmp_
 def test_a_saved_snapshot_is_compact_json(tmp_path):
     path = save_snapshot({"scanned_at": "2026-01-01T00:00:00+00:00", "a": [1, 2]}, tmp_path)
     assert "\n" not in path.read_text(encoding="utf-8")
+
+
+def test_compute_diff_tells_graphql_fields_apart():
+    old = base_evidence()
+    new = base_evidence()
+    old["repository"]["api_endpoints"]["endpoints"].append(
+        {"method": None, "path": "", "protocol": "graphql", "operation": "query", "field": "user", "file": "s.graphqls", "line": 1})
+    new["repository"]["api_endpoints"]["endpoints"].extend([
+        {"method": None, "path": "", "protocol": "graphql", "operation": "query", "field": "user", "file": "s.graphqls", "line": 1},
+        {"method": None, "path": "", "protocol": "graphql", "operation": "mutation", "field": "createUser", "file": "s.graphqls", "line": 2},
+    ])
+
+    diff = compute_diff(old, new)
+
+    assert [e["field"] for e in diff["endpoints"]["new"]] == ["createUser"]
+    assert diff["endpoints"]["resolved"] == []

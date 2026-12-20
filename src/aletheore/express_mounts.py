@@ -438,7 +438,7 @@ def resolve(all_facts: list[dict]):
             recv = receiver_node(facts["file"], m["recv"])
             if target is None or recv is None:
                 continue
-            edges.append((recv, target, m["prefix"], m["middleware"], m["site"][1]))
+            edges.append((recv, target, m["prefix"], m["middleware"], m["site"]))
             resolved_sites.add(m["site"])
     by_target: dict[tuple[str, str], list] = {}
     for recv, target, prefix, middleware, _site in edges:
@@ -475,19 +475,23 @@ def resolve(all_facts: list[dict]):
     for node in sorted({t for _r, t, _p, _m, _site in edges}):
         final[node] = memo[node] if node in memo else eff(node)
     incoming_middleware: dict[tuple[str, str], list[tuple[tuple[str, str], int, list[str]]]] = {}
-    own_middleware: dict[tuple[str, str], list[tuple[int, str]]] = {}
+    # Byte offsets are only comparable within one file, so each `use` keeps the file it appears in.
+    own_middleware: dict[tuple[str, str], list[tuple[str, int, str]]] = {}
     for facts in all_facts:
         for name, middleware in facts.get("router_uses", {}).items():
             node = receiver_node(facts["file"], name)
             if node is not None:
-                own_middleware.setdefault(node, []).extend(middleware)
+                own_middleware.setdefault(node, []).extend((facts["file"], offset, text) for offset, text in middleware)
     for recv, target, _prefix, middleware, site in edges:
         incoming_middleware.setdefault(target, []).append((recv, site, middleware))
 
     def inherited_for(node, before=None, seen=()):
+        """`before` is the (file, byte offset) of the route or mount using `node`: a `use` in that same file counts
+        only when it comes earlier; a `use` in another file has no order against it and always counts."""
         if node in seen:
             return []
-        values = [name for offset, name in own_middleware.get(node, []) if before is None or offset < before]
+        values = [name for file, offset, name in own_middleware.get(node, [])
+                  if before is None or file != before[0] or offset < before[1]]
         for recv, mount_site, middleware in incoming_middleware.get(node, []):
             values.extend(inherited_for(recv, mount_site, (*seen, node)))
             values.extend(middleware)
@@ -967,7 +971,7 @@ def extract_routes(
     def emit(method, path, handler_node, line, receiver_name, at=None, middleware_nodes=None):
         node = receiver_node(rel_path, receiver_name) if receiver_name else None
         inherited_for = getattr(receiver_node, "middleware_for", None)
-        inherited = inherited_for(node, at.start_byte) if node is not None and at is not None and inherited_for else (
+        inherited = inherited_for(node, (rel_path, at.start_byte)) if node is not None and at is not None and inherited_for else (
             getattr(receiver_node, "middleware", {}).get(node, []) if node is not None else []
         )
         bases = prefixes.get(node, [""]) if node is not None else [""]

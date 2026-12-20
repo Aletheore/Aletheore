@@ -844,10 +844,10 @@ def _is_test_source(path: str) -> bool:
     name = Path(path).name.lower()
     return (
         bool(parts & {'test', 'tests', '__tests__', '__test__', 'e2e', 'spec', 'specs', 'integration_tests', 'integrationtests'})
-        or bool(re.search(r'(?:^|[._-])(test|tests|spec|e2e|integration)(?:[._-]|$)', name))
+        or bool(re.search(r'(?:^|[._-])(test|tests|spec|e2e)(?:[._-]|$)', name))
         or bool(re.match(r'^(test|spec|e2e)[A-Z]', Path(path).name))
         or bool(re.match(r'^(Test|Tests|Spec|E2E)[A-Z]', Path(path).name))
-        or bool(re.search(r'(?:Test|Tests|Spec|E2E|Integration)\.[^.]+$', Path(path).name))
+        or bool(re.search(r'(?:Test|Tests|Spec|E2E)\.[^.]+$', Path(path).name))
     )
 
 
@@ -2333,10 +2333,13 @@ def _normalise_url(value, inferred=False):
         value, _fragment_marker, _fragment = value.partition('#')
         value, _query, query = value.partition('?')
         query_suffix = _safe_query_suffix(query)
-    value += query_suffix
     if not value.startswith('/') or value.startswith('//'):
         return {'reason': 'URL is not root-relative'}
-    if any('{param}' in segment and segment != '{param}' for segment in value.split('/')):
+    # The partial-interpolation check reads the path only: a query suffix after a whole `{param}` segment is not a
+    # partly interpolated segment.
+    partial_segment = any('{param}' in segment and segment != '{param}' for segment in value.split('/'))
+    value += query_suffix
+    if partial_segment:
         inferred = True
         note = '; '.join(filter(None, (note, 'partially interpolated URL segment may differ at runtime')))
     return {'path': value, 'confidence': 'inferred' if inferred else 'matched',
@@ -7940,9 +7943,8 @@ def match_http_calls(calls, endpoints):
         route_path = call['path'].split('?', 1)[0]
         found = [(idx, ep, shape, optional) for idx, ep, shape, optional in candidates
                  if _compatible(route_path, shape, optional)]
-        if found:
-            best_score = max(_route_specificity(shape, optional) for _idx, _ep, shape, optional in found)
-            found = [item for item in found if _route_specificity(item[2], item[3]) == best_score]
+        # Do not choose the most specific route: declaration order, mounts,
+        # middleware and framework-specific dispatch can change which runs.
         for idx, endpoint, shape, optional in sorted(found, key=lambda item: item[0]):
             head_inferred = call['method'] == 'HEAD' and (endpoint.get('method') or '').upper() == 'GET'
             contract = endpoint.get('framework') == 'openapi'
@@ -8006,6 +8008,9 @@ def map_http_clients_multi_repo(repo_paths, ignored_paths=None):
             label, suffix = f'{base}-{suffix}', suffix + 1
         used_labels.add(label)
         endpoint_result = map_api_endpoints(root, ignored_paths=ignored_paths)
+        # scan_repository keeps test-only routes out of route evidence; do the same so a call in one repository is not
+        # matched to a fixture route in another.
+        endpoint_result = {**endpoint_result, 'endpoints': [e for e in endpoint_result.get('endpoints', []) if not e.get('is_test')]}
         client_result = map_http_clients(root, endpoint_result, ignored_paths)
         repositories.append({'name': label, 'endpoints': len(endpoint_result.get('endpoints', [])),
                              'calls': len(client_result.get('calls', []))})
@@ -8038,14 +8043,3 @@ def map_http_clients_multi_repo(repo_paths, ignored_paths=None):
         'websocket_calls': websocket_calls,
         'websocket_matches': cross_websocket, 'local_websocket_matches': local_websocket,
     }
-
-
-def _route_specificity(shape, optional=frozenset()):
-    """Prefer literal routes over parameter and catch-all routes; keep ties."""
-    score = 0
-    for index, segment in enumerate(shape.segments):
-        kind = segment[0]
-        score += {'lit': 4, 'pat': 2, 'param': 1, 'rest': -4}.get(kind, 0)
-        if index in optional:
-            score -= 1
-    return score

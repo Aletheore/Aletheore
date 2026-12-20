@@ -1327,16 +1327,16 @@ def test_query_values_are_redacted_when_url_base_is_unresolved():
     assert 'private-value' not in str(result)
 
 
-def test_literal_route_wins_over_parameter_route(tmp_path):
+def test_literal_and_parameter_routes_are_both_retained_as_ambiguous(tmp_path):
     (tmp_path / 'client.ts').write_text("fetch('/api/articles/feed');\n")
     result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
         ep('GET', '/api/articles/:slug', 'api.py', 1),
         ep('GET', '/api/articles/feed', 'api.py', 2),
     ]})
 
-    assert len(result['matches']) == 1
-    assert result['matches'][0]['endpoint_path'] == '/api/articles/feed'
-    assert result['matches'][0]['ambiguous'] is False
+    # Declaration order and framework dispatch decide which route runs, so both stay as ambiguous candidates.
+    assert {m['endpoint_path'] for m in result['matches']} == {'/api/articles/feed', '/api/articles/:slug'}
+    assert all(m['ambiguous'] for m in result['matches'])
 
 
 def test_missing_client_symbol_is_recovered_from_unique_call_site(tmp_path):
@@ -1452,12 +1452,12 @@ def test_middle_wildcard_requires_matching_suffix(tmp_path):
     assert all(m['confidence']=='inferred' for m in result['matches'])
 
 
-def test_specific_routes_win_and_bad_methods_do_not_match(tmp_path):
+def test_specific_and_parameter_routes_both_match_and_bad_methods_do_not(tmp_path):
     (tmp_path / 'client.js').write_text('fetch("/users/me"); fetch("/users/xyz", {method:"POST"});')
     result = map_http_clients(tmp_path, {'checked':True,'endpoints':[
         ep('GET','/users/:id','api.js',1), ep('GET','/users/me','api.js',2), ep('GET','/users/{id:int}','api.js',3)]})
-    assert {m['endpoint_line'] for m in result['matches']} == {2}
-    assert all(not m['ambiguous'] for m in result['matches'])
+    assert {m['endpoint_line'] for m in result['matches']} == {1, 2}
+    assert all(m['ambiguous'] for m in result['matches'])
 
 
 def test_http_matches_flow_through_scan_and_change_impact(tmp_path):
@@ -3011,11 +3011,12 @@ def test_catchall_can_be_empty_and_remains_inferred(tmp_path):
     assert len(result['matches']) == 1 and result['matches'][0]['confidence'] == 'inferred'
 
 
-def test_literal_route_suppresses_parameter_and_fallback_routes(tmp_path):
+def test_specific_and_fallback_routes_are_both_retained(tmp_path):
     (tmp_path/'client.js').write_text('fetch("/users/me");')
     result = map_http_clients(tmp_path, {'checked':True,'endpoints':[ep('GET','/users/:id','api.js',1),ep('GET','/users/me','api.js',2),ep('ANY','/*','api.js',3)]})
-    assert {m['endpoint_line'] for m in result['matches']} == {2}
-    assert result['matches'][0]['ambiguous'] is False
+    assert {m['endpoint_line'] for m in result['matches']} == {1,2,3}
+    assert all(m['ambiguous'] for m in result['matches'])
+    assert next(m for m in result['matches'] if m['endpoint_line']==3)['confidence'] == 'inferred'
 
 
 def test_axios_request_object_applies_instance_and_override_base(tmp_path):
@@ -4577,3 +4578,31 @@ class Client {
 ''')
     result = map_http_clients(tmp_path, {'checked': True, 'endpoints': []})
     assert result['calls'] == []
+
+
+def test_query_string_after_a_whole_param_segment_keeps_matched_confidence(tmp_path):
+    (tmp_path / 'client.js').write_text('function f(id) { return fetch(`/users/${id}?active=1`); }')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/users/:id', 'api.js', 1)]})
+    assert len(result['matches']) == 1
+    assert result['matches'][0]['confidence'] == 'matched'
+    assert not any('partially interpolated' in (m.get('call_note') or '') for m in result['matches'])
+
+
+def test_multi_repo_scan_ignores_routes_that_live_only_in_test_files(tmp_path):
+    from aletheore.http_client_calls import map_http_clients_multi_repo
+
+    backend, frontend = tmp_path / 'backend', tmp_path / 'frontend'
+    (backend / 'tests').mkdir(parents=True)
+    frontend.mkdir()
+    (backend / 'tests' / 'fixture_app.py').write_text('''from fastapi import FastAPI
+app = FastAPI()
+@app.get('/api/fixture')
+def fixture():
+    return []
+''')
+    (frontend / 'client.ts').write_text("export function load() { return fetch('/api/fixture'); }\n")
+
+    result = map_http_clients_multi_repo([backend, frontend])
+
+    assert result['matches'] == [] and result['local_matches'] == []
+    assert next(r for r in result['repositories'] if r['name'] == 'backend')['endpoints'] == 0

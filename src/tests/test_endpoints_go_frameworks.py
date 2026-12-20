@@ -370,3 +370,16 @@ func main() {
 }
 """
     assert _routes(tmp_path, code) == [("echo", "GET", "/real")]
+
+
+def test_echo_handler_is_the_second_argument_and_gin_handler_is_the_last(tmp_path):
+    (tmp_path / "echo.go").write_text(
+        'package main\nimport "github.com/labstack/echo/v4"\n'
+        'func main() {\n\te := echo.New()\n\te.GET("/users", listUsers, authMiddleware)\n}\n'
+    )
+    (tmp_path / "gin.go").write_text(
+        'package main\nimport "github.com/gin-gonic/gin"\n'
+        'func main() {\n\tr := gin.Default()\n\tr.GET("/items", authMiddleware, listItems)\n}\n'
+    )
+    handlers = {e["path"]: e["handler"] for e in map_api_endpoints(tmp_path)["endpoints"]}
+    assert handlers == {"/users": "listUsers", "/items": "listItems"}

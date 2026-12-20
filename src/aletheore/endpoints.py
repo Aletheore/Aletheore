@@ -292,9 +292,12 @@ def _enrich_fastapi_inherited_dependencies(endpoints: list[dict], repo_path: Pat
             continue
         root = parser.parse(source).root_node
         text = source.decode("utf-8", "replace")
-        router_deps: dict[str, list[str]] = {}
-        app_deps: list[str] = []
-        include_deps: dict[str, list[str]] = {}
+        # Each dependency list keeps the source text of the call that declared it, so the auth policy of one
+        # declaration is never read from another declaration elsewhere in the file.
+        router_deps: dict[str, tuple[list[str], str]] = {}
+        app_deps: dict[str, tuple[list[str], str]] = {}
+        include_deps: dict[str, list[tuple[list[str], str]]] = {}
+        included_in: dict[str, set[str]] = {}
         for node in _walk_tree(root):
             if node.type != "call":
                 continue
@@ -303,26 +306,47 @@ def _enrich_fastapi_inherited_dependencies(endpoints: list[dict], repo_path: Pat
             if fn is None or args is None:
                 continue
             fn_text = source[fn.start_byte:fn.end_byte].decode(errors="replace")
+            positional = [a for a in args.named_children if a.type != "keyword_argument"]
+            if fn_text.endswith("include_router") and positional and positional[0].type == "identifier":
+                child = source[positional[0].start_byte:positional[0].end_byte].decode(errors="replace")
+                parent_name = fn_text.rsplit(".", 1)[0] if "." in fn_text else ""
+                if parent_name.isidentifier():
+                    included_in.setdefault(child, set()).add(parent_name)
             values = [a for a in args.named_children if a.type == "keyword_argument"]
             dependency_arg = next((a for a in values if source[a.child_by_field_name("name").start_byte:a.child_by_field_name("name").end_byte] == b"dependencies"), None)
             if dependency_arg is None:
                 continue
             value = dependency_arg.child_by_field_name("value")
-            dependencies = list(dict.fromkeys(re.findall(r"Depends\(\s*([A-Za-z_]\w*)", source[value.start_byte:value.end_byte].decode(errors="replace")))) if value is not None else []
+            value_text = source[value.start_byte:value.end_byte].decode(errors="replace") if value is not None else ""
+            dependencies = list(dict.fromkeys(re.findall(r"Depends\(\s*([A-Za-z_]\w*)", value_text)))
             if not dependencies:
                 continue
-            if fn_text.endswith("APIRouter") or fn_text == "APIRouter":
+            if fn_text.endswith("APIRouter") or fn_text == "APIRouter" or fn_text.endswith("FastAPI") or fn_text == "FastAPI":
                 parent = node.parent
-                if parent is not None and parent.type == "assignment":
-                    lhs = parent.child_by_field_name("left")
-                    if lhs is not None:
-                        router_deps[source[lhs.start_byte:lhs.end_byte].decode(errors="replace")] = dependencies
-            elif fn_text.endswith("FastAPI") or fn_text == "FastAPI":
-                app_deps.extend(dependencies)
+                lhs = parent.child_by_field_name("left") if parent is not None and parent.type == "assignment" else None
+                if lhs is not None:
+                    name = source[lhs.start_byte:lhs.end_byte].decode(errors="replace")
+                    target = router_deps if fn_text.endswith("APIRouter") else app_deps
+                    target[name] = (dependencies, value_text)
             elif fn_text.endswith("include_router"):
-                positional = [a for a in args.named_children if a.type != "keyword_argument"]
                 if positional and positional[0].type == "identifier":
-                    include_deps.setdefault(source[positional[0].start_byte:positional[0].end_byte].decode(errors="replace"), []).extend(dependencies)
+                    include_deps.setdefault(source[positional[0].start_byte:positional[0].end_byte].decode(errors="replace"), []).append((dependencies, value_text))
+
+        def declarations_for(receiver: str) -> list[tuple[list[str], str]]:
+            """Dependency declarations that reach `receiver`: its own, every include_router(..) of it, and those of
+            the app or router it is included in within this file."""
+            found: list[tuple[list[str], str]] = []
+            pending, seen = [receiver], set()
+            while pending:
+                name = pending.pop()
+                if name in seen:
+                    continue
+                seen.add(name)
+                found.extend(d for d in (app_deps.get(name), router_deps.get(name)) if d is not None)
+                found.extend(include_deps.get(name, []))
+                pending.extend(included_in.get(name, ()))
+            return found
+
         for endpoint in items:
             line = int(endpoint.get("line") or 0)
             receiver = None
@@ -337,17 +361,21 @@ def _enrich_fastapi_inherited_dependencies(endpoints: list[dict], repo_path: Pat
                     obj = fn.child_by_field_name("object") if fn is not None and fn.type == "attribute" else None
                     if obj is not None and obj.type == "identifier":
                         receiver = source[obj.start_byte:obj.end_byte].decode(errors="replace")
-            dependencies = list(dict.fromkeys(app_deps + router_deps.get(receiver or "", []) + include_deps.get(receiver or "", [])))
+            declared = declarations_for(receiver) if receiver else []
+            dependencies = list(dict.fromkeys(name for names, _text in declared for name in names))
             if not dependencies:
                 continue
             endpoint["middleware"] = list(dict.fromkeys(endpoint.get("middleware", []) + dependencies))
             auth = [name for name in dependencies if _is_auth_related_evidence(name)]
             if auth:
-                dependency_source = source[value.start_byte:value.end_byte].decode(errors="replace") if value is not None else ""
+                # Dependencies stack, so one required declaration makes the route require auth; "not required" holds
+                # only when every declaration that names auth says so.
+                requirements = [_auth_requirement(names, text) for names, text in declared if any(_is_auth_related_evidence(n) for n in names)]
+                required = True if True in requirements else False if requirements and all(r is False for r in requirements) else None
                 endpoint["auth"] = {
                     "evidence": auth,
                     "source": "FastAPI inherited route dependency",
-                    "required": _auth_requirement(auth, dependency_source),
+                    "required": required,
                 }
             endpoint.setdefault("field_provenance", {})["middleware"] = {
                 "source": "fastapi_router_or_app_dependency", "confidence": "declared", "evidence": dependencies,
@@ -1549,6 +1577,15 @@ def _auth_policy_is_declared(evidence: list[str], source: str = "") -> bool:
     ) or (source == "Hapi route auth configuration" and bool(evidence)))
 
 
+def _spring_security_required(annotation_texts: list[str]) -> bool | None:
+    """`required` for explicit Spring/JAX-RS security annotations, whose evidence keeps only the bare annotation
+    names. @PreAuthorize/@PostAuthorize/@Secured/@RolesAllowed state an authorization requirement; an argument that
+    permits everyone (`permitAll()`, `isAnonymous()`) states the opposite."""
+    if any(re.search(r"permitAll|isAnonymous", text, re.I) for text in annotation_texts):
+        return False
+    return True if any(re.search(r"PreAuthorize|PostAuthorize|Secured|RolesAllowed", text) for text in annotation_texts) else None
+
+
 def _java_auth_annotations(node: Node, source: bytes) -> list[str]:
     """Read method-level security annotations, falling back to its controller annotation."""
     annotation_pattern = re.compile(r"@(?:Secured|RolesAllowed|PreAuthorize|IsGranted|Security|PermitAll|AnonymousAllowed)\s*\([^\n]*?\)|@(?:PermitAll|AnonymousAllowed)\b")
@@ -1647,10 +1684,10 @@ def _looks_like_test_path(path: str) -> bool:
     name = Path(path).name.lower()
     return (
         bool(parts & {"test", "tests", "__tests__", "__test__", "e2e", "spec", "specs", "integration_tests", "integrationtests"})
-        or bool(re.search(r"(?:^|[._-])(test|tests|spec|e2e|integration)(?:[._-]|$)", name))
+        or bool(re.search(r"(?:^|[._-])(test|tests|spec|e2e)(?:[._-]|$)", name))
         or bool(re.match(r"^(test|spec|e2e)[A-Z]", Path(path).name))
         or bool(re.match(r"^(Test|Tests|Spec|E2E)[A-Z]", Path(path).name))
-        or bool(re.search(r"(?:Test|Tests|Spec|E2E|Integration)\.[^.]+$", Path(path).name))
+        or bool(re.search(r"(?:Test|Tests|Spec|E2E)\.[^.]+$", Path(path).name))
     )
 
 
@@ -2529,12 +2566,13 @@ def _go_is_wrapped_by_methods_chain(call_node: Node, source: bytes) -> bool:
     )
 
 
-def _go_handler_name(args_named: list[Node], source: bytes) -> str:
-    # Framework routers accept middleware before the final handler. The
-    # handler is the last argument; selecting index 1 silently labeled the
-    # first middleware as the route target whenever one was present.
-    if len(args_named) > 1 and args_named[-1].type in ("identifier", "selector_expression"):
-        return source[args_named[-1].start_byte : args_named[-1].end_byte].decode(errors="replace")
+def _go_handler_name(args_named: list[Node], source: bytes, framework: str | None = None) -> str:
+    # Gin, Fiber and chi accept middleware before the final handler, so the handler is the last argument. Echo's
+    # signature is `e.GET(path, handler, middleware...)`: the handler comes second and the rest is middleware.
+    if len(args_named) > 1:
+        chosen = args_named[1] if framework == "echo" else args_named[-1]
+        if chosen.type in ("identifier", "selector_expression"):
+            return source[chosen.start_byte : chosen.end_byte].decode(errors="replace")
     return "unknown"
 
 
@@ -2894,7 +2932,7 @@ def _extract_go_framework_routes(root: Node, source: bytes, rel_path: str, frame
             receiver = source[operand.start_byte : operand.end_byte].decode(errors="replace") if operand is not None and operand.type == "identifier" else None
             prefix = _resolve_group_prefix(group_prefixes, n, root, receiver) if receiver else ""
         full_path = f"{prefix.rstrip('/')}/{path.lstrip('/')}" if prefix else path
-        handler_name = _go_handler_name(named, source)
+        handler_name = _go_handler_name(named, source, framework)
         for method in methods:
             entries.append(
                 {
@@ -3966,6 +4004,7 @@ def _extract_spring_graphql_routes(root: Node, source: bytes, rel_path: str) -> 
             return_node = method_node.child_by_field_name("type")
             handler_metadata = _endpoint_handler_metadata(method_node, source)
             security = []
+            security_texts = []
             for scope in (method_node, method_node.parent):
                 if scope is None:
                     continue
@@ -3976,12 +4015,13 @@ def _extract_spring_graphql_routes(root: Node, source: bytes, rel_path: str) -> 
                     value = source[candidate_name.start_byte:candidate_name.end_byte].decode(errors="replace").split(".")[-1]
                     if re.search(r"PreAuthorize|PostAuthorize|Secured|RolesAllowed", value):
                         security.append(value)
+                        security_texts.append(source[candidate.start_byte:candidate.end_byte].decode(errors="replace"))
             entries.append({
                 "method": None, "path": "", "protocol": "graphql", "operation": operation,
                 "field": field, "framework": "spring_graphql", "file": rel_path,
                 "line": annotation.start_point[0] + 1, "handler": handler,
                 "handler_end_line": method_node.end_point[0] + 1,
-                "auth": {"evidence": list(dict.fromkeys(security)), "source": "Spring authorization annotation"} if security else None,
+                "auth": {"evidence": list(dict.fromkeys(security)), "source": "Spring authorization annotation", "required": _spring_security_required(security_texts)} if security else None,
                 "middleware": [],
                 "request_type": handler_metadata.get("request_type"),
                 "response_type": handler_metadata.get("response_type") or (source[return_node.start_byte:return_node.end_byte].decode(errors="replace") if return_node is not None else None),
@@ -4058,6 +4098,7 @@ def _extract_spring_boot_routes(root: Node, source: bytes, rel_path: str) -> lis
         parameters_node = n.child_by_field_name("parameters")
         return_node = n.child_by_field_name("type")
         security_annotations = []
+        security_texts = []
         for scope in (n, parent):
             if scope is None:
                 continue
@@ -4068,10 +4109,11 @@ def _extract_spring_boot_routes(root: Node, source: bytes, rel_path: str) -> lis
                 security_value = source[security_name.start_byte:security_name.end_byte].decode(errors="replace").split(".")[-1]
                 if re.search(r"PreAuthorize|PostAuthorize|Secured|RolesAllowed", security_value):
                     security_annotations.append(security_value)
+                    security_texts.append(source[security_annotation.start_byte:security_annotation.end_byte].decode(errors="replace"))
         route_metadata = {
             "handler_end_line": n.end_point[0] + 1,
             "docstring": _endpoint_comment(source, n),
-            "auth": {"evidence": list(dict.fromkeys(security_annotations)), "source": "Spring authorization annotation"} if security_annotations else None,
+            "auth": {"evidence": list(dict.fromkeys(security_annotations)), "source": "Spring authorization annotation", "required": _spring_security_required(security_texts)} if security_annotations else None,
             "middleware": [],
             "request_type": None,
             "response_type": source[return_node.start_byte:return_node.end_byte].decode(errors="replace") if return_node is not None else None,
@@ -4175,7 +4217,7 @@ def _extract_jaxrs_routes(
             if return_type is not None:
                 route_metadata["response_type"] = source[return_type.start_byte:return_type.end_byte].decode(errors="replace")
             security = [name for name, _value in annotations if name in {"RolesAllowed", "DenyAll"}]
-            route_metadata["auth"] = {"evidence": security, "source": "JAX-RS authorization annotation"} if security else None
+            route_metadata["auth"] = {"evidence": security, "source": "JAX-RS authorization annotation", "required": True if "RolesAllowed" in security else None} if security else None
             parts = [p for p in (application_path, class_path, method_path) if p and p.strip("/")]
             path = "/" + "/".join(p.strip("/") for p in parts)
             for verb in verbs:
@@ -7192,6 +7234,9 @@ def _enrich_additional_framework_metadata(endpoints: list[dict], repo_path: Path
                          ".ts": ("ts", {"function_declaration", "method_definition"}), ".tsx": ("tsx", {"function_declaration", "method_definition"})}
     declarations: dict[tuple[str, str], list[tuple[Node, bytes]]] = {}
     roots: dict[str, tuple[bytes, Node]] = {}
+    controller_index: dict[str, tuple[dict[str, list[Path]], dict[str, list[Path]]]] = {}
+    controller_parses: dict[Path, tuple[bytes, Node] | None] = {}
+    go_group_middleware: dict[str, dict[str, list[str]]] = {}  # per file, not per route: `Use`/`Group` middleware of a Go file
     for rel, items in by_rel.items():
         path = source_map.get(rel)
         if path is None or path.suffix.lower() not in declaration_kinds:
@@ -7255,21 +7300,29 @@ def _enrich_additional_framework_metadata(endpoints: list[dict], repo_path: Path
                 class_base = expected_class.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
                 if framework == "laravel":
                     class_base = class_base.removesuffix("::class")
-                file_candidates = []
-                for path in source_paths:
-                    if path.suffix.lower() != (".rb" if framework == "rails" else ".php"):
-                        continue
-                    stem = path.stem.lower().removesuffix("controller").rstrip("_")
-                    target = re.sub(r"controller$", "", class_base, flags=re.I).lower()
-                    if stem == target or path.stem.lower() == class_base.lower():
-                        file_candidates.append(path)
+                suffix = ".rb" if framework == "rails" else ".php"
+                if suffix not in controller_index:  # built once per suffix, not once per route
+                    by_stem: dict[str, list[Path]] = {}
+                    by_full_stem: dict[str, list[Path]] = {}
+                    for path in source_paths:
+                        if path.suffix.lower() == suffix:
+                            by_stem.setdefault(path.stem.lower().removesuffix("controller").rstrip("_"), []).append(path)
+                            by_full_stem.setdefault(path.stem.lower(), []).append(path)
+                    controller_index[suffix] = (by_stem, by_full_stem)
+                by_stem, by_full_stem = controller_index[suffix]
+                target = re.sub(r"controller$", "", class_base, flags=re.I).lower()
+                file_candidates = list(dict.fromkeys([*by_stem.get(target, []), *by_full_stem.get(class_base.lower(), [])]))
                 if len(file_candidates) == 1:
-                    target_rel = _rel(repo_path, file_candidates[0])
-                    source = read_bytes_or_none(file_candidates[0])
-                    if source is not None:
+                    controller_path = file_candidates[0]
+                    if controller_path not in controller_parses:
+                        controller_source = read_bytes_or_none(controller_path)
+                        controller_parses[controller_path] = None if controller_source is None else (
+                            controller_source, parsers[declaration_kinds[suffix][0]].parse(controller_source).root_node)
+                    parsed = controller_parses[controller_path]
+                    if parsed is not None:
+                        source, root = parsed
                         resolved_handler_source = source
-                        parser_name, kinds = declaration_kinds[file_candidates[0].suffix.lower()]
-                        root = parsers[parser_name].parse(source).root_node
+                        kinds = declaration_kinds[suffix][1]
                         methods = []
                         for node in _walk_tree(root):
                             if node.type not in kinds:
@@ -7287,34 +7340,38 @@ def _enrich_additional_framework_metadata(endpoints: list[dict], repo_path: Path
                 if framework in ("gin", "echo", "chi") and rel in roots:
                     go_source, go_root = roots[rel]
                     route_methods = {"gin": _GIN_VERB_METHODS | {"Any", "Handle"}, "echo": set(_GO_FRAMEWORK_VERBS["echo"]), "chi": set(_GO_FRAMEWORK_VERBS["chi"])}[framework]
-                    group_middleware: dict[str, list[str]] = {}
-                    for middleware_call in _walk_tree(go_root):
-                        if middleware_call.type != "call_expression":
-                            continue
-                        middleware_func = middleware_call.child_by_field_name("function")
-                        middleware_args = middleware_call.child_by_field_name("arguments")
-                        if middleware_func is None or middleware_func.type != "selector_expression" or middleware_args is None:
-                            continue
-                        middleware_field = middleware_func.child_by_field_name("field")
-                        middleware_receiver = middleware_func.child_by_field_name("operand")
-                        if middleware_field is None or middleware_receiver is None:
-                            continue
-                        field_text = go_source[middleware_field.start_byte:middleware_field.end_byte].decode(errors="replace")
-                        if field_text == "Use" and middleware_receiver.type == "identifier":
-                            receiver_name = go_source[middleware_receiver.start_byte:middleware_receiver.end_byte].decode(errors="replace")
-                            group_middleware.setdefault(receiver_name, []).extend(go_source[item.start_byte:item.end_byte].decode(errors="replace") for item in middleware_args.named_children)
-                        elif field_text == "Group" and middleware_receiver.type == "identifier":
-                            receiver_name = go_source[middleware_receiver.start_byte:middleware_receiver.end_byte].decode(errors="replace")
-                            declaration = middleware_call.parent
-                            if declaration is not None and declaration.type == "expression_list":
-                                assignment = declaration.parent
-                                left = assignment.child_by_field_name("left") if assignment is not None else None
-                                if left is not None and len(left.named_children) == 1:
-                                    group_name = go_source[left.named_children[0].start_byte:left.named_children[0].end_byte].decode(errors="replace")
-                                    args = middleware_args.named_children
-                                    if args and args[0].type in _GO_STRING_LITERALS:
-                                        group_middleware.setdefault(group_name, []).extend(go_source[item.start_byte:item.end_byte].decode(errors="replace") for item in args[1:])
-                                    group_middleware.setdefault(group_name, []).extend(group_middleware.get(receiver_name, []))
+                    if rel not in go_group_middleware:
+                        group_middleware = {}
+                        for middleware_call in _walk_tree(go_root):
+                            if middleware_call.type != "call_expression":
+                                continue
+                            middleware_func = middleware_call.child_by_field_name("function")
+                            middleware_args = middleware_call.child_by_field_name("arguments")
+                            if middleware_func is None or middleware_func.type != "selector_expression" or middleware_args is None:
+                                continue
+                            middleware_field = middleware_func.child_by_field_name("field")
+                            middleware_receiver = middleware_func.child_by_field_name("operand")
+                            if middleware_field is None or middleware_receiver is None:
+                                continue
+                            field_text = go_source[middleware_field.start_byte:middleware_field.end_byte].decode(errors="replace")
+                            if field_text == "Use" and middleware_receiver.type == "identifier":
+                                receiver_name = go_source[middleware_receiver.start_byte:middleware_receiver.end_byte].decode(errors="replace")
+                                group_middleware.setdefault(receiver_name, []).extend(go_source[item.start_byte:item.end_byte].decode(errors="replace") for item in middleware_args.named_children)
+                            elif field_text == "Group" and middleware_receiver.type == "identifier":
+                                receiver_name = go_source[middleware_receiver.start_byte:middleware_receiver.end_byte].decode(errors="replace")
+                                declaration = middleware_call.parent
+                                if declaration is not None and declaration.type == "expression_list":
+                                    assignment = declaration.parent
+                                    left = assignment.child_by_field_name("left") if assignment is not None else None
+                                    if left is not None and len(left.named_children) == 1:
+                                        group_name = go_source[left.named_children[0].start_byte:left.named_children[0].end_byte].decode(errors="replace")
+                                        args = middleware_args.named_children
+                                        if args and args[0].type in _GO_STRING_LITERALS:
+                                            group_middleware.setdefault(group_name, []).extend(go_source[item.start_byte:item.end_byte].decode(errors="replace") for item in args[1:])
+                                        group_middleware.setdefault(group_name, []).extend(group_middleware.get(receiver_name, []))
+
+                        go_group_middleware[rel] = group_middleware
+                    group_middleware = go_group_middleware[rel]
                     for call in _walk_tree(go_root):
                         if call.type != "call_expression" or call.start_point[0] + 1 != int(endpoint.get("line") or 0):
                             continue
@@ -7325,7 +7382,9 @@ def _enrich_additional_framework_metadata(endpoints: list[dict], repo_path: Path
                             continue
                         field_name = go_source[field.start_byte:field.end_byte].decode(errors="replace")
                         values = arguments.named_children
-                        if field_name not in route_methods or not values or _go_handler_name(values, go_source).rsplit(".", 1)[-1] != handler:
+                        if framework == "echo" and field_name in ("Add", "Match"):
+                            values = values[1:]  # Add(method, path, handler, ...): the method precedes the path
+                        if field_name not in route_methods or not values or _go_handler_name(values, go_source, framework).rsplit(".", 1)[-1] != handler:
                             continue
                         receiver = function.child_by_field_name("operand")
                         receiver_name = go_source[receiver.start_byte:receiver.end_byte].decode(errors="replace") if receiver is not None else ""

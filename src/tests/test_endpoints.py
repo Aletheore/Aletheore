@@ -1331,13 +1331,14 @@ class ArticleController {
 
 @pytest.mark.parametrize("path", [
     "tests/test_routes.py", "src/client.test.tsx", "spec/user.spec.js", "e2e/app.e2e.js",
-    "integration/api.integration.ts", "src/TestRoutes.java", "src/UserControllerTest.java", "src/testApi.py",
+    "src/TestRoutes.java", "src/UserControllerTest.java", "src/testApi.py",
 ])
 def test_test_source_classifier_recognizes_common_framework_conventions(path):
     assert _looks_like_test_path(path)
 
 
-@pytest.mark.parametrize("path", ["src/contest.py", "src/latest.py", "src/route.py"])
+@pytest.mark.parametrize("path", ["src/contest.py", "src/latest.py", "src/route.py", "src/routes/integration.ts",
+                                  "src/SlackIntegration.java", "src/integrations/slack.py"])
 def test_test_source_classifier_does_not_match_substrings(path):
     assert not _looks_like_test_path(path)
 
@@ -2900,3 +2901,55 @@ def test_unterminated_comment_openers_do_not_make_comment_stripping_quadratic():
     _micronaut_blank_comments(text)
     assert time.monotonic() - start < 5
     assert len(out) == len(text) and out.count("\n") == text.count("\n")
+
+
+def test_fastapi_inherited_auth_requirement_comes_from_its_own_declaration(tmp_path):
+    (tmp_path / "app.py").write_text(
+        "from fastapi import FastAPI, APIRouter, Depends\n"
+        "def require_login(): ...\n"
+        "app = FastAPI()\n"
+        "first = APIRouter(dependencies=[Depends(require_login)])\n"
+        "second = APIRouter(dependencies=[Depends(get_user_authorizer(required=False))])\n"
+        "@first.get('/one')\ndef one(): ...\n"
+        "@second.get('/two')\ndef two(): ...\n"
+    )
+    endpoints = {e["path"]: e for e in map_api_endpoints(tmp_path)["endpoints"]}
+    # `required=False` belongs to the second router's declaration only: /one is a name hint, so unknown
+    assert endpoints["/one"]["auth"]["required"] is None
+    assert endpoints["/two"]["auth"]["required"] is False
+
+
+def test_fastapi_app_dependencies_do_not_reach_routers_never_included_in_that_app(tmp_path):
+    (tmp_path / "app.py").write_text(
+        "from fastapi import FastAPI, APIRouter, Depends\n"
+        "def verify_token(): ...\n"
+        "app = FastAPI(dependencies=[Depends(verify_token)])\n"
+        "public = APIRouter()\n"
+        "included = APIRouter()\n"
+        "@app.get('/own')\ndef own(): ...\n"
+        "@public.get('/public')\ndef open_route(): ...\n"
+        "@included.get('/inc')\ndef inc(): ...\n"
+        "app.include_router(included)\n"
+    )
+    endpoints = {e["path"]: e for e in map_api_endpoints(tmp_path)["endpoints"]}
+    assert endpoints["/own"]["middleware"] == ["verify_token"]
+    assert endpoints["/inc"]["middleware"] == ["verify_token"]
+    assert "middleware" not in endpoints["/public"]
+
+
+def test_spring_and_jaxrs_security_annotations_are_explicit_auth_requirements(tmp_path):
+    (tmp_path / "A.java").write_text(
+        "import org.springframework.web.bind.annotation.*;\n"
+        "@RestController\npublic class A {\n"
+        "  @PreAuthorize(\"hasRole('ADMIN')\")\n  @GetMapping(\"/admin\")\n  public String admin() { return \"\"; }\n"
+        "  @PreAuthorize(\"permitAll()\")\n  @GetMapping(\"/open\")\n  public String open() { return \"\"; }\n"
+        "}\n"
+    )
+    (tmp_path / "B.java").write_text(
+        "import javax.ws.rs.*;\n@Path(\"/b\")\npublic class B {\n"
+        "  @RolesAllowed(\"admin\")\n  @GET\n  @Path(\"/secure\")\n  public String secure() { return \"\"; }\n}\n"
+    )
+    endpoints = {e["path"]: e for e in map_api_endpoints(tmp_path)["endpoints"]}
+    assert endpoints["/admin"]["auth"]["required"] is True
+    assert endpoints["/open"]["auth"]["required"] is False
+    assert endpoints["/b/secure"]["auth"]["required"] is True
