@@ -55,7 +55,7 @@ def test_high_traffic_security_rules_use_shared_source_sanitizer_models():
             "c.external_input", "c.command_line_environment", "c.web_request_fields",
             "c.numeric_scalar", "c.mysql_sql_escape",
         ),
-        "sql-injection-cpp-hint": ("cpp.command_line_environment", "cpp.web_request_fields", "cpp.numeric_scalar"),
+        "sql-injection-cpp-hint": ("cpp.external_input", "cpp.web_request_fields", "cpp.numeric_scalar"),
         "path-traversal-c-hint": ("c.command_line_environment", "c.path_containment"),
         "path-traversal-cpp-hint": ("cpp.command_line_environment", "cpp.path_containment"),
         "ssrf-c-hint": ("c.command_line_environment",),

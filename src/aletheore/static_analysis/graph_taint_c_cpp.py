@@ -22,7 +22,7 @@ from aletheore.static_analysis.graph_taint_models import request_source_text
 
 _C_EXTENSIONS = {".c", ".h"}
 _CPP_EXTENSIONS = {".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx"}
-_INPUT_CALLS = {"getenv", "secure_getenv", "read", "pread", "recv", "recvfrom", "fgets", "fread", "gets", "scanf", "fscanf"}
+_INPUT_CALLS = {"getenv", "secure_getenv", "read", "pread", "recv", "recvfrom", "fgets", "fread", "gets", "scanf", "fscanf", "getline"}
 _BUFFER_SINKS = {"strcpy", "strcat", "sprintf", "vsprintf", "memcpy", "memmove", "bcopy", "gets"}
 _SHELL_SINKS = {"system", "popen"}
 _PATH_SINKS = {"fopen", "freopen", "open", "openat", "creat", "remove", "unlink", "rename", "stat", "lstat", "access", "opendir"}
@@ -146,7 +146,12 @@ def _source_buffers(function: dict) -> tuple[set[str], int | None]:
         if not args:
             continue
         first_line = min(first_line or call.start_point[0] + 1, call.start_point[0] + 1)
+        qualified_name = _text(function["source"], call.child_by_field_name("function"))
         output_index = {"read": 1, "pread": 1, "recv": 1, "recvfrom": 1, "fgets": 0, "fread": 0, "gets": 0}.get(name)
+        if name == "getline":
+            # POSIX getline and std::cin.getline write through their first
+            # argument; std::getline(stream, string) writes through its second.
+            output_index = 1 if qualified_name.endswith("std::getline") else 0
         if output_index is None:
             output_index = 1 if name == "fscanf" else 1
             if name == "fscanf":

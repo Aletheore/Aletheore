@@ -2976,3 +2976,18 @@ and CLI integration tests passed with the graph and shared-model suites
 (**170 passed**); Ruff, YAML parsing, and `git diff --check` passed. This
 does not yet link `FileStream`/`FileInfo` constructors or custom containment
 wrappers, so findings remain low-confidence candidates.
+
+### C++ SQL external-input model expansion (2026-12-21)
+
+The shared C++ source registry now models command-line and environment input,
+socket and descriptor reads, C stdio buffer reads, and `std::getline` / stream
+line input. The SQL taint rule consumes this shared model, so input read into a
+buffer can be followed into SQL text sinks. Aletheore's C/C++ graph-memory pass
+also follows both `std::getline` and `std::cin.getline` input across a resolved
+call edge to a SQL text sink, contributing native CLI dataflow evidence
+alongside Semgrep. Added Semgrep fixtures for both input styles and graph tests
+for both cross-file flows. Also corrected a C SQL fixture marker that pointed
+at the preceding comment instead of the `snprintf` finding. The full
+deterministic Semgrep fixture matcher, shared model checks, and graph-taint
+suite passed (**164 passed**). Held-out precision has not been established by
+this development-corpus change.

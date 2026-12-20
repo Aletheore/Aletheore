@@ -2648,6 +2648,25 @@ def test_c_graph_taint_follows_external_input_to_cross_file_sql_text(tmp_path):
     assert finding["path"] == "helper.c"
 
 
+@pytest.mark.parametrize("read_line", [
+    'std::string input; std::getline(std::cin, input); run_query(input.c_str());',
+    'char input[128]; std::cin.getline(input, sizeof(input)); run_query(input);',
+])
+def test_cpp_graph_taint_follows_stream_input_to_cross_file_sql_text(tmp_path, read_line):
+    repo = _c_repo(
+        tmp_path, ".cpp",
+        '#include <iostream>\n#include <string>\nvoid run_query(const char *); int main() { ' + read_line + ' return 0; }\n',
+        '#include <sqlite3.h>\nvoid run_query(const char *sql) { sqlite3_exec(db, sql, 0, 0, 0); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "c-cpp-graph-cross-file-sql-injection"]
+    assert finding["cwe"] == ["CWE-89"]
+    assert finding["path"] == "helper.cpp"
+
+
 def test_cpp_graph_taint_keeps_fixed_sql_text_with_bound_value_quiet(tmp_path):
     repo = _c_repo(
         tmp_path, ".cpp",

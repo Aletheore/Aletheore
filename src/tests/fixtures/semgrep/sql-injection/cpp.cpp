@@ -30,3 +30,13 @@ sqlite3_prepare_v2(db, "SELECT * FROM accounts WHERE name = ?", -1, &statement, 
 sqlite3_bind_text(statement, 1, req.url_params.get("name"), -1, SQLITE_TRANSIENT);
 // ok: sql-injection-cpp-hint
 sqlite3_step(statement);
+char input[256];
+std::cin.getline(input, sizeof(input));
+std::string input_query = std::string("SELECT * FROM accounts WHERE name = '") + input + "'";
+// ruleid-next-line: sql-injection-cpp-hint
+sqlite3_exec(db, input_query.c_str(), callback, 0, 0);
+std::string line_input;
+std::getline(std::cin, line_input);
+std::string line_query = std::string("SELECT * FROM accounts WHERE name = '") + line_input + "'";
+// ruleid-next-line: sql-injection-cpp-hint
+sqlite3_exec(db, line_query.c_str(), callback, 0, 0);

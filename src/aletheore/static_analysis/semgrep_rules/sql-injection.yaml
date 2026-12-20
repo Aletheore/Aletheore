@@ -606,7 +606,7 @@ rules:
       category: security
       confidence: MEDIUM
       taint_source_models:
-        - cpp.command_line_environment
+        - cpp.external_input
         - cpp.web_request_fields
       taint_sanitizer_models:
         - cpp.numeric_scalar
