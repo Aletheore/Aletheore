@@ -832,7 +832,7 @@ def _sca_reachability_summary(evidence: dict) -> str | None:
             continue
         ecosystem = str(item.get("ecosystem") or "unknown").casefold()
         status = str(item["reachability"].get("status") or "unknown")
-        if ecosystem == "go" or (ecosystem == "npm" and status != "unknown"):
+        if ecosystem in {"go", "npm"}:
             groups.setdefault(ecosystem, []).append(status)
     if not groups:
         return None
@@ -848,6 +848,7 @@ def _sca_reachability_summary(evidence: dict) -> str | None:
             ("package_call_reachable", "route-reachable package calls"),
             ("package_call_unresolved", "package calls with unresolved route reachability"),
             ("no_static_package_call", "no direct package call found"),
+            ("unknown", "unknown"),
         ),
     }
     parts = []

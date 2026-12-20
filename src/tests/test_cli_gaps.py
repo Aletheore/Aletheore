@@ -30,11 +30,13 @@ def test_scan_summary_surfaces_graph_backed_sca_reachability_counts():
             {"ecosystem": "Go", "reachability": {"status": "unknown"}},
             {"ecosystem": "npm", "reachability": {"status": "package_call_reachable"}},
             {"ecosystem": "npm", "reachability": {"status": "no_static_package_call"}},
+            {"ecosystem": "npm", "reachability": {"status": "unknown"}},
         ]}}
     })
     assert summary == (
         "SCA reachability: go 1 reachable, 1 no static reference found, 1 unknown; "
-        "npm 1 route-reachable package calls, 1 no direct package call found (advisory findings retained)"
+        "npm 1 route-reachable package calls, 1 no direct package call found, 1 unknown "
+        "(advisory findings retained)"
     )
 
 
