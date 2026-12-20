@@ -1336,3 +1336,15 @@ defaults. Unsafe API forms have positive markers, ordinary parses stay quiet, an
 scan errors. The rule remains an
 API-configuration hint: it does not establish that the parsed bytes are
 attacker-controlled.
+
+### Rust SQL injection request extractors
+
+The Rust SQL taint rule now treats typed Axum and Actix Web `Query`, `Path`,
+`Json`, and `Form` handler arguments as request sources. Unsafe SQL assembled
+from those values and sent to SQLx is covered, while the same values passed
+through SQLx bind parameters remain quiet. The source patterns are scoped to
+async handler arguments with the framework's typed extractor, reducing matches
+on unrelated structs with similar names. The real-engine fixture verifies
+positive and bound-query controls for each modeled extractor. This remains a
+taint hint and does not model arbitrary wrapper types or establish route
+reachability.

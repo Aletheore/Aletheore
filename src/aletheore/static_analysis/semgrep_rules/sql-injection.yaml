@@ -381,6 +381,41 @@ rules:
       - pattern-either:
           - pattern: std::env::args().$METHOD(...)
           - pattern: $REQ.uri().query()
+      # Typed request extractors are common in Rust web handlers. Model the
+      # handler-bound value itself as the source so fields derived from the
+      # parsed query/path/body remain tainted through SQL construction.
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., axum::extract::Query($VALUE): axum::extract::Query<$TYPE>, ...) { ... }
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., axum::extract::Path($VALUE): axum::extract::Path<$TYPE>, ...) { ... }
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., axum::Json($VALUE): axum::Json<$TYPE>, ...) { ... }
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., axum::Form($VALUE): axum::Form<$TYPE>, ...) { ... }
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., actix_web::web::Query($VALUE): actix_web::web::Query<$TYPE>, ...) { ... }
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., actix_web::web::Path($VALUE): actix_web::web::Path<$TYPE>, ...) { ... }
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., actix_web::web::Json($VALUE): actix_web::web::Json<$TYPE>, ...) { ... }
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., actix_web::web::Form($VALUE): actix_web::web::Form<$TYPE>, ...) { ... }
     pattern-sinks:
       - pattern-either:
           - pattern: sqlx::query($SQL)
