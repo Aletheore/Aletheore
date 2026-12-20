@@ -7894,9 +7894,10 @@ def _laravel_controller_middleware(class_source: str) -> list[tuple[str, set[str
 
 def _enrich_laravel_controller_middleware(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
     """Middleware a Laravel/Lumen controller attaches in its constructor applies to the routes whose action it handles."""
-    wanted = [e for e in endpoints if e.get("framework") in ("laravel", "lumen") and "@" in str(e.get("handler") or "")]
+    wanted = [e for e in endpoints if e.get("framework") in ("laravel", "lumen") and str(e.get("handler") or "") and str(e.get("handler")) != "unknown"]
     if not wanted:
         return
+    route_lines: dict[str, list[str]] = {}
     by_class: dict[str, list[Path]] = {}
     for path in source_paths:
         if path.suffix == ".php" and "Controller" in path.stem:
@@ -7904,6 +7905,16 @@ def _enrich_laravel_controller_middleware(endpoints: list[dict], repo_path: Path
     cache: dict[Path, list] = {}
     for endpoint in wanted:
         controller, _, action = str(endpoint["handler"]).rpartition("@")
+        if not controller:
+            # `[ItemController::class, 'index']` keeps only the action as the handler; the class is on the route line
+            rel = str(endpoint.get("file") or "")
+            if rel not in route_lines:
+                data = read_bytes_or_none(repo_path / rel)
+                route_lines[rel] = data.decode(errors="replace").splitlines() if data else []
+            named = re.search(r"([\w\\]+)::class", _statement_text(route_lines[rel], int(endpoint.get("line") or 0), 4))
+            if not named:
+                continue
+            controller = named.group(1)
         candidates = by_class.get(controller.rsplit("\\", 1)[-1], [])
         if len(candidates) != 1:
             continue
@@ -8637,7 +8648,7 @@ def _enrich_django_class_permissions(endpoints: list[dict], repo_path: Path, sou
     """DRF class-based views and viewsets: `permission_classes = (IsAuthenticatedOrReadOnly,)` on the view class (or its project-local
     base class), else `REST_FRAMEWORK['DEFAULT_PERMISSION_CLASSES']` in settings."""
     wanted = [e for e in endpoints if e.get("framework") == "django" and (e.get("auth") or {}).get("required") is None
-              and re.match(r"^[A-Z]\w*(?:\.\w+|\.as_view\(\))?$", str(e.get("handler") or ""))]
+              and re.match(r"^(?:[a-z_]\w*\.)*[A-Z]\w*(?:\.\w+|\.as_view\(\))?$", str(e.get("handler") or ""))]
     if not wanted:
         return
     class_files: dict[str, list[tuple[str, str]]] = {}
@@ -8675,7 +8686,7 @@ def _enrich_django_class_permissions(endpoints: list[dict], repo_path: Path, sou
         return None
 
     for endpoint in wanted:
-        view = re.match(r"^([A-Z]\w*)", str(endpoint["handler"])).group(1)
+        view = re.match(r"^(?:[a-z_]\w*\.)*([A-Z]\w*)", str(endpoint["handler"])).group(1)
         classes = class_permissions(view, set())
         if classes is None:
             classes = [c.split(".")[-1] for c in default] if default else None

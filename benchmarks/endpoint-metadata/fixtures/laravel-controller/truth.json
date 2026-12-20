@@ -1,0 +1,5 @@
+{"framework": "laravel", "routes": [
+ {"method": "GET", "path": "/api/items", "auth": null, "middleware": [], "status_codes": [], "request_type": null, "response_type": null},
+ {"method": "POST", "path": "/api/items", "auth": true, "auth_kind": "framework", "middleware": ["auth"], "status_codes": [201], "request_type": null, "response_type": null},
+ {"method": "DELETE", "path": "/api/items/{}", "auth": true, "auth_kind": "framework", "middleware": ["auth"], "status_codes": [204], "request_type": null, "response_type": null}
+]}
