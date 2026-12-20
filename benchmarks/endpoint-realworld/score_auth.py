@@ -42,8 +42,13 @@ for _m, _p in SPEC:
 assert len(CLASSES) == 19 and sum(v == "required" for v in CLASSES.values()) == 12 and sum(v == "optional" for v in CLASSES.values()) == 4
 
 
-def classify(endpoint: dict) -> tuple[str, str] | None:
-    """(spec class, outcome) for one scanned route, or None when it is not a spec route."""
+DEVIATIONS = json.loads((HERE / "deviations.json").read_text()) if (HERE / "deviations.json").exists() else {}
+_IMPLEMENTATION_CLASS = {"required": "required", "optional": "optional", "unenforced": "none"}
+
+
+def classify(endpoint: dict, impl: str | None = None) -> tuple[str, str] | None:
+    """(class, outcome) for one scanned route, or None when it is not a spec route. With `impl`, the class is what that application's
+    source does where it differs from the spec (deviations.json, each entry cites the source line); otherwise it is the spec's."""
     method = (endpoint.get("method") or "").upper()
     path = endpoint.get("path")
     if path is None or method in ("", "HEAD", "OPTIONS"):
@@ -52,6 +57,10 @@ def classify(endpoint: dict) -> tuple[str, str] | None:
     if key not in CLASSES:
         return None
     cls = CLASSES[key]
+    if impl:
+        for item in DEVIATIONS.get(impl, []):
+            if (item["method"], loose(norm(item["path"]))) == key:
+                cls = _IMPLEMENTATION_CLASS[item["implementation"]]
     auth = endpoint.get("auth")
     value = auth.get("required") if isinstance(auth, dict) else None
     if value is None:
@@ -60,12 +69,12 @@ def classify(endpoint: dict) -> tuple[str, str] | None:
     return cls, "correct" if value is truth else "wrong"
 
 
-def score_endpoints(endpoints: list[dict]) -> dict:
+def score_endpoints(endpoints: list[dict], impl: str | None = None) -> dict:
     """Best outcome per spec route: an app can list a route twice (mounted at two prefixes); the first claim wins, abstain last."""
     best: dict[tuple, tuple[str, str]] = {}
     rank = {"correct": 0, "wrong": 1, "abstain": 2}
     for endpoint in endpoints:
-        got = classify(endpoint)
+        got = classify(endpoint, impl)
         if got is None:
             continue
         key = ((endpoint.get("method") or "").upper(), loose(norm(endpoint["path"])))
@@ -117,13 +126,16 @@ def main() -> int:
     root, cache = Path(args.corpus), Path(args.cache) if args.cache else None
     root.mkdir(parents=True, exist_ok=True)
     tallies: dict[str, dict] = {}
+    implementation: dict[str, dict] = {}
     print(f"{'impl':10s} {'found':>5s} {'req':>4s} {'claim':>5s} {'right':>5s} {'wrong':>5s} {'abst':>5s}")
     with tempfile.TemporaryDirectory() as home:
         for name, repo, sha, serves_api in corpus_entries():
             if (args.names and name not in args.names) or not serves_api:
                 continue
             try:
-                tally = score_endpoints(load_endpoints(name, repo, sha, root, cache, Path(home), args.rescan))
+                endpoints = load_endpoints(name, repo, sha, root, cache, Path(home), args.rescan)
+                tally = score_endpoints(endpoints)
+                implementation[name] = score_endpoints(endpoints, name)
             except Exception as exc:  # noqa: BLE001 - a failed scan is a result, not a crash
                 print(f"{name:10s} scan failed: {exc!r}")
                 continue
@@ -136,8 +148,13 @@ def main() -> int:
           f"claim rate {summary['claim_rate']:.3f}, claim precision {precision}, "
           f"recall of required routes {summary['required_recall']:.3f} ({summary['required_marked_true']}/{summary['required_found']}), "
           f"wrong claims {summary['wrong']} ({summary['wrong_on_required']} false on required, {summary['true_on_public_or_optional']} true on optional/public)")
+    own = summarize(implementation)
+    own_precision = "n/a" if own["claim_precision"] is None else f"{own['claim_precision']:.3f}"
+    print(f"against what each application's own source does ({sum(len(v) for v in DEVIATIONS.values())} source-cited deviations from the spec): "
+          f"claim precision {own_precision}, recall of required routes {own['required_recall']:.3f} ({own['required_marked_true']}/{own['required_found']}), "
+          f"wrong claims {own['wrong']} ({own['wrong_on_required']} false on required, {own['true_on_public_or_optional']} true on optional/public)")
     if args.json:
-        Path(args.json).write_text(json.dumps({"summary": summary, "per_implementation": tallies}, indent=1) + "\n")
+        Path(args.json).write_text(json.dumps({"summary": summary, "implementation_summary": own, "per_implementation": tallies}, indent=1) + "\n")
     return 0
 
 

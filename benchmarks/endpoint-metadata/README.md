@@ -60,7 +60,7 @@ RealWorld spec routes (44 implementations, 776 routes found), auth only:
 | Precision of claims | 97.7% | 97.7% | 98.4% | 98.5% |
 | False "required" claims | 0 | 0 | 0 | 1 (Spring app whose config contradicts the spec) |
 
-Still unknown (25 routes): 12 CakePHP routes (auth comes from the CakeDC Api plugin's defaults, not from the repository), and 13 routes where the implementation does not enforce what the spec requires (Drash 5, gominchao 3, Phoenix 2, Slim 1, UtilMeta feed 2). The wrong claims on optional routes are implementations that require auth where the spec says optional.
+Still unknown: 12 CakePHP routes, whose auth comes from the CakeDC Api plugin's defaults rather than from the repository. Against the spec the scanner makes 6 wrong claims, all on routes where the application itself requires auth although the spec says optional. `endpoint-realworld/deviations.json` lists 19 routes where the application's source differs from the spec, each citing the source line; scored against what the applications do, there are 0 wrong claims at 97.3% recall (464 of 477) and 100% precision.
 
 The remaining unmarked routes mostly list no middleware: auth comes from global security configuration (Spring family), route groups
 or controller constructors (PHP frameworks), router-level wrappers (Axum, Actix, Rocket, Gin, Echo) or factories that return one of

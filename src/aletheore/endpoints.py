@@ -8994,6 +8994,24 @@ def _enrich_http4s_authed_routes(endpoints: list[dict], repo_path: Path, source_
                 break
 
 
+def _utilmeta_optional_user(repo_path: Path, source_paths: list[Path], method: str, route: str, client_file: str) -> bool:
+    """True when a UtilMeta API class mounted at `route` declares `method` with an `Optional[...] = X.user_config` user."""
+    tail = route.strip("/")
+    if not tail:
+        return False
+    for path in source_paths:
+        if path.suffix != ".py" or _rel(repo_path, path) == client_file:
+            continue
+        data = read_bytes_or_none(path)
+        if not data or b"user_config" not in data:
+            continue
+        text = data.decode(errors="replace")
+        for mounted in re.finditer(r"@api\.route\(\s*['\"]/?" + re.escape(tail) + r"/?['\"]\s*\)\s*class\s+\w+[^\n]*:(.*?)(?=\n@api\.route|\nclass\s|\Z)", text, re.S):
+            if re.search(r"@api\." + method.lower() + r"\b\s*(?:\([^)]*\))?\s*(?:async\s+)?def\s+\w+\([^)]*Optional\[[^\]]+\]\s*=\s*\w+\.user_config", mounted.group(1)):
+                return True
+    return False
+
+
 def _enrich_python_decorator_security(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
     """Python route decorators that carry an OpenAPI-style `security=[{"jwt": [..]}]` argument (UtilMeta and generated clients): a
     non-empty list means the operation needs credentials, `security=[]` means none. UtilMeta handlers whose signature takes the
@@ -9014,13 +9032,18 @@ def _enrich_python_decorator_security(endpoints: list[dict], repo_path: Path, so
         head = re.split(r"\n\s*(?:async\s+)?def\s", statement, maxsplit=1)
         security = re.search(r"\bsecurity\s*=\s*\[(.*?)\]\s*[,)]", head[0], re.S)
         if security:
-            endpoint["auth"] = {"evidence": [f"security=[{security.group(1).strip()}]"], "source": "decorator security requirement", "required": bool(security.group(1).strip())}
+            required = bool(security.group(1).strip())
+            if required and _utilmeta_optional_user(repo_path, source_paths, str(endpoint.get("method") or ""), str(endpoint.get("path") or ""), rel):
+                required = False  # a generated client declares `security` for every user-aware operation; the API takes the user as Optional
+            endpoint["auth"] = {"evidence": [f"security=[{security.group(1).strip()}]"], "source": "decorator security requirement", "required": required}
             continue
         signature = ""
         first = next((i for i in range(start, min(len(lines), start + 6)) if re.match(r"\s*(?:async\s+)?def\s", lines[i])), None)
         for index in range(first if first is not None else start, min(len(lines), (first or start) + 6)):
+            if index > (first or start) and re.match(r"\s*(?:@|(?:async\s+)?def\s|class\s)", lines[index]):
+                break
             signature += lines[index] + "\n"
-            if re.search(r"\)\s*(?:->[^:]+)?:\s*(?:#.*)?$", lines[index]):
+            if re.search(r"\)\s*(?:->[^:]+)?:\s*(?:#.*)?$|:\s*pass\s*$", lines[index]):
                 break
         if first is None:
             signature = ""
@@ -9093,6 +9116,29 @@ def _enrich_java_gate_calls(endpoints: list[dict], repo_path: Path, source_paths
             if found or not nxt:
                 break
             frontier = nxt
+
+
+def _enrich_principal_dereference(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """A route a Spring Security rule permits for everyone, whose handler takes an `@AuthenticationPrincipal` and uses it without a null
+    check, only works for signed-in callers; the two sources disagree, so the verdict is withdrawn."""
+    wanted = [e for e in endpoints if str(e.get("framework", "")).startswith("spring") and (e.get("auth") or {}).get("required") is False and str(e.get("file", "")).endswith((".java", ".kt"))]
+    files: dict[str, list[str]] = {}
+    for endpoint in wanted:
+        rel = endpoint["file"]
+        if rel not in files:
+            data = read_bytes_or_none(repo_path / rel)
+            files[rel] = data.decode(errors="replace").splitlines() if data else []
+        lines = files[rel]
+        start = max(0, int(endpoint.get("line") or 1) - 1)
+        end = int(endpoint.get("handler_end_line") or 0) or start + 12
+        block = "\n".join(lines[start:min(len(lines), max(end, start + 3))])
+        named = re.search(r"@AuthenticationPrincipal(?:\([^)]*\))?\s+(?!@Nullable|Optional)[\w<>.]+\s+(\w+)", block)
+        if not named or re.search(r"@Nullable|Optional<", block[:block.find(named.group(1))]):
+            continue
+        name = named.group(1)
+        if re.search(r"\b" + name + r"\s*\.", block) and not re.search(r"\b" + name + r"\s*[!=]=\s*null|Objects\.(?:isNull|nonNull)\(\s*" + name, block):
+            endpoint["auth"] = {"evidence": [f"@AuthenticationPrincipal {name} is dereferenced without a null check although a request rule is open to everyone"],
+                                "source": "security rule and handler disagree", "required": None}
 
 
 def _enrich_spring_advice_statuses(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
@@ -9919,6 +9965,7 @@ def map_api_endpoints(
     _enrich_moleculer_action_auth(endpoints, repo_path, source_paths)
     _enrich_python_decorator_security(endpoints, repo_path, source_paths)
     _enrich_java_gate_calls(endpoints, repo_path, source_paths)
+    _enrich_principal_dereference(endpoints, repo_path, source_paths)
 
     named_candidates: list[str] = []
     for endpoint in endpoints:
