@@ -1714,9 +1714,11 @@ includes the supported scanner languages, and `joern-parse` successfully built
 a Python CPG for a two-file request-to-SQL fixture. Query execution is still
 unverified: the repository's Go query, Joern's bundled `list-funcs.sc`, and a
 trivial `println` script all fail with `Error during compilation: null` under
-the installed launcher. This also fails before any query-specific code runs,
-so no cross-file finding is enabled. The next engine work needs to resolve
-the Joern script-runner failure, then run language-specific source/sink models
+the installed launcher. The same bundled script fails with both Temurin JDK
+21.0.11 and 25.0.4, which rules out a single-runtime-version workaround in
+this environment. This also fails before any query-specific code runs, so no
+cross-file finding is enabled. The next engine work needs to resolve the
+Joern script-runner failure, then run language-specific source/sink models
 against multi-file vulnerable/fixed fixtures before any new cross-file finding
 is surfaced. Joern's [documented frontends](https://docs.joern.io/frontends/)
 can guide staged coverage, but frontend availability alone does not establish
