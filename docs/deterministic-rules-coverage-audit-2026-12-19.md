@@ -1792,3 +1792,19 @@ catalog audit found 38 rules eligible for this evidence-based path, pending a
 finding actually matching a mapped route. Route annotations still do not
 propagate taint between files. Scanner provenance tests and route annotation
 tests passed as part of an 80-test run.
+
+### Java SQL constant-return helper flows (2026-12-20)
+
+The same local proof now follows a unique same-file helper call when the
+helper's tainted parameter is confined to a constant-dead branch and its one
+returned local is not reassigned. Resolution requires a unique method name and
+arity, a receiver matching the declaring class, a tainted call argument, and a
+single returned identifier. Ambiguous overloads, external calls, multiple
+returns, unsupported syntax, and reassignment remain findings. On the pinned
+Java SQL result snapshot, this removed two additional safe-labeled cases and
+zero vulnerable-labeled cases: 26 vulnerable matches and 9 safe alerts remain
+(74.3% precision on this inspected corpus). This is development evidence, not
+held-out precision. Ten focused tests passed; broader scanner fixtures remain
+pending at the initial implementation check. A subsequent shared run of the
+helper tests, orchestrator, Semgrep scanner, taint-model tests, and the full
+marked-line deterministic-rule fixture completed with 90 passing tests.

@@ -227,9 +227,14 @@ def _assignment_pairs(root: Node) -> list[tuple[str, Node]]:
     return pairs
 
 
-def _source_variables(method: Node, source: bytes, cookie_source_present: bool) -> set[str]:
+def _source_variables(
+    method: Node,
+    source: bytes,
+    cookie_source_present: bool,
+    seeded_names: set[str] | None = None,
+) -> set[str]:
     assignments = _assignment_pairs(method)
-    names: set[str] = set()
+    names: set[str] = set(seeded_names or ())
     changed = True
     while changed:
         changed = False
@@ -303,8 +308,13 @@ def _walk(root: Node):
         stack.extend(reversed(_children(node)))
 
 
-def _dead_assignments(method: Node, source: bytes, cookie_source_present: bool) -> list[tuple[str, int, int]]:
-    tainted_names = _source_variables(method, source, cookie_source_present)
+def _dead_assignments(
+    method: Node,
+    source: bytes,
+    cookie_source_present: bool,
+    seeded_names: set[str] | None = None,
+) -> list[tuple[str, int, int]]:
+    tainted_names = _source_variables(method, source, cookie_source_present, seeded_names)
     dead: list[tuple[str, int, int]] = []
     for node in _walk(method):
         if node.type == "if_statement":
@@ -396,6 +406,102 @@ def _dead_assignments(method: Node, source: bytes, cookie_source_present: bool) 
     return dead
 
 
+def _method_parameters(method: Node) -> list[str] | None:
+    parameters = method.child_by_field_name("parameters")
+    if parameters is None:
+        return None
+    names = []
+    for parameter in _children(parameters):
+        if parameter.type not in {"formal_parameter", "spread_parameter", "receiver_parameter"}:
+            continue
+        name = _identifier(parameter.child_by_field_name("name"))
+        if name is None:
+            return None
+        names.append(name)
+    return names
+
+
+def _owner_class(method: Node) -> tuple[str | None, Node | None]:
+    for parent in _ancestors(method):
+        if parent.type in {"class_declaration", "enum_declaration", "record_declaration"}:
+            return _identifier(parent.child_by_field_name("name")), parent
+    return None, None
+
+
+def _helper_call_is_constant_after_tainted_branch(
+    call: Node,
+    caller: Node,
+    source: bytes,
+    tainted_names: set[str],
+    methods: list[Node],
+) -> bool:
+    """Prove a unique same-file helper returns a constant despite a dead tainted arm."""
+    call_name = _identifier(call.child_by_field_name("name"))
+    arguments = call.child_by_field_name("arguments")
+    call_args = _children(arguments) if arguments is not None else []
+    receiver = call.child_by_field_name("object")
+    if not call_name or receiver is None:
+        return False
+    candidates = []
+    for method in methods:
+        if _identifier(method.child_by_field_name("name")) != call_name:
+            continue
+        params = _method_parameters(method)
+        if params is None or len(params) != len(call_args):
+            continue
+        owner_name, _owner = _owner_class(method)
+        receiver_text = _text(source, receiver)
+        caller_owner, _caller_class = _owner_class(caller)
+        receiver_is_owner = bool(
+            owner_name
+            and (
+                receiver_text.strip().startswith(f"new {owner_name}(")
+                or (receiver_text.strip() in {"this", "super"} and caller_owner == owner_name)
+            )
+        )
+        if not receiver_is_owner:
+            continue
+        candidates.append((method, params))
+    if len(candidates) != 1:
+        return False
+
+    helper, parameters = candidates[0]
+    seeded = {
+        parameter
+        for parameter, argument in zip(parameters, call_args)
+        if _expression_identifiers(argument) & tainted_names
+    }
+    if not seeded:
+        return False
+    cookie_source_present = "getCookies(" in _text(source, helper) and "getValue(" in _text(source, helper)
+    dead = _dead_assignments(helper, source, cookie_source_present, seeded)
+    if not dead:
+        return False
+
+    returns = [
+        node
+        for node in _walk(helper)
+        if node.type == "return_statement" and node.named_children
+    ]
+    if len(returns) != 1:
+        return False
+    return_node = returns[0]
+    expression = return_node.named_children[0]
+    returned_name = _identifier(expression)
+    if returned_name is None:
+        return False
+    return any(
+        name == returned_name
+        and branch_line < return_node.start_point.row + 1
+        and not any(
+            assigned_name == returned_name
+            and branch_end < assigned_expression.start_byte < return_node.start_byte
+            for assigned_name, assigned_expression in _assignment_pairs(helper)
+        )
+        for name, branch_end, branch_line in dead
+    )
+
+
 def finding_uses_only_proven_dead_java_input(path: Path, line: int) -> bool:
     """Return true only for a Java SQL finding fed by a dead local assignment."""
     try:
@@ -419,8 +525,6 @@ def finding_uses_only_proven_dead_java_input(path: Path, line: int) -> bool:
     method_text = _text(source, method)
     cookie_source_present = "getCookies(" in method_text and "getValue(" in method_text
     dead = _dead_assignments(method, source, cookie_source_present)
-    if not dead:
-        return False
 
     sink_names = _sink_variables(method, source, line)
     if not sink_names:
@@ -440,6 +544,26 @@ def finding_uses_only_proven_dead_java_input(path: Path, line: int) -> bool:
         if assignments:
             _offset, expression = max(assignments, key=lambda item: item[0])
             pending.extend(_expression_identifiers(expression) - dependencies)
+
+    if dependencies:
+        methods = [
+            node for node in _walk(root)
+            if node.type == "method_declaration"
+        ]
+        tainted_names = _source_variables(method, source, cookie_source_present)
+        for assigned_name, assigned_expression in _assignment_pairs(method):
+            if assigned_name not in dependencies or assigned_expression.start_byte >= _line_offset(source, line):
+                continue
+            for call in _walk(assigned_expression):
+                if call.type == "method_invocation" and _helper_call_is_constant_after_tainted_branch(
+                    call, method, source, tainted_names, methods
+                ):
+                    dead.append((
+                        assigned_name,
+                        assigned_expression.end_byte,
+                        assigned_expression.end_point.row + 1,
+                    ))
+                    break
 
     for name, branch_end, branch_line in dead:
         if name not in dependencies or branch_line >= line:

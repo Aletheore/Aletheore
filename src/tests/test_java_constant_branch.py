@@ -108,6 +108,53 @@ def test_reassignment_after_dead_branch_keeps_finding(tmp_path):
     )
 
 
+def test_unique_same_file_helper_constant_return_excludes_tainted_argument(tmp_path):
+    path = tmp_path / "Example.java"
+    path.write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "class Example {\n"
+        "  static class Test {\n"
+        "    String choose(String input) {\n"
+        "      String result; int n = 86;\n"
+        "      if ((7 * 42) - n > 200) result = \"fixed\"; else result = input;\n"
+        "      return result;\n"
+        "    }\n"
+        "  }\n"
+        "  void run(HttpServletRequest request, java.sql.Statement statement) {\n"
+        "    String input = request.getParameter(\"q\");\n"
+        "    String query = new Test().choose(input);\n"
+        "    statement.execute(query);\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    assert finding_uses_only_proven_dead_java_input(path, 13)
+
+
+def test_ambiguous_or_reassigned_helper_result_keeps_finding(tmp_path):
+    path = tmp_path / "Example.java"
+    path.write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "class Example {\n"
+        "  static class Test {\n"
+        "    String choose(String input) {\n"
+        "      String result; if (false) result = input; else result = \"fixed\";\n"
+        "      return result;\n"
+        "    }\n"
+        "    String choose(String input, int mode) { return input; }\n"
+        "  }\n"
+        "  void run(HttpServletRequest request, java.sql.Statement statement) {\n"
+        "    String input = request.getParameter(\"q\");\n"
+        "    String query = new Test().choose(input);\n"
+        "    query = request.getParameter(\"later\");\n"
+        "    statement.execute(query);\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    assert not finding_uses_only_proven_dead_java_input(path, 14)
+
+
 def test_scanner_filter_removes_only_proven_dead_java_sql_hit(tmp_path):
     path = tmp_path / "Example.java"
     path.write_text(
