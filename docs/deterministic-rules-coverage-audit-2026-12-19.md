@@ -2740,6 +2740,18 @@ remains quiet. Findings carry CWE-78 and export under
 and CLI integration tests passed (**3 passed**); Ruff and `git diff --check`
 passed. Aliased exec packages and nonstandard shell wrappers are not modeled.
 
+### Aletheore-native Ruby shell-command flow (2026-12-21)
+
+The Ruby route graph now follows handler parameters through resolved calls
+into bare Kernel `system`/`exec` and `IO.popen` command strings. It reads the
+first command argument only, so `system("tool", value)` stays quiet; direct
+`Shellwords.escape` and `Shellwords.shellescape` wrappers suppress modeled
+taint. Findings carry CWE-78 and map to
+`request-input-to-command-injection`. Positive, safe argument, escaped value,
+and CLI integration tests passed (**4 passed**); Ruff and
+`git diff --check` passed. Backtick commands, wrapper aliases, and complex
+shellword construction remain outside this pass.
+
 ### Aletheore-native Java shell-command flow (2026-12-21)
 
 The Java route graph now follows request values through resolved calls into

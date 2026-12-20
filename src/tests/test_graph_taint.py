@@ -1143,6 +1143,74 @@ def test_ruby_graph_taint_keeps_parameterized_query_quiet(tmp_path):
     assert skipped == []
 
 
+def test_ruby_graph_taint_follows_route_parameter_to_cross_file_shell_command(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(command)\n    Runner.run(command)\n  end\nend\n',
+        'class Runner\n  def self.run(value)\n    system("tool " + value)\n  end\nend\n',
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/run/{command}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "ruby-graph-cross-file-command-injection"
+    assert finding["cwe"] == ["CWE-78"]
+    assert finding["path"] == "db.rb"
+
+
+def test_ruby_graph_taint_keeps_separate_command_arguments_quiet(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(command)\n    Runner.run(command)\n  end\nend\n',
+        'class Runner\n  def self.run(value)\n    system("tool", value)\n  end\nend\n',
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/run/{command}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_ruby_graph_taint_keeps_shellwords_escaped_command_quiet(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(command)\n    Runner.run(command)\n  end\nend\n',
+        'class Runner\n  def self.run(value)\n    system("tool " + Shellwords.escape(value))\n  end\nend\n',
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/run/{command}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_ruby_native_graph_command_flow_is_mapped_to_cli_dataflow(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(command)\n    Runner.run(command)\n  end\nend\n',
+        'class Runner\n  def self.run(value)\n    system("tool " + value)\n  end\nend\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "controller.rb", "handler": "Controller.handler", "path": "/run/{command}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["ruby"]))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "ruby-graph-cross-file-command-injection"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-command-injection"
+
+
 def test_ruby_graph_taint_is_integrated_into_route_dataflow(tmp_path):
     repo = _ruby_repo(
         tmp_path,
