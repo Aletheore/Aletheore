@@ -1145,6 +1145,7 @@ runtime_models:
       ToDecimal: [Convert]
       ToDouble: [Convert]
       ToSingle: [Convert]
+    path-sanitizers: [GetFileName]
   go:
     common: ['\b(?:r|req|request)\s*\.\s*(?:URL\s*\.\s*(?:Query|RawQuery)|Form|PostForm|PathValue)\b', '\b(?:c|ctx|context)\s*\.\s*(?:Query|QueryParam|Param|FormValue|PostForm)\s*\(']
     echo: ['\b\w+\s*\.\s*(?:QueryParam|Param|FormValue|FormParams|Header)\s*\(']

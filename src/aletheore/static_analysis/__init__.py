@@ -486,6 +486,7 @@ def annotate_route_reachable_findings(
                             "rust-graph-cross-file-path-traversal",
                             "kotlin-graph-cross-file-path-traversal",
                             "swift-graph-cross-file-path-traversal",
+                            "csharp-graph-cross-file-path-traversal",
                         }
                         else "request-input-to-sql"
                     ),

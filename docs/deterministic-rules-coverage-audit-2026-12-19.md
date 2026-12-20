@@ -2928,3 +2928,14 @@ safe-control, and CLI integration tests passed with the graph and shared-model
 suites (**167 passed**); Ruff, YAML parsing, and `git diff --check` passed.
 Foundation wrappers and aliases remain unmodeled; findings stay
 low-confidence candidates.
+
+### Aletheore-native C# cross-file path candidate (2026-12-21)
+
+The native C# route graph follows route parameters through resolved calls into
+`File` and `Directory` read, write, delete, and metadata APIs. Findings carry
+CWE-22 and map to CLI `request-input-to-path-traversal`. Assignments through
+`Path.GetFileName` use the shared sanitizer registry. Positive, safe-control,
+and CLI integration tests passed with the graph and shared-model suites
+(**170 passed**); Ruff, YAML parsing, and `git diff --check` passed. This
+does not yet link `FileStream`/`FileInfo` constructors or custom containment
+wrappers, so findings remain low-confidence candidates.
