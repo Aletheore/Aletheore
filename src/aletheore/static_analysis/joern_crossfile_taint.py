@@ -661,13 +661,14 @@ def extract_php_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dic
 
 
 def extract_c_cpp_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dict]:
-    """Extract selected C/C++ HTTP input paths into SQL and shell sinks."""
+    """Extract selected C/C++ external input paths into SQL and shell sinks."""
     return _extract_request_sql_flows(
         export_dir,
         repo_path,
         request_source=re.compile(
             r"^\s*(?:MHD_lookup_connection_value|mg_http_get_var)\s*\(|"
-            r"(?:req|request)\s*\.\s*(?:url_params|body|headers)\b",
+            r"(?:req|request)\s*\.\s*(?:url_params|body|headers)\b|"
+            r"^\s*(?:recv|read|fgets|fread)\s*\(",
             re.IGNORECASE,
         ),
         sink_names={
@@ -682,7 +683,7 @@ def extract_c_cpp_request_sql_flows(export_dir: Path, repo_path: Path) -> list[d
             name: (
                 "command",
                 "c-cpp-cross-file-command-injection",
-                "C/C++ HTTP request input may reach shell execution across files",
+                "C/C++ external input may reach shell execution across files",
                 "CWE-78",
             )
             for name in ("system", "popen")

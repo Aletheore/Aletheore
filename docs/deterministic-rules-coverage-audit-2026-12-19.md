@@ -2176,3 +2176,13 @@ excluding an unrelated `exec` method. The focused Joern extraction/scanner
 suite passed (**23 passed, 17 skipped**); Ruff and `git diff --check` passed.
 The live Java Joern integration remains unverified locally because Joern is
 not installed.
+
+### C/C++ socket and stream input to cross-file command sinks (2026-12-20)
+
+The bounded C/C++ CPG model now treats `recv`, `read`, `fgets`, and `fread`
+results as external input alongside the existing HTTP request APIs. A
+synthetic exported-CPG regression verifies a socket `recv` value crossing a
+uniquely resolved helper into `system` in another file. The focused Joern CPG
+extraction suite passed (**11 tests**); Ruff and `git diff --check` passed.
+Live Joern integration remains unverified locally because Joern is not
+installed.
