@@ -7,13 +7,12 @@ rules:
       category: security
       confidence: MEDIUM
       cwe: "CWE-90"
+      taint_source_models: [c.command_line_environment]
       references:
         - https://cwe.mitre.org/data/definitions/90.html
         - https://owasp.org/www-community/attacks/LDAP_Injection
       fix: "Escape LDAP filter assertion values and keep filter structure server-controlled before calling the OpenLDAP search API."
     message: Command-line input reaches an OpenLDAP search filter; escape assertion values and keep the filter grammar server-controlled.
-    pattern-sources:
-      - pattern: argv[$INDEX]
     pattern-sinks:
       - patterns:
           - pattern-either:

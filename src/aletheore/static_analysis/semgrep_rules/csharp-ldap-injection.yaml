@@ -7,15 +7,12 @@ rules:
       category: security
       confidence: MEDIUM
       cwe: "CWE-90"
+      taint_source_models: [csharp.aspnet_request]
       references:
         - https://cwe.mitre.org/data/definitions/90.html
         - https://owasp.org/www-community/attacks/LDAP_Injection
       fix: "Escape LDAP filter assertion values and construct the filter from server-owned structure before searching."
     message: Request data reaches a DirectorySearcher LDAP filter; escape assertion values and keep filter structure server-controlled.
-    pattern-sources:
-      - pattern-either:
-          - pattern: $REQUEST.Query[$KEY]
-          - pattern: $REQUEST.QueryString[$KEY]
     pattern-sinks:
       - patterns:
           - pattern-either:
