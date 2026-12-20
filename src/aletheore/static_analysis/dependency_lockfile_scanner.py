@@ -646,6 +646,16 @@ def _python_manifest_dependencies(directory: Path, filenames: list[str]) -> dict
                         if isinstance(version, str):
                             exact = re.fullmatch(r"\s*=?\s*(\d+(?:\.\d+)+(?:[-+][A-Za-z0-9.-]+)?)\s*", version)
                             requirements[_normalized_package_name(name)] = exact.group(1) if exact else None
+    if "Pipfile" in filenames:
+        data = _toml_data(directory / "Pipfile")
+        for group in ("packages", "dev-packages"):
+            values = data.get(group, {})
+            if not isinstance(values, dict):
+                continue
+            for name, spec in values.items():
+                version = spec.get("version") if isinstance(spec, dict) else spec
+                exact = re.fullmatch(r"\s*==\s*(\d+(?:\.\d+)+(?:[-+][A-Za-z0-9.-]+)?)\s*", version) if isinstance(version, str) else None
+                requirements[_normalized_package_name(name)] = exact.group(1) if exact else None
     return requirements
 
 
@@ -668,7 +678,75 @@ def _python_lock_dependencies(directory: Path, filenames: list[str]) -> dict[str
             if match:
                 result[_normalized_package_name(match.group(1))] = match.group(2)
         return result
+    if (directory / "Pipfile.lock").is_file():
+        versions: dict[str, str] = {}
+        for name, resolved in _pipfile_locked_versions(directory / "Pipfile.lock").items():
+            if len(resolved) == 1:
+                versions[name] = next(iter(resolved))
+        return versions
     return {}
+
+
+def _simple_declared_version(spec: object) -> str | None:
+    """Return a version only when a manifest asks for one exact release."""
+    if not isinstance(spec, str):
+        return None
+    exact = re.fullmatch(r"\s*(?:==|=)?\s*(\d+\.\d+(?:\.\d+)+(?:[-+][A-Za-z0-9.-]+)?)\s*", spec)
+    return exact.group(1) if exact else None
+
+
+def _resolved_consistency_finding(
+    manifest: str,
+    lockfile: str,
+    declarations: dict[str, str | None],
+    locked: dict[str, set[str]],
+) -> list[dict]:
+    mismatches = [
+        name for name, version in declarations.items()
+        if name not in locked or (version is not None and version not in locked[name])
+    ]
+    if not mismatches:
+        return []
+    names = ", ".join(sorted(mismatches)[:8])
+    return [_finding(
+        manifest,
+        "dependency-lockfile-out-of-sync",
+        f"{manifest} and {lockfile} disagree about declared dependencies: {names}.",
+    )]
+
+
+def _pubspec_manifest_dependencies(directory: Path) -> dict[str, str | None]:
+    try:
+        data = safe_yaml.safe_load(_read(directory / "pubspec.yaml") or "")
+    except (OSError, ValueError, yaml.YAMLError, RecursionError):
+        return {}
+    declarations: dict[str, str | None] = {}
+    if not isinstance(data, dict):
+        return declarations
+    for group in ("dependencies", "dev_dependencies"):
+        values = data.get(group, {})
+        if not isinstance(values, dict):
+            continue
+        for name, spec in values.items():
+            if isinstance(name, str):
+                declarations[_normalized_package_name(name)] = _simple_declared_version(spec)
+    return declarations
+
+
+def _podfile_manifest_dependencies(directory: Path) -> dict[str, str | None]:
+    declarations = {}
+    text = _read(directory / "Podfile") or ""
+    for match in re.finditer(r"(?m)^\s*pod\s+['\"]([^'\"]+)['\"](?:\s*,\s*['\"]([^'\"]+)['\"])?", text):
+        declarations[_normalized_package_name(match.group(1))] = _simple_declared_version(match.group(2))
+    return declarations
+
+
+def _mix_manifest_dependencies(directory: Path) -> dict[str, str | None]:
+    declarations = {}
+    text = _read(directory / "mix.exs") or ""
+    for match in re.finditer(r"\{\s*:([A-Za-z0-9_]+)\s*,\s*['\"]([^'\"]+)['\"]", text):
+        declarations[_normalized_package_name(match.group(1))] = _simple_declared_version(match.group(2))
+    return declarations
 
 
 def _cargo_consistency_findings(directory: Path, rel_manifest: str) -> list[dict]:
@@ -763,6 +841,35 @@ def _dependency_consistency_findings(repo_path: Path, rel_dir: str, directory: P
             rel = "pyproject.toml" if "pyproject.toml" in filenames else "requirements.txt"
             rel = rel if rel_dir == "." else f"{rel_dir}/{rel}"
             findings.append(_finding(rel, "dependency-lockfile-out-of-sync", f"Python manifests and lockfile disagree about dependencies: {names}."))
+    if "Pipfile" in filenames and (directory / "Pipfile.lock").is_file():
+        declared = _python_manifest_dependencies(directory, ["Pipfile"])
+        locked = {
+            name: next(iter(versions))
+            for name, versions in _pipfile_locked_versions(directory / "Pipfile.lock").items()
+            if len(versions) == 1
+        }
+        mismatches = [
+            name for name, version in declared.items()
+            if name not in locked or (version is not None and locked.get(name) != version)
+        ]
+        if mismatches:
+            names = ", ".join(sorted(mismatches)[:8])
+            rel = "Pipfile" if rel_dir == "." else f"{rel_dir}/Pipfile"
+            findings.append(_finding(rel, "dependency-lockfile-out-of-sync", f"Pipfile and Pipfile.lock disagree about dependencies: {names}."))
+    for manifest, lockfile, declaration_fn, lock_key in (
+        ("pubspec.yaml", "pubspec.lock", _pubspec_manifest_dependencies, "packages"),
+        ("Podfile", "Podfile.lock", _podfile_manifest_dependencies, "PODS"),
+        ("mix.exs", "mix.lock", _mix_manifest_dependencies, None),
+    ):
+        if manifest not in filenames or not (directory / lockfile).is_file():
+            continue
+        declarations = declaration_fn(directory)
+        if lock_key is None:
+            locked = _mix_locked_versions(directory / lockfile)
+        else:
+            locked = _yaml_locked_versions(directory / lockfile, key=lock_key)
+        rel = manifest if rel_dir == "." else f"{rel_dir}/{manifest}"
+        findings.extend(_resolved_consistency_finding(rel, lockfile, declarations, locked))
     if "Cargo.toml" in filenames and (directory / "Cargo.lock").is_file():
         rel = "Cargo.toml" if rel_dir == "." else f"{rel_dir}/Cargo.toml"
         findings.extend(_cargo_consistency_findings(directory, rel))

@@ -5,6 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Improved: dependency lockfile consistency checks now compare exact declarations in Pipenv, Dart, Elixir, and CocoaPods manifests against their resolved package versions, with both mismatch and matching controls. Maven POM dependencies continue through the advisory scanner because Maven has no standard lockfile.
 - Fixed: route-authorization sibling hints recognize handler-scoped FastAPI `Depends`/`Security` authentication and examine only decorators attached to that handler, preventing protected handler names from making neighboring routes look protected.
 - Fixed: Django ORM lookup-field parsing no longer uses a nested underscore regex that could backtrack heavily on long lookup chains; the parser still maps nested lookups to their leading model field.
 - Improved: C and C++ SQL injection taint rules now model libmicrohttpd and Crow request parameters as sources; concatenated SQL flows are positive and SQLite bind-parameter flows remain quiet.
