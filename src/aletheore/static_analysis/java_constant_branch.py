@@ -1,0 +1,467 @@
+"""Conservatively recognize tainted assignments confined to dead Java branches.
+
+This supplements Semgrep's intraprocedural taint result only when a local
+constant condition selects a literal assignment and leaves a tainted assignment
+in the unreachable arm. Unknown expressions and ambiguous assignments do not
+change findings.
+"""
+
+from __future__ import annotations
+
+import ast
+import operator
+from pathlib import Path
+
+import tree_sitter_java
+from tree_sitter import Language, Node, Parser
+
+_BINARY_OPERATORS = {
+    "+": operator.add,
+    "-": operator.sub,
+    "*": operator.mul,
+    "/": operator.floordiv,
+    "%": operator.mod,
+    "==": operator.eq,
+    "!=": operator.ne,
+    ">": operator.gt,
+    ">=": operator.ge,
+    "<": operator.lt,
+    "<=": operator.le,
+    "&&": lambda left, right: bool(left) and bool(right),
+    "||": lambda left, right: bool(left) or bool(right),
+    "&": operator.and_,
+    "|": operator.or_,
+    "^": operator.xor,
+}
+_SOURCE_METHODS = {
+    "getParameter",
+    "getParameterValues",
+    "getParameterMap",
+    "getParameterNames",
+    "getHeader",
+    "getHeaders",
+    "getQueryString",
+    "getRequestURI",
+    "getPathInfo",
+    "getServletPath",
+}
+
+
+def _children(node: Node) -> list[Node]:
+    return list(node.named_children)
+
+
+def _text(source: bytes, node: Node | None) -> str:
+    return source[node.start_byte : node.end_byte].decode("utf-8", errors="replace") if node else ""
+
+
+def _identifier(node: Node | None) -> str | None:
+    return node.text.decode("utf-8", errors="replace") if node is not None and node.type == "identifier" else None
+
+
+def _eval_constant(node: Node | None, source: bytes, constants: dict[str, object]) -> object:
+    if node is None:
+        return _UNKNOWN
+    kind = node.type
+    value = _text(source, node).strip()
+    if kind == "parenthesized_expression":
+        named = _children(node)
+        return _eval_constant(named[0], source, constants) if len(named) == 1 else _UNKNOWN
+    if kind in {"true", "false", "boolean_literal"}:
+        return value == "true"
+    if kind == "null_literal":
+        return None
+    if kind == "string_literal":
+        try:
+            return ast.literal_eval(value)
+        except (SyntaxError, ValueError):
+            return _UNKNOWN
+    if kind == "character_literal":
+        try:
+            result = ast.literal_eval(value)
+            return result if isinstance(result, str) and len(result) == 1 else _UNKNOWN
+        except (SyntaxError, ValueError):
+            return _UNKNOWN
+    if kind in {"decimal_integer_literal", "hex_integer_literal", "octal_integer_literal", "binary_integer_literal"}:
+        if value.endswith(("l", "L")):
+            return _UNKNOWN
+        cleaned = value.replace("_", "")
+        try:
+            return int(cleaned, 0 if cleaned.lower().startswith(("0x", "0b")) else 10)
+        except ValueError:
+            return _UNKNOWN
+    if kind == "identifier":
+        return constants.get(value, _UNKNOWN)
+    if kind == "unary_expression":
+        named = _children(node)
+        if not named:
+            return _UNKNOWN
+        operand = _eval_constant(named[-1], source, constants)
+        operator_text = source[node.start_byte : named[-1].start_byte].decode("utf-8", errors="replace").strip()
+        if operand is _UNKNOWN:
+            return _UNKNOWN
+        try:
+            return {"!": operator.not_, "-": operator.neg, "+": operator.pos, "~": operator.invert}[operator_text](operand)
+        except (KeyError, TypeError, ValueError):
+            return _UNKNOWN
+    if kind == "binary_expression":
+        left = node.child_by_field_name("left")
+        right = node.child_by_field_name("right")
+        left_value = _eval_constant(left, source, constants)
+        right_value = _eval_constant(right, source, constants)
+        if left_value is _UNKNOWN or right_value is _UNKNOWN:
+            return _UNKNOWN
+        operator_text = source[left.end_byte : right.start_byte].decode("utf-8", errors="replace").strip()
+        function = _BINARY_OPERATORS.get(operator_text)
+        if function is None:
+            return _UNKNOWN
+        numeric = (
+            isinstance(left_value, int)
+            and not isinstance(left_value, bool)
+            and isinstance(right_value, int)
+            and not isinstance(right_value, bool)
+        )
+        if operator_text in {"+", "-", "*", "/", "%", "&", "|", "^", ">", ">=", "<", "<="} and not numeric:
+            if operator_text not in {"&&", "||"}:
+                return _UNKNOWN
+        if operator_text in {"==", "!="}:
+            supported = numeric or (
+                isinstance(left_value, bool) and isinstance(right_value, bool)
+            ) or (
+                isinstance(left_value, str) and len(left_value) == 1
+                and isinstance(right_value, str) and len(right_value) == 1
+            )
+            if not supported:
+                return _UNKNOWN
+        try:
+            if operator_text == "/":
+                if right_value == 0:
+                    return _UNKNOWN
+                result = abs(left_value) // abs(right_value)
+                return -result if (left_value < 0) != (right_value < 0) else result
+            if operator_text == "%":
+                if right_value == 0:
+                    return _UNKNOWN
+                quotient = abs(left_value) // abs(right_value)
+                quotient = -quotient if (left_value < 0) != (right_value < 0) else quotient
+                return left_value - quotient * right_value
+            result = function(left_value, right_value)
+            if numeric and operator_text in {"+", "-", "*", "&", "|", "^"}:
+                if not -(2**31) <= result <= (2**31 - 1):
+                    return _UNKNOWN
+            return result
+        except (ArithmeticError, TypeError, ValueError):
+            return _UNKNOWN
+    if kind == "method_invocation" and node.child_by_field_name("name") is not None:
+        name = _identifier(node.child_by_field_name("name"))
+        obj = node.child_by_field_name("object")
+        arguments = node.child_by_field_name("arguments")
+        args = _children(arguments) if arguments is not None else []
+        if name == "charAt" and len(args) == 1:
+            text_value = _eval_constant(obj, source, constants)
+            index = _eval_constant(args[0], source, constants)
+            if isinstance(text_value, str) and isinstance(index, int) and 0 <= index < len(text_value):
+                return text_value[index]
+    return _UNKNOWN
+
+
+_UNKNOWN = object()
+
+
+def _constant_environment_before(method: Node, source: bytes, offset: int) -> dict[str, object]:
+    events: list[tuple[int, str, Node]] = []
+    stack = [method]
+    while stack:
+        node = stack.pop()
+        if node is not method and node.type in {"method_declaration", "constructor_declaration", "lambda_expression"}:
+            continue
+        if node.type == "variable_declarator":
+            events.append((node.start_byte, "declaration", node))
+        elif node.type == "assignment_expression":
+            events.append((node.start_byte, "assignment", node))
+        stack.extend(reversed(_children(node)))
+    constants: dict[str, object] = {}
+    declaration_counts: dict[str, int] = {}
+    for event_offset, event_type, node in sorted(events, key=lambda item: item[0]):
+        if event_offset >= offset:
+            break
+        if event_type == "declaration":
+            name = _identifier(node.child_by_field_name("name"))
+            initializer = node.child_by_field_name("value")
+            if not name:
+                continue
+            declaration_counts[name] = declaration_counts.get(name, 0) + 1
+            if declaration_counts[name] > 1:
+                constants.pop(name, None)
+                continue
+            value = _eval_constant(initializer, source, constants)
+            if value is _UNKNOWN:
+                constants.pop(name, None)
+            else:
+                constants[name] = value
+        else:
+            name = _identifier(node.child_by_field_name("left"))
+            if name:
+                constants.pop(name, None)
+    return constants
+
+
+def _assignment_pairs(root: Node) -> list[tuple[str, Node]]:
+    pairs: list[tuple[str, Node]] = []
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        if node is not root and node.type in {"method_declaration", "constructor_declaration", "lambda_expression"}:
+            continue
+        if node.type == "variable_declarator":
+            name = _identifier(node.child_by_field_name("name"))
+            value = node.child_by_field_name("value")
+            if name and value is not None:
+                pairs.append((name, value))
+        elif node.type == "assignment_expression":
+            name = _identifier(node.child_by_field_name("left"))
+            value = node.child_by_field_name("right")
+            if name and value is not None:
+                pairs.append((name, value))
+        stack.extend(reversed(_children(node)))
+    return pairs
+
+
+def _source_variables(method: Node, source: bytes, cookie_source_present: bool) -> set[str]:
+    assignments = _assignment_pairs(method)
+    names: set[str] = set()
+    changed = True
+    while changed:
+        changed = False
+        for name, expression in assignments:
+            if name in names:
+                continue
+            stack = [expression]
+            while stack:
+                node = stack.pop()
+                if node.type == "method_invocation":
+                    method_name = _identifier(node.child_by_field_name("name"))
+                    if method_name in _SOURCE_METHODS or (method_name == "getValue" and cookie_source_present):
+                        names.add(name)
+                        changed = True
+                        break
+                if node.type == "identifier" and node.text.decode("utf-8", errors="replace") in names:
+                    names.add(name)
+                    changed = True
+                    break
+                stack.extend(_children(node))
+    return names
+
+
+def _expression_identifiers(node: Node) -> set[str]:
+    names: set[str] = set()
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        if current.type == "identifier":
+            names.add(current.text.decode("utf-8", errors="replace"))
+        stack.extend(_children(current))
+    return names
+
+
+def _is_tainted_expression(node: Node, tainted_names: set[str], source: bytes, cookie_source_present: bool) -> bool:
+    if _expression_identifiers(node) & tainted_names:
+        return True
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        if current.type == "method_invocation":
+            method_name = _identifier(current.child_by_field_name("name"))
+            if method_name in _SOURCE_METHODS or (method_name == "getValue" and cookie_source_present):
+                return True
+        stack.extend(_children(current))
+    return False
+
+
+def _sink_variables(method: Node, source: bytes, line: int) -> set[str]:
+    variables: set[str] = set()
+    for node in _walk(method):
+        if node.type != "method_invocation" or not (node.start_point.row + 1 <= line <= node.end_point.row + 1):
+            continue
+        name = _identifier(node.child_by_field_name("name"))
+        if name not in {
+            "execute", "executeQuery", "executeUpdate", "executeBatch", "addBatch",
+            "prepareStatement", "prepareCall", "batchUpdate",
+        }:
+            continue
+        arguments = node.child_by_field_name("arguments")
+        if arguments is not None:
+            variables.update(_expression_identifiers(arguments))
+    return variables
+
+
+def _walk(root: Node):
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        yield node
+        stack.extend(reversed(_children(node)))
+
+
+def _dead_assignments(method: Node, source: bytes, cookie_source_present: bool) -> list[tuple[str, int, int]]:
+    tainted_names = _source_variables(method, source, cookie_source_present)
+    dead: list[tuple[str, int, int]] = []
+    for node in _walk(method):
+        if node.type == "if_statement":
+            condition = node.child_by_field_name("condition")
+            consequence = node.child_by_field_name("consequence")
+            alternative = node.child_by_field_name("alternative")
+            value = _eval_constant(condition, source, _constant_environment_before(method, source, node.start_byte))
+            if value is _UNKNOWN or alternative is None:
+                continue
+            live, unreachable = (consequence, alternative) if value else (alternative, consequence)
+            live_values: dict[str, list[Node]] = {}
+            for name, expression in _assignment_pairs(live):
+                live_values.setdefault(name, []).append(expression)
+            tainted_dead_names = {
+                name
+                for name, expression in _assignment_pairs(unreachable)
+                if _is_tainted_expression(expression, tainted_names, source, cookie_source_present)
+            }
+            for name in tainted_dead_names:
+                values = live_values.get(name, [])
+                if values and all(
+                    _eval_constant(expression, source, _constant_environment_before(method, source, node.start_byte))
+                    is not _UNKNOWN
+                    for expression in values
+                ):
+                    dead.append((name, node.end_byte, node.end_point.row + 1))
+        elif node.type == "ternary_expression":
+            condition = node.child_by_field_name("condition")
+            consequence = node.child_by_field_name("consequence")
+            alternative = node.child_by_field_name("alternative")
+            value = _eval_constant(condition, source, _constant_environment_before(method, source, node.start_byte))
+            if value is _UNKNOWN:
+                continue
+            live, unreachable = (consequence, alternative) if value else (alternative, consequence)
+            parent = node.parent
+            if parent is not None and parent.type == "assignment_expression":
+                name = _identifier(parent.child_by_field_name("left"))
+            elif parent is not None and parent.type == "variable_declarator":
+                name = _identifier(parent.child_by_field_name("name"))
+            else:
+                name = None
+            if name and _eval_constant(live, source, _constant_environment_before(method, source, node.start_byte)) is not _UNKNOWN:
+                if _is_tainted_expression(unreachable, tainted_names, source, cookie_source_present):
+                    dead.append((name, node.end_byte, node.end_point.row + 1))
+        elif node.type == "switch_expression":
+            selector = node.child_by_field_name("condition")
+            body = node.child_by_field_name("body")
+            selected = _eval_constant(selector, source, _constant_environment_before(method, source, node.start_byte))
+            if selected is _UNKNOWN or body is None:
+                continue
+            groups = [child for child in _children(body) if child.type == "switch_block_statement_group"]
+            selected_index: int | None = None
+            default_index: int | None = None
+            for index, group in enumerate(groups):
+                for label in (child for child in _children(group) if child.type == "switch_label"):
+                    label_values = _children(label)
+                    if not label_values:
+                        default_index = index
+                    elif any(
+                        _eval_constant(label_value, source, {}) == selected
+                        for label_value in label_values
+                    ):
+                        selected_index = index
+            if selected_index is None:
+                selected_index = default_index
+            if selected_index is None:
+                continue
+            live_groups: list[Node] = []
+            for group in groups[selected_index:]:
+                live_groups.append(group)
+                if any(
+                    child.type in {"break_statement", "yield_statement", "return_statement", "throw_statement"}
+                    for child in _children(group)
+                ):
+                    break
+            live_assignments: dict[str, list[Node]] = {}
+            dead_candidates: list[tuple[str, Node]] = []
+            for index, group in enumerate(groups):
+                for name, expression in _assignment_pairs(group):
+                    if group in live_groups:
+                        live_assignments.setdefault(name, []).append(expression)
+                    elif _is_tainted_expression(expression, tainted_names, source, cookie_source_present):
+                        dead_candidates.append((name, expression))
+            constants = _constant_environment_before(method, source, node.start_byte)
+            for name, _expression in dead_candidates:
+                values = live_assignments.get(name, [])
+                if values and all(_eval_constant(expression, source, constants) is not _UNKNOWN for expression in values):
+                    dead.append((name, node.end_byte, node.end_point.row + 1))
+    return dead
+
+
+def finding_uses_only_proven_dead_java_input(path: Path, line: int) -> bool:
+    """Return true only for a Java SQL finding fed by a dead local assignment."""
+    try:
+        source = Path(path).read_bytes()
+    except OSError:
+        return False
+    parser = Parser(Language(tree_sitter_java.language()))
+    root = parser.parse(source).root_node
+    method = next(
+        (
+            ancestor
+            for node in _walk(root)
+            if node.start_point.row + 1 <= line <= node.end_point.row + 1
+            for ancestor in _ancestors(node)
+            if ancestor.type in {"method_declaration", "constructor_declaration"}
+        ),
+        None,
+    )
+    if method is None or root.has_error:
+        return False
+    method_text = _text(source, method)
+    cookie_source_present = "getCookies(" in method_text and "getValue(" in method_text
+    dead = _dead_assignments(method, source, cookie_source_present)
+    if not dead:
+        return False
+
+    sink_names = _sink_variables(method, source, line)
+    if not sink_names:
+        return False
+    before_sink: dict[str, list[tuple[int, Node]]] = {}
+    for name, expression in _assignment_pairs(method):
+        if expression.end_point.row + 1 < line:
+            before_sink.setdefault(name, []).append((expression.end_byte, expression))
+    dependencies: set[str] = set()
+    pending = list(sink_names)
+    while pending:
+        name = pending.pop()
+        if name in dependencies:
+            continue
+        dependencies.add(name)
+        assignments = before_sink.get(name, [])
+        if assignments:
+            _offset, expression = max(assignments, key=lambda item: item[0])
+            pending.extend(_expression_identifiers(expression) - dependencies)
+
+    for name, branch_end, branch_line in dead:
+        if name not in dependencies or branch_line >= line:
+            continue
+        reassigned = any(
+            assigned_name == name and branch_end < expression.start_byte < _line_offset(source, line)
+            for assigned_name, expression in _assignment_pairs(method)
+        )
+        if not reassigned:
+            return True
+    return False
+
+
+def _ancestors(node: Node):
+    current = node.parent
+    while current is not None:
+        yield current
+        current = current.parent
+
+
+def _line_offset(source: bytes, line: int) -> int:
+    if line <= 1:
+        return 0
+    parts = source.splitlines(keepends=True)
+    return sum(len(part) for part in parts[: line - 1])

@@ -1,0 +1,104 @@
+from aletheore.static_analysis.java_constant_branch import finding_uses_only_proven_dead_java_input
+from aletheore.static_analysis.semgrep_scanner import _filter_proven_dead_java_sql_findings
+
+
+def _check(tmp_path, body: str, sink_line: int) -> bool:
+    path = tmp_path / "Example.java"
+    path.write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "class Example { void run(HttpServletRequest request, java.sql.Statement statement, boolean flag) {\n"
+        f"{body}\n"
+        "} }\n",
+        encoding="utf-8",
+    )
+    return finding_uses_only_proven_dead_java_input(path, sink_line)
+
+
+def test_constant_if_branch_dead_input_is_recognized(tmp_path):
+    assert _check(
+        tmp_path,
+        'String input = request.getParameter("q");\n'
+        'String query;\n'
+        'int count = 86;\n'
+        'if ((7 * 42) - count > 200) query = "fixed"; else query = input;\n'
+        'statement.execute(query);',
+        7,
+    )
+
+
+def test_constant_ternary_dead_input_is_recognized(tmp_path):
+    assert _check(
+        tmp_path,
+        'String input = request.getParameter("q");\n'
+        'int count = 106;\n'
+        'String query = (7 * 18) + count > 200 ? "fixed" : input;\n'
+        'statement.execute(query);',
+        6,
+    )
+
+
+def test_constant_switch_and_char_at_dead_input_are_recognized(tmp_path):
+    assert _check(
+        tmp_path,
+        'String input = request.getParameter("q");\n'
+        'String word = "ABC";\n'
+        'char target = word.charAt(1);\n'
+        'String query;\n'
+        "switch (target) { case 'A': query = input; break; case 'B': query = \"fixed\"; break; default: query = input; }\n"
+        'statement.execute(query);',
+        8,
+    )
+
+
+def test_unknown_or_overflowing_conditions_remain_findings(tmp_path):
+    assert not _check(
+        tmp_path,
+        'String input = request.getParameter("q");\n'
+        'String query;\n'
+        'if (flag) query = "fixed"; else query = input;\n'
+        'statement.execute(query);',
+        6,
+    )
+    assert not _check(
+        tmp_path,
+        'String input = request.getParameter("q");\n'
+        'String query;\n'
+        'int count = 2147483647;\n'
+        'if (count + 1 < 0) query = "fixed"; else query = input;\n'
+        'statement.execute(query);',
+        7,
+    )
+
+
+def test_reassignment_after_dead_branch_keeps_finding(tmp_path):
+    assert not _check(
+        tmp_path,
+        'String input = request.getParameter("q");\n'
+        'String query;\n'
+        'if (false) query = input; else query = "fixed";\n'
+        'query = request.getParameter("later");\n'
+        'statement.execute(query);',
+        7,
+    )
+
+
+def test_scanner_filter_removes_only_proven_dead_java_sql_hit(tmp_path):
+    path = tmp_path / "Example.java"
+    path.write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "class Example { void run(HttpServletRequest request, java.sql.Statement statement) {\n"
+        'String input = request.getParameter("q");\n'
+        'String query;\n'
+        'if (false) query = input; else query = "fixed";\n'
+        "statement.execute(query);\n"
+        "} }\n",
+        encoding="utf-8",
+    )
+    item = {
+        "check_id": "local.sql-injection-java-hint",
+        "path": str(path),
+        "start": {"line": 6, "col": 1},
+    }
+    assert _filter_proven_dead_java_sql_findings([item], tmp_path) == []
+    other = {**item, "check_id": "local.some-other-rule"}
+    assert _filter_proven_dead_java_sql_findings([other], tmp_path) == [other]

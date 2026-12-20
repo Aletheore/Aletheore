@@ -477,6 +477,46 @@ def _clean_rule_id(check_id: str, custom_rule_ids: set[str]) -> str:
     return last_segment if last_segment in custom_rule_ids else check_id
 
 
+def _filter_proven_dead_java_sql_findings(results: list[dict], repo_path: Path) -> list[dict]:
+    """Drop Java SQL hits whose only local flow assignment is proven dead.
+
+    This is intentionally limited to a structural proof implemented by
+    java_constant_branch. Parse failures, unsupported syntax, and ambiguous
+    writes preserve the original Semgrep finding.
+    """
+    from aletheore.static_analysis.java_constant_branch import finding_uses_only_proven_dead_java_input
+
+    root = repo_path.resolve()
+    filtered: list[dict] = []
+    removed = 0
+    for item in results:
+        if not isinstance(item, dict) or str(item.get("check_id") or "").rsplit(".", 1)[-1] != "sql-injection-java-hint":
+            filtered.append(item)
+            continue
+        raw_path = item.get("path")
+        line = (item.get("start") or {}).get("line")
+        if not isinstance(raw_path, str) or not isinstance(line, int) or line < 1:
+            filtered.append(item)
+            continue
+        relative = _relative_path(raw_path, root)
+        candidate = Path(relative)
+        if not candidate.is_absolute():
+            candidate = root / candidate
+        try:
+            candidate = candidate.resolve()
+            candidate.relative_to(root)
+        except (OSError, ValueError):
+            filtered.append(item)
+            continue
+        if candidate.suffix.lower() != ".java" or not finding_uses_only_proven_dead_java_input(candidate, line):
+            filtered.append(item)
+            continue
+        removed += 1
+    if removed:
+        logger.debug("suppressed %s Java SQL finding(s) proven to flow only from constant-dead branches", removed)
+    return filtered
+
+
 _DISABLE_ENV = "ALETHEORE_DISABLE_SEMGREP"
 _FALSE_VALUES = {"", "0", "false", "no", "off"}
 
@@ -698,6 +738,8 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
         if test_payload is not None:
             payload["results"].extend(test_payload.get("results") or [])
             payload["errors"].extend(test_payload.get("errors") or [])
+
+    payload["results"] = _filter_proven_dead_java_sql_findings(payload.get("results") or [], repo_path)
 
     findings = []
     # Semgrep can report one sink from both the registry and a local rule.
