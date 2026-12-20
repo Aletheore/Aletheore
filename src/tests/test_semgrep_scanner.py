@@ -6,7 +6,12 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from aletheore.static_analysis.semgrep_scanner import _CUSTOM_RULES_DIR, _relative_path, check_semgrep
+from aletheore.static_analysis.semgrep_scanner import (
+    _CUSTOM_RULES_DIR,
+    _filter_proven_python_path_containment_findings,
+    _relative_path,
+    check_semgrep,
+)
 
 
 def _mock_run(returncode: int, stdout: str = "", stderr: str = "") -> MagicMock:
@@ -239,6 +244,35 @@ def test_check_semgrep_keeps_distinct_same_line_sinks(tmp_path):
 
     assert len(result["findings"]) == 2
     assert all("also_matched_by" not in finding for finding in result["findings"])
+
+
+def test_python_path_filter_removes_only_resolved_containment_sink(tmp_path):
+    source = (
+        "import os\n"
+        "from pathlib import Path\n"
+        "def safe_download(request):\n"
+        "    root = Path('/srv/data')\n"
+        "    candidate = (root / request.args['file']).resolve()\n"
+        "    resolved_root = root.resolve()\n"
+        "    if os.path.commonpath([resolved_root, candidate]) == resolved_root:\n"
+        "        return open(candidate)\n"
+        "def unsafe_download(root, request):\n"
+        "    candidate = (root / request.args['file']).resolve()\n"
+        "    return open(candidate)\n"
+    )
+    path = tmp_path / "downloads.py"
+    path.write_text(source, encoding="utf-8")
+    lines = source.splitlines()
+    safe_line = next(index for index, line in enumerate(lines, 1) if "return open(candidate)" in line)
+    unsafe_line = next(index for index, line in enumerate(lines, 1) if "return open(candidate)" in line and index > safe_line)
+    results = [
+        {"check_id": "local.path-traversal-python-hint", "path": str(path), "start": {"line": line}}
+        for line in (safe_line, unsafe_line)
+    ]
+
+    filtered = _filter_proven_python_path_containment_findings(results, tmp_path)
+
+    assert [item["start"]["line"] for item in filtered] == [unsafe_line]
 
 
 def test_check_semgrep_preserves_rule_confidence_and_reports_partial_skips(tmp_path):

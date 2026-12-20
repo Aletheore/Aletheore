@@ -1758,3 +1758,20 @@ than a claim that every local pattern has been eliminated. The full
 deterministic-rule marked-line fixture replay and taint-model tests passed
 (3 tests, 74.10 seconds); local pytest warns that its configured timeout
 options are unknown because the pytest-timeout plugin is absent.
+
+### Python path containment precision (2026-12-20)
+
+The Python path-traversal hint previously recognized Werkzeug and Django
+`safe_join` results but not common resolved-path checks. A conservative
+post-filter now suppresses the Python finding only when the sink is inside a
+positive `os.path.commonpath(...) == resolved_root` or
+`candidate.is_relative_to(root.resolve())` guard, or follows a successful
+`candidate.relative_to(root.resolve())` call in the same `try` body. It
+requires both the candidate and a locally established trusted root to be
+resolved before the check; function parameters and request-derived roots do
+not qualify. It keeps the finding if either path has a conditional or later
+reassignment. A bare `.resolve()` does not count as containment. Alias-heavy,
+cross-function, branch-conditional, and otherwise ambiguous cases remain
+hints. Twelve helper tests and the scanner integration regression passed;
+scanner tests still emit the local warning about absent pytest timeout-plugin
+options.

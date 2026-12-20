@@ -517,6 +517,39 @@ def _filter_proven_dead_java_sql_findings(results: list[dict], repo_path: Path) 
     return filtered
 
 
+def _filter_proven_python_path_containment_findings(results: list[dict], repo_path: Path) -> list[dict]:
+    """Drop Python path hits only when resolved root containment is proven."""
+    from aletheore.static_analysis.python_path_containment import finding_uses_proven_python_path_containment
+
+    root = repo_path.resolve()
+    filtered: list[dict] = []
+    for item in results:
+        if not isinstance(item, dict) or str(item.get("check_id") or "").rsplit(".", 1)[-1] != "path-traversal-python-hint":
+            filtered.append(item)
+            continue
+        raw_path = item.get("path")
+        line = (item.get("start") or {}).get("line")
+        if not isinstance(raw_path, str) or not isinstance(line, int) or line < 1:
+            filtered.append(item)
+            continue
+        candidate = Path(_relative_path(raw_path, root))
+        if not candidate.is_absolute():
+            candidate = root / candidate
+        try:
+            candidate = candidate.resolve()
+            candidate.relative_to(root)
+        except (OSError, ValueError):
+            filtered.append(item)
+            continue
+        if candidate.suffix.lower() != ".py" or not finding_uses_proven_python_path_containment(candidate, line):
+            filtered.append(item)
+            continue
+        # The matching taint finding is fully contained, so the ordinary review
+        # hint would be redundant. Other Python sinks on the same line remain
+        # separate Semgrep results and are checked independently.
+    return filtered
+
+
 _DISABLE_ENV = "ALETHEORE_DISABLE_SEMGREP"
 _FALSE_VALUES = {"", "0", "false", "no", "off"}
 
@@ -740,6 +773,7 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
             payload["errors"].extend(test_payload.get("errors") or [])
 
     payload["results"] = _filter_proven_dead_java_sql_findings(payload.get("results") or [], repo_path)
+    payload["results"] = _filter_proven_python_path_containment_findings(payload.get("results") or [], repo_path)
 
     findings = []
     # Semgrep can report one sink from both the registry and a local rule.
