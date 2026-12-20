@@ -54,7 +54,7 @@ def _store_dataflow_paths(repo_path: Path, paths: list[dict]) -> None:
         "coverage": {
             **data.get("coverage", {}),
             "joern_paths_imported": len(paths),
-            "joern_scope": "Go HTTP-to-command and C/C++/Python/Java/JavaScript/TypeScript/Kotlin/PHP/Ruby request-to-SQL graph-reachable candidate flows",
+            "joern_scope": "Go HTTP-to-command and C/C++/C#/Python/Java/JavaScript/TypeScript/Kotlin/PHP/Ruby request-to-SQL graph-reachable candidate flows",
         },
     }
     temporary = target.with_suffix(".json.tmp")
@@ -76,6 +76,7 @@ def check_joern(repo_path: Path, timeout: int = DEFAULT_JOERN_TIMEOUT_SECONDS) -
         "Python": _check_joern_python,
         "Java": _check_joern_java,
         "JavaScript/TypeScript": _check_joern_javascript,
+        "C#": _check_joern_csharp,
         "Kotlin": _check_joern_kotlin,
         "PHP": _check_joern_php,
         "Ruby": _check_joern_ruby,
@@ -86,7 +87,7 @@ def check_joern(repo_path: Path, timeout: int = DEFAULT_JOERN_TIMEOUT_SECONDS) -
         results.append((c_family, _check_joern_c_cpp(repo_path, timeout)))
     if "Go" in present:
         results.append((["Go"], _check_joern_go(repo_path, timeout)))
-    for language in ("Python", "Java", "JavaScript/TypeScript", "Kotlin", "PHP", "Ruby"):
+    for language in ("Python", "Java", "JavaScript/TypeScript", "C#", "Kotlin", "PHP", "Ruby"):
         if language in present:
             results.append(([language], adapters[language](repo_path, timeout)))
 
@@ -441,6 +442,20 @@ def _check_joern_c_cpp(repo_path: Path, timeout: int) -> dict:
         frontend="newc",
         extractor=extract_c_cpp_request_sql_flows,
         tool_label="C/C++",
+    )
+
+
+def _check_joern_csharp(repo_path: Path, timeout: int) -> dict:
+    """Run C# CPG export and expose ASP.NET request-to-SQL hints."""
+    from aletheore.static_analysis.joern_crossfile_taint import extract_csharp_request_sql_flows
+
+    return _check_joern_export(
+        repo_path,
+        timeout,
+        language="C#",
+        frontend="csharpsrc",
+        extractor=extract_csharp_request_sql_flows,
+        tool_label="C#",
     )
 
 

@@ -21,7 +21,8 @@ TypeScript cover Express/Fastify request properties plus Koa `ctx.query`,
 and cookies; PHP covers request superglobals and common request-object access.
 The C/C++ adapter models selected libmicrohttpd/Mongoose and Crow request
 values into raw SQLite/MySQL/PostgreSQL-style SQL APIs. Each model follows
-values through a uniquely resolved local helper. SQL
+values through a uniquely resolved local helper. C# covers ASP.NET
+`Request.Query`/`Request.Form` properties flowing into EF/ADO SQL calls. SQL
 findings require the request value to
 reach a query-text argument with SQL-like text, which keeps ordinary bound
 parameters quiet. Per-language live fixtures verify vulnerable two-file flows

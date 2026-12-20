@@ -597,6 +597,24 @@ def extract_c_cpp_request_sql_flows(export_dir: Path, repo_path: Path) -> list[d
     )
 
 
+def extract_csharp_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dict]:
+    """Extract ASP.NET request values into EF/ADO SQL calls across helpers."""
+    return _extract_request_sql_flows(
+        export_dir,
+        repo_path,
+        request_source=re.compile(
+            r"^\s*(?:Request|HttpContext\s*\.\s*Request)\s*\.\s*(?:Query|Form|Headers|Cookies)\b",
+            re.IGNORECASE,
+        ),
+        sink_names={
+            "executesqlraw", "executesqlinterpolated", "fromsqlraw", "fromsqlinterpolated",
+            "sqlqueryraw", "execute", "executereader", "executenonquery", "query", "raw",
+        },
+        rule_id="csharp-cross-file-sql-injection",
+        rule_name="ASP.NET request input may reach dynamic SQL across files",
+    )
+
+
 def _extract_request_sql_flows(
     export_dir: Path,
     repo_path: Path,

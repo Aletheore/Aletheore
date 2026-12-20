@@ -1972,6 +1972,15 @@ flows and keeps a C prepared-statement plus bind control quiet. These remain
 LOW-confidence candidates pending held-out review.
 The complete focused Joern/scanner suite passed 33 tests in 217.61 seconds.
 
+### C# Joern cross-file ASP.NET request-to-SQL flows (2026-12-20)
+
+The C# frontend now models `Request.Query`, `Request.Form`, headers, and
+cookies as request input, follows values through unique local method calls,
+and checks common EF/ADO SQL methods including `ExecuteSqlRaw` and
+`FromSqlRaw`. A real two-file fixture detects concatenated dynamic SQL and
+keeps a format-parameter query quiet. Findings remain LOW-confidence hints
+pending held-out evaluation.
+
 ### OWASP Java SQL precision after proof-based filtering (2026-12-20)
 
 A fresh Semgrep 1.190.0 single-rule replay on OWASP Benchmark commit

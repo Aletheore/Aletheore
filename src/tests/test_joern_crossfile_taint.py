@@ -421,6 +421,41 @@ def test_joern_c_and_cpp_http_inputs_reach_raw_sql_but_not_bound_calls(tmp_path)
     assert {path["sink"]["file"] for path in result["dataflow_paths"]} == {"database.c", "database.cpp"}
 
 
+def test_joern_csharp_request_query_reaches_ef_sql_but_not_parameterized_sql(tmp_path):
+    repo = tmp_path / "csharp-cross-file"
+    repo.mkdir()
+    (repo / "Controller.cs").write_text(
+        "class Controller {\n"
+        "  void Handle() {\n"
+        "    Database.Run(Request.Query[\"name\"]);\n"
+        "    Database.Fetch(Request.Query[\"id\"]);\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (repo / "Database.cs").write_text(
+        "class Database {\n"
+        "  static void Run(string value) {\n"
+        "    context.Database.ExecuteSqlRaw(\"SELECT * FROM users WHERE name = \" + value);\n"
+        "  }\n"
+        "  static void Fetch(string value) {\n"
+        "    context.Database.ExecuteSqlRaw(\"SELECT * FROM users WHERE id = {0}\", value);\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+
+    result = check_joern(repo, timeout=120)
+
+    assert result["checked"], result["reason"]
+    assert result["analyzed_languages"] == ["C#"]
+    assert len(result["dataflow_paths"]) == 1
+    path = result["dataflow_paths"][0]
+    assert path["source"]["file"] == "Controller.cs"
+    assert path["sink"]["file"] == "Database.cs"
+    assert "SELECT" in path["sink"]["message"]
+
+
 def test_joern_dispatches_each_supported_adapter_in_mixed_go_and_javascript_repo(tmp_path, monkeypatch):
     import aletheore.static_analysis.joern_scanner as joern_scanner
 
