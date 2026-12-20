@@ -1,10 +1,11 @@
 import json
 import os
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-from aletheore.static_analysis.joern_scanner import check_joern
+from aletheore.static_analysis.joern_scanner import _check_joern_export, check_joern
 
 
 def _mock_run(returncode: int = 0, stdout: str = "", stderr: str = "") -> MagicMock:
@@ -57,6 +58,45 @@ def test_check_joern_reports_not_installed(tmp_path):
         result = check_joern(tmp_path)
 
     assert result == {"checked": False, "reason": "joern not installed", "findings": []}
+
+
+def test_generic_joern_adapter_preserves_sink_cwe_metadata(tmp_path):
+    (tmp_path / "app.js").write_text("handler\n", encoding="utf-8")
+    (tmp_path / "shell.js").write_text("exec(command)\n", encoding="utf-8")
+
+    def fake_run(command, **kwargs):
+        if "joern-parse" in command[0]:
+            cpg = Path(command[command.index("-o") + 1])
+            cpg.write_text("cpg", encoding="utf-8")
+        else:
+            export = Path(command[command.index("-o") + 1])
+            export.mkdir()
+        return _mock_run(0)
+
+    def extractor(_export, _repo):
+        return [{
+            "rule_id": "javascript-cross-file-command-injection",
+            "rule_name": "Request input may reach a shell command across files",
+            "cwe": "CWE-78",
+            "message": "Request input reaches a shell execution argument.",
+            "source": {"file": "app.js", "line": 1, "message": "req.query.command"},
+            "hops": [],
+            "sink": {"file": "shell.js", "line": 1, "message": "exec(command)"},
+        }]
+
+    with patch("aletheore.static_analysis.joern_scanner.shutil.which", side_effect=lambda name: f"/usr/local/bin/{name}"), \
+         patch("aletheore.static_analysis.joern_scanner.subprocess.run", side_effect=fake_run):
+        result = _check_joern_export(
+            tmp_path,
+            10,
+            language="JavaScript/TypeScript",
+            frontend="jssrc",
+            extractor=extractor,
+            tool_label="JavaScript/TypeScript",
+        )
+
+    assert result["checked"] is True
+    assert result["findings"][0]["cwe"] == ["CWE-78"]
 
 
 def test_check_joern_requires_a_go_mod(tmp_path):

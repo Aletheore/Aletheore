@@ -509,7 +509,7 @@ def extract_java_request_sql_flows(export_dir: Path, repo_path: Path) -> list[di
 
 
 def extract_javascript_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dict]:
-    """Extract narrowly modeled Express/Fastify/Koa request-to-SQL paths."""
+    """Extract request-to-SQL and request-to-shell paths for JS/TS."""
     return _extract_request_sql_flows(
         export_dir,
         repo_path,
@@ -518,9 +518,19 @@ def extract_javascript_request_sql_flows(export_dir: Path, repo_path: Path) -> l
             r"|ctx\s*\.\s*(?:query|params|cookies)"
             r"|ctx\s*\.\s*request\s*\.\s*(?:query|params|body|headers|cookies))\b"
         ),
-        sink_names={"query", "execute", "raw", "all", "run", "exec", "prepare"},
+        sink_names={"query", "execute", "raw", "all", "run", "exec", "prepare", "execsync"},
         rule_id="javascript-cross-file-sql-injection",
         rule_name="Request input may reach dynamic SQL across files",
+        sink_kinds={
+            "query": ("sql", "javascript-cross-file-sql-injection", "Request input may reach dynamic SQL across files", "CWE-89"),
+            "execute": ("sql", "javascript-cross-file-sql-injection", "Request input may reach dynamic SQL across files", "CWE-89"),
+            "raw": ("sql", "javascript-cross-file-sql-injection", "Request input may reach dynamic SQL across files", "CWE-89"),
+            "all": ("sql", "javascript-cross-file-sql-injection", "Request input may reach dynamic SQL across files", "CWE-89"),
+            "run": ("sql", "javascript-cross-file-sql-injection", "Request input may reach dynamic SQL across files", "CWE-89"),
+            "prepare": ("sql", "javascript-cross-file-sql-injection", "Request input may reach dynamic SQL across files", "CWE-89"),
+            "exec": ("command", "javascript-cross-file-command-injection", "Request input may reach a shell command across files", "CWE-78"),
+            "execsync": ("command", "javascript-cross-file-command-injection", "Request input may reach a shell command across files", "CWE-78"),
+        },
     )
 
 
@@ -660,6 +670,7 @@ def _extract_request_sql_flows(
     bound_argument: re.Pattern[str] | None = None,
     sql_argument_indexes: set[str] | None = None,
     require_sql_keyword: bool = True,
+    sink_kinds: dict[str, tuple[str, str, str, str]] | None = None,
 ) -> list[dict]:
     nodes: dict[str, dict] = {}
     edges: dict[str, list[tuple[str, str]]] = defaultdict(list)
@@ -742,19 +753,42 @@ def _extract_request_sql_flows(
         and request_source.search(node.get("CODE", ""))
     }
     sql_operation = re.compile(r"\b(?:SELECT|INSERT|UPDATE|DELETE|REPLACE|ALTER|DROP|CREATE)\b", re.IGNORECASE)
-    sinks: list[tuple[str, str]] = []
+    sinks: list[tuple[str, str, str, str, str, str]] = []
     for call_id, call in nodes.items():
-        if call.get(":LABEL") != "CALL" or call.get("NAME", "").lower() not in sink_names:
+        call_name = call.get("NAME", "").lower()
+        if call.get(":LABEL") != "CALL" or call_name not in sink_names:
             continue
+        sink_kind, selected_rule_id, selected_rule_name, cwe = (sink_kinds or {}).get(
+            call_name,
+            ("sql", rule_id, rule_name, "CWE-89"),
+        )
+        command_api = bool(re.search(
+            r"(?:^|[.:/])(?:child_process|node:child_process)\.exec(?:sync)?$",
+            call.get("METHOD_FULL_NAME", ""),
+            re.IGNORECASE,
+        ))
         for argument_id in set(arguments.get(call_id, ())):
             argument = nodes.get(argument_id, {})
+            selected_kind = sink_kind
+            selected_id = selected_rule_id
+            selected_name = selected_rule_name
+            selected_cwe = cwe
+            if selected_kind == "command" and not command_api:
+                # Preserve database libraries whose raw SQL method is also
+                # named `exec`, but do not treat unrelated exec methods as
+                # shell execution.
+                if call_name != "exec" or not sql_operation.search(argument.get("CODE", "")):
+                    continue
+                selected_kind, selected_id, selected_name, selected_cwe = (
+                    "sql", rule_id, rule_name, "CWE-89"
+                )
             if argument.get("ARGUMENT_INDEX") not in (sql_argument_indexes or {"1"}):
                 continue
-            if require_sql_keyword and not sql_operation.search(argument.get("CODE", "")):
+            if selected_kind == "sql" and require_sql_keyword and not sql_operation.search(argument.get("CODE", "")):
                 continue
             if bound_argument and bound_argument.search(argument.get("CODE", "")):
                 continue
-            sinks.append((call_id, argument_id))
+            sinks.append((call_id, argument_id, selected_kind, selected_id, selected_name, selected_cwe))
 
     file_by_method: dict[str, str] = {}
     for data_path in export_dir.rglob("nodes_METHOD_data.csv"):
@@ -800,8 +834,8 @@ def _extract_request_sql_flows(
     for start, end in flow_edges:
         reverse[end].append(start)
     output: list[dict] = []
-    seen_paths: dict[tuple[str, int | None, str, int | None], int] = {}
-    for _sink_call, sink_argument in sinks:
+    seen_paths: dict[tuple[str, int | None, str, int | None, str], int] = {}
+    for _sink_call, sink_argument, sink_kind, selected_rule_id, selected_rule_name, cwe in sinks:
         queue = deque([sink_argument])
         next_node: dict[str, str | None] = {sink_argument: None}
         found: list[str] = []
@@ -826,14 +860,20 @@ def _extract_request_sql_flows(
             identity = (
                 locations[0]["file"], locations[0].get("line"),
                 locations[-1]["file"], locations[-1].get("line"),
+                selected_rule_id,
             )
             candidate = {
-                "tool": "joern", "rule_id": rule_id,
-                "rule_name": rule_name,
+                "tool": "joern", "rule_id": selected_rule_id,
+                "rule_name": selected_rule_name,
                 "level": "warning",
-                "message": "A request-derived value reaches a SQL-like database call through a resolved local helper.",
+                "message": (
+                    "A request-derived value reaches a shell-execution argument through a resolved local helper."
+                    if sink_kind == "command"
+                    else "A request-derived value reaches a SQL-like database call through a resolved local helper."
+                ),
                 "source": locations[0], "hops": locations[1:-1], "sink": locations[-1],
                 "confidence": "low", "evidence_type": "cross_file_candidate",
+                "cwe": cwe,
             }
             previous_index = seen_paths.get(identity)
             if previous_index is not None:

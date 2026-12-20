@@ -230,51 +230,72 @@ def test_joern_javascript_typescript_cross_file_sql_flow_and_bound_control(tmp_p
     repo.mkdir()
     if extension == "ts":
         (repo / "app.ts").write_text(
-            "import { runQuery, fetchById } from './db';\n"
+            "import { runQuery, fetchById, runCommand } from './db';\n"
             "function handler(req: any, res: any) {\n"
             "  runQuery(req.query.name);\n"
             "  fetchById(req.query.id);\n"
+            "  runCommand(req.query.command);\n"
             "}\n",
             encoding="utf-8",
         )
         (repo / "db.ts").write_text(
+            "import { exec } from 'child_process';\n"
             "export function runQuery(name: string) {\n"
             "  return db.query('SELECT * FROM users WHERE name = ' + name);\n"
             "}\n"
             "export function fetchById(id: string) {\n"
             "  return db.query('SELECT * FROM users WHERE id = ?', [id]);\n"
+            "}\n"
+            "export function runCommand(command: string) {\n"
+            "  return exec(command);\n"
             "}\n",
             encoding="utf-8",
         )
     else:
         (repo / "app.js").write_text(
-            "const { runQuery, fetchById } = require('./db');\n"
+            "const { runQuery, fetchById, runCommand } = require('./db');\n"
             "function handler(req, res) {\n"
             "  runQuery(req.query.name);\n"
             "  fetchById(req.query.id);\n"
+            "  runCommand(req.query.command);\n"
             "}\n",
             encoding="utf-8",
         )
         (repo / "db.js").write_text(
+            "const { exec } = require('child_process');\n"
             "function runQuery(name) {\n"
             "  return db.query('SELECT * FROM users WHERE name = ' + name);\n"
             "}\n"
             "function fetchById(id) {\n"
             "  return db.query('SELECT * FROM users WHERE id = ?', [id]);\n"
             "}\n"
-            "module.exports = { runQuery, fetchById };\n",
+            "function runCommand(command) {\n"
+            "  return exec(command);\n"
+            "}\n"
+            "module.exports = { runQuery, fetchById, runCommand };\n",
             encoding="utf-8",
         )
 
     result = check_joern(repo, timeout=120)
     assert result["checked"], result["reason"]
     assert result["analyzed_languages"] == ["JavaScript/TypeScript"]
-    assert len(result["dataflow_paths"]) == 1
-    flow = result["dataflow_paths"][0]
-    assert flow["source"]["file"] == f"app.{extension}"
-    assert flow["sink"]["file"] == f"db.{extension}"
-    assert "SELECT" in flow["sink"]["message"]
-    assert result["findings"][0]["confidence"] == "LOW"
+    assert len(result["dataflow_paths"]) == 2
+    sql_flow = next(
+        path for path in result["dataflow_paths"]
+        if path["rule_id"] == "javascript-cross-file-sql-injection"
+    )
+    command_flow = next(
+        path for path in result["dataflow_paths"]
+        if path["rule_id"] == "javascript-cross-file-command-injection"
+    )
+    assert sql_flow["source"]["file"] == f"app.{extension}"
+    assert sql_flow["sink"]["file"] == f"db.{extension}"
+    assert "SELECT" in sql_flow["sink"]["message"]
+    assert command_flow["source"]["file"] == f"app.{extension}"
+    assert command_flow["sink"]["file"] == f"db.{extension}"
+    assert command_flow["cwe"] == "CWE-78"
+    assert {finding["cwe"][0] for finding in result["findings"]} == {"CWE-78", "CWE-89"}
+    assert all(finding["confidence"] == "LOW" for finding in result["findings"])
 
 
 def test_joern_koa_context_request_reaches_cross_file_sql(tmp_path):

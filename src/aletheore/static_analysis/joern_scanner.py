@@ -56,7 +56,7 @@ def _store_dataflow_paths(repo_path: Path, paths: list[dict]) -> None:
         "coverage": {
             **data.get("coverage", {}),
             "joern_paths_imported": len(paths),
-            "joern_scope": "Go HTTP-to-command and C/C++/C#/Python/Java/JavaScript/TypeScript/Kotlin/PHP/Ruby/Rust/Swift request-to-SQL graph-reachable candidate flows",
+            "joern_scope": "Go HTTP-to-command; JavaScript/TypeScript request-to-shell; and C/C++/C#/Python/Java/JavaScript/TypeScript/Kotlin/PHP/Ruby/Rust/Swift request-to-SQL graph-reachable candidate flows",
         },
     }
     temporary = target.with_suffix(".json.tmp")
@@ -514,7 +514,8 @@ def _check_joern_export(repo_path: Path, timeout: int, *, language: str, fronten
     paths = [path for path in paths if len(filter_findings([{"path": location["file"]} for location in [path["source"], *path["hops"], path["sink"]]], repo_path)) == len(path["hops"]) + 2]
     findings = [{
         "tool": "joern", "rule_id": path["rule_id"], "rule_name": path["rule_name"],
-        "severity": "minor", "type": "vulnerability", "category": "security", "cwe": ["CWE-89"],
+        "severity": "minor", "type": "vulnerability", "category": "security",
+        "cwe": [path.get("cwe", "CWE-89")],
         "confidence": "LOW", "hint": True, "evidence_type": "cross_file_candidate",
         "path": path["sink"]["file"], "line": path["sink"].get("line"), "message": path["message"],
     } for path in paths]
