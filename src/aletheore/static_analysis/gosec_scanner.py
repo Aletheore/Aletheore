@@ -62,7 +62,10 @@ def check_gosec(repo_path: Path, timeout: int | None = None) -> dict:
     if timeout is None:
         timeout = _scaled_timeout(file_count)
 
-    cmd = [binary, "-fmt=json", "-quiet"]
+    # Keep JSON output enabled for clean scans too. gosec's -quiet flag exits
+    # successfully without a report when there are no issues, which makes
+    # hosted scan consumers mistake a clean run for a skipped scanner.
+    cmd = [binary, "-fmt=json"]
     # Real-verified live: repeated -exclude-dir=<bare name> flags correctly
     # keep gosec from ever walking into (not just from reporting on) a
     # nested duplicate tree like .claude/worktrees/<id>/ - unlike bandit's

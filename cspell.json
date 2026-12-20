@@ -418,6 +418,7 @@
     "Pipenv",
     "Pipfile",
     "Podfile",
+    "PRNG",
     "Shellwords",
     "TOCTOU",
     "decompressobj",

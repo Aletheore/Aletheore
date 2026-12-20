@@ -8,7 +8,8 @@ templates, or calls an out-of-band interaction service.
 from __future__ import annotations
 
 import shutil
-import subprocess  # nosec B404 B603 - fixed argv, shell=False
+# The subprocess call below uses a fixed argument vector and shell=False.
+import subprocess  # nosec B404 B603
 import tempfile
 from pathlib import Path
 
@@ -52,7 +53,9 @@ def run_dynamic_template_scan(base_url: str, *, timeout: int = DEFAULT_SCAN_SECO
             "-config", str(config),
         ]
         try:
-            completed = subprocess.run(
+            # The executable and argv shape are fixed; base_url is intentional
+            # scan data passed as an argument and is never shell-evaluated.
+            completed = subprocess.run(  # nosec B603
                 command_argv(*command, cwd=workdir),
                 cwd=workdir,
                 stdin=subprocess.DEVNULL,

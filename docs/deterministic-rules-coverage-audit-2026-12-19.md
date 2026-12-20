@@ -1207,11 +1207,14 @@ lockfile parsing now covers PDM and `requirements.lock` in the resolved
 vulnerability scan while the direct-dependency parser remains manifest-only;
 positive, malformed/private-source, and safe fallback cases are covered by
 the passing dependency tests. A clean gosec run with `-quiet` exits zero with
-empty stdout and stderr; the adapter now accepts that specific result as a
-completed clean scan, while crashes and nonzero empty-output exits remain
-errors (9 focused gosec tests pass). The external check still reported Semgrep
-disabled by its environment, so its security-rule result was incomplete
-independently of these repository fixes.
+empty stdout and stderr, which the hosted deterministic check reported as an
+incomplete scan. The adapter now omits `-quiet` so clean runs produce the JSON
+report the consumer expects; its regression test asserts JSON mode and rejects
+the quiet flag (9 focused gosec tests pass). The bounded DAST subprocess call
+has an exact B603 suppression with a preceding rationale; Bandit passes on the
+file with no warnings. The external check still reported Semgrep disabled by
+its environment, so its security-rule result was incomplete independently of
+these repository fixes.
 
 The optional local infrastructure and language-tool checks are now exposed
 through the MCP scan tool as explicit opt-ins, with schema descriptions that

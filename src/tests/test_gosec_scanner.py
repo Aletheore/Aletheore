@@ -33,13 +33,17 @@ def test_check_gosec_reports_not_installed(tmp_path):
     assert result == {"checked": False, "reason": "gosec not installed", "findings": []}
 
 
-def test_check_gosec_accepts_quiet_clean_exit_without_json(tmp_path):
+def test_check_gosec_emits_and_accepts_json_for_clean_exit(tmp_path):
     (tmp_path / "main.go").write_text("package main\n")
+    clean_report = json.dumps({"Issues": []})
     with patch("aletheore.static_analysis.gosec_scanner.shutil.which", return_value="/usr/bin/gosec"), \
-         patch("aletheore.static_analysis.gosec_scanner.subprocess.run", return_value=_mock_run(0)):
+         patch("aletheore.static_analysis.gosec_scanner.subprocess.run", return_value=_mock_run(0, stdout=clean_report)) as mock_run:
         result = check_gosec(tmp_path)
 
     assert result == {"checked": True, "reason": None, "findings": []}
+    command = mock_run.call_args.args[0]
+    assert "-fmt=json" in command
+    assert "-quiet" not in command
 
 
 def test_check_gosec_resolves_which_to_an_absolute_path(tmp_path):
