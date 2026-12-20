@@ -183,35 +183,44 @@ def test_rust_cpg_extracts_request_controlled_executable_across_files(tmp_path):
         ("8", "IDENTIFIER", "program", "program", "src/worker.rs", "2", "", "1"),
         ("9", "CALL", "new", "CustomCommand::new(program)", "src/worker.rs", "3", "example::CustomCommand::new:CustomCommand(String)", ""),
         ("10", "IDENTIFIER", "program", "program", "src/worker.rs", "3", "", "1"),
+        ("11", "CALL", "get", "reqwest::get(program)", "src/worker.rs", "4", "reqwest::get", ""),
+        ("12", "IDENTIFIER", "program", "program", "src/worker.rs", "4", "", "1"),
+        ("13", "CALL", "get", "unrelated.get(program)", "src/worker.rs", "5", "example::Unrelated.get", ""),
+        ("14", "IDENTIFIER", "program", "program", "src/worker.rs", "5", "", "1"),
     ]
     header = [":ID", ":LABEL", "NAME", "CODE", "FILENAME", "LINE_NUMBER", "FULL_NAME", "INDEX", "METHOD_FULL_NAME", "ARGUMENT_INDEX"]
     rows = [
         (node_id, label, name, code, filename, line, full, index,
          full if label == "CALL" else "", arg_index)
         for node_id, label, name, code, filename, line, full, index in nodes
-        for arg_index in (["1"] if node_id in {"4", "8", "10"} else [""])
+        for arg_index in (["1"] if node_id in {"4", "8", "10", "12", "14"} else [""])
     ]
     _write_csv_pair(export, "nodes_all", header, rows)
     _write_csv_pair(export, "nodes_METHOD", [":ID", "FILENAME", "FULL_NAME"], [
         ("1", "src/main.rs", "handler"), ("5", "src/worker.rs", "launch"),
     ])
     _write_csv_pair(export, "edges_AST", [":START_ID", ":END_ID"], [
-        ("1", "2"), ("1", "3"), ("5", "6"), ("5", "7"), ("5", "9"),
+        ("1", "2"), ("1", "3"), ("5", "6"), ("5", "7"), ("5", "9"), ("5", "11"), ("5", "13"),
     ])
     _write_csv_pair(export, "edges_ARGUMENT", [":START_ID", ":END_ID"], [
-        ("3", "4"), ("7", "8"), ("9", "10"),
+        ("3", "4"), ("7", "8"), ("9", "10"), ("11", "12"), ("13", "14"),
     ])
     _write_csv_pair(export, "edges_REACHING_DEF", [":START_ID", ":END_ID"], [
-        ("2", "4"), ("6", "8"), ("6", "10"),
+        ("2", "4"), ("6", "8"), ("6", "10"), ("6", "12"), ("6", "14"),
     ])
 
     paths = extract_rust_request_sql_flows(export, repo)
 
-    assert len(paths) == 1
-    assert paths[0]["rule_id"] == "rust-cross-file-command-injection"
-    assert paths[0]["cwe"] == "CWE-78"
-    assert paths[0]["source"]["file"] == "src/main.rs"
-    assert paths[0]["sink"]["file"] == "src/worker.rs"
+    assert {path["rule_id"] for path in paths} == {
+        "rust-cross-file-command-injection", "rust-cross-file-ssrf",
+    }
+    command_path, = [path for path in paths if path["rule_id"] == "rust-cross-file-command-injection"]
+    ssrf_path, = [path for path in paths if path["rule_id"] == "rust-cross-file-ssrf"]
+    assert command_path["cwe"] == "CWE-78"
+    assert ssrf_path["cwe"] == "CWE-918"
+    for path in paths:
+        assert path["source"]["file"] == "src/main.rs"
+        assert path["sink"]["file"] == "src/worker.rs"
 
 
 def test_kotlin_cpg_extracts_ktor_request_to_runtime_exec_across_files(tmp_path):

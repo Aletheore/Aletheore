@@ -829,7 +829,7 @@ def extract_csharp_request_sql_flows(export_dir: Path, repo_path: Path) -> list[
 
 
 def extract_rust_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dict]:
-    """Extract Axum/Actix request values into SQL and process sinks."""
+    """Extract Rust web request values into SQL, process, and HTTP URL sinks."""
     return _extract_request_sql_flows(
         export_dir,
         repo_path,
@@ -837,10 +837,9 @@ def extract_rust_request_sql_flows(export_dir: Path, repo_path: Path) -> list[di
             r"\b(?:Query|Path|Json|Form|web::Query|web::Path|web::Json|web::Form)\s*(?:<[^>]+>)?\s*\("
             r"|\b(?:query|query_as|query_scalar|sql_query)\s*\(\s*format!\s*\(",
         ),
-        sink_names={"query", "query_as", "query_scalar", "sql_query", "execute", "load", "get_result", "first", "batch_execute", "new"},
+        sink_names={"query", "query_as", "query_scalar", "sql_query", "execute", "load", "get_result", "first", "batch_execute", "new", "get", "post", "put", "delete", "request"},
         rule_id="rust-cross-file-sql-injection",
         rule_name="Rust web request input may reach dynamic SQL across files",
-        sink_argument_indexes={"new": {"1"}},
         sink_kinds={
             "new": (
                 "command",
@@ -848,6 +847,22 @@ def extract_rust_request_sql_flows(export_dir: Path, repo_path: Path) -> list[di
                 "Rust web request input may select a process executable across files",
                 "CWE-78",
             ),
+        } | {
+            name: (
+                "ssrf",
+                "rust-cross-file-ssrf",
+                "Rust web request input may reach a reqwest URL across files",
+                "CWE-918",
+            )
+            for name in ("get", "post", "put", "delete", "request")
+        },
+        sink_argument_indexes={"new": {"1"}, "request": {"2"}},
+        sink_full_name_patterns={
+            name: re.compile(
+                r"^reqwest::(?:(?:blocking::)?Client\.|(?:blocking::)?)" + name + r"(?:$|:)",
+                re.IGNORECASE,
+            )
+            for name in ("get", "post", "put", "delete", "request")
         },
         require_sql_keyword=False,
     )

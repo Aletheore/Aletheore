@@ -2258,3 +2258,12 @@ verifies a `curl_init` flow and excludes a custom method with the same short
 name; Guzzle method and argument positions are explicitly constrained. These
 are candidate CWE-918 findings pending validation with live Joern exports and
 held-out repositories.
+
+### Rust Joern cross-file request-to-reqwest URL flows (2026-12-20)
+
+The Rust CPG adapter now recognizes request values reaching URL arguments in
+`reqwest::get`, blocking client `get`, and the corresponding `post`, `put`,
+`delete`, and `request` APIs across uniquely resolved helpers. The synthetic
+fixture checks a `reqwest::get` flow and excludes an unrelated same-named
+method. Findings carry candidate CWE-918; validation with live Joern and
+held-out repositories is still required.
