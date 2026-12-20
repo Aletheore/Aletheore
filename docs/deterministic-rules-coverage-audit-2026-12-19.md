@@ -2916,3 +2916,15 @@ passed with the graph and shared-model suites (**164 passed**); Ruff, YAML
 parsing, and `git diff --check` passed. Aliases, custom path wrappers, and
 more complex NIO containment checks remain unmodeled, so findings stay
 low-confidence candidates.
+
+### Aletheore-native Swift cross-file path candidate (2026-12-21)
+
+The native Swift route graph follows request-derived values through resolved
+cross-file calls into `FileManager` read, write, delete, and metadata APIs.
+Findings carry CWE-22 and map to CLI
+`request-input-to-path-traversal`. Values assigned from
+`URL.lastPathComponent` use the shared sanitizer registry. Positive,
+safe-control, and CLI integration tests passed with the graph and shared-model
+suites (**167 passed**); Ruff, YAML parsing, and `git diff --check` passed.
+Foundation wrappers and aliases remain unmodeled; findings stay
+low-confidence candidates.

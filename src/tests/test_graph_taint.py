@@ -2144,6 +2144,41 @@ def test_swift_graph_taint_follows_route_parameter_to_cross_file_ssrf(tmp_path):
     assert finding["path"] == "Db.swift"
 
 
+def test_swift_graph_taint_follows_route_parameter_to_cross_file_file_read(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(fileName: String) { Storage.read(name: fileName) } }\n',
+        'struct Storage { static func read(name: String) { FileManager.default.contents(atPath: name) } }\n',
+    )
+
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/files/{fileName}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "swift-graph-cross-file-path-traversal"
+    assert finding["cwe"] == ["CWE-22"]
+
+
+def test_swift_graph_taint_keeps_last_path_component_control_quiet(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(fileName: String) { Storage.read(name: fileName) } }\n',
+        'struct Storage { static func read(name: String) { let safe = URL(fileURLWithPath: name).lastPathComponent; '
+        'FileManager.default.contents(atPath: safe) } }\n',
+    )
+
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/files/{fileName}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
 def test_swift_graph_taint_keeps_fixed_outbound_url_quiet(tmp_path):
     repo = _swift_repo(
         tmp_path,
@@ -2243,6 +2278,22 @@ def test_swift_graph_taint_is_integrated_into_route_dataflow(tmp_path):
     finding, = evidence["findings"]
     assert finding["rule_id"] == "swift-graph-cross-file-sql-injection"
     assert evidence["dataflow_paths"][0]["category"] == "request-input-to-sql"
+
+
+def test_swift_native_path_flow_is_mapped_into_cli_dataflow(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(fileName: String) { Storage.read(name: fileName) } }\n',
+        'struct Storage { static func read(name: String) { FileManager.default.contents(atPath: name) } }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/files/{fileName}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["swift"]))
+
+    assert evidence["findings"][0]["rule_id"] == "swift-graph-cross-file-path-traversal"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-path-traversal"
 
 
 def _c_repo(tmp_path: Path, suffix: str, main: str, helper: str) -> Path:

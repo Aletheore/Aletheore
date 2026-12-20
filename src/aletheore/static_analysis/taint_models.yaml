@@ -1177,5 +1177,6 @@ runtime_models:
     common: ['\b(?:request|req)\s*\.\s*(?:url|query|httpBody|allHTTPHeaderFields)\b', '\b(?:queryItems|pathParameters|routeParameters)\b', '@(?:Query|Path|Body|Header)\b']
     kitura: ['\brequest\s*\.\s*(?:queryParameters|urlParameters|body)\b']
     vapor: ['\b(?:req|request)\s*\.\s*(?:query|parameters|content)\b']
+    path-sanitizers: [lastPathComponent]
   c_cpp:
     common: ['\b(?:getenv|secure_getenv|read|pread|recv|recvfrom|fgets|fread|gets|scanf|fscanf)\s*\(']
