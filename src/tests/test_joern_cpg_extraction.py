@@ -349,15 +349,17 @@ def test_c_cpg_extracts_socket_read_to_system_across_files(tmp_path):
             ("7", "METHOD_PARAMETER_IN", "command", "command", "commands.c", "1", "", "1", "", ""),
             ("8", "CALL", "system", "system(command)", "commands.c", "2", "system", "", "system", ""),
             ("9", "IDENTIFIER", "command", "command", "commands.c", "2", "", "", "", "1"),
+            ("10", "CALL", "system", 'system("fixed-command")', "commands.c", "3", "system", "", "system", ""),
+            ("11", "LITERAL", "fixed-command", '"fixed-command"', "commands.c", "3", "", "", "", "1"),
         ])
         _write_csv_pair(export, "nodes_METHOD", [":ID", "FILENAME", "FULL_NAME"], [
             ("1", "server.c", "handler"), ("6", "commands.c", "launch"),
         ])
         _write_csv_pair(export, "edges_AST", [":START_ID", ":END_ID"], [
-            ("1", "2"), ("1", "4"), ("6", "7"), ("6", "8"),
+            ("1", "2"), ("1", "4"), ("6", "7"), ("6", "8"), ("6", "10"),
         ])
         _write_csv_pair(export, "edges_ARGUMENT", [":START_ID", ":END_ID"], [
-            ("2", "3"), ("4", "5"), ("8", "9"),
+            ("2", "3"), ("4", "5"), ("8", "9"), ("10", "11"),
         ])
         _write_csv_pair(export, "edges_REACHING_DEF", [":START_ID", ":END_ID"], [
             ("3", "5"), ("7", "9"),

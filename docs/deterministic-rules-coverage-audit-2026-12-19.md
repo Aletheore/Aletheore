@@ -2184,6 +2184,7 @@ destination buffers as external input alongside the existing HTTP request
 APIs. The model taints each API's buffer argument (rather than its byte-count
 return value) and a synthetic exported-CPG regression verifies all four source
 signatures reaching `system` through a uniquely resolved helper in another
-file. The focused Joern CPG extraction suite passed (**11 tests**); Ruff and
-`git diff --check` passed. Live Joern integration remains unverified locally
-because Joern is not installed.
+file, while a separate fixed-command sink stays quiet. The focused Joern CPG
+extraction suite passed (**11 tests**); Ruff and `git diff --check` passed.
+Live Joern integration remains unverified locally because Joern is not
+installed.
