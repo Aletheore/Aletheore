@@ -27,6 +27,7 @@ from aletheore.static_analysis.graph_taint_models import request_source_text
 
 _RUBY_FUNCTIONS = {"method", "singleton_method"}
 _RUBY_SQL_SINKS = {"execute", "exec_query", "exec_insert", "exec_update", "exec_delete", "select_all", "find_by_sql"}
+_RUBY_HTTP_METHODS = {"get", "post", "get_response"}
 
 
 def _ruby_name(node, source: bytes) -> str:
@@ -111,6 +112,21 @@ def _ruby_arguments(call):
     return list(arguments.named_children) if arguments is not None else []
 
 
+def _ruby_is_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
+    method = _ruby_call_name(call, function.source).casefold()
+    receiver = _text(function.source, call.child_by_field_name("receiver")).casefold()
+    if method == "open" and receiver.endswith("uri"):
+        url_index = 0
+    elif method in _RUBY_HTTP_METHODS and "net::http" in receiver:
+        url_index = 0
+    else:
+        return False
+    args = _ruby_arguments(call)
+    return len(args) > url_index and (
+        _ruby_is_source(args[url_index], function.source) or _contains_identifier(args[url_index], function.source, tainted)
+    )
+
+
 def _ruby_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None) -> set[str]:
     names = set(seeds)
     for assignment in function.assignments:
@@ -181,20 +197,30 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
             if current.path != root.path or any(hop["file"] != root.path for hop in hops):
                 for sink in current.calls:
                     tainted = _ruby_tainted_names_at(current, set(seed_names), sink.start_byte)
-                    if not _ruby_is_sql_sink(current, sink, tainted):
+                    sql_flow = _ruby_is_sql_sink(current, sink, tainted)
+                    ssrf_flow = _ruby_is_ssrf_sink(current, sink, tainted)
+                    if not sql_flow and not ssrf_flow:
                         continue
                     line = sink.start_point[0] + 1
-                    identity = (current.path, line, root.path, source_line)
+                    rule_id = "ruby-graph-cross-file-ssrf" if ssrf_flow else "ruby-graph-cross-file-sql-injection"
+                    identity = (current.path, line, root.path, source_line, rule_id)
                     if identity in seen:
                         continue
                     seen.add(identity)
                     findings.append({
-                        "tool": "aletheore_graph", "rule_id": "ruby-graph-cross-file-sql-injection",
-                        "rule_name": "Request input may reach dynamic SQL through a resolved cross-file call path",
-                        "severity": "info", "type": "vulnerability", "category": "security", "cwe": ["CWE-89"],
+                        "tool": "aletheore_graph", "rule_id": rule_id,
+                        "rule_name": (
+                            "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
+                            if ssrf_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                        ),
+                        "severity": "info", "type": "vulnerability", "category": "security",
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
-                        "message": "Request-derived Ruby input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters.",
+                        "message": (
+                            "Request-derived Ruby input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
+                            if ssrf_flow else "Request-derived Ruby input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
+                        ),
                         "flow_source": {"file": root.path, "line": source_line}, "flow_hops": list(hops),
                     })
             for edge in outgoing.get(current.key, ()):

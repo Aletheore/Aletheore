@@ -27,6 +27,7 @@ from aletheore.static_analysis.graph_taint_models import request_source_text
 _PHP_FUNCTIONS = {"function_definition", "method_declaration"}
 _PHP_CALLS = {"function_call_expression", "member_call_expression", "nullsafe_member_call_expression", "scoped_call_expression"}
 _PHP_SQL_SINKS = {"query", "exec", "prepare", "mysqli_query", "pg_query", "sqlite_query", "select"}
+_PHP_HTTP_SINKS = {"file_get_contents", "fopen", "readfile", "curl_init"}
 
 
 def _php_name(node, source: bytes) -> str:
@@ -145,6 +146,15 @@ def _php_call_name(call, source: bytes) -> str:
     return _text(source, function).lstrip("\\").rsplit("\\", 1)[-1].lstrip("$") if function is not None else ""
 
 
+def _php_is_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
+    if _php_call_name(call, function.source).casefold() not in _PHP_HTTP_SINKS:
+        return False
+    args = _php_arguments(call)
+    return bool(args) and (
+        _php_is_source(args[0], function.source) or _php_contains(args[0], function.source, tainted)
+    )
+
+
 def _php_edge_call(function: _Function, edge: CallEdge):
     possible = []
     for call in function.calls:
@@ -202,20 +212,30 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
             if current.path != root.path or any(hop["file"] != root.path for hop in hops):
                 for sink in current.calls:
                     tainted = _php_tainted_names_at(current, set(seed_names), sink.start_byte)
-                    if not _php_is_sql_sink(current, sink, tainted):
+                    sql_flow = _php_is_sql_sink(current, sink, tainted)
+                    ssrf_flow = _php_is_ssrf_sink(current, sink, tainted)
+                    if not sql_flow and not ssrf_flow:
                         continue
                     line = sink.start_point[0] + 1
-                    identity = (current.path, line, root.path, source_line)
+                    rule_id = "php-graph-cross-file-ssrf" if ssrf_flow else "php-graph-cross-file-sql-injection"
+                    identity = (current.path, line, root.path, source_line, rule_id)
                     if identity in seen:
                         continue
                     seen.add(identity)
                     findings.append({
-                        "tool": "aletheore_graph", "rule_id": "php-graph-cross-file-sql-injection",
-                        "rule_name": "Request input may reach dynamic SQL through a resolved cross-file call path",
-                        "severity": "info", "type": "vulnerability", "category": "security", "cwe": ["CWE-89"],
+                        "tool": "aletheore_graph", "rule_id": rule_id,
+                        "rule_name": (
+                            "Request input may reach an outbound URL through a resolved cross-file call path"
+                            if ssrf_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                        ),
+                        "severity": "info", "type": "vulnerability", "category": "security",
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
-                        "message": "Request-derived PHP input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters.",
+                        "message": (
+                            "Request-derived PHP input reaches an outbound URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
+                            if ssrf_flow else "Request-derived PHP input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
+                        ),
                         "flow_source": {"file": root.path, "line": source_line}, "flow_hops": list(hops),
                     })
             for edge in outgoing.get(current.key, ()):

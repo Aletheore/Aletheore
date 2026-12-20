@@ -27,6 +27,7 @@ from aletheore.static_analysis.graph_taint_models import request_source_text
 
 _RUST_FUNCTIONS = {"function_item"}
 _RUST_SQL_SINKS = {"query", "query_as", "query_one", "query_opt", "execute", "execute_many", "raw", "from_sql"}
+_RUST_HTTP_SINKS = {"get", "post", "put", "patch", "delete"}
 
 
 def _walk_rust_scope(node):
@@ -165,6 +166,17 @@ def _rust_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
     return any(node.type in {"string_literal", "raw_string_literal", "string_content"} and _SQL_LITERAL.search(_text(function.source, node)) for node in _walk(args[0]))
 
 
+def _rust_is_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
+    function_node = call.child_by_field_name("function")
+    qualified = _text(function.source, function_node).casefold()
+    if _rust_call_name(call, function.source).casefold() not in _RUST_HTTP_SINKS:
+        return False
+    if "reqwest" not in qualified and "client." not in qualified:
+        return False
+    args = _rust_arguments(call)
+    return bool(args) and _contains_identifier(args[0], function.source, tainted)
+
+
 def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, endpoints: list[dict]) -> tuple[list[dict], list[dict]]:
     if call_graph is None:
         return [], [{"reason": "Aletheore call graph is unavailable for Rust graph-taint analysis"}]
@@ -198,20 +210,30 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
             if current.path != root.path or any(hop["file"] != root.path for hop in hops):
                 for sink in current.calls:
                     tainted = _rust_tainted_names_at(current, set(seed_names), sink.start_byte)
-                    if not _rust_is_sql_sink(current, sink, tainted):
+                    sql_flow = _rust_is_sql_sink(current, sink, tainted)
+                    ssrf_flow = _rust_is_ssrf_sink(current, sink, tainted)
+                    if not sql_flow and not ssrf_flow:
                         continue
                     line = sink.start_point[0] + 1
-                    identity = (current.path, line, root.path, source_line)
+                    rule_id = "rust-graph-cross-file-ssrf" if ssrf_flow else "rust-graph-cross-file-sql-injection"
+                    identity = (current.path, line, root.path, source_line, rule_id)
                     if identity in seen:
                         continue
                     seen.add(identity)
                     findings.append({
-                        "tool": "aletheore_graph", "rule_id": "rust-graph-cross-file-sql-injection",
-                        "rule_name": "Request input may reach dynamic SQL through a resolved cross-file call path",
-                        "severity": "info", "type": "vulnerability", "category": "security", "cwe": ["CWE-89"],
+                        "tool": "aletheore_graph", "rule_id": rule_id,
+                        "rule_name": (
+                            "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
+                            if ssrf_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                        ),
+                        "severity": "info", "type": "vulnerability", "category": "security",
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
-                        "message": "Request-derived Rust input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values with the database API.",
+                        "message": (
+                            "Request-derived Rust input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
+                            if ssrf_flow else "Request-derived Rust input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values with the database API."
+                        ),
                         "flow_source": {"file": root.path, "line": source_line}, "flow_hops": list(hops),
                     })
             for edge in outgoing.get(current.key, ()):

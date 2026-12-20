@@ -25,6 +25,7 @@ from aletheore.static_analysis.graph_taint import (
 from aletheore.static_analysis.graph_taint_models import request_source_text
 
 _KOTLIN_SQL_SINKS = {"execSQL", "rawQuery", "query", "executeQuery", "executeUpdate", "prepareStatement", "exec", "createQuery"}
+_KOTLIN_HTTP_METHODS = {"get", "post", "put", "patch", "delete"}
 
 
 def _kotlin_functions(repo_path: Path):
@@ -144,6 +145,15 @@ def _kotlin_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
     return any(node.type in {"string_literal", "line_string_literal", "multiline_string_literal", "string_content"} and _SQL_LITERAL.search(_text(function.source, node)) for node in _walk(args[0]))
 
 
+def _kotlin_is_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
+    function_node = call.child_by_field_name("function") or (call.named_children[0] if call.named_children else None)
+    qualified = _text(function.source, function_node).casefold()
+    if _kotlin_call_name(call, function.source).casefold() not in _KOTLIN_HTTP_METHODS or "client" not in qualified:
+        return False
+    args = _kotlin_arguments(call)
+    return bool(args) and _contains_identifier(args[0], function.source, tainted)
+
+
 def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, endpoints: list[dict]) -> tuple[list[dict], list[dict]]:
     if call_graph is None:
         return [], [{"reason": "Aletheore call graph is unavailable for Kotlin graph-taint analysis"}]
@@ -185,20 +195,30 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
             if current.path != root.path or any(hop["file"] != root.path for hop in hops):
                 for sink in current.calls:
                     tainted = _kotlin_tainted_names_at(current, set(seed_names), sink.start_byte)
-                    if not _kotlin_is_sql_sink(current, sink, tainted):
+                    sql_flow = _kotlin_is_sql_sink(current, sink, tainted)
+                    ssrf_flow = _kotlin_is_ssrf_sink(current, sink, tainted)
+                    if not sql_flow and not ssrf_flow:
                         continue
                     line = sink.start_point[0] + 1
-                    identity = (current.path, line, root.path, source_line)
+                    rule_id = "kotlin-graph-cross-file-ssrf" if ssrf_flow else "kotlin-graph-cross-file-sql-injection"
+                    identity = (current.path, line, root.path, source_line, rule_id)
                     if identity in seen:
                         continue
                     seen.add(identity)
                     findings.append({
-                        "tool": "aletheore_graph", "rule_id": "kotlin-graph-cross-file-sql-injection",
-                        "rule_name": "Request input may reach dynamic SQL through a resolved cross-file call path",
-                        "severity": "info", "type": "vulnerability", "category": "security", "cwe": ["CWE-89"],
+                        "tool": "aletheore_graph", "rule_id": rule_id,
+                        "rule_name": (
+                            "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
+                            if ssrf_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                        ),
+                        "severity": "info", "type": "vulnerability", "category": "security",
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
-                        "message": "Request-derived Kotlin input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as SQL parameters.",
+                        "message": (
+                            "Request-derived Kotlin input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
+                            if ssrf_flow else "Request-derived Kotlin input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as SQL parameters."
+                        ),
                         "flow_source": {"file": root.path, "line": source_line}, "flow_hops": list(hops),
                     })
             for edge in outgoing.get(current.key, ()):

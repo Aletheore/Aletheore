@@ -557,6 +557,47 @@ def test_csharp_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     assert finding["path"] == "Db.cs"
 
 
+def test_csharp_graph_taint_follows_route_parameter_to_cross_file_ssrf(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public Task Handler([FromRoute] string url) { return Fetcher.Load(url); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Fetcher.cs").write_text(
+        'class Fetcher { static HttpClient client; public static Task<string> Load(string url) { return client.GetStringAsync(url); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/proxy/{url}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "csharp-graph-cross-file-ssrf"
+    assert finding["cwe"] == ["CWE-918"]
+    assert finding["path"] == "Fetcher.cs"
+
+
+def test_csharp_graph_taint_keeps_fixed_outbound_url_quiet(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public Task Handler([FromRoute] string url) { return Fetcher.Load(url); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Fetcher.cs").write_text(
+        'class Fetcher { static HttpClient client; public static Task<string> Load(string _url) { return client.GetStringAsync("https://api.example.test/status"); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/proxy/{url}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
 def test_csharp_graph_taint_keeps_raw_sql_parameters_quiet(tmp_path):
     (tmp_path / "Controller.cs").write_text(
         'class Controller { public void Handler([FromRoute] string itemId) { Db.Run(itemId); } }\n', encoding="utf-8"
@@ -727,6 +768,41 @@ def test_php_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     assert finding["path"] == "Db.php"
 
 
+def test_php_graph_taint_follows_route_parameter_to_cross_file_ssrf(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($url) { Fetcher::load($url); } }\n',
+        'class Fetcher { public static function load($url) { return file_get_contents($url); } }\n',
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/proxy/{url}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "php-graph-cross-file-ssrf"
+    assert finding["cwe"] == ["CWE-918"]
+    assert finding["path"] == "Db.php" and finding["line"] == 2
+
+
+def test_php_graph_taint_keeps_fixed_remote_url_quiet(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($url) { Fetcher::load($url); } }\n',
+        'class Fetcher { public static function load($_url) { return file_get_contents("https://api.example.test/status"); } }\n',
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/proxy/{url}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
 def test_php_graph_taint_keeps_prepared_query_quiet(tmp_path):
     repo = _php_repo(
         tmp_path,
@@ -782,6 +858,41 @@ def test_ruby_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     finding, = findings
     assert finding["rule_id"] == "ruby-graph-cross-file-sql-injection"
     assert finding["path"] == "db.rb"
+
+
+def test_ruby_graph_taint_follows_route_parameter_to_cross_file_ssrf(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(url)\n    Fetcher.load(url)\n  end\nend\n',
+        'class Fetcher\n  def self.load(url)\n    URI.open(url)\n  end\nend\n',
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/proxy/{url}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "ruby-graph-cross-file-ssrf"
+    assert finding["cwe"] == ["CWE-918"]
+    assert finding["path"] == "db.rb" and finding["line"] == 3
+
+
+def test_ruby_graph_taint_keeps_fixed_uri_open_quiet(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(url)\n    Fetcher.load(url)\n  end\nend\n',
+        'class Fetcher\n  def self.load(_url)\n    URI.open("https://api.example.test/status")\n  end\nend\n',
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/proxy/{url}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
 
 
 def test_ruby_graph_taint_keeps_parameterized_query_quiet(tmp_path):
@@ -841,6 +952,41 @@ def test_rust_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     finding, = findings
     assert finding["rule_id"] == "rust-graph-cross-file-sql-injection"
     assert finding["path"] == "src/db.rs"
+
+
+def test_rust_graph_taint_follows_route_parameter_to_cross_file_ssrf(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'pub fn handler(url: String) { db::fetch(url); }\n',
+        'pub async fn fetch(url: String) { reqwest::get(url).await; }\n',
+    )
+
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/proxy/{url}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "rust-graph-cross-file-ssrf"
+    assert finding["cwe"] == ["CWE-918"]
+    assert finding["path"] == "src/db.rs" and finding["line"] == 1
+
+
+def test_rust_graph_taint_keeps_fixed_outbound_url_quiet(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'pub fn handler(url: String) { db::fetch(url); }\n',
+        'pub async fn fetch(_url: String) { reqwest::get("https://api.example.test/status").await; }\n',
+    )
+
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/proxy/{url}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
 
 
 def test_rust_graph_taint_keeps_bound_sql_query_quiet(tmp_path):
@@ -917,6 +1063,41 @@ def test_kotlin_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     assert finding["path"] == "Db.kt"
 
 
+def test_kotlin_graph_taint_follows_route_parameter_to_cross_file_ssrf(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(url: String) { Db.fetch(url) } }\n',
+        'object Db { suspend fun fetch(url: String) { client.get(url) } }\n',
+    )
+
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        repo, build_call_graph(repo, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/proxy/{url}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "kotlin-graph-cross-file-ssrf"
+    assert finding["cwe"] == ["CWE-918"]
+    assert finding["path"] == "Db.kt"
+
+
+def test_kotlin_graph_taint_keeps_fixed_outbound_url_quiet(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(url: String) { Db.fetch(url) } }\n',
+        'object Db { suspend fun fetch(_url: String) { client.get("https://api.example.test/status") } }\n',
+    )
+
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        repo, build_call_graph(repo, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/proxy/{url}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
 def test_kotlin_graph_taint_keeps_bound_raw_query_quiet(tmp_path):
     repo = _kotlin_repo(
         tmp_path,
@@ -972,6 +1153,41 @@ def test_swift_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     finding, = findings
     assert finding["rule_id"] == "swift-graph-cross-file-sql-injection"
     assert finding["path"] == "Db.swift"
+
+
+def test_swift_graph_taint_follows_route_parameter_to_cross_file_ssrf(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(url: String) { Db.fetch(url: url) } }\n',
+        'struct Db { static func fetch(url: String) async { URLSession.shared.data(from: URL(string: url)!) } }\n',
+    )
+
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/proxy/{url}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "swift-graph-cross-file-ssrf"
+    assert finding["cwe"] == ["CWE-918"]
+    assert finding["path"] == "Db.swift"
+
+
+def test_swift_graph_taint_keeps_fixed_outbound_url_quiet(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(url: String) { Db.fetch(url: url) } }\n',
+        'struct Db { static func fetch(url: String) async { URLSession.shared.data(from: URL(string: "https://api.example.test/status")!) } }\n',
+    )
+
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/proxy/{url}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
 
 
 def test_swift_graph_taint_keeps_bound_query_quiet(tmp_path):

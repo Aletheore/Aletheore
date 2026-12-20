@@ -27,6 +27,7 @@ from aletheore.static_analysis.graph_taint_models import is_numeric_sanitizer, r
 
 _CSHARP_FUNCTIONS = {"method_declaration", "constructor_declaration"}
 _CSHARP_SQL_SINKS = {"ExecuteSqlRaw", "FromSqlRaw", "ExecuteSqlCommand", "ExecuteSqlCommandAsync", "SqlQueryRaw"}
+_CSHARP_HTTP_SINKS = {"GetAsync", "GetStringAsync", "GetByteArrayAsync", "GetStreamAsync", "PostAsync", "PutAsync", "PatchAsync", "DeleteAsync"}
 
 
 def _csharp_name(node, source: bytes) -> str:
@@ -166,6 +167,15 @@ def _csharp_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
     return any(node.type in {"string_literal", "interpolated_string_expression", "string_content"} and _SQL_LITERAL.search(_text(function.source, node)) for node in _walk(query))
 
 
+def _csharp_is_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
+    if _csharp_name(call, function.source) not in _CSHARP_HTTP_SINKS:
+        return False
+    args = _csharp_arguments(call)
+    return bool(args) and not _csharp_is_sanitized(args[0], function.source) and (
+        _csharp_is_source(args[0], function.source) or _contains_identifier(args[0], function.source, tainted)
+    )
+
+
 def _csharp_edge_call(function: _Function, edge: CallEdge):
     possible = []
     for call in function.calls:
@@ -220,20 +230,30 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
             if current.path != root.path or any(hop["file"] != root.path for hop in hops):
                 for sink in current.calls:
                     tainted = _csharp_tainted_names_at(current, set(seed_names), sink.start_byte)
-                    if not _csharp_is_sql_sink(current, sink, tainted):
+                    sql_flow = _csharp_is_sql_sink(current, sink, tainted)
+                    ssrf_flow = _csharp_is_ssrf_sink(current, sink, tainted)
+                    if not sql_flow and not ssrf_flow:
                         continue
                     line = sink.start_point[0] + 1
-                    identity = (current.path, line, root.path, source_line)
+                    rule_id = "csharp-graph-cross-file-ssrf" if ssrf_flow else "csharp-graph-cross-file-sql-injection"
+                    identity = (current.path, line, root.path, source_line, rule_id)
                     if identity in seen:
                         continue
                     seen.add(identity)
                     findings.append({
-                        "tool": "aletheore_graph", "rule_id": "csharp-graph-cross-file-sql-injection",
-                        "rule_name": "Request input may reach dynamic SQL through a resolved cross-file call path",
-                        "severity": "info", "type": "vulnerability", "category": "security", "cwe": ["CWE-89"],
+                        "tool": "aletheore_graph", "rule_id": rule_id,
+                        "rule_name": (
+                            "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
+                            if ssrf_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                        ),
+                        "severity": "info", "type": "vulnerability", "category": "security",
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
-                        "message": "Request-derived C# input reaches dynamic SQL through Aletheore's resolved cross-file call graph; use query parameters.",
+                        "message": (
+                            "Request-derived C# input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
+                            if ssrf_flow else "Request-derived C# input reaches dynamic SQL through Aletheore's resolved cross-file call graph; use query parameters."
+                        ),
                         "flow_source": {"file": root.path, "line": source_line}, "flow_hops": list(hops),
                     })
             for edge in outgoing.get(current.key, ()):

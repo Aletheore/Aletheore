@@ -2665,3 +2665,17 @@ with the Python, JavaScript/TypeScript, Java, graph-model, and orchestrator
 selection (**118 passed**); Ruff and `git diff --check` pass. This does not
 follow `http.Client.Do` request objects or validate redirect, DNS, IP, or
 allowlist behavior.
+
+### Aletheore-native cross-file SSRF candidates in C#, PHP, Ruby, Rust, Kotlin, and Swift (2026-12-21)
+
+Extended the bounded route graph for C# `HttpClient` URL methods, PHP URL-capable
+file APIs and cURL initialization, Ruby `URI.open` and `Net::HTTP` calls, Rust
+reqwest/client URL methods, Kotlin client GET/POST/PUT/PATCH/DELETE calls, and
+Swift `URLSession` data/download/upload/bytes calls. Each language has a
+route-parameter-to-helper positive case and a fixed-destination safe control.
+These findings remain LOW-confidence CWE-918 candidates and retain resolved
+source/call/sink evidence in the shared `request-input-to-ssrf` CLI dataflow
+category. The expanded graph, model, and orchestrator selection passed **130
+tests**; Ruff and `git diff --check` passed. These patterns do not establish
+that destinations resolve to external or sensitive networks, and do not model
+redirects, DNS rebinding, allowlists, or every client API.
