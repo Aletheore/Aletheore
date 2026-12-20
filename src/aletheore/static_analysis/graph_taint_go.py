@@ -1,0 +1,252 @@
+"""Bounded Aletheore-native Go cross-file SQL candidates."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from tree_sitter import Parser
+
+from aletheore.call_edges.model import CallEdge, CallGraph
+from aletheore.safe_io import read_bytes_or_none
+from aletheore.scanner.graph import GO_LANGUAGE, _iter_source_files
+from aletheore.static_analysis.graph_taint import (
+    _Function,
+    _MAX_AST_NODES_PER_FILE,
+    _MAX_CALL_EDGES,
+    _MAX_FLOW_STATES,
+    _MAX_PYTHON_FILE_BYTES,
+    _MAX_PYTHON_FILES,
+    _SQL_LITERAL,
+    _contains_identifier,
+    _route_parameter_names,
+    _route_functions,
+    _text,
+    _walk,
+)
+
+_GO_FUNCTIONS = {"function_declaration", "method_declaration"}
+_GO_SOURCE = re.compile(
+    r"(?:\b(?:r|req|request)\s*\.\s*(?:URL\s*\.\s*(?:Query|RawQuery)|Form|PostForm|PathValue)\b"
+    r"|\b(?:c|ctx|context)\s*\.\s*(?:Query|QueryParam|Param|FormValue|PostForm)\s*\()",
+    re.IGNORECASE,
+)
+_GO_SQL_SINKS = {"Query", "QueryContext", "QueryRow", "QueryRowContext", "Exec", "ExecContext", "Prepare", "PrepareContext", "Raw"}
+_GO_SANITIZERS = {"Atoi", "ParseInt", "ParseUint", "ParseFloat"}
+
+
+def _go_function_name(node, source: bytes) -> str:
+    name = node.child_by_field_name("name")
+    simple = _text(source, name)
+    if node.type != "method_declaration":
+        return simple
+    receiver = node.child_by_field_name("receiver")
+    if receiver is None:
+        return simple
+    for item in _walk(receiver):
+        if item.type == "parameter_declaration":
+            ty = item.child_by_field_name("type")
+            if ty is not None:
+                receiver_type = _text(source, ty).lstrip("*").rsplit(".", 1)[-1]
+                return f"{receiver_type}.{simple}"
+    return simple
+
+
+def _go_parameters(node, source: bytes) -> tuple[str, ...]:
+    params = node.child_by_field_name("parameters")
+    if params is None:
+        return ()
+    names = []
+    for parameter in params.named_children:
+        if parameter.type not in {"parameter_declaration", "variadic_parameter_declaration"}:
+            continue
+        for name in parameter.children_by_field_name("name"):
+            names.append(_text(source, name))
+    return tuple(names)
+
+
+def _go_functions(repo_path: Path):
+    indexed: dict[tuple[str, str], list[_Function]] = {}
+    skipped: list[dict] = []
+    parser = Parser(GO_LANGUAGE)
+    files_seen = 0
+    for path in _iter_source_files(repo_path):
+        if path.suffix != ".go":
+            continue
+        files_seen += 1
+        relative = path.relative_to(repo_path).as_posix()
+        if files_seen > _MAX_PYTHON_FILES:
+            skipped.append({"reason": f"Go graph-taint pass reached its {_MAX_PYTHON_FILES}-file limit"})
+            break
+        source = read_bytes_or_none(path, max_bytes=_MAX_PYTHON_FILE_BYTES)
+        if source is None:
+            skipped.append({"path": relative, "reason": "Go file was unreadable or exceeded the graph-taint size limit"})
+            continue
+        tree = parser.parse(source)
+        if tree.root_node.has_error:
+            skipped.append({"path": relative, "reason": "Go file did not parse cleanly for graph-taint analysis"})
+            continue
+        if sum(1 for _ in _walk(tree.root_node)) > _MAX_AST_NODES_PER_FILE:
+            skipped.append({"path": relative, "reason": f"Go AST exceeded its {_MAX_AST_NODES_PER_FILE}-node graph-taint limit"})
+            continue
+        for node in _walk(tree.root_node):
+            if node.type not in _GO_FUNCTIONS:
+                continue
+            body = node.child_by_field_name("body")
+            scoped = tuple(_walk(body)) if body is not None else ()
+            fn = _Function(
+                relative, _go_function_name(node, source), node.start_point[0] + 1,
+                node, source, _go_parameters(node, source),
+                tuple(sorted((item for item in scoped if item.type in {"short_var_declaration", "assignment_statement"}), key=lambda item: item.start_byte)),
+                tuple(sorted((item for item in scoped if item.type == "call_expression"), key=lambda item: item.start_byte)),
+            )
+            indexed.setdefault(fn.key, []).append(fn)
+    return indexed, skipped
+
+
+def _go_is_source(node, source: bytes) -> bool:
+    return bool(_GO_SOURCE.search(_text(source, node)))
+
+
+def _go_is_sanitized(node, source: bytes) -> bool:
+    if node.type != "call_expression":
+        return False
+    function = node.child_by_field_name("function")
+    return _text(source, function).rsplit(".", 1)[-1] in _GO_SANITIZERS
+
+
+def _go_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None) -> set[str]:
+    names = set(seeds)
+    for assignment in function.assignments:
+        if before_byte is not None and assignment.start_byte >= before_byte:
+            break
+        left = assignment.child_by_field_name("left")
+        right = assignment.child_by_field_name("right")
+        if left is None or right is None:
+            continue
+        lhs = list(left.named_children) if left.type == "expression_list" else [left]
+        rhs = list(right.named_children) if right.type == "expression_list" else [right]
+        for index, target in enumerate(lhs):
+            if target.type != "identifier" or _text(function.source, target) == "_":
+                continue
+            name = _text(function.source, target)
+            value = rhs[index] if index < len(rhs) else None
+            if value is None:
+                continue
+            if _go_is_sanitized(value, function.source):
+                names.discard(name)
+            elif _go_is_source(value, function.source) or _contains_identifier(value, function.source, names):
+                names.add(name)
+            else:
+                names.discard(name)
+    return names
+
+
+def _go_call_name(call, source: bytes) -> str:
+    function = call.child_by_field_name("function")
+    return _text(source, function).rsplit(".", 1)[-1]
+
+
+def _go_edge_call(function: _Function, edge: CallEdge):
+    possible = []
+    for call in function.calls:
+        target = call.child_by_field_name("function")
+        name_node = target.child_by_field_name("field") if target is not None and target.type == "selector_expression" else target
+        if name_node is None or name_node.start_point[0] + 1 != edge.line or _text(function.source, name_node) != edge.callee.rsplit(".", 1)[-1]:
+            continue
+        if edge.col and name_node.start_point[1] != edge.col:
+            continue
+        possible.append(call)
+    return possible[0] if len(possible) == 1 else None
+
+
+def _go_arguments(call):
+    arguments = call.child_by_field_name("arguments")
+    return list(arguments.named_children) if arguments is not None else []
+
+
+def _go_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
+    if _go_call_name(call, function.source) not in _GO_SQL_SINKS:
+        return False
+    args = _go_arguments(call)
+    name = _go_call_name(call, function.source)
+    query_index = 1 if name.endswith("Context") else 0
+    if len(args) <= query_index:
+        return False
+    query = args[query_index]
+    if _go_is_sanitized(query, function.source):
+        return False
+    if not (_go_is_source(query, function.source) or _contains_identifier(query, function.source, tainted)):
+        return False
+    return any(node.type in {"interpreted_string_literal", "raw_string_literal"} and _SQL_LITERAL.search(_text(function.source, node)) for node in _walk(query))
+
+
+def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, endpoints: list[dict]) -> tuple[list[dict], list[dict]]:
+    if call_graph is None:
+        return [], [{"reason": "Aletheore call graph is unavailable for Go graph-taint analysis"}]
+    if "go" in set(getattr(call_graph, "failed_languages", ())):
+        return [], [{"reason": "Aletheore Go call-graph extraction failed"}]
+    edges = [edge for edge in call_graph.edges if edge.confidence == "resolved"]
+    if len(edges) > _MAX_CALL_EDGES:
+        return [], [{"reason": f"Go graph-taint pass exceeded its {_MAX_CALL_EDGES}-edge limit"}]
+    functions, skipped = _go_functions(repo_path)
+    unique = {key: values[0] for key, values in functions.items() if len(values) == 1}
+    outgoing: dict[tuple[str, str], list[CallEdge]] = {}
+    for edge in edges:
+        outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
+    findings: list[dict] = []
+    seen = set()
+    states_seen = set()
+    for root in _route_functions(functions, endpoints):
+        body = root.node.child_by_field_name("body")
+        sources = [node for node in _walk(body) if node.type in {"call_expression", "selector_expression", "index_expression"} and _go_is_source(node, root.source)] if body is not None else []
+        route_params = _route_parameter_names(root, endpoints)
+        if not sources and not route_params:
+            continue
+        source_line = min((node.start_point[0] + 1 for node in sources), default=root.line)
+        pending: list[tuple[_Function, frozenset[str], tuple[dict, ...]]] = [(root, frozenset(route_params), ())]
+        while pending and len(states_seen) < _MAX_FLOW_STATES:
+            current, seed_names, hops = pending.pop()
+            state = (current.key, seed_names, root.path, source_line)
+            if state in states_seen:
+                continue
+            states_seen.add(state)
+            if current.path != root.path or any(hop["file"] != root.path for hop in hops):
+                for sink in current.calls:
+                    tainted = _go_tainted_names_at(current, set(seed_names), sink.start_byte)
+                    if not _go_is_sql_sink(current, sink, tainted):
+                        continue
+                    line = sink.start_point[0] + 1
+                    identity = (current.path, line, root.path, source_line)
+                    if identity in seen:
+                        continue
+                    seen.add(identity)
+                    findings.append({
+                        "tool": "aletheore_graph", "rule_id": "go-graph-cross-file-sql-injection",
+                        "rule_name": "Request input may reach dynamic SQL through a resolved cross-file call path",
+                        "severity": "info", "type": "vulnerability", "category": "security", "cwe": ["CWE-89"],
+                        "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
+                        "request_input_flow": True, "path": current.path, "line": line,
+                        "message": "Request-derived Go input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters.",
+                        "flow_source": {"file": root.path, "line": source_line}, "flow_hops": list(hops),
+                    })
+            for edge in outgoing.get(current.key, ()):
+                target = unique.get((edge.callee_file, edge.callee))
+                if target is None or target.line != edge.callee_line:
+                    continue
+                call = _go_edge_call(current, edge)
+                if call is None:
+                    continue
+                args = _go_arguments(call)
+                tainted = _go_tainted_names_at(current, set(seed_names), call.start_byte)
+                transferred = {
+                    parameter for index, parameter in enumerate(target.parameters)
+                    if index < len(args) and not _go_is_sanitized(args[index], current.source)
+                    and (_go_is_source(args[index], current.source) or _contains_identifier(args[index], current.source, tainted))
+                }
+                if transferred:
+                    pending.append((target, frozenset(transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
+        if len(states_seen) >= _MAX_FLOW_STATES:
+            skipped.append({"reason": f"Go graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
+            break
+    return findings, skipped

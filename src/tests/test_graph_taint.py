@@ -8,6 +8,7 @@ from aletheore.static_analysis.graph_taint import find_python_graph_sql_candidat
 from aletheore.static_analysis.graph_taint_javascript import find_javascript_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_java import find_java_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_csharp import find_csharp_graph_sql_candidates
+from aletheore.static_analysis.graph_taint_go import find_go_graph_sql_candidates
 import aletheore.static_analysis.graph_taint as graph_taint
 
 
@@ -398,3 +399,79 @@ def test_csharp_graph_taint_is_integrated_into_route_dataflow(tmp_path):
     finding, = evidence["findings"]
     assert finding["rule_id"] == "csharp-graph-cross-file-sql-injection"
     assert evidence["dataflow_paths"][0]["category"] == "request-input-to-sql"
+
+
+def _go_repo(tmp_path: Path, handler: str, helper: str) -> Path:
+    (tmp_path / "go.mod").write_text("module example.test/app\n\ngo 1.22\n", encoding="utf-8")
+    (tmp_path / "api.go").write_text("package app\n" + handler, encoding="utf-8")
+    (tmp_path / "db").mkdir()
+    (tmp_path / "db" / "db.go").write_text("package db\n" + helper, encoding="utf-8")
+    return tmp_path
+
+
+def test_go_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(itemID string) { db.Run(itemID) }\n',
+        'func Run(value string) { conn.Query("SELECT * FROM items WHERE id=" + value) }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/items/{itemID}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "go-graph-cross-file-sql-injection"
+    assert finding["path"] == "db/db.go"
+
+
+def test_go_graph_taint_keeps_parameterized_query_quiet(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(itemID string) { db.Run(itemID) }\n',
+        'func Run(value string) { conn.Query("SELECT * FROM items WHERE id = ?", value) }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/items/{itemID}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_go_graph_taint_follows_query_context_sql_argument(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(itemID string) { db.Run(itemID) }\n',
+        'func Run(value string) { conn.QueryContext(context.Background(), "SELECT * FROM items WHERE id=" + value) }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/items/{itemID}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["path"] == "db/db.go"
+
+
+def test_go_graph_taint_is_integrated_into_route_dataflow(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(itemID string) { db.Run(itemID) }\n',
+        'func Run(value string) { conn.Query("SELECT * FROM items WHERE id=" + value) }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "api.go", "handler": "Handler", "path": "/items/{itemID}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["go"]))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "go-graph-cross-file-sql-injection"
+    assert evidence["dataflow_paths"][0]["sink"] == {"file": "db/db.go", "line": 2}

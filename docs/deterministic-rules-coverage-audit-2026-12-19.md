@@ -2503,3 +2503,9 @@ complete.
 - Added a C# adapter over resolved Aletheore call edges. It seeds route-template and ASP.NET binding-attribute parameters, transfers explicit values through local calls, and checks dynamic raw SQL API arguments.
 - Positive flow, raw SQL parameter control, and orchestrator/dataflow integration tests cover the adapter. Graph-taint tests pass for Python, JavaScript, TypeScript, Java, and C#.
 - C# handling remains limited to explicit parameters and simple local assignments. `SqlCommand` property/constructor-based execution, alias/field mutation, broad framework source/sanitizer semantics, and held-out validation remain open. Other supported languages still need native adapters.
+
+### Aletheore-native Go cross-file SQL candidates (2026-12-21)
+
+- Added a Go adapter using Aletheore's resolved package and method call edges, complementing the existing Go deep-analysis path. It seeds route-template parameters and common net/http/Gin/Echo/Fiber request-value patterns, then follows explicit argument transfers into SQL calls.
+- Supports `database/sql` query/exec/prepare forms including context variants, and GORM-style `Raw`. Tests cover cross-file route input, context-query argument position, a bound-parameter control, and CLI dataflow integration. The combined graph-taint and orchestrator selection passes 60 tests.
+- Go coverage remains bounded to direct argument and simple assignment flow; receiver/field aliases, broader framework sources/sanitizers, and held-out precision are open. Native adapters for the remaining supported languages are still required.
