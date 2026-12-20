@@ -1202,6 +1202,58 @@ def test_go_graph_taint_follows_query_context_sql_argument(tmp_path):
     assert finding["path"] == "db/db.go"
 
 
+def test_go_graph_taint_follows_route_parameter_to_cross_file_file_read(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(fileName string) { db.Read(fileName) }\n',
+        'import "os"\nfunc Read(name string) { os.ReadFile(name) }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/files/{fileName}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "go-graph-cross-file-path-traversal"
+    assert finding["cwe"] == ["CWE-22"]
+
+
+def test_go_graph_taint_keeps_filepath_base_control_quiet(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(fileName string) { db.Read(fileName) }\n',
+        'import ("os"; "path/filepath")\nfunc Read(name string) { safe := filepath.Base(name); os.ReadFile(safe) }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/files/{fileName}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_go_native_path_flow_is_mapped_into_cli_dataflow(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(fileName string) { db.Read(fileName) }\n',
+        'import "os"\nfunc Read(name string) { os.ReadFile(name) }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, [{"file": "api.go", "handler": "Handler", "path": "/files/{fileName}"}],
+        repo, build_call_graph(repo, ["go"]),
+    )
+
+    assert evidence["findings"][0]["rule_id"] == "go-graph-cross-file-path-traversal"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-path-traversal"
+
+
 def test_go_graph_taint_is_integrated_into_route_dataflow(tmp_path):
     repo = _go_repo(
         tmp_path,

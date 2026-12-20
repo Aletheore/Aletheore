@@ -23,7 +23,7 @@ from aletheore.static_analysis.graph_taint import (
     _text,
     _walk,
 )
-from aletheore.static_analysis.graph_taint_models import is_numeric_sanitizer, request_source_text
+from aletheore.static_analysis.graph_taint_models import is_numeric_sanitizer, is_path_sanitizer, request_source_text
 
 _GO_FUNCTIONS = {"function_declaration", "method_declaration"}
 _GO_SQL_SINKS = {"Query", "QueryContext", "QueryRow", "QueryRowContext", "Exec", "ExecContext", "Prepare", "PrepareContext", "Raw"}
@@ -137,6 +137,52 @@ def _go_tainted_names_at(function: _Function, seeds: set[str], before_byte: int 
     return names
 
 
+def _go_path_tainted_names_at(function: _Function, seeds: set[str], before_byte: int) -> set[str]:
+    names = set(seeds)
+    for assignment in function.assignments:
+        if assignment.start_byte >= before_byte:
+            break
+        left = assignment.child_by_field_name("left")
+        right = assignment.child_by_field_name("right")
+        if left is None or right is None:
+            continue
+        lhs = list(left.named_children) if left.type == "expression_list" else [left]
+        rhs = list(right.named_children) if right.type == "expression_list" else [right]
+        for index, target in enumerate(lhs):
+            if target.type != "identifier" or _text(function.source, target) == "_":
+                continue
+            value = rhs[index] if index < len(rhs) else None
+            if value is None:
+                continue
+            name = _text(function.source, target)
+            if value.type == "call_expression" and is_path_sanitizer(
+                "go", _go_call_name(value, function.source),
+            ):
+                names.discard(name)
+            elif _go_is_source(value, function.source) or _contains_identifier(value, function.source, names):
+                names.add(name)
+            else:
+                names.discard(name)
+    return names
+
+
+def _go_is_path_sink(function: _Function, call, tainted: set[str]) -> bool:
+    qualified = _text(function.source, call.child_by_field_name("function"))
+    if qualified not in {
+        "os.Open", "os.OpenFile", "os.ReadFile", "ioutil.ReadFile", "ioutil.WriteFile",
+        "os.Create", "os.Mkdir", "os.MkdirAll", "os.Remove", "os.RemoveAll",
+        "os.Stat", "os.Lstat", "os.Chmod", "os.Chown",
+    }:
+        return False
+    args = _go_arguments(call)
+    if not args:
+        return False
+    path = args[0]
+    if path.type == "call_expression" and is_path_sanitizer("go", _go_call_name(path, function.source)):
+        return False
+    return _go_is_source(path, function.source) or _contains_identifier(path, function.source, tainted)
+
+
 def _go_call_name(call, source: bytes) -> str:
     function = call.child_by_field_name("function")
     return _text(source, function).rsplit(".", 1)[-1]
@@ -245,12 +291,15 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
                     sql_flow = _go_is_sql_sink(current, sink, tainted)
                     ssrf_flow = _go_is_ssrf_sink(current, sink, tainted)
                     command_flow = _go_is_command_sink(current, sink, tainted)
-                    if not sql_flow and not ssrf_flow and not command_flow:
+                    path_tainted = _go_path_tainted_names_at(current, set(seed_names), sink.start_byte)
+                    path_flow = _go_is_path_sink(current, sink, path_tainted)
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow:
                         continue
                     line = sink.start_point[0] + 1
                     rule_id = (
                         "go-graph-cross-file-ssrf" if ssrf_flow else
                         "go-graph-cross-file-command-injection" if command_flow else
+                        "go-graph-cross-file-path-traversal" if path_flow else
                         "go-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, line, root.path, source_line, rule_id)
@@ -263,15 +312,17 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
                             "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
                             if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
                             if command_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                            if not path_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-89"],
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "message": (
                             "Request-derived Go input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
                             if ssrf_flow else "Request-derived Go input reaches shell execution through Aletheore's resolved cross-file call graph; avoid shell interpreters or pass validated arguments separately."
                             if command_flow else "Request-derived Go input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
+                            if not path_flow else "Request-derived Go input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
                         ),
                         "flow_source": {"file": root.path, "line": source_line}, "flow_hops": list(hops),
                     })

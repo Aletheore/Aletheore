@@ -2857,3 +2857,14 @@ with the graph and shared-model suites (**149 passed**); Ruff, YAML parsing,
 and `git diff --check` passed. This pass does not prove containment through
 custom path helpers or link constructor-based `File`/stream sinks; it remains
 a low-confidence candidate.
+
+### Aletheore-native Go cross-file path candidate (2026-12-21)
+
+The native Go route graph now follows route parameters through resolved calls
+into common `os` and `io/ioutil` path-taking APIs, including reads, writes,
+metadata, and deletion. Findings carry CWE-22 and map to CLI
+`request-input-to-path-traversal`. Assignments through `filepath.Base` use the
+shared sanitizer registry. Go positive, safe-control, and CLI integration
+cases passed with the graph and shared-model suites (**152 passed**); Ruff,
+YAML parsing, and `git diff --check` passed. Path aliases and custom
+containment helpers remain unmodeled, so the result remains a candidate.
