@@ -346,6 +346,14 @@ models:
               if $VALUE_PATH.hasPrefix($ROOT_PATH + "/") {
                 ...
               }
+  c.path_containment:
+    pattern-sanitizers:
+      - patterns:
+          - pattern: $RESOLVED
+          - pattern-inside: |
+              if (realpath($PATH, $RESOLVED) != NULL && strncmp($RESOLVED, $ROOT, strlen($ROOT)) == 0 && $RESOLVED[strlen($ROOT)] == '/') {
+                ...
+              }
   c.command_line_environment:
     pattern-sources:
       - pattern-either:

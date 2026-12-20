@@ -303,6 +303,8 @@ rules:
       confidence: MEDIUM
       taint_source_models:
         - c.command_line_environment
+      taint_sanitizer_models:
+        - c.path_containment
       hint: true
       fix: "Resolve the candidate path and verify it remains beneath the intended root before any file access."
       references: ["https://cwe.mitre.org/data/definitions/22.html", "https://owasp.org/www-community/attacks/Path_Traversal"]

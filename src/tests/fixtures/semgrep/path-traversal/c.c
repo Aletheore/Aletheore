@@ -25,3 +25,10 @@ char fixed_path[256];
 snprintf(fixed_path, sizeof(fixed_path), "/srv/data/report.txt");
 // ok: path-traversal-c-hint
 fopen(fixed_path, "rb");
+
+char *root_path = "/srv/data";
+char resolved_path[4096];
+if (realpath(argv[1], resolved_path) != NULL && strncmp(resolved_path, root_path, strlen(root_path)) == 0 && resolved_path[strlen(root_path)] == '/') {
+    // ok: path-traversal-c-hint
+    fopen(resolved_path, "rb");
+}
