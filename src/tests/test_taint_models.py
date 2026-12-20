@@ -51,7 +51,10 @@ def test_high_traffic_security_rules_use_shared_source_sanitizer_models():
         "csharp-process-start-command-injection": (
             "csharp.aspnet_request", "csharp.process_environment",
         ),
-        "sql-injection-c-hint": ("c.command_line_environment", "c.web_request_fields", "c.numeric_scalar"),
+        "sql-injection-c-hint": (
+            "c.external_input", "c.command_line_environment", "c.web_request_fields",
+            "c.numeric_scalar", "c.mysql_sql_escape",
+        ),
         "sql-injection-cpp-hint": ("cpp.command_line_environment", "cpp.web_request_fields", "cpp.numeric_scalar"),
         "path-traversal-c-hint": ("c.command_line_environment", "c.path_containment"),
         "path-traversal-cpp-hint": ("cpp.command_line_environment", "cpp.path_containment"),
@@ -135,6 +138,7 @@ def test_high_traffic_security_rules_use_shared_source_sanitizer_models():
                 "numeric_scalar", "shell_argument", "path_containment", "html_sanitizer",
                 "html_output_sanitizer", "template_html_sanitizer", "html_xml_sanitizer",
                 "html_encoder", "html_encode", "html_escape",
+                    "mysql_sql_escape",
                 "python_member_basename", "javascript_member_basename", "go_member_basename",
                 "java_member_basename",
             }

@@ -564,21 +564,33 @@ rules:
       category: security
       confidence: MEDIUM
       taint_source_models:
+        - c.external_input
         - c.command_line_environment
         - c.web_request_fields
       taint_sanitizer_models:
         - c.numeric_scalar
+        - c.mysql_sql_escape
       hint: true
       fix: "Use the database driver's bind API and do not format external input into SQL text."
       references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
     message: Untrusted input may reach a SQL execution call; use parameter binding.
     pattern-sinks:
       - pattern-either:
-          - pattern: sqlite3_exec($DB, $SQL, ...)
-          - pattern: sqlite3_prepare_v2($DB, $SQL, ...)
-          - pattern: PQexec($DB, $SQL)
-          - pattern: mysql_query($SQL, ...)
-          - pattern: mysql_real_query($DB, $SQL, ...)
+          - patterns:
+              - pattern: sqlite3_exec($DB, $SQL, ...)
+              - focus-metavariable: $SQL
+          - patterns:
+              - pattern: sqlite3_prepare_v2($DB, $SQL, ...)
+              - focus-metavariable: $SQL
+          - patterns:
+              - pattern: PQexec($DB, $SQL)
+              - focus-metavariable: $SQL
+          - patterns:
+              - pattern: mysql_query($DB, $SQL)
+              - focus-metavariable: $SQL
+          - patterns:
+              - pattern: mysql_real_query($DB, $SQL, ...)
+              - focus-metavariable: $SQL
           - patterns:
               - pattern: snprintf($DEST, ..., $FORMAT, ...)
               - metavariable-regex:

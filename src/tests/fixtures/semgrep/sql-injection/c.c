@@ -27,3 +27,15 @@ int safe_id = atoi(argv[1]);
 snprintf(query, sizeof(query), "SELECT * FROM accounts WHERE id = %d", safe_id);
 // ok: sql-injection-c-hint
 sqlite3_exec(db, query, callback, 0, 0);
+
+char typed_id[64];
+fgets(typed_id, sizeof(typed_id), stdin);
+// ruleid: sql-injection-c-hint
+snprintf(query, sizeof(query), "SELECT * FROM accounts WHERE name = '%s'", typed_id);
+sqlite3_exec(db, query, callback, 0, 0);
+
+char escaped_id[128];
+mysql_real_escape_string(connection, escaped_id, argv[1], strlen(argv[1]));
+snprintf(query, sizeof(query), "SELECT * FROM accounts WHERE name = '%s'", escaped_id);
+// ok: sql-injection-c-hint
+mysql_query(connection, query);

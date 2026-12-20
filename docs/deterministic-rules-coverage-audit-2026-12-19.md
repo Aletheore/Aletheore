@@ -194,6 +194,16 @@ alerts for CWE-89, while retaining 45 false negatives. All results remain
 development evidence on the inspected planted corpus, not held-out precision
 or grounds for promoting any rule.
 
+The C SQL rule was also replayed against the ten CWE-89 cases in the pinned
+CASTLE C250 v1.3 microbenchmark. Semgrep reported 5 TP, 2 FP, 1 FN, and 2 TN;
+the native C call-graph adapter added the helper-mediated sixth TP and no
+additional safe-case alerts (combined: 6 TP, 2 FP, 0 FN, 2 TN). The two clean
+alerts involve a custom digit-validation helper and MySQL-escaped input. They
+remain visible because those sanitizer proofs are not modeled. This is a
+development microbenchmark, not held-out repository precision; provenance and
+reproduction details are in
+`benchmarks/deterministic-sast-corpora/CASTLE_CWE89_2026-12-21.md`.
+
 Do not download or execute third-party benchmark applications in normal test
 runs. Keep corpus acquisition and scoring opt-in, pin revisions and licenses,
 and score fixed/vulnerable pairs against held-out labels.

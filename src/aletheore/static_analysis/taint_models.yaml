@@ -296,6 +296,12 @@ models:
               - pattern: fread($BUFFER, ...)
           - focus-metavariable: $BUFFER
         by-side-effect: true
+  c.mysql_sql_escape:
+    pattern-sanitizers:
+      - by-side-effect: true
+        patterns:
+          - pattern: mysql_real_escape_string($CONNECTION, $DESTINATION, $SOURCE, ...)
+          - focus-metavariable: $DESTINATION
   javascript.nosql_request_document:
     source_context: request_input
     pattern-sources:
