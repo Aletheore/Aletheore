@@ -108,14 +108,14 @@ rules:
       cwe: "CWE-22"
       category: security
       confidence: MEDIUM
+      taint_source_models:
+        - go.net_http_request_fields
       hint: true
       fix: "Resolve the candidate path and verify it remains beneath the intended root before any file access."
       references: ["https://cwe.mitre.org/data/definitions/22.html", "https://owasp.org/www-community/attacks/Path_Traversal"]
     message: Request-controlled data may reach a filesystem path; resolve it and enforce containment beneath the intended root.
     pattern-sources:
       - pattern-either:
-          - pattern: $REQ.URL.Query().Get(...)
-          - pattern: $REQ.FormValue(...)
           - pattern: $CTX.Query(...)
           - pattern: $CTX.Param(...)
           - pattern: $CTX.DefaultQuery(...)

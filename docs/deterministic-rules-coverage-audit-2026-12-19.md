@@ -1636,7 +1636,11 @@ objects with `query` or `body` properties as untrusted. Framework-source and
 sanitizer assertions inspect compiled rules. C buffer-overflow taint now uses
 a shared `c.external_input` model for argv, environment, socket, descriptor,
 line, and file input; its existing positive controls cover `recv`, `read`,
-`fgets`, and `fread`. Other languages still have independent models.
+`fgets`, and `fread`. Go SQL injection, command injection, SSRF, and path
+traversal now share `go.net_http_request_fields` for standard-library request
+query, form, and path values; Gin sources remain explicitly represented in the
+rules, and the all-language high-traffic source guard passes. Other languages
+still have independent models.
 
 ### Cross-file taint and rule maturity status
 

@@ -116,14 +116,14 @@ rules:
       cwe: "CWE-918"
       category: security
       confidence: MEDIUM
+      taint_source_models:
+        - go.net_http_request_fields
       hint: true
       fix: "Validate destination host and scheme against an allowlist, disable or revalidate redirects, and guard private-network destinations."
       references: ["https://owasp.org/www-community/attacks/Server_Side_Request_Forgery", "https://cwe.mitre.org/data/definitions/918.html"]
     message: Untrusted input may control an outbound URL; validate destinations and redirects against an allowlist.
     pattern-sources:
       - pattern-either:
-          - pattern: $REQ.URL.Query().Get(...)
-          - pattern: $REQ.FormValue(...)
           - pattern: $CTX.Query(...)
           - pattern: $CTX.Param(...)
           - pattern: $CTX.DefaultQuery(...)

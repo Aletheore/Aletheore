@@ -180,3 +180,15 @@ models:
               - pattern: fread($BUFFER, ...)
           - focus-metavariable: $BUFFER
         by-side-effect: true
+  go.net_http_request_fields:
+    pattern-sources:
+      - pattern-either:
+          - pattern: $REQ.URL.Query().Get(...)
+          - pattern: $REQ.URL.Query()[$KEY]
+          - pattern: $REQ.FormValue(...)
+          - pattern: $REQ.PostFormValue(...)
+          - pattern: $REQ.Form.Get(...)
+          - pattern: $REQ.PostForm.Get(...)
+          - pattern: $REQ.Form[$KEY]
+          - pattern: $REQ.PostForm[$KEY]
+          - pattern: $REQ.PathValue(...)
