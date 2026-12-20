@@ -6,6 +6,8 @@ rules:
     metadata:
       category: security
       confidence: MEDIUM
+      taint_source_models:
+        - java.servlet_request_fields
       hint: true
       cwe: "CWE-78"
       fix: "Do not pass request data to a shell interpreter. Use a fixed executable and validated arguments."
@@ -13,7 +15,6 @@ rules:
     message: Request input may reach a shell command; use a fixed executable and validated argument list.
     pattern-sources:
       - pattern-either:
-          - pattern: $REQ.getParameter(...)
           - pattern: System.getenv(...)
           - pattern: System.getProperty(...)
       - patterns:

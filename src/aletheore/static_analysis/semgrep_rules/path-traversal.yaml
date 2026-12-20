@@ -159,23 +159,13 @@ rules:
       cwe: "CWE-22"
       category: security
       confidence: MEDIUM
+      taint_source_models:
+        - java.servlet_request_fields
       hint: true
       fix: "Resolve the candidate path and verify it remains beneath the intended root before any file access."
       references: ["https://cwe.mitre.org/data/definitions/22.html", "https://owasp.org/www-community/attacks/Path_Traversal"]
     message: Request-controlled data may reach a filesystem path; resolve it and enforce containment beneath the intended root.
     pattern-sources:
-      - pattern-either:
-          - pattern: $REQ.getParameter(...)
-          - pattern: $REQ.getParameterValues(...)
-          - pattern: $REQ.getParameterMap()
-          - pattern: $REQ.getParameterNames()
-          - pattern: $REQ.getHeader(...)
-          - pattern: $REQ.getHeaders(...)
-          - pattern: $REQ.getPathInfo()
-          - pattern: $REQ.getRequestURI()
-          - pattern: $REQ.getServletPath()
-          - pattern: $REQ.getCookies()
-          - pattern: $REQ.getQueryString()
       # Servlet cookie values are attacker-controlled even when the array and
       # Cookie objects are stored before the selected value reaches a path.
       - patterns:

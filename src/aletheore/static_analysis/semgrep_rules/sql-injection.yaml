@@ -477,20 +477,13 @@ rules:
       cwe: "CWE-89"
       category: security
       confidence: MEDIUM
+      taint_source_models:
+        - java.servlet_request_fields
       hint: true
       fix: "Use PreparedStatement parameters; do not concatenate request values into SQL text."
       references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
     message: Untrusted input may reach a SQL execution call; use parameter binding.
     pattern-sources:
-      - pattern-either:
-          - pattern: $REQ.getParameter(...)
-          - pattern: $REQ.getHeader(...)
-          - pattern: $REQ.getHeaders(...)
-          - pattern: $REQ.getQueryString()
-          - pattern: $REQ.getRequestURI()
-          - pattern: $REQ.getParameterValues(...)
-          - pattern: $REQ.getParameterMap()
-          - pattern: $REQ.getParameterNames()
       # Cookie values are attacker-controlled, but the array and cookie object
       # are often stored before getValue() reaches the dynamic query.
       - patterns:

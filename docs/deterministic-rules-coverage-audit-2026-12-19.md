@@ -1640,7 +1640,11 @@ line, and file input; its existing positive controls cover `recv`, `read`,
 traversal now share `go.net_http_request_fields` for standard-library request
 query, form, and path values; Gin sources remain explicitly represented in the
 rules, and the all-language high-traffic source guard passes. Other languages
-still have independent models.
+still have independent models. Java SQL injection, command injection, SSRF,
+and path traversal now share `java.servlet_request_fields` for servlet
+parameters, headers, request paths, query strings, and cookies; Spring handler
+argument and cookie-loop sources remain rule-local because they require
+framework-specific context.
 
 ### Cross-file taint and rule maturity status
 
