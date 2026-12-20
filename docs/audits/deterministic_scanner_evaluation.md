@@ -10,6 +10,17 @@ original scratch-directory copy was deleted, re-validated against the same real 
 rest of this doc's findings (Error Prone, Infer, PMD, SpotBugs, Phasar, Graudit, Trivy,
 Reviewdog, Open Code Review) are unchanged - still real research, not yet integrated.
 
+**Cross-file taint status (2026-12-20)**: The active deterministic SAST branch
+still has Joern source-to-sink data-flow only for Go. Route reachability can
+annotate findings in other languages, but that annotation does not prove
+cross-file taint. The optional scanner now reports detected non-Go source
+languages as skipped instead of describing a repository without Go as a clean
+not-applicable run. Extending data-flow coverage remains open; the current
+machine has no Joern frontend installation, and the shell could not resolve
+GitHub to fetch one, so no new cross-language Joern query has been compiled or
+run here. Do not treat the frontends documented upstream as integrated or
+validated in Aletheore.
+
 ## Context
 
 A full night of testing (2026-09-20) established a real, repeatable gap: 8 models

@@ -22,6 +22,19 @@ from aletheore.static_analysis._exclusions import excluded_dir_names, filter_fin
 DEFAULT_JOERN_TIMEOUT_SECONDS = 300
 _QUERY_SCRIPT = Path(__file__).parent / "joern_queries" / "asymmetric_cache_trust_go.sc"
 _TAINT_SCRIPT = Path(__file__).parent / "joern_queries" / "go_taint_paths.sc"
+_JOERN_SOURCE_GLOBS = {
+    "C": ("*.c", "*.h"),
+    "C++": ("*.cc", "*.cpp", "*.cxx", "*.hh", "*.hpp", "*.hxx"),
+    "C#": ("*.cs",),
+    "Java": ("*.java",),
+    "JavaScript/TypeScript": ("*.js", "*.jsx", "*.mjs", "*.cjs", "*.ts", "*.tsx", "*.mts", "*.cts"),
+    "Kotlin": ("*.kt", "*.kts"),
+    "PHP": ("*.php",),
+    "Python": ("*.py",),
+    "Ruby": ("*.rb",),
+    "Rust": ("*.rs",),
+    "Swift": ("*.swift",),
+}
 
 
 def _store_dataflow_paths(repo_path: Path, paths: list[dict]) -> None:
@@ -50,7 +63,23 @@ def _store_dataflow_paths(repo_path: Path, paths: list[dict]) -> None:
 
 def check_joern(repo_path: Path, timeout: int = DEFAULT_JOERN_TIMEOUT_SECONDS) -> dict:
     if not has_real_file(repo_path, "*.go"):
-        return {"checked": True, "reason": None, "findings": [], "not_applicable": "no Go source files"}
+        present = [
+            language
+            for language, patterns in _JOERN_SOURCE_GLOBS.items()
+            if any(has_real_file(repo_path, pattern) for pattern in patterns)
+        ]
+        if present:
+            return {
+                "checked": False,
+                "reason": (
+                    "cross-file Joern taint is currently Go-only; source files in "
+                    + ", ".join(present)
+                    + " were detected but not analyzed"
+                ),
+                "findings": [],
+                "skipped_languages": present,
+            }
+        return {"checked": True, "reason": None, "findings": [], "not_applicable": "no Joern-supported source files"}
 
     gosrc2cpg = shutil.which("gosrc2cpg")
     joern = shutil.which("joern")

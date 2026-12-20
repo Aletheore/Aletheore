@@ -2,6 +2,8 @@ import json
 import os
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from aletheore.static_analysis.joern_scanner import check_joern
 
 
@@ -18,7 +20,33 @@ def test_check_joern_is_checked_true_with_no_findings_when_no_go_source(tmp_path
         result = check_joern(tmp_path)
 
     mock_which.assert_not_called()
-    assert result == {"checked": True, "reason": None, "findings": [], "not_applicable": "no Go source files"}
+    assert result == {"checked": True, "reason": None, "findings": [], "not_applicable": "no Joern-supported source files"}
+
+
+@pytest.mark.parametrize(
+    ("filename", "language"),
+    [
+        ("main.c", "C"),
+        ("main.cpp", "C++"),
+        ("Main.cs", "C#"),
+        ("Main.java", "Java"),
+        ("main.ts", "JavaScript/TypeScript"),
+        ("Main.kt", "Kotlin"),
+        ("main.php", "PHP"),
+        ("main.py", "Python"),
+        ("main.rb", "Ruby"),
+        ("main.rs", "Rust"),
+        ("main.swift", "Swift"),
+    ],
+)
+def test_check_joern_reports_non_go_languages_as_unanalyzed(tmp_path, filename, language):
+    (tmp_path / filename).write_text("source\n")
+    result = check_joern(tmp_path)
+
+    assert result["checked"] is False
+    assert result["skipped_languages"] == [language]
+    assert language in result["reason"]
+    assert "not analyzed" in result["reason"]
 
 
 def test_check_joern_reports_not_installed(tmp_path):
