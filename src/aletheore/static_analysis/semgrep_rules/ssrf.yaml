@@ -264,6 +264,21 @@ rules:
     message: Untrusted input may control an outbound URL; validate destinations and redirects against an allowlist.
     pattern-sources:
       - pattern: $REQ.getParameter(...)
+      - pattern: call.receiveText()
+      - pattern: call.receiveParameters()[...]
+      - pattern: call.receive<String>()
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              fun $HANDLER(..., @RequestBody $PARAM: String, ...) { ... }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              fun $HANDLER(..., @RequestParam $PARAM: String, ...) { ... }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              fun $HANDLER(..., @org.springframework.web.bind.annotation.RequestBody $PARAM: String, ...) { ... }
     pattern-sinks:
       - pattern-either:
           - pattern: URL($URL).openStream(...)

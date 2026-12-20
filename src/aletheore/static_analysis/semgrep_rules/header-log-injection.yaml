@@ -219,11 +219,31 @@ rules:
     message: Request data may reach an HTTP header or log sink; reject control characters and use structured logging.
     pattern-sources:
       - pattern: $REQ.getParameter(...)
+      - pattern: call.receiveText()
+      - pattern: call.receiveParameters()[...]
+      - pattern: call.receive<String>()
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              fun $HANDLER(..., @RequestBody $PARAM: String, ...) { ... }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              fun $HANDLER(..., @RequestParam $PARAM: String, ...) { ... }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              fun $HANDLER(..., @org.springframework.web.bind.annotation.RequestBody $PARAM: String, ...) { ... }
     pattern-sinks:
       - pattern-either:
           - pattern: $RES.setHeader($KEY, $VALUE)
           - pattern: $RES.addHeader($KEY, $VALUE)
-          - pattern: $LOGGER.$METHOD($VALUE, ...)
+          - pattern: call.response.headers.append($KEY, $VALUE)
+          - patterns:
+              - pattern: $LOGGER.$METHOD($VALUE, ...)
+              - metavariable-regex:
+                  metavariable: $METHOD
+                  regex: (?i)^(error|warn|info|debug|trace|fatal|log)$
 
   - id: header-log-injection-ruby-hint
     languages: [ruby]

@@ -1359,3 +1359,11 @@ cover data reaching `Runtime.exec` and `ProcessBuilder`, fixed-command controls,
 and a numeric conversion control. These sources are verified with the real
 Semgrep engine. Arbitrary request-body object fields and custom framework
 wrappers are not modeled.
+
+The same Ktor and Spring MVC string-body sources now feed the Kotlin SQL
+injection, SSRF, path-traversal, and header/log-injection taint rules. A shared
+fixture checks unsafe sinks for each rule and safe literal/bound controls; the
+four-rule real-engine checks are enforced by the full marked-line catalog gate.
+The Kotlin header/log rule also restricts logger sinks to recognized logging
+method names, preventing request taint from turning unrelated calls such as
+SQL execution into logging findings.
