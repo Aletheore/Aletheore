@@ -36,6 +36,29 @@ def clear_from_values_view(mapping):
         mapping.clear()  # ruleid: python-mutate-dict-while-iterating
 
 
+def delete_from_aliased_keys_view(mapping):
+    keys = mapping.keys()
+    for key in keys:
+        del mapping[key]  # ruleid: python-mutate-dict-while-iterating
+
+
+def pop_from_aliased_items_view(mapping):
+    entries = mapping.items()
+    for key, value in entries:
+        mapping.pop(key)  # ruleid: python-mutate-dict-while-iterating
+
+
+def delete_from_aliased_mapping(mapping):
+    iterated = mapping
+    for key in iterated:
+        del mapping[key]  # ruleid: python-mutate-dict-while-iterating
+
+
+def mutate_unrelated_mapping(mapping, output):
+    for key in mapping:
+        output.pop(key, None)
+
+
 def update_after_snapshot(mapping):
     additions = {}
     for key in list(mapping):

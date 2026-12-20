@@ -70,3 +70,47 @@ rules:
           - pattern-inside: |
               for $ITER in $MAPPING.values():
                 ...
+      - patterns:
+          - pattern-either:
+              - pattern: del $MAPPING[$KEY]
+              - pattern: $MAPPING.pop(...)
+              - pattern: $MAPPING.popitem()
+              - pattern: $MAPPING.clear()
+          - pattern-inside: |
+              $VIEW = $MAPPING.keys()
+              ...
+              for $ITER in $VIEW:
+                ...
+      - patterns:
+          - pattern-either:
+              - pattern: del $MAPPING[$KEY]
+              - pattern: $MAPPING.pop(...)
+              - pattern: $MAPPING.popitem()
+              - pattern: $MAPPING.clear()
+          - pattern-inside: |
+              $VIEW = $MAPPING.items()
+              ...
+              for $ITER in $VIEW:
+                ...
+      - patterns:
+          - pattern-either:
+              - pattern: del $MAPPING[$KEY]
+              - pattern: $MAPPING.pop(...)
+              - pattern: $MAPPING.popitem()
+              - pattern: $MAPPING.clear()
+          - pattern-inside: |
+              $VIEW = $MAPPING.values()
+              ...
+              for $ITER in $VIEW:
+                ...
+      - patterns:
+          - pattern-either:
+              - pattern: del $MAPPING[$KEY]
+              - pattern: $MAPPING.pop(...)
+              - pattern: $MAPPING.popitem()
+              - pattern: $MAPPING.clear()
+          - pattern-inside: |
+              $ALIAS = $MAPPING
+              ...
+              for $ITER in $ALIAS:
+                ...
