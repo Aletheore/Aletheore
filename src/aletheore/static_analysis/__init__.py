@@ -387,6 +387,7 @@ def annotate_route_reachable_findings(
         from aletheore.static_analysis.graph_taint_go import find_go_graph_sql_candidates
         from aletheore.static_analysis.graph_taint_php import find_php_graph_sql_candidates
         from aletheore.static_analysis.graph_taint_ruby import find_ruby_graph_sql_candidates
+        from aletheore.static_analysis.graph_taint_rust import find_rust_graph_sql_candidates
 
         python_candidates, graph_taint_skips = find_python_graph_sql_candidates(repo_path, call_graph, endpoints)
         javascript_candidates, javascript_skips = find_javascript_graph_sql_candidates(repo_path, call_graph, endpoints)
@@ -395,8 +396,9 @@ def annotate_route_reachable_findings(
         go_candidates, go_skips = find_go_graph_sql_candidates(repo_path, call_graph, endpoints)
         php_candidates, php_skips = find_php_graph_sql_candidates(repo_path, call_graph, endpoints)
         ruby_candidates, ruby_skips = find_ruby_graph_sql_candidates(repo_path, call_graph, endpoints)
-        candidates = [*python_candidates, *javascript_candidates, *java_candidates, *csharp_candidates, *go_candidates, *php_candidates, *ruby_candidates]
-        graph_taint_skips.extend([*javascript_skips, *java_skips, *csharp_skips, *go_skips, *php_skips, *ruby_skips])
+        rust_candidates, rust_skips = find_rust_graph_sql_candidates(repo_path, call_graph, endpoints)
+        candidates = [*python_candidates, *javascript_candidates, *java_candidates, *csharp_candidates, *go_candidates, *php_candidates, *ruby_candidates, *rust_candidates]
+        graph_taint_skips.extend([*javascript_skips, *java_skips, *csharp_skips, *go_skips, *php_skips, *ruby_skips, *rust_skips])
         if candidates:
             findings.extend(candidates)
             static_analysis["findings"] = _deduplicate_graph_candidates(findings)

@@ -11,6 +11,7 @@ from aletheore.static_analysis.graph_taint_csharp import find_csharp_graph_sql_c
 from aletheore.static_analysis.graph_taint_go import find_go_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_php import find_php_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_ruby import find_ruby_graph_sql_candidates
+from aletheore.static_analysis.graph_taint_rust import find_rust_graph_sql_candidates
 import aletheore.static_analysis.graph_taint as graph_taint
 
 
@@ -590,4 +591,80 @@ def test_ruby_graph_taint_is_integrated_into_route_dataflow(tmp_path):
 
     finding, = evidence["findings"]
     assert finding["rule_id"] == "ruby-graph-cross-file-sql-injection"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-sql"
+
+
+def _rust_repo(tmp_path: Path, handler: str, helper: str) -> Path:
+    (tmp_path / "Cargo.toml").write_text('[package]\nname = "sample"\nversion = "0.1.0"\nedition = "2021"\n', encoding="utf-8")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "lib.rs").write_text("pub mod db;\n" + handler, encoding="utf-8")
+    (tmp_path / "src" / "db.rs").write_text(helper, encoding="utf-8")
+    return tmp_path
+
+
+def test_rust_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'pub fn handler(item_id: String) { db::run(item_id); }\n',
+        'pub fn run(value: String) { conn.query(&format!("SELECT * FROM items WHERE id = {}", value)); }\n',
+    )
+
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/items/{item_id}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "rust-graph-cross-file-sql-injection"
+    assert finding["path"] == "src/db.rs"
+
+
+def test_rust_graph_taint_keeps_bound_sql_query_quiet(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'pub fn handler(item_id: String) { db::run(item_id); }\n',
+        'pub fn run(value: String) { conn.query("SELECT * FROM items WHERE id = ?").bind(value); }\n',
+    )
+
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/items/{item_id}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_rust_graph_taint_resolves_impl_method_as_route_handler(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'pub struct Controller;\nimpl Controller { pub fn handler(item_id: String) { db::run(item_id); } }\n',
+        'pub fn run(value: String) { conn.query(&format!("SELECT * FROM items WHERE id = {}", value)); }\n',
+    )
+
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "Controller::handler", "path": "/items/{item_id}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["path"] == "src/db.rs"
+
+
+def test_rust_graph_taint_is_integrated_into_route_dataflow(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'pub fn handler(item_id: String) { db::run(item_id); }\n',
+        'pub fn run(value: String) { conn.query(&format!("SELECT * FROM items WHERE id = {}", value)); }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "src/lib.rs", "handler": "handler", "path": "/items/{item_id}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["rust"]))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "rust-graph-cross-file-sql-injection"
     assert evidence["dataflow_paths"][0]["category"] == "request-input-to-sql"

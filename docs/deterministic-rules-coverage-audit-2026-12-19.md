@@ -2521,3 +2521,9 @@ complete.
 - Added Ruby graph taint over resolved method/function edges. It seeds route-template handler arguments, recognizes common Rails request parameter access, and follows explicit arguments into common dynamic SQL APIs.
 - Tests cover a route-to-query flow, a bound-query control, and CLI dataflow integration. The graph-taint, orchestrator, and Ruby call-edge selection passes 77 tests.
 - Ruby source and SQL API models remain incomplete for custom request wrappers, ActiveRecord query-builder chains, aliases, and sanitizer semantics. Remaining supported languages and held-out precision validation are still outstanding.
+
+### Aletheore-native Rust cross-file SQL candidates (2026-12-21)
+
+- Added a Rust adapter over resolved module/impl call edges. It seeds route-template handler arguments and tracks explicit values into SQL query calls, including formatted SQL string arguments.
+- Tests cover cross-module flow, an impl method used as a route handler, a bound-query control, and orchestrator dataflow. The graph-taint, orchestrator, and Rust call-edge selection passes 76 tests.
+- Rust macro-driven SQL APIs, trait-object dispatch, aliases/field flow, framework-specific request extractors, and sanitizer semantics remain incomplete. C/C++, Kotlin, and Swift native adapters and held-out precision validation are outstanding.
