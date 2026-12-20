@@ -1405,3 +1405,9 @@ Kotlin SQL taint also tracks fields of Spring MVC parameters annotated with
 flow into `Connection.prepareStatement(dynamicSql)` is positive; preparing a
 literal placeholder query and passing the DTO field through `setString` remains
 quiet. The focused fixture and full deterministic catalog passed (13 tests).
+
+Java SQL taint now applies the same typed Spring MVC `@RequestBody` field model,
+including its fully qualified annotation. A request DTO field concatenated
+into SQL reaches JDBC `prepareStatement` as an unsafe finding; a literal
+placeholder query with `setString` remains quiet. The focused fixture and full
+deterministic catalog passed (13 tests).

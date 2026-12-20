@@ -625,6 +625,18 @@ rules:
               $RET $FUNC(..., @PathVariable(...) $TYPE $PARAM, ...) {
                 ...
               }
+      - patterns:
+          - pattern: $PARAM.$FIELD
+          - pattern-inside: |
+              $RET $FUNC(..., @RequestBody $TYPE $PARAM, ...) {
+                ...
+              }
+      - patterns:
+          - pattern: $PARAM.$FIELD
+          - pattern-inside: |
+              $RET $FUNC(..., @org.springframework.web.bind.annotation.RequestBody $TYPE $PARAM, ...) {
+                ...
+              }
     # Deliberately do not add a global SQL-escaping sanitizer here: escaping
     # safety depends on the driver, SQL dialect, character set, and value
     # context. The sink models instead target dynamic SQL text, while literal
