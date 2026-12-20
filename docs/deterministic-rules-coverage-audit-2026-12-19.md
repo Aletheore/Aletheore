@@ -1653,6 +1653,9 @@ each rule retains those request sources. Four Swift SQL injection, command
 injection, SSRF, and path traversal rules share `swift.external_input` for
 command-line, process environment, Vapor query fields, raw body text, and
 decoded body fields; the guard checks all four rules retain the model sources.
+Rust SQL injection, SSRF, and path traversal now share `rust.cli_and_query_input`
+for `std::env::args()` and HTTP URI query values; Axum typed extractors remain
+rule-local where source matching needs handler type context.
 
 ### Cross-file taint and rule maturity status
 

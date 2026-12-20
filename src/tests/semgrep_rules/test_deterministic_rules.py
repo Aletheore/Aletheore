@@ -1731,6 +1731,13 @@ def test_high_traffic_rules_keep_the_named_framework_request_sources(tmp_path):
             ],
             "sources": ["CommandLine.arguments", "queryParameters", "content.decode"],
         },
+        "Rust CLI and web request": {
+            "rules": [
+                "sql-injection-rust-hint", "ssrf-rust-hint",
+                "path-traversal-rust-hint",
+            ],
+            "sources": ["std::env::args", ".uri().query()"],
+        },
         "Gin": {
             "rules": [
                 "sql-injection-go-hint", "command-injection-go-hint",

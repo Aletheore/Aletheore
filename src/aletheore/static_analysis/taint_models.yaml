@@ -229,3 +229,8 @@ models:
           - pattern-inside: |
               let $BODY = try $REQ.content.decode($TYPE.self)
               ...
+  rust.cli_and_query_input:
+    pattern-sources:
+      - pattern-either:
+          - pattern: std::env::args().$METHOD(...)
+          - pattern: $REQ.uri().query()

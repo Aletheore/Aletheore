@@ -144,14 +144,12 @@ rules:
       cwe: "CWE-918"
       category: security
       confidence: MEDIUM
+      taint_source_models:
+        - rust.cli_and_query_input
       hint: true
       fix: "Validate destination host and scheme against an allowlist, disable or revalidate redirects, and guard private-network destinations."
       references: ["https://owasp.org/www-community/attacks/Server_Side_Request_Forgery", "https://cwe.mitre.org/data/definitions/918.html"]
     message: Untrusted input may control an outbound URL; validate destinations and redirects against an allowlist.
-    pattern-sources:
-      - pattern-either:
-          - pattern: std::env::args().$METHOD(...)
-          - pattern: $REQ.uri().query()
     pattern-sinks:
       - pattern-either:
           - pattern: reqwest::get($URL)

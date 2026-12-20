@@ -387,14 +387,13 @@ rules:
       cwe: "CWE-89"
       category: security
       confidence: MEDIUM
+      taint_source_models:
+        - rust.cli_and_query_input
       hint: true
       fix: "Use a parameterized query API such as sqlx bind parameters; do not format input into SQL text."
       references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
     message: Untrusted input may reach a SQL execution call; use parameter binding.
     pattern-sources:
-      - pattern-either:
-          - pattern: std::env::args().$METHOD(...)
-          - pattern: $REQ.uri().query()
       # Typed request extractors are common in Rust web handlers. Model the
       # handler-bound value itself as the source so fields derived from the
       # parsed query/path/body remain tainted through SQL construction.
