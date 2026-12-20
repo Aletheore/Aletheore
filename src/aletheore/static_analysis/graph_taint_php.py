@@ -23,7 +23,7 @@ from aletheore.static_analysis.graph_taint import (
     _text,
     _walk,
 )
-from aletheore.static_analysis.graph_taint_models import request_source_text
+from aletheore.static_analysis.graph_taint_models import is_path_sanitizer, request_source_text
 
 _PHP_FUNCTIONS = {"function_definition", "method_declaration"}
 _PHP_CALLS = {"function_call_expression", "member_call_expression", "nullsafe_member_call_expression", "scoped_call_expression"}
@@ -134,6 +134,42 @@ def _php_tainted_names_at(function: _Function, seeds: set[str], before_byte: int
     return names
 
 
+def _php_path_tainted_names_at(function: _Function, seeds: set[str], before_byte: int) -> set[str]:
+    names = set(seeds)
+    for assignment in function.assignments:
+        if assignment.start_byte >= before_byte:
+            break
+        left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
+        if left is None or right is None or left.type != "variable_name":
+            continue
+        name = _text(function.source, left).lstrip("$")
+        if right.type in _PHP_CALLS and is_path_sanitizer("php", _php_call_name(right, function.source)):
+            names.discard(name)
+        elif _php_is_source(right, function.source) or _php_contains(right, function.source, names):
+            names.add(name)
+        else:
+            names.discard(name)
+    return names
+
+
+def _php_is_path_sink(function: _Function, call, tainted: set[str]) -> bool:
+    name = _php_call_name(call, function.source).casefold()
+    if name not in {
+        "unlink", "mkdir", "rmdir", "rename", "copy", "chmod", "chown",
+        "file_exists", "is_file", "is_dir", "scandir", "glob", "tempnam",
+    }:
+        return False
+    args = _php_arguments(call)
+    if not args:
+        return False
+    paths = args[:2] if name in {"rename", "copy"} else args[:1]
+    return any(
+        not (arg.type in _PHP_CALLS and is_path_sanitizer("php", _php_call_name(arg, function.source)))
+        and (_php_is_source(arg, function.source) or _php_contains(arg, function.source, tainted))
+        for arg in paths
+    )
+
+
 def _php_arguments(call):
     args = call.child_by_field_name("arguments")
     return list(args.named_children) if args is not None else []
@@ -235,12 +271,15 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
                     sql_flow = _php_is_sql_sink(current, sink, tainted)
                     ssrf_flow = _php_is_ssrf_sink(current, sink, tainted)
                     command_flow = _php_is_command_sink(current, sink, tainted)
-                    if not sql_flow and not ssrf_flow and not command_flow:
+                    path_tainted = _php_path_tainted_names_at(current, set(seed_names), sink.start_byte)
+                    path_flow = _php_is_path_sink(current, sink, path_tainted)
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow:
                         continue
                     line = sink.start_point[0] + 1
                     rule_id = (
                         "php-graph-cross-file-ssrf" if ssrf_flow else
                         "php-graph-cross-file-command-injection" if command_flow else
+                        "php-graph-cross-file-path-traversal" if path_flow else
                         "php-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, line, root.path, source_line, rule_id)
@@ -253,15 +292,17 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
                             "Request input may reach an outbound URL through a resolved cross-file call path"
                             if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
                             if command_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                            if not path_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-89"],
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "message": (
                             "Request-derived PHP input reaches an outbound URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
                             if ssrf_flow else "Request-derived PHP input reaches shell execution through Aletheore's resolved cross-file call graph; use escapeshellarg or avoid shell execution."
                             if command_flow else "Request-derived PHP input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
+                            if not path_flow else "Request-derived PHP input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
                         ),
                         "flow_source": {"file": root.path, "line": source_line}, "flow_hops": list(hops),
                     })

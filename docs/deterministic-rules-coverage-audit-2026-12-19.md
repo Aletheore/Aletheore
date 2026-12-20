@@ -2879,3 +2879,16 @@ shared sanitizer registry. Go positive, safe-control, and CLI integration
 cases passed with the graph and shared-model suites (**152 passed**); Ruff,
 YAML parsing, and `git diff --check` passed. Path aliases and custom
 containment helpers remain unmodeled, so the result remains a candidate.
+
+### Aletheore-native PHP cross-file path candidate (2026-12-21)
+
+The native PHP route graph follows route parameters through resolved calls
+into local path-taking operations such as `unlink`, `mkdir`, `rename`,
+`copy`, `chmod`, and filesystem metadata checks. URL-aware functions such as
+`file_get_contents` remain handled by the existing URL candidate pass to
+avoid conflating local paths and remote destinations. Findings carry CWE-22
+and map to CLI `request-input-to-path-traversal`. `basename` assignments use
+the shared sanitizer registry. Positive, safe-control, and CLI integration
+tests passed with the graph and shared-model suites (**158 passed**); Ruff,
+YAML parsing, and `git diff --check` passed. Alias and custom containment
+tracking remain incomplete, so findings stay low-confidence candidates.

@@ -1295,6 +1295,40 @@ def test_php_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     assert finding["path"] == "Db.php"
 
 
+def test_php_graph_taint_follows_route_parameter_to_cross_file_file_delete(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($fileName) { Storage::remove($fileName); } }\n',
+        'class Storage { public static function remove($name) { unlink($name); } }\n',
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/files/{fileName}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "php-graph-cross-file-path-traversal"
+    assert finding["cwe"] == ["CWE-22"]
+
+
+def test_php_graph_taint_keeps_basename_delete_control_quiet(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($fileName) { Storage::remove($fileName); } }\n',
+        'class Storage { public static function remove($name) { $safe = basename($name); unlink($safe); } }\n',
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/files/{fileName}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
 def test_php_graph_taint_follows_route_parameter_to_cross_file_ssrf(tmp_path):
     repo = _php_repo(
         tmp_path,
@@ -1412,6 +1446,22 @@ def test_php_native_graph_command_flow_is_mapped_to_cli_dataflow(tmp_path):
     finding, = evidence["findings"]
     assert finding["rule_id"] == "php-graph-cross-file-command-injection"
     assert evidence["dataflow_paths"][0]["category"] == "request-input-to-command-injection"
+
+
+def test_php_native_path_flow_is_mapped_into_cli_dataflow(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($fileName) { Storage::remove($fileName); } }\n',
+        'class Storage { public static function remove($name) { unlink($name); } }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.php", "handler": "Controller::handler", "path": "/files/{fileName}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["php"]))
+
+    assert evidence["findings"][0]["rule_id"] == "php-graph-cross-file-path-traversal"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-path-traversal"
 
 
 def test_php_graph_taint_is_integrated_into_route_dataflow(tmp_path):
