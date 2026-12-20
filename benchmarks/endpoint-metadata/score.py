@@ -187,14 +187,36 @@ def check(report: dict, floors: dict) -> list[str]:
     return failures
 
 
+def explain(names: list[str] | None) -> None:
+    from aletheore.endpoints import map_api_endpoints
+    for directory in sorted(d for d in (HERE / "fixtures").iterdir() if d.is_dir() and (not names or d.name in names)):
+        truth = json.loads((directory / "truth.json").read_text())
+        found = {((e.get("method") or "").upper(), norm_path(e["path"])): e for e in map_api_endpoints(directory)["endpoints"] if e.get("path") is not None}
+        for route in truth["routes"]:
+            endpoint = found.get((route["method"].upper(), norm_path(route["path"])))
+            if endpoint is None:
+                continue
+            auth = endpoint.get("auth")
+            got = {"auth": auth.get("required") if isinstance(auth, dict) else None, "middleware": sorted(norm_middleware(x) for x in endpoint.get("middleware") or []),
+                   "status_codes": sorted(endpoint.get("status_codes") or []), "request_type": endpoint.get("request_type"), "response_type": endpoint.get("response_type")}
+            want = {"auth": route.get("auth"), "middleware": sorted(norm_middleware(x) for x in route.get("middleware") or []),
+                    "status_codes": sorted(route.get("status_codes") or []), "request_type": route.get("request_type"), "response_type": route.get("response_type")}
+            diffs = [f"{f}: want {want[f]!r} got {got[f]!r}" for f in FIELDS if (f in ("request_type", "response_type") and norm_type(want[f]) != norm_type(got[f])) or (f not in ("request_type", "response_type") and want[f] != got[f])]
+            if diffs:
+                print(f"  {directory.name} {route['method']} {route['path']}: " + "; ".join(diffs))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("names", nargs="*")
     ap.add_argument("--json")
+    ap.add_argument("--explain", action="store_true", help="print every route and field where the scanner differs from the truth")
     ap.add_argument("--check", help="floors.json to hold the totals to; exit 1 below any floor")
     args = ap.parse_args()
     report = score_all(args.names or None)
     print(table(report))
+    if args.explain:
+        explain(args.names or None)
     for name, result in report["fixtures"].items():
         if result["missing_routes"]:
             print(f"  {name}: routes not found: {', '.join(result['missing_routes'])}")

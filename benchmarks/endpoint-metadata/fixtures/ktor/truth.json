@@ -1,5 +1,5 @@
 {"framework": "ktor", "routes": [
  {"method": "GET", "path": "/health", "auth": null, "middleware": [], "status_codes": [200], "request_type": null, "response_type": null},
- {"method": "GET", "path": "/me", "auth": true, "auth_kind": "framework", "middleware": [], "status_codes": [200], "request_type": null, "response_type": null},
- {"method": "POST", "path": "/items", "auth": true, "auth_kind": "framework", "middleware": [], "status_codes": [201], "request_type": "ItemRequest", "response_type": null}
+ {"method": "GET", "path": "/me", "auth": true, "auth_kind": "framework", "middleware": ["authenticate"], "status_codes": [200], "request_type": null, "response_type": null},
+ {"method": "POST", "path": "/items", "auth": true, "auth_kind": "framework", "middleware": ["authenticate"], "status_codes": [201], "request_type": "ItemRequest", "response_type": null}
 ]}

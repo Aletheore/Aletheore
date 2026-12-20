@@ -1126,7 +1126,7 @@ def test_rocket_route_metadata_records_guard_status_and_types(tmp_path):
         'pub fn private(user: AuthenticatedUser) -> Status { Status::Unauthorized }\n'
     )
     endpoint = next(e for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "rocket")
-    assert endpoint["middleware"] == ["#[guard(require_login)]"]
+    assert endpoint["middleware"] == ["require_login"]
     assert endpoint["auth"]["evidence"] == ["#[guard(require_login)]"]
     assert endpoint["status_codes"] == [401]
     assert endpoint["request_type"] == "AuthenticatedUser"
@@ -1882,7 +1882,7 @@ def test_rails_route_metadata_links_controller_callbacks_and_status(tmp_path):
     endpoint = next(e for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "rails")
 
     assert set(endpoint["auth"]["evidence"]) == {"before_action :authenticate_user!", "authenticate :user"}
-    assert "before_action :authenticate_user!" in endpoint["middleware"]
+    assert "authenticate_user!" in endpoint["middleware"]  # the callback name; only:/except: were already applied
     assert "authenticate :user" in endpoint["middleware"]
     assert endpoint["status_codes"] == [401]
     assert endpoint["handler_end_line"] == 5

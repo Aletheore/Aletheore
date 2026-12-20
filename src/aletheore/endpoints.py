@@ -318,7 +318,7 @@ def _enrich_fastapi_inherited_dependencies(endpoints: list[dict], repo_path: Pat
                 continue
             value = dependency_arg.child_by_field_name("value")
             value_text = source[value.start_byte:value.end_byte].decode(errors="replace") if value is not None else ""
-            dependencies = list(dict.fromkeys(re.findall(r"Depends\(\s*([A-Za-z_]\w*)", value_text)))
+            dependencies = list(dict.fromkeys(re.findall(r"(?:Depends|Security)\(\s*([A-Za-z_]\w*)", value_text)))
             if not dependencies:
                 continue
             if fn_text.endswith("APIRouter") or fn_text == "APIRouter" or fn_text.endswith("FastAPI") or fn_text == "FastAPI":
@@ -1053,6 +1053,14 @@ def _extract_flask_fastapi_routes(
                                 router_prefixes[source[left.start_byte:left.end_byte].decode(errors="replace")] = prefix
 
     collect_static_prefixes(root)
+    # FastAPI security schemes bound to a module variable (`bearer = HTTPBearer()`): a route depending on one requires credentials
+    # unless the scheme was built with auto_error=False
+    security_schemes = {
+        match.group(1): "auto_error=False" not in match.group(2).replace(" ", "")
+        for match in re.finditer(
+            r"(?m)^(\w+)\s*(?::[^=\n]+)?=\s*(?:\w+\.)*(?:HTTPBearer|HTTPBasic|HTTPDigest|OAuth2PasswordBearer|OAuth2AuthorizationCodeBearer|OAuth2|OpenIdConnect|APIKeyHeader|APIKeyQuery|APIKeyCookie)\s*\((.*)\)",
+            source.decode("utf-8", errors="replace"))
+    } if b"fastapi" in source else {}
 
     for n in _walk_tree(root):
         if n.type == "decorated_definition":
@@ -1129,6 +1137,11 @@ def _extract_flask_fastapi_routes(
                 paths = [compose(mp) for mp in mount_prefixes] if mount_prefixes else [compose(None)]
                 line = decorator.start_point[0] + 1
                 route_metadata = _endpoint_handler_metadata(definition, source, route_node=n)
+                # Decorators other than route registration (`@login_required`, `@jwt_required()`, `@admin_only`) wrap the view
+                other_decorators = [source[c.start_byte:c.end_byte].decode(errors="replace") for c in n.children
+                                    if c.type == "decorator" and c is not decorator and not _is_route_registration_decorator(c, source)]
+                if other_decorators:
+                    route_metadata["middleware"] = list(dict.fromkeys(route_metadata.get("middleware", []) + other_decorators))
                 if definition is not None and definition.type == "function_definition":
                     for route_arg in args.named_children:
                         if route_arg.type != "keyword_argument":
@@ -1144,7 +1157,7 @@ def _extract_flask_fastapi_routes(
                         elif key_text == "status_code" and value_node.type == "integer":
                             route_metadata["status_codes"] = sorted(set(route_metadata["status_codes"]) | {int(value_text)})
                         elif key_text == "dependencies":
-                            dependencies = re.findall(r"Depends\(\s*([A-Za-z_]\w*)", value_text)
+                            dependencies = re.findall(r"(?:Depends|Security)\(\s*([A-Za-z_]\w*)", value_text)
                             route_metadata["middleware"] = list(dict.fromkeys(route_metadata["middleware"] + dependencies))
                             auth_dependencies = [name for name in dependencies if _is_auth_related_evidence(name)]
                             if auth_dependencies:
@@ -1153,6 +1166,11 @@ def _extract_flask_fastapi_routes(
                                     "source": "route dependency",
                                     "required": _auth_requirement(auth_dependencies, value_text),
                                 }
+
+                bound_schemes = [name for name in route_metadata.get("middleware", []) if name in security_schemes]
+                if bound_schemes and not (route_metadata.get("auth") or {}).get("required") is not None:
+                    route_metadata["auth"] = {"evidence": bound_schemes, "source": "FastAPI security scheme dependency",
+                                              "required": any(security_schemes[name] for name in bound_schemes)}
 
                 # FastAPI's `url_path_for()` resolves the explicit `name=` on
                 # APIRouter decorators. Preserve that symbol so client URL
@@ -1297,6 +1315,17 @@ def _extract_django_routes(root: Node, source: bytes, rel_path: str) -> list[dic
             if is_urlpatterns and right is not None and right.type == "list":
                 expand(list(right.named_children), "", 0)
     return entries
+
+
+def _is_route_registration_decorator(decorator: Node, source: bytes) -> bool:
+    """`@app.route(..)`, `@router.get(..)`, `@bp.post(..)`: a decorator that registers the view rather than wrapping it."""
+    call = next((c for c in decorator.named_children if c.type == "call"), None)
+    func = call.child_by_field_name("function") if call is not None else None
+    if func is None or func.type != "attribute":
+        return False
+    attribute = func.child_by_field_name("attribute")
+    name = source[attribute.start_byte:attribute.end_byte].decode(errors="replace") if attribute is not None else ""
+    return name in _ROUTE_VERB_METHODS or name in ("route", "api_route", "websocket", "add_url_rule", "errorhandler", "before_request", "after_request")
 
 
 def _django_call_to_entry(call: Node, source: bytes, rel_path: str, function_definitions: dict[str, list[Node]] | None = None) -> dict | None:
@@ -1504,6 +1533,86 @@ def _response_body_type(value: object) -> str | None:
     return text
 
 
+# Constructs whose documented meaning is an authentication requirement (or its explicit absence). Only these state a policy: a
+# user-chosen name such as `requireAuth` or `get_current_user` does not, so it stays unknown.
+_AUTH_FALSE_PATTERNS = re.compile(
+    r"\bAllowAny\b|\bAllowAnonymous\b|\bPermitAll\b|\bpermitAll\b|\bPUBLIC_ACCESS\b|\bIS_ANONYMOUS\b|\bisAnonymous\b|"
+    r"(?:jwt_required|verify_jwt_in_request|jwt_optional)\s*\([^)]*optional\s*=\s*True|\bjwt_optional\b|"
+    r"passport\.authenticate\(\s*['\"]anonymous['\"]|credentialsRequired\s*:\s*false|passthrough\s*:\s*true|"
+    r"required\s*=\s*False|^guest\b|:guest\b|\bskip_before_action\s+:authenticate",
+)
+_AUTH_TRUE_PATTERNS = re.compile(
+    r"(?<![\w.])(?:login_required|fresh_jwt_required|verify_jwt_in_request|permission_required|staff_member_required|"
+    r"superuser_required|user_passes_test)\b|(?<![\w.])jwt_required\b|\bIsAuthenticated\b|\bIsAdminUser\b|\bDjangoModelPermissions\b|"
+    r"\bDjangoObjectPermissions\b|\bAuthGuard\s*\(|^auth(?:$|[:.])|^can:|^password\.confirm\b|\bauthenticate_\w+!|"
+    r"\bdoorkeeper_authorize!|passport\.authenticate\s*\(|(?<![\w.])(?:expressjwt|expressJwt|jwt)\s*\(|"
+    r"\bmiddleware\.(?:JWT|JWTWithConfig|BasicAuth|BasicAuthWithConfig|KeyAuth|KeyAuthWithConfig)\b|\bgin\.BasicAuth\b|"
+    r"^authenticate\b|\bIsGranted\s*\(\s*['\"](?:ROLE_|IS_AUTHENTICATED)|\bSecurity\s*\(|\bHTTPBearer\b|\bHTTPBasic\b|"
+    r"\bOAuth2PasswordBearer\b|\bOAuth2AuthorizationCodeBearer\b|\bAPIKey(?:Header|Query|Cookie)\b|\bRequireAuthorization\b",
+)
+
+
+def _framework_auth_policy(entries: list) -> tuple[bool | None, list[str]]:
+    """The auth requirement stated by recognised framework constructs among a route's middleware entries (raw source text), with
+    the entries that state it. An explicit allow (AllowAny, AllowAnonymous, optional=True) wins over a requirement."""
+    allowed = [str(e) for e in entries if _AUTH_FALSE_PATTERNS.search(str(e).strip())]
+    if allowed:
+        return False, allowed
+    required = [str(e) for e in entries if _AUTH_TRUE_PATTERNS.search(str(e).strip())]
+    return (True, required) if required else (None, [])
+
+
+# Attributes/annotations that route or document a handler, or declare access control (reported as `auth`), are not middleware.
+_NON_MIDDLEWARE_HEADS = frozenset({
+    "ApiController", "Route", "HttpGet", "HttpPost", "HttpPut", "HttpDelete", "HttpPatch", "HttpHead", "HttpOptions", "AcceptVerbs",
+    "Produces", "ProducesResponseType", "ProducesDefaultResponseType", "Consumes", "ApiExplorerSettings", "NonAction", "ApiVersion",
+    "MapToApiVersion", "Area", "SwaggerOperation", "SwaggerResponse", "SwaggerTag", "FromBody", "FromQuery", "FromRoute", "FromForm",
+    "Authorize", "AllowAnonymous", "IsGranted", "Security", "PreAuthorize", "PostAuthorize", "Secured", "RolesAllowed", "PermitAll",
+    "DenyAll", "AnonymousAllowed", "Controller", "RestController", "RequestMapping", "GetMapping", "PostMapping", "PutMapping",
+    "DeleteMapping", "PatchMapping", "ResponseStatus", "Status", "HttpCode", "Header", "Redirect", "Get", "Post", "Put", "Delete",
+    "Patch", "Head", "Options", "All", "Body", "Query", "Param", "api_view", "action", "csrf_exempt", "permission_classes", "authentication_classes", "throttle_classes", "renderer_classes", "parser_classes", "require_http_methods",
+    "require_GET", "require_POST", "require_safe", "never_cache",
+})
+_MIDDLEWARE_NAME = re.compile(r"^[A-Za-z_$][\w$.:\-!?/@,|]*$")
+_RAILS_CALLBACK = re.compile(r"^(?:prepend_)?before_(?:action|filter)\s+(.*)$", re.S)
+_ARGUMENT_NAMED_HEADS = frozenset({"guard", "wrap", "wrap_fn", "layer", "route_layer", "from_fn", "from_fn_with_state", "grouped", "with"})
+_NEST_USE = re.compile(r"^(UseGuards|UseInterceptors|UsePipes|UseFilters)\s*\((.*)\)$", re.S)
+
+
+def _canonical_middleware(entries: list) -> list[str]:
+    """Clean middleware names from the raw text the extractors record: attribute wrappers and call arguments are dropped
+    (`passport.authenticate('jwt')` -> passport.authenticate), Nest `UseGuards(A, B)` and Rails `before_action :a, only: [..]`
+    list their members, routing/documentation/access-control attributes and inline lambdas are not middleware."""
+    names: list[str] = []
+    for raw in entries:
+        text = str(raw).strip()
+        if not text:
+            continue
+        text = re.sub(r"^#\[\s*(.*?)\s*\]$", r"\1", text, flags=re.S)  # PHP/Rust attribute
+        text = re.sub(r"^\[\s*(.*?)\s*\]$", r"\1", text, flags=re.S) if re.match(r"^\[\s*[A-Z]\w*", text) else text  # C# attribute
+        text = text.removeprefix("@").strip()
+        rails = _RAILS_CALLBACK.match(text)
+        if rails:
+            names.extend(m for m in re.findall(r":([A-Za-z_]\w*[!?]?)", re.split(r"\b(?:only|except|if|unless)\s*:", rails.group(1))[0]))
+            continue
+        nest = _NEST_USE.match(text)
+        if nest:
+            names.extend(_canonical_middleware(_split_top_level(nest.group(2))))
+            continue
+        if re.fullmatch(r"[a-z_]+\s+:\w+", text):  # Rails route DSL: `authenticate :user`, `devise_scope :user`
+            names.append(text)
+            continue
+        head = re.split(r"\(", text, maxsplit=1)[0].strip()
+        if head in _ARGUMENT_NAMED_HEADS:  # `#[guard(require_login)]`, `.wrap(Auth)`: the argument is the middleware, not the keyword
+            inner = _split_top_level(text[len(head):].strip()[1:-1]) if "(" in text and text.rstrip().endswith(")") else []
+            names.extend(_canonical_middleware(inner[:1]))
+            continue
+        if head in _NON_MIDDLEWARE_HEADS or not _MIDDLEWARE_NAME.match(head):
+            continue
+        names.append(head)
+    return list(dict.fromkeys(names))
+
+
 def _endpoint_handler_metadata(node: Node | None, source: bytes, *, middleware: list[str] | None = None, route_node: Node | None = None) -> dict:
     handler_source = source[node.start_byte:node.end_byte].decode("utf-8", errors="replace") if node is not None else ""
     docstring = _endpoint_comment(source, route_node or node) if (route_node is not None or node is not None) else None
@@ -1548,7 +1657,7 @@ def _endpoint_handler_metadata(node: Node | None, source: bytes, *, middleware: 
                     request_types.append(inferred)
         if node.type == "function_definition":
             dependency_source = source[node.start_byte:node.end_byte].decode("utf-8", errors="replace")
-            middleware.extend(re.findall(r"Depends\(\s*([A-Za-z_]\w*)", dependency_source))
+            middleware.extend(re.findall(r"(?:Depends|Security)\(\s*([A-Za-z_]\w*)", dependency_source))
             if docstring is None:
                 body = node.child_by_field_name("body")
                 first_statement = body.named_children[0] if body is not None and body.named_children else None
@@ -1559,6 +1668,15 @@ def _endpoint_handler_metadata(node: Node | None, source: bytes, *, middleware: 
                         docstring = value if isinstance(value, str) else None
                     except (SyntaxError, ValueError):
                         docstring = None
+    # The payload a handler binds from the request body rather than declares in its signature: Go (`c.ShouldBindJSON(&req)`,
+    # `c.Bind(&req)`, `json.NewDecoder(r.Body).Decode(&req)`) and Ktor (`call.receive<T>()`)
+    for variable in re.findall(r"\.(?:ShouldBind\w*|MustBindWith|Bind\w*|BodyParser|QueryParser|Decode)\(\s*&?(\w+)", handler_source):
+        declared = (re.search(rf"\bvar\s+{variable}\s+\*?([\w.\[\]]+)", handler_source)
+                    or re.search(rf"\b{variable}\s*:=\s*&?([\w.]+)\s*\{{", handler_source)
+                    or re.search(rf"\b{variable}\s*:=\s*new\(([\w.]+)\)", handler_source))
+        if declared:
+            request_types.append(declared.group(1))
+    request_types.extend(re.findall(r"\.receive(?:Nullable)?\s*<\s*([\w.]+(?:<[^>]*>)?\??)\s*>\s*\(", handler_source))
     middleware = list(dict.fromkeys(middleware))
     auth_evidence = [name for name in middleware if _is_auth_related_evidence(name)]
     if docstring:
@@ -1567,6 +1685,15 @@ def _endpoint_handler_metadata(node: Node | None, source: bytes, *, middleware: 
     statuses.update(int(value) for value in re.findall(r"\.(?:json|JSON)\s*\([^)]*,\s*(\d{3})\s*\)", handler_source))
     statuses.update(int(value) for value in re.findall(r"\bProducesResponseType\s*\([^)]*?(\d{3})\s*\)", handler_source))
     statuses.update(int(value) for value in re.findall(r"\bstatus\s*:\s*(\d{3})\b", handler_source))
+    # Python/JS keyword and assignment forms: Response(.., status=201), ctx.status = 201, res.sendStatus(204), reply.code(204)
+    statuses.update(int(value) for value in re.findall(r"\bstatus(?:_code)?\s*=\s*(\d{3})\b", handler_source))
+    statuses.update(int(value) for value in re.findall(r"\.(?:sendStatus|status_code|statusCode)\s*(?:=|\()\s*(\d{3})\b", handler_source))
+    # Flask/Python tuple returns `return body, 201` and PHP `new Response('..', 200)` / `new JsonResponse([], 201)`
+    statuses.update(int(value) for value in re.findall(r"\breturn\b[^\n]*,\s*(\d{3})\s*(?:\)|$|\n)", handler_source))
+    statuses.update(int(value) for value in re.findall(r"\bnew\s+(?:Json|Redirect|Streamed)?Response\s*\([^;]*?,\s*(\d{3})\s*[,)]", handler_source))
+    # Rails `render ..., status: :created` is handled below; Laravel `response()->noContent()` is 204
+    if re.search(r"\bnoContent\s*\(\s*\)", handler_source):
+        statuses.add(204)
     # Laravel's response()->json($body, 201) and response($body, 201)
     # pass the HTTP status as the second positional argument.
     statuses.update(int(value) for value in re.findall(r"\bresponse\s*\(\s*[^,()]*,\s*(\d{3})\s*\)", handler_source))
@@ -1653,7 +1780,7 @@ def _auth_requirement(evidence: list[str], source: str = "") -> bool | None:
         re.I,
     ):
         return False
-    if re.search(r"IS_AUTHENTICATED|isAuthenticated\s*\(|@(?:Authorize|PreAuthorize|IsGranted|RolesAllowed|Security)\b|\bAuthorize(?:Attribute)?\b|RequireAuthorization|is_granted\s*\(\s*['\"]ROLE_", text, re.I):
+    if re.search(r"IS_AUTHENTICATED|isAuthenticated\s*\(|@(?:Authorize|PreAuthorize|IsGranted|RolesAllowed|Security|Secured)\b|\bAuthorize(?:Attribute)?\b|RequireAuthorization|is_granted\s*\(\s*['\"]ROLE_", text, re.I):
         return True
     if source == "Hapi route auth configuration" and evidence:
         return True
@@ -1682,6 +1809,7 @@ def _spring_security_required(annotation_texts: list[str]) -> bool | None:
     if any(re.search(r"permitAll|isAnonymous", text, re.I) for text in annotation_texts):
         return False
     return True if any(re.search(r"PreAuthorize|PostAuthorize|Secured|RolesAllowed", text) for text in annotation_texts) else None
+
 
 
 def _java_auth_annotations(node: Node, source: bytes) -> list[str]:
@@ -2195,12 +2323,16 @@ def _js_route_object_metadata(root: Node, source: bytes, pairs: dict[str, Node],
         auth = [name for name in middleware if _is_auth_related_evidence(name)]
         if auth and handler_metadata.get("auth") is None:
             handler_metadata["auth"] = {"evidence": auth, "source": f"{framework} route middleware"}
-    if framework == "hapi" and pairs.get("config") is not None:
-        config = _js_object_pairs(pairs["config"], source)
+    hapi_config = pairs.get("config") or pairs.get("options")  # `options` is Hapi's current name for `config`
+    if framework == "hapi" and hapi_config is not None:
+        config = _js_object_pairs(hapi_config, source)
         auth = config.get("auth")
-        if auth is not None and source[auth.start_byte:auth.end_byte].decode(errors="replace").lower() not in {"false", "null", "undefined"}:
+        if auth is not None:
             evidence = source[auth.start_byte:auth.end_byte].decode(errors="replace")
-            handler_metadata["auth"] = {"evidence": [evidence], "source": "Hapi route auth configuration"}
+            if evidence.lower() in {"false"}:
+                handler_metadata["auth"] = {"evidence": [evidence], "source": "Hapi route auth configuration", "required": False}
+            elif evidence.lower() not in {"null", "undefined"}:
+                handler_metadata["auth"] = {"evidence": [evidence], "source": "Hapi route auth configuration"}
     return handler_metadata
 
 
@@ -4111,7 +4243,7 @@ def _extract_spring_graphql_routes(root: Node, source: bytes, rel_path: str) -> 
                     if candidate_name is None:
                         continue
                     value = source[candidate_name.start_byte:candidate_name.end_byte].decode(errors="replace").split(".")[-1]
-                    if re.search(r"PreAuthorize|PostAuthorize|Secured|RolesAllowed", value):
+                    if re.search(r"PreAuthorize|PostAuthorize|Secured|RolesAllowed|PermitAll", value):
                         security.append(value)
                         security_texts.append(source[candidate.start_byte:candidate.end_byte].decode(errors="replace"))
             entries.append({
@@ -4205,7 +4337,7 @@ def _extract_spring_boot_routes(root: Node, source: bytes, rel_path: str) -> lis
                 if security_name is None:
                     continue
                 security_value = source[security_name.start_byte:security_name.end_byte].decode(errors="replace").split(".")[-1]
-                if re.search(r"PreAuthorize|PostAuthorize|Secured|RolesAllowed", security_value):
+                if re.search(r"PreAuthorize|PostAuthorize|Secured|RolesAllowed|PermitAll", security_value):
                     security_annotations.append(security_value)
                     security_texts.append(source[security_annotation.start_byte:security_annotation.end_byte].decode(errors="replace"))
         route_metadata = {
@@ -5803,17 +5935,61 @@ def _laravel_group_middleware(call_node: Node, source: bytes) -> list[str]:
                     link = chain.child_by_field_name("name")
                     link_name = source[link.start_byte:link.end_byte].decode(errors="replace") if link is not None else ""
                     if link_name == "middleware":
-                        args = chain.child_by_field_name("arguments")
-                        value = _php_argument_value(args.named_children[0]) if args is not None and args.named_children else None
-                        found.append([v for v in (_laravel_array_strings(value, source) or [])])
+                        found.append(_laravel_middleware_arguments(chain, source))
                     chain = chain.child_by_field_name("object") if chain.type == "member_call_expression" else None
         if options is not None:
             value = _laravel_array_option(options, source, "middleware")
-            values = _laravel_array_strings(value, source) if value is not None else None
+            values = ([_php_string_content(value, source)] if value is not None and value.type == "string" else _laravel_array_strings(value, source)) if value is not None else None
             if values:
                 found.append(values)
         node = node.parent
     return list(dict.fromkeys(value for group in reversed(found) for value in group))
+
+
+_LARAVEL_VERBS = frozenset({"get", "post", "put", "patch", "delete", "options", "any", "match", "resource", "apiResource", "singleton", "view", "redirect"})
+
+
+def _laravel_is_route_verb(node: Node, source: bytes) -> bool:
+    """A `Route::get(...)` call or a `->get(...)` link of a fluent `Route::middleware(..)->get(...)` chain."""
+    if node.type not in ("scoped_call_expression", "member_call_expression"):
+        return False
+    name = node.child_by_field_name("name")
+    if name is None or source[name.start_byte:name.end_byte].decode(errors="replace") not in _LARAVEL_VERBS:
+        return False
+    return _laravel_chain_root_is_route(node, source)
+
+
+def _laravel_middleware_arguments(call: Node, source: bytes) -> list[str]:
+    args = call.child_by_field_name("arguments")
+    found: list[str] = []
+    for argument in args.named_children if args is not None else []:
+        value = _php_argument_value(argument)
+        if value is None:
+            continue
+        if value.type == "string":
+            found.append(_php_string_content(value, source))
+        else:
+            found.extend(_laravel_array_strings(value, source) or [])
+    return found
+
+
+def _laravel_route_chain_middleware(route_call: Node, source: bytes) -> list[str]:
+    """Middleware chained directly on this route: `Route::middleware('auth')->get(..)` before the verb and
+    `Route::get(..)->middleware('throttle:60,1')` after it. Only this route's own chain is read, never its neighbours."""
+    found: list[str] = []
+    cursor = route_call.child_by_field_name("object") if route_call.type == "member_call_expression" else None
+    while cursor is not None and cursor.type in ("member_call_expression", "scoped_call_expression"):
+        link = cursor.child_by_field_name("name")
+        if link is not None and source[link.start_byte:link.end_byte].decode(errors="replace") == "middleware":
+            found = _laravel_middleware_arguments(cursor, source) + found
+        cursor = cursor.child_by_field_name("object") if cursor.type == "member_call_expression" else None
+    cursor = route_call
+    while cursor.parent is not None and cursor.parent.type == "member_call_expression" and cursor.parent.child_by_field_name("object") == cursor:
+        cursor = cursor.parent
+        link = cursor.child_by_field_name("name")
+        if link is not None and source[link.start_byte:link.end_byte].decode(errors="replace") == "middleware":
+            found.extend(_laravel_middleware_arguments(cursor, source))
+    return found
 
 
 def _laravel_resource_selection(call_node: Node, options: Node | None, source: bytes, api: bool) -> list[str] | None:
@@ -7372,7 +7548,8 @@ def _enrich_additional_framework_metadata(endpoints: list[dict], repo_path: Path
                 if slim_handler:
                     expected_class, handler = slim_handler.groups()
             elif framework == "symfony":
-                handler = "__invoke"
+                # a method controller names its action; only an invokable controller (route on the class) is `__invoke`
+                handler = handler if (rel, handler) in declarations else "__invoke"
             if framework == "laravel" and not expected_class and rel in source_map:
                 route_bytes = read_bytes_or_none(source_map[rel]) or b""
                 route_lines = route_bytes.decode(errors="replace").splitlines()
@@ -7490,7 +7667,9 @@ def _enrich_additional_framework_metadata(endpoints: list[dict], repo_path: Path
                         route_middleware.extend(match.group(1).strip() for match in re.finditer(r"\.With\(([^)]*)\)", receiver_name))
                         if field_name == "Handle":
                             values = values[1:]
-                        route_middleware.extend(go_source[item.start_byte:item.end_byte].decode(errors="replace") for item in values[1:-1])
+                        # gin/chi/fiber: middleware sits between the path and the final handler; echo: after the handler
+                        trailing = values[2:] if framework == "echo" else values[1:-1]
+                        route_middleware.extend(go_source[item.start_byte:item.end_byte].decode(errors="replace") for item in trailing)
                         route_middleware = list(dict.fromkeys(route_middleware))
                         break
                 metadata = _endpoint_handler_metadata(node, handler_source, middleware=route_middleware, route_node=node)
@@ -7504,6 +7683,7 @@ def _enrich_additional_framework_metadata(endpoints: list[dict], repo_path: Path
                     for value in attrs:
                         value = re.sub(r"typeof\s*\([^)]*\)", "", value)
                         statuses.update(int(code) for code in re.findall(r"(?:Status(?:Code)?|ProducesResponseType)\s*\([^)]*?(\d{3})\s*\)", value))
+                        statuses.update(int(code) for code in re.findall(r"\bProducesResponseType\s*\([^)]*?\bStatus(\d{3})[A-Za-z]*", value))
                     metadata["middleware"] = list(dict.fromkeys(metadata.get("middleware", []) + attrs))
                     metadata["auth"] = {"evidence": auth, "source": "ASP.NET authorization attribute"} if auth else None
                     metadata["status_codes"] = sorted(statuses | set(metadata.get("status_codes", [])))
@@ -7526,7 +7706,12 @@ def _enrich_additional_framework_metadata(endpoints: list[dict], repo_path: Path
                     if framework == "micronaut":
                         annotations = _java_auth_annotations(node, handler_source)
                     else:
-                        annotation_source = handler_source[:2500].decode(errors="replace")
+                        # the method's own attributes plus the controller class's (header up to its body); never the rest of the file
+                        owner = node.parent
+                        while owner is not None and owner.type not in ("class_declaration", "program"):
+                            owner = owner.parent
+                        class_header = handler_source[owner.start_byte:owner.start_byte + (handler_source[owner.start_byte:owner.end_byte].find(b"{") if owner.type == "class_declaration" else 0)] if owner is not None and owner.type == "class_declaration" else b""
+                        annotation_source = (class_header + b"\n" + handler_source[node.start_byte:node.end_byte][:2500]).decode(errors="replace")
                         annotations = re.findall(r"(?:@(?:Secured|RolesAllowed|PreAuthorize|IsGranted|Security)\s*\([^\n]*\)|#\[\s*(?:IsGranted|Security)\s*\([^\n]*\])", annotation_source)
                     policy = [value for value in annotations if re.search(r"Secured|RolesAllowed|PreAuthorize|IsGranted|Security", value)]
                     if policy:
@@ -7585,15 +7770,18 @@ def _enrich_additional_framework_metadata(endpoints: list[dict], repo_path: Path
             line = max(1, int(endpoint.get("line") or 1))
             context = "\n".join(lines[max(0, line - 4):min(len(lines), line + 4)])
             if framework == "laravel":
-                middleware = re.findall(r"(?:->|::)middleware\s*\(\s*['\"]([^'\"]+)['\"]", context)
-                middleware += re.findall(r"(?:->|::)middleware\s*\(\s*\[([^\]]+)\]", context)
-                middleware += re.findall(r"->middleware\s*\(\s*\[([^\]]+)\]", context)
-                middleware = [part.strip(" '\\\"") for value in middleware for part in value.split(",")]
+                middleware = []
                 route_tree = roots.get(rel, (None, None))[1]
-                if route_tree is not None:
-                    route_call = next((node for node in _walk_tree(route_tree) if node.start_point[0] + 1 == line and node.type in ("scoped_call_expression", "member_call_expression")), None)
+                if route_tree is not None and route_source is not None:
+                    route_call = next((node for node in _walk_tree(route_tree) if node.start_point[0] + 1 == line and _laravel_is_route_verb(node, route_source)), None)
                     if route_call is not None:
+                        middleware.extend(_laravel_route_chain_middleware(route_call, route_source))
                         middleware.extend(_laravel_group_middleware(route_call, route_source))
+                        # a closure handler (`fn () => response('ok', 200)`) states its status in the route file itself
+                        closure = next((c for c in _walk_tree(route_call) if c.type in ("arrow_function", "anonymous_function", "anonymous_function_creation_expression")), None)
+                        if closure is not None:
+                            closure_meta = _endpoint_handler_metadata(closure, route_source, route_node=route_call)
+                            endpoint["status_codes"] = sorted(set(endpoint.get("status_codes", [])) | set(closure_meta.get("status_codes", [])))
                 if middleware:
                     endpoint["middleware"] = list(dict.fromkeys(endpoint.get("middleware", []) + middleware))
                     auth = [value for value in middleware if _is_auth_related_evidence(value)]
@@ -7634,6 +7822,50 @@ def _enrich_additional_framework_metadata(endpoints: list[dict], repo_path: Path
                         evidence = list(dict.fromkeys(existing.get("evidence", []) + auth))
                         source = "Rails route constraint and controller callback" if existing else "Rails route constraint"
                         endpoint["auth"] = {"evidence": evidence, "source": source}
+
+
+def _enrich_django_view_metadata(endpoints: list[dict], repo_path: Path, source_paths: list[Path], parser: Parser) -> None:
+    """Metadata of Django function views declared in another module (`path("me/", views.me)`): the decorators on the view
+    (`@permission_classes([IsAuthenticated])`, `@login_required`), its status codes and its signature types."""
+    wanted = [e for e in endpoints if e.get("framework") == "django" and "." in str(e.get("handler") or "") and e.get("handler_end_line") is None]
+    if not wanted:
+        return
+    by_stem: dict[str, list[Path]] = {}
+    for path in source_paths:
+        if path.suffix == ".py":
+            by_stem.setdefault(path.stem, []).append(path)
+    parsed: dict[Path, tuple[bytes, Node]] = {}
+    for endpoint in wanted:
+        module, _, function = str(endpoint["handler"]).rpartition(".")
+        candidates = by_stem.get(module.rsplit(".", 1)[-1], [])
+        route_dir = Path(endpoint.get("file", "")).parent
+        near = [p for p in candidates if _rel(repo_path, p).startswith(str(route_dir) + "/") or route_dir == Path(".")] or candidates
+        if len(near) != 1:
+            continue
+        view_file = near[0]
+        if view_file not in parsed:
+            data = read_bytes_or_none(view_file)
+            if data is None:
+                continue
+            parsed[view_file] = (data, parser.parse(data).root_node)
+        data, root = parsed[view_file]
+        definitions = [n for n in root.children if (n.type == "function_definition" or (n.type == "decorated_definition" and n.child_by_field_name("definition") is not None))
+                       and (n.child_by_field_name("definition") or n).child_by_field_name("name") is not None
+                       and data[(n.child_by_field_name("definition") or n).child_by_field_name("name").start_byte:(n.child_by_field_name("definition") or n).child_by_field_name("name").end_byte].decode(errors="replace") == function]
+        if len(definitions) != 1:
+            continue
+        wrapper = definitions[0]
+        definition = wrapper.child_by_field_name("definition") or wrapper
+        metadata = _endpoint_handler_metadata(definition, data, route_node=wrapper)
+        decorators = [data[c.start_byte:c.end_byte].decode(errors="replace") for c in wrapper.children if c.type == "decorator"] if wrapper.type == "decorated_definition" else []
+        metadata["middleware"] = list(dict.fromkeys(metadata.get("middleware", []) + decorators))
+        for key in ("handler_end_line", "docstring", "request_type", "response_type"):
+            if metadata.get(key) is not None and endpoint.get(key) is None:
+                endpoint[key] = metadata[key]
+        endpoint["status_codes"] = sorted(set(endpoint.get("status_codes", [])) | set(metadata.get("status_codes", [])))
+        endpoint["middleware"] = list(dict.fromkeys(endpoint.get("middleware", []) + metadata["middleware"]))
+        if endpoint.get("auth") is None and metadata.get("auth"):
+            endpoint["auth"] = metadata["auth"]
 
 
 def _enrich_spring_advice_statuses(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
@@ -8437,12 +8669,28 @@ def map_api_endpoints(
 
     _enrich_additional_framework_metadata(endpoints, repo_path, source_paths, parsers)
     _enrich_fastapi_inherited_dependencies(endpoints, repo_path, source_paths, parsers["py"])
+    _enrich_django_view_metadata(endpoints, repo_path, source_paths, parsers["py"])
     _enrich_spring_advice_statuses(endpoints, repo_path, source_paths)
 
     for endpoint in endpoints:
         endpoint["is_test"] = _looks_like_test_path(endpoint.get("file", ""))
         endpoint.setdefault("protocol", "http")
         endpoint.setdefault("confidence", "inferred" if endpoint.get("unresolved") or endpoint.get("note") else "matched")
+        if endpoint.get("middleware"):
+            policy, evidence = _framework_auth_policy(endpoint["middleware"])
+            if policy is not None:
+                auth = endpoint.get("auth")
+                if isinstance(auth, dict):
+                    if auth.get("required") is None:
+                        auth["required"] = policy
+                else:
+                    endpoint["auth"] = {"evidence": [_canonical_middleware([e])[0] if _canonical_middleware([e]) else str(e) for e in evidence],
+                                        "source": "framework authorization construct", "required": policy}
+            endpoint["middleware"] = _canonical_middleware(endpoint["middleware"])
+            if endpoint["middleware"]:
+                (endpoint.get("field_provenance") or {}).get("middleware", {}).update({"evidence": endpoint["middleware"]})
+            else:
+                (endpoint.get("field_provenance") or {}).pop("middleware", None)
         for field, normalise in (("request_type", _payload_request_type), ("response_type", _response_body_type)):
             if endpoint.get(field):
                 cleaned = normalise(endpoint[field])
