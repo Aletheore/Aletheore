@@ -1,5 +1,5 @@
 from aletheore.call_edges import CallEdge, CallGraph
-from aletheore.sca_reachability import annotate_sca_reachability
+from aletheore.sca_reachability import annotate_sca_reachability, _reachable_functions
 from aletheore.vulnerabilities import _go_affected_imports
 
 
@@ -126,3 +126,18 @@ def test_go_platform_scoped_symbol_is_conditionally_reachable(tmp_path):
     reachability = result["findings"][0]["reachability"]
     assert reachability["status"] == "conditionally_reachable"
     assert reachability["platform_constraints"] == [{"goos": ["linux"], "goarch": []}]
+
+
+def test_only_package_main_and_unique_route_handlers_are_graph_roots():
+    functions = [
+        {"file": "lib.go", "name": "main", "kind": "function_declaration", "package": "lib"},
+        {"file": "web.go", "name": "Service.serve", "kind": "method_declaration", "package": "web"},
+        {"file": "web.go", "name": "Other.serve", "kind": "method_declaration", "package": "web"},
+    ]
+
+    reached, reason = _reachable_functions(
+        CallGraph(), functions, [{"file": "web.go", "handler": "serve", "path": "/"}]
+    )
+
+    assert reached == set()
+    assert reason.startswith("No Go main or uniquely mapped route handler")

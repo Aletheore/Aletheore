@@ -69,6 +69,11 @@ def _go_external_calls(repo_path: Path) -> tuple[list[dict], list[dict], list[di
         if tree.root_node.has_error:
             scan_skips.append({"path": relative, "reason": "Go source did not parse cleanly"})
             continue
+        package_name = None
+        package_clause = next((node for node in tree.root_node.named_children if node.type == "package_clause"), None)
+        package_node = package_clause.named_children[-1] if package_clause and package_clause.named_children else None
+        if package_node is not None:
+            package_name = _text(source, package_node)
         imports: dict[str, str] = {}
         for node in tree.root_node.named_children:
             if node.type != "import_declaration":
@@ -96,7 +101,13 @@ def _go_external_calls(repo_path: Path) -> tuple[list[dict], list[dict], list[di
             if function_name is None:
                 stack.extend(reversed(node.children))
                 continue
-            functions.append({"file": relative, "name": function_name, "line": node.start_point[0] + 1})
+            functions.append({
+                "file": relative,
+                "name": function_name,
+                "line": node.start_point[0] + 1,
+                "kind": node.type,
+                "package": package_name,
+            })
             body = node.child_by_field_name("body")
             if body is not None:
                 work = [body]
@@ -137,7 +148,13 @@ def _reachable_functions(
         target = (edge.callee_file, edge.callee)
         if source in known and target in known:
             adjacency.setdefault(source, set()).add(target)
-    roots = {node for node in known if node[1] == "main"}
+    roots = {
+        (row["file"], row["name"])
+        for row in functions
+        if row.get("kind") == "function_declaration"
+        and row.get("package") == "main"
+        and row.get("name") == "main"
+    }
     for endpoint in endpoints:
         if not isinstance(endpoint, dict):
             continue
@@ -145,7 +162,11 @@ def _reachable_functions(
         if not isinstance(file_path, str) or not isinstance(handler, str):
             continue
         terminal = re.split(r"[.#:]", handler)[-1]
-        roots.update(node for node in known if node[0] == file_path and node[1].split(".")[-1] == terminal)
+        route_matches = [
+            node for node in known if node[0] == file_path and node[1].split(".")[-1] == terminal
+        ]
+        if len(route_matches) == 1:
+            roots.add(route_matches[0])
     if not roots:
         return set(), "No Go main or uniquely mapped route handler was found as a graph root"
     reached = set(roots)
