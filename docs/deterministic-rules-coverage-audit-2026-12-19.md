@@ -1372,3 +1372,12 @@ The Kotlin XSS rule now also tracks Ktor text-body and form-parameter values
 into `respondText(..., ContentType.Text.Html, ...)`. A targeted real-engine scan
 reported the three marked unsafe flows and no finding in the sanitizer-control
 file, with zero scan errors. This retains the HTML response content-type guard.
+
+### Swift Vapor request-body sources
+
+The Swift SQL injection, SSRF, path-traversal, and XSS rules now model strings
+decoded from Vapor request content. Positive and safe controls cover bound SQL,
+fixed destinations and paths, and HTML-cleaned responses. Vapor documents
+`req.content.decode(MyPayload.self)` as its synchronous request-body decoding
+API ([upgrade guide](https://docs.vapor.codes/upgrading/)). This models string
+bodies; it does not claim to track fields of arbitrary decoded structs.

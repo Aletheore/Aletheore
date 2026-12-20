@@ -1,0 +1,39 @@
+func sqlBody(_ req: Request, db: Database) throws {
+    let name = try req.content.decode(String.self)
+    let sql = "SELECT * FROM accounts WHERE name = '\(name)'"
+    // ruleid-next-line: sql-injection-swift-hint
+    db.execute(sql)
+
+    // ok: sql-injection-swift-hint
+    db.query("SELECT * FROM accounts WHERE name = ?", [name])
+}
+
+func ssrfBody(_ req: Request) throws {
+    let target = try req.content.decode(String.self)
+    let url = URL(string: target)!
+    // ruleid-next-line: ssrf-swift-hint
+    URLSession.shared.dataTask(with: url) { _, _, _ in }.resume()
+
+    // ok: ssrf-swift-hint
+    URLSession.shared.dataTask(with: URL(string: "https://api.example.test/status")!) { _, _, _ in }.resume()
+}
+
+func pathBody(_ req: Request) throws {
+    let path = try req.content.decode(String.self)
+    // ruleid-next-line: path-traversal-swift-hint
+    FileManager.default.contents(atPath: path)
+
+    // ok: path-traversal-swift-hint
+    FileManager.default.contents(atPath: "/srv/data/report.txt")
+}
+
+func xssBody(_ req: Request) throws -> Response {
+    let body = try req.content.decode(String.self)
+    return Response(status: .ok, headers: ["Content-Type": "text/html"], body: .init(string: body)) // ruleid: swift-xss-taint
+}
+
+func xssBodyEscaped(_ req: Request) throws -> Response {
+    let body = try req.content.decode(String.self)
+    let cleaned = try SwiftSoup.clean(body, "", Safelist.basic())
+    return Response(status: .ok, headers: ["Content-Type": "text/html"], body: .init(string: cleaned)) // ok: swift-xss-taint
+}

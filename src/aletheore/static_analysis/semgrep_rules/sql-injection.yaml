@@ -917,6 +917,7 @@ rules:
       - pattern-either:
           - pattern: CommandLine.arguments[$INDEX]
           - pattern: $REQ.queryParameters[$KEY]
+          - pattern: try $REQ.content.decode(String.self)
     pattern-sinks:
       - pattern-either:
           - pattern: $DB.query($SQL)

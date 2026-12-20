@@ -17,6 +17,7 @@ rules:
       - pattern-either:
           - pattern: 'try $REQUEST.query.get(String.self, at: ...)'
           - pattern: try $REQUEST.parameters.get(...)
+          - pattern: try $REQUEST.content.decode(String.self)
     pattern-sinks:
       - pattern: 'Response(..., headers: ["Content-Type": "text/html"], body: .init(string: $DATA), ...)'
     pattern-sanitizers:
