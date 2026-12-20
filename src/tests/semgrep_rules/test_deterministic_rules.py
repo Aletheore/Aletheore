@@ -2077,6 +2077,18 @@ def test_all_deterministic_rules_match_only_their_marked_lines(tmp_path):
     )
     assert payload["errors"] == []
 
+    # These are production result filters, not hypothetical sanitizer models:
+    # Semgrep cannot prove the resolved Python path and Java constant-branch
+    # conditions on its own. Apply the same conservative post-filters used by
+    # check_semgrep before comparing effective findings with fixture markers.
+    from aletheore.static_analysis.semgrep_scanner import (
+        _filter_proven_dead_java_sql_findings,
+        _filter_proven_python_path_containment_findings,
+    )
+
+    payload["results"] = _filter_proven_dead_java_sql_findings(payload["results"], scan_fixtures)
+    payload["results"] = _filter_proven_python_path_containment_findings(payload["results"], scan_fixtures)
+
     sql_dynamic_rule_ids = {
         "sql-injection-dynamic-sql-execute-immediate-hint",
         "sql-injection-dynamic-sql-exec-concat-hint",

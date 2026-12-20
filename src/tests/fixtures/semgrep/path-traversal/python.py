@@ -60,3 +60,10 @@ if os.path.commonpath([root, candidate]) == root:
 safe_relative = Path(root).resolve().joinpath(request.args.get("path")).resolve().relative_to(Path(root).resolve())
 # ok: path-traversal-python-hint
 open(safe_relative)
+
+# A resolved candidate compared with the resolved root also proves containment.
+resolved_root = Path(root).resolve()
+resolved_candidate = (resolved_root / request.args.get("path")).resolve()
+if os.path.commonpath([str(resolved_root), str(resolved_candidate)]) == str(resolved_root):
+    # ok: path-traversal-python-hint
+    open(resolved_candidate)

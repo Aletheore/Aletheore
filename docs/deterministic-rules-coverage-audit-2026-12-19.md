@@ -1823,7 +1823,11 @@ reassignment. A bare `.resolve()` does not count as containment. Alias-heavy,
 cross-function, branch-conditional, and otherwise ambiguous cases remain
 hints. Twelve helper tests and the scanner integration regression passed;
 scanner tests still emit the local warning about absent pytest timeout-plugin
-options.
+options. The all-rule marked-line replay now applies the same Java SQL and
+Python path-containment post-filters as the production scanner, and a resolved
+`commonpath` positive control remains quiet while the unresolved lexical check
+stays marked as a finding. The full marked-line replay passed (1 test, 115.65
+seconds), with Ruff and `git diff --check` clean.
 
 ### Route-reachable request taint promotion (2026-12-20)
 
