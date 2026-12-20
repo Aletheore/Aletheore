@@ -9,12 +9,13 @@ evidence.
 from __future__ import annotations
 
 import csv
-import io
 import re
 from collections import defaultdict, deque
+from itertools import chain
 from pathlib import Path
 
 _MAX_CPG_NODES = 1_000_000
+_MAX_CPG_EDGES = 4_000_000
 _MAX_FLOW_PATHS = 500
 _PYTHON_REQUEST_SOURCE = re.compile(
     r"\b(?:request|req)\.(?:args|form|values|GET|POST|query_params|path_params)\b"
@@ -25,13 +26,16 @@ _PYTHON_ROUTE_DECORATOR = re.compile(r"@\s*[\w.]+\.(?:route|get|post|put|patch|d
 _PYTHON_ROUTE_PARAMETER = re.compile(r"(?:<(?:(?:\w+):)?(?P<flask>\w+)>|\{(?P<fastapi>\w+)\})")
 
 
+class CPGExportLimitExceeded(RuntimeError):
+    """Joern CSV output exceeds the bounded in-memory graph model."""
+
+
 def _rows(data_path: Path, header_path: Path):
     """Read Joern's Neo4j CSV pair without assuming property order."""
     if not data_path.exists() or not header_path.exists():
         return
-    header = header_path.read_text(encoding="utf-8")
-    data = data_path.read_text(encoding="utf-8")
-    yield from csv.DictReader(io.StringIO(header + data))
+    with header_path.open(encoding="utf-8", newline="") as header, data_path.open(encoding="utf-8", newline="") as data:
+        yield from csv.DictReader(chain(header, data))
 
 
 def _property_name(name: str) -> str:
@@ -48,6 +52,7 @@ def extract_python_request_sql_flows(export_dir: Path, repo_path: Path) -> list[
     nodes: dict[str, dict] = {}
     edge_rows: dict[str, list[tuple[str, str]]] = defaultdict(list)
     arguments: dict[str, list[str]] = defaultdict(list)
+    edge_count = 0
 
     for data_path in export_dir.rglob("nodes_*_data.csv"):
         header_path = data_path.with_name(data_path.name.replace("_data.csv", "_header.csv"))
@@ -56,7 +61,7 @@ def extract_python_request_sql_flows(export_dir: Path, repo_path: Path) -> list[
             if not node_id:
                 continue
             if len(nodes) >= _MAX_CPG_NODES and node_id not in nodes:
-                return []
+                raise CPGExportLimitExceeded(f"Joern CPG node count exceeded {_MAX_CPG_NODES}")
             node = {_property_name(key): value for key, value in raw.items()}
             nodes.setdefault(node_id, node)
 
@@ -70,12 +75,18 @@ def extract_python_request_sql_flows(export_dir: Path, repo_path: Path) -> list[
                 start, end = row.get(":START_ID"), row.get(":END_ID")
                 if start and end:
                     edge_rows[edge_type].append((start, end))
+                    edge_count += 1
+                    if edge_count > _MAX_CPG_EDGES:
+                        raise CPGExportLimitExceeded(f"Joern CPG edge count exceeded {_MAX_CPG_EDGES}")
     for data_path in export_dir.rglob("edges_ARGUMENT_data.csv"):
         header_path = data_path.with_name("edges_ARGUMENT_header.csv")
         for row in _rows(data_path, header_path) or ():
             start, end = row.get(":START_ID"), row.get(":END_ID")
             if start and end:
                 arguments[start].append(end)
+                edge_count += 1
+                if edge_count > _MAX_CPG_EDGES:
+                    raise CPGExportLimitExceeded(f"Joern CPG edge count exceeded {_MAX_CPG_EDGES}")
 
     methods_by_full_name: dict[str, set[str]] = defaultdict(set)
     formal_by_method: dict[str, list[tuple[int, str]]] = defaultdict(list)
@@ -318,6 +329,177 @@ def extract_python_request_sql_flows(export_dir: Path, repo_path: Path) -> list[
                 "sink": locations[-1],
                 "confidence": "matched",
                 "evidence_type": "static",
+            })
+            if len(output) >= _MAX_FLOW_PATHS:
+                break
+        if len(output) >= _MAX_FLOW_PATHS:
+            break
+    return output
+
+
+def extract_java_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dict]:
+    """Extract narrow Java servlet-to-SQL flows crossing a resolved method call."""
+    nodes: dict[str, dict] = {}
+    edges: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    arguments: dict[str, list[str]] = defaultdict(list)
+    edge_count = 0
+    for data_path in export_dir.rglob("nodes_*_data.csv"):
+        header = data_path.with_name(data_path.name.replace("_data.csv", "_header.csv"))
+        for row in _rows(data_path, header) or ():
+            node_id = row.get(":ID")
+            if node_id and len(nodes) >= _MAX_CPG_NODES and node_id not in nodes:
+                raise CPGExportLimitExceeded(f"Joern CPG node count exceeded {_MAX_CPG_NODES}")
+            if node_id:
+                nodes.setdefault(node_id, {_property_name(key): value for key, value in row.items()})
+    for kind in ("AST", "REACHING_DEF", "ARGUMENT"):
+        for data_path in export_dir.rglob(f"edges_{kind}_data.csv"):
+            header = data_path.with_name(f"edges_{kind}_header.csv")
+            for row in _rows(data_path, header) or ():
+                start, end = row.get(":START_ID"), row.get(":END_ID")
+                if not start or not end:
+                    continue
+                edges[kind].append((start, end))
+                edge_count += 1
+                if edge_count > _MAX_CPG_EDGES:
+                    raise CPGExportLimitExceeded(f"Joern CPG edge count exceeded {_MAX_CPG_EDGES}")
+                if kind == "ARGUMENT":
+                    arguments[start].append(end)
+    methods: dict[str, set[str]] = defaultdict(set)
+    formals: dict[str, list[tuple[int, str]]] = defaultdict(list)
+    ast_children: dict[str, list[str]] = defaultdict(list)
+    for parent, child in edges["AST"]:
+        ast_children[parent].append(child)
+        method, parameter = nodes.get(parent, {}), nodes.get(child, {})
+        if method.get(":LABEL") == "METHOD" and parameter.get(":LABEL") == "METHOD_PARAMETER_IN":
+            try:
+                formals[method.get("FULL_NAME", "")].append((int(parameter.get("INDEX", "0")), child))
+            except ValueError:
+                pass
+    for node_id, node in nodes.items():
+        if node.get(":LABEL") == "METHOD" and node.get("FULL_NAME"):
+            methods[node["FULL_NAME"]].add(node_id)
+    flow_edges = list(edges["REACHING_DEF"])
+    for call_id, call in nodes.items():
+        if call.get(":LABEL") != "CALL":
+            continue
+        full_name = call.get("METHOD_FULL_NAME", "")
+        if len(methods.get(full_name, ())) != 1:
+            continue
+        for argument_id in set(arguments.get(call_id, ())):
+            try:
+                index = int(nodes.get(argument_id, {}).get("ARGUMENT_INDEX", "0"))
+            except ValueError:
+                continue
+            matches = [param for param_index, param in formals.get(full_name, ()) if param_index == index]
+            if len(matches) == 1:
+                flow_edges.append((argument_id, matches[0]))
+    reverse: dict[str, list[str]] = defaultdict(list)
+    for start, end in flow_edges:
+        reverse[end].append(start)
+
+    sources = {
+        node_id for node_id, node in nodes.items()
+        if node.get(":LABEL") == "CALL"
+        and node.get("NAME", "") in {
+            "getParameter", "getParameterValues", "getParameterMap", "getParameterNames",
+            "getHeader", "getHeaders", "getQueryString", "getRequestURI", "getPathInfo", "getServletPath",
+        }
+        and (
+            "HttpServletRequest." in node.get("METHOD_FULL_NAME", "")
+            or "HttpServletRequestWrapper." in node.get("METHOD_FULL_NAME", "")
+        )
+    }
+    sink_names = {"execute", "executeQuery", "executeUpdate", "addBatch", "prepareStatement", "prepareCall"}
+    sinks: list[tuple[str, str]] = []
+    for call_id, call in nodes.items():
+        full_name = call.get("METHOD_FULL_NAME", "")
+        is_sql_api = (
+            full_name.startswith(("java.sql.Statement.", "java.sql.Connection."))
+            or ".JdbcTemplate." in full_name
+            or ".EntityManager." in full_name
+            or ".Session." in full_name
+        )
+        if call.get(":LABEL") != "CALL" or call.get("NAME", "") not in sink_names or not is_sql_api:
+            continue
+        for argument_id in set(arguments.get(call_id, ())):
+            if nodes.get(argument_id, {}).get("ARGUMENT_INDEX") == "1":
+                sinks.append((call_id, argument_id))
+
+    file_by_method: dict[str, str] = {}
+    for data_path in export_dir.rglob("nodes_METHOD_data.csv"):
+        header = data_path.with_name("nodes_METHOD_header.csv")
+        for row in _rows(data_path, header) or ():
+            method_id = row.get(":ID")
+            filename = next((value for key, value in row.items() if _property_name(key) == "FILENAME"), "")
+            if method_id and filename:
+                file_by_method[method_id] = filename
+    file_by_node: dict[str, str] = {}
+    for method_id, filename in file_by_method.items():
+        pending, seen = [method_id], set()
+        while pending:
+            current = pending.pop()
+            if current in seen:
+                continue
+            seen.add(current)
+            file_by_node.setdefault(current, filename)
+            pending.extend(ast_children.get(current, ()))
+
+    def location(node_id: str) -> dict | None:
+        node = nodes.get(node_id, {})
+        filename = node.get("FILENAME") or file_by_node.get(node_id)
+        if not filename:
+            return None
+        path = Path(filename)
+        if not path.is_absolute():
+            path = repo_path / path
+        try:
+            relative = path.resolve().relative_to(repo_path.resolve()).as_posix()
+        except (OSError, ValueError):
+            return None
+        try:
+            line = int(node.get("LINE_NUMBER", "0"))
+        except ValueError:
+            line = 0
+        result = {"file": relative, "message": str(node.get("CODE", ""))[:1000]}
+        if line > 0:
+            result["line"] = line
+        return result
+
+    output: list[dict] = []
+    for _sink_call, sink_argument in sinks:
+        queue = deque([sink_argument])
+        next_node: dict[str, str | None] = {sink_argument: None}
+        found: list[str] = []
+        while queue and len(next_node) <= _MAX_CPG_NODES:
+            current = queue.popleft()
+            if current in sources:
+                found.append(current)
+            for predecessor in reverse.get(current, ()):
+                if predecessor not in next_node:
+                    next_node[predecessor] = current
+                    queue.append(predecessor)
+        seen: set[tuple[str, int | None]] = set()
+        for source_id in found:
+            chain = [source_id]
+            while chain[-1] != sink_argument and next_node.get(chain[-1]) is not None:
+                chain.append(next_node[chain[-1]])
+            locations = [location(node_id) for node_id in chain]
+            if len(locations) < 2 or any(item is None for item in locations):
+                continue
+            locations = [item for item in locations if item is not None]
+            if not any(item["file"] != locations[0]["file"] for item in locations[1:]):
+                continue
+            identity = (locations[0]["file"], locations[0].get("line"))
+            if identity in seen:
+                continue
+            seen.add(identity)
+            output.append({
+                "tool": "joern", "rule_id": "java-cross-file-sql-injection",
+                "rule_name": "Servlet request input reaches SQL text across files",
+                "level": "warning",
+                "message": "Servlet request input reaches SQL text through a resolved cross-file call path.",
+                "source": locations[0], "hops": locations[1:-1], "sink": locations[-1],
+                "confidence": "matched", "evidence_type": "static",
             })
             if len(output) >= _MAX_FLOW_PATHS:
                 break

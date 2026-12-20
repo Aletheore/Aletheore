@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from aletheore.static_analysis import joern_crossfile_taint
 from aletheore.static_analysis.joern_scanner import check_joern
 
 
@@ -116,4 +117,90 @@ def test_joern_python_fastapi_and_django_parameters_reach_cross_file_sql(tmp_pat
     sources = [path["source"] for path in result["dataflow_paths"]]
     assert len(sources) == 3
     assert all(source["file"] == "app.py" for source in sources)
+
+
+def test_joern_java_servlet_input_reaches_cross_file_sql_but_not_bound_value(tmp_path):
+    repo = tmp_path / "java-cross-file"
+    repo.mkdir()
+    (repo / "Controller.java").write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "class Controller {\n"
+        "  void handle(HttpServletRequest request) {\n"
+        "    Database.run(request.getParameter(\"id\"));\n"
+        "    Database.fetch(request.getParameter(\"id\"));\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (repo / "Database.java").write_text(
+        "class Database {\n"
+        "  static void run(String value) throws Exception {\n"
+        "    java.sql.Statement stmt = getStatement();\n"
+        "    stmt.execute(\"SELECT * FROM items WHERE id = \" + value);\n"
+        "  }\n"
+        "  static void fetch(String value) throws Exception {\n"
+        "    java.sql.PreparedStatement stmt = getConnection().prepareStatement(\"SELECT * FROM items WHERE id = ?\");\n"
+        "    stmt.setString(1, value);\n"
+        "    stmt.execute();\n"
+        "  }\n"
+        "  static java.sql.Statement getStatement() { return null; }\n"
+        "  static java.sql.Connection getConnection() { return null; }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+
+    result = check_joern(repo, timeout=120)
+    assert result["checked"], result["reason"]
+    assert len(result["dataflow_paths"]) == 1
+    flow = result["dataflow_paths"][0]
+    assert flow["source"]["file"] == "Controller.java"
+    assert flow["sink"]["file"] == "Database.java"
+    assert "SELECT" in flow["sink"]["message"]
+    assert result["findings"][0]["hint"] is True
+
+
+def test_joern_combines_python_and_java_cross_file_paths(tmp_path):
+    repo = tmp_path / "mixed-language-cross-file"
+    repo.mkdir()
+    (repo / "app.py").write_text(
+        "from flask import request\n"
+        "from py_db import run_query\n"
+        "def handler():\n"
+        "    run_query(request.args.get('id'))\n",
+        encoding="utf-8",
+    )
+    (repo / "py_db.py").write_text(
+        "def run_query(value):\n"
+        "    cursor.execute('SELECT * FROM items WHERE id = ' + value)\n",
+        encoding="utf-8",
+    )
+    (repo / "Controller.java").write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "class Controller { void handle(HttpServletRequest request) { Database.run(request.getParameter(\"id\")); } }\n",
+        encoding="utf-8",
+    )
+    (repo / "Database.java").write_text(
+        "class Database { static void run(String value) throws Exception {\n"
+        "  java.sql.Statement stmt = getStatement();\n"
+        "  stmt.execute(\"SELECT * FROM items WHERE id = \" + value);\n"
+        "} static java.sql.Statement getStatement() { return null; } }\n",
+        encoding="utf-8",
+    )
+
+    result = check_joern(repo, timeout=120)
+    assert result["checked"], result["reason"]
+    assert set(result["analyzed_languages"]) == {"Python", "Java"}
+    assert len(result["dataflow_paths"]) == 2
+    assert {path["source"]["file"] for path in result["dataflow_paths"]} == {"app.py", "Controller.java"}
+
+
+def test_java_cpg_limit_is_reported_instead_of_returning_a_clean_empty_result(tmp_path, monkeypatch):
+    export = tmp_path / "cpg-export"
+    export.mkdir()
+    (export / "nodes_METHOD_header.csv").write_text(":ID,:LABEL\n", encoding="utf-8")
+    (export / "nodes_METHOD_data.csv").write_text("1,METHOD\n2,METHOD\n", encoding="utf-8")
+    monkeypatch.setattr(joern_crossfile_taint, "_MAX_CPG_NODES", 1)
+
+    with pytest.raises(joern_crossfile_taint.CPGExportLimitExceeded, match="node count exceeded"):
+        joern_crossfile_taint.extract_java_request_sql_flows(export, tmp_path)
 

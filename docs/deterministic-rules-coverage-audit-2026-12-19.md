@@ -1731,22 +1731,14 @@ code graph is used for bounded route reachability annotations and for marking
 findings in graph-unreachable modules as hints. Those features provide context
 for findings but do not propagate taint across calls.
 
-The optional Joern integration also does not yet close this gap across the
-execution, and its other custom query is a Go cache-trust check. Joern 4.0.631
-is installed at `/Users/arihantkaul/bin/joern/joern-cli`; its frontend list
-includes the supported scanner languages, and `joern-parse` successfully built
-a Python CPG for a two-file request-to-SQL fixture. Query execution is still
-unverified: the repository's Go query, Joern's bundled `list-funcs.sc`, and a
-trivial `println` script all fail with `Error during compilation: null` under
-the installed launcher. The same bundled script fails with both Temurin JDK
-21.0.11 and 25.0.4, which rules out a single-runtime-version workaround in
-this environment. This also fails before any query-specific code runs, so no
-cross-file finding is enabled. The next engine work needs to resolve the
-Joern script-runner failure, then run language-specific source/sink models
-against multi-file vulnerable/fixed fixtures before any new cross-file finding
-is surfaced. Joern's [documented frontends](https://docs.joern.io/frontends/)
-can guide staged coverage, but frontend availability alone does not establish
-working query execution.
+Joern script execution fails before query code runs in this environment, so
+the scanner instead uses Joern's working parse/export commands and reads the
+CSV CPG directly. Python cross-file route-to-SQL checks are covered below;
+Java servlet-to-SQL coverage is now implemented as well. Both remain opt-in,
+bounded, LOW-confidence hints and require real-project held-out evaluation
+before any promotion. Go continues to use its custom Joern query. The
+supported-language frontend list alone does not establish cross-file coverage
+for the other supported languages.
 
 Rule maturity remains a separate requirement. LOW-confidence INFO hints stay
 non-blocking; neither planted vulnerability corpora nor development snapshots
@@ -1901,8 +1893,19 @@ locations. Live Joern fixtures cover each framework, an aliased two-file SQL
 sink, a bound-parameter control, a reassigned-view-parameter control, and
 multiple flows converging on one sink. Cross-file findings remain LOW
 confidence hints; this is not held-out precision evidence. Focused Joern and
-scanner tests passed (22 tests), and the broader deterministic, taint, Java
-precision, path-containment and dependency regression set passed (173 tests).
+scanner tests passed (22 tests) at this stage.
+
+### Java Joern cross-file request-to-SQL flows (2026-12-20)
+
+The same bounded CSV CPG path now supports Java servlet request values passed
+across files into JDBC, Spring JDBC, JPA, and Hibernate SQL sinks. Java and
+Python findings are combined when both languages occur in a repository. Live
+Joern fixtures cover an unsafe two-file servlet flow, a bound-parameter
+control, mixed Java/Python flows, and explicit CPG node-limit handling.
+Cross-file findings remain LOW-confidence hints. The focused Joern/scanner
+suite passed 25 tests. The broader deterministic, taint, Java precision,
+path-containment and dependency regression suite is being rerun with this
+addition.
 
 ### OWASP Java SQL precision after proof-based filtering (2026-12-20)
 

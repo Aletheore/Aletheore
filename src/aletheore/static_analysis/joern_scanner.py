@@ -68,8 +68,34 @@ def check_joern(repo_path: Path, timeout: int = DEFAULT_JOERN_TIMEOUT_SECONDS) -
             for language, patterns in _JOERN_SOURCE_GLOBS.items()
             if any(has_real_file(repo_path, pattern) for pattern in patterns)
         ]
-        if present == ["Python"]:
-            return _check_joern_python(repo_path, timeout)
+        requested = [language for language in present if language in {"Python", "Java"}]
+        if requested:
+            results = [
+                _check_joern_python(repo_path, timeout) if language == "Python"
+                else _check_joern_java(repo_path, timeout)
+                for language in requested
+            ]
+            paths = [path for result in results for path in result.get("dataflow_paths", [])]
+            findings = [finding for result in results for finding in result.get("findings", [])]
+            analyzed = [
+                language for language, result in zip(requested, results)
+                if result.get("checked") is True
+            ]
+            skipped = [language for language in present if language not in analyzed]
+            reasons = [str(result["reason"]) for result in results if result.get("reason")]
+            unsupported = [language for language in present if language not in {"Python", "Java"}]
+            if unsupported:
+                reasons.append("cross-file Joern taint is not implemented for " + ", ".join(unsupported))
+            if paths:
+                _store_dataflow_paths(repo_path, paths)
+            return {
+                "checked": not skipped,
+                "reason": "; ".join(reasons) or None,
+                "findings": findings,
+                "dataflow_paths": paths,
+                "analyzed_languages": analyzed,
+                "skipped_languages": skipped,
+            }
         if present:
             return {
                 "checked": False,
@@ -255,7 +281,7 @@ def _check_joern_python(repo_path: Path, timeout: int) -> dict:
     if joern_parse is None or joern_export is None:
         return {"checked": False, "reason": "joern-parse and joern-export are required for Python cross-file taint", "findings": [], "skipped_languages": ["Python"]}
     joern_parse, joern_export = os.path.abspath(joern_parse), os.path.abspath(joern_export)
-    from aletheore.static_analysis.joern_crossfile_taint import extract_python_request_sql_flows
+    from aletheore.static_analysis.joern_crossfile_taint import CPGExportLimitExceeded, extract_python_request_sql_flows
 
     with tempfile.TemporaryDirectory(prefix="aletheore-joern-python-") as tmp:
         tmp_path = Path(tmp)
@@ -277,7 +303,10 @@ def _check_joern_python(repo_path: Path, timeout: int) -> dict:
             return {"checked": False, "reason": f"joern Python CPG build/export timed out after {timeout}s", "findings": [], "skipped_languages": ["Python"]}
         except OSError as exc:
             return {"checked": False, "reason": f"joern Python CPG build/export failed to run: {exc}", "findings": [], "skipped_languages": ["Python"]}
-        paths = extract_python_request_sql_flows(export_path, repo_path)
+        try:
+            paths = extract_python_request_sql_flows(export_path, repo_path)
+        except CPGExportLimitExceeded as exc:
+            return {"checked": False, "reason": f"joern Python flow extraction skipped: {exc}", "findings": [], "skipped_languages": ["Python"]}
 
     paths = [path for path in paths if len(filter_findings([{"path": location["file"]} for location in [path["source"], *path["hops"], path["sink"]]], repo_path)) == len(path["hops"]) + 2]
     findings = [{
@@ -286,5 +315,48 @@ def _check_joern_python(repo_path: Path, timeout: int) -> dict:
         "confidence": "LOW", "hint": True, "evidence_type": "cross_file_candidate",
         "path": path["sink"]["file"], "line": path["sink"].get("line"), "message": path["message"],
     } for path in paths]
-    _store_dataflow_paths(repo_path, paths)
     return {"checked": True, "reason": None, "findings": findings, "dataflow_paths": paths, "analyzed_languages": ["Python"], "skipped_languages": []}
+
+
+def _check_joern_java(repo_path: Path, timeout: int) -> dict:
+    """Run Java CPG export and expose cross-file SQL paths as hints."""
+    joern_parse = shutil.which("joern-parse")
+    joern_export = shutil.which("joern-export")
+    if joern_parse is None or joern_export is None:
+        return {"checked": False, "reason": "joern-parse and joern-export are required for Java cross-file taint", "findings": [], "skipped_languages": ["Java"]}
+    joern_parse, joern_export = os.path.abspath(joern_parse), os.path.abspath(joern_export)
+    from aletheore.static_analysis.joern_crossfile_taint import CPGExportLimitExceeded, extract_java_request_sql_flows
+
+    with tempfile.TemporaryDirectory(prefix="aletheore-joern-java-") as tmp:
+        tmp_path = Path(tmp)
+        cpg_path, export_path = tmp_path / "cpg.bin", tmp_path / "export"
+        try:
+            parsed = subprocess.run(
+                [joern_parse, str(repo_path), "--language", "javasrc", "-o", str(cpg_path)],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, cwd=tmp_path,
+            )
+            if parsed.returncode != 0 or not cpg_path.is_file():
+                return {"checked": False, "reason": f"joern Java CPG build failed: {(parsed.stderr or parsed.stdout)[-500:]}", "findings": [], "skipped_languages": ["Java"]}
+            exported = subprocess.run(
+                [joern_export, "--repr", "cpg", "--format", "neo4jcsv", "-o", str(export_path), str(cpg_path)],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, cwd=tmp_path,
+            )
+            if exported.returncode != 0 or not export_path.is_dir():
+                return {"checked": False, "reason": f"joern Java CPG export failed: {(exported.stderr or exported.stdout)[-500:]}", "findings": [], "skipped_languages": ["Java"]}
+        except subprocess.TimeoutExpired:
+            return {"checked": False, "reason": f"joern Java CPG build/export timed out after {timeout}s", "findings": [], "skipped_languages": ["Java"]}
+        except OSError as exc:
+            return {"checked": False, "reason": f"joern Java CPG build/export failed to run: {exc}", "findings": [], "skipped_languages": ["Java"]}
+        try:
+            paths = extract_java_request_sql_flows(export_path, repo_path)
+        except CPGExportLimitExceeded as exc:
+            return {"checked": False, "reason": f"joern Java flow extraction skipped: {exc}", "findings": [], "skipped_languages": ["Java"]}
+
+    paths = [path for path in paths if len(filter_findings([{"path": location["file"]} for location in [path["source"], *path["hops"], path["sink"]]], repo_path)) == len(path["hops"]) + 2]
+    findings = [{
+        "tool": "joern", "rule_id": path["rule_id"], "rule_name": path["rule_name"],
+        "severity": "minor", "type": "vulnerability", "category": "security", "cwe": ["CWE-89"],
+        "confidence": "LOW", "hint": True, "evidence_type": "cross_file_candidate",
+        "path": path["sink"]["file"], "line": path["sink"].get("line"), "message": path["message"],
+    } for path in paths]
+    return {"checked": True, "reason": None, "findings": findings, "dataflow_paths": paths, "analyzed_languages": ["Java"], "skipped_languages": []}
