@@ -56,7 +56,7 @@ def _store_dataflow_paths(repo_path: Path, paths: list[dict]) -> None:
         "coverage": {
             **data.get("coverage", {}),
             "joern_paths_imported": len(paths),
-            "joern_scope": "Go HTTP-to-command; JavaScript/TypeScript request-to-shell and HTTP-client URLs; Java servlet request-to-URL construction, Spring RestTemplate URLs, SQL and process execution; PHP request-to-shell functions; Ruby request-to-Net::HTTP/URI URLs and Kernel/IO shell functions; C/C++ request-to-system/popen; Swift request-to-Darwin/Glibc shell functions; C# request-to-HttpClient URLs and Process.Start arguments; Kotlin Ktor request-to-HttpClient URLs and Runtime.exec/ProcessBuilder; Rust request-to-process executable selection; Python request-to-HTTP-client URLs, shell and SQL; and C/C++/C#/Python/Java/JavaScript/TypeScript/Kotlin/PHP/Ruby/Rust/Swift request-to-SQL graph-reachable candidate flows",
+            "joern_scope": "Go HTTP-to-command; JavaScript/TypeScript request-to-shell and HTTP-client URLs; Java servlet request-to-URL construction, Spring RestTemplate URLs, SQL and process execution; PHP request-to-cURL/Guzzle URLs and shell functions; Ruby request-to-Net::HTTP/URI URLs and Kernel/IO shell functions; C/C++ request-to-system/popen; Swift request-to-Darwin/Glibc shell functions; C# request-to-HttpClient URLs and Process.Start arguments; Kotlin Ktor request-to-HttpClient URLs and Runtime.exec/ProcessBuilder; Rust request-to-process executable selection; Python request-to-HTTP-client URLs, shell and SQL; and C/C++/C#/Python/Java/JavaScript/TypeScript/Kotlin/PHP/Ruby/Rust/Swift request-to-SQL graph-reachable candidate flows",
         },
     }
     temporary = target.with_suffix(".json.tmp")
@@ -426,7 +426,7 @@ def _check_joern_kotlin(repo_path: Path, timeout: int) -> dict:
 
 
 def _check_joern_php(repo_path: Path, timeout: int) -> dict:
-    """Run PHP CPG export and expose request-to-SQL/command hints."""
+    """Run PHP CPG export and expose request-to-SQL/command/URL hints."""
     from aletheore.static_analysis.joern_crossfile_taint import extract_php_request_sql_flows
 
     return _check_joern_export(

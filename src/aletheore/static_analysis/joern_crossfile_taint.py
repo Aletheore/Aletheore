@@ -718,14 +718,11 @@ def extract_php_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dic
         sink_names={
             "query", "exec", "execute", "prepare", "raw", "mysqli_query", "pg_query",
             "system", "shell_exec", "passthru", "popen", "proc_open",
+            "curl_init", "get", "post", "request",
         },
         rule_id="php-cross-file-sql-injection",
         rule_name="Request input may reach dynamic SQL across files",
         sql_argument_indexes={"1", "2"},
-        sink_argument_indexes={
-            name: {"1"}
-            for name in ("exec", "system", "shell_exec", "passthru", "popen", "proc_open")
-        },
         sink_kinds={
             name: (
                 "command",
@@ -734,6 +731,25 @@ def extract_php_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dic
                 "CWE-78",
             )
             for name in ("exec", "system", "shell_exec", "passthru", "popen", "proc_open")
+        } | {
+            name: (
+                "ssrf",
+                "php-cross-file-ssrf",
+                "PHP request input may reach an HTTP client URL across files",
+                "CWE-918",
+            )
+            for name in ("curl_init", "get", "post", "request")
+        },
+        sink_argument_indexes={
+            "exec": {"1"}, "system": {"1"}, "shell_exec": {"1"}, "passthru": {"1"},
+            "popen": {"1"}, "proc_open": {"1"}, "curl_init": {"1"},
+            "get": {"1"}, "post": {"1"}, "request": {"2"},
+        },
+        sink_full_name_patterns={
+            "curl_init": re.compile(r"^(?:php::)?curl_init(?:$|:)", re.IGNORECASE),
+            "get": re.compile(r"^GuzzleHttp\\Client(?:\.|::)get(?:$|:)", re.IGNORECASE),
+            "post": re.compile(r"^GuzzleHttp\\Client(?:\.|::)post(?:$|:)", re.IGNORECASE),
+            "request": re.compile(r"^GuzzleHttp\\Client(?:\.|::)request(?:$|:)", re.IGNORECASE),
         },
     )
 

@@ -2249,3 +2249,12 @@ through uniquely resolved helpers. The synthetic CPG fixture verifies a
 request parameter flowing to `io.ktor.client.request.get`, while ignoring an
 unrelated `get` method. These remain candidate CWE-918 findings; live Joern
 behavior and held-out precision need separate validation.
+
+### PHP Joern cross-file request-to-cURL/Guzzle URL flows (2026-12-20)
+
+The PHP CPG adapter now traces request values to `curl_init` URL arguments and
+Guzzle client URL methods across uniquely resolved helpers. The fixture
+verifies a `curl_init` flow and excludes a custom method with the same short
+name; Guzzle method and argument positions are explicitly constrained. These
+are candidate CWE-918 findings pending validation with live Joern exports and
+held-out repositories.
