@@ -2240,3 +2240,12 @@ unclassified because they do not establish those weaknesses. DAST SARIF now
 preserves the CWE on both rule metadata and results. All DAST tests passed
 (**96 tests**, including local HTTP integration); Ruff and `git diff --check`
 passed.
+
+### Kotlin Joern cross-file request-to-Ktor HTTP URL flows (2026-12-20)
+
+The Kotlin CPG adapter now traces Ktor request values reaching recognized
+`HttpClient` URL methods (`get`, `post`, `put`, `delete`, and `request`)
+through uniquely resolved helpers. The synthetic CPG fixture verifies a
+request parameter flowing to `io.ktor.client.request.get`, while ignoring an
+unrelated `get` method. These remain candidate CWE-918 findings; live Joern
+behavior and held-out precision need separate validation.

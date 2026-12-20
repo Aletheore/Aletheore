@@ -673,7 +673,7 @@ def extract_kotlin_request_sql_flows(export_dir: Path, repo_path: Path) -> list[
             r"^\s*(?:call\s*\.\s*request\s*\.\s*(?:queryParameters|headers|cookies)"
             r"|call\s*\.\s*(?:parameters|request\.receive))\b"
         ),
-        sink_names={"query", "execute", "executeQuery", "executeUpdate", "raw", "prepareStatement", "update", "exec", "command", "<init>"},
+        sink_names={"query", "execute", "executeQuery", "executeUpdate", "raw", "prepareStatement", "update", "exec", "command", "<init>", "get", "post", "put", "delete", "request"},
         rule_id="kotlin-cross-file-sql-injection",
         rule_name="Ktor request input may reach dynamic SQL across files",
         sink_argument_indexes={"exec": {"1"}, "command": {"1"}, "<init>": {"1"}},
@@ -685,6 +685,21 @@ def extract_kotlin_request_sql_flows(export_dir: Path, repo_path: Path) -> list[
                 "CWE-78",
             )
             for name in ("exec", "command", "<init>")
+        } | {
+            name: (
+                "ssrf",
+                "kotlin-cross-file-ssrf",
+                "Ktor request input may reach an HTTP client URL across files",
+                "CWE-918",
+            )
+            for name in ("get", "post", "put", "delete", "request")
+        },
+        sink_full_name_patterns={
+            name: re.compile(
+                r"^io\.ktor\.client\.(?:HttpClient\.|request(?:\.(?:HttpRequestBuilder|HttpRequestPipeline))?\.)" + name + r"(?:$|:)",
+                re.IGNORECASE,
+            )
+            for name in ("get", "post", "put", "delete", "request")
         },
     )
 

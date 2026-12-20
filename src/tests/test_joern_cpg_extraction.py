@@ -232,36 +232,40 @@ def test_kotlin_cpg_extracts_ktor_request_to_runtime_exec_across_files(tmp_path)
         ("10", "IDENTIFIER", "command", "command", "Commands.kt", "3", "", "1"),
         ("11", "CALL", "<init>", "ProcessBuilder(command)", "Commands.kt", "4", "java.lang.ProcessBuilder.<init>:ProcessBuilder(String)", ""),
         ("12", "IDENTIFIER", "command", "command", "Commands.kt", "4", "", "1"),
+        ("13", "CALL", "get", "client.get(command)", "Commands.kt", "5", "io.ktor.client.request.get", ""),
+        ("14", "IDENTIFIER", "command", "command", "Commands.kt", "5", "", "1"),
+        ("15", "CALL", "get", "unrelated.get(command)", "Commands.kt", "6", "example.Unrelated.get", ""),
+        ("16", "IDENTIFIER", "command", "command", "Commands.kt", "6", "", "1"),
     ]
     header = [":ID", ":LABEL", "NAME", "CODE", "FILENAME", "LINE_NUMBER", "FULL_NAME", "INDEX", "METHOD_FULL_NAME", "ARGUMENT_INDEX"]
     rows = [
         (node_id, label, name, code, filename, line, full, index,
          full if label == "CALL" else "", arg_index)
         for node_id, label, name, code, filename, line, full, index in nodes
-        for arg_index in (["1"] if node_id in {"4", "8", "10", "12"} else [""])
+        for arg_index in (["1"] if node_id in {"4", "8", "10", "12", "14", "16"} else [""])
     ]
     _write_csv_pair(export, "nodes_all", header, rows)
     _write_csv_pair(export, "nodes_METHOD", [":ID", "FILENAME", "FULL_NAME"], [
         ("1", "Routes.kt", "handler"), ("5", "Commands.kt", "Commands.launch"),
     ])
     _write_csv_pair(export, "edges_AST", [":START_ID", ":END_ID"], [
-        ("1", "2"), ("1", "3"), ("5", "6"), ("5", "7"), ("5", "9"), ("5", "11"),
+        ("1", "2"), ("1", "3"), ("5", "6"), ("5", "7"), ("5", "9"), ("5", "11"), ("5", "13"), ("5", "15"),
     ])
     _write_csv_pair(export, "edges_ARGUMENT", [":START_ID", ":END_ID"], [
-        ("3", "4"), ("7", "8"), ("9", "10"), ("11", "12"),
+        ("3", "4"), ("7", "8"), ("9", "10"), ("11", "12"), ("13", "14"), ("15", "16"),
     ])
     _write_csv_pair(export, "edges_REACHING_DEF", [":START_ID", ":END_ID"], [
-        ("2", "4"), ("6", "8"), ("6", "10"), ("6", "12"),
+        ("2", "4"), ("6", "8"), ("6", "10"), ("6", "12"), ("6", "14"), ("6", "16"),
     ])
 
     paths = extract_kotlin_request_sql_flows(export, repo)
 
-    assert len(paths) == 2
-    assert {path["rule_id"] for path in paths} == {"kotlin-cross-file-command-injection"}
-    assert {path["cwe"] for path in paths} == {"CWE-78"}
+    assert len(paths) == 3
+    assert {path["rule_id"] for path in paths} == {"kotlin-cross-file-command-injection", "kotlin-cross-file-ssrf"}
+    assert {path["cwe"] for path in paths} == {"CWE-78", "CWE-918"}
     assert {path["source"]["file"] for path in paths} == {"Routes.kt"}
     assert {path["sink"]["file"] for path in paths} == {"Commands.kt"}
-    assert {path["sink"]["line"] for path in paths} == {2, 4}
+    assert {path["sink"]["line"] for path in paths} == {2, 4, 5}
 
 
 def test_php_cpg_extracts_superglobal_to_shell_function_across_files(tmp_path):
