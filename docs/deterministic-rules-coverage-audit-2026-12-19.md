@@ -2195,6 +2195,16 @@ The local integration uses exported CPG fixtures because Joern binaries are
 not installed; this does not establish live Joern behavior or held-out
 precision.
 
+### Ruby Joern cross-file request-to-HTTP URL flows (2026-12-20)
+
+The Ruby CPG adapter now checks request-derived values passed to recognized
+`Net::HTTP.get`, `Net::HTTP.get_response`, and `URI.open` URL arguments and
+reports candidate CWE-918 flows across uniquely resolved helper calls. Full
+method names constrain these sinks so unrelated `get` methods remain quiet.
+A synthetic CPG regression covers a `params` source through a helper into
+`Net::HTTP.get` and an unrelated `get` control. Live Joern behavior and
+held-out precision still require validation with Joern and repository runs.
+
 ### C/C++ socket and stream buffer input to cross-file command sinks (2026-12-20)
 
 The bounded C/C++ CPG model now treats `recv`, `read`, `fgets`, and `fread`

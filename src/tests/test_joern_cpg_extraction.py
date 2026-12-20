@@ -435,6 +435,40 @@ def test_ruby_cpg_extracts_interpolated_shell_command_but_not_separate_argv(tmp_
     assert paths[0]["sink"]["file"] == "commands.rb"
 
 
+def test_ruby_cpg_extracts_cross_file_http_url_but_ignores_unrelated_get(tmp_path):
+    export, repo = tmp_path / "export", tmp_path / "repo"
+    export.mkdir()
+    repo.mkdir()
+    (repo / "app.rb").write_text("def route; helper(params[:url]); end\n", encoding="utf-8")
+    (repo / "helper.rb").write_text("def helper(url); Net::HTTP.get(URI(url)); unrelated.get(url); end\n", encoding="utf-8")
+    nodes = [
+        ("1", "METHOD", "route", "route", "app.rb", "1", "Controller.route", ""),
+        ("2", "CALL", "[]", "params[:url]", "app.rb", "1", "<operator>.indexAccess", ""),
+        ("3", "CALL", "helper", "helper(params[:url])", "app.rb", "1", "Commands.helper", ""),
+        ("4", "IDENTIFIER", "url", "params[:url]", "app.rb", "1", "", "1"),
+        ("5", "METHOD", "helper", "helper", "helper.rb", "1", "Commands.helper", ""),
+        ("6", "METHOD_PARAMETER_IN", "url", "url", "helper.rb", "1", "", "1"),
+        ("7", "CALL", "get", "Net::HTTP.get(url)", "helper.rb", "1", "Net::HTTP.get", ""),
+        ("8", "IDENTIFIER", "url", "url", "helper.rb", "1", "", "1"),
+        ("9", "CALL", "get", "unrelated.get(url)", "helper.rb", "1", "Example.unrelated.get", ""),
+        ("10", "IDENTIFIER", "url", "url", "helper.rb", "1", "", "1"),
+    ]
+    header = [":ID", ":LABEL", "NAME", "CODE", "FILENAME", "LINE_NUMBER", "FULL_NAME", "INDEX", "METHOD_FULL_NAME", "ARGUMENT_INDEX"]
+    rows = [(i, label, name, code, file, line, full, index, full if label == "CALL" else "", "1" if label in {"IDENTIFIER", "METHOD_PARAMETER_IN"} else "") for i, label, name, code, file, line, full, index in nodes]
+    _write_csv_pair(export, "nodes_all", header, rows)
+    _write_csv_pair(export, "nodes_METHOD", [":ID", "FILENAME", "FULL_NAME"], [("1", "app.rb", "Controller.route"), ("5", "helper.rb", "Commands.helper")])
+    _write_csv_pair(export, "edges_AST", [":START_ID", ":END_ID"], [("1", "2"), ("1", "3"), ("5", "6"), ("5", "7"), ("5", "9")])
+    _write_csv_pair(export, "edges_ARGUMENT", [":START_ID", ":END_ID"], [("3", "4"), ("7", "8"), ("9", "10")])
+    _write_csv_pair(export, "edges_REACHING_DEF", [":START_ID", ":END_ID"], [("2", "4"), ("6", "8"), ("6", "10")])
+
+    paths = extract_ruby_request_sql_flows(export, repo)
+    assert len(paths) == 1
+    assert paths[0]["rule_id"] == "ruby-cross-file-ssrf"
+    assert paths[0]["cwe"] == "CWE-918"
+    assert paths[0]["source"]["file"] == "app.rb"
+    assert paths[0]["sink"]["file"] == "helper.rb"
+
+
 def test_swift_cpg_extracts_vapor_request_to_darwin_system_across_files(tmp_path):
     export = tmp_path / "export"
     repo = tmp_path / "repo"

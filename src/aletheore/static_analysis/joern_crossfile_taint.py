@@ -630,7 +630,7 @@ def extract_ruby_request_sql_flows(export_dir: Path, repo_path: Path) -> list[di
         ),
         sink_names={
             "find_by_sql", "exec_query", "execute", "select_all", "query", "raw",
-            "system", "exec", "spawn", "popen",
+            "system", "exec", "spawn", "popen", "get", "get_response", "open",
         },
         rule_id="ruby-cross-file-sql-injection",
         rule_name="Request input may reach dynamic SQL across files",
@@ -643,6 +643,19 @@ def extract_ruby_request_sql_flows(export_dir: Path, repo_path: Path) -> list[di
                 "CWE-78",
             )
             for name in ("system", "exec", "spawn", "popen")
+        } | {
+            name: (
+                "ssrf",
+                "ruby-cross-file-ssrf",
+                "Ruby request input may reach an HTTP client URL across files",
+                "CWE-918",
+            )
+            for name in ("get", "get_response", "open")
+        },
+        sink_full_name_patterns={
+            "get": re.compile(r"^Net::HTTP\.(?:get|get_response)(?:$|:)", re.IGNORECASE),
+            "get_response": re.compile(r"^Net::HTTP\.get_response(?:$|:)", re.IGNORECASE),
+            "open": re.compile(r"^(?:URI|OpenURI)\.open(?:$|:)", re.IGNORECASE),
         },
         bound_argument=re.compile(
             r"^\s*\[\s*(?:\"[^\"]*\?[^\"]*\"|'[^']*\?[^']*')\s*,",
