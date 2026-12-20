@@ -17,6 +17,21 @@ rules:
       - pattern-either:
           - pattern: $REQUEST.getParameter(...)
           - pattern: call.request.queryParameters[...]
+          - pattern: call.receiveText()
+          - pattern: call.receiveParameters()[...]
+          - pattern: call.receive<String>()
+      - patterns:
+          - pattern: $COMMAND
+          - pattern-inside: |
+              fun $HANDLER(..., @RequestBody $COMMAND: String, ...) { ... }
+      - patterns:
+          - pattern: $COMMAND
+          - pattern-inside: |
+              fun $HANDLER(..., @RequestParam $COMMAND: String, ...) { ... }
+      - patterns:
+          - pattern: $COMMAND
+          - pattern-inside: |
+              fun $HANDLER(..., @org.springframework.web.bind.annotation.RequestBody $COMMAND: String, ...) { ... }
     pattern-sinks:
       - pattern-either:
           - pattern: Runtime.getRuntime().exec($CMD)

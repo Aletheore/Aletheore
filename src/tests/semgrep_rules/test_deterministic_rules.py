@@ -1410,6 +1410,7 @@ CASES = [
     ("javascript-command-injection", "command-injection/typescript.ts"),
     ("rust-command-injection", "command-injection/rust.rs"),
     ("kotlin-command-injection", "command-injection/kotlin.kt"),
+    ("kotlin-command-injection", "command-injection/kotlin-web-frameworks.kt"),
     ("test-skipped-without-reason", "skipped-tests/tests.py"),
     ("test-skipped-without-reason", "skipped-tests/tests.js"),
     ("test-skipped-without-reason", "skipped-tests/tests.go"),

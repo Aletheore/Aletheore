@@ -1349,3 +1349,13 @@ Axum `Query`/`Json` and Actix Web `web::Query`/`web::Json` imports are covered.
 The real-engine fixtures verify positive flows and bound-query controls for
 each modeled extractor. This remains a taint hint and does not model arbitrary
 wrapper types or establish route reachability.
+
+### Kotlin command injection request bodies
+
+The Kotlin command-injection taint rule now models Ktor `receiveText`, form
+parameter lookup, and typed string-body receive calls, plus Spring MVC string
+parameters annotated with `RequestBody` or `RequestParam`. Regression fixtures
+cover data reaching `Runtime.exec` and `ProcessBuilder`, fixed-command controls,
+and a numeric conversion control. These sources are verified with the real
+Semgrep engine. Arbitrary request-body object fields and custom framework
+wrappers are not modeled.
