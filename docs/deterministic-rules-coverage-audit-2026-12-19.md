@@ -454,20 +454,25 @@ incomplete-coverage diagnostic.
 
 Replayed the local custom-rule catalog from code head `41747551f` against the
 pinned Vue snapshot `c4718f17f1b168317f326c916419ca26696ffced` with Semgrep
-1.177.0, four workers, a 10-second rule/file timeout, a three-timeout failure
-threshold, and `--max-target-bytes 0`. The local catalog contains 466 rules.
-Semgrep scanned 703 files and emitted 303 findings, zero rule timeouts, zero
-skipped rules, and four visible partial-parse errors. The parse errors are in
+1.190.0, four workers, a 10-second rule/file timeout, a three-timeout failure
+threshold, and `--max-target-bytes 0`. The versioned Semgrep environment was
+put first on `PATH`, so its own core was used rather than the older global
+binary. The local catalog contains 466 rules. Semgrep scanned 703 files and
+emitted 303 findings, zero rule timeouts, zero skipped rules, and four visible
+partial-parse errors. The parse errors are in
 `packages/compiler-sfc/src/parse.ts`,
 `packages/runtime-core/__tests__/helpers/useId.spec.ts`,
 `packages/runtime-dom/src/jsx.ts`, and
 `packages/server-renderer/src/helpers/ssrRenderSlot.ts`. The JSON output is
-outside the repository at `/private/tmp/aletheore-current-head-vue-local-rules.json`,
-SHA-256 `e670ae6ce1d09344c195b17b43288aa3bc79326e47073e4f2fce3d4d2db3a9be`.
+outside the repository at `/private/tmp/aletheore-current-head-vue-semgrep190.json`,
+SHA-256 `40a1b98c489f592d5a7a50b256e186bb93249ba773fa138708964e657325e3ff`.
 This replay used the local catalog only, not Semgrep's registry rules, and
 the Vue snapshot has already informed development. It confirms timeout
 behavior for this catalog/snapshot pair; it does not establish precision or
 registry coverage. The four parser omissions remain explicit coverage gaps.
+The scanner, shared taint-model, and complete deterministic-rule fixture
+modules were also rerun with the same 1.190.0 environment on `PATH`: **63
+passed in 94.28 seconds**, including all supported-language marked-line cases.
 
 The current PR head's deterministic Semgrep fixture matrix passed all 13
 tests, including the supported-language coverage and safe-control guards
