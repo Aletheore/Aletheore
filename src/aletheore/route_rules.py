@@ -112,6 +112,10 @@ RULES += [
         "key": r"(?:((?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)(?:,(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS))*)\s+)?(/\S*)",
         "ignore_case": True, "bare_any": True, "base": None,
     },
+    {   # Silex (PHP): $app->get('/x/{id}', fn); $app->match('/x', fn)->method('GET|POST')
+        "framework": "silex", "language": "php", "gate": [b"Silex\\"], "receiver": r"\$\w+",
+        "verbs": {**_LOWER_VERBS, "match": "ANY"}, "group": None, "slash": True, "handler": 1,
+    },
     {   # Iris (Go): app.Get("/x", h); api := app.Party("/api"); api.Post(...)
         "framework": "iris", "language": "go", "gate": [b"kataras/iris"], "receiver": r"\w+",
         "verbs": {**_TITLE_VERBS, "Any": "ANY"}, "group": {"names": ["Party", "PartyFunc"], "prefix": {"arg": 0}, "bind": True},

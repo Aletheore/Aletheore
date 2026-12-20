@@ -12,6 +12,7 @@ from aletheore.api_protocols import extract_proto_rpc_operations, extract_graphq
 from aletheore.convention_routes import (extract_cakephp_routes, extract_hyperf_routes, extract_thinkphp_routes, extract_vapor_route_table,
                                          extract_yii2_routes)
 from aletheore.api_protocols import extract_pact_interactions, is_pact_file
+from aletheore.extra_routes import extract_extra_routes, wants as _extra_wants
 from aletheore.more_text_routes import _BY_SUFFIX as _MORE_ROUTE_SUFFIXES, extract_more_routes, volt_routes, yesod_routes, zotonic_routes
 from aletheore.text_routes import (extract_c_routes, extract_cpp_routes, extract_dart_shelf, extract_groovy_ratpack, extract_alchemy_routes, extract_cutelyst_routes, extract_dotnet_attribute_routes, extract_frappe_routes, extract_kara_routes,
                                    extract_nutz_routes, extract_xitrum_routes, extract_rapidoid_routes, extract_scala_dsl_routes,
@@ -9141,6 +9142,32 @@ def _enrich_principal_dereference(endpoints: list[dict], repo_path: Path, source
                                 "source": "security rule and handler disagree", "required": None}
 
 
+def _add_extra_framework_routes(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """Routes of frameworks whose shape the declarative rules cannot describe (file routing, annotations, XML or DSL tables, tree
+    routers), added unless another extractor already listed the same method, path and file."""
+    seen = {(e.get("method"), str(e.get("path", "")).rstrip("/"), e.get("file")) for e in endpoints}
+    # the default `controller/action` route of a Yii2 action is only the answer when the application lists no URL rules of its own
+    yii_rules = any(str(e.get("framework", "")).startswith("yii") for e in endpoints)
+    for path in source_paths:
+        if not _extra_wants(path.suffix):
+            continue
+        try:
+            if path.stat().st_size > 1_500_000:
+                continue
+        except OSError:
+            continue
+        data = read_bytes_or_none(path)
+        if not data:
+            continue
+        rel = _rel(repo_path, path)
+        for entry in extract_extra_routes(data.decode(errors="replace"), rel, path.suffix):
+            key = (entry["method"], entry["path"].rstrip("/"), entry["file"])
+            if key in seen or (yii_rules and entry["framework"] == "yii2"):
+                continue
+            seen.add(key)
+            endpoints.append(entry)
+
+
 def _enrich_spring_advice_statuses(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
     """Attach an advice status only when a route method declares that exact exception type."""
     advice: dict[str, set[int]] = {}
@@ -9942,6 +9969,7 @@ def map_api_endpoints(
 
     _enrich_additional_framework_metadata(endpoints, repo_path, source_paths, parsers)
     _enrich_fastapi_inherited_dependencies(endpoints, repo_path, source_paths, parsers["py"])
+    _add_extra_framework_routes(endpoints, repo_path, source_paths)
     _enrich_django_view_metadata(endpoints, repo_path, source_paths, parsers["py"])
     _enrich_spring_advice_statuses(endpoints, repo_path, source_paths)
     _enrich_laravel_controller_middleware(endpoints, repo_path, source_paths)
