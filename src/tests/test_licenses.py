@@ -39,6 +39,21 @@ def test_categorize_license_recognizes_permissive_spdx_identifiers_missing_from_
     assert categorize_license("WTFPL") == "permissive"  # truncate-utf8-bytes
 
 
+def test_categorize_license_recognizes_common_permissive_spdx_ids():
+    # #1976: these SPDX ids contain none of the older marker words.
+    for spdx_id in (
+        "BSL-1.0", "PostgreSQL", "X11", "NCSA", "UPL-1.0",
+        "Unicode-3.0", "Unicode-DFS-2016", "curl", "HPND",
+        "libpng-2.0", "bzip2-1.0.6",
+    ):
+        assert categorize_license(spdx_id) == "permissive", spdx_id
+
+
+def test_categorize_license_keeps_business_source_license_unknown():
+    # BUSL-1.1 is not open source; the "bsl-1.0" marker must not match it.
+    assert categorize_license("BUSL-1.1") == "unknown"
+
+
 def test_categorize_license_recognizes_public_domain_dedications_as_permissive():
     assert categorize_license("CC0-1.0") == "permissive"
     assert categorize_license("Public Domain") == "permissive"
