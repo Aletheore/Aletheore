@@ -930,23 +930,26 @@ class GuardAnalysis:
         root = self.function.node
         while root.parent is not None:
             root = root.parent
-        writes = 0
+        writes: list[Node] = []
         for candidate in _walk(root):
             if any(target.split(".")[-1].split("::")[-1].lstrip("$") == leaf for target in self._targets_of(candidate)):
-                writes += 1
-                if writes > 1:
+                writes.append(candidate)
+                if len(writes) > 1:
                     return False
-        if writes != 1:
+        if len(writes) != 1:
             return False
         name = re.escape(leaf)
-        source = self.source.decode("utf-8", errors="replace")
+        # Match only the syntax node that actually writes this binding. Searching
+        # the whole file could mistake a comment or string containing declaration-
+        # looking text for evidence about a different runtime assignment.
+        source = _text(self.source, writes[0])
         atom = r"(?:'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"|\d+|true|false|null|nil|None)"
         items = rf"{atom}(?:\s*,\s*{atom})*\s*,?"
         literal = rf"(?:\[\s*{items}\s*\]|\{{\s*{items}\s*\}})"
         patterns = {
             "python": rf"\b{name}\s*=\s*frozenset\(\s*{literal}\s*\)",
-            "javascript": rf"\bconst\s+{name}\s*=\s*Object\.freeze\(\s*{literal}\s*\)",
-            "java": rf"\b(?:final\s+)?(?:Set|List)(?:\s*<[^>]+>)?\s+{name}\s*=\s*(?:Set|List)\.of\(\s*{items}\s*\)",
+            "javascript": rf"\b(?:const\s+)?{name}\s*=\s*Object\.freeze\(\s*{literal}\s*\)",
+            "java": rf"\b{ name }\s*=\s*(?:Set|List)\.of\(\s*{items}\s*\)",
             "kotlin": rf"\bval\s+{name}\s*=\s*(?:setOf|listOf)\(\s*{items}\s*\)",
             "swift": rf"\blet\s+{name}\s*=\s*{literal}",
             "rust": rf"\b(?:const|static)\s+{name}\s*:.+?=\s*&?{literal}",

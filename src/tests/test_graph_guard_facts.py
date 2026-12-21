@@ -290,7 +290,7 @@ def test_python_membership_against_a_constant_set_is_an_allowlist():
 
 
 def test_names_do_not_prove_a_runtime_populated_allowlist():
-    code = "def f(x, values):\n    OPTIONS = values\n    if x not in OPTIONS:\n        return\n    run(x)\ndef run(v):\n    pass\n"
+    code = "def f(x, values):\n    note = \"OPTIONS = frozenset({'safe'})\"\n    OPTIONS = values\n    if x not in OPTIONS:\n        return\n    run(x)\ndef run(v):\n    pass\n"
     fact = guard("python", code, "f", "run", {"x"})
     assert fact.status == "unknown" and fact.checks[0].assurance == "weak"
 
