@@ -3647,3 +3647,13 @@ symbol or prove that a reachable package call triggers it.
 - Added cross-file SQL positive cases for single and chained extraction, plus
   quiet controls for `std::cout` and integer right shift. The focused cases
   pass; the full graph-taint suite passes (**307 passed**) and Ruff passes.
+
+### Exercise Python framework route-parameter graph sources (2026-12-21)
+
+- Added cross-file SQL graph fixtures for Flask `<path:item>`, FastAPI
+  `Path(...)`, and Django `kwargs` route inputs. Added a quiet control proving
+  a Flask handler parameter absent from the route is not treated as
+  request-derived.
+- All four cases pass. The full graph-taint suite passes (**311 passed**),
+  and Ruff passes. These fixtures exercise existing route-source behavior;
+  broader held-out framework precision is still outstanding.

@@ -264,6 +264,49 @@ def test_internal_graph_taint_does_not_seed_unmarked_fastapi_parameter(tmp_path)
     assert skipped == []
 
 
+@pytest.mark.parametrize(
+    ("source", "path", "framework"),
+    [
+        ("from flask import Flask\napp = Flask(__name__)\n@app.get('/items/<path:item>')\ndef handler(item):\n    run_query(item)\n", "/items/<path:item>", "flask"),
+        ("from fastapi import FastAPI, Path\napp = FastAPI()\n@app.get('/items/{item}')\ndef handler(item: str = Path(...)):\n    run_query(item)\n", "/items/{item}", "fastapi"),
+        ("from django.urls import path\ndef handler(request, **kwargs):\n    run_query(kwargs['item'])\n", "/items/<int:item>", "django"),
+    ],
+)
+def test_python_graph_taint_seeds_framework_route_parameters(tmp_path, source, path, framework):
+    (tmp_path / "app.py").write_text("from db import run_query\n" + source, encoding="utf-8")
+    (tmp_path / "db.py").write_text(
+        'def run_query(value):\n    cursor.execute("SELECT * FROM items WHERE id=" + value)\n',
+        encoding="utf-8",
+    )
+    endpoint = [{"file": "app.py", "handler": "handler", "path": path, "framework": framework}]
+
+    findings, skipped = find_python_graph_sql_candidates(tmp_path, build_call_graph(tmp_path), endpoint)
+
+    assert skipped == []
+    finding, = findings
+    assert finding["cwe"] == ["CWE-89"]
+    assert finding["flow_source"]["file"] == "app.py"
+    assert finding["path"] == "db.py"
+
+
+def test_python_graph_taint_does_not_seed_non_route_handler_parameters(tmp_path):
+    (tmp_path / "app.py").write_text(
+        "from flask import Flask\nfrom db import run_query\napp = Flask(__name__)\n"
+        "@app.get('/items/<path:item>')\ndef handler(item, internal_id):\n    run_query(internal_id)\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "db.py").write_text(
+        'def run_query(value):\n    cursor.execute("SELECT * FROM items WHERE id=" + value)\n',
+        encoding="utf-8",
+    )
+    endpoint = [{"file": "app.py", "handler": "handler", "path": "/items/<path:item>", "framework": "flask"}]
+
+    findings, skipped = find_python_graph_sql_candidates(tmp_path, build_call_graph(tmp_path), endpoint)
+
+    assert findings == []
+    assert skipped == []
+
+
 def test_internal_graph_taint_keeps_parameterized_sql_quiet(tmp_path):
     repo = _repo(
         tmp_path,
