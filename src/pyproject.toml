@@ -109,7 +109,7 @@ dependencies = [
     "textual>=8,<9",
     "psycopg[binary,pool]>=3.2,<4",
     "pynacl>=1.6.2",
-    "platformdirs>=4",
+    "platformdirs>=4.16.0",
 ]
 
 [project.optional-dependencies]
