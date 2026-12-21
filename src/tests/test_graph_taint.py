@@ -2405,6 +2405,41 @@ def _rust_repo(tmp_path: Path, handler: str, helper: str) -> Path:
     return tmp_path
 
 
+def test_rust_graph_taint_follows_route_parameter_to_html_response_wrapper(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'pub fn handler(name: String) { db::render(name); }\n',
+        'use axum::response::Html;\npub fn render(value: String) -> Html<String> { Html(format!("<p>{}</p>", value)) }\n',
+    )
+
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/hello/{name}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "rust-graph-cross-file-reflected-xss"
+    assert finding["cwe"] == ["CWE-79"]
+    assert finding["path"] == "src/db.rs"
+
+
+def test_rust_graph_taint_keeps_escaped_html_response_wrapper_quiet(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'pub fn handler(name: String) { db::render(name); }\n',
+        'use axum::response::Html;\npub fn render(value: String) -> Html<String> { let safe = html_escape::encode_text(&value); Html(format!("<p>{}</p>", safe)) }\n',
+    )
+
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/hello/{name}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
 def test_rust_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     repo = _rust_repo(
         tmp_path,
@@ -2592,6 +2627,22 @@ def test_rust_graph_taint_is_integrated_into_route_dataflow(tmp_path):
     finding, = evidence["findings"]
     assert finding["rule_id"] == "rust-graph-cross-file-sql-injection"
     assert evidence["dataflow_paths"][0]["category"] == "request-input-to-sql"
+
+
+def test_rust_graph_xss_is_integrated_into_route_dataflow(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'pub fn handler(name: String) { db::render(name); }\n',
+        'use axum::response::Html;\npub fn render(value: String) -> Html<String> { Html(format!("<p>{}</p>", value)) }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "src/lib.rs", "handler": "handler", "path": "/hello/{name}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["rust"]))
+
+    assert evidence["findings"][0]["rule_id"] == "rust-graph-cross-file-reflected-xss"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-xss"
 
 
 def test_rust_native_path_flow_is_mapped_into_cli_dataflow(tmp_path):

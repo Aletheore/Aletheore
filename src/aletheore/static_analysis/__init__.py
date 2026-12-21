@@ -497,6 +497,7 @@ def annotate_route_reachable_findings(
                             "python-graph-cross-file-reflected-xss",
                             "php-graph-cross-file-reflected-xss",
                             "ruby-graph-cross-file-reflected-xss",
+                            "rust-graph-cross-file-reflected-xss",
                             "go-graph-cross-file-reflected-xss",
                         }
                         else "request-input-to-xss"
