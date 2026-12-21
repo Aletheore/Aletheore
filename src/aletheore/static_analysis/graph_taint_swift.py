@@ -108,6 +108,10 @@ def _swift_arguments(call):
     return list(values.named_children) if values is not None else []
 
 
+def _swift_argument_expression(argument):
+    return argument.named_children[-1] if argument.type == "value_argument" and argument.named_children else argument
+
+
 def _swift_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None) -> set[str]:
     names = set(seeds)
     for assignment in function.assignments:
@@ -130,10 +134,16 @@ def _swift_tainted_names_at(function: _Function, seeds: set[str], before_byte: i
 
 
 def _swift_is_html_sanitized(node, source: bytes) -> bool:
+    node = _swift_argument_expression(node)
     return node.type == "call_expression" and is_html_sanitizer("swift", _text(source, _swift_called_expression(node)))
 
 
-def _swift_html_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None) -> set[str]:
+def _swift_html_tainted_names_at(
+    function: _Function,
+    seeds: set[str],
+    before_byte: int | None = None,
+    sanitized_call_bytes: frozenset[int] = frozenset(),
+) -> set[str]:
     names = set(seeds)
     for assignment in function.assignments:
         if before_byte is not None and assignment.start_byte >= before_byte:
@@ -147,13 +157,51 @@ def _swift_html_tainted_names_at(function: _Function, seeds: set[str], before_by
         if left is None:
             continue
         name = _text(function.source, left)
-        if _swift_is_html_sanitized(right, function.source):
+        if _swift_is_html_sanitized(right, function.source) or (
+            right.type == "call_expression" and right.start_byte in sanitized_call_bytes
+        ):
             names.discard(name)
         elif _swift_is_source(right, function.source) or _swift_contains(right, function.source, names):
             names.add(name)
         else:
             names.discard(name)
     return names
+
+
+def _swift_html_sanitized_return_parameters(function: _Function) -> frozenset[str]:
+    body = function.node.child_by_field_name("body")
+    statements = body.named_children[0] if body is not None and body.named_children else None
+    if statements is None:
+        return frozenset()
+    returned = [
+        node for node in _walk(statements)
+        if node.type == "control_transfer_statement" and _text(function.source, node).lstrip().startswith("return")
+    ]
+    values = []
+    for statement in returned:
+        calls = [node for node in statement.named_children if node.type == "call_expression"]
+        if len(calls) != 1:
+            return frozenset()
+        values.append(calls[0])
+    if not returned and len(statements.named_children) == 1 and statements.named_children[0].type == "call_expression":
+        values.append(statements.named_children[0])
+    if not values:
+        return frozenset()
+    parameters = set()
+    for value in values:
+        if not _swift_is_html_sanitized(value, function.source):
+            return frozenset()
+        arguments = _swift_arguments(value)
+        if not arguments:
+            return frozenset()
+        input_value = _swift_argument_expression(arguments[0])
+        if input_value.type not in {"simple_identifier", "identifier"}:
+            return frozenset()
+        parameter = _text(function.source, input_value)
+        if parameter not in function.parameters:
+            return frozenset()
+        parameters.add(parameter)
+    return frozenset(parameters) if len(parameters) == 1 else frozenset()
 
 
 def _swift_is_xss_sink(function: _Function, call, tainted: set[str]) -> bool:
@@ -220,6 +268,32 @@ def _swift_edge_call(function: _Function, edge: CallEdge):
     return possible[0] if len(possible) == 1 else None
 
 
+def _swift_sanitized_html_calls(
+    function: _Function,
+    outgoing: dict[tuple[str, str], list[CallEdge]],
+    unique: dict[tuple[str, str], _Function],
+    summaries: dict[tuple[str, str], frozenset[str]],
+) -> frozenset[int]:
+    sanitized: set[int] = set()
+    for edge in outgoing.get(function.key, ()):
+        target = unique.get((edge.callee_file, edge.callee))
+        if target is None:
+            matches = [
+                item for (path, name), item in unique.items()
+                if path == edge.callee_file and name.rsplit(".", 1)[-1] == edge.callee.rsplit(".", 1)[-1]
+            ]
+            target = matches[0] if len(matches) == 1 else None
+        if target is None or target.line != edge.callee_line or not summaries.get(target.key):
+            continue
+        call = _swift_edge_call(function, edge)
+        if call is None:
+            continue
+        arguments = _swift_arguments(call)
+        if any(index < len(arguments) for index, parameter in enumerate(target.parameters) if parameter in summaries[target.key]):
+            sanitized.add(call.start_byte)
+    return frozenset(sanitized)
+
+
 def _swift_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
     if _swift_call_name(call, function.source) not in _SWIFT_SQL_SINKS:
         return False
@@ -259,6 +333,11 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
         return [], [{"reason": f"Swift graph-taint pass exceeded its {_MAX_CALL_EDGES}-edge limit"}]
     functions, skipped = _swift_functions(repo_path)
     unique = {key: values[0] for key, values in functions.items() if len(values) == 1}
+    html_return_summaries = {
+        key: summary
+        for key, function in unique.items()
+        if (summary := _swift_html_sanitized_return_parameters(function))
+    }
     outgoing: dict[tuple[str, str], list[CallEdge]] = {}
     for edge in edges:
         outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
@@ -283,6 +362,9 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
             current, seed_names, html_seed_names, hops = pending.pop()
+            html_sanitized_calls = _swift_sanitized_html_calls(
+                current, outgoing, unique, html_return_summaries,
+            )
             state = (current.key, seed_names, html_seed_names, root.path, source_line)
             if state in states_seen:
                 continue
@@ -290,7 +372,9 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
             if current.path != root.path or any(hop["file"] != root.path for hop in hops):
                 for sink in current.calls:
                     tainted = _swift_tainted_names_at(current, set(seed_names), sink.start_byte)
-                    html_tainted = _swift_html_tainted_names_at(current, set(html_seed_names), sink.start_byte)
+                    html_tainted = _swift_html_tainted_names_at(
+                        current, set(html_seed_names), sink.start_byte, html_sanitized_calls,
+                    )
                     sql_flow = _swift_is_sql_sink(current, sink, tainted)
                     ssrf_flow = _swift_is_ssrf_sink(current, sink, tainted)
                     command_flow = _swift_is_command_sink(current, sink, tainted)
@@ -345,7 +429,9 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
                     continue
                 args = _swift_arguments(call)
                 tainted = _swift_tainted_names_at(current, set(seed_names), call.start_byte)
-                html_tainted = _swift_html_tainted_names_at(current, set(html_seed_names), call.start_byte)
+                html_tainted = _swift_html_tainted_names_at(
+                    current, set(html_seed_names), call.start_byte, html_sanitized_calls,
+                )
                 transferred = {
                     parameter for index, parameter in enumerate(target.parameters)
                     if index < len(args) and (_swift_is_source(args[index], current.source) or _swift_contains(args[index], current.source, tainted))
@@ -353,6 +439,10 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
                 html_transferred = {
                     parameter for index, parameter in enumerate(target.parameters)
                     if index < len(args) and not _swift_is_html_sanitized(args[index], current.source)
+                    and not (
+                        _swift_argument_expression(args[index]).type == "call_expression"
+                        and _swift_argument_expression(args[index]).start_byte in html_sanitized_calls
+                    )
                     and (_swift_is_source(args[index], current.source) or _swift_contains(args[index], current.source, html_tainted))
                 }
                 if transferred:

@@ -3519,3 +3519,16 @@ symbol or prove that a reachable package call triggers it.
   `git diff --check` passed. Native HTML sanitizer-return summaries now cover
   seven of 13 supported languages; PHP, Ruby, and Swift remain for this
   sanitizer-specific improvement.
+
+### PHP, Ruby, and Swift graph sanitizer-return summaries (2026-12-21)
+
+- Added strict return summaries for PHP functions, Ruby methods, and Swift
+  functions. A helper is treated as an encoder only when all recognized
+  returns directly apply a shared sanitizer to the same declared parameter;
+  mixed encoded/raw paths keep their taint.
+- Cross-file positive and mixed-return controls pass in all three languages.
+  The full graph-taint suite passed (**283 passed**); Ruff and `git diff
+  --check` passed. Sanitizer-return summaries now cover the 11 web-oriented
+  parser languages (including JavaScript and TypeScript); C and C++ focus on
+  other native security flows. Generic return-value and alias propagation
+  remain incomplete.

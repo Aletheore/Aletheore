@@ -2778,6 +2778,49 @@ def test_php_graph_taint_keeps_html_escaped_output_quiet(tmp_path):
     assert skipped == []
 
 
+def test_php_graph_taint_uses_unique_html_sanitizer_return_summary(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($name) { Renderer::show(Encoder::safe($name)); } }\n',
+        'class Renderer { public static function show($value) { echo "<p>" . $value . "</p>"; } }\n',
+    )
+    (repo / "Encoder.php").write_text(
+        '<?php class Encoder { public static function safe($value) { return htmlspecialchars($value, ENT_QUOTES, "UTF-8"); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/hello/{name}"}],
+    )
+
+    assert skipped == []
+    assert findings == []
+
+
+def test_php_graph_taint_keeps_mixed_html_sanitizer_return_tainted(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($name) { Renderer::show(Encoder::safe($name, true)); } }\n',
+        'class Renderer { public static function show($value) { echo "<p>" . $value . "</p>"; } }\n',
+    )
+    (repo / "Encoder.php").write_text(
+        '<?php class Encoder { public static function safe($value, $trusted) { '
+        'if ($trusted) return htmlspecialchars($value, ENT_QUOTES, "UTF-8"); return $value; } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/hello/{name}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "php-graph-cross-file-reflected-xss"
+    assert finding["path"] == "Db.php"
+
+
 def test_php_native_graph_command_flow_is_mapped_to_cli_dataflow(tmp_path):
     repo = _php_repo(
         tmp_path,
@@ -2983,6 +3026,41 @@ def test_ruby_graph_taint_keeps_html_escaped_value_quiet_at_html_safe(tmp_path):
 
     assert findings == []
     assert skipped == []
+
+
+def test_ruby_graph_taint_uses_unique_html_sanitizer_return_summary(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(name)\n    Renderer.show(Encoder.safe(name))\n  end\nend\n',
+        'class Encoder\n  def self.safe(value)\n    CGI.escapeHTML(value)\n  end\nend\n'
+        'class Renderer\n  def self.show(value)\n    value.html_safe\n  end\nend\n',
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/hello/{name}"}],
+    )
+
+    assert skipped == []
+    assert findings == []
+
+
+def test_ruby_graph_taint_keeps_mixed_html_sanitizer_return_tainted(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(name)\n    Renderer.show(Encoder.safe(name, true))\n  end\nend\n',
+        'class Encoder\n  def self.safe(value, trusted)\n    return CGI.escapeHTML(value) if trusted\n    value\n  end\nend\n'
+        'class Renderer\n  def self.show(value)\n    value.html_safe\n  end\nend\n',
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/hello/{name}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "ruby-graph-cross-file-reflected-xss"
 
 
 def test_ruby_graph_xss_is_integrated_into_route_dataflow(tmp_path):
@@ -3830,6 +3908,43 @@ def test_swift_graph_taint_keeps_swiftsoup_clean_webkit_html_quiet(tmp_path):
 
     assert findings == []
     assert skipped == []
+
+
+def test_swift_graph_taint_uses_unique_html_sanitizer_return_summary(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(value: String) { Db.render(value: Db.safe(value: value)) } }\n',
+        'class Db { static func safe(value: String) -> String { SwiftSoup.clean(value) }\n'
+        'static func render(value: String) { webView.loadHTMLString(value, baseURL: nil) } }\n',
+    )
+
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/render/{value}"}],
+    )
+
+    assert skipped == []
+    assert findings == []
+
+
+def test_swift_graph_taint_keeps_mixed_html_sanitizer_return_tainted(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(value: String) { Db.render(value: Db.safe(value: value, trusted: true)) } }\n',
+        'class Db { static func safe(value: String, trusted: Bool) -> String { '
+        'if trusted { return SwiftSoup.clean(value) }; return value }\n'
+        'static func render(value: String) { webView.loadHTMLString(value, baseURL: nil) } }\n',
+    )
+
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/render/{value}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "swift-graph-cross-file-reflected-xss"
+    assert finding["path"] == "Db.swift"
 
 
 def test_swift_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):

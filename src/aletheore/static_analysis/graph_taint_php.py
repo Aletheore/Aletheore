@@ -133,11 +133,21 @@ def _php_tainted_names_at(function: _Function, seeds: set[str], before_byte: int
     return names
 
 
+def _php_argument_expression(argument):
+    return argument.named_children[-1] if argument.type == "argument" and argument.named_children else argument
+
+
 def _php_is_html_sanitized(node, source: bytes) -> bool:
+    node = _php_argument_expression(node)
     return node.type in _PHP_CALLS and is_html_sanitizer("php", _php_call_name(node, source))
 
 
-def _php_html_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None) -> set[str]:
+def _php_html_tainted_names_at(
+    function: _Function,
+    seeds: set[str],
+    before_byte: int | None = None,
+    sanitized_call_bytes: frozenset[int] = frozenset(),
+) -> set[str]:
     names = set(seeds)
     for assignment in function.assignments:
         if before_byte is not None and assignment.start_byte >= before_byte:
@@ -146,13 +156,40 @@ def _php_html_tainted_names_at(function: _Function, seeds: set[str], before_byte
         if left is None or right is None or left.type != "variable_name":
             continue
         name = _text(function.source, left).lstrip("$")
-        if _php_is_html_sanitized(right, function.source):
+        if _php_is_html_sanitized(right, function.source) or (
+            right.type in _PHP_CALLS and right.start_byte in sanitized_call_bytes
+        ):
             names.discard(name)
         elif _php_is_source(right, function.source) or _php_contains(right, function.source, names):
             names.add(name)
         else:
             names.discard(name)
     return names
+
+
+def _php_html_sanitized_return_parameters(function: _Function) -> frozenset[str]:
+    body = function.node.child_by_field_name("body")
+    if body is None:
+        return frozenset()
+    returns = [node for node in _walk(body) if node.type == "return_statement"]
+    if not returns or any(len(node.named_children) != 1 for node in returns):
+        return frozenset()
+    parameters = set()
+    for statement in returns:
+        value = statement.named_children[0]
+        if not _php_is_html_sanitized(value, function.source):
+            return frozenset()
+        arguments = _php_arguments(value)
+        if not arguments:
+            return frozenset()
+        input_value = _php_argument_expression(arguments[0])
+        if input_value.type != "variable_name":
+            return frozenset()
+        parameter = _text(function.source, input_value).lstrip("$")
+        if parameter not in function.parameters:
+            return frozenset()
+        parameters.add(parameter)
+    return frozenset(parameters) if len(parameters) == 1 else frozenset()
 
 
 def _php_path_tainted_names_at(function: _Function, seeds: set[str], before_byte: int) -> set[str]:
@@ -269,6 +306,32 @@ def _php_edge_call(function: _Function, edge: CallEdge):
     return possible[0] if len(possible) == 1 else None
 
 
+def _php_sanitized_html_calls(
+    function: _Function,
+    outgoing: dict[tuple[str, str], list[CallEdge]],
+    unique: dict[tuple[str, str], _Function],
+    summaries: dict[tuple[str, str], frozenset[str]],
+) -> frozenset[int]:
+    sanitized: set[int] = set()
+    for edge in outgoing.get(function.key, ()):
+        target = unique.get((edge.callee_file, edge.callee))
+        if target is None:
+            candidates = [
+                item for (file_path, name), item in unique.items()
+                if file_path == edge.callee_file and name.rsplit(".", 1)[-1].lower() == edge.callee.rsplit(".", 1)[-1].lower()
+            ]
+            target = candidates[0] if len(candidates) == 1 else None
+        if target is None or target.line != edge.callee_line or not summaries.get(target.key):
+            continue
+        call = _php_edge_call(function, edge)
+        if call is None:
+            continue
+        arguments = _php_arguments(call)
+        if any(index < len(arguments) for index, parameter in enumerate(target.parameters) if parameter in summaries[target.key]):
+            sanitized.add(call.start_byte)
+    return frozenset(sanitized)
+
+
 def _php_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
     if _php_call_name(call, function.source).lower() not in _PHP_SQL_SINKS:
         return False
@@ -291,6 +354,11 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
         return [], [{"reason": f"PHP graph-taint pass exceeded its {_MAX_CALL_EDGES}-edge limit"}]
     functions, skipped = _php_functions(repo_path)
     unique = {key: values[0] for key, values in functions.items() if len(values) == 1}
+    html_return_summaries = {
+        key: summary
+        for key, function in unique.items()
+        if (summary := _php_html_sanitized_return_parameters(function))
+    }
     outgoing: dict[tuple[str, str], list[CallEdge]] = {}
     for edge in edges:
         outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
@@ -309,6 +377,9 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
             current, seed_names, html_seed_names, hops = pending.pop()
+            html_sanitized_calls = _php_sanitized_html_calls(
+                current, outgoing, unique, html_return_summaries,
+            )
             state = (current.key, seed_names, html_seed_names, root.path, source_line)
             if state in states_seen:
                 continue
@@ -316,7 +387,9 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
             if current.path != root.path or any(hop["file"] != root.path for hop in hops):
                 for sink in current.calls:
                     tainted = _php_tainted_names_at(current, set(seed_names), sink.start_byte)
-                    html_tainted = _php_html_tainted_names_at(current, set(html_seed_names), sink.start_byte)
+                    html_tainted = _php_html_tainted_names_at(
+                        current, set(html_seed_names), sink.start_byte, html_sanitized_calls,
+                    )
                     sql_flow = _php_is_sql_sink(current, sink, tainted)
                     ssrf_flow = _php_is_ssrf_sink(current, sink, tainted)
                     command_flow = _php_is_command_sink(current, sink, tainted)
@@ -378,7 +451,9 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
                     continue
                 args = _php_arguments(call)
                 tainted = _php_tainted_names_at(current, set(seed_names), call.start_byte)
-                html_tainted = _php_html_tainted_names_at(current, set(html_seed_names), call.start_byte)
+                html_tainted = _php_html_tainted_names_at(
+                    current, set(html_seed_names), call.start_byte, html_sanitized_calls,
+                )
                 transferred = {
                     parameter for index, parameter in enumerate(target.parameters)
                     if index < len(args) and (_php_is_source(args[index], current.source) or _php_contains(args[index], current.source, tainted))
@@ -386,6 +461,10 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
                 html_transferred = {
                     parameter for index, parameter in enumerate(target.parameters)
                     if index < len(args) and not _php_is_html_sanitized(args[index], current.source)
+                    and not (
+                        _php_argument_expression(args[index]).type in _PHP_CALLS
+                        and _php_argument_expression(args[index]).start_byte in html_sanitized_calls
+                    )
                     and (_php_is_source(args[index], current.source) or _php_contains(args[index], current.source, html_tainted))
                 }
                 if transferred:

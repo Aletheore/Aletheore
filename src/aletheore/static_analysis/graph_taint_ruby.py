@@ -199,7 +199,12 @@ def _ruby_is_html_sanitized(node, source: bytes) -> bool:
     return is_html_sanitizer("ruby", qualified + _ruby_call_name(node, source))
 
 
-def _ruby_html_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None) -> set[str]:
+def _ruby_html_tainted_names_at(
+    function: _Function,
+    seeds: set[str],
+    before_byte: int | None = None,
+    sanitized_call_bytes: frozenset[int] = frozenset(),
+) -> set[str]:
     names = set(seeds)
     for assignment in function.assignments:
         if before_byte is not None and assignment.start_byte >= before_byte:
@@ -208,13 +213,45 @@ def _ruby_html_tainted_names_at(function: _Function, seeds: set[str], before_byt
         if left is None or right is None or left.type != "identifier":
             continue
         name = _text(function.source, left)
-        if _ruby_is_html_sanitized(right, function.source):
+        if _ruby_is_html_sanitized(right, function.source) or (
+            right.type == "call" and right.start_byte in sanitized_call_bytes
+        ):
             names.discard(name)
         elif _ruby_is_source(right, function.source) or _contains_identifier(right, function.source, names):
             names.add(name)
         else:
             names.discard(name)
     return names
+
+
+def _ruby_html_sanitized_return_parameters(function: _Function) -> frozenset[str]:
+    body = function.node.child_by_field_name("body")
+    if body is None:
+        return frozenset()
+    returns = [node for node in _walk(body) if node.type == "return"]
+    values = []
+    for statement in returns:
+        if len(statement.named_children) != 1:
+            return frozenset()
+        values.append(statement.named_children[0])
+    if body.named_children:
+        tail = body.named_children[-1]
+        if tail.type != "return":
+            values.append(tail)
+    if not values:
+        return frozenset()
+    parameters = set()
+    for value in values:
+        if not _ruby_is_html_sanitized(value, function.source):
+            return frozenset()
+        arguments = _ruby_arguments(value)
+        if len(arguments) != 1 or arguments[0].type != "identifier":
+            return frozenset()
+        parameter = _text(function.source, arguments[0])
+        if parameter not in function.parameters:
+            return frozenset()
+        parameters.add(parameter)
+    return frozenset(parameters) if len(parameters) == 1 else frozenset()
 
 
 def _ruby_is_xss_sink(function: _Function, call, tainted: set[str]) -> bool:
@@ -279,6 +316,32 @@ def _ruby_edge_call(function: _Function, edge: CallEdge):
     return possible[0] if len(possible) == 1 else None
 
 
+def _ruby_sanitized_html_calls(
+    function: _Function,
+    outgoing: dict[tuple[str, str], list[CallEdge]],
+    unique: dict[tuple[str, str], _Function],
+    summaries: dict[tuple[str, str], frozenset[str]],
+) -> frozenset[int]:
+    sanitized: set[int] = set()
+    for edge in outgoing.get(function.key, ()):
+        target = unique.get((edge.callee_file, edge.callee))
+        if target is None:
+            matches = [
+                item for (path, name), item in unique.items()
+                if path == edge.callee_file and name.rsplit(".", 1)[-1] == edge.callee.rsplit(".", 1)[-1]
+            ]
+            target = matches[0] if len(matches) == 1 else None
+        if target is None or target.line != edge.callee_line or not summaries.get(target.key):
+            continue
+        call = _ruby_edge_call(function, edge)
+        if call is None:
+            continue
+        arguments = _ruby_arguments(call)
+        if any(index < len(arguments) for index, parameter in enumerate(target.parameters) if parameter in summaries[target.key]):
+            sanitized.add(call.start_byte)
+    return frozenset(sanitized)
+
+
 def _ruby_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
     if _ruby_call_name(call, function.source).lower() not in _RUBY_SQL_SINKS:
         return False
@@ -298,6 +361,11 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
         return [], [{"reason": f"Ruby graph-taint pass exceeded its {_MAX_CALL_EDGES}-edge limit"}]
     functions, skipped = _ruby_functions(repo_path)
     unique = {key: values[0] for key, values in functions.items() if len(values) == 1}
+    html_return_summaries = {
+        key: summary
+        for key, function in unique.items()
+        if (summary := _ruby_html_sanitized_return_parameters(function))
+    }
     outgoing: dict[tuple[str, str], list[CallEdge]] = {}
     for edge in edges:
         outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
@@ -316,6 +384,9 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
             current, seed_names, html_seed_names, hops = pending.pop()
+            html_sanitized_calls = _ruby_sanitized_html_calls(
+                current, outgoing, unique, html_return_summaries,
+            )
             state = (current.key, seed_names, html_seed_names, root.path, source_line)
             if state in states_seen:
                 continue
@@ -323,7 +394,9 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
             if current.path != root.path or any(hop["file"] != root.path for hop in hops):
                 for sink in current.calls:
                     tainted = _ruby_tainted_names_at(current, set(seed_names), sink.start_byte)
-                    html_tainted = _ruby_html_tainted_names_at(current, set(html_seed_names), sink.start_byte)
+                    html_tainted = _ruby_html_tainted_names_at(
+                        current, set(html_seed_names), sink.start_byte, html_sanitized_calls,
+                    )
                     sql_flow = _ruby_is_sql_sink(current, sink, tainted)
                     ssrf_flow = _ruby_is_ssrf_sink(current, sink, tainted)
                     command_flow = _ruby_is_command_sink(current, sink, tainted)
@@ -386,7 +459,9 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     continue
                 args = _ruby_arguments(call)
                 tainted = _ruby_tainted_names_at(current, set(seed_names), call.start_byte)
-                html_tainted = _ruby_html_tainted_names_at(current, set(html_seed_names), call.start_byte)
+                html_tainted = _ruby_html_tainted_names_at(
+                    current, set(html_seed_names), call.start_byte, html_sanitized_calls,
+                )
                 transferred = {
                     parameter for index, parameter in enumerate(target.parameters)
                     if index < len(args) and (_ruby_is_source(args[index], current.source) or _contains_identifier(args[index], current.source, tainted))
@@ -394,6 +469,7 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                 html_transferred = {
                     parameter for index, parameter in enumerate(target.parameters)
                     if index < len(args) and not _ruby_is_html_sanitized(args[index], current.source)
+                    and not (args[index].type == "call" and args[index].start_byte in html_sanitized_calls)
                     and (_ruby_is_source(args[index], current.source) or _contains_identifier(args[index], current.source, html_tainted))
                 }
                 if transferred:
