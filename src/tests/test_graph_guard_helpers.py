@@ -547,6 +547,14 @@ def test_opaque_note_uses_earliest_call_for_the_exact_sink_value():
      "func (s *Service) validate(value string) {}\n"
      "func Handler(client *Client, x string) { client.validate(x); run(x) }\n"
      "func run(v string) {}\n", "unguarded"),
+    ("go", "main.go", "Handler", "package app\ntype Validator struct{}\n"
+     "func (v *Validator) validate(value string) {}\n"
+     "func Handler(x string) { validator := Validator{}; validator.validate(x); run(x) }\n"
+     "func run(v string) {}\n", "unknown"),
+    ("go", "main.go", "Handler", "package app\ntype Validator struct{}\n"
+     "func (v *Validator) validate(value string) {}\n"
+     "func Handler(x string) { validator := &svc.Validator{}; validator.validate(x); run(x) }\n"
+     "func run(v string) {}\n", "unknown"),
 ])
 def test_unresolved_repo_methods_on_language_owned_receivers_are_classified(language, filename, function, code, expected):
     with TemporaryDirectory() as directory:

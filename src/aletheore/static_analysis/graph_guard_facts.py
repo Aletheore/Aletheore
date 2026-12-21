@@ -2079,9 +2079,13 @@ def summaries_for(language: str, flow, function):
                     _text(function.source, child).strip() for child in left.named_children
                 }:
                     continue
-                literal = re.search(r"(?:&\s*|new\s*\()([A-Za-z_]\w*)\s*(?:\{|\))", _text(function.source, right))
+                literal = re.search(
+                    r"(?:&\s*)?((?:[A-Za-z_]\w*\.)?[A-Za-z_]\w*)\s*\{|new\s*\(\s*((?:[A-Za-z_]\w*\.)?[A-Za-z_]\w*)\s*\)",
+                    _text(function.source, right),
+                )
                 if literal:
-                    types.add(literal.group(1))
+                    qualified_type = literal.group(1) or literal.group(2)
+                    types.add(qualified_type.rsplit(".", 1)[-1])
         return any(f"{type_name}.{name}" in method_names for type_name in types)
 
     resolve.local_names = {key[1].replace("::", ".").rsplit(".", 1)[-1] for key in flow.by_key}
