@@ -36,17 +36,61 @@ from aletheore.call_edges.model import CallEdge
 MAX_RETURN_EXPRESSIONS = 64
 MAX_SUMMARY_DEPTH = 24
 
-_PATH_RE = re.compile(r"^(?:[$@]?[A-Za-z_][\w]*)(?:(?:\.|->|::)[A-Za-z_][\w]*)*$")
+_PATH_RE = re.compile(r"^[$@]{0,2}[A-Za-z_][\w$]*(?:\.[A-Za-z_$][\w$]*)*$")
 
 
-def compact_path(text: str) -> str:
+def compact_path(text: str, strip: str = "") -> str:
     """Normalize an access path such as ``this -> q`` or ``$this->q`` to ``this.q``."""
     value = re.sub(r"\s+", "", text).replace("->", ".").replace("?.", ".").replace("!.", ".").replace("::", ".")
-    return value.lstrip("$")
+    value = value.replace("&.", ".")
+    return value.lstrip(strip) if strip else value
 
 
 def is_path_text(text: str) -> bool:
-    return bool(_PATH_RE.match(re.sub(r"\s+", "", text).replace("!", "").replace("?", "")))
+    return bool(_PATH_RE.match(text))
+
+
+def make_path_of(
+    path_types: frozenset[str] | set[str],
+    identifier_types: frozenset[str] | set[str],
+    strip: str = "",
+) -> Callable[[Node, bytes], str | None]:
+    """Build ``path_of``: identifiers and plain member chains become dotted paths."""
+    accepted = frozenset(path_types) | frozenset(identifier_types)
+
+    def path_of(node: Node, source: bytes) -> str | None:
+        if node.type not in accepted:
+            return None
+        text = compact_path(_text(source, node), strip)
+        return text if is_path_text(text) else None
+
+    return path_of
+
+
+def make_base_of(
+    identifier_types: frozenset[str] | set[str],
+    descend: dict[str, str | None],
+) -> Callable[[Node, bytes], str | None]:
+    """Build ``base_of``: walk ``a.b[i]().c`` down to the root identifier ``a``."""
+    identifiers = frozenset(identifier_types)
+
+    def base_of(node: Node, source: bytes) -> str | None:
+        current: Node | None = node
+        for _ in range(64):
+            if current is None:
+                return None
+            if current.type in identifiers:
+                return compact_path(_text(source, current), "")
+            if current.type not in descend:
+                return None
+            field = descend[current.type]
+            current = (
+                current.child_by_field_name(field) if field is not None
+                else (current.named_children[0] if current.named_children else None)
+            )
+        return None
+
+    return base_of
 
 
 def path_root(name: str) -> str:

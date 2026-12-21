@@ -11,6 +11,7 @@ from pathlib import Path
 
 from aletheore.call_edges import build_call_graph
 from aletheore.static_analysis.graph_taint import find_python_graph_sql_candidates
+from aletheore.static_analysis.graph_taint_javascript import find_javascript_graph_sql_candidates
 
 
 def _write(root: Path, files: dict[str, str]) -> Path:
@@ -227,3 +228,131 @@ def test_python_unresolved_dynamic_call_keeps_the_conservative_argument_rule(tmp
         "db.py": DB,
     })
     assert rules == {SQL}
+
+
+# =============================== JavaScript / TypeScript =======================
+
+JS_SQL = "javascript-graph-cross-file-sql-injection"
+JS_XSS = "javascript-graph-cross-file-reflected-xss"
+JS_DB = (
+    'function runQuery(value) { db.query("SELECT * FROM items WHERE id=" + value); }\n'
+    'module.exports = { runQuery };\n'
+)
+
+
+def _js(tmp_path: Path, files: dict[str, str], extension: str = ".js") -> set[str]:
+    files = {name.replace(".js", extension): text for name, text in files.items()}
+    repo = _write(tmp_path, files)
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": f"app{extension}", "handler": "handler", "path": "/items"}],
+    )
+    assert skipped == []
+    return {finding["rule_id"] for finding in findings}
+
+
+def test_js_helper_returning_request_source_taints_the_caller(tmp_path):
+    rules = _js(tmp_path, {
+        "app.js": 'const { readId } = require("./util");\nconst { runQuery } = require("./db");\n'
+                  "function handler(req) { const id = readId(req); runQuery(id); }\n",
+        "util.js": "function readId(req) { return req.query.id; }\nmodule.exports = { readId };\n",
+        "db.js": JS_DB,
+    })
+    assert rules == {JS_SQL}
+
+
+def test_js_arrow_expression_body_returns_are_summarized(tmp_path):
+    rules = _js(tmp_path, {
+        "app.js": 'const { pick } = require("./util");\nconst { runQuery } = require("./db");\n'
+                  "function handler(req) { runQuery(pick(req.query.id)); }\n",
+        "util.js": "const pick = (v) => v.trim();\nmodule.exports = { pick };\n",
+        "db.js": JS_DB,
+    })
+    assert rules == {JS_SQL}
+
+
+def test_js_numeric_helper_return_is_a_sql_sanitizer(tmp_path):
+    rules = _js(tmp_path, {
+        "app.js": 'const { toId } = require("./util");\nconst { runQuery } = require("./db");\n'
+                  "function handler(req) { runQuery(toId(req.query.id)); }\n",
+        "util.js": "function toId(v) { return parseInt(v, 10); }\nmodule.exports = { toId };\n",
+        "db.js": JS_DB,
+    })
+    assert rules == set()
+
+
+def test_js_html_helper_return_is_clean_for_html_but_not_for_sql(tmp_path):
+    rules = _js(tmp_path, {
+        "app.js": 'const { esc } = require("./util");\nconst { runQuery, send } = require("./db");\n'
+                  "function handler(req, res) { const v = esc(req.query.id); send(res, v); runQuery(v); }\n",
+        "util.js": 'const DOMPurify = require("dompurify");\nfunction esc(v) { return DOMPurify.sanitize(v); }\nmodule.exports = { esc };\n',
+        "db.js": JS_DB + 'function send(res, v) { res.send("<p>" + v + "</p>"); }\nmodule.exports.send = send;\n',
+    })
+    assert rules == {JS_SQL}
+
+
+def test_js_destructuring_and_spread_aliases_reach_the_sink(tmp_path):
+    rules = _js(tmp_path, {
+        "app.js": 'const { runQuery } = require("./db");\n'
+                  "function handler(req) { const { id } = req.query; runQuery(id); }\n",
+        "db.js": JS_DB,
+    })
+    assert rules == {JS_SQL}
+
+
+def test_js_object_field_store_and_object_assign_aliases(tmp_path):
+    rules = _js(tmp_path, {
+        "app.js": 'const { runQuery } = require("./db");\n'
+                  "function handler(req) { const ctx = {}; Object.assign(ctx, { id: req.query.id }); runQuery(ctx.id); }\n",
+        "db.js": JS_DB,
+    })
+    assert rules == {JS_SQL}
+
+
+def test_js_array_push_and_loop_aliases_reach_the_sink(tmp_path):
+    rules = _js(tmp_path, {
+        "app.js": 'const { runQuery } = require("./db");\n'
+                  "function handler(req) { const ids = []; ids.push(req.query.id); for (const id of ids) { runQuery(id); } }\n",
+        "db.js": JS_DB,
+    })
+    assert rules == {JS_SQL}
+
+
+def test_js_helper_writing_into_an_object_argument_taints_the_caller_field(tmp_path):
+    rules = _js(tmp_path, {
+        "app.js": 'const { load } = require("./util");\nconst { runQuery } = require("./db");\n'
+                  "function handler(req) { const box = {}; load(box, req.query.id); runQuery(box.value); }\n",
+        "util.js": "function load(target, v) { target.value = v; }\nmodule.exports = { load };\n",
+        "db.js": JS_DB,
+    })
+    assert rules == {JS_SQL}
+
+
+def test_js_other_field_after_helper_store_stays_clean(tmp_path):
+    rules = _js(tmp_path, {
+        "app.js": 'const { load } = require("./util");\nconst { runQuery } = require("./db");\n'
+                  "function handler(req) { const box = {}; load(box, req.query.id); runQuery(box.label); }\n",
+        "util.js": "function load(target, v) { target.value = v; }\nmodule.exports = { load };\n",
+        "db.js": JS_DB,
+    })
+    assert rules == set()
+
+
+def test_js_helper_that_ignores_its_argument_stays_clean(tmp_path):
+    rules = _js(tmp_path, {
+        "app.js": 'const { table } = require("./util");\nconst { runQuery } = require("./db");\n'
+                  "function handler(req) { runQuery(table(req.query.id)); }\n",
+        "util.js": "function table(v) { return 'items'; }\nmodule.exports = { table };\n",
+        "db.js": JS_DB,
+    })
+    assert rules == set()
+
+
+def test_ts_typed_helper_return_flow(tmp_path):
+    rules = _js(tmp_path, {
+        "app.js": 'import { pick } from "./util";\nimport { runQuery } from "./db";\n'
+                  "export function handler(req: any) { const id: string = pick(req.query.id); runQuery(id); }\n",
+        "util.js": "export function pick(v: string): string { return v.trim(); }\n",
+        "db.js": 'export function runQuery(value: string) { db.query("SELECT * FROM items WHERE id=" + value); }\n',
+    }, ".ts")
+    assert rules == {JS_SQL}
