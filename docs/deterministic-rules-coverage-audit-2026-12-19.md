@@ -3240,6 +3240,7 @@ symbol or prove that a reachable package call triggers it.
   unknown; advisory findings remain present.
 - SwiftPM reachability appears in scan/audit help and the normal scan summary.
   Fixtures cover a helper-mediated `SwiftSoup` call, a missing product mapping
-  control, and a route-reachable GitHub CocoaPod call. The SCA reachability,
-  vulnerability parser, and CLI suites passed (**226 passed**); Ruff and
+  control, a route-reachable GitHub CocoaPod call, and a mismatched pod tag
+  that must remain unknown. The SCA reachability, vulnerability parser, and
+  CLI suites passed (**227 passed**); Ruff and
   `git diff --check` passed.

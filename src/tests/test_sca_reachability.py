@@ -183,6 +183,30 @@ def test_github_cocoapod_maps_imported_module_to_reachable_package_call(tmp_path
     assert reachability["calls"] == [{"path": "app.swift", "line": 2}]
 
 
+def test_github_cocoapod_tag_mismatch_stays_unknown(tmp_path):
+    (tmp_path / "Podfile.lock").write_text(
+        "PODS:\n  - Alamofire (5.9.1)\n"
+        "EXTERNAL SOURCES:\n  Alamofire:\n"
+        "    :git: https://github.com/Alamofire/Alamofire.git\n"
+        "    :tag: 5.9.0\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "app.swift").write_text(
+        'import Alamofire\nfunc handler() { Alamofire.request("https://example.com") }\n',
+        encoding="utf-8",
+    )
+    result = {"findings": [{
+        "ecosystem": "SwiftURL", "package": "github.com/Alamofire/Alamofire", "advisory_id": "GHSA-test",
+    }]}
+
+    annotate_sca_reachability(
+        result, tmp_path, build_call_graph(tmp_path, ["swift"]),
+        [{"file": "app.swift", "handler": "handler", "path": "/"}],
+    )
+
+    assert result["findings"][0]["reachability"]["status"] == "unknown"
+
+
 def test_go_symbol_in_unreachable_function_is_reported_without_suppressing_advisory(tmp_path):
     repo = _repo(tmp_path, include_live_call=False)
     (repo / "main.go").write_text(
