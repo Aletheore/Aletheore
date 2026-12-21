@@ -534,9 +534,9 @@ def _go_object_fields(node, source: bytes):
 
 def _go_constructed_variable(node, source: bytes):
     """The variable a literal or constructor call is stored into (``b := NewBox(x)``)."""
-    current, parent = node, node.parent
+    parent = node.parent
     while parent is not None and parent.type in {"unary_expression", "parenthesized_expression"}:
-        current, parent = parent, parent.parent
+        parent = parent.parent
     if parent is None or parent.type != "expression_list" or len(parent.named_children) != 1:
         return None
     statement = parent.parent
