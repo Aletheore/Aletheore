@@ -208,6 +208,21 @@ def test_nested_early_exit_does_not_dominate_sink(tmp_path):
     assert source_path_containment_check(source, 7, "candidate") is None
 
 
+def test_early_exit_in_nested_function_does_not_guard_outer_sink(tmp_path):
+    source = (
+        "from pathlib import Path\n"
+        "def download(name):\n"
+        "    root = Path('/srv/data').resolve()\n"
+        "    candidate = (root / name).resolve()\n"
+        "    def validate():\n"
+        "        if not candidate.is_relative_to(root):\n"
+        "            raise PermissionError()\n"
+        "    return open(candidate)\n"
+    )
+    assert not _check(tmp_path, source, 7)
+    assert source_path_containment_check(source, 7, "candidate") is None
+
+
 def test_evidence_is_from_the_guard_that_survives_reassignment(tmp_path):
     source = (
         "from pathlib import Path\n"

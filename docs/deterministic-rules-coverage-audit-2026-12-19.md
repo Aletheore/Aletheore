@@ -3900,6 +3900,7 @@ symbol or prove that a reachable package call triggers it.
   guard is the one that actually proves the sink safe. Post-check early-exit
   validation must be a direct statement in the containing function/module;
   conditional and nested guards no longer promote sinks after a bypass path.
-  Regression tests cover nested early exits and a reassignment followed by a
-  valid later guard. The four affected suites now pass (**677 tests**); Ruff
+  Regression tests cover nested early exits, a nested-function guard, and a
+  reassignment followed by a valid later guard. The four affected suites now
+  pass (**678 tests**); Ruff
   and `git diff --check` pass.
