@@ -17,8 +17,7 @@ lists, call edges with `from`/`to`/`confidence`, findings with severity and
 line), so nothing parses the CLI's human-readable text. `tests-for` has no MCP
 tool yet, and its `--json` output is the same data the text report renders from.
 
-`tests-for --json` is not in a release yet: 0.17.0 is the latest, so this command
-needs the next release after 0.17.0 (or a checkout of `master`). A CLI without
+`tests-for --json` requires Aletheore **0.18.0** or newer. A CLI without
 the flag gets "update Aletheore" instead of a parse error. The command costs
 about 400–600 ms (420–580 ms p50 in the benchmark), because the extension runs
 the CLI as a subprocess: that is process start, not analysis.
