@@ -636,8 +636,10 @@ def test_nuget_supported_async_csharp_main_signatures_are_cli_roots(tmp_path, re
 @pytest.mark.parametrize("project_files", [
     ["<Project><PropertyGroup><OutputType Condition=\"'$(BuildExe)' == 'true'\">Exe</OutputType>"
      "</PropertyGroup></Project>"],
-    ["<Project><PropertyGroup Condition=\"'$(Configuration)' == 'Release'\"><OutputType>Exe</OutputType>"
-     "</PropertyGroup></Project>"],
+    (
+        "<Project><PropertyGroup Condition=\"'$(Configuration)' == 'Release'\"><OutputType>Exe</OutputType>"
+        "</PropertyGroup></Project>"
+    ),
     ["<Project><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>"
      "<PropertyGroup><OutputType>Library</OutputType></PropertyGroup></Project>"],
     ["<Project><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup></Project>",
