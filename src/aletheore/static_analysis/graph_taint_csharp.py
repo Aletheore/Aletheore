@@ -25,7 +25,7 @@ from aletheore.static_analysis.graph_taint import (
     _walk,
 )
 from aletheore.static_analysis.graph_taint_flow import (
-    Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx,
+    Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx, constructor_suffix, pick_constructor,
 )
 from aletheore.static_analysis.graph_taint_models import (
     is_html_sanitizer, is_numeric_sanitizer, is_path_sanitizer, request_source_text,
@@ -110,8 +110,11 @@ def _csharp_functions(repo_path: Path):
                 continue
             body = node.child_by_field_name("body")
             scoped = tuple(_walk(body)) if body is not None else ()
+            qualified = _csharp_qualified_name(node, source)
+            if node.type == "constructor_declaration":
+                qualified += constructor_suffix(_csharp_parameter_types(node, source))
             fn = _Function(
-                relative, _csharp_qualified_name(node, source), node.start_point[0] + 1,
+                relative, qualified, node.start_point[0] + 1,
                 node, source, _csharp_parameters(node, source),
                 tuple(sorted((item for item in scoped if item.type in {"variable_declaration", "assignment_expression"}), key=lambda item: item.start_byte)),
                 tuple(sorted((item for item in scoped if item.type in {"invocation_expression", "object_creation_expression"}), key=lambda item: item.start_byte)),
@@ -413,6 +416,39 @@ def _csharp_class_index(function) -> dict:
     return getattr(function, "class_index", {})
 
 
+def _csharp_parameter_types(node, source: bytes) -> list[str | None]:
+    params = node.child_by_field_name("parameters")
+    found = []
+    for parameter in params.named_children if params is not None else ():
+        kind = parameter.child_by_field_name("type")
+        found.append(_text(source, kind) if kind is not None else None)
+    return found
+
+
+def _csharp_declared_types(function: _Function) -> dict[str, str]:
+    source = function.source
+    found: dict[str, str] = {}
+    params = function.node.child_by_field_name("parameters")
+    for parameter in params.named_children if params is not None else ():
+        kind, name = parameter.child_by_field_name("type"), parameter.child_by_field_name("name")
+        if kind is not None and name is not None:
+            found[_text(source, name)] = _text(source, kind)
+    body = function.node.child_by_field_name("body")
+    for node in _walk(body) if body is not None else ():
+        if node.type != "variable_declaration":
+            continue
+        kind = node.child_by_field_name("type")
+        label = _text(source, kind) if kind is not None and kind.type != "implicit_type" else None
+        for declarator in (item for item in node.named_children if item.type == "variable_declarator"):
+            name = declarator.child_by_field_name("name")
+            value = next((item for item in declarator.named_children if item.type == "object_creation_expression"), None)
+            created = value.child_by_field_name("type") if value is not None else None
+            chosen = label or (_text(source, created) if created is not None else None)
+            if name is not None and chosen:
+                found[_text(source, name)] = chosen
+    return found
+
+
 def _csharp_constructor_target(call, function, by_key):
     if call.type != "object_creation_expression":
         return None
@@ -421,12 +457,11 @@ def _csharp_constructor_target(call, function, by_key):
         return None
     name = _text(function.source, type_node).split("<", 1)[0].rsplit(".", 1)[-1]
     arguments = call.child_by_field_name("arguments")
-    count = len(arguments.named_children) if arguments is not None else 0
-    matches = [
-        item for (_path, key), item in by_key.items()
-        if key.rsplit(".", 2)[-2:] == [name, name] and len(item.parameters) == count
-    ]
-    return matches[0] if len(matches) == 1 else None
+    return pick_constructor(
+        by_key, name, [argument.named_children[-1] if argument.type == "argument" and argument.named_children else argument
+                       for argument in (arguments.named_children if arguments is not None else [])],
+        function.source, _csharp_declared_types(function),
+    )
 
 
 def _csharp_constructed_variable(call, source: bytes):
@@ -627,6 +662,7 @@ _CSHARP_ADAPTER = LanguageAdapter(
     state_reads=True,
     implicit_fields=_csharp_implicit_fields,
     constructor_target=_csharp_constructor_target,
+    declared_types=_csharp_declared_types,
     constructed_variable=_csharp_constructed_variable,
     constructor_fields=_csharp_constructor_fields,
     path_of=_csharp_path,

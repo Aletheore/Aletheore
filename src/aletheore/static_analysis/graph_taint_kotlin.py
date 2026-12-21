@@ -24,7 +24,7 @@ from aletheore.static_analysis.graph_taint import (
     _walk,
 )
 from aletheore.static_analysis.graph_taint_flow import (
-    Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx,
+    Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx, constructor_suffix, pick_constructor,
 )
 from aletheore.static_analysis.graph_taint_models import is_html_sanitizer, is_path_sanitizer, request_source_text
 
@@ -74,11 +74,12 @@ def _kotlin_functions(repo_path: Path):
                 owner_name = owner.child_by_field_name("name") if owner is not None else None
                 if owner_name is None:
                     continue
-                count = sum(
-                    1 for child in node.children if child.type == "function_value_parameters"
+                kinds = [
+                    next((_text(source, item) for item in parameter.named_children if item.type == "user_type"), None)
+                    for child in node.children if child.type == "function_value_parameters"
                     for parameter in child.named_children
-                )
-                function_name = f"{_text(source, owner_name)}.{_text(source, owner_name)}/{count}"
+                ]
+                function_name = f"{_text(source, owner_name)}.{_text(source, owner_name)}" + constructor_suffix(kinds)
             else:
                 function_name = _text(source, name)
             if not secondary and owner is not None and owner.type in {"class_declaration", "object_declaration"}:
@@ -365,6 +366,27 @@ def _kotlin_implicit_fields(function: _Function) -> frozenset[str]:
     return frozenset(fields - shadowed)
 
 
+def _kotlin_declared_types(function: _Function) -> dict[str, str]:
+    source = function.source
+    found: dict[str, str] = {}
+    params = next((child for child in function.node.children if child.type == "function_value_parameters"), None)
+    for parameter in params.named_children if params is not None else ():
+        ident = next((item for item in parameter.children if item.type == "identifier"), None)
+        kind = next((item for item in parameter.named_children if item.type == "user_type"), None)
+        if ident is not None and kind is not None:
+            found[_text(source, ident)] = _text(source, kind)
+    for node in _walk(function.node):
+        if node.type == "property_declaration":
+            declared = next((c for c in node.named_children if c.type == "variable_declaration"), None)
+            if declared is None:
+                continue
+            ident = next((c for c in declared.named_children if c.type == "identifier"), None)
+            kind = next((c for c in declared.named_children if c.type == "user_type"), None)
+            if ident is not None and kind is not None:
+                found[_text(source, ident)] = _text(source, kind)
+    return found
+
+
 def _kotlin_delegation(node):
     return [child for child in node.children if child.type == "constructor_delegation_call"] if node.type == "secondary_constructor" else []
 
@@ -372,21 +394,13 @@ def _kotlin_delegation(node):
 def _kotlin_constructor_target(call, function, by_key):
     if call.type == "constructor_delegation_call":
         owner = function.name.split(".", 1)[0]
-        count = len(_kotlin_arguments(call))
-        matches = [
-            item for (_path, key), item in by_key.items()
-            if key.split("/", 1)[0] == f"{owner}.{owner}" and "/" in key and len(item.parameters) == count
-        ]
-        return matches[0] if len(matches) == 1 else None
+        arguments, _labelled = _kotlin_adapter_arguments(call)
+        return pick_constructor(by_key, owner, arguments, function.source, _kotlin_declared_types(function))
     if call.type != "call_expression" or not call.named_children or call.named_children[0].type != "identifier":
         return None
     name = _text(function.source, call.named_children[0])
-    count = len(_kotlin_arguments(call))
-    matches = [
-        item for (_path, key), item in by_key.items()
-        if key.split("/", 1)[0].rsplit(".", 2)[-2:] == [name, name] and "/" in key and len(item.parameters) == count
-    ]
-    return matches[0] if len(matches) == 1 else None
+    arguments, _labelled = _kotlin_adapter_arguments(call)
+    return pick_constructor(by_key, name, arguments, function.source, _kotlin_declared_types(function))
 
 
 def _kotlin_constructed_variable(call, source: bytes):

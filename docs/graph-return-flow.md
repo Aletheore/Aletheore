@@ -45,16 +45,23 @@ literal (`NewBox(v)`, `Box::new(v)`) does the same through `returned_object_fiel
 class comes from a constructor, a fluent return of self, a returned literal or a declaration, and
 resolves `b.m()` to `Class.m`. A summarized method call skips the mutator-name heuristic.
 
-Constructors are matched by arity, so same-name overloads that differ in parameter count (Java,
-C#, Kotlin secondary, C++) each get their own summary; C++ declarations (`Box b(x)`, `Box b{x}`,
-`Box b;`, `Box b = Box(x)`) and member-initializer lists are constructor calls, and C++ method
-edges (`Box::get`) resolve to their definitions. C# property accessors with bodies and Kotlin
-secondary constructors are summarized like any other method.
+Constructors are matched by arity and, for same-arity overloads, by the static type of each
+argument (string, number, bool or class name from literals, parameters and declarations; an
+argument whose type cannot be told keeps the overload ambiguous, so the conservative rule applies).
+This covers Java, C#, Kotlin secondary constructors (including `this(...)` delegation) and C++.
+C++ declarations (`Box b(x)`, `Box b{x}`, `Box b;`, `Box b = Box(x)`, including the case tree-sitter
+reads as a function declaration) and member-initializer lists are constructor calls, and C++ method
+edges (`Box::get`) resolve to their definitions. C# property accessors with bodies are summarized
+like any other method.
 
-Known limits (these keep the conservative rule, which over-approximates rather than misses):
-overloaded constructors with the same parameter count (choosing one needs static types), Kotlin
-`this(...)` delegation, C++ library classes with no constructor in the repository (the whole
-object carries the argument), recursion cycles, and unresolved or dynamic callees. An unresolved
+Recursion (self and mutual) is solved by fixpoint iteration: a call back into a function being
+summarized sees its provisional summary, the cycle head recomputes until the summary is stable, and
+only a cycle that does not converge within 6 rounds falls back to the conservative rule.
+
+Known limit: a callee with no call-graph edge (unknown library, reflection, dynamic dispatch the
+graph cannot resolve) has nothing to summarize, so a call that mentions a tainted value yields a
+tainted value. The export marks every such call site `conservative-fallback`. A C++ library class
+with no constructor in the repository carries the argument on the whole object. An unresolved
 method call on a receiver is tainted when any tracked field under that receiver is tainted.
 
 ## Conservative fallbacks (no summary)
@@ -63,7 +70,7 @@ The engine returns no summary, and the pass keeps its original rule (a call that
 tainted value yields a tainted value), when:
 
 - the callee is unresolved or dynamic (not in the call graph);
-- the call graph has a recursion cycle through the callee;
+- a recursion cycle through the callee does not converge (cycles that do are summarized);
 - the callee has more than 64 return expressions;
 
 ## Export

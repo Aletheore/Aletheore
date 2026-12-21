@@ -1905,3 +1905,63 @@ KT_DELEGATE = (
 def test_kotlin_this_delegation_runs_the_delegated_constructor(tmp_path):
     assert _kotlin_box(tmp_path / "a", "val b = Del(itemId); Db.run(b.get())", KT_DELEGATE) == {KT_SQL}
     assert _kotlin_box(tmp_path / "b", "val b = Del(itemId); Db.run(b.table())", KT_DELEGATE) == set()
+
+
+def _java_over(tmp_path: Path, body: str) -> set[str]:
+    repo = _write(tmp_path, {
+        "Controller.java": f"class Controller {{ void handler({JAVA_REQ}, {JAVA_RESP}) throws Exception {{ {body} }} }}\n",
+        "Over.java": JAVA_OVER,
+        "Db.java": JAVA_DB,
+    })
+    findings, skipped = find_java_graph_sql_candidates(
+        repo, build_call_graph(repo, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/items"}],
+    )
+    assert skipped == []
+    return {finding["rule_id"] for finding in findings}
+
+
+def test_java_same_arity_constructor_overloads_are_told_apart_by_argument_type(tmp_path):
+    taint = 'String id = request.getParameter("id"); '
+    assert _java_over(tmp_path / "a", taint + "Over b = new Over(id); Db.run(b.get());") == {JAVA_SQL}
+    assert _java_over(tmp_path / "b", taint + "Over b = new Over(id); Db.run(b.table());") == set()
+    assert _java_over(tmp_path / "c", taint + "Over b = new Over(7); Db.run(b.get());") == set()
+    # an argument whose type cannot be told keeps the conservative rule
+    assert _java_over(tmp_path / "d", 'Over b = new Over(request.getParameter("id")); Db.run(b.table());') == {JAVA_SQL}
+
+
+CPP_OVER = (
+    "class Over {\n public:\n  Over(const char *v) : q(v), t(\"items\") {}\n  Over(int v) : q(\"\"), t(\"n\") {}\n"
+    "  const char *get() { return q; }\n  const char *table() { return t; }\n private:\n  const char *q;\n  const char *t;\n};\n"
+)
+
+
+def _cpp_over(tmp_path: Path, body: str) -> set[str]:
+    repo = _write(tmp_path, {
+        "over.hpp": CPP_OVER,
+        "main.cpp": '#include <stdlib.h>\n#include "over.hpp"\nvoid run(const char *);\n'
+                    f"int main() {{ {body} return 0; }}\n",
+        "helper.cpp": "#include <stdlib.h>\n" + CPP_RUN,
+    })
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+    assert skipped == []
+    return {finding["rule_id"] for finding in findings}
+
+
+def test_cpp_same_arity_constructor_overloads_are_told_apart_by_argument_type(tmp_path):
+    assert _cpp_over(tmp_path / "a", 'const char *s = getenv("X"); Over b(s); run(b.get());') == {C_CMD}
+    assert _cpp_over(tmp_path / "b", 'const char *s = getenv("X"); Over b(s); run(b.table());') == set()
+    assert _cpp_over(tmp_path / "c", 'Over b(7); run(b.get());') == set()
+
+
+KT_OVER = (
+    "class Ov { var q: String = \"\"; var t: String = \"items\"\n"
+    "  constructor(v: String) { this.q = v }\n  constructor(v: Int) { this.t = \"n\" }\n"
+    "  fun get() = q\n  fun table() = t }\n"
+)
+
+
+def test_kotlin_same_arity_secondary_constructors_by_argument_type(tmp_path):
+    assert _kotlin_box(tmp_path / "a", "val s: String = itemId; val b = Ov(s); Db.run(b.get())", KT_OVER) == {KT_SQL}
+    assert _kotlin_box(tmp_path / "b", "val s: String = itemId; val b = Ov(s); Db.run(b.table())", KT_OVER) == set()
+    assert _kotlin_box(tmp_path / "c", "val b = Ov(7); Db.run(b.get())", KT_OVER) == set()

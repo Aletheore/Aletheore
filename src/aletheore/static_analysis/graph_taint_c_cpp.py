@@ -21,7 +21,7 @@ from aletheore.static_analysis.graph_taint import (
 )
 from aletheore.static_analysis.graph_taint import _Function
 from aletheore.static_analysis.graph_taint_flow import (
-    Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, type_name, use_fx,
+    Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx, constructor_suffix, pick_constructor,
 )
 from aletheore.static_analysis.graph_taint_models import is_sql_output_sanitizer, request_source_text
 
@@ -122,7 +122,7 @@ def _functions(repo_path: Path):
             body = node.child_by_field_name("body")
             parts = name.split(".")
             if len(parts) >= 2 and parts[-1] == parts[-2]:
-                name = f"{name}/{len(_function_parameters(node, source))}"  # constructor overloads differ by arity
+                name += constructor_suffix(_c_parameter_types(node, source))  # overloads differ by arity and types
             functions = {
                 "path": relative, "name": name, "line": node.start_point[0] + 1,
                 "node": node, "source": source, "parameters": _function_parameters(node, source),
@@ -260,7 +260,17 @@ def _source_is_nul_terminated(function: dict) -> bool:
 
 
 def _contains_base(node, source: bytes, names: set[str]) -> bool:
-    return any(item.type == "identifier" and _text(source, item) in names for item in _walk(node))
+    return any(
+        (item.type == "identifier" or (item.type == "type_identifier" and _is_vexing_argument(item)))
+        and _text(source, item) in names
+        for item in _walk(node)
+    )
+
+
+def _is_vexing_argument(node) -> bool:
+    parent = node.parent
+    return parent is not None and parent.type == "parameter_declaration" and parent.child_by_field_name("declarator") is None \
+        and parent.parent is not None and parent.parent.parent is not None and _c_vexing(parent.parent.parent)
 
 
 _contains = fx_contains(_contains_base)
@@ -310,10 +320,12 @@ def _source_buffers(function: dict) -> tuple[set[str], int | None]:
 
 
 def _c_constructor_nodes_of(function: dict):
-    known = function.get("repo_constructors", frozenset())
+    by_key = function.get("repo_by_key")
+    if not by_key:
+        return ()
     return tuple(
         node for node in _c_constructor_nodes(function["fn"])
-        if (kind := _c_declaration_type(node)) is not None and _text(function["source"], kind) in known
+        if _c_constructor_target(node, function["fn"], by_key) is not None
     )
 
 
@@ -580,11 +592,13 @@ def _c_arguments(call, source: bytes):
         return (list(value.named_children) if value is not None else []), {}
     if call.type == "identifier":
         return [], {}
+    if call.type == "function_declarator":
+        return [item.child_by_field_name("type") for item in call.child_by_field_name("parameters").named_children], {}
     return _arguments(call), {}
 
 
 def _c_call_parts(call, source: bytes):
-    if call.type in {"init_declarator", "identifier"}:
+    if call.type in {"init_declarator", "identifier", "function_declarator"}:
         return "", None
     if call.type != "call_expression":
         return "", None
@@ -737,12 +751,39 @@ def _c_edge_call(function: _Function, edge: CallEdge):
     return _edge_call({"calls": function.calls, "source": function.source}, edge)
 
 
+def _c_parameter_types(node, source: bytes) -> list[str | None]:
+    declarator = _function_declarator(node)
+    params = declarator.child_by_field_name("parameters") if declarator is not None else None
+    found = []
+    for parameter in params.named_children if params is not None else ():
+        kind = parameter.child_by_field_name("type")
+        label = _text(source, kind) if kind is not None else None
+        inner = parameter.child_by_field_name("declarator")
+        if label and inner is not None and inner.type == "pointer_declarator":
+            label += "*"
+        found.append(label)
+    return found
+
+
 def _c_declaration_type(node):
     declaration = node.parent if node.type != "declaration" else node
     while declaration is not None and declaration.type != "declaration":
         declaration = declaration.parent
     kind = declaration.child_by_field_name("type") if declaration is not None else None
     return kind if kind is not None and kind.type == "type_identifier" else None
+
+
+def _c_vexing(node) -> bool:
+    """``Box b(x);`` where tree-sitter reads ``b`` as a function and ``x`` as a parameter type."""
+    if node.type != "function_declarator" or (name := node.child_by_field_name("declarator")) is None or name.type != "identifier":
+        return False
+    params = node.child_by_field_name("parameters")
+    return params is not None and params.named_children and all(
+        item.type == "parameter_declaration" and item.child_by_field_name("declarator") is None
+        and (kind := item.child_by_field_name("type")) is not None and kind.type == "type_identifier"
+        and len(item.named_children) == 1
+        for item in params.named_children
+    )
 
 
 def _c_constructor_nodes(function: _Function) -> tuple:
@@ -759,6 +800,8 @@ def _c_constructor_nodes(function: _Function) -> tuple:
             declarator = node.child_by_field_name("declarator")
             if declarator is not None and declarator.type == "identifier" and _c_declaration_type(node) is not None:
                 found.append(declarator)
+            elif declarator is not None and _c_vexing(declarator) and _c_declaration_type(node) is not None:
+                found.append(declarator)
     return tuple(found)
 
 
@@ -767,21 +810,19 @@ def _c_constructor_target(call, function, by_key):
         fn = call.child_by_field_name("function")
         if fn is None or fn.type != "identifier":
             return None
-        name, count = _text(function.source, fn), len(_arguments(call))
-    elif call.type in {"init_declarator", "identifier"}:
+        name, arguments = _text(function.source, fn), _arguments(call)
+    elif call.type in {"init_declarator", "identifier", "function_declarator"}:
         kind = _c_declaration_type(call)
         if kind is None:
             return None
         name = _text(function.source, kind)
         value = call.child_by_field_name("value") if call.type == "init_declarator" else None
-        count = len(value.named_children) if value is not None else 0
+        arguments = list(value.named_children) if value is not None else []
+        if call.type == "function_declarator":
+            arguments = [item.child_by_field_name("type") for item in call.child_by_field_name("parameters").named_children]
     else:
         return None
-    matches = [
-        item for (_path, key), item in by_key.items()
-        if key.split("/", 1)[0].rsplit(".", 2)[-2:] == [name, name] and len(item.parameters) == count
-    ]
-    return matches[0] if len(matches) == 1 else None
+    return pick_constructor(by_key, name, arguments, function.source, _c_declared_types(function))
 
 
 def _c_constructed_variable(call, source: bytes):
@@ -790,6 +831,8 @@ def _c_constructed_variable(call, source: bytes):
         return _text(source, declarator) if declarator is not None and declarator.type == "identifier" else None
     if call.type == "identifier":
         return _text(source, call)
+    if call.type == "function_declarator":
+        return _text(source, call.child_by_field_name("declarator"))
     parent = call.parent
     if parent is not None and parent.type == "init_declarator" and parent.child_by_field_name("value") == call:
         declarator = parent.child_by_field_name("declarator")
@@ -831,13 +874,15 @@ def _c_declared_types(function: _Function) -> dict[str, str]:
         if node.type not in {"parameter_declaration", "declaration"}:
             continue
         kind = node.child_by_field_name("type")
-        label = type_name(_text(source, kind)) if kind is not None and kind.type == "type_identifier" else None
+        label = _text(source, kind) if kind is not None else None
         if not label:
             continue
         for declarator in node.children_by_field_name("declarator"):
+            if declarator.type == "init_declarator" and declarator.child_by_field_name("declarator") is not None:
+                declarator = declarator.child_by_field_name("declarator")
             ident = _decl_identifier(declarator)
             if ident is not None:
-                found[_text(source, ident)] = label
+                found[_text(source, ident)] = label + ("*" if declarator.type == "pointer_declarator" else "")
     return found
 
 
@@ -850,7 +895,7 @@ _C_ADAPTER = LanguageAdapter(
     bindings=_c_bindings,
     call_parts=_c_call_parts,
     path_types=frozenset({"field_expression"}),
-    identifier_types=frozenset({"identifier", "this"}),
+    identifier_types=frozenset({"identifier", "this", "type_identifier"}),
     mutators=_C_MUTATORS,
     state_pattern=re.compile(r"\bthis\b"),
     this_names=frozenset({"this"}),
@@ -895,11 +940,9 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
     outgoing: dict[tuple[str, str], list[CallEdge]] = {}
     for edge in edges:
         outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
-    repo_constructors = frozenset(
-        key[1].split("/", 1)[0].rsplit(".", 1)[-1] for key in unique if "/" in key[1]
-    )
+    repo_by_key = {key: value["fn"] for key, value in unique.items()}
     for value in unique.values():
-        value["repo_constructors"] = repo_constructors
+        value["repo_by_key"] = repo_by_key
     models = {"general": _c_model(unique)}
     model = models["general"]
     by_fn = {value["fn"].key: value["fn"] for value in unique.values()}

@@ -102,6 +102,69 @@ def make_base_of(
 _TYPE_WORDS = {"var", "val", "let", "auto", "dynamic", "const", "mut", "readonly", "final", "ref", "out", "in", "static"}
 
 
+_STRINGISH = {"string", "str", "charsequence", "char*", "constchar*", "stdstring", "nsstring", "stringbuilder", "cstring"}
+_NUMBERISH = {
+    "int", "integer", "long", "short", "byte", "float", "double", "number", "decimal", "uint", "ulong", "size_t",
+    "int32", "int64", "uint32", "uint64", "nsinteger", "cgfloat", "ushort", "sbyte", "char",
+}
+_BOOLISH = {"bool", "boolean"}
+
+
+def norm_type(text: str | None) -> str | None:
+    """Coarse family of a type: ``string``, ``number``, ``bool``, or the lowercase class name."""
+    if not text:
+        return None
+    flat = re.sub(r"\b(const|final|readonly|var|let|val|mut|ref|out|in)\b|[&\s?]", "", text).lower()
+    flat = re.sub(r"<.*>", "", flat).replace("::", ".")
+    flat = flat.rsplit(".", 1)[-1] if "." in flat and "*" not in flat else flat
+    if flat in _STRINGISH or flat.rstrip("*") in {"char", "wchar_t"} and flat.endswith("*"):
+        return "string"
+    if flat in _NUMBERISH:
+        return "number"
+    return "bool" if flat in _BOOLISH else flat or None
+
+
+def argument_kind(node: Node, source: bytes, declared: dict[str, str]) -> str | None:
+    """Coarse type of one argument expression, or ``None`` when it cannot be told statically."""
+    kind = node.type
+    text = source[node.start_byte:node.end_byte].decode("utf-8", errors="replace")
+    if "string" in kind or kind in {"string_literal", "interpreted_string_literal", "raw_string_literal"}:
+        return "string"
+    if any(word in kind for word in ("integer", "decimal", "float", "real", "number", "numeric")):
+        return "number"
+    if kind in {"true", "false", "boolean_literal", "boolean"} or text in {"true", "false"}:
+        return "bool"
+    if kind in {"identifier", "simple_identifier", "type_identifier"}:
+        return norm_type(declared.get(text))
+    if kind in {"object_creation_expression", "constructor_invocation"}:
+        created = node.child_by_field_name("type")
+        return norm_type(source[created.start_byte:created.end_byte].decode("utf-8", errors="replace")) if created is not None else None
+    return None
+
+
+def constructor_suffix(parameter_types: list[str | None]) -> str:
+    """Name suffix that tells constructor overloads apart: ``/2:string,number``."""
+    return f"/{len(parameter_types)}:" + ",".join(norm_type(item) or "?" for item in parameter_types)
+
+
+def pick_constructor(by_key: dict, class_name: str, arguments: list[Node], source: bytes, declared: dict[str, str]):
+    """The constructor overload a call can only be, or ``None`` when the arguments leave it open."""
+    candidates = [
+        (key, item) for (_path, key), item in by_key.items()
+        if "/" in key and key.split("/", 1)[0].rsplit(".", 2)[-2:] == [class_name, class_name]
+        and len(item.parameters) == len(arguments)
+    ]
+    if len(candidates) == 1:
+        return candidates[0][1]
+    kinds = [argument_kind(argument, source, declared) for argument in arguments]
+    fitting = []
+    for key, item in candidates:
+        signature = key.split(":", 1)[1].split(",") if ":" in key and key.split(":", 1)[1] else []
+        if all(kind is None or wanted in {"?", kind} for kind, wanted in zip(kinds, signature)):
+            fitting.append(item)
+    return fitting[0] if len(fitting) == 1 else None
+
+
 def type_name(text: str) -> str | None:
     """``Box`` out of ``Box``, ``Box<T>``, ``a.b.Box``, ``&mut Box``, ``Box?``, ``*Box``, ``const Box &``."""
     text = re.sub(r"<[^<>]*(?:<[^<>]*>[^<>]*)*>", "", text)

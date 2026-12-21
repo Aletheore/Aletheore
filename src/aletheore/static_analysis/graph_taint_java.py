@@ -25,7 +25,7 @@ from aletheore.static_analysis.graph_taint import (
     _walk,
 )
 from aletheore.static_analysis.graph_taint_flow import (
-    Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx, type_name,
+    Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx, type_name, constructor_suffix, pick_constructor,
 )
 from aletheore.static_analysis.graph_taint_models import (
     is_html_sanitizer, is_numeric_sanitizer, is_path_sanitizer, request_source_text,
@@ -105,8 +105,11 @@ def _java_functions(repo_path: Path):
                 continue
             body = node.child_by_field_name("body")
             scoped = tuple(_walk_java_scope(body)) if body is not None else ()
+            qualified = _java_qualified_name(node, source)
+            if node.type == "constructor_declaration":
+                qualified += constructor_suffix(_java_parameter_types(node, source))
             fn = _Function(
-                relative, _java_qualified_name(node, source), node.start_point[0] + 1,
+                relative, qualified, node.start_point[0] + 1,
                 node, source, _java_parameters(node, source),
                 tuple(sorted((item for item in scoped if item.type == "local_variable_declaration" or item.type == "assignment_expression"), key=lambda item: item.start_byte)),
                 tuple(sorted((item for item in scoped if item.type in {"method_invocation", "object_creation_expression"}), key=lambda item: item.start_byte)),
@@ -528,6 +531,15 @@ def _java_implicit_fields(function: _Function) -> frozenset[str]:
     return frozenset(fields - shadowed)
 
 
+def _java_parameter_types(node, source: bytes) -> list[str | None]:
+    params = node.child_by_field_name("parameters")
+    found = []
+    for parameter in params.named_children if params is not None else ():
+        kind = parameter.child_by_field_name("type")
+        found.append(_text(source, kind) if kind is not None else None)
+    return found
+
+
 def _java_constructor_target(call, function, by_key):
     if call.type != "object_creation_expression":
         return None
@@ -536,12 +548,10 @@ def _java_constructor_target(call, function, by_key):
         return None
     name = _text(function.source, type_node).split("<", 1)[0].rsplit(".", 1)[-1]
     arguments = call.child_by_field_name("arguments")
-    count = len(arguments.named_children) if arguments is not None else 0
-    matches = [
-        item for (_path, key), item in by_key.items()
-        if key.rsplit(".", 2)[-2:] == [name, name] and len(item.parameters) == count
-    ]
-    return matches[0] if len(matches) == 1 else None
+    return pick_constructor(
+        by_key, name, list(arguments.named_children) if arguments is not None else [],
+        function.source, _java_declared_types(function),
+    )
 
 
 def _java_constructed_variable(call, source: bytes):
