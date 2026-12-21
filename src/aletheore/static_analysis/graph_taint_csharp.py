@@ -106,7 +106,7 @@ def _csharp_functions(repo_path: Path):
                 relative, _csharp_qualified_name(node, source), node.start_point[0] + 1,
                 node, source, _csharp_parameters(node, source),
                 tuple(sorted((item for item in scoped if item.type in {"variable_declaration", "assignment_expression"}), key=lambda item: item.start_byte)),
-                tuple(sorted((item for item in scoped if item.type == "invocation_expression"), key=lambda item: item.start_byte)),
+                tuple(sorted((item for item in scoped if item.type in {"invocation_expression", "object_creation_expression"}), key=lambda item: item.start_byte)),
             )
             indexed.setdefault(fn.key, []).append(fn)
     return indexed, skipped
@@ -186,13 +186,17 @@ def _csharp_html_tainted_names_at(function: _Function, seeds: set[str], before_b
 
 
 def _csharp_is_xss_sink(function: _Function, call, tainted: set[str]) -> bool:
-    if call.type != "invocation_expression":
+    if call.type == "object_creation_expression":
+        raw_html = _text(function.source, call.child_by_field_name("type")).endswith("HtmlString")
+        response_write = False
+    elif call.type == "invocation_expression":
+        qualified = _text(function.source, call.child_by_field_name("function"))
+        name = _csharp_name(call, function.source)
+        receiver = qualified.rsplit(".", 1)[0]
+        raw_html = qualified.endswith("Html.Raw")
+        response_write = name == "Write" and "response" in receiver.casefold()
+    else:
         return False
-    qualified = _text(function.source, call.child_by_field_name("function"))
-    name = _csharp_name(call, function.source)
-    receiver = qualified.rsplit(".", 1)[0]
-    raw_html = qualified.endswith("Html.Raw")
-    response_write = name == "Write" and "response" in receiver.casefold()
     if not raw_html and not response_write:
         return False
     arguments = _csharp_arguments(call)
@@ -286,6 +290,8 @@ def _csharp_is_command_sink(function: _Function, call, tainted: set[str]) -> boo
 def _csharp_edge_call(function: _Function, edge: CallEdge):
     possible = []
     for call in function.calls:
+        if call.type != "invocation_expression":
+            continue
         if call.start_point[0] + 1 != edge.line or _csharp_name(call, function.source) != edge.callee.rsplit(".", 1)[-1]:
             continue
         function_node = call.child_by_field_name("function")

@@ -3039,12 +3039,13 @@ engines and frameworks with implicit response encoding need separate models.
 ### Aletheore-native C# cross-file raw HTML flow (2026-12-21)
 
 The C# route graph now follows request-derived values across resolved calls
-into Razor `Html.Raw` and ASP.NET `HttpResponse.Write`, producing CWE-79 and
+into Razor `Html.Raw`, `HtmlString` construction, and ASP.NET
+`HttpResponse.Write`, producing CWE-79 and
 CLI `request-input-to-xss`. The shared C# HTML sanitizer registry recognizes
 `WebUtility.HtmlEncode`, `HttpUtility.HtmlEncode`, and the default
 `HtmlEncoder.Encode`. HTML encoding suppresses the XSS candidate without
 clearing SQL taint. Positive sinks, encoded control, cross-class SQL flow,
 CLI mapping, and the complete deterministic Semgrep, shared-model, and graph
-suites passed (**229 passed**). Ruff and `git diff --check` passed. C#
-`HtmlString` construction and Razor-specific implicit output behavior need
-additional parser support and tests.
+suites passed (**231 passed**). Ruff and `git diff --check` passed. Razor
+specific implicit output behavior still needs additional parser support and
+tests.

@@ -1232,6 +1232,7 @@ def test_csharp_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
 
 @pytest.mark.parametrize("helper,route_call", [
     ('static object Render(string value) { return Html.Raw("<p>" + value + "</p>"); }', 'View.Render(request.Query["name"].ToString())'),
+    ('static HtmlString Render(string value) { return new HtmlString("<p>" + value + "</p>"); }', 'View.Render(request.Query["name"].ToString())'),
     ('static void Render(string value, System.Web.HttpResponse response) { response.Write("<p>" + value + "</p>"); }', 'View.Render(request.Query["name"].ToString(), response)'),
 ])
 def test_csharp_graph_taint_follows_request_input_to_cross_file_html_output(tmp_path, helper, route_call):
@@ -1260,6 +1261,25 @@ def test_csharp_graph_taint_keeps_html_encoded_raw_output_quiet(tmp_path):
     )
     (tmp_path / "View.cs").write_text(
         'class View { static object Render(string value) { return Html.Raw("<p>" + value + "</p>"); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/hello"}],
+    )
+
+    assert skipped == []
+    assert findings == []
+
+
+def test_csharp_graph_taint_keeps_html_encoded_htmlstring_constructor_quiet(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public object Handler(HttpRequest request) { return View.Render(System.Net.WebUtility.HtmlEncode(request.Query["name"].ToString())); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "View.cs").write_text(
+        'class View { static HtmlString Render(string value) { return new HtmlString("<p>" + value + "</p>"); } }\n',
         encoding="utf-8",
     )
 
