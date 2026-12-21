@@ -2079,13 +2079,26 @@ def summaries_for(language: str, flow, function):
                     _text(function.source, child).strip() for child in left.named_children
                 }:
                     continue
-                literal = re.search(
-                    r"(?:&\s*)?((?:[A-Za-z_]\w*\.)?[A-Za-z_]\w*)\s*\{|new\s*\(\s*((?:[A-Za-z_]\w*\.)?[A-Za-z_]\w*)\s*\)",
-                    _text(function.source, right),
-                )
-                if literal:
-                    qualified_type = literal.group(1) or literal.group(2)
-                    types.add(qualified_type.rsplit(".", 1)[-1])
+                value = right
+                if value.type == "expression_list" and len(value.named_children) == 1:
+                    value = value.named_children[0]
+                if value.type == "unary_expression" and _text(function.source, value).lstrip().startswith("&") and len(value.named_children) == 1:
+                    value = value.named_children[0]
+                type_node = value.child_by_field_name("type") if value.type == "composite_literal" else None
+                if value.type == "call_expression":
+                    called = value.child_by_field_name("function")
+                    arguments = value.child_by_field_name("arguments")
+                    if (
+                        called is not None and _text(function.source, called) == "new"
+                        and arguments is not None and len(arguments.named_children) == 1
+                    ):
+                        type_node = arguments.named_children[0]
+                while type_node is not None and type_node.type in {"pointer_type", "parenthesized_type"} and type_node.named_children:
+                    type_node = type_node.named_children[-1]
+                if type_node is not None and type_node.type == "qualified_type":
+                    type_node = type_node.child_by_field_name("name")
+                if type_node is not None and type_node.type == "type_identifier":
+                    types.add(_text(function.source, type_node))
         return any(f"{type_name}.{name}" in method_names for type_name in types)
 
     resolve.local_names = {key[1].replace("::", ".").rsplit(".", 1)[-1] for key in flow.by_key}

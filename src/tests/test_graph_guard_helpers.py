@@ -535,13 +535,14 @@ def test_opaque_note_uses_earliest_call_for_the_exact_sink_value():
     assert "zcheck() at line 6" in fact.values[0]["note"], fact.to_dict()
 
 
-def test_unresolved_go_method_on_qualified_value_literal_receiver_is_unknown():
+@pytest.mark.parametrize("initializer", ["&svc.Validator{}", "new(svc.Validator)"])
+def test_unresolved_go_method_on_qualified_literal_receiver_is_unknown(initializer):
     with TemporaryDirectory() as directory:
         root = Path(directory)
         (root / "go.mod").write_text("module example.com/app\n\ngo 1.22\n")
         (root / "main.go").write_text(
             "package app\nimport svc \"example.com/app/svc\"\n"
-            "func Handler(x string) { validator := &svc.Validator{}; validator.validate(x); run(x) }\n"
+            f"func Handler(x string) {{ validator := {initializer}; validator.validate(x); run(x) }}\n"
             "func run(v string) {}\n"
         )
         package = root / "svc"
