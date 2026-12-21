@@ -4151,10 +4151,12 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 
 ### JavaScript Unicode case-folding in regex guard proofs (2026-12-21)
 
-- A targeted guard harness exposed one unsafe proof beyond the multiline and
-  stateful flag cases: `/^[a-z]+$/iu` could be treated as an ASCII charset
-  check even though Unicode-aware case folding can admit non-ASCII code points
-  such as U+212A KELVIN SIGN. JavaScript regex checks carrying both `i` and `u`
-  now remain weak, for literals and `RegExp` constructors alike.
-- A safe `i`-flagged ASCII digit control remains proven. The full graph guard
-  suite passes (**199 passed**); Ruff and `git diff --check` pass.
+- A targeted guard harness exposed an unsafe proof: `/^[a-z]+$/iu` can admit
+  non-ASCII code points such as U+212A KELVIN SIGN through Unicode-aware case
+  folding. JavaScript checks carrying both `i` and `u` now remain weak for
+  regex literals and `RegExp` constructors. Multiline, global, sticky, and
+  Unicode-set flags remain rejected by the existing guard model.
+- Node runtime checks confirm the Kelvin-sign case and confirm that `$` without
+  `m` is an end-of-input assertion, so ordinary `/^[0-9]+$/` proofs remain
+  eligible. A safe `i`-flagged digit control also remains proven. The graph
+  guard suite passes (**201 passed**); Ruff and `git diff --check` pass.

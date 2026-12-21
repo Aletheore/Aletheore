@@ -509,6 +509,16 @@ def test_javascript_case_insensitive_ascii_digit_guard_remains_proven():
     assert guard("javascript", code, "f", "run", {"x"}).status == "proven"
 
 
+@pytest.mark.parametrize("regexp", [
+    "/^[0-9]+$/.test(x)",
+    'new RegExp("^[0-9]+$").test(x)',
+])
+def test_javascript_dollar_anchor_without_multiline_proves_ascii_digits(regexp):
+    code = ("function f(x) { if (!" + regexp + ") { return; } run(x); }\n"
+            "function run(v) {}\n")
+    assert guard("javascript", code, "f", "run", {"x"}).status == "proven"
+
+
 def test_javascript_regex_literal_preserves_flags_after_slash_in_character_class():
     assert _javascript_regex_literal("/[/]/g") == ("[/]", "g")
     assert _javascript_regex_literal("/[[]/") == ("[[]", "")
