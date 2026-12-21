@@ -543,17 +543,22 @@ def _addressed_identifier(node, source: bytes) -> str | None:
     return match.group(1) if match else None
 
 
-def _direct_free_parameter_summary(function: dict) -> tuple[tuple[int, ...], tuple[int, ...]]:
-    """Summarize parameters directly freed by an unconditional top-level call.
+def _direct_free_parameter_summary(
+    function: dict,
+    resolved_callees_by_call: dict[int, dict] | None = None,
+    known_summaries: dict[tuple[str, str], tuple[tuple[int, ...], tuple[int, ...]]] | None = None,
+) -> tuple[tuple[int, ...], tuple[int, ...]]:
+    """Summarize formal pointers freed directly or through resolved helpers.
 
-    This intentionally ignores frees nested in branches, loops, or other helpers.
-    The second tuple contains freed parameters that are dereferenced before release.
+    Direct frees must be unconditional top-level statements. Helper summaries
+    compose only through a direct formal-parameter argument. Branches, aliases,
+    unknown calls, and reassigned formals remain unresolved.
     """
     parameters = _function_parameters(function["node"], function["source"])
     body = function["node"].child_by_field_name("body")
     if body is None:
         return (), ()
-    direct_frees: dict[int, object] = {}
+    events: list[tuple[int, str, int]] = []
     for statement in body.named_children:
         if statement.type != "expression_statement":
             continue
@@ -568,37 +573,58 @@ def _direct_free_parameter_summary(function: dict) -> tuple[tuple[int, ...], tup
         if pointer is None or _text(function["source"], pointer) not in parameters:
             continue
         index = parameters.index(_text(function["source"], pointer))
-        parameter_name = parameters[index]
+        events.append((call.end_byte, "free", index))
+    for call in function["calls"]:
+        target = (resolved_callees_by_call or {}).get(call.start_byte)
+        summary = (known_summaries or {}).get((target["path"], target["name"])) if target else None
+        if summary is None:
+            continue
+        args = _arguments(call)
+        child_freed, child_used_before_free = summary
+        for child_index in child_used_before_free:
+            if child_index < len(args) and args[child_index].type == "identifier":
+                name = _text(function["source"], args[child_index])
+                if name in parameters:
+                    events.append((call.start_byte, "use", parameters.index(name)))
+        for child_index in child_freed:
+            if child_index < len(args) and args[child_index].type == "identifier":
+                name = _text(function["source"], args[child_index])
+                if name in parameters:
+                    events.append((call.end_byte, "free", parameters.index(name)))
+    for node in _walk(body):
+        if node.type not in {"pointer_expression", "subscript_expression", "field_expression"}:
+            continue
+        text = _text(function["source"], node)
+        dereferences = (
+            node.type == "pointer_expression" and not text.lstrip().startswith("&")
+        ) or node.type == "subscript_expression" or "->" in text
+        if not dereferences:
+            continue
+        identifiers = {_text(function["source"], item) for item in _walk(node) if item.type == "identifier"}
+        for index, parameter in enumerate(parameters):
+            if parameter in identifiers:
+                events.append((node.start_byte, "use", index))
+    freed: list[int] = []
+    used_before_free: list[int] = []
+    for index, parameter in enumerate(parameters):
+        frees = [position for position, kind, event_index in events if kind == "free" and event_index == index]
+        if not frees:
+            continue
+        first_free = min(frees)
         reassigned_before_free = any(
             assignment.type == "assignment_expression"
-            and assignment.start_byte < call.start_byte
+            and assignment.start_byte < first_free
             and (left := assignment.child_by_field_name("left")) is not None
             and left.type == "identifier"
-            and _text(function["source"], left) == parameter_name
+            and _text(function["source"], left) == parameter
             for assignment in function["assignments"]
         )
         if reassigned_before_free:
             continue
-        if index not in direct_frees:
-            direct_frees[index] = call
-    freed = tuple(sorted(direct_frees))
-    used_before_free = []
-    for index, free_call in direct_frees.items():
-        parameter = parameters[index]
-        for node in _walk(body):
-            if node.start_byte >= free_call.start_byte:
-                continue
-            if node.type not in {"pointer_expression", "subscript_expression", "field_expression"}:
-                continue
-            text = _text(function["source"], node)
-            dereferences = (
-                node.type == "pointer_expression" and not text.lstrip().startswith("&")
-            ) or node.type == "subscript_expression" or "->" in text
-            identifiers = [_text(function["source"], item) for item in _walk(node) if item.type == "identifier"]
-            if dereferences and parameter in identifiers:
-                used_before_free.append(index)
-                break
-    return freed, tuple(sorted(used_before_free))
+        freed.append(index)
+        if any(position < first_free and kind == "use" and event_index == index for position, kind, event_index in events):
+            used_before_free.append(index)
+    return tuple(freed), tuple(used_before_free)
 
 
 def _use_after_free_candidate(
@@ -1338,11 +1364,6 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
     local_definitions_by_name: dict[tuple[str, str], list[dict]] = {}
     for (file_path, name), definitions in functions.items():
         local_definitions_by_name.setdefault((file_path, name.rsplit(".", 1)[-1]), []).extend(definitions)
-    free_summaries = {
-        key: summary
-        for key, value in unique.items()
-        if (summary := _direct_free_parameter_summary(value))[0]
-    }
     resolved_callees_by_call: dict[tuple[str, str], dict[int, dict]] = {}
     for edge in edges:
         caller = unique.get((edge.caller_file, edge.caller))
@@ -1352,6 +1373,18 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
         call = _edge_call(caller, edge)
         if call is not None:
             resolved_callees_by_call.setdefault((caller["path"], caller["name"]), {})[call.start_byte] = target
+    free_summaries: dict[tuple[str, str], tuple[tuple[int, ...], tuple[int, ...]]] = {}
+    for _ in range(len(unique) + 1):
+        changed = False
+        for key, function in unique.items():
+            summary = _direct_free_parameter_summary(
+                function, resolved_callees_by_call.get(key), free_summaries,
+            )
+            if summary[0] and free_summaries.get(key) != summary:
+                free_summaries[key] = summary
+                changed = True
+        if not changed:
+            break
     for caller in unique.values():
         caller_key = (caller["path"], caller["name"])
         for call in caller["calls"]:
