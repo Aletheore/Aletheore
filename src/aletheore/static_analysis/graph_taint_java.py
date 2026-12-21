@@ -161,7 +161,12 @@ def _java_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
     return tainted
 
 
-def _java_html_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None) -> set[str]:
+def _java_html_tainted_names_at(
+    function: _Function,
+    seeds: set[str],
+    before_byte: int | None = None,
+    sanitized_call_bytes: frozenset[int] = frozenset(),
+) -> set[str]:
     tainted = set(seeds)
     for declaration in function.assignments:
         if before_byte is not None and declaration.start_byte >= before_byte:
@@ -175,13 +180,44 @@ def _java_html_tainted_names_at(function: _Function, seeds: set[str], before_byt
             if left is None or right is None or left.type != "identifier":
                 continue
             name = _text(function.source, left)
-            if _java_is_html_sanitized(right, function.source):
+            if _java_is_html_sanitized(right, function.source) or (
+                right.type == "method_invocation" and right.start_byte in sanitized_call_bytes
+            ):
                 tainted.discard(name)
             elif _java_is_source(right, function.source) or _contains_identifier(right, function.source, tainted):
                 tainted.add(name)
             else:
                 tainted.discard(name)
     return tainted
+
+
+def _java_html_sanitized_return_parameters(function: _Function) -> frozenset[str]:
+    """Prove parameters whose only returned values are modeled HTML encodings.
+
+    This summary is deliberately strict: all explicit returns must directly
+    return a known sanitizer applied to one parameter, with the same parameter
+    used on every return. Branches, aliases, mixed values, and implicit returns
+    do not produce a summary.
+    """
+    body = function.node.child_by_field_name("body")
+    if body is None:
+        return frozenset()
+    returns = [node for node in _walk_java_scope(body) if node.type == "return_statement"]
+    if not returns or any(len(node.named_children) != 1 for node in returns):
+        return frozenset()
+    returned_parameters: set[str] = set()
+    for statement in returns:
+        value = statement.named_children[0]
+        if not _java_is_html_sanitized(value, function.source):
+            return frozenset()
+        arguments = _java_arguments(value, function.source)
+        if len(arguments) != 1 or arguments[0].type != "identifier":
+            return frozenset()
+        parameter = _text(function.source, arguments[0])
+        if parameter not in function.parameters:
+            return frozenset()
+        returned_parameters.add(parameter)
+    return frozenset(returned_parameters) if len(returned_parameters) == 1 else frozenset()
 
 
 def _java_is_xss_sink(function: _Function, call, tainted: set[str]) -> bool:
@@ -307,6 +343,28 @@ def _java_edge_call(function: _Function, edge: CallEdge):
     return possible[0] if len(possible) == 1 else None
 
 
+def _java_sanitized_html_calls(
+    function: _Function,
+    outgoing: dict[tuple[str, str], list[CallEdge]],
+    unique: dict[tuple[str, str], _Function],
+    summaries: dict[tuple[str, str], frozenset[str]],
+) -> frozenset[int]:
+    sanitized: set[int] = set()
+    for edge in outgoing.get(function.key, ()):
+        target_key = (edge.callee_file, edge.callee)
+        target = unique.get(target_key)
+        returned = summaries.get(target_key, frozenset())
+        if target is None or not returned or target.line != edge.callee_line:
+            continue
+        call = _java_edge_call(function, edge)
+        if call is None:
+            continue
+        arguments = _java_arguments(call, function.source)
+        if any(index < len(arguments) for index, parameter in enumerate(target.parameters) if parameter in returned):
+            sanitized.add(call.start_byte)
+    return frozenset(sanitized)
+
+
 def _java_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
     name = _text(function.source, call.child_by_field_name("name")).casefold()
     if name not in {"getforobject", "getforentity", "exchange", "uri"}:
@@ -381,6 +439,11 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
         return [], [{"reason": f"Java graph-taint pass exceeded its {_MAX_CALL_EDGES}-edge limit"}]
     functions, skipped = _java_functions(repo_path)
     unique = {key: values[0] for key, values in functions.items() if len(values) == 1}
+    html_return_summaries = {
+        key: summary
+        for key, function in unique.items()
+        if (summary := _java_html_sanitized_return_parameters(function))
+    }
     outgoing: dict[tuple[str, str], list[CallEdge]] = {}
     for edge in edges:
         outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
@@ -407,6 +470,9 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
             current, seed_names, html_seed_names, hops = pending.pop()
+            html_sanitized_calls = _java_sanitized_html_calls(
+                current, outgoing, unique, html_return_summaries,
+            )
             state = (current.key, seed_names, html_seed_names, root.path, source_line)
             if state in states_seen:
                 continue
@@ -414,7 +480,9 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
             if current.path != root.path or any(hop["file"] != root.path for hop in hops):
                 for sink in current.calls:
                     names = _java_tainted_names_at(current, set(seed_names), sink.start_byte)
-                    html_names = _java_html_tainted_names_at(current, set(html_seed_names), sink.start_byte)
+                    html_names = _java_html_tainted_names_at(
+                        current, set(html_seed_names), sink.start_byte, html_sanitized_calls,
+                    )
                     sql_flow = _java_is_sql_sink(current, sink, names)
                     ssrf_flow = _java_ssrf_sink(current, sink, names)
                     command_flow = _java_command_sink(current, sink, names)
@@ -478,7 +546,9 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     continue
                 args = _java_arguments(call, current.source)
                 tainted = _java_tainted_names_at(current, set(seed_names), call.start_byte)
-                html_tainted = _java_html_tainted_names_at(current, set(html_seed_names), call.start_byte)
+                html_tainted = _java_html_tainted_names_at(
+                    current, set(html_seed_names), call.start_byte, html_sanitized_calls,
+                )
                 transferred = set()
                 for index, parameter in enumerate(target.parameters):
                     if index < len(args) and not _java_is_sanitized(args[index], current.source) and (
@@ -487,7 +557,9 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         transferred.add(parameter)
                 html_transferred = set()
                 for index, parameter in enumerate(target.parameters):
-                    if index < len(args) and not _java_is_html_sanitized(args[index], current.source) and (
+                    if index < len(args) and not _java_is_html_sanitized(args[index], current.source) and not (
+                        args[index].type == "method_invocation" and args[index].start_byte in html_sanitized_calls
+                    ) and (
                         _java_is_source(args[index], current.source) or _contains_identifier(args[index], current.source, html_tainted)
                     ):
                         html_transferred.add(parameter)

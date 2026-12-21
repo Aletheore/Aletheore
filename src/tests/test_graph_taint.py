@@ -1608,6 +1608,53 @@ def test_java_graph_taint_keeps_html_encoded_cross_file_writer_quiet(tmp_path):
     assert findings == []
 
 
+def test_java_graph_taint_uses_unique_helper_html_return_summary(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(javax.servlet.http.HttpServletRequest request, javax.servlet.http.HttpServletResponse response) { String value = Encoder.safe(request.getParameter("name")); View.write(value, response); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Encoder.java").write_text(
+        'class Encoder { static String safe(String value) { return org.owasp.encoder.Encode.forHtml(value); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "View.java").write_text(
+        'class View { static void write(String value, javax.servlet.http.HttpServletResponse response) throws Exception { response.getWriter().write("<p>" + value + "</p>"); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/hello"}],
+    )
+
+    assert skipped == []
+    assert findings == []
+
+
+def test_java_graph_taint_does_not_trust_raw_helper_return(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(javax.servlet.http.HttpServletRequest request, javax.servlet.http.HttpServletResponse response) { String value = Encoder.raw(request.getParameter("name")); View.write(value, response); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Encoder.java").write_text(
+        'class Encoder { static String raw(String value) { return value; } }\n', encoding="utf-8",
+    )
+    (tmp_path / "View.java").write_text(
+        'class View { static void write(String value, javax.servlet.http.HttpServletResponse response) throws Exception { response.getWriter().write("<p>" + value + "</p>"); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/hello"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "java-graph-cross-file-reflected-xss"
+    assert finding["path"] == "View.java"
+
+
 def test_python_graph_follows_request_input_to_cross_file_ldap_search_and_cli_flow(tmp_path):
     repo = _repo(
         tmp_path,
