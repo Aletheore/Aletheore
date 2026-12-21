@@ -202,11 +202,14 @@ alerts involved a custom digit-validation helper and MySQL-escaped input. The
 shared runtime model now treats `mysql_real_escape_string` as an output-buffer
 sanitizer for the native C/C++ graph path, with paired C and C++ safe-flow
 fixtures. A post-change static replay confirms the graph remains quiet on the
-MySQL-escaped case; Semgrep still reports it. The native graph detects all six
-vulnerable cases and also alerts on the custom digit-validation case. The
-combined result therefore remains 6 TP, 2 FP, 0 FN, 2 TN; this change adds no
-benchmark improvement to the combined score. The custom digit-validation case
-remains unmodeled. This is development benchmark evidence, not held-out
+MySQL-escaped case; Semgrep still reports it. The native graph initially
+detected all six vulnerable cases and also alerted on the custom digit-
+validation case. A later narrow proof now recognizes an ASCII digit-check loop
+only when its negated validator call is guarded by an early return. Replaying
+the same ten cases gives the native graph 6 TP, 1 FP, 0 FN, 3 TN; an incomplete
+validator remains an alert. The combined result remains 6 TP, 2 FP, 0 FN, 2 TN
+because Semgrep still reports both safe cases. This is development benchmark
+evidence, not held-out
 repository precision; provenance and
 reproduction details are in
 `benchmarks/deterministic-sast-corpora/CASTLE_CWE89_2026-12-21.md`.
@@ -3185,3 +3188,23 @@ symbol or prove that a reachable package call triggers it.
 - The cache and Semgrep scanner selection passed (**65 passed**), including
   the real Semgrep large-target integration with `SSL_CERT_FILE` pointed at
   the system CA bundle. Ruff and `git diff --check` passed.
+
+### Branch-guarded C/C++ numeric validator proof (2026-12-21)
+
+- The native graph now suppresses a C/C++ SQL candidate only when every
+  indexed definition with that validator name has a narrow ASCII
+  digit-rejection loop, the value is guarded by
+  `if (!validator(value)) return;`, and the original source is known to be
+  NUL-terminated (`getenv`, `fgets`, `gets`, `getline`, `argv`, or `envp`).
+  Socket and raw buffer reads do not inherit this sanitizer proof. Unknown or
+  incomplete validator shapes remain findings.
+- The pinned ten-case CASTLE SQL replay moved the native graph from 6 TP / 2 FP
+  / 0 FN / 2 TN to 6 TP / 1 FP / 0 FN / 3 TN. The remaining graph false
+  positive is the custom validator outside the proved digit-check shape. The
+  combined Semgrep-plus-graph result remains 6 TP / 2 FP / 0 FN / 2 TN because
+  Semgrep continues to report the safe validator and MySQL-escaped cases.
+- C and C++ safe controls, an incomplete-validator positive control, and a
+  non-NUL-terminated socket-input positive control pass; the graph-taint and
+  model suite passed (**262 passed**). Ruff and
+  `git diff --check` pass. CASTLE remains development evidence, not held-out
+  repository precision.

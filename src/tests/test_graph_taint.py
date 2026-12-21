@@ -3496,6 +3496,53 @@ def test_c_cpp_graph_sql_mysql_escaped_output_is_quiet(tmp_path, suffix, languag
     assert skipped == []
 
 
+@pytest.mark.parametrize("suffix,language,include", [
+    (".c", "c", "#include <stdlib.h>"),
+    (".cpp", "cpp", "#include <cstdlib>"),
+])
+def test_c_cpp_graph_accepts_proven_digit_validator_guard(tmp_path, suffix, language, include):
+    getenv = "getenv" if language == "c" else "std::getenv"
+    repo = _c_repo(
+        tmp_path, suffix,
+        f'{include}\nvoid run_query(const char *); int main() {{ run_query({getenv}("FILTER")); return 0; }}\n',
+        "int is_digits(const char *id) { for (int i = 0; id[i] != '\\0'; i++) { if (id[i] < '0' || id[i] > '9') return 0; } return 1; }\n"
+        "void run_query(const char *id) { if (!is_digits(id)) { return; } mysql_query(connection, id); }\n",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert not any(finding["rule_id"] == "c-cpp-graph-cross-file-sql-injection" for finding in findings)
+    assert skipped == []
+
+
+def test_c_graph_does_not_trust_an_incomplete_digit_validator(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <stdlib.h>\nvoid run_query(const char *); int main() { run_query(getenv("FILTER")); return 0; }\n',
+        "int is_digits(const char *id) { for (int i = 0; id[i] != '\\0'; i++) { if (id[i] < '0') return 0; } return 1; }\n"
+        "void run_query(const char *id) { if (!is_digits(id)) { return; } mysql_query(connection, id); }\n",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    assert any(finding["rule_id"] == "c-cpp-graph-cross-file-sql-injection" for finding in findings)
+    assert skipped == []
+
+
+def test_c_graph_does_not_apply_c_string_validator_to_unterminated_socket_input(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        "char input[128]; void run_query(const char *); int main(int argc, char **argv) { recv(0, input, sizeof(input), 0); run_query(input); return 0; }\n",
+        "int is_digits(const char *id) { for (int i = 0; id[i] != '\\0'; i++) { if (id[i] < '0' || id[i] > '9') return 0; } return 1; }\n"
+        "void run_query(const char *id) { if (!is_digits(id)) { return; } mysql_query(connection, id); }\n",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    assert any(finding["rule_id"] == "c-cpp-graph-cross-file-sql-injection" for finding in findings)
+    assert skipped == []
+
+
 def test_c_cpp_graph_sql_flow_is_mapped_to_cli_dataflow(tmp_path):
     repo = _c_repo(
         tmp_path, ".c",

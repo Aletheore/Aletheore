@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from tree_sitter import Parser
@@ -134,6 +135,117 @@ def _arguments(call):
     return list(args.named_children) if args is not None else []
 
 
+def _proven_digit_validator(function: dict) -> bool:
+    """Recognize a narrow loop that rejects every non-ASCII digit."""
+    if not function["parameters"]:
+        return False
+    parameter = function["parameters"][0]
+    source = function["source"]
+    body = function["node"].child_by_field_name("body")
+    if body is None:
+        return False
+    fn_decl = _function_declarator(function["node"])
+    parameters = fn_decl.child_by_field_name("parameters") if fn_decl is not None else None
+    first_parameter = next((item for item in parameters.named_children if item.type == "parameter_declaration"), None) if parameters is not None else None
+    if (
+        first_parameter is None
+        or _decl_identifier(first_parameter.child_by_field_name("declarator")) is None
+        or _text(source, _decl_identifier(first_parameter.child_by_field_name("declarator"))) != parameter
+        or not re.search(r"\bchar\s*\*", _text(source, first_parameter))
+    ):
+        return False
+    body_statements = body.named_children
+    if len(body_statements) != 2 or body_statements[0].type != "for_statement":
+        return False
+    for loop in (body_statements[0],):
+        init = loop.child_by_field_name("initializer")
+        condition = loop.child_by_field_name("condition")
+        update = loop.child_by_field_name("update")
+        loop_body = loop.child_by_field_name("body")
+        if init is None or condition is None or update is None or loop_body is None:
+            continue
+        init_text = _text(source, init).rstrip("; \t\r\n")
+        index_match = re.search(r"\b([A-Za-z_]\w*)\s*=\s*0\s*$", init_text)
+        if index_match is None:
+            continue
+        index = index_match.group(1)
+        condition_text = _text(source, condition)
+        if not re.search(
+            rf"\b{re.escape(parameter)}\s*\[\s*{re.escape(index)}\s*\]\s*!=\s*'\\0'",
+            condition_text,
+        ):
+            continue
+        if not re.search(rf"(?:\b{re.escape(index)}\s*\+\+|\+\+\s*{re.escape(index)}\b)", _text(source, update)):
+            continue
+        loop_statements = loop_body.named_children if loop_body.type == "compound_statement" else [loop_body]
+        if len(loop_statements) != 1 or loop_statements[0].type != "if_statement":
+            continue
+        for check in (loop_statements[0],):
+            check_condition = check.child_by_field_name("condition")
+            consequence = check.child_by_field_name("consequence")
+            if check_condition is None or consequence is None:
+                continue
+            check_text = _text(source, check_condition)
+            digit = rf"\b{re.escape(parameter)}\s*\[\s*{re.escape(index)}\s*\]"
+            if "||" not in check_text or not re.search(rf"{digit}\s*<\s*'0'", check_text) or not re.search(rf"{digit}\s*>\s*'9'", check_text):
+                continue
+            direct = consequence.named_children if consequence.type == "compound_statement" else [consequence]
+            if not any(
+                item.type == "return_statement" and re.search(r"\breturn\s+(?:0|false)\s*;", _text(source, item))
+                for item in direct
+            ):
+                continue
+            last = body.named_children[-1] if body.named_children else None
+            if last is not None and last.type == "return_statement" and re.search(
+                r"\breturn\s+(?:1|true)\s*;", _text(source, last)
+            ):
+                return True
+    return False
+
+
+def _validated_numeric_guards(function: dict, validators: set[str]) -> list[tuple[int, str]]:
+    """Return names guarded by a proven validator whose invalid branch exits."""
+    source = function["source"]
+    body = function["node"].child_by_field_name("body")
+    if body is None:
+        return []
+    guards = []
+    for statement in (item for item in _walk(body) if item.type == "if_statement"):
+        condition = statement.child_by_field_name("condition")
+        consequence = statement.child_by_field_name("consequence")
+        alternative = statement.child_by_field_name("alternative")
+        if condition is None or consequence is None or alternative is not None:
+            continue
+        match = re.fullmatch(
+            r"\s*\(*\s*!\s*([A-Za-z_]\w*)\s*\(\s*([A-Za-z_]\w*)\s*\)\s*\)*\s*",
+            _text(source, condition),
+        )
+        if match is None:
+            continue
+        validator, name = match.groups()
+        if validator not in validators:
+            continue
+        direct = consequence.named_children if consequence.type == "compound_statement" else [consequence]
+        if not any(item.type == "return_statement" for item in direct):
+            continue
+        guards.append((statement.end_byte, name))
+    return guards
+
+
+def _source_is_nul_terminated(function: dict) -> bool:
+    """Allow C-string digit proofs only for sources known to end in NUL."""
+    argv_source = function["name"].rsplit(".", 1)[-1] == "main" and any(
+        name in {"argv", "envp"} for name in function["parameters"]
+    )
+    sources = [
+        _call_name(call, function["source"])
+        for call in function["calls"]
+        if _call_name(call, function["source"]) in _INPUT_CALLS
+    ]
+    nul_terminated = {"getenv", "secure_getenv", "fgets", "gets", "getline"}
+    return (bool(sources) or argv_source) and all(name in nul_terminated for name in sources)
+
+
 def _contains(node, source: bytes, names: set[str]) -> bool:
     return any(item.type == "identifier" and _text(source, item) in names for item in _walk(node))
 
@@ -175,10 +287,19 @@ def _source_buffers(function: dict) -> tuple[set[str], int | None]:
     return names, first_line
 
 
-def _tainted_names(function: dict, seeds: set[str], before: int | None = None) -> set[str]:
+def _tainted_names(
+    function: dict,
+    seeds: set[str],
+    before: int | None = None,
+    numeric_validators: set[str] | None = None,
+) -> set[str]:
     names = set(seeds)
     events = [(item.start_byte, "assignment", item) for item in function["assignments"]]
     events.extend((item.start_byte, "call", item) for item in function["calls"])
+    events.extend(
+        (position, "numeric_guard", name)
+        for position, name in _validated_numeric_guards(function, numeric_validators or set())
+    )
     for position, kind, item in sorted(events, key=lambda event: event[0]):
         if before is not None and position >= before:
             break
@@ -193,6 +314,9 @@ def _tainted_names(function: dict, seeds: set[str], before: int | None = None) -
                 names.add(name)
             else:
                 names.discard(name)
+            continue
+        if kind == "numeric_guard":
+            names.discard(item)
             continue
         builder = _call_name(item, function["source"])
         if is_sql_output_sanitizer("c_cpp", builder):
@@ -367,6 +491,13 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
         return [], [{"reason": f"C/C++ graph-memory pass exceeded its {_MAX_CALL_EDGES}-edge limit"}]
     functions, skipped = _functions(repo_path)
     unique = {key: values[0] for key, values in functions.items() if len(values) == 1}
+    validator_definitions: dict[str, list[dict]] = {}
+    for candidate in unique.values():
+        validator_definitions.setdefault(candidate["name"].rsplit(".", 1)[-1], []).append(candidate)
+    numeric_validators = {
+        name for name, definitions in validator_definitions.items()
+        if definitions and all(_proven_digit_validator(definition) for definition in definitions)
+    }
     outgoing: dict[tuple[str, str], list[CallEdge]] = {}
     for edge in edges:
         outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
@@ -380,6 +511,7 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
     for (path, _name), roots in unique.items():
         root = roots
         seeds, source_line = _source_buffers(root)
+        root_numeric_validators = numeric_validators if _source_is_nul_terminated(root) else set()
         if not seeds and source_line is None:
             continue
         pending: list[tuple[dict, frozenset[str], tuple[dict, ...]]] = [(root, frozenset(seeds), ())]
@@ -391,7 +523,9 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
             states_seen.add(state)
             if current is root or current["path"] != root["path"] or hops:
                 for sink in current["calls"]:
-                    tainted = _tainted_names(current, set(tainted_names), sink.start_byte)
+                    tainted = _tainted_names(
+                        current, set(tainted_names), sink.start_byte, root_numeric_validators
+                    )
                     vulnerable, cwe = _sink_tainted(current, sink, tainted)
                     ssrf = _ssrf_sink_tainted(current, sink, tainted)
                     command = _command_sink_tainted(current, sink, tainted)
