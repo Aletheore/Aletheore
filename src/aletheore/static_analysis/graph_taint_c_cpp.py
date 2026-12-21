@@ -1058,7 +1058,7 @@ def _constant_string_copy_overflows(function: dict) -> list[dict]:
     return findings
 
 
-def _constant_input_buffer_overflows(function: dict) -> list[dict]:
+def _constant_write_buffer_overflows(function: dict) -> list[dict]:
     """Find direct bounded input calls whose literal byte cap exceeds a local char array."""
     body = function["node"].child_by_field_name("body")
     if body is None:
@@ -1102,6 +1102,24 @@ def _constant_input_buffer_overflows(function: dict) -> list[dict]:
             size = _constant_c_integer(_text(function["source"], args[1])) if len(args) > 2 else None
             items = _constant_c_integer(_text(function["source"], args[2])) if len(args) > 2 else None
             count = size * items if size is not None and items is not None else None
+        elif name in {"memcpy", "memmove", "memset", "strncpy", "snprintf", "vsnprintf"}:
+            destination_index, count_index = 0, 1 if name in {"snprintf", "vsnprintf"} else 2
+            count = (
+                _constant_c_integer(_text(function["source"], args[count_index]))
+                if len(args) > count_index else None
+            )
+        elif name == "bzero":
+            destination_index, count_index = 0, 1
+            count = (
+                _constant_c_integer(_text(function["source"], args[count_index]))
+                if len(args) > count_index else None
+            )
+        elif name == "bcopy":
+            destination_index, count_index = 1, 2
+            count = (
+                _constant_c_integer(_text(function["source"], args[count_index]))
+                if len(args) > count_index else None
+            )
         else:
             continue
         if len(args) <= destination_index or args[destination_index].type != "identifier" or count is None:
@@ -1115,10 +1133,8 @@ def _constant_input_buffer_overflows(function: dict) -> list[dict]:
             continue
         findings.append({
             "tool": "aletheore_graph",
-            "rule_id": "c-cpp-graph-constant-input-buffer-overflow",
-            "rule_name": (
-                "A fixed-size C/C++ character array is smaller than a constant input limit"
-            ),
+            "rule_id": "c-cpp-graph-constant-write-buffer-overflow",
+            "rule_name": "A fixed-size C/C++ character array is smaller than a constant write limit",
             "severity": "warning",
             "type": "vulnerability",
             "category": "security",
@@ -1134,7 +1150,11 @@ def _constant_input_buffer_overflows(function: dict) -> list[dict]:
                 f"which has a fixed capacity of {capacity} bytes."
             ),
             "proof": {
-                "destination": destination, "capacity_bytes": capacity, "input_limit_bytes": count,
+                "destination": destination,
+                "capacity_bytes": capacity,
+                "write_limit_bytes": count,
+                "write_api": name,
+                "literal_source": len(args) > 1 and args[1].type == "string_literal",
             },
             "flow_source": {"file": function["path"], "line": call.start_point[0] + 1},
             "flow_hops": [],
@@ -1826,8 +1846,15 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
         candidate = _use_after_free_candidate(function, local_definitions_by_name, resolved, free_summaries)
         if candidate is not None:
             findings.append(candidate)
-        findings.extend(_constant_string_copy_overflows(function))
-        findings.extend(_constant_input_buffer_overflows(function))
+        constant_copy_findings = _constant_string_copy_overflows(function)
+        findings.extend(constant_copy_findings)
+        literal_copy_lines = {item["line"] for item in constant_copy_findings}
+        findings.extend(
+            item for item in _constant_write_buffer_overflows(function)
+            if item["line"] not in literal_copy_lines
+            or item["proof"]["write_api"] not in {"memcpy", "memmove"}
+            or not item["proof"]["literal_source"]
+        )
         for call in function["calls"]:
             callee = resolved.get(call.start_byte)
             if callee is not None and (candidate := _sizeof_element_count_mismatch(function, call, callee)) is not None:

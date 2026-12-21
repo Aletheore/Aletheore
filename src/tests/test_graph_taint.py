@@ -5538,10 +5538,36 @@ def test_c_cpp_graph_proves_constant_input_limit_exceeds_fixed_array(tmp_path, s
     findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
 
     assert skipped == []
-    finding, = [item for item in findings if item["rule_id"] == "c-cpp-graph-constant-input-buffer-overflow"]
+    finding, = [item for item in findings if item["rule_id"] == "c-cpp-graph-constant-write-buffer-overflow"]
     assert finding["cwe"] == ["CWE-787"]
     assert finding["confidence"] == "MEDIUM"
     assert finding["proof"]["capacity_bytes"] == 64
+
+
+@pytest.mark.parametrize(("suffix", "language"), [(".c", "c"), (".cpp", "cpp")])
+@pytest.mark.parametrize("call", [
+    'memcpy(input, source, 65);',
+    'memmove(input, source, 65);',
+    'memset(input, 0, 65);',
+    'strncpy(input, source, 65);',
+    'snprintf(input, 65, "%s", source);',
+    'bzero(input, 65);',
+    'bcopy(source, input, 65);',
+])
+def test_c_cpp_graph_flags_constant_write_caps_over_fixed_char_array(tmp_path, suffix, language, call):
+    repo = _c_repo(
+        tmp_path, suffix,
+        '#include <stdio.h>\n#include <string.h>\n#include <strings.h>\n'
+        f'int main(void) {{ char input[64]; char source[128] = {{0}}; {call} return 0; }}\n',
+        "void unused(void) {}\n",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "c-cpp-graph-constant-write-buffer-overflow"]
+    assert finding["cwe"] == ["CWE-787"]
+    assert finding["confidence"] == "MEDIUM" and finding["hint"] is True
 
 
 @pytest.mark.parametrize(("suffix", "language"), [(".c", "c"), (".cpp", "cpp")])
@@ -5561,7 +5587,28 @@ def test_c_cpp_graph_keeps_constant_input_limits_within_fixed_array_quiet(tmp_pa
     findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
 
     assert skipped == []
-    assert not any(item["rule_id"] == "c-cpp-graph-constant-input-buffer-overflow" for item in findings)
+    assert not any(item["rule_id"] == "c-cpp-graph-constant-write-buffer-overflow" for item in findings)
+
+
+@pytest.mark.parametrize(("suffix", "language"), [(".c", "c"), (".cpp", "cpp")])
+@pytest.mark.parametrize("call", [
+    'memcpy(input, source, 64);',
+    'memset(input, 0, 64);',
+    'strncpy(input, source, 64);',
+    'snprintf(input, 64, "%s", source);',
+])
+def test_c_cpp_graph_keeps_constant_write_caps_at_array_capacity_quiet(tmp_path, suffix, language, call):
+    repo = _c_repo(
+        tmp_path, suffix,
+        '#include <stdio.h>\n#include <string.h>\n'
+        f'int main(void) {{ char input[64]; char source[128] = {{0}}; {call} return 0; }}\n',
+        "void unused(void) {}\n",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert skipped == []
+    assert not any(item["rule_id"] == "c-cpp-graph-constant-write-buffer-overflow" for item in findings)
 
 
 def test_c_graph_constant_input_overflow_is_mapped_to_cli_dataflow(tmp_path):
@@ -5576,11 +5623,11 @@ def test_c_graph_constant_input_overflow_is_mapped_to_cli_dataflow(tmp_path):
 
     finding, = [
         item for item in evidence["findings"]
-        if item["rule_id"] == "c-cpp-graph-constant-input-buffer-overflow"
+        if item["rule_id"] == "c-cpp-graph-constant-write-buffer-overflow"
     ]
     assert finding["confidence"] == "MEDIUM" and finding["hint"] is True
     path, = [item for item in evidence["dataflow_paths"] if item["rule_id"] == finding["rule_id"]]
-    assert path["category"] == "constant-cap-input-to-buffer"
+    assert path["category"] == "constant-cap-write-to-buffer"
 
 
 @pytest.mark.parametrize(("suffix", "language"), [(".c", "c"), (".cpp", "cpp")])
@@ -5599,7 +5646,7 @@ def test_c_cpp_graph_leaves_symbolic_input_caps_unresolved(tmp_path, suffix, lan
     findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
 
     assert skipped == []
-    assert not any(item["rule_id"] == "c-cpp-graph-constant-input-buffer-overflow" for item in findings)
+    assert not any(item["rule_id"] == "c-cpp-graph-constant-write-buffer-overflow" for item in findings)
 
 
 @pytest.mark.parametrize(("suffix", "language"), [(".c", "c"), (".cpp", "cpp")])
