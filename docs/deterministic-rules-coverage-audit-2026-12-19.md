@@ -4262,3 +4262,13 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   explicit Kernel and unshadowed builtin behavior remain proven. The combined
   guard, graph-taint, and helper suites pass (**781 passed**) with
   `PYTHONPATH=src`; Ruff and `git diff --check` pass.
+
+### Rust exit-macro imports with `#[macro_use]` (2026-12-22)
+
+- Rust guard proofs now refuse to assume `panic!` and `unreachable!` are the
+  standard terminating macros when `#[macro_use]` can import a replacement
+  from another module. This closes a cross-module macro namespace case that
+  cannot be resolved from the function's source file alone. The Rust guard
+  regressions cover local macro definitions, custom qualified macros,
+  `macro_use`, and the unshadowed builtin. Focused guard tests pass (**247
+  passed**); Ruff and `git diff --check` pass.

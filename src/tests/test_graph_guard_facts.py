@@ -840,6 +840,14 @@ def test_rust_custom_qualified_panic_macro_cannot_prove_a_guard():
     assert fact.status != "proven", fact.to_dict()
 
 
+def test_rust_macro_use_import_cannot_prove_builtin_panic_terminates():
+    code = ("#[macro_use]\nextern crate custom_macros;\n"
+            "fn f(x: String) { if !x.is_ascii_digit() { panic!(); } run(&x); }\n"
+            "fn run(v: &String) {}\n")
+    fact = guard("rust", code, "f", "run", {"x"})
+    assert fact.status != "proven", fact.to_dict()
+
+
 def test_rust_builtin_exit_macro_still_proves_a_guard_without_shadowing():
     code = ("fn f(x: String) { if !x.is_ascii_digit() { panic!(); } run(&x); }\n"
             "fn run(v: &String) {}\n")

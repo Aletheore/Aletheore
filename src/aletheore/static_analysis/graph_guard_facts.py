@@ -1137,6 +1137,12 @@ class GuardAnalysis:
 
     def _rust_exit_macro_binding_is_shadowed(self) -> bool:
         """Fail closed when Rust's terminating macros may be locally replaced/imported."""
+        # `#[macro_use] mod macros;` injects exported macros into the lexical
+        # scope without a `use panic` item in this file. We do not resolve
+        # macro namespaces here, so any such import makes the builtin model
+        # uncertain for this source file.
+        if re.search(rb"#\s*\[\s*macro_use(?:\s*\([^]]*\))?\s*\]", self.source):
+            return True
         root = self.function.node
         while root.parent is not None:
             root = root.parent
