@@ -257,6 +257,7 @@ class GuardAnalysis:
         self.sink_state: _State | None = None
         self.flags: list[str] = []
         self.escaped: dict[str, int] = {}
+        self.opaque: dict[str, tuple[int, str]] = {}  # path -> (line, callee) passed to a repo function with no resolved edge
         self._loops: list[dict] = []
         self._predicates = PREDICATES.get(language, [])
         self._exit_calls = EXIT_CALLS.get(language, frozenset())
@@ -1417,6 +1418,12 @@ class GuardAnalysis:
                 self._rewrite(state, path, call)
             if effect.exits:
                 return
+        if effect is None and self.summaries is not None and name in getattr(self.summaries, "local_names", ()) \
+                and self.summaries(call) is None and not (call.start_byte == self.sink.start_byte and call.end_byte == self.sink.end_byte):
+            for argument in positional + list(keywords.values()):
+                argument_path = self._path(self._unwrap(argument) or argument)
+                if argument_path:
+                    self.opaque.setdefault(argument_path, (call.start_point[0] + 1, name))
         mutators = self.adapter.mutators
         if receiver is not None and name in mutators:
             path = self._path(receiver)
@@ -1656,6 +1663,12 @@ class GuardAnalysis:
             elif weak:
                 status = "unknown"
                 note = "only weak checks (" + ", ".join(sorted(set(weak))) + ") guard it; they do not prove safety"
+            elif any(name in self.opaque for name in {path} | {other for other, bound in state.bind.items() if bound == ident}):
+                names = {path} | {other for other, bound in state.bind.items() if bound == ident}
+                line, callee = next(self.opaque[name] for name in sorted(names) if name in self.opaque)
+                status = "unknown"
+                note = (f"the value is passed to {callee}() at line {line}, a function in this repository the call graph could not "
+                        "resolve, so it may validate the value there; absence of a check cannot be asserted")
             elif reasons:
                 status = "unknown"
                 note = reasons[0]
@@ -1980,6 +1993,7 @@ def summaries_for(language: str, flow, function):
             merged = _weaken(merged)
         return merged, flow.bind(function, call, candidates[0][0])
 
+    resolve.local_names = {key[1].replace("::", ".").rsplit(".", 1)[-1] for key in flow.by_key}
     return resolve
 
 

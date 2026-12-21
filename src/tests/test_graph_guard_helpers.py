@@ -479,3 +479,14 @@ def test_a_negated_or_computed_value_is_not_an_alias_of_the_checked_one(expressi
     assert guard_repo("python", {"main.py": code}, "f", "run", {"y"}).status != "proven"
     alias = code.replace(expression, "x")
     assert guard_repo("python", {"main.py": alias}, "f", "run", {"y"}).status == "proven"
+
+
+def test_a_value_passed_to_an_unresolved_repo_function_is_unknown_not_unguarded():
+    # `check` here is a callback parameter, so the call graph has no edge, but the repo defines a `check`
+    code = ("def check(x):\n    if not x.isdigit():\n        raise ValueError()\n"
+            "def f(x, check):\n    check(x)\n    run(x)\ndef run(v):\n    pass\n")
+    fact = guard_repo("python", {"main.py": code}, "f", "run", {"x"})
+    assert fact.status == "unknown", fact.to_dict()
+    assert "could not resolve" in fact.values[0]["note"]
+    plain = "def f(x):\n    print(x)\n    run(x)\ndef run(v):\n    pass\n"
+    assert guard_repo("python", {"main.py": plain}, "f", "run", {"x"}).status == "unguarded"
