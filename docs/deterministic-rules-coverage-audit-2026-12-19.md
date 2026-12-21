@@ -4199,8 +4199,9 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 - C# taint paths normalize explicit `this.` access with implicit field access;
   tests cover tainted `this.shared.CommandText`, a safe overwrite through
   `this.shared`, and a shadowing local. C++ `unique_ptr::reset(nullptr)` now
-  creates a release event, detecting a later use through a stale `.get()` raw
-  pointer while keeping `reset(new T(...))` followed by owner dereference safe.
+  creates a release event for `nullptr`, `NULL`, and `0`, detecting later uses
+  through stale `.get()` raw pointers while keeping `reset(new T(...))`
+  followed by owner dereference safe.
 - The full graph-taint suite passes (**371 passed**); Ruff and
   `git diff --check` pass. These remain bounded graph models, not general
   alias analysis or held-out precision measurements.

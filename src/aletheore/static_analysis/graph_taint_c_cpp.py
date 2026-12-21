@@ -760,7 +760,9 @@ def _use_after_free_candidate(
         name = _call_name(call, function["source"])
         args = _arguments(call)
         reset_name, reset_receiver = _c_call_parts(call, function["source"])
-        resets_to_null = not args or (len(args) == 1 and _text(function["source"], args[0]).strip() == "nullptr")
+        resets_to_null = not args or (
+            len(args) == 1 and _text(function["source"], args[0]).strip() in {"nullptr", "NULL", "0"}
+        )
         if reset_name == "reset" and resets_to_null and reset_receiver is not None:
             receiver = _decl_identifier(reset_receiver)
             if receiver is not None and _text(function["source"], receiver) in unique_ptr_names:
