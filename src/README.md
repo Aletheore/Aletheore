@@ -899,6 +899,162 @@ report and the exit code are the same either way.
 aletheore healthcheck . --base-url http://127.0.0.1:5000 --json
 ```
 
+### `aletheore dast [path] --base-url <url>`
+
+Runs opt-in, low-impact dynamic checks against the mapped routes of a running application you
+are authorized to assess. In its default mode, per route it sends a GET, a non-mutating OPTIONS
+CORS preflight, and up to three query probes. Each query probe appends a unique marker and a single
+quote to a generic or documented query parameter to check reflection and database error leakage.
+On HTML responses, it checks whether a non-executable custom element is parsed as evidence to
+review output encoding; it does not run script. Write requests require the separate explicit opt-in
+and local body map described below. It does not follow redirects or send credentials unless you
+explicitly pass headers, and caps the run at 200 routes with four concurrent workers. Response
+bodies are capped at 64 KiB and truncation is recorded. It checks common response headers, cookie
+flags, reflected-origin CORS, reflected input, HTML output encoding, and database diagnostic
+signatures. These are review prompts, not proof of
+exploitability. Results rotate under `.aletheore/dast/` and stay separate from deterministic scan
+evidence. CORS preflights use the endpoint method and the probe's relevant request headers; the
+scanner reports credentialed origin reflection as a major issue only when the actual GET response
+allows browser reads and any required preflight allows the requested method and headers. For write
+methods it reports preflight behavior as informational because it does not claim the actual response
+was readable. A query probe that changes a non-5xx baseline into a 5xx response is reported
+as a server-side input handling signal, separately from database error signatures and without
+claiming confirmed SQL injection. CLI summaries and SARIF run properties include route and request
+counts, planned versus attempted query probes, routes where active checks stopped after a 404/405/410
+response, response truncations, write probes, and authorization checks.
+
+The MCP server also exposes `aletheore_dast` when both the `write` and `network` effects are allowed.
+An agent picks the target there, so the tool only accepts loopback hosts (`localhost`, `127.0.0.0/8`, `::1`)
+unless the environment that starts the MCP server sets `ALETHEORE_DAST_ALLOWED_HOSTS` to a comma-separated list
+of host names; the scanned repository cannot change that list. The CLI takes any URL you type.
+It scans mapped routes, optionally crawls same-origin GET pages, and saves the report under
+`.aletheore/dast/`; its MCP interface does not enable mutation probes. Set its
+`render_javascript` argument to discover routes added by client-side scripts.
+
+The default crawler parses returned HTML without executing scripts. For a JavaScript-rendered app,
+install the optional browser extra and Chromium, then pass `--crawl --render-javascript`. The
+browser intercepts requests and allows only same-origin GET/HEAD/OPTIONS paths beneath the supplied
+base path; it blocks external resources and all other methods. It also caps intercepted browser
+requests at 2,000 per scan, aborts excess requests, and marks the crawl as truncated in its report.
+Page scripts still execute, so use an authorized test instance. External CDN assets will not load
+during this mode.
+
+```bash
+pip install 'aletheore[dast-browser]'
+playwright install chromium
+aletheore dast . --base-url https://staging.example.test/app --crawl --render-javascript
+```
+
+When an endpoint declares common redirect parameters such as `next`, `return_to`, `redirect`, or
+`url`, the scanner also checks whether a GET response points its `Location` header at a different
+origin. Redirects are inspected but never followed; the probe destination is fixed and is not
+included in the saved report. Crawled links retain their original query values when sent as context
+for a probe, but those values are stripped from saved endpoint results.
+
+```bash
+aletheore dast . --base-url http://127.0.0.1:5000
+```
+
+Use `--format sarif` for GitHub code scanning and other SARIF consumers. `--output PATH` writes
+the selected JSON or SARIF report to a chosen file.
+
+```bash
+aletheore dast . --base-url https://staging.example.test --format sarif --output dast.sarif
+```
+
+For APIs whose routes are not fully available to static mapping, add a local OpenAPI or Swagger
+document. Its GET operations are merged with mapped routes; mutation operations are skipped by
+default. OpenAPI path parameter examples, enum values, and basic schema types are used to form
+concrete probe URLs instead of substituting every identifier with `1`. Bounded local `$ref`
+references for path items, parameters, and parameter schemas are resolved; remote references are
+not fetched.
+
+```bash
+aletheore dast . --base-url https://staging.example.test --openapi ./openapi.yaml
+```
+
+To probe OpenAPI POST/PUT/PATCH/DELETE operations or crawler-discovered POST forms, provide a local
+body map keyed by `"METHOD /path"` and pass both `--allow-write-methods` and `--request-bodies`.
+JSON body entries send up to three probes, changing one primitive field at a time. A `no_body`
+entry sends one request. Use JSON for API bodies or `application/x-www-form-urlencoded` for HTML
+POST forms. These requests can create, change, or delete server data, so use disposable test
+records on an authorized test instance. The body map is read locally and neither its values nor
+probe payloads are saved in results.
+
+```json
+{
+  "POST /api/items": {
+    "content_type": "application/json",
+    "body": {"name": "disposable-test-item", "description": "test"}
+  }
+}
+```
+
+For an HTML form, the map can use its named controls and form encoding:
+
+```json
+{
+  "POST /search": {
+    "content_type": "application/x-www-form-urlencoded",
+    "body": {"q": "disposable sample", "page": 1}
+  }
+}
+```
+
+```bash
+aletheore dast . --base-url https://staging.example.test --openapi ./openapi.yaml \\
+  --allow-write-methods --request-bodies ./dast-bodies.json
+```
+
+For a web application without an API spec, `--crawl` discovers same-origin HTML links and GET
+forms by default. With both write opt-ins above, it also maps URL-encoded POST forms and probes a
+form only when its exact method and path has a body-map entry. The crawler stays below the supplied
+base path, skips external links and unsupported form encodings, and defaults
+to at most 50 pages and link depth 2. Set `--max-pages` (up to 200) and `--max-depth` (up to 5)
+to adjust that bounded crawl.
+
+```bash
+aletheore dast . --base-url https://staging.example.test/app --crawl
+```
+
+For authenticated routes, pass one or more request headers. Keep credentials in environment
+variables or another secret store; header values are sent with active probes and are never included
+in saved DAST results.
+
+```bash
+aletheore dast . --base-url https://staging.example.test --openapi ./openapi.yaml \
+  --header "Authorization: Bearer $STAGING_TOKEN"
+```
+
+To check authorization boundaries, name the allowed roles for specific GET routes in a local JSON
+file. Add each role's credential header with repeatable `--role-header role=Name: value` options;
+values can come from environment variables. Only configured routes are compared, using GET requests.
+A 2xx result for a role absent from that route's allowlist is reported for review. A 401/403 for an
+allowlisted role is also reported so you can catch invalid credentials or an inaccurate rule.
+Redirects are not followed, and status-only results can still need manual interpretation (for
+example, a public route may intentionally return 2xx).
+
+```json
+{
+  "GET /admin": ["admin"],
+  "GET /reports": ["admin", "analyst"]
+}
+```
+
+```bash
+aletheore dast . --base-url https://staging.example.test --openapi ./openapi.yaml \\
+  --role-header "admin=Authorization: Bearer $ADMIN_TOKEN" \\
+  --role-header "analyst=Authorization: Bearer $ANALYST_TOKEN" \\
+  --role-header "anonymous=" \\
+  --access-rules ./access-rules.json
+```
+
+Only run this against systems you own or have permission to test. DAST findings are review
+prompts, not proof of exploitability. The scanner accepts existing credentials but does not
+perform login flows, manage sessions, or infer access rules; role comparisons require an explicit
+allowlist supplied by the operator.
+
+
 ### `aletheore runtime-error [path] [--file <trace>] [--commit <sha>]`
 
 Resolves a pasted stack trace (Python, Node, Java, Go, Ruby, PHP, and pytest output) to the functions it names in this
@@ -1102,7 +1258,7 @@ when started with `--agent`:
   under `aletheore audit` above for why that's a deliberate boundary, not a gap.
 - `aletheore_healthcheck(base_url)` — runs the same GET-only live health check as the CLI and
   persists the result under `.aletheore/healthchecks/`.
-- `aletheore_dast(base_url, ...)` — runs bounded dynamic checks against mapped routes and optionally crawls same-origin pages; persists reports under `.aletheore/dast/`.
+- `aletheore_dast(base_url, ...)` — runs bounded dynamic checks against mapped routes and optionally crawls same-origin pages; persists reports under `.aletheore/dast/`. The MCP tool accepts loopback hosts by default; set `ALETHEORE_DAST_ALLOWED_HOSTS` in the MCP server environment to allow other hosts.
 - `aletheore_index()` — builds the local semantic search index, same as `aletheore index`.
 - `aletheore_search_codebase(query, k=10)` — semantic search over the local code index.
 - `aletheore_managed_audit(token=None)` — **not registered by default** (see below). Runs a full
