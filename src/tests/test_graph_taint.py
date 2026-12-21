@@ -5470,6 +5470,37 @@ def test_c_cpp_graph_use_after_free_composes_resolved_helper_summaries(tmp_path,
 
 
 @pytest.mark.parametrize("suffix,language", [(".c", "c"), (".cpp", "cpp")])
+@pytest.mark.parametrize("wrapper_body", [
+    "if (condition) { release_value(value); }",
+    "condition && release_value(value);",
+    "if (condition) { free(value); }",
+    "condition && (free(value), 1);",
+    "return; release_value(value);",
+    "return; free(value);",
+])
+def test_c_cpp_graph_free_summary_ignores_conditional_or_unreachable_helper_calls(
+    tmp_path, suffix, language, wrapper_body
+):
+    repo = _c_repo(
+        tmp_path,
+        suffix,
+        "void wrapper(char *value, int condition);\n"
+        "void caller(char *value) { wrapper(value, 0); value[0] = 'x'; }\n",
+        "#include <stdlib.h>\n"
+        "int release_value(char *value) { free(value); return 1; }\n"
+        "void wrapper(char *value, int condition) { " + wrapper_body + " }\n",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert skipped == []
+    assert not any(
+        finding["rule_id"] == "c-cpp-graph-use-after-free" and finding["path"] == f"main{suffix}"
+        for finding in findings
+    )
+
+
+@pytest.mark.parametrize("suffix,language", [(".c", "c"), (".cpp", "cpp")])
 @pytest.mark.parametrize("mutation", ["value++", "++value", "value--", "--value"])
 def test_c_cpp_graph_free_summary_ignores_updated_parameter(tmp_path, suffix, language, mutation):
     repo = _c_repo(

@@ -560,6 +560,36 @@ def _pointer_parameter_reassigned_before(function: dict, parameter: str, byte_po
     return False
 
 
+def _unconditional_top_level_calls(function: dict) -> tuple:
+    """Calls that execute as direct statements on every normally returning path.
+
+    Calls nested in branches, boolean/conditional expressions, returns, or
+    other expressions are not unconditional effects. Stop at a terminal
+    top-level statement so dead code after an unconditional exit cannot
+    contribute a summary.
+    """
+    body = function["node"].child_by_field_name("body")
+    if body is None:
+        return ()
+    calls = []
+    terminal = {
+        "return_statement", "co_return_statement", "throw_statement",
+        "goto_statement", "break_statement", "continue_statement",
+    }
+    for statement in body.named_children:
+        if statement.type == "expression_statement":
+            expressions = statement.named_children
+            expression = expressions[0] if len(expressions) == 1 else None
+            while expression is not None and expression.type == "parenthesized_expression":
+                children = expression.named_children
+                expression = children[0] if len(children) == 1 else None
+            if expression is not None and expression.type == "call_expression":
+                calls.append(expression)
+        if statement.type in terminal:
+            break
+    return tuple(calls)
+
+
 def _direct_free_parameter_summary(
     function: dict,
     resolved_callees_by_call: dict[int, dict] | None = None,
@@ -576,13 +606,9 @@ def _direct_free_parameter_summary(
     if body is None:
         return (), ()
     events: list[tuple[int, str, int]] = []
-    for statement in body.named_children:
-        if statement.type != "expression_statement":
-            continue
-        calls = [item for item in _walk(statement) if item.type == "call_expression"]
-        if len(calls) != 1:
-            continue
-        call = calls[0]
+    unconditional_calls = _unconditional_top_level_calls(function)
+    unconditional_call_ids = {call.id for call in unconditional_calls}
+    for call in unconditional_calls:
         if _call_name(call, function["source"]) not in {"free", "cfree"}:
             continue
         args = _arguments(call)
@@ -592,6 +618,8 @@ def _direct_free_parameter_summary(
         index = parameters.index(_text(function["source"], pointer))
         events.append((call.end_byte, "free", index))
     for call in function["calls"]:
+        if call.id not in unconditional_call_ids:
+            continue
         target = (resolved_callees_by_call or {}).get(call.start_byte)
         summary = (known_summaries or {}).get((target["path"], target["name"])) if target else None
         if summary is None:

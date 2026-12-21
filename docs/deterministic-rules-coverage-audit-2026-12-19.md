@@ -3945,12 +3945,17 @@ symbol or prove that a reachable package call triggers it.
   before the free, including `++`/`--` update expressions, avoiding a false
   report when a helper frees a replacement allocation or shifted pointer.
   Summary composition follows wrappers into uniquely resolved helper chains.
+  Helper summaries now include a free only when the helper call is a direct
+  top-level statement reachable before a terminal statement. Calls nested in
+  `if` branches or short-circuit expressions, and calls after `return`, do not
+  make the wrapper appear to free its parameter on every returning path.
   The complete ten-case slice scores **6 TP / 0 FP / 0 FN / 4 TN** with no
   skipped files. This small, inspected slice is development evidence, not
   held-out recall or precision evidence; reproduction details are in
   `benchmarks/deterministic-sast-corpora/CASTLE_CWE416_2026-12-21.md`. Summary
   composition's two-hop cross-file regression covers the wrapper path.
 - The graph guard, helper, path-containment, return-flow, and graph-taint suites
-  pass (**873 tests**). Ruff F checks and `git diff --check` pass. The PR's
+  pass (**889 tests** after adding C/C++ conditional-helper and JavaScript
+  regex-constructor regressions). Ruff F checks and `git diff --check` pass. The PR's
   hosted matrix was queued at this revision, so hosted cross-platform results
   were not yet available when this entry was written.
