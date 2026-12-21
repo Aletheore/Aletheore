@@ -4270,5 +4270,6 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   from another module. This closes a cross-module macro namespace case that
   cannot be resolved from the function's source file alone. The Rust guard
   regressions cover local macro definitions, custom qualified macros,
-  `macro_use`, and the unshadowed builtin. Focused guard tests pass (**247
-  passed**); Ruff and `git diff --check` pass.
+  `macro_use`, grouped imports, and the unshadowed builtin. The combined guard,
+  graph-taint, and helper suites pass (**787 passed**); Ruff and
+  `git diff --check` pass.

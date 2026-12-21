@@ -1154,10 +1154,11 @@ class GuardAnalysis:
                 if name is not None and _text(self.source, name) in {"panic", "unreachable"}:
                     return True
             # Macro imports can rename an external macro into the standard
-            # spelling. Conservatively refuse those proofs until resolved.
+            # spelling, including grouped imports such as `use crate::{panic}`.
+            # Conservatively refuse those proofs until resolved.
             elif candidate.type == "use_declaration":
                 text = _text(self.source, candidate)
-                if re.search(r"(?:^|::)(?:panic|unreachable)(?:\s+as\s+(?:panic|unreachable))?\s*;?$", text):
+                if re.search(r"\b(?:panic|unreachable)\b", text):
                     return True
         return False
 
