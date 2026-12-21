@@ -4407,3 +4407,16 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   stay quiet while `left_path == right_path` and `leftPath === rightPath`
   remain covered. This improves precision for the reviewed case but leaves
   filesystem aliases and computed expressions outside the syntax rule.
+
+### Node filesystem access checks before use (2026-12-22)
+
+- The JavaScript/TypeScript TOCTOU hint now covers `fs.accessSync(path)` before
+  a later synchronous open/read/write and awaited `fs.promises.access(path)`
+  before a later promise-based open/read/write. Positive fixtures cover both
+  APIs in JavaScript and TypeScript. Safe controls check a different marker
+  path before using the target path, and remain quiet.
+- Semgrep 1.177.0 reported exactly the six unsafe markers across the four JS
+  and TS fixtures, with no safe-control findings or rule errors. The full
+  deterministic catalog fixture gate passes (**13 passed**). This remains a
+  syntax-level hint and does not model callback-style `fs.access` or aliases
+  that obscure the path identity.

@@ -11,14 +11,31 @@ rules:
         - https://cwe.mitre.org/data/definitions/367.html
         - https://owasp.org/www-community/pages/vulnerabilities/race_conditions.html
       fix: "Avoid checking a pathname before reading or opening it; perform the operation directly and handle its error, or use an atomic descriptor-based API."
-    message: fs.existsSync checks a path before a later read or open, leaving a possible time-of-check/time-of-use race.
-    patterns:
-      - pattern: |
-          if ($FS.existsSync($PATH)) {
-            ...
-            $FS.$OP($PATH, ...)
-            ...
-          }
-      - metavariable-regex:
-          metavariable: $OP
-          regex: "^(?:open|openSync|readFile|readFileSync|createReadStream)$"
+    message: A filesystem existence or access check runs before a later operation on the same path, leaving a possible time-of-check/time-of-use race.
+    pattern-either:
+      - patterns:
+          - pattern: |
+              if ($FS.existsSync($PATH)) {
+                ...
+                $FS.$OP($PATH, ...)
+                ...
+              }
+          - metavariable-regex:
+              metavariable: $OP
+              regex: "^(?:open|openSync|readFile|readFileSync|createReadStream)$"
+      - patterns:
+          - pattern: |
+              $FS.accessSync($PATH, ...)
+              ...
+              $FS.$OP($PATH, ...)
+          - metavariable-regex:
+              metavariable: $OP
+              regex: "^(?:openSync|readFileSync|createReadStream|writeFileSync)$"
+      - patterns:
+          - pattern: |
+              await $FS.promises.access($PATH, ...)
+              ...
+              await $FS.promises.$OP($PATH, ...)
+          - metavariable-regex:
+              metavariable: $OP
+              regex: "^(?:open|readFile|writeFile|appendFile|createReadStream)$"
