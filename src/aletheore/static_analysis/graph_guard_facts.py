@@ -1112,7 +1112,11 @@ class GuardAnalysis:
                     dynamic_regex_flags = True
                 else:
                     regex_flags = flags
-            if dynamic_regex_flags or any(flag in regex_flags for flag in "mgyv"):
+            # Unicode-aware case folding can make an ASCII range such as
+            # [a-z] accept non-ASCII code points (for example U+212A KELVIN
+            # SIGN). The alphabet proof below assumes the literal ASCII set.
+            unicode_case_fold = "i" in regex_flags and "u" in regex_flags
+            if dynamic_regex_flags or any(flag in regex_flags for flag in "mgyv") or unicode_case_fold:
                 return CheckOccurrence(value, "regex", "weak", call)
         name, _recv = self.adapter.call_parts(call, self.source)
         full = name in {"fullmatch", "matches", "regex_match", "MatchString"} and name != "MatchString" or name in {

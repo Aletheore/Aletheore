@@ -490,6 +490,25 @@ def test_javascript_regexp_constructor_flags_are_not_strong_guards(flags):
     assert fact.status != "proven", fact.to_dict()
 
 
+@pytest.mark.parametrize("regexp", [
+    "/^[a-z]+$/iu.test(x)",
+    'new RegExp("^[a-z]+$", "iu").test(x)',
+])
+def test_javascript_unicode_case_folding_does_not_prove_ascii_charset(regexp):
+    # With both flags, Unicode simple case folding lets characters such as U+212A
+    # KELVIN SIGN match the ASCII [a-z] range. The checker proves only ASCII.
+    code = ("function f(x) { if (!" + regexp + ") { return; } run(x); }\n"
+            "function run(v) {}\n")
+    fact = guard("javascript", code, "f", "run", {"x"})
+    assert fact.status != "proven", fact.to_dict()
+
+
+def test_javascript_case_insensitive_ascii_digit_guard_remains_proven():
+    code = ("function f(x) { if (!/^[0-9]+$/i.test(x)) { return; } run(x); }\n"
+            "function run(v) {}\n")
+    assert guard("javascript", code, "f", "run", {"x"}).status == "proven"
+
+
 def test_javascript_regex_literal_preserves_flags_after_slash_in_character_class():
     assert _javascript_regex_literal("/[/]/g") == ("[/]", "g")
     assert _javascript_regex_literal("/[[]/") == ("[[]", "")

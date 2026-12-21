@@ -4148,3 +4148,13 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   custom wrappers, non-local aliases, and held-out precision remain open. The
   complete native graph-taint suite passes (**364 tests**), along with Ruff and
   `git diff --check`.
+
+### JavaScript Unicode case-folding in regex guard proofs (2026-12-21)
+
+- A targeted guard harness exposed one unsafe proof beyond the multiline and
+  stateful flag cases: `/^[a-z]+$/iu` could be treated as an ASCII charset
+  check even though Unicode-aware case folding can admit non-ASCII code points
+  such as U+212A KELVIN SIGN. JavaScript regex checks carrying both `i` and `u`
+  now remain weak, for literals and `RegExp` constructors alike.
+- A safe `i`-flagged ASCII digit control remains proven. The full graph guard
+  suite passes (**199 passed**); Ruff and `git diff --check` pass.
