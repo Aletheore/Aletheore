@@ -920,7 +920,7 @@ def _walk_c_scope(node):
 
 
 def _constant_string_copy_overflows(function: dict) -> list[dict]:
-    """Prove a direct strcpy into a local char array is too small for an ASCII literal."""
+    """Prove a literal strcpy/memcpy/memmove exceeds a local char array."""
     body = function["node"].child_by_field_name("body")
     if body is None:
         return []
@@ -952,10 +952,11 @@ def _constant_string_copy_overflows(function: dict) -> list[dict]:
 
     findings = []
     for call in function["calls"]:
-        if _call_name(call, function["source"]) != "strcpy":
+        name = _call_name(call, function["source"])
+        if name not in {"strcpy", "memcpy", "memmove"}:
             continue
         args = _arguments(call)
-        if len(args) != 2 or args[0].type != "identifier" or args[1].type != "string_literal":
+        if len(args) < 2 or args[0].type != "identifier" or args[1].type != "string_literal":
             continue
         destination = _text(function["source"], args[0])
         possible_capacities = capacities.get(destination, set())
@@ -967,10 +968,36 @@ def _constant_string_copy_overflows(function: dict) -> list[dict]:
         contents = literal[1:-1]
         if any(not (0x20 <= ord(char) <= 0x7E) or char in {'"', "\\"} for char in contents):
             continue
-        required = len(contents.encode("ascii")) + 1
+        literal_bytes = len(contents.encode("ascii")) + 1
         capacity = next(iter(possible_capacities))
-        if required <= capacity:
-            continue
+        if name == "strcpy":
+            if literal_bytes <= capacity:
+                continue
+            message = (
+                f"This string literal needs {literal_bytes} bytes including its terminator, "
+                f"but {destination} has a fixed capacity of {capacity} bytes."
+            )
+            proof = {
+                "destination": destination,
+                "capacity_bytes": capacity,
+                "literal_bytes_with_terminator": literal_bytes,
+            }
+        else:
+            if len(args) != 3:
+                continue
+            copy_bytes = _constant_c_integer(_text(function["source"], args[2]))
+            if copy_bytes is None or copy_bytes > literal_bytes or copy_bytes <= capacity:
+                continue
+            message = (
+                f"This copy writes {copy_bytes} bytes, but {destination} has a fixed "
+                f"capacity of {capacity} bytes."
+            )
+            proof = {
+                "destination": destination,
+                "capacity_bytes": capacity,
+                "copy_bytes": copy_bytes,
+                "source_literal_bytes_with_terminator": literal_bytes,
+            }
         literal_line = args[1].start_point[0] + 1
         findings.append({
             "tool": "aletheore_graph",
@@ -986,19 +1013,24 @@ def _constant_string_copy_overflows(function: dict) -> list[dict]:
             "request_input_flow": False,
             "path": function["path"],
             "line": call.start_point[0] + 1,
-            "message": (
-                f"This string literal needs {required} bytes including its terminator, "
-                f"but {destination} has a fixed capacity of {capacity} bytes."
-            ),
-            "proof": {
-                "destination": destination,
-                "capacity_bytes": capacity,
-                "literal_bytes_with_terminator": required,
-            },
+            "message": message,
+            "proof": proof,
             "flow_source": {"file": function["path"], "line": literal_line},
             "flow_hops": [],
         })
     return findings
+
+
+def _constant_c_integer(text: str) -> int | None:
+    """Parse a non-negative C/C++ integer literal with standard suffixes."""
+    digits = re.sub(r"[uUlL]+$", "", text.strip())
+    if re.fullmatch(r"0[xX][0-9a-fA-F]+", digits):
+        return int(digits, 16)
+    if re.fullmatch(r"0[0-7]*", digits):
+        return int(digits, 8)
+    if re.fullmatch(r"[1-9][0-9]*", digits):
+        return int(digits, 10)
+    return None
 
 
 def _sizeof_element_count_mismatch(caller: dict, call, callee: dict) -> dict | None:

@@ -4175,3 +4175,16 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   ownership, moved unique_ptr values, and dynamic aliases remain unresolved.
   The complete graph-taint suite passes (**367 passed**); Ruff and
   `git diff --check` pass.
+
+### C/C++ constant memcpy and memmove bounds (2026-12-21)
+
+- The fixed-array proof now also checks `memcpy` and `memmove` when the
+  destination is a uniquely sized local `char` array, the source is a simple
+  ASCII literal, and the copy count is an integer literal larger than the
+  destination but no larger than the literal storage. It handles C and
+  namespace-qualified C++ calls.
+- Safe controls cover a larger destination, a smaller or exactly bounded copy,
+  `sizeof(destination)`, and a nonconstant count. These checks prove only this
+  literal-and-constant shape; they do not establish general dynamic copy
+  safety. The full graph-taint suite passes (**369 passed**); Ruff and
+  `git diff --check` pass.

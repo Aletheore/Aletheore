@@ -5539,6 +5539,59 @@ void unknown_capacity(char *destination) {{
     assert evidence["dataflow_paths"][0]["category"] == "constant-to-buffer-copy"
 
 
+@pytest.mark.parametrize(
+    ("suffix", "language", "memcpy", "memmove", "header"),
+    [
+        (".c", "c", "memcpy", "memmove", "#include <string.h>\n"),
+        (".cpp", "cpp", "std::memcpy", "std::memmove", "#include <cstring>\n"),
+    ],
+)
+def test_c_cpp_graph_proves_constant_memcpy_and_memmove_overflow(
+    suffix, language, memcpy, memmove, header, tmp_path
+):
+    repo = _c_repo(
+        tmp_path, suffix,
+        header
+        + f'''int bad_copy() {{ char out[4]; {memcpy}(out, "abcdef", 6U); return 0; }}
+int bad_move() {{ char out[4]; {memmove}(out, "abcdef", 6); return 0; }}
+int safe_capacity() {{ char out[8]; {memcpy}(out, "abcdef", 6); return 0; }}
+int safe_count() {{ char out[4]; {memcpy}(out, "abcdef", 3); return 0; }}
+int exact_count() {{ char out[4]; {memcpy}(out, "abcdef", sizeof(out)); return 0; }}
+void dynamic_count(const char *value, unsigned long count) {{ char out[4]; {memcpy}(out, value, count); }}
+''',
+        "void unused(void) {}\n",
+    )
+
+    graph = build_call_graph(repo, [language])
+    findings, skipped = find_c_cpp_memory_candidates(repo, graph)
+
+    assert skipped == []
+    overflows = [
+        finding for finding in findings
+        if finding["rule_id"] == "c-cpp-graph-constant-buffer-overflow"
+    ]
+    assert [(finding["path"], finding["line"]) for finding in overflows] == [
+        (f"main{suffix}", 2), (f"main{suffix}", 3),
+    ]
+    assert [finding["proof"] for finding in overflows] == [
+        {
+            "destination": "out", "capacity_bytes": 4, "copy_bytes": 6,
+            "source_literal_bytes_with_terminator": 7,
+        },
+        {
+            "destination": "out", "capacity_bytes": 4, "copy_bytes": 6,
+            "source_literal_bytes_with_terminator": 7,
+        },
+    ]
+    result = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    annotate_route_reachable_findings(result, [], [], repo, graph)
+    assert len([
+        finding for finding in result["findings"]
+        if finding["rule_id"] == "c-cpp-graph-constant-buffer-overflow"
+    ]) == 2
+    assert {item["category"] for item in result["dataflow_paths"]} == {"constant-to-buffer-copy"}
+
+
 def test_c_graph_memory_candidates_detect_use_after_free_string_read(tmp_path):
     repo = _c_repo(
         tmp_path, ".c",
