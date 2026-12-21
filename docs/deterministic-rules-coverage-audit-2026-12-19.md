@@ -3801,3 +3801,18 @@ symbol or prove that a reachable package call triggers it.
 - The MCP definition budget now includes the permission-gated DAST tool and
   its request bounds. MCP coverage, inventory, profile budget, and DAST
   authorization/report tests pass (**8 passed**).
+
+### Run deterministic safe controls against the combined rule catalog (2026-12-21)
+
+- The full real-Semgrep fixture replay now loads the single combined config
+  used by repository scans and asserts that every explicit `ok:` control in
+  the catalog's declared fixture cases stays quiet after the same Java and
+  Python post-filters used in production. This complements the existing
+  positive-line checks, which previously could pass while an `ok:` line also
+  matched.
+- The first run surfaced an ambiguous PHP fixture marker placed between an
+  unused cURL handle and a separate positive case. Moving the safe marker onto
+  the actual unused-handle line fixed the fixture annotation. The combined
+  477-rule replay, positive markers, and safe controls pass (**1 passed in
+  90.88 seconds**); Ruff and `git diff --check` pass. These fixture controls
+  improve regression coverage but do not measure real-repository precision.

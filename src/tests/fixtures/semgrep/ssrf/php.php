@@ -6,8 +6,7 @@ file_get_contents($_COOKIE["url"]);
 // ok: ssrf-php-hint
 file_get_contents("https://api.example.test/status");
 // curl_init configures a transfer but does not send it by itself.
-$unusedHandle = curl_init($_GET["url"]);
-// ok: ssrf-php-hint -- the configured handle is never executed
+$unusedHandle = curl_init($_GET["url"]); // ok: ssrf-php-hint -- the configured handle is never executed
 $activeHandle = curl_init($_GET["url"]); // ruleid: ssrf-php-hint
 curl_exec($activeHandle);
 $payload = json_decode(file_get_contents("php://input"));

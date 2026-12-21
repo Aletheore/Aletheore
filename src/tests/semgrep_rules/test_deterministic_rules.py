@@ -2071,7 +2071,10 @@ def test_all_deterministic_rules_match_only_their_marked_lines(tmp_path):
     scan_fixtures = tmp_path / "fixtures"
     shutil.copytree(FIXTURES, scan_fixtures)
     compiled_rules = materialize_semgrep_rules(
-        RULES, ROOT / "aletheore" / "static_analysis" / "taint_models.yaml", tmp_path / "compiled-rules"
+        RULES,
+        ROOT / "aletheore" / "static_analysis" / "taint_models.yaml",
+        tmp_path / "compiled-rules",
+        combined_config=True,
     )
     env = dict(os.environ)
     env.pop("SEMGREP_APP_TOKEN", None)
@@ -2092,7 +2095,7 @@ def test_all_deterministic_rules_match_only_their_marked_lines(tmp_path):
             shutil.which("semgrep"),
             "scan",
             "--config",
-            str(compiled_rules),
+            str(compiled_rules.with_suffix(".yaml")),
             "--metrics=off",
             "--disable-version-check",
             "--strict",
@@ -2131,6 +2134,25 @@ def test_all_deterministic_rules_match_only_their_marked_lines(tmp_path):
 
     payload["results"] = _filter_proven_dead_java_sql_findings(payload["results"], scan_fixtures)
     payload["results"] = _filter_proven_python_path_containment_findings(payload["results"], scan_fixtures)
+
+    safe_controls = set()
+    for rule_id, fixture_name in CASES:
+        fixture = FIXTURES / fixture_name
+        lines = fixture.read_text(encoding="utf-8").splitlines()
+        for index, line in enumerate(lines):
+            if not re.search(rf"\bok:\s*{re.escape(rule_id)}\b", line):
+                continue
+            safe_line = index + (2 if _marker_comment_is_standalone(line) else 1)
+            safe_controls.add((fixture_name, rule_id, safe_line))
+
+    unsafe_controls = set()
+    for item in payload["results"]:
+        rule_id = item["check_id"].rsplit(".", 1)[-1]
+        fixture_name = Path(item["path"]).resolve().relative_to(scan_fixtures.resolve()).as_posix()
+        matched = (fixture_name, rule_id, item["start"]["line"])
+        if matched in safe_controls:
+            unsafe_controls.add(matched)
+    assert not unsafe_controls, f"findings hit explicit safe controls: {sorted(unsafe_controls)}"
 
     sql_dynamic_rule_ids = {
         "sql-injection-dynamic-sql-execute-immediate-hint",
