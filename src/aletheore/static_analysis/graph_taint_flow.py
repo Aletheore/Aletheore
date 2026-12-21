@@ -204,6 +204,8 @@ class LanguageAdapter:
     constructor_target: Callable[[Node, object, dict], object | None] = lambda call, function, by_key: None
     # constructor call node -> the variable path that receives the new object (``b`` in ``Box b = new Box(x)``)
     constructed_variable: Callable[[Node, bytes], str | None] = lambda call, source: None
+    # call -> {field: argument node} for constructors with no body to summarize (Kotlin ``class Box(val q: String)``)
+    constructor_fields: Callable[[Node, object], dict[str, Node]] = lambda call, function: {}
 
 
 def _text(source: bytes, node: Node | None) -> str:
@@ -551,6 +553,7 @@ class CallEffects:
         self.source = function.source
         self._entries: dict[tuple[int, int], _Entry] | None = None
         self._steps: list | None = None
+        self._field_ctors: set[tuple[int, int]] | None = None
         self._masked: dict[tuple[tuple[int, int], ...], bytes] = {}
 
     # -- resolved calls ---------------------------------------------------------
@@ -650,6 +653,9 @@ class CallEffects:
                 masked_ranges.append(key)
                 called.append(entry)
                 continue
+            if key in self.field_constructors():
+                masked_ranges.append(key)  # the new object's fields are tracked on the receiving variable
+                continue
             if model.clean(current, self.source):
                 masked_ranges.append(key)
                 continue
@@ -685,6 +691,16 @@ class CallEffects:
                 if argument is not None and self.flows(argument, names):
                     return True
         return False
+
+    def field_constructors(self) -> set[tuple[int, int]]:
+        if self._field_ctors is None:
+            adapter = self.flow.adapter
+            self._field_ctors = {
+                (call.start_byte, call.end_byte) for call in self.function.calls
+                if adapter.constructor_fields(call, self.function)
+                and adapter.constructed_variable(call, self.source)
+            }
+        return self._field_ctors
 
     def _unresolved_call_reads(self, member: Node, source: bytes, names: set[str]) -> bool:
         """``a.b.method(...)`` with an unresolved method may read any field stored under ``a.b``."""
@@ -835,6 +851,14 @@ class CallEffects:
                 events.append(Step(call.start_byte, binding=Binding(
                     call.start_byte, (path or base,), values,
                 )))
+        for call in function.calls:
+            fields = adapter.constructor_fields(call, function)
+            variable = adapter.constructed_variable(call, self.source) if fields else None
+            if variable:
+                for field, argument in fields.items():
+                    events.append(Step(call.start_byte, binding=Binding(
+                        call.start_byte, (f"{variable}.{field}",), (argument,), strong=True,
+                    )))
         for entry in self.entries().values():
             for target in entry.summary.clears:
                 for caller_target, _value_nodes in self._caller_targets(entry, target):

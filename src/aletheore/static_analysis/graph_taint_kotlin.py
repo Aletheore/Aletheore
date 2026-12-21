@@ -36,6 +36,7 @@ _KOTLIN_HTTP_METHODS = {"get", "post", "put", "patch", "delete"}
 def _kotlin_functions(repo_path: Path):
     indexed: dict[tuple[str, str], list[_Function]] = {}
     skipped: list[dict] = []
+    class_index: dict[str, list[str]] = {}
     files_seen = 0
     for path in _iter_source_files(repo_path):
         if path.suffix != ".kt":
@@ -53,6 +54,9 @@ def _kotlin_functions(repo_path: Path):
         if sum(1 for _ in _walk(root)) > _MAX_AST_NODES_PER_FILE:
             skipped.append({"path": relative, "reason": f"Kotlin AST exceeded its {_MAX_AST_NODES_PER_FILE}-node graph-taint limit"})
             continue
+        for node in _walk(root):
+            if node.type == "class_declaration":
+                _kotlin_index_class(node, source, class_index)
         for node in _walk(root):
             if node.type != "function_declaration":
                 continue
@@ -84,6 +88,7 @@ def _kotlin_functions(repo_path: Path):
                 tuple(sorted((item for item in scoped if item.type in {"property_declaration", "assignment"}), key=lambda item: item.start_byte)),
                 tuple(sorted((item for item in scoped if item.type == "call_expression"), key=lambda item: item.start_byte)),
             )
+            object.__setattr__(fn, "class_index", class_index)  # shared per-load class table
             indexed.setdefault(fn.key, []).append(fn)
     return indexed, skipped
 
@@ -297,6 +302,93 @@ _KOTLIN_MUTATORS = frozenset({
     "add", "addAll", "put", "putAll", "append", "appendLine", "plusAssign", "push", "offer", "set",
     "setAttribute", "addFirst", "addLast", "insert", "putIfAbsent",
 })
+def _kotlin_index_class(node, source: bytes, index: dict[str, list[str]]) -> None:
+    """Record a class's primary-constructor property parameters, in order."""
+    name = node.child_by_field_name("name")
+    primary = next((child for child in node.children if child.type == "primary_constructor"), None)
+    if name is None or primary is None:
+        return
+    params = next((child for child in primary.named_children if child.type == "class_parameters"), None)
+    fields: list[str] = []
+    for parameter in params.named_children if params is not None else ():
+        ident = next((item for item in parameter.children if item.type == "identifier"), None)
+        text = _text(source, parameter).lstrip()
+        if ident is not None:
+            fields.append(_text(source, ident) if re.match(r"(?:(?:private|public|protected|internal)\s+)?(?:val|var)\b", text) else "")
+    index[_text(source, name)] = fields
+
+
+def _kotlin_class_of(function: _Function):
+    owner = function.node.parent
+    while owner is not None and owner.type not in {"class_declaration", "object_declaration"}:
+        owner = owner.parent
+    return owner
+
+
+def _kotlin_implicit_fields(function: _Function) -> frozenset[str]:
+    owner = _kotlin_class_of(function)
+    if owner is None or owner.type != "class_declaration":
+        return frozenset()
+    source = function.source
+    fields: set[str] = set()
+    primary = next((child for child in owner.children if child.type == "primary_constructor"), None)
+    params = next((child for child in primary.named_children if child.type == "class_parameters"), None) if primary else None
+    for parameter in params.named_children if params is not None else ():
+        ident = next((item for item in parameter.children if item.type == "identifier"), None)
+        if ident is not None and re.match(r"(?:(?:private|public|protected|internal)\s+)?(?:val|var)\b", _text(source, parameter).lstrip()):
+            fields.add(_text(source, ident))
+    body = next((child for child in owner.children if child.type == "class_body"), None)
+    for member in body.named_children if body is not None else ():
+        if member.type == "property_declaration":
+            declared = next((c for c in member.named_children if c.type == "variable_declaration"), None)
+            ident = next((c for c in declared.named_children if c.type == "identifier"), None) if declared is not None else None
+            if ident is not None:
+                fields.add(_text(source, ident))
+    shadowed = set(function.parameters)
+    function_body = _kotlin_function_body(function)
+    for node in _walk(function_body) if function_body is not None else ():
+        if node.type == "variable_declaration":
+            ident = next((c for c in node.named_children if c.type == "identifier"), None)
+            if ident is not None:
+                shadowed.add(_text(source, ident))
+    return frozenset(fields - shadowed)
+
+
+def _kotlin_constructed_variable(call, source: bytes):
+    parent = call.parent
+    if parent is None:
+        return None
+    if parent.type == "property_declaration":
+        declared = next((c for c in parent.named_children if c.type == "variable_declaration"), None)
+        ident = next((c for c in declared.named_children if c.type == "identifier"), None) if declared is not None else None
+        return _text(source, ident) if ident is not None else None
+    if parent.type == "assignment" and parent.child_by_field_name("right") == call:
+        left = parent.child_by_field_name("left")
+        return _kotlin_path(left, source) if left is not None else None
+    return None
+
+
+def _kotlin_constructor_fields(call, function) -> dict:
+    if call.type != "call_expression":
+        return {}
+    callee = call.named_children[0] if call.named_children else None
+    index = getattr(function, "class_index", None)
+    if callee is None or callee.type != "identifier" or not index:
+        return {}
+    fields = index.get(_text(function.source, callee))
+    if not fields:
+        return {}
+    positional, keywords = _kotlin_adapter_arguments(call)
+    found = {}
+    for position, field in enumerate(fields):
+        if not field:
+            continue
+        argument = keywords.get(field) or (positional[position] if position < len(positional) else None)
+        if argument is not None:
+            found[field] = argument
+    return found
+
+
 _kotlin_path = make_path_of({"navigation_expression"}, {"identifier", "this_expression"})
 _kotlin_base = make_base_of(
     {"identifier", "this_expression"},
@@ -447,6 +539,10 @@ _KOTLIN_ADAPTER = LanguageAdapter(
     mutators=_KOTLIN_MUTATORS,
     state_pattern=re.compile(r"\bthis\b"),
     this_names=frozenset({"this"}),
+    state_reads=True,
+    implicit_fields=_kotlin_implicit_fields,
+    constructed_variable=_kotlin_constructed_variable,
+    constructor_fields=_kotlin_constructor_fields,
     path_of=_kotlin_path,
     base_of=_kotlin_base,
     resolve_target=_kotlin_resolve,

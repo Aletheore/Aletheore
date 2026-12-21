@@ -1498,3 +1498,42 @@ def test_python_unqualified_self_call_uses_the_same_object(tmp_path):
         "db.py": DB,
     })
     assert rules == {SQL}
+
+
+def _kotlin_box(tmp_path: Path, body: str, box: str) -> set[str]:
+    repo = _write(tmp_path, {
+        "Controller.kt": f"class Controller {{ fun handler(itemId: String) {{ {body} }} }}\n",
+        "Box.kt": box,
+        "Db.kt": KT_DB,
+    })
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        repo, build_call_graph(repo, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/items/{itemId}"}],
+    )
+    assert skipped == []
+    return {finding["rule_id"] for finding in findings}
+
+
+KT_BOX = (
+    "class Box(val p: String, var other: String) {\n  var q: String = \"\"\n  var t: String = \"items\"\n"
+    "  fun set(v: String) { this.q = v }\n  fun setBare(v: String) { q = v }\n"
+    "  fun get(): String { return q }\n  fun table() = t\n  fun primary() = p\n"
+    "  fun reset() { q = \"x\" }\n  fun with(v: String): Box { this.q = v; return this }\n}\n"
+)
+
+
+def test_kotlin_setter_getter_bare_names_and_this(tmp_path):
+    for setter in ("set", "setBare"):
+        rules = _kotlin_box(tmp_path / setter, f'val b = Box("a", "b"); b.{setter}(itemId); Db.run(b.get())', KT_BOX)
+        assert rules == {KT_SQL}, setter
+
+
+def test_kotlin_other_field_overwrite_and_builder(tmp_path):
+    assert _kotlin_box(tmp_path / "a", 'val b = Box("a", "b"); b.set(itemId); Db.run(b.table())', KT_BOX) == set()
+    assert _kotlin_box(tmp_path / "b", 'val b = Box("a", "b"); b.set(itemId); b.reset(); Db.run(b.get())', KT_BOX) == set()
+    assert _kotlin_box(tmp_path / "c", 'val b = Box("a", "b").with(itemId); Db.run(b.get())', KT_BOX) == {KT_SQL}
+
+
+def test_kotlin_primary_constructor_properties_carry_the_argument(tmp_path):
+    assert _kotlin_box(tmp_path / "a", 'val b = Box(itemId, "x"); Db.run(b.primary())', KT_BOX) == {KT_SQL}
+    assert _kotlin_box(tmp_path / "b", 'val b = Box("a", itemId); Db.run(b.primary())', KT_BOX) == set()
