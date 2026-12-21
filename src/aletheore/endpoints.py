@@ -1796,7 +1796,7 @@ def _auth_requirement(evidence: list[str], source: str = "") -> bool | None:
         re.I,
     ):
         return False
-    if re.search(r"IS_AUTHENTICATED|isAuthenticated\s*\(|@(?:Authorize|PreAuthorize|IsGranted|RolesAllowed|Security|Secured)\b|\bAuthorize(?:Attribute)?\b|RequireAuthorization|is_granted\s*\(\s*['\"]ROLE_", text, re.I):
+    if re.search(r"IS_AUTHENTICATED|isAuthenticated\s*\(|@(?:Authorize|PreAuthorize|IsGranted|RolesAllowed|Security|Secured)\b|\b(?:PreAuthorize|PostAuthorize|RolesAllowed|Secured)\b|\bAuthorize(?:Attribute)?\b|RequireAuthorization|is_granted\s*\(\s*['\"]ROLE_", text, re.I):
         return True
     if source == "Hapi route auth configuration" and evidence:
         return True
@@ -1811,6 +1811,7 @@ def _auth_policy_is_declared(evidence: list[str], source: str = "") -> bool:
         r"mode\s*[:=]\s*['\"]?(?:optional|try|required)\b|"
         r"IS_ANONYMOUS|PermitAll|AllowAnonymous|permitAll|RequireAuthorization|"
         r"@(?:Authorize|PreAuthorize|IsGranted|RolesAllowed|Security)\b|"
+        r"\b(?:PreAuthorize|PostAuthorize|RolesAllowed|Secured)\b|"
         r"@auth\s+(?:false|true|none|public|optional|protected|required)\b|"
         r"\bauth\s*[:=]\s*['\"][^'\"]+['\"]",
         text,

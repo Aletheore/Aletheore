@@ -8,8 +8,8 @@ import { Section } from "@/components/site/section";
 import { getStartedHref, installGitHubAppHref } from "@/data/site-links";
 
 export const metadata: Metadata = {
-  title: "PR Reviews: AI review on every pull request",
-  description: "Aletheore reviews each push to an open pull request and comments on the lines that matter. 20 free reviews a month on every GitHub install; paid plans from $6.",
+  title: "AI Pull Request Review for GitHub",
+  description: "Automatically review GitHub pull requests on every push. Aletheore leaves line-level comments backed by code evidence, with 20 free pull requests a month per install.",
   alternates: { canonical: "/pr-reviews" },
 };
 
@@ -34,7 +34,7 @@ export default function PrReviewsPage() {
       <header className="mx-auto grid max-w-[1080px] items-center gap-10 px-8 pb-12 pt-16 md:grid-cols-[1.05fr_0.95fr] md:pt-24">
         <div>
         <p className="eyebrow eyebrow--section mb-3">PR Reviews</p>
-        <h1 className="max-w-[18ch] text-balance font-display text-[clamp(32px,5.2vw,58px)] font-bold leading-[1.05] tracking-[-0.02em]">A reviewer that shows its evidence.</h1>
+        <h1 className="max-w-[18ch] text-balance font-display text-[clamp(32px,5.2vw,58px)] font-bold leading-[1.05] tracking-[-0.02em]">AI pull request review for GitHub.</h1>
         <p className="mt-5 max-w-[60ch] text-[15.5px] leading-[1.7] text-muted">Aletheore reads the whole change on every push, comments on the lines that matter, and drops the findings that do not hold up. Free for up to 20 pull requests a month on every GitHub install.</p>
         <div className="mt-7 flex flex-wrap gap-3">
           <a href={installGitHubAppHref} className={`${btn} bg-accent font-semibold text-on-accent`}>Install the GitHub App</a>

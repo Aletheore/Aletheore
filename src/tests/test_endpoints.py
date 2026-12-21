@@ -2953,3 +2953,17 @@ def test_spring_and_jaxrs_security_annotations_are_explicit_auth_requirements(tm
     assert endpoints["/admin"]["auth"]["required"] is True
     assert endpoints["/open"]["auth"]["required"] is False
     assert endpoints["/b/secure"]["auth"]["required"] is True
+
+
+def test_bare_spring_and_jaxrs_security_annotation_names_state_a_requirement():
+    from aletheore.endpoints import _endpoint_field_provenance
+
+    for source, name in (("Spring Boot security annotation", "PreAuthorize"), ("JAX-RS authorization annotation", "RolesAllowed")):
+        endpoint = {"auth": {"evidence": [name], "source": source}}
+        provenance = _endpoint_field_provenance(endpoint)
+        assert endpoint["auth"]["required"] is True, name
+        assert provenance["auth"]["confidence"] == "declared", name
+    # A name that only hints at auth stays unknown.
+    hinted = {"auth": {"evidence": ["checkUser"], "source": "controller callback heuristic"}}
+    _endpoint_field_provenance(hinted)
+    assert hinted["auth"]["required"] is None

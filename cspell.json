@@ -416,6 +416,10 @@
     "rouille",
     "serverpod",
     "thorntail",
-    "vaadin"
+    "vaadin",
+    "constantize",
+    "superglobals",
+    "mysqli",
+    "colour"
   ]
 }
