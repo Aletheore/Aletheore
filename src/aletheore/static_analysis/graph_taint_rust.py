@@ -17,14 +17,18 @@ from aletheore.static_analysis.graph_taint import (
     _MAX_FLOW_STATES,
     _MAX_PYTHON_FILES,
     _SQL_LITERAL,
-    _contains_identifier,
+    _contains_identifier_base,
     _route_parameter_names,
     _route_functions,
     _text,
     _walk,
 )
+from aletheore.static_analysis.graph_taint_flow import (
+    Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx,
+)
 from aletheore.static_analysis.graph_taint_models import is_html_sanitizer, is_path_sanitizer, request_source_text
 
+_contains_identifier = fx_contains(_contains_identifier_base)
 _RUST_FUNCTIONS = {"function_item"}
 _RUST_SQL_SINKS = {"query", "query_as", "query_one", "query_opt", "execute", "execute_many", "raw", "from_sql"}
 _RUST_HTTP_SINKS = {"get", "post", "put", "patch", "delete"}
@@ -121,11 +125,19 @@ def _rust_arguments(call):
     return list(arguments.named_children) if arguments is not None else []
 
 
-def _rust_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None) -> set[str]:
+def _rust_flows(fx, node, source: bytes, names: set[str]) -> bool:
+    if fx is None:
+        return _rust_is_source(node, source) or _contains_identifier_base(node, source, names)
+    return fx.flows(node, names)
+
+
+def _rust_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None, fx=None) -> set[str]:
     names = set(seeds)
-    for assignment in function.assignments:
+    for assignment in fx_steps(function, fx):
         if before_byte is not None and assignment.start_byte >= before_byte:
             break
+        if fx_event(assignment, names, fx):
+            continue
         if assignment.type == "let_declaration":
             left, right = assignment.child_by_field_name("pattern"), assignment.child_by_field_name("value")
         else:
@@ -133,7 +145,7 @@ def _rust_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
         if left is None or right is None or left.type != "identifier":
             continue
         name = _text(function.source, left)
-        if _rust_is_source(right, function.source) or _contains_identifier(right, function.source, names):
+        if _rust_flows(fx, right, function.source, names):
             names.add(name)
         else:
             names.discard(name)
@@ -146,11 +158,13 @@ def _rust_is_html_sanitized(node, source: bytes) -> bool:
     return is_html_sanitizer("rust", _text(source, node.child_by_field_name("function")))
 
 
-def _rust_html_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None) -> set[str]:
+def _rust_html_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None, fx=None) -> set[str]:
     names = set(seeds)
-    for assignment in function.assignments:
+    for assignment in fx_steps(function, fx):
         if before_byte is not None and assignment.start_byte >= before_byte:
             break
+        if fx_event(assignment, names, fx):
+            continue
         if assignment.type == "let_declaration":
             left, right = assignment.child_by_field_name("pattern"), assignment.child_by_field_name("value")
         else:
@@ -160,7 +174,7 @@ def _rust_html_tainted_names_at(function: _Function, seeds: set[str], before_byt
         name = _text(function.source, left)
         if _rust_is_html_sanitized(right, function.source):
             names.discard(name)
-        elif _rust_is_source(right, function.source) or _contains_identifier(right, function.source, names):
+        elif _rust_flows(fx, right, function.source, names):
             names.add(name)
         else:
             names.discard(name)
@@ -178,11 +192,13 @@ def _rust_is_xss_sink(function: _Function, call, tainted: set[str]) -> bool:
     return _rust_is_source(args[0], function.source) or _contains_identifier(args[0], function.source, tainted)
 
 
-def _rust_path_tainted_names_at(function: _Function, seeds: set[str], before_byte: int) -> set[str]:
+def _rust_path_tainted_names_at(function: _Function, seeds: set[str], before_byte: int, fx=None) -> set[str]:
     names = set(seeds)
-    for assignment in function.assignments:
+    for assignment in fx_steps(function, fx):
         if assignment.start_byte >= before_byte:
             break
+        if fx_event(assignment, names, fx):
+            continue
         if assignment.type == "let_declaration":
             left, right = assignment.child_by_field_name("pattern"), assignment.child_by_field_name("value")
         else:
@@ -192,7 +208,7 @@ def _rust_path_tainted_names_at(function: _Function, seeds: set[str], before_byt
         name = _text(function.source, left)
         if right.type == "call_expression" and is_path_sanitizer("rust", _rust_call_name(right, function.source)):
             names.discard(name)
-        elif _rust_is_source(right, function.source) or _contains_identifier(right, function.source, names):
+        elif _rust_flows(fx, right, function.source, names):
             names.add(name)
         else:
             names.discard(name)
@@ -275,6 +291,210 @@ def _rust_is_command_sink(function: _Function, call, tainted: set[str]) -> bool:
     return launches_shell is not None and invokes_command_mode is not None
 
 
+# -- return-value and alias flow adapter ---------------------------------------
+
+_RUST_MUTATORS = frozenset({
+    "push", "push_str", "extend", "insert", "append", "write_str", "write_all", "set", "add", "push_back",
+    "push_front", "extend_from_slice", "put", "send", "or_insert", "replace_range",
+})
+_rust_path = make_path_of({"field_expression"}, {"identifier", "self"})
+_rust_base = make_base_of(
+    {"identifier", "self"},
+    {"field_expression": "value", "index_expression": None, "unary_expression": None, "reference_expression": "value",
+     "call_expression": "function", "parenthesized_expression": None, "try_expression": None, "await_expression": None,
+     "dereference_expression": None},
+    path_of=_rust_path,
+)
+
+
+def _rust_call_parts(call, source: bytes):
+    if call.type != "call_expression":
+        return "", None
+    function = call.child_by_field_name("function")
+    if function is None:
+        return "", None
+    if function.type == "field_expression":
+        return _text(source, function.child_by_field_name("field")), function.child_by_field_name("value")
+    return _rust_call_name(call, source), None
+
+
+def _rust_return_expressions(function: _Function):
+    body = function.node.child_by_field_name("body")
+    if body is None:
+        return None
+    expressions = [
+        node.named_children[0] for node in _walk_rust_scope(body)
+        if node.type == "return_expression" and node.named_children
+    ]
+    children = [child for child in body.named_children if child.type not in {"line_comment", "block_comment"}]
+    if children:
+        last = children[-1]
+        if last.type == "expression_statement":
+            inner = last.named_children[0] if last.named_children else None
+            if inner is not None and inner.type == "return_expression":
+                inner = None
+            # a diverging tail like ``panic!()`` or a bare ``return`` returns nothing
+            last = None
+        elif last.type in {"let_declaration", "empty_statement", "function_item", "use_declaration"}:
+            last = None
+        if last is not None:
+            expressions.append(last)
+    return expressions
+
+
+def _rust_pattern_names(node, source: bytes) -> list[str]:
+    if node is None:
+        return []
+    if node.type == "identifier":
+        name = _text(source, node)
+        return [name] if name and name[0].islower() or name.startswith("_") else []
+    if node.type in {
+        "tuple_pattern", "tuple_struct_pattern", "struct_pattern", "slice_pattern", "reference_pattern",
+        "mut_pattern", "ref_pattern", "field_pattern", "or_pattern", "captured_pattern", "match_pattern",
+        "shorthand_field_identifier",
+    }:
+        names: list[str] = []
+        for child in node.named_children:
+            if node.type == "tuple_struct_pattern" and child is node.child_by_field_name("type"):
+                continue
+            if node.type == "struct_pattern" and child is node.child_by_field_name("type"):
+                continue
+            names.extend(_rust_pattern_names(child, source))
+        return names
+    if node.type == "shorthand_field_identifier":
+        return [_text(source, node)]
+    return []
+
+
+def _rust_store_targets(left, source: bytes) -> list[tuple[str, bool]]:
+    if left.type == "identifier":
+        return [(_text(source, left), False)]
+    if left.type == "field_expression":
+        path = _rust_path(left, source)
+        if path is not None:
+            return [(path, True)]
+    base = _rust_base(left, source)
+    return [(base, False)] if base else []
+
+
+def _rust_bindings(function: _Function) -> list[Binding]:
+    body = function.node.child_by_field_name("body")
+    if body is None:
+        return []
+    source = function.source
+    found: list[Binding] = []
+    for node in _walk_rust_scope(body):
+        kind = node.type
+        if kind == "let_declaration":
+            pattern, value = node.child_by_field_name("pattern"), node.child_by_field_name("value")
+            if pattern is not None and value is not None and pattern.type != "identifier":
+                names = _rust_pattern_names(pattern, source)
+                if names:
+                    found.append(Binding(node.start_byte, tuple(names), (value,)))
+        elif kind == "let_condition":
+            pattern, value = node.child_by_field_name("pattern"), node.child_by_field_name("value")
+            if pattern is not None and value is not None:
+                names = _rust_pattern_names(pattern, source)
+                if names:
+                    found.append(Binding(node.start_byte, tuple(names), (value,)))
+        elif kind == "match_expression":
+            value = node.child_by_field_name("value")
+            arms = node.child_by_field_name("body")
+            if value is not None and arms is not None:
+                for arm in arms.named_children:
+                    if arm.type != "match_arm":
+                        continue
+                    pattern = arm.child_by_field_name("pattern")
+                    names = _rust_pattern_names(pattern, source)
+                    if names:
+                        found.append(Binding(arm.start_byte, tuple(names), (value,)))
+        elif kind in {"assignment_expression", "compound_assignment_expr"}:
+            left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+            if left is None or right is None:
+                continue
+            compound = kind == "compound_assignment_expr"
+            if left.type == "identifier" and not compound:
+                continue
+            targets = _rust_store_targets(left, source)
+            if targets:
+                found.append(Binding(
+                    node.start_byte, tuple(name for name, _ in targets), (right,),
+                    strong=not compound and len(targets) == 1 and targets[0][1],
+                ))
+        elif kind == "for_expression":
+            pattern, value = node.child_by_field_name("pattern"), node.child_by_field_name("value")
+            if pattern is not None and value is not None:
+                names = _rust_pattern_names(pattern, source)
+                if names:
+                    found.append(Binding(node.start_byte, tuple(names), (value,)))
+        elif kind == "macro_invocation":
+            macro = node.child_by_field_name("macro")
+            tree = next((child for child in node.named_children if child.type == "token_tree"), None)
+            if macro is not None and tree is not None and _text(source, macro) in {"write", "writeln"}:
+                first = next((child for child in tree.named_children if child.type == "identifier"), None)
+                if first is not None:
+                    found.append(Binding(node.start_byte, (_text(source, first),), (tree,)))
+    return found
+
+
+def _rust_receiver_parameters(function: _Function) -> frozenset[str]:
+    params = function.node.child_by_field_name("parameters")
+    if params is not None and any(child.type == "self_parameter" for child in params.named_children):
+        return frozenset({"self"})
+    return frozenset()
+
+
+def _rust_plain_targets(function: _Function) -> frozenset[str]:
+    return frozenset(
+        _text(function.source, left)
+        for item in function.assignments
+        if item.type == "assignment_expression"
+        and (left := item.child_by_field_name("left")) is not None and left.type == "identifier"
+    )
+
+
+def _rust_resolve(edge: CallEdge, by_key: dict):
+    target = by_key.get((edge.callee_file, edge.callee))
+    if target is None:
+        matches = [item for (path, name), item in by_key.items() if path == edge.callee_file and name.rsplit("::", 1)[-1] == edge.callee.rsplit("::", 1)[-1]]
+        target = matches[0] if len(matches) == 1 else None
+    return target
+
+
+_RUST_ADAPTER = LanguageAdapter(
+    language="rust",
+    walk_scope=_walk_rust_scope,
+    return_expressions=_rust_return_expressions,
+    arguments=lambda call, source: (_rust_arguments(call), {}),
+    edge_call=lambda function, edge: _rust_edge_call(function, edge),
+    bindings=_rust_bindings,
+    call_parts=_rust_call_parts,
+    path_types=frozenset({"field_expression"}),
+    identifier_types=frozenset({"identifier", "self"}),
+    mutators=_RUST_MUTATORS,
+    state_pattern=re.compile(r"\bself\b"),
+    this_names=frozenset({"self"}),
+    receiver_parameters=_rust_receiver_parameters,
+    path_of=_rust_path,
+    base_of=_rust_base,
+    resolve_target=_rust_resolve,
+    plain_targets=_rust_plain_targets,
+    transparent_types=frozenset({"reference_expression", "parenthesized_expression"}),
+)
+
+
+def _rust_path_clean(node, source: bytes) -> bool:
+    return node.type == "call_expression" and is_path_sanitizer("rust", _rust_call_name(node, source))
+
+
+def _rust_models() -> dict[str, ClassModel]:
+    return {
+        "general": ClassModel("general", _rust_tainted_names_at, _rust_is_source, _contains_identifier_base, lambda node, source: False),
+        "html": ClassModel("html", _rust_html_tainted_names_at, _rust_is_source, _contains_identifier_base, _rust_is_html_sanitized),
+        "path": ClassModel("path", _rust_path_tainted_names_at, _rust_is_source, _contains_identifier_base, _rust_path_clean),
+    }
+
+
 def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, endpoints: list[dict]) -> tuple[list[dict], list[dict]]:
     if call_graph is None:
         return [], [{"reason": "Aletheore call graph is unavailable for Rust graph-taint analysis"}]
@@ -288,6 +508,8 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
     outgoing: dict[tuple[str, str], list[CallEdge]] = {}
     for edge in edges:
         outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
+    models = _rust_models()
+    flow = Flow(_RUST_ADAPTER, unique, outgoing, models)
     findings: list[dict] = []
     seen = set()
     states_seen = set()
@@ -295,28 +517,37 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
         body = root.node.child_by_field_name("body")
         sources = [node for node in _walk_rust_scope(body) if node.type in {"call_expression", "field_expression", "index_expression"} and _rust_is_source(node, root.source)] if body is not None else []
         route_params = _route_parameter_names(root, endpoints)
-        if not sources and not route_params:
+        returned_sources = flow.returned_sources(root)
+        if not sources and not route_params and not returned_sources:
             continue
         source_line = min((node.start_point[0] + 1 for node in sources), default=root.line)
+        flow_source_file = root.path
+        if not sources and not route_params and returned_sources:
+            flow_source_file = returned_sources[0].source_file or root.path
+            source_line = returned_sources[0].source_line or root.line
         pending: list[tuple[_Function, frozenset[str], frozenset[str], tuple[dict, ...]]] = [
             (root, frozenset(route_params), frozenset(route_params), ())
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
             current, seed_names, html_seed_names, hops = pending.pop()
+            fx = {name: flow.effects(current, model) for name, model in models.items()}
             state = (current.key, seed_names, html_seed_names, root.path, source_line)
             if state in states_seen:
                 continue
             states_seen.add(state)
             if current.path != root.path or any(hop["file"] != root.path for hop in hops):
                 for sink in current.calls:
-                    tainted = _rust_tainted_names_at(current, set(seed_names), sink.start_byte)
-                    html_tainted = _rust_html_tainted_names_at(current, set(html_seed_names), sink.start_byte)
-                    sql_flow = _rust_is_sql_sink(current, sink, tainted)
-                    ssrf_flow = _rust_is_ssrf_sink(current, sink, tainted)
-                    command_flow = _rust_is_command_sink(current, sink, tainted)
-                    path_tainted = _rust_path_tainted_names_at(current, set(seed_names), sink.start_byte)
-                    path_flow = _rust_is_path_sink(current, sink, path_tainted)
-                    xss_flow = _rust_is_xss_sink(current, sink, html_tainted)
+                    tainted = _rust_tainted_names_at(current, set(seed_names), sink.start_byte, fx["general"])
+                    html_tainted = _rust_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"])
+                    with use_fx(fx["general"]):
+                        sql_flow = _rust_is_sql_sink(current, sink, tainted)
+                        ssrf_flow = _rust_is_ssrf_sink(current, sink, tainted)
+                        command_flow = _rust_is_command_sink(current, sink, tainted)
+                    path_tainted = _rust_path_tainted_names_at(current, set(seed_names), sink.start_byte, fx["path"])
+                    with use_fx(fx["path"]):
+                        path_flow = _rust_is_path_sink(current, sink, path_tainted)
+                    with use_fx(fx["html"]):
+                        xss_flow = _rust_is_xss_sink(current, sink, html_tainted)
                     if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow:
                         continue
                     line = sink.start_point[0] + 1
@@ -351,30 +582,19 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                             if path_flow else "Request-derived Rust input reaches an Html or RawHtml response wrapper through Aletheore's resolved cross-file call graph; escape it or sanitize markup first."
                             if xss_flow else "Request-derived Rust input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values with the database API."
                         ),
-                        "flow_source": {"file": root.path, "line": source_line}, "flow_hops": list(hops),
+                        "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
                     })
             for edge in outgoing.get(current.key, ()):
-                target = unique.get((edge.callee_file, edge.callee))
-                if target is None:
-                    matches = [item for (path, name), item in unique.items() if path == edge.callee_file and name.rsplit("::", 1)[-1] == edge.callee.rsplit("::", 1)[-1]]
-                    target = matches[0] if len(matches) == 1 else None
+                target = _rust_resolve(edge, unique)
                 if target is None or target.line != edge.callee_line:
                     continue
                 call = _rust_edge_call(current, edge)
                 if call is None:
                     continue
-                args = _rust_arguments(call)
-                tainted = _rust_tainted_names_at(current, set(seed_names), call.start_byte)
-                html_tainted = _rust_html_tainted_names_at(current, set(html_seed_names), call.start_byte)
-                transferred = {
-                    parameter for index, parameter in enumerate(target.parameters)
-                    if index < len(args) and (_rust_is_source(args[index], current.source) or _contains_identifier(args[index], current.source, tainted))
-                }
-                html_transferred = {
-                    parameter for index, parameter in enumerate(target.parameters)
-                    if index < len(args) and not _rust_is_html_sanitized(args[index], current.source)
-                    and (_rust_is_source(args[index], current.source) or _contains_identifier(args[index], current.source, html_tainted))
-                }
+                tainted = _rust_tainted_names_at(current, set(seed_names), call.start_byte, fx["general"])
+                html_tainted = _rust_html_tainted_names_at(current, set(html_seed_names), call.start_byte, fx["html"])
+                transferred = flow.transfer(current, call, target, tainted, models["general"])
+                html_transferred = flow.transfer(current, call, target, html_tainted, models["html"])
                 if transferred:
                     pending.append((target, frozenset(transferred), frozenset(html_transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
         if len(states_seen) >= _MAX_FLOW_STATES:

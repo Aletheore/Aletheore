@@ -18,6 +18,7 @@ from aletheore.static_analysis.graph_taint_javascript import find_javascript_gra
 from aletheore.static_analysis.graph_taint_kotlin import find_kotlin_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_php import find_php_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_ruby import find_ruby_graph_sql_candidates
+from aletheore.static_analysis.graph_taint_rust import find_rust_graph_sql_candidates
 
 
 def _write(root: Path, files: dict[str, str]) -> Path:
@@ -949,3 +950,101 @@ def test_ruby_operator_assignment_keeps_taint(tmp_path):
         "class Util\nend\n",
     )
     assert rules == {RB_SQL}
+
+
+# =============================== Rust ==========================================
+
+RS_SQL = "rust-graph-cross-file-sql-injection"
+RS_DB = (
+    "pub fn run(value: String) { sqlx::query(&format!(\"SELECT * FROM items WHERE id={}\", value)); }\n"
+    "pub fn run_str(value: &str) { conn.execute(\"SELECT * FROM items WHERE id=\".to_owned() + value); }\n"
+)
+
+
+def _rust(tmp_path: Path, body: str, util: str, params: str = "item_id: String") -> set[str]:
+    repo = _write(tmp_path, {
+        "Cargo.toml": '[package]\nname = "sample"\nversion = "0.1.0"\nedition = "2021"\n',
+        "src/lib.rs": f"pub mod db;\npub mod util;\npub fn handler({params}) {{ {body} }}\n",
+        "src/util.rs": util,
+        "src/db.rs": RS_DB,
+    })
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/items/{item_id}"}],
+    )
+    assert skipped == []
+    return {finding["rule_id"] for finding in findings}
+
+
+def test_rust_tail_expression_helper_return_flows(tmp_path):
+    rules = _rust(
+        tmp_path, "let id = util::pick(item_id); db::run(id);",
+        "pub fn pick(v: String) -> String { v.trim().to_string() }\n",
+    )
+    assert rules == {RS_SQL}
+
+
+def test_rust_helper_returning_request_source_taints_the_caller(tmp_path):
+    rules = _rust(
+        tmp_path, "let id = util::read_id(&request); db::run(id);",
+        "pub fn read_id(request: &Request) -> String { request.query_string().to_string() }\n",
+        params="request: Request",
+    )
+    assert rules == {RS_SQL}
+
+
+def test_rust_explicit_return_in_a_branch_is_summarized(tmp_path):
+    rules = _rust(
+        tmp_path, "db::run(util::pick(item_id, true));",
+        "pub fn pick(v: String, flag: bool) -> String { if flag { return v; } String::from(\"items\") }\n",
+    )
+    assert rules == {RS_SQL}
+
+
+def test_rust_helper_that_ignores_its_argument_stays_clean(tmp_path):
+    rules = _rust(
+        tmp_path, "db::run(util::table(item_id));",
+        "pub fn table(v: String) -> String { String::from(\"items\") }\n",
+    )
+    assert rules == set()
+
+
+def test_rust_mutable_reference_out_parameter_write_taints_the_caller(tmp_path):
+    rules = _rust(
+        tmp_path, "let mut out = String::new(); util::load(&mut out, &item_id); db::run(out);",
+        "pub fn load(out: &mut String, v: &str) { out.push_str(v); }\n",
+    )
+    assert rules == {RS_SQL}
+
+
+def test_rust_deref_assignment_out_parameter(tmp_path):
+    rules = _rust(
+        tmp_path, "let mut out = String::new(); util::load(&mut out, item_id); db::run(out);",
+        "pub fn load(out: &mut String, v: String) { *out = v; }\n",
+    )
+    assert rules == {RS_SQL}
+
+
+def test_rust_destructuring_vec_push_and_for_loop_aliases(tmp_path):
+    rules = _rust(
+        tmp_path,
+        "let (a, _b) = (item_id, 1); let mut ids = Vec::new(); ids.push(a); for id in ids { db::run(id); }",
+        "pub fn noop() {}\n",
+    )
+    assert rules == {RS_SQL}
+
+
+def test_rust_compound_assignment_keeps_taint(tmp_path):
+    rules = _rust(
+        tmp_path, "let mut q = item_id; q += \"x\"; db::run(q);",
+        "pub fn noop() {}\n",
+    )
+    assert rules == {RS_SQL}
+
+
+def test_rust_write_macro_into_a_buffer_alias(tmp_path):
+    rules = _rust(
+        tmp_path, "let mut buf = String::new(); write!(buf, \"{}\", item_id).unwrap(); db::run(buf);",
+        "pub fn noop() {}\n",
+    )
+    assert rules == {RS_SQL}
