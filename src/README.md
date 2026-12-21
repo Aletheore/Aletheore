@@ -151,12 +151,16 @@ doesn't break reproducibility: same repo content in, same evidence out).
   "dead_code_entry_points": ["scripts/migrate.py"],
   "accepted_secrets": [
     { "path": "tests/fixtures/sample.py", "pattern": "aws_access_key_id", "match_preview": "AKIA****...MNOP" }
-  ]
+  ],
+  "ignored_paths": ["vendor/**", "*.gen.go"],
+  "disabled_checks": ["endpoints"],
+  "severity_threshold": "high",
+  "exact_edges": { "index": [], "mode": "all" }
 }
 ```
 
-`aletheore init [path]` scaffolds this file with all four keys present (empty/default), plus
-a one-line explanation of each printed to the console.
+`aletheore init [path]` scaffolds this file with seven of the eight keys present (all but
+`exact_edges`, empty/default), plus a one-line explanation of each printed to the console.
 
 - `layer_markers` — extends/overrides the built-in folder-name -> layer-rank table used by
   layer-violation detection (e.g. a repo using a `biz/` folder that isn't one of the built-in
@@ -178,8 +182,23 @@ a one-line explanation of each printed to the console.
   `aletheore query secrets`, the dashboard, and the PR comment, each flagged
   `"accepted": true`/labeled "accepted (in .aletheore.json baseline)" - only the fail-gates and
   inline PR annotations skip them.
+- `ignored_paths` — glob patterns excluded from every check (e.g. `["vendor/**", "*.gen.go"]`
+  for vendored or generated code the repo does not own). Non-string entries are ignored.
+- `disabled_checks` — checks skipped by default, as if their `--no-...` flag had been passed;
+  an explicit CLI flag still wins. The allowed values are `vulnerabilities`, `licenses`,
+  `endpoints`, `secrets_history`, `schema` and `static_analysis`; anything else is ignored
+  (and reported by config validation).
+- `severity_threshold` — one of `critical`, `high`, `medium` or `low` (default `null`, no
+  threshold). It filters dependency-vulnerability findings in PR comments only, so a comment
+  can show just the findings at or above that severity — `air.json` always keeps everything.
+- `exact_edges` — an object with `index` and `mode`, for resolving calls exactly with each
+  language's own tooling. `index` lists prebuilt index files (paths inside the repo) to read
+  exact call edges from; a repository's named indexes are read only with `--exact-edges` (or
+  `ALETHEORE_TRUST_REPO_INDEXES=1`), because a repo could otherwise plant exact edges. `mode`
+  is `"all"` (default), `"safe"` or `"off"`, and can only lower what a scan is allowed to do —
+  a repository cannot raise it above what the person running the scan consented to.
 
-All four keys are optional and independently defaulted/empty if the file is missing,
+All eight keys are optional and independently defaulted/empty if the file is missing,
 malformed, or only sets some of them. `layer_markers`/`cluster_resolution` (or `null` if
 there's no config file at all) are recorded verbatim in `air.json` at
 `architecture.config_applied`, so a report can cite exactly what convention was in effect for
@@ -209,8 +228,9 @@ Normal CLI crash-reporting preferences still apply.
 
 ### `aletheore init [path]`
 
-Scaffolds a `.aletheore.json` at the repository root with all four Configuration keys above
-present (empty/default), refusing to overwrite an existing one. Entirely optional - `scan`/
+Scaffolds a `.aletheore.json` at the repository root with seven of the eight Configuration
+keys above present (all but `exact_edges`, empty/default), refusing to overwrite an
+existing one. Entirely optional - `scan`/
 `audit` work identically with no config file at all.
 
 ```bash
