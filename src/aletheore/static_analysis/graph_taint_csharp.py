@@ -322,9 +322,10 @@ def _csharp_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
         if receiver_path is None or not _csharp_is_sql_command_receiver(function, receiver_path, call.start_byte):
             return False
         command_text = f"{receiver_path}.CommandText"
-        return command_text in tainted or _csharp_sql_command_constructor_is_tainted(
-            function, receiver_path, call.start_byte, tainted,
-        )
+        return (
+            command_text in tainted
+            and _csharp_sql_command_text_survives_reassignment(function, receiver_path, call.start_byte)
+        ) or _csharp_sql_command_constructor_is_tainted(function, receiver_path, call.start_byte, tainted)
     if name not in _CSHARP_SQL_SINKS:
         return False
     args = _csharp_arguments(call)
@@ -384,33 +385,79 @@ def _csharp_is_sql_command_receiver(
 
 
 def _csharp_sql_command_constructor_is_tainted(
-    function: _Function, receiver: str, before_byte: int, tainted: set[str],
+    function: _Function, receiver: str, before_byte: int, tainted: set[str], seen: frozenset[str] = frozenset(),
 ) -> bool:
+    if receiver in seen:
+        return False
+    seen = seen | {receiver}
+    latest_value = None
     for item in function.assignments:
-        if item.type != "variable_declaration" or item.start_byte >= before_byte:
+        if item.start_byte >= before_byte:
+            break
+        if item.type == "variable_declaration":
+            declarators = [node for node in _walk(item) if node.type == "variable_declarator"]
+        elif item.type == "assignment_expression":
+            declarators = [item]
+        else:
             continue
-        for declarator in (node for node in _walk(item) if node.type == "variable_declarator"):
-            name = declarator.child_by_field_name("name")
-            value = declarator.child_by_field_name("initializer") or declarator.child_by_field_name("value")
-            if value is None and len(declarator.named_children) > 1:
-                value = declarator.named_children[-1]
-            if name is None or _text(function.source, name) != receiver or value is None:
+        for assignment in declarators:
+            if item.type == "variable_declaration":
+                name = assignment.child_by_field_name("name")
+                value = assignment.child_by_field_name("initializer") or assignment.child_by_field_name("value")
+                if value is None and len(assignment.named_children) > 1:
+                    value = assignment.named_children[-1]
+            else:
+                name = assignment.child_by_field_name("left")
+                value = assignment.child_by_field_name("right")
+            if name is None or _text(function.source, name) != receiver:
                 continue
-            if value.type != "object_creation_expression":
+            latest_value = value
+    if latest_value is None:
+        return False
+    if latest_value.type == "identifier":
+        return _csharp_sql_command_constructor_is_tainted(
+            function, _text(function.source, latest_value), before_byte, tainted, seen,
+        )
+    if latest_value.type != "object_creation_expression":
+        return False
+    command_type = latest_value.child_by_field_name("type")
+    arguments = _csharp_arguments(latest_value)
+    return bool(
+        command_type is not None
+        and _text(function.source, command_type).rsplit(".", 1)[-1] == "SqlCommand"
+        and arguments
+        and (
+            _csharp_is_source(arguments[0], function.source)
+            or _contains_identifier(arguments[0], function.source, tainted)
+        )
+    )
+
+
+def _csharp_sql_command_text_survives_reassignment(function: _Function, receiver: str, before_byte: int) -> bool:
+    receiver_write = -1
+    command_text_write = -1
+    for item in function.assignments:
+        if item.start_byte >= before_byte:
+            break
+        if item.type == "variable_declaration":
+            assignments = [node for node in _walk(item) if node.type == "variable_declarator"]
+        elif item.type == "assignment_expression":
+            assignments = [item]
+        else:
+            continue
+        for assignment in assignments:
+            if item.type == "variable_declaration":
+                left = assignment.child_by_field_name("name")
+            else:
+                left = assignment.child_by_field_name("left")
+            if left is None:
                 continue
-            command_type = value.child_by_field_name("type")
-            arguments = _csharp_arguments(value)
-            if (
-                command_type is not None
-                and _text(function.source, command_type).rsplit(".", 1)[-1] == "SqlCommand"
-                and arguments
-                and (
-                    _csharp_is_source(arguments[0], function.source)
-                    or _contains_identifier(arguments[0], function.source, tainted)
-                )
-            ):
-                return True
-    return False
+            target = _text(function.source, left).strip()
+            if target == receiver:
+                receiver_write = assignment.start_byte
+            elif target == f"{receiver}.CommandText":
+                command_text_write = assignment.start_byte
+    return command_text_write > receiver_write
 
 
 def _csharp_is_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:

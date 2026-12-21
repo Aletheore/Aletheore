@@ -2208,7 +2208,8 @@ def test_csharp_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
 def test_csharp_graph_taint_tracks_sqlcommand_commandtext_to_execute_with_safe_controls(tmp_path):
     (tmp_path / "Controller.cs").write_text(
         "class Controller { public void Handler([FromRoute] string itemId) { "
-        "Db.Run(itemId); Db.Constructed(itemId); Db.Alias(itemId); Db.Safe(itemId); Db.Custom(itemId); } }\n",
+        "Db.Run(itemId); Db.Constructed(itemId); Db.Direct(itemId); Db.Alias(itemId); "
+        "Db.Safe(itemId); Db.Reassigned(itemId); Db.Custom(itemId); } }\n",
         encoding="utf-8",
     )
     (tmp_path / "Db.cs").write_text(
@@ -2227,11 +2228,20 @@ def test_csharp_graph_taint_tracks_sqlcommand_commandtext_to_execute_with_safe_c
         var command = new System.Data.SqlClient.SqlCommand("SELECT * FROM Items WHERE Id = " + value);
         command.ExecuteReader();
     }
+    public static void Direct(string value) {
+        new System.Data.SqlClient.SqlCommand("SELECT * FROM Items WHERE Id = " + value).ExecuteReader();
+    }
     public static void Alias(string value) {
         System.Data.SqlClient.SqlCommand command = new System.Data.SqlClient.SqlCommand();
         var alias = command;
         alias.CommandText = "SELECT * FROM Items WHERE Id = " + value;
         alias.ExecuteReader();
+    }
+    public static void Reassigned(string value) {
+        var command = new System.Data.SqlClient.SqlCommand();
+        command.CommandText = "SELECT * FROM Items WHERE Id = " + value;
+        command = new System.Data.SqlClient.SqlCommand("SELECT * FROM Items WHERE Id = @id");
+        command.ExecuteReader();
     }
     public static void Custom(string value) {
         FakeCommand command = new FakeCommand();
@@ -2250,7 +2260,7 @@ class FakeCommand { public string CommandText; public void ExecuteReader() {} }
     )
 
     assert skipped == []
-    assert sorted(finding["line"] for finding in findings) == [5, 14, 20]
+    assert sorted(finding["line"] for finding in findings) == [5, 14, 17, 23]
     assert all(finding["rule_id"] == "csharp-graph-cross-file-sql-injection" for finding in findings)
     assert all(finding["path"] == "Db.cs" for finding in findings)
 
