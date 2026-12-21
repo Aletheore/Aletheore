@@ -19,6 +19,7 @@ from aletheore.static_analysis.graph_taint_kotlin import find_kotlin_graph_sql_c
 from aletheore.static_analysis.graph_taint_php import find_php_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_ruby import find_ruby_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_rust import find_rust_graph_sql_candidates
+from aletheore.static_analysis.graph_taint_swift import find_swift_graph_sql_candidates
 
 
 def _write(root: Path, files: dict[str, str]) -> Path:
@@ -1048,3 +1049,89 @@ def test_rust_write_macro_into_a_buffer_alias(tmp_path):
         "pub fn noop() {}\n",
     )
     assert rules == {RS_SQL}
+
+
+# =============================== Swift =========================================
+
+SW_SQL = "swift-graph-cross-file-sql-injection"
+SW_DB = 'class Db { static func run(value: String) { db.execute("SELECT * FROM items WHERE id=" + value) } }\n'
+
+
+def _swift(tmp_path: Path, body: str, util: str, params: str = "itemId: String") -> set[str]:
+    repo = _write(tmp_path, {
+        "Controller.swift": f"struct Controller {{ func handler({params}) {{ {body} }} }}\n",
+        "Util.swift": util,
+        "Db.swift": SW_DB,
+    })
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/items/{itemId}"}],
+    )
+    assert skipped == []
+    return {finding["rule_id"] for finding in findings}
+
+
+def test_swift_single_expression_helper_return_flows(tmp_path):
+    rules = _swift(
+        tmp_path, "let id = Util.pick(value: itemId); Db.run(value: id)",
+        "class Util { static func pick(value: String) -> String { value.trimmingCharacters(in: .whitespaces) } }\n",
+    )
+    assert rules == {SW_SQL}
+
+
+def test_swift_explicit_return_passthrough_chain(tmp_path):
+    rules = _swift(
+        tmp_path, "Db.run(value: Util.outer(value: itemId))",
+        "class Util {\n"
+        "  static func inner(value: String) -> String { return value }\n"
+        "  static func outer(value: String) -> String { return Util.inner(value: value) }\n}\n",
+    )
+    assert rules == {SW_SQL}
+
+
+def test_swift_helper_that_ignores_its_argument_stays_clean(tmp_path):
+    rules = _swift(
+        tmp_path, "Db.run(value: Util.table(value: itemId))",
+        'class Util { static func table(value: String) -> String { return "items" } }\n',
+    )
+    assert rules == set()
+
+
+def test_swift_inout_parameter_write_taints_the_caller(tmp_path):
+    rules = _swift(
+        tmp_path, "var out = \"\"; Util.fill(out: &out, value: itemId); Db.run(value: out)",
+        "class Util { static func fill(out: inout String, value: String) { out = value } }\n",
+    )
+    assert rules == {SW_SQL}
+
+
+def test_swift_array_append_and_for_loop_alias(tmp_path):
+    rules = _swift(
+        tmp_path, "var ids = [String](); ids.append(itemId); for id in ids { Db.run(value: id) }",
+        "class Util {}\n",
+    )
+    assert rules == {SW_SQL}
+
+
+def test_swift_optional_binding_alias(tmp_path):
+    rules = _swift(
+        tmp_path, "let maybe: String? = itemId; if let id = maybe { Db.run(value: id) }",
+        "class Util {}\n",
+    )
+    assert rules == {SW_SQL}
+
+
+def test_swift_compound_assignment_keeps_taint(tmp_path):
+    rules = _swift(
+        tmp_path, "var q = itemId; q += \"x\"; Db.run(value: q)",
+        "class Util {}\n",
+    )
+    assert rules == {SW_SQL}
+
+
+def test_swift_overwriting_with_a_constant_clears_taint(tmp_path):
+    rules = _swift(
+        tmp_path, "var q = itemId; q = \"safe\"; Db.run(value: q)",
+        "class Util {}\n",
+    )
+    assert rules == set()
