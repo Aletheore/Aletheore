@@ -4208,3 +4208,13 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 - The full graph-taint suite passes (**371 passed**); Ruff and
   `git diff --check` pass. These remain bounded graph models, not general
   alias analysis or held-out precision measurements.
+
+### JavaScript guard proofs with a shadowed process binding (2026-12-21)
+
+- The path-sensitive guard engine no longer treats `process.exit()` as a
+  terminating call when `process` is shadowed by a parameter, local binding,
+  or other file-level declaration. The global Node `process.exit()` case still
+  terminates the path. Regressions cover both the true global and shadowed
+  parameter/object-method forms, alongside the existing `sendStatus`, `.next()`
+  and JavaScript regex-flag guard cases. The guard-fact suite passes
+  (**204 passed**); Ruff and `git diff --check` pass.
