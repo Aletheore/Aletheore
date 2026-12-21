@@ -775,6 +775,49 @@ def test_cargo_alias_calls_use_internal_route_graph(tmp_path):
     assert "does not identify an advisory-vulnerable symbol" in reachability["basis"]
 
 
+@pytest.mark.parametrize(
+    ("manifest", "source_path"),
+    [
+        ('[package]\nname = "sample"\nversion = "0.1.0"\n[dependencies]\nexample-vuln = "1"\n', "src/main.rs"),
+        (
+            '[package]\nname = "sample"\nversion = "0.1.0"\nautobins = false\n'
+            '[dependencies]\nexample-vuln = "1"\n[[bin]]\nname = "tool"\npath = "tools/cli.rs"\n',
+            "tools/cli.rs",
+        ),
+    ],
+)
+def test_cargo_package_call_in_declared_binary_main_is_cli_reachable(tmp_path, manifest, source_path):
+    (tmp_path / "Cargo.toml").write_text(manifest, encoding="utf-8")
+    source_file = tmp_path / source_path
+    source_file.parent.mkdir(parents=True, exist_ok=True)
+    source_file.write_text(
+        'use example_vuln::parse;\nfn main() { parse(); }\n', encoding="utf-8"
+    )
+    result = {"findings": [_cargo_finding()]}
+
+    annotate_sca_reachability(result, tmp_path, CallGraph())
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "package_call_reachable", reachability
+    assert reachability["calls"] == [{"path": source_path, "line": 2}]
+
+
+def test_cargo_main_named_function_in_library_is_not_a_cli_root(tmp_path):
+    (tmp_path / "Cargo.toml").write_text(
+        '[package]\nname = "sample"\nversion = "0.1.0"\n[dependencies]\nexample-vuln = "1"\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "lib.rs").write_text(
+        'use example_vuln::parse;\nfn main() { parse(); }\n', encoding="utf-8"
+    )
+    result = {"findings": [_cargo_finding()]}
+
+    annotate_sca_reachability(result, tmp_path, CallGraph())
+
+    assert result["findings"][0]["reachability"]["status"] != "package_call_reachable"
+
+
 def test_cargo_package_call_follows_resolved_rust_cross_file_edge(tmp_path):
     (tmp_path / "Cargo.toml").write_text(
         '[package]\nname = "sample"\nversion = "0.1.0"\n'

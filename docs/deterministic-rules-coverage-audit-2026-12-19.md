@@ -3985,3 +3985,12 @@ symbol or prove that a reachable package call triggers it.
   suite (**70 passed**), Ruff F checks, and `git diff --check`. This evidence
   identifies a reachable package call, not use of an advisory-vulnerable
   function, and never suppresses the advisory.
+
+Rust SCA now also roots package calls in Cargo binary `main` functions. It
+recognizes conventional `src/main.rs` and `src/bin` targets plus explicit
+`[[bin]]` paths, including workspace members; a function named `main` inside
+`src/lib.rs` remains unrooted. Binary paths that escape their package are
+rejected. Default/custom binary positives and the library negative control
+pass with the full SCA reachability suite (**73 passed**), Ruff F checks, and
+`git diff --check`. The annotation still describes package-call reachability,
+not use of the advisory-vulnerable symbol.

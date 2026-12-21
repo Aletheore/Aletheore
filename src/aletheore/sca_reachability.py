@@ -321,12 +321,16 @@ def _reachable_import_callers(
     return reached, None
 
 
-def _rust_imported_packages(repo_path: Path, package_names: set[str]) -> tuple[list[dict], list[dict], set[str]]:
-    """Collect direct Cargo crate calls and their enclosing Rust functions."""
+def _rust_imported_packages(
+    repo_path: Path, package_names: set[str]
+) -> tuple[list[dict], list[dict], set[str], set[tuple[str, str]]]:
+    """Collect direct Cargo calls and exact binary-target ``main`` roots."""
     parser = Parser(Language(tree_sitter_rust.language()))
     calls: list[dict] = []
     skips: list[dict] = []
     uncertain_packages: set[str] = set()
+    cli_entrypoints: set[tuple[str, str]] = set()
+    cli_target_paths: set[str] = set()
     crate_to_package: dict[str, str] = {}
 
     manifest_path = repo_path / "Cargo.toml"
@@ -380,6 +384,61 @@ def _rust_imported_packages(repo_path: Path, package_names: set[str]) -> tuple[l
                         except (UnicodeDecodeError, tomllib.TOMLDecodeError, RecursionError):
                             skips.append({"path": rel, "reason": "Cargo workspace manifest did not parse cleanly"})
                 for rel, document in documents:
+                    package_data = document.get("package")
+                    package_dir = Path(rel).parent
+                    if isinstance(package_data, dict):
+                        def add_target(target: str, manifest_label: str) -> None:
+                            target_path = Path(target)
+                            if target_path.is_absolute() or ".." in target_path.parts:
+                                skips.append({
+                                    "path": f"{manifest_label}:{target}",
+                                    "reason": "Cargo binary target path escaped its package directory",
+                                })
+                                return
+                            candidate = repo_path / package_dir / target_path
+                            try:
+                                if (
+                                    not candidate.is_symlink()
+                                    and candidate.resolve().is_relative_to(repo_path.resolve())
+                                    and candidate.is_file()
+                                ):
+                                    cli_target_paths.add(candidate.relative_to(repo_path).as_posix())
+                            except (OSError, ValueError):
+                                skips.append({
+                                    "path": f"{manifest_label}:{target}",
+                                    "reason": "Cargo binary target path could not be resolved",
+                                })
+
+                        raw_bins = document.get("bin", [])
+                        if isinstance(raw_bins, list):
+                            for target in raw_bins:
+                                if not isinstance(target, dict):
+                                    continue
+                                path_value = target.get("path")
+                                if isinstance(path_value, str):
+                                    add_target(path_value, rel)
+                                elif isinstance(target.get("name"), str):
+                                    name = target["name"]
+                                    add_target(f"src/bin/{name}.rs", rel)
+                                    add_target(f"src/bin/{name}/main.rs", rel)
+                        if package_data.get("autobins", True) is not False:
+                            for default_path in ("src/main.rs", "src/bin/*.rs", "src/bin/*/main.rs"):
+                                try:
+                                    for candidate in (repo_path / package_dir).glob(default_path):
+                                        if len(cli_target_paths) >= 2_000:
+                                            skips.append({
+                                                "path": rel,
+                                                "reason": "Cargo binary target scan reached its 2,000-file limit",
+                                            })
+                                            break
+                                        if not candidate.is_symlink() and candidate.is_file():
+                                            try:
+                                                if candidate.resolve().is_relative_to(repo_path.resolve()):
+                                                    cli_target_paths.add(candidate.relative_to(repo_path).as_posix())
+                                            except (OSError, ValueError):
+                                                continue
+                                except OSError:
+                                    skips.append({"path": rel, "reason": "Cargo binary targets could not be listed"})
                     dependency_tables = [document.get(key, {}) for key in (
                         "dependencies", "dev-dependencies", "build-dependencies",
                     )]
@@ -420,6 +479,14 @@ def _rust_imported_packages(repo_path: Path, package_names: set[str]) -> tuple[l
         if tree.root_node.has_error:
             skips.append({"path": relative, "reason": "Rust source did not parse cleanly"})
             continue
+
+        if relative in cli_target_paths and any(
+            item.type == "function_item"
+            and (name := item.child_by_field_name("name")) is not None
+            and _text(source, name) == "main"
+            for item in tree.root_node.named_children
+        ):
+            cli_entrypoints.add((relative, "main"))
 
         bindings: dict[str, str] = {}
 
@@ -550,7 +617,7 @@ def _rust_imported_packages(repo_path: Path, package_names: set[str]) -> tuple[l
                 if not under_use and root in crate_to_package:
                     uncertain_packages.add(crate_to_package[root])
             stack.extend(reversed(node.named_children))
-    return calls, skips, uncertain_packages
+    return calls, skips, uncertain_packages, cli_entrypoints
 
 
 def _python_cli_roots(root: Node, source: bytes, relative: str) -> set[tuple[str, str]]:
@@ -2015,12 +2082,15 @@ def annotate_sca_reachability(
             finding["package"] for finding in cargo_findings
             if isinstance(finding.get("package"), str)
         }
-        cargo_calls, cargo_skips, cargo_uncertain_packages = _rust_imported_packages(repo_path, cargo_names)
+        cargo_calls, cargo_skips, cargo_uncertain_packages, cargo_cli_entrypoints = _rust_imported_packages(
+            repo_path, cargo_names
+        )
         cargo_reachable, cargo_graph_reason = _reachable_import_callers(
-            call_graph, cargo_calls, endpoints or [], {"rust"}, "Rust"
+            call_graph, cargo_calls, endpoints or [], {"rust"}, "Rust",
+            cli_entrypoints=cargo_cli_entrypoints,
         )
     else:
-        cargo_calls, cargo_skips, cargo_uncertain_packages = [], [], set()
+        cargo_calls, cargo_skips, cargo_uncertain_packages, cargo_cli_entrypoints = [], [], set(), set()
         cargo_reachable, cargo_graph_reason = set(), None
 
     pypi_findings = [
