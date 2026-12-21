@@ -1855,7 +1855,7 @@ def _ruby_imported_packages(
 
 def _swift_imported_packages(
     repo_path: Path, package_names: set[str]
-) -> tuple[list[dict], list[dict], set[str], set[str]]:
+) -> tuple[list[dict], list[dict], set[str], set[str], set[tuple[str, str]]]:
     """Collect SwiftPM package calls through manifest product and import names."""
     from .scanner import graph as graph_scanner
     from .vulnerabilities import _swift_package_url_to_osv_name
@@ -1891,6 +1891,7 @@ def _swift_imported_packages(
                         identity_to_package[pin["identity"].casefold()] = packages[package.casefold()]
 
     modules: dict[str, set[str]] = {}
+    executable_target_roots: set[str] = set()
     pod_lock = repo_path / "Podfile.lock"
     if pod_lock.is_symlink():
         skips.append({"path": "Podfile.lock", "reason": "CocoaPods lockfile symlinks are not followed"})
@@ -1935,6 +1936,25 @@ def _swift_imported_packages(
                     modules.setdefault(pod.casefold(), set()).add(package)
 
     manifest_files = 0
+
+    def manifest_string_arguments(node: Node, raw: bytes) -> dict[str, str]:
+        suffix = node.child_by_field_name("suffix") or next(
+            (child for child in node.named_children if child.type == "call_suffix"), None
+        )
+        value_arguments = next(
+            (child for child in suffix.named_children if child.type == "value_arguments"), None
+        ) if suffix is not None else None
+        values: dict[str, str] = {}
+        for argument in value_arguments.named_children if value_arguments is not None else []:
+            label = argument.child_by_field_name("name")
+            value = argument.child_by_field_name("value")
+            if label is None or value is None or value.type != "line_string_literal":
+                continue
+            literal = _text(raw, value)
+            if literal.startswith('"') and literal.endswith('"') and "\\(" not in literal:
+                values[_text(raw, label).casefold()] = literal[1:-1]
+        return values
+
     for path in _iter_source_files(repo_path):
         if path.name != "Package.swift":
             continue
@@ -1951,36 +1971,91 @@ def _swift_imported_packages(
         if tree.root_node.has_error:
             skips.append({"path": relative, "reason": "Swift package manifest did not parse cleanly"})
             continue
+        target_paths: dict[str, str] = {}
+        targets_with_custom_source_selection: set[str] = set()
+        executable_product_targets: set[str] = set()
         for node in _walk_nodes(tree.root_node):
             if node.type != "call_expression" or not node.named_children:
                 continue
             callee = node.named_children[0]
-            if callee.type != "prefix_expression" or not _text(raw, callee).endswith(".product"):
+            if callee.type != "prefix_expression":
                 continue
-            suffix = node.child_by_field_name("suffix") or next(
-                (child for child in node.named_children if child.type == "call_suffix"), None
-            )
-            value_arguments = next(
-                (child for child in suffix.named_children if child.type == "value_arguments"), None
-            ) if suffix is not None else None
-            values: dict[str, str] = {}
-            for argument in value_arguments.named_children if value_arguments is not None else []:
-                label = argument.child_by_field_name("name")
-                value = argument.child_by_field_name("value")
-                if label is None or value is None or value.type != "line_string_literal":
+            callee_name = _text(raw, callee).rsplit(".", 1)[-1]
+            values = manifest_string_arguments(node, raw)
+            if callee_name in {"target", "executableTarget"}:
+                target_name = values.get("name")
+                suffix = node.child_by_field_name("suffix") or next(
+                    (child for child in node.named_children if child.type == "call_suffix"), None
+                )
+                value_arguments = next(
+                    (child for child in suffix.named_children if child.type == "value_arguments"), None
+                ) if suffix is not None else None
+                labels = {
+                    _text(raw, label).casefold()
+                    for argument in value_arguments.named_children if value_arguments is not None
+                    for label in [argument.child_by_field_name("name")]
+                    if label is not None
+                }
+                if target_name is not None and (
+                    labels & {"exclude", "sources"} or ("path" in labels and "path" not in values)
+                ):
+                    targets_with_custom_source_selection.add(target_name)
                     continue
-                literal = _text(raw, value)
-                if literal.startswith('"') and literal.endswith('"') and "\\(" not in literal:
-                    values[_text(raw, label).casefold()] = literal[1:-1]
+                target_path = values.get("path") or (f"Sources/{target_name}" if target_name else None)
+                if target_name is not None and target_path is not None and "\\" not in target_path:
+                    candidate = PurePosixPath(target_path)
+                    if not candidate.is_absolute() and ".." not in candidate.parts:
+                        target_paths[target_name] = candidate.as_posix()
+                        if callee_name == "executableTarget":
+                            absolute_root = path.parent.joinpath(*candidate.parts)
+                            try:
+                                executable_target_roots.add(absolute_root.relative_to(repo_path).as_posix())
+                            except ValueError:
+                                pass
+                continue
+            if callee_name == "executable":
+                suffix = node.child_by_field_name("suffix") or next(
+                    (child for child in node.named_children if child.type == "call_suffix"), None
+                )
+                value_arguments = next(
+                    (child for child in suffix.named_children if child.type == "value_arguments"), None
+                ) if suffix is not None else None
+                for argument in value_arguments.named_children if value_arguments is not None else []:
+                    label = argument.child_by_field_name("name")
+                    value = argument.child_by_field_name("value")
+                    if label is None or _text(raw, label).casefold() != "targets" or value is None:
+                        continue
+                    executable_product_targets.update(
+                        _text(raw, item)[1:-1]
+                        for item in _walk_nodes(value)
+                        if item.type == "line_string_literal"
+                        and _text(raw, item).startswith('"') and _text(raw, item).endswith('"')
+                        and "\\(" not in _text(raw, item)
+                    )
+                continue
+            if callee_name != "product":
+                continue
             module = values.get("name")
             identity = values.get("package")
             package = identity_to_package.get(identity.casefold()) if identity else None
             if module and package:
                 modules.setdefault(module.casefold(), set()).add(package)
+        for target_name in executable_product_targets:
+            if target_name in targets_with_custom_source_selection:
+                continue
+            target_path = target_paths.get(target_name)
+            if target_path is None:
+                continue
+            absolute_root = path.parent.joinpath(*PurePosixPath(target_path).parts)
+            try:
+                executable_target_roots.add(absolute_root.relative_to(repo_path).as_posix())
+            except ValueError:
+                continue
 
     calls: list[dict] = []
     uncertain_packages: set[str] = set()
     recognized_packages: set[str] = set()
+    cli_candidates: dict[str, list[tuple[str, str]]] = {}
     files_seen = 0
 
     def enclosing_function(node: Node, source: bytes) -> str | None:
@@ -2003,6 +2078,50 @@ def _swift_imported_packages(
         function_name = _text(source, name)
         return ".".join([*reversed(owners), function_name]) if owners else function_name
 
+    def target_for_source(relative: str) -> str | None:
+        matches = {
+            target_root for target_root in executable_target_roots
+            if target_root in {"", "."} or relative.startswith(target_root.rstrip("/") + "/")
+        }
+        return next(iter(matches)) if len(matches) == 1 else None
+
+    def swift_main_owner(function: Node, source: bytes) -> str | None:
+        name = function.child_by_field_name("name")
+        body = function.child_by_field_name("body")
+        if name is None or body is None or _text(source, name) != "main":
+            return None
+        modifiers = next((child for child in function.named_children if child.type == "modifiers"), None)
+        if modifiers is None or not re.search(r"\b(?:static|class)\b", _text(source, modifiers)):
+            return None
+        header = source[name.end_byte:body.start_byte].decode("utf-8", errors="replace")
+        if not re.fullmatch(r"\s*\(\s*\)\s*(?:(?:async|throws|rethrows)\s*)*(?:->\s*[\w.<>?]+)?\s*", header):
+            return None
+        return_type = re.search(r"->\s*([\w.<>?]+)\s*$", header)
+        if return_type is not None and return_type.group(1) not in {
+            "Void", "Swift.Void", "Never", "Swift.Never",
+        }:
+            return None
+        owners: list[str] = []
+        current = function.parent
+        has_main_attribute = False
+        while current is not None:
+            if current.type in {"class_declaration", "struct_declaration", "enum_declaration"}:
+                type_name = current.child_by_field_name("name")
+                type_modifiers = next(
+                    (child for child in current.named_children if child.type == "modifiers"), None
+                )
+                if type_name is not None:
+                    owners.append(_text(source, type_name))
+                if (
+                    type_modifiers is not None
+                    and re.search(r"(?:^|\s)@main(?:\s|$)", _text(source, type_modifiers))
+                    and current.parent is not None
+                    and current.parent.type == "source_file"
+                ):
+                    has_main_attribute = True
+            current = current.parent
+        return ".".join([*reversed(owners), "main"]) if has_main_attribute and owners else None
+
     for path in _iter_source_files(repo_path):
         if path.suffix.casefold() != ".swift" or path.name == "Package.swift":
             continue
@@ -2019,6 +2138,17 @@ def _swift_imported_packages(
         if tree.root_node.has_error:
             skips.append({"path": relative, "reason": "Swift source did not parse cleanly"})
             continue
+
+        executable_target = target_for_source(relative)
+        if executable_target is not None:
+            if path.name == "main.swift":
+                cli_candidates.setdefault(executable_target, []).append((relative, "<module>"))
+            for declaration in _walk_nodes(tree.root_node):
+                if declaration.type != "function_declaration":
+                    continue
+                main_name = swift_main_owner(declaration, raw)
+                if main_name is not None:
+                    cli_candidates.setdefault(executable_target, []).append((relative, main_name))
 
         bindings: dict[str, str] = {}
         bound_packages: set[str] = set()
@@ -2051,8 +2181,11 @@ def _swift_imported_packages(
                 continue
             caller = enclosing_function(node, raw)
             if caller is None:
-                uncertain_packages.add(package)
-                continue
+                if executable_target is not None and path.name == "main.swift":
+                    caller = "<module>"
+                else:
+                    uncertain_packages.add(package)
+                    continue
             calls.append({"file": relative, "caller": caller, "line": node.start_point[0] + 1, "package": package})
             recognized_packages.add(package)
             handled_roots.add(root.start_byte)
@@ -2072,7 +2205,13 @@ def _swift_imported_packages(
                 if not under_import:
                     uncertain_packages.add(package)
         uncertain_packages.update(bound_packages - recognized_packages)
-    return calls, skips, uncertain_packages, recognized_packages
+    cli_entrypoints = {
+        entrypoint
+        for candidates in cli_candidates.values()
+        if len(candidates) == 1
+        for entrypoint in candidates
+    }
+    return calls, skips, uncertain_packages, recognized_packages, cli_entrypoints
 
 
 def _walk_nodes(root: Node):
@@ -2445,14 +2584,17 @@ def annotate_sca_reachability(
             if isinstance(finding.get("package"), str)
         }
         swift_names.update(name for name, _version, _ecosystem_name in _parse_swift_package_resolved_pins(repo_path))
-        swift_calls, swift_skips, swift_uncertain_packages, swift_recognized_packages = (
+        (swift_calls, swift_skips, swift_uncertain_packages,
+         swift_recognized_packages, swift_cli_entrypoints) = (
             _swift_imported_packages(repo_path, swift_names)
         )
         swift_reachable, swift_graph_reason = _reachable_import_callers(
-            call_graph, swift_calls, endpoints or [], {"swift"}, "Swift"
+            call_graph, swift_calls, endpoints or [], {"swift"}, "Swift",
+            cli_entrypoints=swift_cli_entrypoints,
         )
     else:
-        swift_calls, swift_skips, swift_uncertain_packages, swift_recognized_packages = [], [], set(), set()
+        (swift_calls, swift_skips, swift_uncertain_packages,
+         swift_recognized_packages, swift_cli_entrypoints) = [], [], set(), set(), set()
         swift_reachable, swift_graph_reason = set(), None
 
     for finding in findings:

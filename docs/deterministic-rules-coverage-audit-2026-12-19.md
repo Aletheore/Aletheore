@@ -4026,3 +4026,11 @@ comparison and `$0` aliases. Calls outside that guard, in its negative or else
 branch, or in helper methods without a resolved call path remain unresolved.
 The advisory remains present; this is package-call reachability evidence, not
 proof that the advisory-vulnerable symbol executed.
+
+SwiftPM reachability now recognizes Swift files under manifest-declared
+`.executableTarget` roots and targets selected by `.executable` products. It
+roots top-level calls in `main.swift` and a valid static, parameterless `main`
+on an `@main` type. Ordinary `.target` libraries and targets with manifest
+`exclude`/`sources` lists stay unresolved because their compiled source set
+needs more manifest evaluation. Positive and safe-control cases pass with the
+SCA reachability suite (**104 passed**), Ruff F checks, and `git diff --check`.

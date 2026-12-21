@@ -225,6 +225,116 @@ def test_swiftpm_product_call_is_route_reachable_through_helper(tmp_path):
     assert reachability["calls"] == [{"path": "app.swift", "line": 3}]
 
 
+def _swiftpm_cli_repo(tmp_path, target, source_path, source):
+    (tmp_path / "Package.resolved").write_text(
+        '{"version": 3, "pins": [{"identity": "swiftsoup", '
+        '"location": "https://github.com/scinfu/SwiftSoup.git", '
+        '"state": {"version": "2.6.0"}}]}',
+        encoding="utf-8",
+    )
+    (tmp_path / "Package.swift").write_text(
+        'let package = Package(name: "App", targets: [' + target + '])', encoding="utf-8"
+    )
+    source_file = tmp_path / source_path
+    source_file.parent.mkdir(parents=True, exist_ok=True)
+    source_file.write_text(source, encoding="utf-8")
+    return tmp_path
+
+
+def test_swiftpm_executable_target_main_swift_is_cli_reachable(tmp_path):
+    _swiftpm_cli_repo(
+        tmp_path,
+        '.executableTarget(name: "App", dependencies: [.product(name: "SwiftSoup", package: "swiftsoup")])',
+        "Sources/App/main.swift",
+        'import SwiftSoup\nSwiftSoup.clean("<b>x</b>")\n',
+    )
+    result = {"findings": [{
+        "ecosystem": "SwiftURL", "package": "github.com/scinfu/SwiftSoup", "advisory_id": "GHSA-test",
+    }]}
+
+    annotate_sca_reachability(result, tmp_path, CallGraph())
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "package_call_reachable", reachability
+    assert reachability["calls"] == [{"path": "Sources/App/main.swift", "line": 2}]
+
+
+def test_swiftpm_executable_target_main_qualified_type_is_cli_reachable(tmp_path):
+    _swiftpm_cli_repo(
+        tmp_path,
+        '.executableTarget(name: "App", dependencies: [.product(name: "SwiftSoup", package: "swiftsoup")])',
+        "Sources/App/App.swift",
+        'import SwiftSoup\n@main struct App { static func main() async throws { SwiftSoup.clean("x") } }\n',
+    )
+    result = {"findings": [{
+        "ecosystem": "SwiftURL", "package": "github.com/scinfu/SwiftSoup", "advisory_id": "GHSA-test",
+    }]}
+
+    annotate_sca_reachability(result, tmp_path, CallGraph())
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "package_call_reachable", reachability
+    assert reachability["calls"] == [{"path": "Sources/App/App.swift", "line": 2}]
+
+
+def test_swiftpm_executable_product_roots_its_custom_path_target(tmp_path):
+    _swiftpm_cli_repo(
+        tmp_path,
+        'Package(name: "App", targets: [.target(name: "App", path: "CLI", '
+        'dependencies: [.product(name: "SwiftSoup", package: "swiftsoup")])], '
+        'products: [.executable(name: "app", targets: ["App"])])',
+        "CLI/main.swift",
+        'import SwiftSoup\nSwiftSoup.clean("<b>x</b>")\n',
+    )
+    result = {"findings": [{
+        "ecosystem": "SwiftURL", "package": "github.com/scinfu/SwiftSoup", "advisory_id": "GHSA-test",
+    }]}
+
+    annotate_sca_reachability(result, tmp_path, CallGraph())
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "package_call_reachable", reachability
+    assert reachability["calls"] == [{"path": "CLI/main.swift", "line": 2}]
+
+
+def test_swiftpm_library_target_main_swift_is_not_cli_reachable(tmp_path):
+    _swiftpm_cli_repo(
+        tmp_path,
+        '.target(name: "App", dependencies: [.product(name: "SwiftSoup", package: "swiftsoup")])',
+        "Sources/App/main.swift",
+        'import SwiftSoup\nSwiftSoup.clean("<b>x</b>")\n',
+    )
+    result = {"findings": [{
+        "ecosystem": "SwiftURL", "package": "github.com/scinfu/SwiftSoup", "advisory_id": "GHSA-test",
+    }]}
+
+    annotate_sca_reachability(result, tmp_path, CallGraph())
+
+    assert result["findings"][0]["reachability"]["status"] != "package_call_reachable"
+
+
+@pytest.mark.parametrize("target", [
+    '.executableTarget(name: "App", path: "Sources/App", exclude: ["main.swift"], '
+    'dependencies: [.product(name: "SwiftSoup", package: "swiftsoup")])',
+    '.executableTarget(name: "App", path: sourcePath, '
+    'dependencies: [.product(name: "SwiftSoup", package: "swiftsoup")])',
+])
+def test_swiftpm_excluded_or_dynamic_path_target_stays_unresolved(tmp_path, target):
+    _swiftpm_cli_repo(
+        tmp_path,
+        target,
+        "Sources/App/main.swift",
+        'import SwiftSoup\nSwiftSoup.clean("<b>x</b>")\n',
+    )
+    result = {"findings": [{
+        "ecosystem": "SwiftURL", "package": "github.com/scinfu/SwiftSoup", "advisory_id": "GHSA-test",
+    }]}
+
+    annotate_sca_reachability(result, tmp_path, CallGraph())
+
+    assert result["findings"][0]["reachability"]["status"] != "package_call_reachable"
+
+
 def test_swiftpm_missing_product_mapping_remains_unknown(tmp_path):
     (tmp_path / "Package.resolved").write_text(
         '{"pins": [{"identity": "swiftsoup", '
@@ -236,7 +346,7 @@ def test_swiftpm_missing_product_mapping_remains_unknown(tmp_path):
         "import SwiftSoup\nfunc handler() { SwiftSoup.clean(\"x\") }\n", encoding="utf-8"
     )
 
-    calls, skips, uncertain, recognized = _swift_imported_packages(
+    calls, skips, uncertain, recognized, _cli = _swift_imported_packages(
         tmp_path, {"github.com/scinfu/SwiftSoup"}
     )
 
