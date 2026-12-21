@@ -1096,7 +1096,7 @@ def _java_imported_packages(
 
 def _kotlin_imported_packages(
     repo_path: Path, package_names: set[str]
-) -> tuple[list[dict], list[dict], set[str], set[str]]:
+) -> tuple[list[dict], list[dict], set[str], set[str], set[tuple[str, str]]]:
     """Collect direct Kotlin calls through uniquely mapped Maven imports."""
     packages_by_group: dict[str, set[str]] = {}
     for package in package_names:
@@ -1110,6 +1110,7 @@ def _kotlin_imported_packages(
     skips: list[dict] = []
     uncertain_packages: set[str] = set()
     recognized_packages: set[str] = set()
+    cli_entrypoints: set[tuple[str, str]] = set()
     files_seen = 0
     for path in _iter_source_files(repo_path):
         if path.suffix not in _KOTLIN_SOURCE_EXTENSIONS:
@@ -1179,6 +1180,17 @@ def _kotlin_imported_packages(
                 caller = f"{_text(source, owner_name)}.{_text(source, method_name)}" if owner_name is not None else _text(source, method_name)
             else:
                 caller = _text(source, method_name)
+            if class_owner is not None and class_owner.type == "source_file" and _text(source, method_name) == "main":
+                parameters = next(
+                    (child for child in function.children if child.type == "function_value_parameters"), None
+                )
+                parameter_text = _text(source, parameters).strip()[1:-1].strip() if parameters is not None else ""
+                valid_cli_parameters = parameter_text == "" or bool(re.fullmatch(
+                    r"[A-Za-z_$][\w$]*\s*:\s*(?:kotlin\.Array|Array)\s*<\s*(?:kotlin\.String|String)\s*>",
+                    parameter_text,
+                ))
+                if valid_cli_parameters:
+                    cli_entrypoints.add((relative, "main"))
             body = next((child for child in function.children if child.type == "function_body"), None)
             if body is None:
                 continue
@@ -1218,7 +1230,7 @@ def _kotlin_imported_packages(
                 elif root_name in wildcard_packages:
                     uncertain_packages.update(wildcard_packages)
         uncertain_packages.update(wildcard_packages)
-    return calls, skips, uncertain_packages, recognized_packages
+    return calls, skips, uncertain_packages, recognized_packages, cli_entrypoints
 
 
 def _nuget_imported_packages(
@@ -2164,13 +2176,13 @@ def annotate_sca_reachability(
         maven_names.update(name for name, _version, _ecosystem in _parse_maven_pins(repo_path))
         (maven_calls, maven_skips, maven_uncertain_packages,
          maven_recognized_packages, maven_cli_entrypoints) = _java_imported_packages(repo_path, maven_names)
-        kotlin_calls, kotlin_skips, kotlin_uncertain, kotlin_recognized = _kotlin_imported_packages(
-            repo_path, maven_names
-        )
+        (kotlin_calls, kotlin_skips, kotlin_uncertain,
+         kotlin_recognized, kotlin_cli_entrypoints) = _kotlin_imported_packages(repo_path, maven_names)
         maven_calls.extend(kotlin_calls)
         maven_skips.extend(kotlin_skips)
         maven_uncertain_packages.update(kotlin_uncertain)
         maven_recognized_packages.update(kotlin_recognized)
+        maven_cli_entrypoints.update(kotlin_cli_entrypoints)
         maven_reachable, maven_graph_reason = _reachable_import_callers(
             call_graph, maven_calls, endpoints or [], {"java", "kotlin"}, "Java/Kotlin",
             cli_entrypoints=maven_cli_entrypoints,

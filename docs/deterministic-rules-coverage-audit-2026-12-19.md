@@ -4002,3 +4002,10 @@ invalid `main` signatures stay unresolved without route evidence. Positive and
 negative cases pass with the full SCA reachability suite (**78 passed**), Ruff
 F checks, and `git diff --check`; package-call reachability still does not
 establish vulnerable-symbol use.
+
+Kotlin Maven reachability now recognizes top-level `main()` and
+`main(args: Array<String>)` (including the fully qualified Kotlin array/string
+types) as CLI roots. Ordinary helpers and functions named `main` with an
+unsupported parameter signature remain unresolved without route evidence.
+Positive and negative cases pass with the full SCA reachability suite; this
+annotation identifies package-call reachability, not vulnerable-symbol use.
