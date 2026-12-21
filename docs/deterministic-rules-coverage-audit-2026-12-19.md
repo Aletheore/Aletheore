@@ -3427,3 +3427,25 @@ symbol or prove that a reachable package call triggers it.
   native graph finding arrived before its Semgrep counterpart; the old
   classifier recognized only Joern in the existing-row path.
 - Both ordering cases passed, along with Ruff and `git diff --check`.
+
+### Current custom-catalog benchmark replay (2026-12-21)
+
+- Replayed the current 477-rule custom catalog on the pinned OWASP Java
+  Benchmark 1.2 checkout. Semgrep 1.177.0 ran 80 applicable custom rules on
+  2,740 Java files with four workers, a 10-second rule timeout, a three-timeout
+  threshold, and uncapped target size; it reported 2,813 findings, zero errors,
+  and zero skipped rules. The benchmark was scanned statically and not built or
+  executed.
+- Raw case-level score across ten catalog-supported CWEs: 630 TP, 407 FP, 702
+  FN, and 875 TN (60.8% precision, 47.3% recall). The production Java constant
+  branch filter removed 137 SQL safe-case hits, keeping all 227 SQL vulnerable
+  cases; filtered total was 630 TP, 270 FP, 702 FN, and 1,012 TN (70.0%
+  precision, 47.3% recall). CWE-89 was 100% precision and 83.5% recall on this
+  same inspected planted benchmark. This does not qualify rules for promotion.
+- The reproduction now runs Aletheore's shared taint-model materializer before
+  Semgrep. Directly scanning the source rule directory fails because the shared
+  taint-model references are not Semgrep's native rule schema.
+- Java constant-branch, Semgrep scanner, and shared taint-model tests passed
+  (**74 passed**) with the local system CA bundle set; Ruff and `git diff
+  --check` passed. The full deterministic fixture/catalog suite passed earlier
+  on this head (**13 passed**).

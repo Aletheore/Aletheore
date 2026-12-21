@@ -460,25 +460,79 @@ CWE-89: 93.0% precision, 83.5% recall, 92.7% specificity, and 87.98% F1. All
 result comes from the same pinned, inspected development corpus; it is not
 held-out precision and does not qualify the rule for promotion.
 
+## Current 477-rule custom-catalog replay — PR head `d671a1d8d` (2026-12-21)
+
+The pinned benchmark checkout remained at `86d670ff5ef683a73ba81926c7ba69412e77d364` with the unchanged Benchmark 1.2 labels (SHA-256 `1809f6a690c6cf7dd6685df6ebe2eef8fe3ca93d19a7ca0ce45987ca4f5d78e1`). The current catalog contains 477 rules. It was compiled through Aletheore's shared taint-model materializer (compiled configuration digest `b5c63520baaa528ba43b41272fbeabaf04de34c5a1867d3d6756434a3b0466f6`) and scanned with Semgrep OSS 1.177.0, four jobs, a 10-second rule timeout, a three-timeout threshold, and uncapped target size. The scan covered 2,740 Java files, ran 80 applicable custom rules (42 Java-specific and 38 multi-language), and produced 2,813 findings with zero scan errors and zero skipped rules. The benchmark application was not built or executed.
+
+Raw scan JSON SHA-256: `f245a81cd2d93dc6a59f66eb67f223d10c1b7284179afdc16563e4ecf4e238ff`.
+
+| Case-level outcome | Raw custom rules | After production Java constant-branch filter |
+| --- | ---: | ---: |
+| True positives | 630 | 630 |
+| False positives | 407 | 270 |
+| False negatives | 702 | 702 |
+| True negatives | 875 | 1,012 |
+| Precision | 60.8% | 70.0% |
+| Recall | 47.3% | 47.3% |
+| Specificity | 68.3% | 78.9% |
+| F1 | 53.2% | 56.5% |
+
+The production filter removed 137 `sql-injection-java-hint` findings whose only local input was proven to come from a constant-dead Java branch. It preserved all 227 SQL vulnerable-case matches and removed all 137 SQL safe-case alerts:
+
+| CWE-89 result | Raw custom rules | After production filter |
+| --- | ---: | ---: |
+| True positives | 227 | 227 |
+| False positives | 137 | 0 |
+| False negatives | 45 | 45 |
+| True negatives | 95 | 232 |
+| Precision | 62.4% | 100.0% |
+| Recall | 83.5% | 83.5% |
+
+The filtered scan JSON SHA-256 is `3b4c3f02daafa01cb0fccd735c57483eb131f00b5de9e3fc28d59656f11c6636`; filtered score JSON SHA-256 is `1f6d429bb250c8bcf69abedf4559e55774fd6b72762baf753e7a64a8ddf7726b`. The other currently comparable classes still have substantial planted safe-case alerts, notably CWE-79 (119), CWE-78 (49), CWE-22 (44), and CWE-90 (18). These are concrete rule-quality follow-ups, not promotion evidence.
+
+This scan uses the same planted benchmark that informed previous rule work, so it is development evidence only. Its overall score aggregates ten catalog-supported CWEs and cannot establish customer-repository precision. All rules remain hints unless independently reviewed on held-out repositories.
+
 ## Limits
 
 This is a controlled, planted benchmark, not a representative production-repository precision score. Its labels are per test case and CWE; a case-level label cannot establish that every individual alert on a vulnerable file is exploitable. Results for other CWEs, rules without CWE metadata, and non-security checks were excluded rather than guessed. The revised cookie rule was changed after inspecting this benchmark's safe cases, so the revised score is development evidence, not a held-out result. The precision target in the backlog still requires manually reviewed hits from public repositories; this score does not meet or claim that target.
 
 ## Reproduction
 
-Fetch the pinned upstream checkout outside the repository, then run Semgrep statically over its Java test source directory. For this environment, use its configured CA bundle if the default trust store is empty:
+Fetch the pinned upstream checkout outside the repository, then materialize the current rules before running Semgrep statically over its Java test source directory. Directly passing `semgrep_rules/` is invalid because the shared taint references are not Semgrep's native rule schema. For this environment, use an available CA bundle and a writable Semgrep log path:
 
 ```sh
+PYTHONPATH=src python -c 'from pathlib import Path; from aletheore.static_analysis.taint_models import materialize_semgrep_rules; print(materialize_semgrep_rules(Path("src/aletheore/static_analysis/semgrep_rules"), Path("src/aletheore/static_analysis/taint_models.yaml")))' \
+  > /tmp/aletheore-materialized-rules-path
+RULES_DIR="$(cat /tmp/aletheore-materialized-rules-path)"
+SEMGREP_LOG_FILE=/tmp/aletheore-semgrep.log \
 SSL_CERT_FILE=/path/to/ca-bundle.pem \
 SEMGREP_ENABLE_VERSION_CHECK=0 \
 semgrep scan \
-  --config src/aletheore/static_analysis/semgrep_rules \
-  --metrics=off --disable-version-check --timeout 10 --json \
+  --config "$RULES_DIR" \
+  --metrics=off --disable-version-check --timeout 10 --timeout-threshold 3 \
+  --jobs 4 --max-target-bytes 0 --json \
   /path/to/BenchmarkJava/src/main/java/org/owasp/benchmark/testcode \
   > /tmp/aletheore-owasp-semgrep.json
 
+PYTHONPATH=src python - <<'PY'
+import json
+from pathlib import Path
+from aletheore.static_analysis.semgrep_scanner import _filter_proven_dead_java_sql_findings
+
+scan_path = Path("/tmp/aletheore-owasp-semgrep.json")
+repo_path = Path("/path/to/BenchmarkJava")
+payload = json.loads(scan_path.read_text(encoding="utf-8"))
+payload["results"] = _filter_proven_dead_java_sql_findings(payload.get("results") or [], repo_path)
+Path("/tmp/aletheore-owasp-semgrep-filtered.json").write_text(json.dumps(payload), encoding="utf-8")
+PY
+
 python benchmarks/deterministic-sast-corpora/score_owasp_semgrep_json.py \
   /tmp/aletheore-owasp-semgrep.json \
+  /path/to/BenchmarkJava/expectedresults-1.2.csv \
+  --rules-dir src/aletheore/static_analysis/semgrep_rules
+
+python benchmarks/deterministic-sast-corpora/score_owasp_semgrep_json.py \
+  /tmp/aletheore-owasp-semgrep-filtered.json \
   /path/to/BenchmarkJava/expectedresults-1.2.csv \
   --rules-dir src/aletheore/static_analysis/semgrep_rules
 ```
