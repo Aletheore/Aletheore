@@ -18,7 +18,7 @@ from tree_sitter import Language, Node, Parser
 from aletheore.call_edges.model import CallGraph, CallEdge
 from aletheore.safe_io import read_bytes_or_none
 from aletheore.scanner.graph import _iter_source_files
-from aletheore.static_analysis.graph_guard_facts import guard_annotation
+from aletheore.static_analysis.graph_guard_facts import attach_inferred, guard_annotation
 from aletheore.static_analysis.graph_taint_flow import (
     Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_flows, fx_steps, use_fx,
 )
@@ -961,6 +961,7 @@ def find_python_graph_sql_candidates(
         outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
     models = _python_models()
     flow = Flow(_PYTHON_ADAPTER, by_key, outgoing, models)
+    attach_inferred(flow, call_graph)
 
     findings: list[dict] = []
     seen: set[tuple[str, int, str, int, str]] = set()

@@ -23,7 +23,7 @@ from aletheore.static_analysis.graph_taint import (
     _text,
     _walk,
 )
-from aletheore.static_analysis.graph_guard_facts import guard_annotation
+from aletheore.static_analysis.graph_guard_facts import attach_inferred, guard_annotation
 from aletheore.static_analysis.graph_taint_flow import (
     Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx,
 )
@@ -547,6 +547,7 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
         outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
     models = _php_models()
     flow = Flow(_PHP_ADAPTER, unique, outgoing, models)
+    attach_inferred(flow, call_graph)
     findings: list[dict] = []
     seen = set()
     states_seen = set()

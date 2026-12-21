@@ -40,6 +40,10 @@ A resolved callee (trusted call-graph edge) is summarized once and reused (`Guar
 
 Summaries compose through nested helpers; recursion contributes nothing (never a wrong `proven`). A helper that returns early without validating, validates a rewritten copy, or sits behind `&&`, `||` or a ternary branch gives no guarantee. `assert` statements and `assert`/`require`/`check`/`precondition` calls are treated as guards. `export_guard_summaries(repo, call_graph, language)` (module `graph_guard_export`) lists every function's summary.
 
+## Calls the call graph only infers
+
+Edges that are not `resolved`/`exact` (an `obj.method()` on an untyped local, dispatch candidates) are attached to the flow with `attach_inferred`. Their callee summary is used but capped at `weak`, so the check is named and linked (status `unknown`) and is never `proven`: the receiver type may be wrong. When one call has several candidate callees, only guarantees every candidate gives are kept. Rust `assert!`/`debug_assert!` are parsed by re-parsing the first macro argument as an expression.
+
 ## Known limits
 
-Calls without a trusted call-graph edge (unresolved, dynamic dispatch, `inferred` receivers such as `obj.method()` on an untyped local) get no summary, so those helpers read as `unguarded` or `unknown`, never `proven`. Rust `assert!(..)` macros are not parsed. Failures inside the analysis return `unknown`, never an exception.
+A call with no edge at all (reflection, `eval`, calls through function values the graph cannot see) has no summary: the value reads `unguarded` or `unknown`, never `proven`. `assert_eq!`/`assert_ne!` are not interpreted. Failures inside the analysis return `unknown`, never an exception.

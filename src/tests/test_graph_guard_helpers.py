@@ -426,3 +426,33 @@ def test_a_validating_method_called_on_this_guards_the_caller(language):
         .replace("try self.check(x); ", "").replace("$this->check($x); ", "").replace("a.check(x); ", "") \
         .replace("self.check(x)\n", "pass\n").replace("    check(x)\n", "")
     assert guard_repo(language, {name: without}, "f", "run", {"x"}).status != "proven"
+
+
+def test_rust_assert_macro_guards_the_value():
+    code = ('use regex::Regex;\nfn f(x: String) { assert!(Regex::new("^[0-9]+$").unwrap().is_match(&x), "bad"); run(&x); }\nfn run(v: &String) {}\n')
+    assert guard_repo("rust", {"main.rs": code}, "f", "run", {"x"}).status == "proven"
+    wrong = code.replace("assert!(", "assert!(!")
+    assert guard_repo("rust", {"main.rs": wrong}, "f", "run", {"x"}).status != "proven"
+    other = code.replace("is_match(&x)", "is_match(&y)")
+    assert guard_repo("rust", {"main.rs": other}, "f", "run", {"x"}).status != "proven"
+
+
+def test_a_helper_resolved_only_by_inference_is_named_but_never_proven():
+    code = ("import re\nclass Req:\n    def __init__(self, q):\n        self.q = q\n"
+            "    def validate(self):\n        if not re.fullmatch(r'[0-9]+', self.q):\n            raise ValueError()\n"
+            "def f(x):\n    r = Req(x)\n    r.validate()\n    run(r.q)\ndef run(v):\n    pass\n")
+    fact = guard_repo("python", {"main.py": code}, "f", "run", {"r.q"})
+    assert fact.status == "unknown", fact.to_dict()
+    assert fact.checks and fact.checks[0].assurance == "weak" and fact.checks[0].kind == "numeric"
+    untouched = code.replace("    r.validate()\n", "")
+    assert guard_repo("python", {"main.py": untouched}, "f", "run", {"r.q"}).status == "unguarded"
+
+
+def test_every_candidate_of_an_ambiguous_call_must_validate():
+    base = ("import re\nclass A:\n    def check(self, x):\n        if not re.fullmatch(r'[0-9]+', x):\n            raise ValueError()\n"
+            "class B:\n    def check(self, x):\n        {b}\n"
+            "def f(obj, x):\n    obj.check(x)\n    run(x)\ndef run(v):\n    pass\n")
+    both = base.format(b="if not re.fullmatch(r'[0-9]+', x):\n            raise ValueError()")
+    assert guard_repo("python", {"main.py": both}, "f", "run", {"x"}).status != "proven"
+    one = base.format(b="pass")
+    assert guard_repo("python", {"main.py": one}, "f", "run", {"x"}).status != "proven"

@@ -525,7 +525,16 @@ class GuardAnalysis:
         self._capture_sink(node, state)
         assertion = self._assertion_condition(node)
         if assertion is not None:
-            facts_true, _facts_false = self._facts(assertion, state)
+            condition, alternate = assertion
+            saved = self.source
+            if alternate is not None:
+                self.source = alternate
+            try:
+                facts_true, _facts_false = self._facts(condition, state)
+            finally:
+                self.source = saved
+            for fact in facts_true:
+                fact.node = node
             self._apply_expression_effects(node, state)
             return self._assume(state, facts_true, "pass-on-true")
         if self._is_exit_call(node):
@@ -548,15 +557,47 @@ class GuardAnalysis:
             value = value.named_children[0]
         return value
 
-    def _assertion_condition(self, node: Node) -> Node | None:
+    def _assertion_condition(self, node: Node) -> "tuple[Node, bytes | None] | None":
         call = self._unwrap(node)
+        if call is not None and call.type == "macro_invocation" and self.language == "rust":
+            return self._rust_assertion(call)
         if call is None or not ("call" in call.type or call.type in {"method_invocation", "invocation_expression"}):
             return None
         name, _receiver = self.adapter.call_parts(call, self.source)
         if name not in _ASSERT_CALLS:
             return None
         positional, _keywords = self.adapter.arguments(call, self.source)
-        return positional[0] if positional else None
+        return (positional[0], None) if positional else None
+
+    def _rust_assertion(self, call: Node) -> "tuple[Node, bytes | None] | None":
+        """``assert!(cond, ..)``: macro arguments are a token tree, so re-parse the first argument as an expression."""
+        head = call.child_by_field_name("macro") or (call.named_children[0] if call.named_children else None)
+        if _text(self.source, head).strip().rstrip("!") not in {"assert", "debug_assert"}:
+            return None
+        tree_node = next((child for child in call.named_children if child.type == "token_tree"), None)
+        if tree_node is None:
+            return None
+        inner = _text(self.source, tree_node).strip()[1:-1]
+        depth, cut, quote = 0, len(inner), False
+        for index, char in enumerate(inner):
+            if char == '"':
+                quote = not quote
+            elif not quote and char in "([{":
+                depth += 1
+            elif not quote and char in ")]}":
+                depth -= 1
+            elif not quote and char == "," and depth == 0:
+                cut = index
+                break
+        from tree_sitter import Parser
+        from aletheore.scanner.graph import RUST_LANGUAGE
+        wrapped = ("fn __guard() { let _ = " + inner[:cut] + "; }").encode()
+        tree = Parser(RUST_LANGUAGE).parse(wrapped)
+        self._keep = getattr(self, "_keep", [])
+        self._keep.append(tree)
+        declaration = next((item for item in _walk(tree.root_node) if item.type == "let_declaration"), None)
+        value = declaration.child_by_field_name("value") if declaration is not None else None
+        return (value, wrapped) if value is not None else None
 
     def _is_expression_if(self, node: Node) -> bool:
         """``x = a if c else b`` style expressions are not statements."""
@@ -1740,16 +1781,35 @@ def _resolve_edge_target(flow, edge):
     return resolver(edge, flow.by_key) if resolver is not None else flow.by_key.get((edge.callee_file, edge.callee))
 
 
+def attach_inferred(flow, call_graph, normalize=None) -> None:
+    """Give ``flow`` the call-graph edges that are not trusted (inferred receivers, dispatch candidates).
+
+    The guard analysis uses them only to name a helper that probably validates: it caps the result at
+    ``unknown`` (weak) instead of ``proven``, because the target may be wrong.
+    """
+    found: dict = {}
+    for edge in getattr(call_graph, "edges", ()) or ():
+        if edge.confidence in {"resolved", "exact"} or not edge.callee_file:
+            continue
+        caller = normalize(edge.caller) if normalize else edge.caller
+        found.setdefault((edge.caller_file, caller), []).append(edge)
+    flow.inferred = found
+
+
 def _call_table(flow, function) -> dict:
     cache = flow.__dict__.setdefault("_guard_calls", {})
     table = cache.get(function.key)
     if table is None:
         table = {}
-        for edge in flow.outgoing.get(function.key, ()):
-            call = flow.adapter.edge_call(function, edge)
-            target = _resolve_edge_target(flow, edge)
-            if call is not None and target is not None:
-                table[(call.start_byte, call.end_byte)] = target
+        for edges, trusted in ((flow.outgoing.get(function.key, ()), True),
+                               (getattr(flow, "inferred", {}).get(function.key, ()), False)):
+            for edge in edges:
+                call = flow.adapter.edge_call(function, edge)
+                target = _resolve_edge_target(flow, edge)
+                if call is not None and target is not None:
+                    entry = table.setdefault((call.start_byte, call.end_byte), [])
+                    if all(item[0].key != target.key for item in entry):
+                        entry.append((target, trusted))
         cache[function.key] = table
     return table
 
@@ -1772,18 +1832,48 @@ def function_summary(language: str, flow, function) -> "GuardSummary | None":
     return result
 
 
+def _weaken(summary: GuardSummary) -> GuardSummary:
+    def weak(table: dict) -> dict:
+        return {path: frozenset((kind, "weak") for kind, _assurance in kinds) for path, kinds in table.items()}
+    return GuardSummary(summary.function, summary.file, summary.line, weak(summary.on_return), weak(summary.when_true),
+                        weak(summary.when_false), frozenset((kind, "weak") for kind, _a in summary.returns),
+                        summary.style, summary.never_returns)
+
+
+def _merge(summaries: list[GuardSummary]) -> GuardSummary:
+    """What holds whichever of several candidate callees runs: the intersection of their guarantees."""
+    first = summaries[0]
+    if len(summaries) == 1:
+        return first
+    def meet(tables: list[dict]) -> dict:
+        return GuardAnalysis._intersect(tables)
+    return GuardSummary(
+        first.function, first.file, first.line,
+        meet([item.on_return for item in summaries]), meet([item.when_true for item in summaries]),
+        meet([item.when_false for item in summaries]), frozenset.intersection(*[item.returns for item in summaries]),
+        "error" if any(item.style == "error" for item in summaries) else "bool",
+        all(item.never_returns for item in summaries),
+    )
+
+
 def summaries_for(language: str, flow, function):
     """Resolver handing a call inside ``function`` its callee's helper summary and parameter bindings."""
     table = _call_table(flow, function)
 
     def resolve(call: Node):
-        target = table.get((call.start_byte, call.end_byte))
-        if target is None:
+        candidates = table.get((call.start_byte, call.end_byte))
+        if not candidates:
             return None
-        summary = function_summary(language, flow, target)
-        if summary is None:
-            return None
-        return summary, flow.bind(function, call, target)
+        found = []
+        for target, _trusted in candidates:
+            summary = function_summary(language, flow, target)
+            if summary is None or target.parameters != candidates[0][0].parameters:
+                return None
+            found.append(summary)
+        merged = _merge(found)
+        if not all(trusted for _target, trusted in candidates):
+            merged = _weaken(merged)
+        return merged, flow.bind(function, call, candidates[0][0])
 
     return resolve
 

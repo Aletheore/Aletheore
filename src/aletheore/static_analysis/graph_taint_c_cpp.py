@@ -20,7 +20,7 @@ from aletheore.static_analysis.graph_taint import (
     _walk,
 )
 from aletheore.static_analysis.graph_taint import _Function
-from aletheore.static_analysis.graph_guard_facts import guard_annotation
+from aletheore.static_analysis.graph_guard_facts import attach_inferred, guard_annotation
 from aletheore.static_analysis.graph_taint_flow import (
     Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx, constructor_suffix, pick_constructor,
 )
@@ -948,6 +948,7 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
     model = models["general"]
     by_fn = {value["fn"].key: value["fn"] for value in unique.values()}
     flow = Flow(_C_ADAPTER, by_fn, outgoing, models)
+    attach_inferred(flow, call_graph, lambda caller: caller.replace("::", "."))
     findings: list[dict] = []
     seen = set()
     states_seen = set()

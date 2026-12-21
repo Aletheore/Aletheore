@@ -28,7 +28,7 @@ from aletheore.static_analysis.graph_taint import (
     _text,
     _walk,
 )
-from aletheore.static_analysis.graph_guard_facts import guard_annotation
+from aletheore.static_analysis.graph_guard_facts import attach_inferred, guard_annotation
 from aletheore.static_analysis.graph_taint_flow import (
     Binding, ClassModel, Flow, LanguageAdapter, Step, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx,
 )
@@ -655,6 +655,7 @@ def find_javascript_graph_sql_candidates(
         outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
     models = _javascript_models()
     flow = Flow(_JAVASCRIPT_ADAPTER, by_key, outgoing, models)
+    attach_inferred(flow, call_graph)
     findings: list[dict] = []
     states_seen = set()
     seen = set()
