@@ -402,6 +402,10 @@
     "constantize",
     "superglobals",
     "mysqli",
-    "colour"
+    "colour",
+    "Brevo",
+    "Clojars",
+    "Pulumi",
+    "Scalingo"
   ]
 }

@@ -5,6 +5,8 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Added: the secrets scan recognizes 31 more vendor token shapes with a fixed prefix, taken from the MIT-licensed gitleaks catalog: Databricks, RubyGems, Pulumi, Sentry, PlanetScale, Brevo, Perplexity, Notion, Heroku, age, Alibaba Cloud, Dynatrace, Doppler, Clojars, Cloudflare Origin CA, Atlassian, Artifactory, Slack app tokens and webhook URLs, Vault, Terraform Cloud, eight more GitLab token types, Stripe restricted keys, New Relic, Scalingo, Fly.io, AWS Bedrock and DigitalOcean OAuth tokens. They run only on lines that contain a known prefix. On 85,824 files from third-party repos they produced no findings, and the secrets-scan benchmark is unchanged.
+
 - Added: a static analysis rule for Kotlin `ObjectInputStream` reading a Ktor or Spring request body or upload (`kotlin-object-input-stream-untrusted`, [#1922](https://github.com/Aletheore/Aletheore/issues/1922)).
 - Added: a static analysis rule for Ruby request data flowing into `constantize`, `safe_constantize`, or `const_get` (`ruby-constantize-request`).
 - Added: a static analysis rule for PHP request data from superglobals (`$_GET`, `$_POST`, `$_REQUEST`, `$_COOKIE`) flowing into `mysqli_query`, `mysql_query`, or PDO `query`/`exec` SQL calls (`php-sql-user-input`).

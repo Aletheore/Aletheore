@@ -152,6 +152,140 @@ _HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
 # therefore misclassified random 31+ digit credentials as placeholders.
 _DECIMAL_MAX_LENGTH = 30
 
+# Left/right edges for a token whose alphabet includes "-" and "_" (the Grafana,
+# GitLab and SendGrid entries below spell the same two guards out inline).
+_EDGE_LEFT = r"(?<![A-Za-z0-9_-])"
+_EDGE_RIGHT = r"(?![A-Za-z0-9_-])"
+
+_VENDOR_TOKEN_PATTERNS = [
+    # Vendor tokens with a distinctive literal prefix and a fixed shape, taken
+    # from the MIT-licensed gitleaks rule catalog (rule ids in each comment).
+    # Only rules that are trustworthy without a nearby keyword are here: a bare
+    # 32-hex value that gitleaks accepts only after "adafruit" or "twitch" is
+    # left to generic_credential_assignment. Every entry uses the same guards as
+    # the entries above, so a longer run of token characters, or a name that
+    # merely ends in the prefix, is not half-matched.
+    # databricks-api-token, rubygems-api-token, pulumi-api-token, readme-api-token,
+    # prefect-api-token, shippo-api-token, scalingo-api-token
+    ("databricks_token", re.compile(rf"{_EDGE_LEFT}dapi[a-f0-9]{{32}}(?:-\d)?{_EDGE_RIGHT}"), 0),
+    ("rubygems_token", re.compile(rf"{_EDGE_LEFT}rubygems_[a-f0-9]{{48}}{_EDGE_RIGHT}"), 0),
+    ("pulumi_token", re.compile(rf"{_EDGE_LEFT}pul-[a-f0-9]{{40}}{_EDGE_RIGHT}"), 0),
+    ("readme_token", re.compile(rf"{_EDGE_LEFT}rdme_[a-z0-9]{{70}}{_EDGE_RIGHT}"), 0),
+    ("prefect_token", re.compile(rf"{_EDGE_LEFT}pnu_[A-Za-z0-9]{{36}}{_EDGE_RIGHT}"), 0),
+    ("shippo_token", re.compile(rf"{_EDGE_LEFT}shippo_(?:live|test)_[a-fA-F0-9]{{40}}{_EDGE_RIGHT}"), 0),
+    ("scalingo_token", re.compile(rf"{_EDGE_LEFT}tk-us-[A-Za-z0-9_-]{{48}}{_EDGE_RIGHT}"), 0),
+    # sentry-user-token, sentry-org-token
+    (
+        "sentry_token",
+        re.compile(rf"{_EDGE_LEFT}(?:sntryu_[a-f0-9]{{64}}|sntrys_eyJ[A-Za-z0-9+/]{{20,400}}={{0,2}}){_EDGE_RIGHT}"),
+        0,
+    ),
+    # planetscale-api-token, planetscale-oauth-token, planetscale-password
+    (
+        "planetscale_token",
+        re.compile(rf"{_EDGE_LEFT}pscale_(?:tkn|oauth|pw)_[A-Za-z0-9_-]{{32,64}}{_EDGE_RIGHT}"),
+        0,
+    ),
+    # sendinblue-api-token (now Brevo)
+    ("brevo_token", re.compile(rf"{_EDGE_LEFT}xkeysib-[a-f0-9]{{64}}-[A-Za-z0-9]{{16}}{_EDGE_RIGHT}"), 0),
+    # perplexity-api-key, notion-api-token, heroku-api-key-v2
+    ("perplexity_key", re.compile(rf"{_EDGE_LEFT}pplx-[A-Za-z0-9]{{48}}{_EDGE_RIGHT}"), 0),
+    ("notion_token", re.compile(rf"{_EDGE_LEFT}ntn_[0-9]{{11}}[A-Za-z0-9]{{35}}{_EDGE_RIGHT}"), 0),
+    ("heroku_key_v2", re.compile(rf"{_EDGE_LEFT}HRKU-AA[A-Za-z0-9_-]{{58}}{_EDGE_RIGHT}"), 0),
+    # age-secret-key: an age private key. The bech32 alphabet includes "A", so the
+    # right guard is what stops a 59th character from being read as part of it.
+    (
+        "age_secret_key",
+        re.compile(rf"{_EDGE_LEFT}AGE-SECRET-KEY-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{{58}}{_EDGE_RIGHT}"),
+        0,
+    ),
+    # alibaba-access-key-id, dynatrace-api-token, doppler-api-token, clojars-api-token
+    ("alibaba_access_key_id", re.compile(rf"{_EDGE_LEFT}LTAI[A-Za-z0-9]{{20}}{_EDGE_RIGHT}"), 0),
+    ("dynatrace_token", re.compile(rf"{_EDGE_LEFT}dt0c01\.[A-Za-z0-9]{{24}}\.[A-Za-z0-9]{{64}}{_EDGE_RIGHT}"), 0),
+    ("doppler_token", re.compile(rf"{_EDGE_LEFT}dp\.pt\.[A-Za-z0-9]{{43}}{_EDGE_RIGHT}"), 0),
+    ("clojars_token", re.compile(rf"{_EDGE_LEFT}CLOJARS_[a-z0-9]{{60}}{_EDGE_RIGHT}"), 0),
+    # cloudflare-origin-ca-key, atlassian-api-token, artifactory-api-key
+    (
+        "cloudflare_origin_ca_key",
+        re.compile(rf"{_EDGE_LEFT}v1\.0-[a-f0-9]{{24}}-[a-f0-9]{{146}}{_EDGE_RIGHT}"),
+        0,
+    ),
+    ("atlassian_token", re.compile(rf"{_EDGE_LEFT}ATATT3[A-Za-z0-9_=-]{{186}}{_EDGE_RIGHT}"), 0),
+    ("artifactory_key", re.compile(rf"{_EDGE_LEFT}AKCp[A-Za-z0-9]{{69}}{_EDGE_RIGHT}"), 0),
+    # slack-webhook-url, slack-app-token: a webhook URL is itself the credential
+    (
+        "slack_webhook_url",
+        re.compile(r"https?://hooks\.slack\.com/(?:services|workflows|triggers)/[A-Za-z0-9+/]{43,56}(?![A-Za-z0-9+/])"),
+        0,
+    ),
+    ("slack_app_token", re.compile(rf"{_EDGE_LEFT}xapp-\d-[A-Z0-9]+-\d+-[a-z0-9]+{_EDGE_RIGHT}"), 0),
+    # vault-service-token, vault-batch-token, hashicorp-tf-api-token
+    (
+        "vault_token",
+        re.compile(rf"{_EDGE_LEFT}(?:hvs\.[A-Za-z0-9_-]{{90,120}}|hvb\.[A-Za-z0-9_-]{{138,300}}){_EDGE_RIGHT}"),
+        0,
+    ),
+    (
+        "terraform_cloud_token",
+        re.compile(rf"{_EDGE_LEFT}[A-Za-z0-9]{{14}}\.atlasv1\.[A-Za-z0-9_=-]{{60,70}}{_EDGE_RIGHT}"),
+        0,
+    ),
+    # The other GitLab token families (the existing gitlab_token entry covers
+    # glpat/glft/glso/glrt/gldt): gitlab-cicd-job-token, -feature-flag-client-token,
+    # -incoming-mail-token, -kubernetes-agent-token, -oauth-app-secret, -ptt,
+    # -scim-token, -rrt
+    (
+        "gitlab_token_extra",
+        re.compile(
+            rf"{_EDGE_LEFT}(?:glcbt-[A-Za-z0-9]{{1,5}}_[A-Za-z0-9_-]{{20}}|glffct-[A-Za-z0-9_-]{{20}}"
+            r"|glimt-[A-Za-z0-9_-]{25}|glagent-[A-Za-z0-9_-]{50}|gloas-[A-Za-z0-9_-]{64}"
+            r"|glptt-[a-f0-9]{40}|glsoat-[A-Za-z0-9_-]{20}|GR1348941[A-Za-z0-9_-]{20})"
+            rf"{_EDGE_RIGHT}"
+        ),
+        0,
+    ),
+    # stripe-access-token's restricted-key half (sk_ and pk_ are stripe_key above)
+    ("stripe_restricted_key", re.compile(rf"{_EDGE_LEFT}rk_(?:live|test|prod)_[A-Za-z0-9]{{10,99}}{_EDGE_RIGHT}"), 0),
+    # new-relic-user-api-key, new-relic-insert-key, new-relic-browser-api-token
+    (
+        "newrelic_key",
+        re.compile(rf"{_EDGE_LEFT}(?:NRAK-[A-Za-z0-9]{{27}}|NRII-[A-Za-z0-9-]{{32}}|NRJS-[a-f0-9]{{19}}){_EDGE_RIGHT}"),
+        0,
+    ),
+    # digitalocean-access-token, digitalocean-refresh-token (dop_v1_ is above)
+    ("digitalocean_oauth_token", re.compile(rf"{_EDGE_LEFT}(?:doo|dor)_v1_[a-f0-9]{{64}}{_EDGE_RIGHT}"), 0),
+    # flyio-access-token, aws-amazon-bedrock-api-key-long-lived: base64 bodies of
+    # open-ended length, so the right guard also refuses "=" and base64 characters.
+    (
+        "flyio_token",
+        re.compile(rf"{_EDGE_LEFT}(?:fm1[ar]_|fm2_)[A-Za-z0-9+/]{{100,}}={{0,3}}(?![A-Za-z0-9+/=])"),
+        0,
+    ),
+    (
+        "bedrock_api_key",
+        re.compile(rf"{_EDGE_LEFT}ABSK[A-Za-z0-9+/]{{109,269}}={{0,2}}(?![A-Za-z0-9+/=])"),
+        0,
+    ),
+]
+
+# A literal that every vendor token above contains. Python's regex engine cannot skip
+# ahead to a literal when a pattern opens with a lookbehind guard, so each of these
+# patterns would otherwise be tried at every character of every line; on a 40 MB
+# sample that nearly doubled the secrets stage. One alternation of literals is
+# checked per line instead, and the vendor patterns run only on a line it matches.
+# A prefix missing here would make its pattern silently never fire, which
+# tests/test_secrets.py and test_secrets_vendor_tokens.py catch: each vendor token
+# is found only through find_secrets.
+_VENDOR_PREFIXES = (
+    "dapi", "rubygems_", "pul-", "rdme_", "pnu_", "shippo_", "tk-us-", "sntry", "pscale_", "xkeysib-",
+    "pplx-", "ntn_", "HRKU-AA", "AGE-SECRET-KEY-1", "LTAI", "dt0c01.", "dp.pt.", "CLOJARS_", "v1.0-",
+    "ATATT3", "AKCp", "hooks.slack.com", "xapp-", "hvs.", "hvb.", ".atlasv1.", "glcbt-", "glffct-",
+    "glimt-", "glagent-", "gloas-", "glptt-", "glsoat-", "GR1348941", "rk_", "NRAK-", "NRII-", "NRJS-",
+    "doo_v1_", "dor_v1_", "fm1a_", "fm1r_", "fm2_", "ABSK",
+)
+_VENDOR_PREFIX_RE = re.compile("|".join(re.escape(p) for p in _VENDOR_PREFIXES))
+_VENDOR_PATTERN_NAMES = frozenset(name for name, _, _ in _VENDOR_TOKEN_PATTERNS)
+
 # Each entry's third element is the regex group index holding the actual secret value to
 # redact. Most patterns match the credential directly, so group 0 (the whole match) IS the
 # value. generic_credential_assignment is different: it matches "KEYWORD=value" syntax, so
@@ -257,6 +391,7 @@ SECRET_PATTERNS = [
     # below any real token. The uppercase "pypi-AgE" also keeps an ordinary
     # lowercase package name such as pypi-simple-html-parser from matching.
     ("pypi_token", re.compile(r"\bpypi-AgE[A-Za-z0-9_-]{20,}={0,2}"), 0),
+    *_VENDOR_TOKEN_PATTERNS,
     (
         "generic_credential_assignment",
         re.compile(
@@ -734,9 +869,15 @@ def _scan_file_for_secrets(job: tuple[Path, str]) -> list[dict]:
     # here, so a file containing one earlier would shift every subsequent match's
     # reported "line" off from its real \n-based line number.
     lines = text.split("\n")
+    # One search over the whole file settles the usual case (no vendor prefix
+    # anywhere), so the per-line check below runs only in files that have one.
+    file_has_vendor_prefix = _VENDOR_PREFIX_RE.search(text) is not None
     for line_no, line in enumerate(lines, start=1):
         claimed_spans: list[tuple[int, int]] = []
+        has_vendor_prefix = file_has_vendor_prefix and _VENDOR_PREFIX_RE.search(line) is not None
         for pattern_name, pattern, value_group in SECRET_PATTERNS:
+            if not has_vendor_prefix and pattern_name in _VENDOR_PATTERN_NAMES:
+                continue
             for match in pattern.finditer(line):
                 value_span = match.span(value_group)
                 if pattern_name == "generic_credential_assignment" and _overlaps_a_specific_pattern_match(
@@ -881,7 +1022,10 @@ def find_secrets_in_history(
 
             content = line[1:]
             claimed_spans: list[tuple[int, int]] = []
+            has_vendor_prefix = _VENDOR_PREFIX_RE.search(content) is not None
             for pattern_name, pattern, value_group in SECRET_PATTERNS:
+                if not has_vendor_prefix and pattern_name in _VENDOR_PATTERN_NAMES:
+                    continue
                 for match in pattern.finditer(content):
                     value_span = match.span(value_group)
                     if pattern_name == "generic_credential_assignment" and _overlaps_a_specific_pattern_match(
