@@ -1151,3 +1151,27 @@ def test_check_dependency_licenses_inline_fallback_stops_at_its_budget(tmp_path)
         result = check_dependency_licenses(repo, timeout=1, cache_path=tmp_path / "cache.json")
     fetch.assert_not_called()
     assert result["checked"] is True
+
+
+@pytest.mark.parametrize(
+    "spdx_id",
+    [
+        "BSL-1.0",
+        "PostgreSQL",
+        "X11",
+        "NCSA",
+        "UPL-1.0",
+        "Unicode-3.0",
+        "Unicode-DFS-2016",
+        "curl",
+        "HPND",
+        "libpng-2.0",
+        "bzip2-1.0.6",
+    ],
+)
+def test_categorize_license_recognizes_common_permissive_spdx_ids(spdx_id):
+    assert categorize_license(spdx_id) == "permissive"
+
+
+def test_categorize_license_keeps_busl_unknown():
+    assert categorize_license("BUSL-1.1") == "unknown"

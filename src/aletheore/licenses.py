@@ -79,6 +79,8 @@ _WEAK_COPYLEFT_MARKERS = (
 )
 _PERMISSIVE_MARKERS = (
     "mit", "bsd", "apache", "isc", "unlicense", "0bsd", "zlib", "boost",
+    "bsl", "postgresql", "x11", "ncsa", "upl", "unicode-3.0", "unicode-dfs-2016",
+    "curl", "hpnd", "libpng", "bzip2",
     "python software foundation", "psf", "python-2.0", "wtfpl", "blueoak",
     # Public-domain dedications grant everything a permissive license does.
     # "UNLICENSED" and "SEE LICENSE IN ..." contain neither marker, so they
