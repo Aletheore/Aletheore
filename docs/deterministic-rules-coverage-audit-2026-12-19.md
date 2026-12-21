@@ -4421,3 +4421,19 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   fixtures, with no safe-control findings or rule errors. The full
   deterministic catalog fixture gate passes (**13 passed**). This remains a
   syntax-level hint and does not resolve path aliases that obscure identity.
+
+### Whole-file read candidate deduplication (2026-12-22)
+
+- An uncapped custom-rule dogfood scan of this checkout completed across 9,880
+  targets with 3,420 candidate findings, nine partial-parse errors, and no
+  skipped rules. The largest categories were Python reads without visible
+  size checks (**464**) and generic whole-file reads (**336**). This is an
+  internal development snapshot, not held-out precision evidence.
+- The two whole-file rules emitted 30 exact duplicate path-and-line sinks.
+  Python `Path.read_text`, `read_bytes`, zero-argument `read`, CSV loading,
+  and zero-length `mmap` coverage now lives in the Python-specific rule; the
+  generic rule remains for JavaScript and TypeScript. Explicitly sized
+  `read(4096)` calls are not treated as whole-file reads. Direct Semgrep
+  verification reports each Python fixture sink once, keeps positive CSV and
+  whole-file mmap cases, and has zero rule errors. The deterministic catalog
+  fixture gate passes (**13 passed**).

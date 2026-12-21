@@ -1175,7 +1175,6 @@ CASES = [
     ("unbounded-image-decode", "unbounded-image-decode/python.py"),
     ("unbounded-image-decode", "unbounded-image-decode/javascript.js"),
     ("unbounded-image-decode", "unbounded-image-decode/php.php"),
-    ("unbounded-whole-file-read", "unbounded-whole-file-read/python.py"),
     ("unbounded-whole-file-read", "unbounded-whole-file-read/javascript.js"),
     ("unbounded-whole-file-read", "unbounded-whole-file-read/typescript.ts"),
     ("python-repository-file-read-without-visible-size-cap", "unbounded-whole-file-read/python-variable-positive.py"),

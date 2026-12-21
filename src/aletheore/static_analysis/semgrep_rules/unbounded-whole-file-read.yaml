@@ -7,23 +7,21 @@ rules:
       category: "correctness"
       confidence: "LOW"
       hint: true
-      fix: "This whole-file read has no visible prior size check in its function. Bound repository-controlled input or stream it to avoid excessive memory use."
+      fix: "This whole-file read has no visible prior size check. Bound repository-controlled input or stream it to avoid excessive memory use."
       references:
         - "https://cwe.mitre.org/data/definitions/400.html"
     message: >
-      This whole-file read has no visible prior size check in its function.
+      This whole-file read has no visible prior size check.
       Bound repository-controlled input or stream it to avoid excessive memory use.
     patterns:
       - pattern-either:
           - pattern: $PATH.read_text(...)
           - pattern: $PATH.read_bytes(...)
-          # A bounded read has an explicit resource cap and is not a
-          # whole-file read warning. `read_text` and `read_bytes` have no
-          # size argument, so those remain reviewed separately.
+          # Only a zero-argument read is unbounded by this API shape.
           - pattern: $FILE.read()
-      - pattern-inside: |
-          def $FUNCTION(...):
-            ...
+          - pattern: pd.read_csv(...)
+          - pattern: pandas.read_csv(...)
+          - pattern: mmap.mmap($FD, 0, ...)
       - pattern-not-inside: |
           def $FUNCTION(...):
             ...
@@ -70,7 +68,6 @@ rules:
       or repository-controlled. Prefer a size check, streaming, or chunking.
     paths:
       include:
-        - "**/*.py"
         - "**/*.js"
         - "**/*.jsx"
         - "**/*.ts"
@@ -80,4 +77,4 @@ rules:
         - "**/*.mts"
         - "**/*.cts"
     pattern-regex: >-
-      (?i)(?:\b(?:fs\.)?readFile(?:Sync)?\s*\(|\bPath\s*\([^\r\n)]*\)\.(?:read_text|read_bytes)\s*\(|\b(?:pd|pandas)\.read_csv\s*\(|\bmmap\.mmap\s*\()
+      (?i)(?:\b(?:fs\.)?readFile(?:Sync)?\s*\(|\bPath\s*\([^\r\n)]*\)\.(?:read_text|read_bytes)\s*\()
