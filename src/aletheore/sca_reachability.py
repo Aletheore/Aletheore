@@ -1235,7 +1235,7 @@ def _kotlin_imported_packages(
 
 def _nuget_imported_packages(
     repo_path: Path, package_names: set[str]
-) -> tuple[list[dict], list[dict], set[str], set[str]]:
+) -> tuple[list[dict], list[dict], set[str], set[str], set[tuple[str, str]]]:
     """Collect C# calls whose fully qualified namespace matches a NuGet ID.
 
     NuGet package IDs and CLR namespaces are not generally equivalent. This
@@ -1249,6 +1249,114 @@ def _nuget_imported_packages(
     skips: list[dict] = []
     uncertain_packages: set[str] = set()
     recognized_packages: set[str] = set()
+    cli_candidates: dict[str, list[tuple[str, str]]] = {}
+    project_output_types: dict[Path, str | None] = {}
+    from . import safe_xml
+
+    def executable_project(source_path: Path) -> Path | None:
+        """Find the nearest unambiguous project with an explicit executable output."""
+        current = source_path.parent
+        while current == repo_path or repo_path in current.parents:
+            if current not in project_output_types:
+                try:
+                    projects = list(current.glob("*.csproj"))
+                except OSError:
+                    projects = []
+                if len(projects) > 1:
+                    project_output_types[current] = None
+                    skips.append({
+                        "path": current.relative_to(repo_path).as_posix() or ".",
+                        "reason": "multiple C# project files share a directory; entrypoint ownership is ambiguous",
+                    })
+                elif not projects:
+                    project_output_types[current] = "missing"
+                else:
+                    project = projects[0]
+                    if project.is_symlink():
+                        project_output_types[current] = None
+                        skips.append({
+                            "path": project.relative_to(repo_path).as_posix(),
+                            "reason": "C# project file symlinks are not followed",
+                        })
+                    else:
+                        raw_project = read_bytes_or_none(project)
+                        if raw_project is None:
+                            project_output_types[current] = None
+                            skips.append({
+                                "path": project.relative_to(repo_path).as_posix(),
+                                "reason": "C# project file was unreadable",
+                            })
+                        else:
+                            try:
+                                root = safe_xml.fromstring(raw_project)
+                            except (safe_xml.ParseError, RecursionError):
+                                project_output_types[current] = None
+                                skips.append({
+                                    "path": project.relative_to(repo_path).as_posix(),
+                                    "reason": "C# project file did not parse cleanly",
+                                })
+                            else:
+                                output_elements = [
+                                    element
+                                    for element in root.iter()
+                                    if element.tag.rsplit("}", 1)[-1] == "OutputType"
+                                ]
+                                if any(element.get("Condition") for element in output_elements):
+                                    project_output_types[current] = None
+                                else:
+                                    output_type = (
+                                        (output_elements[-1].text or "").strip().casefold()
+                                        if output_elements else ""
+                                    )
+                                    project_output_types[current] = (
+                                        "executable" if output_type in {"exe", "winexe"} else None
+                                    )
+            status = project_output_types[current]
+            if status != "missing":
+                return current if status == "executable" else None
+            if current == repo_path:
+                break
+            current = current.parent
+        return None
+
+    def valid_main(method: Node, source: bytes) -> bool:
+        name = method.child_by_field_name("name")
+        returns = method.child_by_field_name("returns")
+        parameters = method.child_by_field_name("parameters")
+        if name is None or _text(source, name) != "Main" or returns is None:
+            return False
+        modifiers = {
+            _text(source, child).strip()
+            for child in method.named_children
+            if child.type == "modifier"
+        }
+        if "static" not in modifiers:
+            return False
+        if method.child_by_field_name("type_parameters") is not None:
+            return False
+        return_type = re.sub(r"\s+", "", _text(source, returns)).removeprefix("global::")
+        normalized_return = return_type.casefold()
+        if normalized_return not in {
+            "void", "int", "task", "task<int>",
+            "system.threading.tasks.task", "system.threading.tasks.task<int>",
+        }:
+            return False
+        if "async" in modifiers and normalized_return in {"void", "int"}:
+            return False
+        parameter_nodes = parameters.named_children if parameters is not None else []
+        if not parameter_nodes:
+            return True
+        if len(parameter_nodes) != 1 or parameter_nodes[0].type != "parameter":
+            return False
+        if "=" in _text(source, parameter_nodes[0]):
+            return False
+        if any(child.type == "modifier" for child in parameter_nodes[0].named_children):
+            return False
+        parameter_type = parameter_nodes[0].child_by_field_name("type")
+        return parameter_type is not None and re.sub(
+            r"\s+", "", _text(source, parameter_type)
+        ).casefold() in {"string[]", "system.string[]"}
+
     files_seen = 0
     for path in _iter_source_files(repo_path):
         if path.suffix.casefold() not in _CSHARP_SOURCE_EXTENSIONS:
@@ -1266,6 +1374,28 @@ def _nuget_imported_packages(
         if tree.root_node.has_error:
             skips.append({"path": relative, "reason": "C# source did not parse cleanly"})
             continue
+
+        project_root = executable_project(path)
+        for method in _walk_nodes(tree.root_node):
+            if method.type != "method_declaration" or not valid_main(method, source):
+                continue
+            if project_root is None:
+                break
+            name_node = method.child_by_field_name("name")
+            owner_names: list[str] = []
+            owner = method.parent
+            while owner is not None:
+                if owner.type in {
+                    "class_declaration", "struct_declaration", "interface_declaration",
+                    "record_declaration", "record_struct_declaration",
+                }:
+                    owner_name = owner.child_by_field_name("name")
+                    if owner_name is not None:
+                        owner_names.append(_text(source, owner_name))
+                owner = owner.parent
+            caller_name = ".".join([*reversed(owner_names), _text(source, name_node)])
+            key = project_root.relative_to(repo_path).as_posix()
+            cli_candidates.setdefault(key, []).append((relative, caller_name))
 
         def using_target(node: Node) -> tuple[str | None, str | None]:
             directive = _text(source, node).strip().rstrip(";").strip()
@@ -1362,7 +1492,13 @@ def _nuget_imported_packages(
                     elif len(matched_packages) > 1:
                         uncertain_packages.update(matched_packages)
             stack.extend(reversed(node.named_children))
-    return calls, skips, uncertain_packages, recognized_packages
+    cli_entrypoints = {
+        entrypoint
+        for candidates in cli_candidates.values()
+        if len(candidates) == 1
+        for entrypoint in candidates
+    }
+    return calls, skips, uncertain_packages, recognized_packages, cli_entrypoints
 
 
 def _packagist_imported_packages(
@@ -2205,14 +2341,17 @@ def annotate_sca_reachability(
             if isinstance(finding.get("package"), str)
         }
         nuget_names.update(name for name, _version, _ecosystem_name in _parse_nuget_pins(repo_path))
-        nuget_calls, nuget_skips, nuget_uncertain_packages, nuget_recognized_packages = (
+        (nuget_calls, nuget_skips, nuget_uncertain_packages,
+         nuget_recognized_packages, nuget_cli_entrypoints) = (
             _nuget_imported_packages(repo_path, nuget_names)
         )
         nuget_reachable, nuget_graph_reason = _reachable_import_callers(
-            call_graph, nuget_calls, endpoints or [], {"csharp"}, "C#"
+            call_graph, nuget_calls, endpoints or [], {"csharp"}, "C#",
+            cli_entrypoints=nuget_cli_entrypoints,
         )
     else:
-        nuget_calls, nuget_skips, nuget_uncertain_packages, nuget_recognized_packages = [], [], set(), set()
+        (nuget_calls, nuget_skips, nuget_uncertain_packages,
+         nuget_recognized_packages, nuget_cli_entrypoints) = [], [], set(), set(), set()
         nuget_reachable, nuget_graph_reason = set(), None
 
     packagist_findings = [

@@ -356,7 +356,7 @@ def test_nuget_exact_namespace_and_alias_calls_are_collected(tmp_path, call):
         encoding="utf-8",
     )
 
-    calls, skips, uncertain, recognized = _nuget_imported_packages(
+    calls, skips, uncertain, recognized, _cli = _nuget_imported_packages(
         tmp_path, {"Newtonsoft.Json"}
     )
 
@@ -376,7 +376,7 @@ def test_nuget_namespace_matching_stays_unknown_when_package_ids_overlap(tmp_pat
         encoding="utf-8",
     )
 
-    calls, skips, uncertain, recognized = _nuget_imported_packages(
+    calls, skips, uncertain, recognized, _cli = _nuget_imported_packages(
         tmp_path, {"Newtonsoft.Json", "Newtonsoft.Json.Extensions"}
     )
 
@@ -393,7 +393,7 @@ def test_nuget_unqualified_namespace_import_stays_unknown(tmp_path):
         encoding="utf-8",
     )
 
-    calls, skips, uncertain, recognized = _nuget_imported_packages(
+    calls, skips, uncertain, recognized, _cli = _nuget_imported_packages(
         tmp_path, {"Newtonsoft.Json"}
     )
 
@@ -409,7 +409,7 @@ def test_nuget_top_level_call_stays_unknown_without_graph_method_node(tmp_path):
         encoding="utf-8",
     )
 
-    calls, skips, uncertain, recognized = _nuget_imported_packages(
+    calls, skips, uncertain, recognized, _cli = _nuget_imported_packages(
         tmp_path, {"Newtonsoft.Json"}
     )
 
@@ -417,6 +417,94 @@ def test_nuget_top_level_call_stays_unknown_without_graph_method_node(tmp_path):
     assert calls == []
     assert recognized == {"Newtonsoft.Json"}
     assert uncertain == {"Newtonsoft.Json"}
+
+
+def test_nuget_package_call_from_unique_executable_csharp_main_is_reachable(tmp_path):
+    (tmp_path / "App.csproj").write_text(
+        "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>Exe</OutputType>"
+        "</PropertyGroup></Project>", encoding="utf-8"
+    )
+    (tmp_path / "Program.cs").write_text(
+        'namespace App { class Program { public static void Main(string[] args) { '
+        'Newtonsoft.Json.JsonConvert.DeserializeObject("{}"); } } }',
+        encoding="utf-8",
+    )
+    result = {"findings": [{"ecosystem": "NuGet", "package": "Newtonsoft.Json", "advisory_id": "GHSA-test"}]}
+
+    annotate_sca_reachability(result, tmp_path, CallGraph())
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "package_call_reachable", reachability
+    assert reachability["calls"] == [{"path": "Program.cs", "line": 1}]
+
+
+@pytest.mark.parametrize(("return_type", "parameters"), [
+    ("Task<int>", ""),
+    ("System.Threading.Tasks.Task<int>", "string[] args"),
+])
+def test_nuget_supported_async_csharp_main_signatures_are_cli_roots(tmp_path, return_type, parameters):
+    (tmp_path / "App.csproj").write_text(
+        "<Project><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup></Project>", encoding="utf-8"
+    )
+    (tmp_path / "Program.cs").write_text(
+        f'class Program {{ public static async {return_type} Main({parameters}) {{ '
+        'Newtonsoft.Json.JsonConvert.DeserializeObject("{}"); '
+        'return 0; } }',
+        encoding="utf-8",
+    )
+    result = {"findings": [{"ecosystem": "NuGet", "package": "Newtonsoft.Json", "advisory_id": "GHSA-test"}]}
+
+    annotate_sca_reachability(result, tmp_path, CallGraph())
+
+    assert result["findings"][0]["reachability"]["status"] == "package_call_reachable"
+
+
+@pytest.mark.parametrize("project_files", [
+    ["<Project><PropertyGroup><OutputType Condition=\"'$(BuildExe)' == 'true'\">Exe</OutputType>"
+     "</PropertyGroup></Project>"],
+    ["<Project><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>"
+     "<PropertyGroup><OutputType>Library</OutputType></PropertyGroup></Project>"],
+    ["<Project><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup></Project>",
+     "<Project><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup></Project>"],
+])
+def test_nuget_conditional_or_ambiguous_project_output_does_not_create_cli_root(tmp_path, project_files):
+    for index, project in enumerate(project_files):
+        (tmp_path / f"App{index}.csproj").write_text(project, encoding="utf-8")
+    (tmp_path / "Program.cs").write_text(
+        'class Program { public static void Main(string[] args) { '
+        'Newtonsoft.Json.JsonConvert.DeserializeObject("{}"); } }',
+        encoding="utf-8",
+    )
+    result = {"findings": [{"ecosystem": "NuGet", "package": "Newtonsoft.Json", "advisory_id": "GHSA-test"}]}
+
+    annotate_sca_reachability(result, tmp_path, CallGraph())
+
+    assert result["findings"][0]["reachability"]["status"] != "package_call_reachable"
+
+
+@pytest.mark.parametrize(("output_type", "classes"), [
+    ("Library", ["class Program { public static void Main(string[] args) { "
+                  "Newtonsoft.Json.JsonConvert.DeserializeObject(\"{}\"); } }"]),
+    ("Exe", ["class First { public static void Main(string[] args) { "
+              "Newtonsoft.Json.JsonConvert.DeserializeObject(\"{}\"); } }",
+              "class Second { public static void Main() { "
+              "Newtonsoft.Json.JsonConvert.DeserializeObject(\"{}\"); } }"]),
+    ("Exe", ["class Program { public static void Main(int value) { "
+              "Newtonsoft.Json.JsonConvert.DeserializeObject(\"{}\"); } }"]),
+    ("Exe", ["class Program { public static async void Main(string[] args) { "
+              "Newtonsoft.Json.JsonConvert.DeserializeObject(\"{}\"); } }"]),
+])
+def test_nuget_non_executable_or_ambiguous_or_invalid_main_stays_unresolved(tmp_path, output_type, classes):
+    (tmp_path / "App.csproj").write_text(
+        f"<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>{output_type}</OutputType>"
+        "</PropertyGroup></Project>", encoding="utf-8"
+    )
+    (tmp_path / "Program.cs").write_text(f"namespace App {{ {' '.join(classes)} }}", encoding="utf-8")
+    result = {"findings": [{"ecosystem": "NuGet", "package": "Newtonsoft.Json", "advisory_id": "GHSA-test"}]}
+
+    annotate_sca_reachability(result, tmp_path, CallGraph())
+
+    assert result["findings"][0]["reachability"]["status"] != "package_call_reachable"
 
 
 def _composer_repo(tmp_path, source):

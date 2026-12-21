@@ -4007,5 +4007,15 @@ Kotlin Maven reachability now recognizes top-level `main()` and
 `main(args: Array<String>)` (including the fully qualified Kotlin array/string
 types) as CLI roots. Ordinary helpers and functions named `main` with an
 unsupported parameter signature remain unresolved without route evidence.
-Positive and negative cases pass with the full SCA reachability suite; this
-annotation identifies package-call reachability, not vulnerable-symbol use.
+Positive and negative cases pass with the full SCA reachability suite
+(**81 passed**); this annotation identifies package-call reachability, not
+vulnerable-symbol use.
+
+C# NuGet reachability now recognizes a unique valid static `Main` in an
+unambiguously scoped project whose unconditional `OutputType` is `Exe` or
+`WinExe`. It accepts the C# entrypoint's supported return and parameter forms;
+library projects, invalid signatures, and projects with multiple valid
+entrypoints remain unresolved. The NuGet advisory remains present, and the
+reachability annotation does not prove that the advisory-vulnerable symbol was
+called. The SCA reachability suite passes (**91 passed**), along with Ruff F
+checks and `git diff --check`.
