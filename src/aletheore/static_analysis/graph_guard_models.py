@@ -44,7 +44,9 @@ _PY = [
 _JS = [
     ("isInteger", "numeric", "arg0", "strong", {"Number", "_", "lodash"}),
     ("isSafeInteger", "numeric", "arg0", "strong", {"Number"}),
-    ("isNaN", "numeric", "arg0", "strong", {None, "Number", "window", "globalThis"}),
+    # Only global isNaN has a useful false-branch numeric guarantee. Number.isNaN
+    # returns false for every non-NaN string too, so it cannot validate input.
+    ("isNaN", "numeric", "arg0", "strong", {None, "window", "globalThis"}),
     ("isInt", "numeric", "arg0", "strong", {"validator"}),
     ("isNumeric", "numeric", "arg0", "strong", {"validator"}),
     ("isAlphanumeric", "charset", "arg0", "strong", {"validator"}),

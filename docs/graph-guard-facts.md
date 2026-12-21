@@ -14,7 +14,7 @@
 `guard.status`:
 
 | status | meaning |
-|---|---|
+| --- | --- |
 | `proven` | every tainted value at the sink has a strong protecting check on all paths |
 | `unguarded` | a path reaches the sink with no check, a non-dominating check, or an overwritten value |
 | `unknown` | the graph cannot prove safety: weak checks only, by-reference/closure escapes, unmodelled constructs, unreachable sink, unresolved call on the path |

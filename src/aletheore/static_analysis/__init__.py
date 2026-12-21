@@ -287,6 +287,7 @@ def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
                 **({"request_input_flow": True} if candidate.get("request_input_flow") is True else {}),
                 "flow_source": candidate.get("flow_source"),
                 "flow_hops": candidate.get("flow_hops", []),
+                **({"guard": candidate["guard"]} if isinstance(candidate.get("guard"), dict) else {}),
                 **({"proof": candidate["proof"]} if isinstance(candidate.get("proof"), dict) else {}),
             })
     return merged

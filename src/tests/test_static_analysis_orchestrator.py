@@ -58,6 +58,7 @@ def test_internal_graph_candidate_merges_with_semgrep_in_either_order():
         "confidence": "LOW", "evidence_type": "internal_graph_taint_candidate",
         "request_input_flow": True, "flow_source": {"file": "routes.py", "line": 8},
         "flow_hops": [{"file": "db.py", "line": 12, "callee": "query"}],
+        "guard": {"status": "unguarded", "checks": []},
     }
 
     for inputs in ([deepcopy(semgrep), deepcopy(graph)], [deepcopy(graph), deepcopy(semgrep)]):
@@ -70,6 +71,7 @@ def test_internal_graph_candidate_merges_with_semgrep_in_either_order():
             "evidence_type": "internal_graph_taint_candidate", "confidence": "LOW",
             "request_input_flow": True, "flow_source": graph["flow_source"],
             "flow_hops": graph["flow_hops"],
+            "guard": graph["guard"],
         }]
 
 

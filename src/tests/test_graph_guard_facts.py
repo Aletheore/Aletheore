@@ -303,6 +303,11 @@ def test_isnan_negation_semantics():
     assert guard("javascript", wrong, "f", "run", {"x"}).status == "unguarded"
 
 
+def test_number_isnan_does_not_prove_numeric_input():
+    code = "function f(x) { if (Number.isNaN(x)) { return; } run(x); }\nfunction run(v) {}\n"
+    assert guard("javascript", code, "f", "run", {"x"}).status == "unguarded"
+
+
 # ---------------------------------------------------------------------------- conversions, try, switch
 
 def test_python_try_conversion_with_exiting_handler_validates_the_value():
