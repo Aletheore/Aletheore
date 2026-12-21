@@ -868,6 +868,36 @@ def test_rust_sibling_module_macro_use_cannot_prove_builtin_panic_terminates():
     assert fact.status != "proven", fact.to_dict()
 
 
+def test_rust_exit_macro_uncertainty_stays_within_nearest_cargo_package(tmp_path):
+    from aletheore.static_analysis.graph_taint_rust import _rust_functions
+
+    shadowed = tmp_path / "shadowed"
+    clean = tmp_path / "clean"
+    shadowed.mkdir()
+    clean.mkdir()
+    (shadowed / "Cargo.toml").write_text('[package]\nname = "shadowed"\nversion = "0.1.0"\n')
+    (clean / "Cargo.toml").write_text('[package]\nname = "clean"\nversion = "0.1.0"\n')
+    (shadowed / "lib.rs").write_text("macro_rules! panic { () => {{ () }} }\nfn f() {}\n")
+    (clean / "lib.rs").write_text("fn f() {}\n")
+
+    indexed, skipped = _rust_functions(tmp_path)
+    assert not skipped
+    assert indexed[("shadowed/lib.rs", "f")][0].rust_exit_macro_scope_uncertain
+    assert not indexed[("clean/lib.rs", "f")][0].rust_exit_macro_scope_uncertain
+
+
+def test_rust_skipped_sibling_disables_exit_macro_proof_in_its_package(tmp_path):
+    from aletheore.static_analysis.graph_taint_rust import _rust_functions
+
+    (tmp_path / "Cargo.toml").write_text('[package]\nname = "sample"\nversion = "0.1.0"\n')
+    (tmp_path / "handler.rs").write_text("fn f() {}\n")
+    (tmp_path / "broken.rs").write_text("fn broken( {\n")
+
+    indexed, skipped = _rust_functions(tmp_path)
+    assert skipped
+    assert indexed[("handler.rs", "f")][0].rust_exit_macro_scope_uncertain
+
+
 def test_rust_builtin_exit_macro_still_proves_a_guard_without_shadowing():
     code = ("fn f(x: String) { if !x.is_ascii_digit() { panic!(); } run(&x); }\n"
             "fn run(v: &String) {}\n")

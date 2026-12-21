@@ -4271,6 +4271,6 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   files in the nearest Cargo package; unreadable, malformed, or over-budget
   sibling files also disable the proof because they could define a macro.
   Regressions cover local and sibling-module macro definitions, custom
-  qualified macros, `macro_use`, grouped imports, and the unshadowed builtin.
-  The combined guard, graph-taint, and helper suites pass (**787 passed**);
-  Ruff and `git diff --check` pass.
+  qualified macros, `macro_use`, grouped imports, package isolation, skipped
+  siblings, and the unshadowed builtin. The combined guard, graph-taint, and
+  helper suites pass (**790 passed**); Ruff and `git diff --check` pass.
