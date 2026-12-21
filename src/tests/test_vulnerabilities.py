@@ -2282,6 +2282,36 @@ def test_parse_renv_lock_pins_malformed_returns_empty(tmp_path, content):
     assert _parse_renv_lock_pins(tmp_path) == []
 
 
+def test_parse_cabal_project_freeze_pins_extracts_hackage_and_skips_flags(tmp_path):
+    from aletheore.vulnerabilities import collect_pins
+
+    (tmp_path / "cabal.project.freeze").write_text(
+        "active-repositories: hackage.haskell.org:merge\n"
+        "constraints: any.Cabal ==3.10.3.0,\n"
+        "             any.aeson ==2.2.3.0,\n"
+        "             aeson -ordered-keymap,\n"
+        "             any.base ==4.19.0.0,\n"
+        "             any.text ==2.0.2,\n"
+        "             any.text ==2.0.2,\n"
+        "             any.zlib == >=0.7 && <0.8,\n"
+    )
+
+    pins, _, _ = collect_pins(tmp_path)
+    assert pins == [
+        ("Cabal", "3.10.3.0", "Hackage"),
+        ("aeson", "2.2.3.0", "Hackage"),
+        ("base", "4.19.0.0", "Hackage"),
+        ("text", "2.0.2", "Hackage"),
+    ]
+
+
+def test_parse_cabal_project_freeze_pins_malformed_returns_empty(tmp_path):
+    from aletheore.vulnerabilities import _parse_cabal_project_freeze_pins
+
+    (tmp_path / "cabal.project.freeze").write_text("constraints: not a constraint\n")
+    assert _parse_cabal_project_freeze_pins(tmp_path) == []
+
+
 def test_a_package_json_with_malformed_dependency_sections_does_not_abort(tmp_path):
     from aletheore.vulnerabilities import _parse_npm_direct_pins
 
