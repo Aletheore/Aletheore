@@ -826,7 +826,7 @@ def _sca_reachability_summary(evidence: dict) -> str | None:
     )
     if not isinstance(findings, list):
         return None
-    supported_order = ("go", "npm", "crates.io", "pypi", "maven", "nuget", "packagist", "rubygems")
+    supported_order = ("go", "npm", "crates.io", "pypi", "maven", "nuget", "packagist", "rubygems", "swifturl")
     supported_ecosystems = set(supported_order)
     groups: dict[str, list[str]] = {}
     for item in findings:
@@ -885,6 +885,12 @@ def _sca_reachability_summary(evidence: dict) -> str | None:
             ("package_call_reachable", "route-reachable package calls"),
             ("package_call_unresolved", "package calls with unresolved route reachability"),
             ("no_static_package_call", "no direct package call found"),
+            ("unknown", "unknown"),
+        ),
+        "swifturl": (
+            ("package_call_reachable", "route-reachable package calls"),
+            ("package_call_unresolved", "package calls with unresolved route reachability"),
+            ("no_static_package_call", "no direct module-qualified package call found"),
             ("unknown", "unknown"),
         ),
     }
@@ -3375,7 +3381,7 @@ def audit(
         None,
         "--check-vulnerabilities/--no-check-vulnerabilities",
         help="Dependency-vulnerability check (on by default, or set by "
-        ".aletheore.json's disabled_checks); Go symbol and npm/Cargo/PyPI/Maven/NuGet/Packagist/RubyGems package-call reachability are added when supported; other ecosystems show unknown reachability",
+        ".aletheore.json's disabled_checks); Go symbol and npm/Cargo/PyPI/Maven/NuGet/Packagist/RubyGems/SwiftPM package-call reachability are added when supported; other ecosystems show unknown reachability",
     ),
     scan_git_history: Optional[bool] = typer.Option(
         None,
@@ -3485,7 +3491,7 @@ def scan(
         None,
         "--check-vulnerabilities/--no-check-vulnerabilities",
         help="Dependency-vulnerability check (on by default, or set by "
-        ".aletheore.json's disabled_checks); Go symbol and npm/Cargo/PyPI/Maven/NuGet/Packagist/RubyGems package-call reachability are added when supported; other ecosystems show unknown reachability",
+        ".aletheore.json's disabled_checks); Go symbol and npm/Cargo/PyPI/Maven/NuGet/Packagist/RubyGems/SwiftPM package-call reachability are added when supported; other ecosystems show unknown reachability",
     ),
     scan_git_history: Optional[bool] = typer.Option(
         None,

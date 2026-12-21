@@ -3228,3 +3228,15 @@ symbol or prove that a reachable package call triggers it.
   scan/audit help. Fixtures cover a Rack call reached through a helper and an
   AWS SDK naming pattern that must remain unknown. SCA reachability and CLI
   tests passed (**89 passed**); Ruff and `git diff --check` passed.
+
+### SwiftPM package-call route reachability (2026-12-21)
+
+- SwiftURL advisories from `Package.resolved` now map a SwiftPM package
+  identity through `Package.swift` product names to exact Swift imports, then
+  match direct module-qualified calls against Aletheore's route call graph.
+  Podfile-derived SwiftURL packages and packages without a product mapping stay
+  unknown; advisory findings remain present.
+- SwiftPM reachability appears in scan/audit help and the normal scan summary.
+  Fixtures cover a helper-mediated `SwiftSoup` call and a missing product
+  mapping control. SCA reachability and CLI tests passed (**91 passed**); Ruff
+  and `git diff --check` passed.

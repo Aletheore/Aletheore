@@ -19,7 +19,8 @@ def test_scan_help_exposes_cross_file_security_analysis_in_joern_option():
     for language in ("Go", "C/C++", "JavaScript/TypeScript", "Python", "Swift"):
         assert language in result.output
     assert "compatible Joern toolchain" in result.output
-    assert "Go symbol and npm/Cargo/PyPI/Maven/NuGet/Packagist/RubyGems package-call" in result.output
+    assert "Go symbol and npm/Cargo/PyPI/Maven/NuGet/Packagist/RubyGems/SwiftPM" in result.output
+    assert "package-call reachability are added when supported" in result.output
     assert "other ecosystems show unknown reachability" in result.output
 
 
@@ -38,6 +39,7 @@ def test_scan_summary_surfaces_graph_backed_sca_reachability_counts():
             {"ecosystem": "NuGet", "reachability": {"status": "package_call_reachable"}},
             {"ecosystem": "Packagist", "reachability": {"status": "package_call_reachable"}},
             {"ecosystem": "RubyGems", "reachability": {"status": "package_call_reachable"}},
+            {"ecosystem": "SwiftURL", "reachability": {"status": "package_call_reachable"}},
             {"ecosystem": "Hex", "reachability": {"status": "unknown"}},
         ]}}
     })
@@ -50,6 +52,7 @@ def test_scan_summary_surfaces_graph_backed_sca_reachability_counts():
         "nuget 1 route-reachable package calls; "
         "packagist 1 route-reachable package calls; "
         "rubygems 1 route-reachable package calls; "
+        "swifturl 1 route-reachable package calls; "
         "hex 1 unknown (no reachability adapter) "
         "(advisory findings retained)"
     )

@@ -1434,6 +1434,185 @@ def _ruby_imported_packages(
     return calls, skips, uncertain_packages, recognized_packages, method_names
 
 
+def _swift_imported_packages(
+    repo_path: Path, package_names: set[str]
+) -> tuple[list[dict], list[dict], set[str], set[str]]:
+    """Collect SwiftPM package calls through manifest product and import names."""
+    from .scanner import graph as graph_scanner
+    from .vulnerabilities import _swift_package_url_to_osv_name
+
+    parser = Parser(graph_scanner.SWIFT_LANGUAGE)
+    packages = {name.casefold(): name for name in package_names if isinstance(name, str)}
+    skips: list[dict] = []
+    lock_path = repo_path / "Package.resolved"
+    identity_to_package: dict[str, str] = {}
+    if lock_path.is_symlink():
+        skips.append({"path": "Package.resolved", "reason": "Swift package lockfile symlinks are not followed"})
+    elif lock_path.is_file():
+        raw = read_bytes_or_none(lock_path)
+        if raw is None:
+            skips.append({"path": "Package.resolved", "reason": "Swift package lockfile was unreadable"})
+        else:
+            try:
+                lock = json.loads(raw)
+            except json.JSONDecodeError:
+                skips.append({"path": "Package.resolved", "reason": "Swift package lockfile did not parse"})
+            else:
+                pins = lock.get("pins")
+                if pins is None and isinstance(lock.get("object"), dict):
+                    pins = lock["object"].get("pins")
+                for pin in pins if isinstance(pins, list) else []:
+                    if not isinstance(pin, dict) or not isinstance(pin.get("identity"), str):
+                        continue
+                    location = pin.get("location") or pin.get("repositoryURL")
+                    if not isinstance(location, str):
+                        continue
+                    package = _swift_package_url_to_osv_name(location)
+                    if package and package.casefold() in packages:
+                        identity_to_package[pin["identity"].casefold()] = packages[package.casefold()]
+
+    modules: dict[str, set[str]] = {}
+    manifest_files = 0
+    for path in _iter_source_files(repo_path):
+        if path.name != "Package.swift":
+            continue
+        manifest_files += 1
+        relative = path.relative_to(repo_path).as_posix()
+        if manifest_files > _MAX_SOURCE_FILES:
+            skips.append({"reason": f"Swift package manifest scan reached its {_MAX_SOURCE_FILES}-file limit"})
+            break
+        raw = read_bytes_or_none(path)
+        if raw is None:
+            skips.append({"path": relative, "reason": "Swift package manifest was unreadable"})
+            continue
+        tree = parser.parse(raw)
+        if tree.root_node.has_error:
+            skips.append({"path": relative, "reason": "Swift package manifest did not parse cleanly"})
+            continue
+        for node in _walk_nodes(tree.root_node):
+            if node.type != "call_expression" or not node.named_children:
+                continue
+            callee = node.named_children[0]
+            if callee.type != "prefix_expression" or not _text(raw, callee).endswith(".product"):
+                continue
+            suffix = node.child_by_field_name("suffix") or next(
+                (child for child in node.named_children if child.type == "call_suffix"), None
+            )
+            value_arguments = next(
+                (child for child in suffix.named_children if child.type == "value_arguments"), None
+            ) if suffix is not None else None
+            values: dict[str, str] = {}
+            for argument in value_arguments.named_children if value_arguments is not None else []:
+                label = argument.child_by_field_name("name")
+                value = argument.child_by_field_name("value")
+                if label is None or value is None or value.type != "line_string_literal":
+                    continue
+                literal = _text(raw, value)
+                if literal.startswith('"') and literal.endswith('"') and "\\(" not in literal:
+                    values[_text(raw, label).casefold()] = literal[1:-1]
+            module = values.get("name")
+            identity = values.get("package")
+            package = identity_to_package.get(identity.casefold()) if identity else None
+            if module and package:
+                modules.setdefault(module.casefold(), set()).add(package)
+
+    calls: list[dict] = []
+    uncertain_packages: set[str] = set()
+    recognized_packages: set[str] = set()
+    files_seen = 0
+
+    def enclosing_function(node: Node, source: bytes) -> str | None:
+        function = None
+        owners: list[str] = []
+        current = node.parent
+        while current is not None:
+            if current.type in {"function_declaration", "init_declaration", "deinit_declaration"} and function is None:
+                function = current
+            elif current.type in {"class_declaration", "struct_declaration", "enum_declaration", "extension_declaration"}:
+                name = current.child_by_field_name("name")
+                if name is not None:
+                    owners.append(_text(source, name))
+            current = current.parent
+        if function is None:
+            return None
+        name = function.child_by_field_name("name")
+        if name is None:
+            return None
+        function_name = _text(source, name)
+        return ".".join([*reversed(owners), function_name]) if owners else function_name
+
+    for path in _iter_source_files(repo_path):
+        if path.suffix.casefold() != ".swift" or path.name == "Package.swift":
+            continue
+        files_seen += 1
+        relative = path.relative_to(repo_path).as_posix()
+        if files_seen > _MAX_SOURCE_FILES:
+            skips.append({"reason": f"Swift source scan reached its {_MAX_SOURCE_FILES}-file limit"})
+            break
+        raw = read_bytes_or_none(path)
+        if raw is None:
+            skips.append({"path": relative, "reason": "Swift source was unreadable"})
+            continue
+        tree = parser.parse(raw)
+        if tree.root_node.has_error:
+            skips.append({"path": relative, "reason": "Swift source did not parse cleanly"})
+            continue
+
+        bindings: dict[str, str] = {}
+        bound_packages: set[str] = set()
+        for declaration in tree.root_node.named_children:
+            if declaration.type != "import_declaration":
+                continue
+            imports = declaration.named_children
+            if len(imports) != 1 or imports[0].type not in {"identifier", "simple_identifier"}:
+                continue
+            module = _text(raw, imports[0])
+            owners = modules.get(module.casefold(), set())
+            if len(owners) == 1:
+                package = next(iter(owners))
+                bindings[module.casefold()] = package
+                bound_packages.add(package)
+            elif owners:
+                uncertain_packages.update(owners)
+
+        handled_roots: set[int] = set()
+        for node in _walk_nodes(tree.root_node):
+            if node.type != "call_expression" or not node.named_children:
+                continue
+            callee = node.named_children[0]
+            if callee.type != "navigation_expression" or not callee.named_children:
+                continue
+            root = callee.named_children[0]
+            module = _text(raw, root)
+            package = bindings.get(module.casefold())
+            if package is None:
+                continue
+            caller = enclosing_function(node, raw)
+            if caller is None:
+                uncertain_packages.add(package)
+                continue
+            calls.append({"file": relative, "caller": caller, "line": node.start_point[0] + 1, "package": package})
+            recognized_packages.add(package)
+            handled_roots.add(root.start_byte)
+
+        for node in _walk_nodes(tree.root_node):
+            if node.type not in {"simple_identifier", "identifier"} or node.start_byte in handled_roots:
+                continue
+            package = bindings.get(_text(raw, node).casefold())
+            if package is not None:
+                current = node.parent
+                under_import = False
+                while current is not None:
+                    if current.type == "import_declaration":
+                        under_import = True
+                        break
+                    current = current.parent
+                if not under_import:
+                    uncertain_packages.add(package)
+        uncertain_packages.update(bound_packages - recognized_packages)
+    return calls, skips, uncertain_packages, recognized_packages
+
+
 def _walk_nodes(root: Node):
     stack = [root]
     while stack:
@@ -1778,6 +1957,28 @@ def annotate_sca_reachability(
         rubygems_method_names = {}
         rubygems_reachable, rubygems_graph_reason = set(), None
 
+    swift_findings = [
+        finding for finding in findings
+        if isinstance(finding, dict) and _ecosystem(finding) == "swifturl"
+    ]
+    if swift_findings:
+        from .vulnerabilities import _parse_swift_package_resolved_pins
+
+        swift_names = {
+            finding["package"] for finding in swift_findings
+            if isinstance(finding.get("package"), str)
+        }
+        swift_names.update(name for name, _version, _ecosystem_name in _parse_swift_package_resolved_pins(repo_path))
+        swift_calls, swift_skips, swift_uncertain_packages, swift_recognized_packages = (
+            _swift_imported_packages(repo_path, swift_names)
+        )
+        swift_reachable, swift_graph_reason = _reachable_import_callers(
+            call_graph, swift_calls, endpoints or [], {"swift"}, "Swift"
+        )
+    else:
+        swift_calls, swift_skips, swift_uncertain_packages, swift_recognized_packages = [], [], set(), set()
+        swift_reachable, swift_graph_reason = set(), None
+
     for finding in findings:
         if not isinstance(finding, dict):
             continue
@@ -1797,6 +1998,8 @@ def annotate_sca_reachability(
             finding.setdefault("reachability_scan_skips", packagist_skips[:20])
         if rubygems_skips and _ecosystem(finding) == "rubygems":
             finding.setdefault("reachability_scan_skips", rubygems_skips[:20])
+        if swift_skips and _ecosystem(finding) == "swifturl":
+            finding.setdefault("reachability_scan_skips", swift_skips[:20])
         affected = finding.get("go_affected_imports")
         if _ecosystem(finding) == "npm":
             package_name = finding.get("package")
@@ -2078,6 +2281,48 @@ def annotate_sca_reachability(
                 finding["reachability"] = {
                     "status": "unknown",
                     "basis": "Ruby gem name to top-level constant mapping is not canonical or was not found",
+                }
+            continue
+        if _ecosystem(finding) == "swifturl":
+            package_name = finding.get("package")
+            matches = [call for call in swift_calls if call.get("package") == package_name]
+            if matches and swift_graph_reason is None:
+                reached_calls = [call for call in matches if (call["file"], call["caller"]) in swift_reachable]
+                if reached_calls:
+                    finding["reachability"] = {
+                        "status": "package_call_reachable",
+                        "basis": "a direct Swift call through an exactly matched SwiftPM product import is on an Aletheore route-reachable call path; this does not identify an advisory-vulnerable symbol",
+                        "calls": [{"path": call["file"], "line": call["line"]} for call in reached_calls[:10]],
+                    }
+                else:
+                    finding["reachability"] = {
+                        "status": "package_call_unresolved",
+                        "basis": "a direct Swift package call was found, but no route-reachable graph path was resolved",
+                        "calls": [{"path": call["file"], "line": call["line"]} for call in matches[:10]],
+                    }
+            elif matches:
+                finding["reachability"] = {"status": "unknown", "basis": swift_graph_reason}
+            elif swift_skips:
+                finding["reachability"] = {
+                    "status": "unknown",
+                    "basis": "the bounded Swift source, Package.swift, or Package.resolved pass skipped files, so absence of a package call is inconclusive",
+                }
+            elif package_name in swift_uncertain_packages:
+                finding["reachability"] = {
+                    "status": "unknown",
+                    "basis": "the Swift package is imported indirectly or its product-to-package mapping is ambiguous, outside the direct-call model",
+                }
+            elif swift_graph_reason is not None:
+                finding["reachability"] = {"status": "unknown", "basis": swift_graph_reason}
+            elif package_name in swift_recognized_packages:
+                finding["reachability"] = {
+                    "status": "no_static_package_call",
+                    "basis": "a unique SwiftPM product import was found, but no supported direct module-qualified call was identified",
+                }
+            else:
+                finding["reachability"] = {
+                    "status": "unknown",
+                    "basis": "no exact Package.resolved identity and Package.swift product mapping was available for this SwiftURL package",
                 }
             continue
         if _ecosystem(finding) != "go" or not isinstance(affected, list):

@@ -7,6 +7,7 @@ from aletheore.sca_reachability import (
     _nuget_imported_packages,
     _packagist_imported_packages,
     _ruby_imported_packages,
+    _swift_imported_packages,
     annotate_sca_reachability,
     _reachable_functions,
 )
@@ -100,6 +101,59 @@ def test_rubygems_noncanonical_constant_remains_unknown(tmp_path):
     assert calls == []
     assert skips == []
     assert uncertain == names
+    assert recognized == set()
+
+
+def test_swiftpm_product_call_is_route_reachable_through_helper(tmp_path):
+    (tmp_path / "Package.resolved").write_text(
+        '{"version": 3, "pins": [{"identity": "swiftsoup", '
+        '"location": "https://github.com/scinfu/SwiftSoup.git", '
+        '"state": {"version": "2.6.0"}}]}',
+        encoding="utf-8",
+    )
+    (tmp_path / "Package.swift").write_text(
+        'let package = Package(name: "App", targets: [.target(name: "App", '
+        'dependencies: [.product(name: "SwiftSoup", package: "swiftsoup")])])',
+        encoding="utf-8",
+    )
+    (tmp_path / "app.swift").write_text(
+        "import SwiftSoup\n"
+        "func handler() { helper() }\n"
+        'func helper() { SwiftSoup.clean("<b>x</b>") }\n',
+        encoding="utf-8",
+    )
+    graph = build_call_graph(tmp_path, ["swift"])
+    result = {"findings": [{
+        "ecosystem": "SwiftURL", "package": "github.com/scinfu/SwiftSoup", "advisory_id": "GHSA-test",
+    }]}
+
+    annotate_sca_reachability(
+        result, tmp_path, graph, [{"file": "app.swift", "handler": "handler", "path": "/"}]
+    )
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "package_call_reachable", reachability
+    assert reachability["calls"] == [{"path": "app.swift", "line": 3}]
+
+
+def test_swiftpm_missing_product_mapping_remains_unknown(tmp_path):
+    (tmp_path / "Package.resolved").write_text(
+        '{"pins": [{"identity": "swiftsoup", '
+        '"location": "https://github.com/scinfu/SwiftSoup.git", '
+        '"state": {"version": "2.6.0"}}]}',
+        encoding="utf-8",
+    )
+    (tmp_path / "app.swift").write_text(
+        "import SwiftSoup\nfunc handler() { SwiftSoup.clean(\"x\") }\n", encoding="utf-8"
+    )
+
+    calls, skips, uncertain, recognized = _swift_imported_packages(
+        tmp_path, {"github.com/scinfu/SwiftSoup"}
+    )
+
+    assert calls == []
+    assert skips == []
+    assert uncertain == set()
     assert recognized == set()
 
 
