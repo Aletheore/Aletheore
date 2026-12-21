@@ -428,6 +428,42 @@ def test_semgrep_retries_typescript_type_star_partial_and_maps_findings(tmp_path
     assert source_path.read_bytes().startswith(b"export type *")
 
 
+def test_semgrep_retry_keeps_one_mapped_partial_error_when_normalization_is_insufficient(tmp_path, monkeypatch):
+    from aletheore.static_analysis import semgrep_scanner
+
+    source_path = tmp_path / "src" / "entry.ts"
+    source_path.parent.mkdir(parents=True)
+    source_path.write_bytes(b"export type * from './types.js';\nconst broken = <>\n")
+    original_error = {
+        "type": ["PartialParsing", []], "code": 3, "path": str(source_path),
+        "message": "initial partial parse",
+    }
+    payload = {"results": [], "errors": [original_error], "paths": {"scanned": [str(source_path)]}}
+
+    def run_payload(binary, configs, targets, repo_path, timeout, project_root=None):
+        assert project_root is not None
+        staged_path = Path(targets[0])
+        return {
+            "results": [],
+            "errors": [{
+                "type": ["PartialParsing", []], "code": 3, "path": str(staged_path),
+                "message": "retry partial parse",
+            }],
+            "paths": {"scanned": [str(staged_path)]},
+        }, None
+
+    monkeypatch.setattr(semgrep_scanner, "_run_semgrep_payload", run_payload)
+    retried, reason = semgrep_scanner._retry_typescript_type_star_partials(
+        "/usr/bin/semgrep", ["/tmp/rules.yaml"], tmp_path, 30, payload,
+    )
+
+    assert reason is None
+    assert len(retried["errors"]) == 1
+    assert semgrep_scanner._semgrep_error_type(retried["errors"][0]) == "partialparsing"
+    assert Path(retried["errors"][0]["path"]).resolve() == source_path.resolve()
+    assert retried["errors"][0]["message"] == "retry partial parse"
+
+
 def test_real_semgrep_recovers_typescript_type_star_export_with_same_line_mapping(tmp_path):
     import shutil
 

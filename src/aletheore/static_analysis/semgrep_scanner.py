@@ -732,6 +732,18 @@ def _semgrep_result_identity(item: dict, repo_path: Path) -> tuple | None:
     )
 
 
+def _semgrep_error_identity(error: dict, repo_path: Path) -> tuple | None:
+    """Identify one file-scoped parser/tool error across a normalized retry."""
+    error_type = _semgrep_error_type(error)
+    raw_path = error.get("path")
+    code = error.get("code")
+    if not error_type or not isinstance(raw_path, str) or not raw_path:
+        return None
+    if code is not None and type(code) not in (int, str):
+        return None
+    return error_type, _relative_path(raw_path, repo_path), code
+
+
 def _retry_typescript_type_star_partials(
     binary: str, configs: list[str], repo_path: Path, timeout: int, payload: dict,
 ) -> tuple[dict, str | None]:
@@ -819,7 +831,7 @@ def _retry_typescript_type_star_partials(
                         scanned.add(relative)
             candidates = {relative for _item, relative, _path, _source in partials}
             recovered = candidates & scanned - unresolved
-            result_payload["errors"] = [
+            retained_errors = [
                 error for error in errors
                 if not (
                     isinstance(error, dict)
@@ -827,7 +839,23 @@ def _retry_typescript_type_star_partials(
                     and isinstance(error.get("path"), str)
                     and _relative_path(error["path"], repo_path) in recovered
                 )
-            ] + retry_errors
+            ]
+            merged_errors: list = []
+            error_positions: dict[tuple, int] = {}
+            for error in [*retained_errors, *retry_errors]:
+                if not isinstance(error, dict):
+                    merged_errors.append(error)
+                    continue
+                identity = _semgrep_error_identity(error, repo_path)
+                if identity is not None and identity in error_positions:
+                    # Keep the retry's mapped error, which describes the
+                    # source path and parser state after normalization.
+                    merged_errors[error_positions[identity]] = error
+                    continue
+                if identity is not None:
+                    error_positions[identity] = len(merged_errors)
+                merged_errors.append(error)
+            result_payload["errors"] = merged_errors
             mapped_results = []
             for item in retry.get("results") or []:
                 if not isinstance(item, dict):
