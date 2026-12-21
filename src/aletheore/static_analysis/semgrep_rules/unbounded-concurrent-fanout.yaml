@@ -42,6 +42,9 @@ rules:
       - patterns:
           - pattern: $GROUP.create_task(...)
           - pattern-inside: |
+              for $ITEM in $ITEMS:
+                ...
+          - pattern-inside: |
               async with asyncio.TaskGroup() as $GROUP:
                 ...
                 for $ITEM in $ITEMS:

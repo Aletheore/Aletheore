@@ -741,7 +741,19 @@ def _semgrep_error_identity(error: dict, repo_path: Path) -> tuple | None:
         return None
     if code is not None and type(code) not in (int, str):
         return None
-    return error_type, _relative_path(raw_path, repo_path), code
+    position = error.get("start") or error.get("location") or {}
+    if not isinstance(position, dict):
+        position = {}
+    line = position.get("line")
+    column = position.get("col", position.get("column"))
+    if type(line) is not int or line < 1:
+        line = None
+    if type(column) is not int or column < 1:
+        column = None
+    message = error.get("message")
+    if not isinstance(message, str):
+        message = None
+    return error_type, _relative_path(raw_path, repo_path), code, line, column, message
 
 
 def _retry_typescript_type_star_partials(

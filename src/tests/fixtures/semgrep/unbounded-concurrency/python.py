@@ -13,3 +13,8 @@ await asyncio.wait(tasks)  # ok: python-unbounded-concurrent-fanout
 
 async with semaphore:
     await process_one(item)
+
+async with asyncio.TaskGroup() as group:
+    group.create_task(one())
+    for item in items:
+        print(item)  # ok: python-unbounded-concurrent-fanout

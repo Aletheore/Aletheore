@@ -436,7 +436,7 @@ def test_semgrep_retry_keeps_one_mapped_partial_error_when_normalization_is_insu
     source_path.write_bytes(b"export type * from './types.js';\nconst broken = <>\n")
     original_error = {
         "type": ["PartialParsing", []], "code": 3, "path": str(source_path),
-        "message": "initial partial parse",
+        "start": {"line": 7, "col": 2}, "message": "same parser diagnostic",
     }
     payload = {"results": [], "errors": [original_error], "paths": {"scanned": [str(source_path)]}}
 
@@ -447,7 +447,7 @@ def test_semgrep_retry_keeps_one_mapped_partial_error_when_normalization_is_insu
             "results": [],
             "errors": [{
                 "type": ["PartialParsing", []], "code": 3, "path": str(staged_path),
-                "message": "retry partial parse",
+                "start": {"line": 7, "col": 2}, "message": "same parser diagnostic",
             }],
             "paths": {"scanned": [str(staged_path)]},
         }, None
@@ -461,7 +461,26 @@ def test_semgrep_retry_keeps_one_mapped_partial_error_when_normalization_is_insu
     assert len(retried["errors"]) == 1
     assert semgrep_scanner._semgrep_error_type(retried["errors"][0]) == "partialparsing"
     assert Path(retried["errors"][0]["path"]).resolve() == source_path.resolve()
-    assert retried["errors"][0]["message"] == "retry partial parse"
+    assert retried["errors"][0]["message"] == "same parser diagnostic"
+
+
+@pytest.mark.parametrize(
+    ("change",),
+    [
+        ({"start": {"line": 8, "col": 2}},),
+        ({"start": {"line": 7, "col": 3}},),
+        ({"message": "different diagnostic"},),
+    ],
+)
+def test_semgrep_error_identity_preserves_distinct_locations_and_messages(tmp_path, change):
+    from aletheore.static_analysis.semgrep_scanner import _semgrep_error_identity
+
+    base = {
+        "type": ["PartialParsing", []], "code": 3, "path": str(tmp_path / "entry.ts"),
+        "start": {"line": 7, "col": 2}, "message": "same parser diagnostic",
+    }
+    distinct = {**base, **change}
+    assert _semgrep_error_identity(base, tmp_path) != _semgrep_error_identity(distinct, tmp_path)
 
 
 def test_real_semgrep_recovers_typescript_type_star_export_with_same_line_mapping(tmp_path):
