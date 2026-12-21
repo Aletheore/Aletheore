@@ -125,6 +125,71 @@ def test_changed_functions_from_hunk_ranges(pr_repo):
     assert result["nodes"] == ["app/db"]
 
 
+@pytest.mark.parametrize("config_key", ["diff.noprefix", "diff.mnemonicPrefix"])
+def test_overlay_for_diff_with_non_default_diff_prefix(tmp_path, config_key):
+    repo = tmp_path / "r"
+    (repo / "b").mkdir(parents=True)
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "config", "user.email", "t@t.io")
+    _git(repo, "config", "user.name", "t")
+    _git(repo, "config", config_key, "true")
+    (repo / "b/mod.py").write_text("def untouched():\n    return 1\n\n\ndef target():\n    return 2\n")
+    (repo / "top.py").write_text("def run():\n    return 1\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "base")
+    _git(repo, "checkout", "-qb", "feature")
+    (repo / "b/mod.py").write_text("def untouched():\n    return 1\n\n\ndef target():\n    return 3\n")
+    (repo / "top.py").write_text("def run():\n    return 2\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "change")
+
+    def mod(p, funcs):
+        return {"path": p, "language": "python", "imports": [], "imported_by": [],
+                "symbols": {"functions": [{"name": n, "start_line": s, "end_line": e, "params": "()"} for n, s, e in funcs]}}
+
+    ev = {"repository": {"modules": [
+        mod("b/mod.py", [("untouched", 1, 2), ("target", 5, 6)]),
+        mod("top.py", [("run", 1, 2)]),
+    ], "dependency_graph": {"edges": []}}}
+
+    result = overlay_for_diff(repo, ev, "main", "feature")
+    assert result["files"] == {"b/mod.py": "modified", "top.py": "modified"}
+    assert result["functions"] == {"b/mod.py": ["target"], "top.py": ["run"]}
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("b/m.py", "m.py"),
+    ("m.py", "m.py"),
+    ("w/m.py", "m.py"),
+    ("i/m.py", "m.py"),
+    ("c/m.py", "m.py"),
+    ("o/m.py", "m.py"),
+    ("b/sp ace.py\t", "sp ace.py"),
+    ("sp ace.py\t", "sp ace.py"),
+    ('"b/caf\\303\\251.py"', "café.py"),
+    ('"caf\\303\\251.py"', "café.py"),
+    ("/dev/null", None),
+    ("", None),
+])
+def test_diff_path_prefixes_and_dev_null(raw, expected):
+    from aletheore.map_changes import _diff_path
+
+    assert _diff_path(raw) == expected
+
+
+def test_changed_ranges_handles_noprefix_and_mnemonic_prefix():
+    from aletheore.map_changes import _changed_ranges
+
+    prefixed = "diff --git a/m.py b/m.py\n--- a/m.py\n+++ b/m.py\n@@ -1 +1 @@\n-x\n+y\n"
+    noprefix = "diff --git m.py m.py\n--- m.py\n+++ m.py\n@@ -1 +1 @@\n-x\n+y\n"
+    mnemonic = "diff --git i/m.py w/m.py\n--- i/m.py\n+++ w/m.py\n@@ -1 +1 @@\n-x\n+y\n"
+    deleted = "diff --git a/old.py /dev/null\n--- a/old.py\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n"
+    assert _changed_ranges(prefixed) == {"m.py": [(1, 1)]}
+    assert _changed_ranges(noprefix) == {"m.py": [(1, 1)]}
+    assert _changed_ranges(mnemonic) == {"m.py": [(1, 1)]}
+    assert _changed_ranges(deleted) == {}
+
+
 def test_blast_is_union_of_importers_of_changed_files(pr_repo):
     assert overlay_for_diff(pr_repo, _evidence(), "main", "feature")["blast"] == ["app/web"]
 

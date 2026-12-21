@@ -167,7 +167,11 @@ def _diff_path(raw: str) -> str | None:
     raw = raw.rstrip("\t")
     if raw.startswith('"') and raw.endswith('"') and len(raw) >= 2:
         raw = bytes(raw[1:-1], "utf-8").decode("unicode_escape").encode("latin-1", "replace").decode("utf-8", "replace")
-    return raw[2:] if raw.startswith("b/") else None
+    if not raw or raw == "/dev/null":
+        return None
+    if raw.startswith(("b/", "w/", "i/", "c/", "o/")):
+        return raw[2:]
+    return raw
 
 
 def _changed_ranges(diff_text: str) -> dict[str, list[tuple[int, int]]]:
@@ -215,7 +219,7 @@ def overlay_for_diff(repo_path: Path, evidence: dict, base: str, head: str) -> d
             files[parts[i + 1]] = {"A": "added", "D": "deleted", "M": "modified"}.get(code, "modified")
             i += 2
     ranges = _changed_ranges(_git(repo_path, "-c", "core.quotePath=false", "diff", "-U0", "--no-color", "--no-ext-diff",
-                                  "--relative", f"{base}...{head}"))
+                                  "--src-prefix=a/", "--dst-prefix=b/", "--relative", f"{base}...{head}"))
 
     modules = {m["path"]: m for m in (evidence.get("repository") or {}).get("modules") or [] if m.get("path")}
     functions: dict[str, list[str]] = {}
