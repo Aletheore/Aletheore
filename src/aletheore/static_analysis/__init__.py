@@ -520,6 +520,9 @@ def annotate_route_reachable_findings(
                             "python-graph-cross-file-open-redirect",
                             "javascript-graph-cross-file-open-redirect",
                             "go-graph-cross-file-open-redirect",
+                            "php-graph-cross-file-open-redirect",
+                            "java-graph-cross-file-open-redirect",
+                            "ruby-graph-cross-file-open-redirect",
                         }
                         else "request-input-to-sql"
                     ),

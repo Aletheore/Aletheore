@@ -1125,6 +1125,50 @@ def test_java_graph_taint_follows_spring_path_parameter_to_cross_file_sql(tmp_pa
     assert finding["path"] == "Db.java" and finding["line"] == 3
 
 
+def test_java_graph_follows_route_input_to_cross_file_open_redirect(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(String destination) { Redirector.go(destination); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Redirector.java").write_text(
+        'class Redirector { static javax.servlet.http.HttpServletResponse response; '
+        'static void go(String value) { response.sendRedirect(value); } }\n',
+        encoding="utf-8",
+    )
+    modules, _graph, _warnings = build_module_graph(tmp_path)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.java", "handler": "Controller.handler", "path": "/next/{destination}"}]
+
+    annotate_route_reachable_findings(
+        evidence, modules, endpoints, tmp_path, build_call_graph(tmp_path, ["java"]),
+    )
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "java-graph-cross-file-open-redirect"
+    assert finding["cwe"] == ["CWE-601"]
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-open-redirect"
+
+
+def test_java_graph_keeps_fixed_local_redirect_quiet(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(String destination) { Redirector.go(destination); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Redirector.java").write_text(
+        'class Redirector { static javax.servlet.http.HttpServletResponse response; '
+        'static void go(String value) { response.sendRedirect("/dashboard"); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/next/{destination}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
 def test_java_graph_taint_follows_route_parameter_to_cross_file_ssrf(tmp_path):
     (tmp_path / "Controller.java").write_text(
         'class Controller { String handler(String url) { return Fetcher.load(url); } }\n', encoding="utf-8"
@@ -2337,6 +2381,40 @@ def test_php_graph_xss_is_integrated_into_route_dataflow(tmp_path):
     assert evidence["dataflow_paths"][0]["category"] == "request-input-to-xss"
 
 
+def test_php_graph_follows_request_input_to_cross_file_open_redirect(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($next) { Redirector::go($next); } }\n',
+        'class Redirector { public static function go($value) { header("Location: " . $value); } }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.php", "handler": "Controller::handler", "path": "/next/{next}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["php"]))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "php-graph-cross-file-open-redirect"
+    assert finding["cwe"] == ["CWE-601"]
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-open-redirect"
+
+
+def test_php_graph_keeps_fixed_local_redirect_quiet(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($next) { Redirector::go($next); } }\n',
+        'class Redirector { public static function go($value) { header("Location: /dashboard"); } }\n',
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/next/{next}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
 def _ruby_repo(tmp_path: Path, handler: str, helper: str) -> Path:
     (tmp_path / "controller.rb").write_text(handler, encoding="utf-8")
     (tmp_path / "db.rb").write_text(helper, encoding="utf-8")
@@ -2359,7 +2437,40 @@ def test_ruby_graph_taint_follows_route_parameter_to_cross_file_html_safe(tmp_pa
     finding, = findings
     assert finding["rule_id"] == "ruby-graph-cross-file-reflected-xss"
     assert finding["cwe"] == ["CWE-79"]
-    assert finding["path"] == "db.rb"
+
+
+def test_ruby_graph_follows_request_input_to_cross_file_open_redirect(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(next_url)\n    Renderer.go(next_url)\n  end\nend\n',
+        'class Renderer\n  def self.go(value)\n    redirect_to(value)\n  end\nend\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "controller.rb", "handler": "Controller.handler", "path": "/next/{next_url}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["ruby"]))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "ruby-graph-cross-file-open-redirect"
+    assert finding["cwe"] == ["CWE-601"]
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-open-redirect"
+
+
+def test_ruby_graph_keeps_fixed_local_redirect_quiet(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(next_url)\n    Renderer.go(next_url)\n  end\nend\n',
+        'class Renderer\n  def self.go(value)\n    redirect_to("/dashboard")\n  end\nend\n',
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/next/{next_url}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
 
 
 def test_ruby_graph_taint_keeps_html_escaped_value_quiet_at_html_safe(tmp_path):

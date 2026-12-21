@@ -204,6 +204,15 @@ def _php_call_name(call, source: bytes) -> str:
     return _text(source, function).lstrip("\\").rsplit("\\", 1)[-1].lstrip("$") if function is not None else ""
 
 
+def _php_is_open_redirect_sink(function: _Function, call, tainted: set[str]) -> bool:
+    if _php_call_name(call, function.source).casefold() != "header":
+        return False
+    args = _php_arguments(call)
+    if not args or not re.search(r"\bLocation\s*:", _text(function.source, args[0]), re.IGNORECASE):
+        return False
+    return _php_is_source(args[0], function.source) or _php_contains(args[0], function.source, tainted)
+
+
 def _php_is_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
     if _php_call_name(call, function.source).casefold() not in _PHP_HTTP_SINKS:
         return False
@@ -314,7 +323,8 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
                     path_tainted = _php_path_tainted_names_at(current, set(seed_names), sink.start_byte)
                     path_flow = _php_is_path_sink(current, sink, path_tainted)
                     xss_flow = _php_is_xss_sink(current, sink, html_tainted)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow:
+                    redirect_flow = _php_is_open_redirect_sink(current, sink, tainted)
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow:
                         continue
                     line = sink.start_point[0] + 1
                     rule_id = (
@@ -322,6 +332,7 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
                         "php-graph-cross-file-command-injection" if command_flow else
                         "php-graph-cross-file-path-traversal" if path_flow else
                         "php-graph-cross-file-reflected-xss" if xss_flow else
+                        "php-graph-cross-file-open-redirect" if redirect_flow else
                         "php-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, line, root.path, source_line, rule_id)
@@ -335,10 +346,11 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
                             if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
                             if command_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
                             if path_flow else "Request input may reach unsafe HTML output through a resolved cross-file call path"
-                            if xss_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                            if xss_flow else "Request input may reach an HTTP redirect destination through a resolved cross-file call path"
+                            if redirect_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-89"],
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "message": (
@@ -346,7 +358,8 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
                             if ssrf_flow else "Request-derived PHP input reaches shell execution through Aletheore's resolved cross-file call graph; use escapeshellarg or avoid shell execution."
                             if command_flow else "Request-derived PHP input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
                             if path_flow else "Request-derived PHP input reaches raw HTML output through Aletheore's resolved cross-file call graph; escape it with htmlspecialchars or htmlentities."
-                            if xss_flow else "Request-derived PHP input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
+                            if xss_flow else "Request-derived PHP input reaches an HTTP redirect destination through Aletheore's resolved cross-file call graph; accept only local paths or validate against an explicit origin allowlist."
+                            if redirect_flow else "Request-derived PHP input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
                         ),
                         "flow_source": {"file": root.path, "line": source_line}, "flow_hops": list(hops),
                     })

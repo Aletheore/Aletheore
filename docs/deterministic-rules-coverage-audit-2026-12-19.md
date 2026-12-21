@@ -3295,3 +3295,32 @@ symbol or prove that a reachable package call triggers it.
   pass. The complete graph-taint module passed (**237 passed**); Ruff and
   `git diff --check` passed. Aliased `net/http` imports and custom redirect
   wrappers remain outside this bounded model; this is not held-out precision.
+
+### Aletheore-native PHP cross-file open redirect (2026-12-21)
+
+- The PHP graph-taint pass follows route input through resolved helpers into
+  `header("Location: ...")` when the location text contains tainted data.
+  Findings carry CWE-601 and map to the shared CLI open-redirect flow category.
+- Tests cover a tainted header destination and a fixed local location. The
+  complete graph-taint suite passed (**243 passed**); Ruff and
+  `git diff --check` passed. This remains bounded to the common `header` form;
+  custom wrappers and origin-allowlist proofs are not modeled.
+
+### Aletheore-native Ruby cross-file open redirect (2026-12-21)
+
+- The Ruby graph-taint pass follows route parameters through resolved helpers
+  into `redirect_to(...)`. Findings carry CWE-601 and the shared CLI
+  `request-input-to-open-redirect` category.
+- Positive flow and fixed local destination controls pass with the complete
+  graph-taint suite (**243 passed**); Ruff and `git diff --check` passed.
+  Framework wrappers and same-origin / allowlist proofs remain outside this
+  LOW-confidence candidate model.
+
+### Aletheore-native Java cross-file open redirect (2026-12-21)
+
+- The Java graph-taint pass follows a route parameter through a resolved helper
+  into servlet `sendRedirect(...)`, emits CWE-601, and exports the shared CLI
+  open-redirect dataflow category.
+- A cross-file servlet redirect and fixed local destination control pass with
+  the complete graph-taint suite (**243 passed**); Ruff and `git diff --check`
+  passed. Other redirect APIs and origin-allowlist proofs remain unmodeled.
