@@ -3547,3 +3547,13 @@ symbol or prove that a reachable package call triggers it.
 - This makes SCIP integration useful to the native taint engine, but does not
   resolve the broader graph-coverage gaps: ambiguous/dynamic calls, alias
   propagation, and missing compiler indexes still limit paths in real repos.
+
+### Native SCA reachability consumes exact SCIP edges (2026-12-21)
+
+- The native SCA reachability layer now follows both resolved call-graph edges
+  and compiler-grade exact SCIP edges for package-call and Go vulnerable-symbol
+  reachability. Inferred edges remain excluded, preserving the existing
+  unresolved result for uncertain calls.
+- Added exact-edge regressions for Go symbol reachability and npm package-call
+  reachability, while retaining inferred-edge negative coverage. The full SCA
+  reachability suite passed (**58 passed**); Ruff and `git diff --check` passed.

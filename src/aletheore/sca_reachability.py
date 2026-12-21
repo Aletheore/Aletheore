@@ -230,7 +230,7 @@ def _reachable_import_callers(
     adjacency: dict[tuple[str, str], set[tuple[str, str]]] = {}
     graph_nodes: set[tuple[str, str]] = set(known)
     for edge in graph.edges:
-        if edge.confidence != "resolved":
+        if edge.confidence not in {"resolved", "exact"}:
             continue
         source = (edge.caller_file, edge.caller)
         target = callee_names.get((edge.callee_file, edge.callee_line), edge.callee) if callee_names else edge.callee
@@ -1780,7 +1780,7 @@ def _reachable_functions(
     known = {(row["file"], row["name"]) for row in functions}
     adjacency: dict[tuple[str, str], set[tuple[str, str]]] = {}
     for edge in graph.edges:
-        if edge.confidence != "resolved":
+        if edge.confidence not in {"resolved", "exact"}:
             continue
         source = (edge.caller_file, edge.caller)
         target = (edge.callee_file, edge.callee)
