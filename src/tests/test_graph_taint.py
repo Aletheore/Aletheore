@@ -5506,6 +5506,102 @@ def test_c_graph_memory_taint_keeps_local_constant_buffer_copy_quiet(tmp_path):
     assert skipped == []
 
 
+def test_c_graph_memory_flags_direct_gets_into_local_buffer(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <stdio.h>\nint main(void) { char input[64]; gets(input); return 0; }\n',
+        "void unused(void) {}\n",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "c-cpp-graph-untrusted-buffer-operation"]
+    assert finding["cwe"] == ["CWE-120"]
+    assert finding["path"] == "main.c" and finding["line"] == 2
+
+
+@pytest.mark.parametrize(("suffix", "language"), [(".c", "c"), (".cpp", "cpp")])
+@pytest.mark.parametrize("reader", [
+    ('read(0, input, 65);', '#include <unistd.h>\n'),
+    ('fread(input, 2, 33, stdin);', '#include <stdio.h>\n'),
+    ('fgets(input, 65, stdin);', '#include <stdio.h>\n'),
+])
+def test_c_cpp_graph_proves_constant_input_limit_exceeds_fixed_array(tmp_path, suffix, language, reader):
+    call, include = reader
+    repo = _c_repo(
+        tmp_path, suffix,
+        include + f'int main(void) {{ char input[64]; {call} return 0; }}\n',
+        "void unused(void) {}\n",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "c-cpp-graph-constant-input-buffer-overflow"]
+    assert finding["cwe"] == ["CWE-787"]
+    assert finding["confidence"] == "MEDIUM"
+    assert finding["proof"]["capacity_bytes"] == 64
+
+
+@pytest.mark.parametrize(("suffix", "language"), [(".c", "c"), (".cpp", "cpp")])
+@pytest.mark.parametrize("call", [
+    'read(0, input, 64);',
+    'fread(input, 1, 64, stdin);',
+    'fgets(input, 64, stdin);',
+])
+def test_c_cpp_graph_keeps_constant_input_limits_within_fixed_array_quiet(tmp_path, suffix, language, call):
+    repo = _c_repo(
+        tmp_path, suffix,
+        '#include <stdio.h>\n#include <unistd.h>\n'
+        f'int main(void) {{ char input[64]; {call} return 0; }}\n',
+        "void unused(void) {}\n",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert skipped == []
+    assert not any(item["rule_id"] == "c-cpp-graph-constant-input-buffer-overflow" for item in findings)
+
+
+def test_c_graph_constant_input_overflow_is_mapped_to_cli_dataflow(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <unistd.h>\nint main(void) { char input[8]; read(0, input, 32); return 0; }\n',
+        "void unused(void) {}\n",
+    )
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(evidence, [], [], repo, build_call_graph(repo, ["c"]))
+
+    finding, = [
+        item for item in evidence["findings"]
+        if item["rule_id"] == "c-cpp-graph-constant-input-buffer-overflow"
+    ]
+    assert finding["confidence"] == "MEDIUM" and finding["hint"] is True
+    path, = [item for item in evidence["dataflow_paths"] if item["rule_id"] == finding["rule_id"]]
+    assert path["category"] == "constant-cap-input-to-buffer"
+
+
+@pytest.mark.parametrize(("suffix", "language"), [(".c", "c"), (".cpp", "cpp")])
+@pytest.mark.parametrize("call", [
+    'read(0, input, sizeof(input));',
+    'read(0, input, limit);',
+])
+def test_c_cpp_graph_leaves_symbolic_input_caps_unresolved(tmp_path, suffix, language, call):
+    repo = _c_repo(
+        tmp_path, suffix,
+        '#include <stdio.h>\n#include <unistd.h>\n'
+        f'int main(void) {{ char input[64]; {call} return 0; }}\n',
+        "void unused(void) {}\n",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert skipped == []
+    assert not any(item["rule_id"] == "c-cpp-graph-constant-input-buffer-overflow" for item in findings)
+
+
 @pytest.mark.parametrize(("suffix", "language"), [(".c", "c"), (".cpp", "cpp")])
 def test_c_cpp_graph_flags_helper_count_divided_by_wrong_element_type_as_hint(suffix, language, tmp_path):
     repo = _c_repo(

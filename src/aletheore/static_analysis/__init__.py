@@ -426,6 +426,8 @@ def annotate_route_reachable_findings(
                         if finding.get("rule_id") == "c-cpp-graph-untrusted-format-string"
                         else "constant-to-buffer-copy"
                         if finding.get("rule_id") == "c-cpp-graph-constant-buffer-overflow"
+                        else "constant-cap-input-to-buffer"
+                        if finding.get("rule_id") == "c-cpp-graph-constant-input-buffer-overflow"
                         else "request-input-to-buffer"
                     ),
                     "source": finding["flow_source"], "hops": finding["flow_hops"],

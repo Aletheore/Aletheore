@@ -4306,3 +4306,17 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   middleware calls can establish containment. The combined guard, graph-taint,
   and helper suites pass (**810 passed**) with `PYTHONPATH=src`; `git diff
   --check` passes. Ruff is not installed in this worktree.
+
+### C/C++ constant-cap input writes (2026-12-22)
+
+- The native C/C++ graph-memory pass now compares literal byte limits on
+  `read`, `pread`, `recv`, `recvfrom`, `fgets`, and `fread` with a uniquely
+  sized local `char` array. It reports a CWE-787 candidate only when the
+  maximum write count exceeds the array capacity. Direct `gets(buffer)` also
+  has an explicit graph regression.
+- Cases where the API's limit exceeds capacity remain MEDIUM hints because
+  actual overflow depends on how many bytes the input supplies. Positive and
+  within-capacity controls cover C and C++; dynamic counts and `sizeof`-based
+  expressions stay unresolved rather than guessed. The combined guard,
+  graph-taint, and helper suites pass (**828 passed**) with `PYTHONPATH=src`;
+  `git diff --check` passes. Ruff is not installed in this worktree.

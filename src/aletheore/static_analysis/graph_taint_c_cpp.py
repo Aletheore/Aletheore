@@ -1058,6 +1058,90 @@ def _constant_string_copy_overflows(function: dict) -> list[dict]:
     return findings
 
 
+def _constant_input_buffer_overflows(function: dict) -> list[dict]:
+    """Find direct bounded input calls whose literal byte cap exceeds a local char array."""
+    body = function["node"].child_by_field_name("body")
+    if body is None:
+        return []
+    capacities: dict[str, set[int]] = {}
+    for node in _walk_c_scope(body):
+        if node.type != "array_declarator":
+            continue
+        declarator = node.child_by_field_name("declarator")
+        size = node.child_by_field_name("size")
+        declaration = node.parent
+        while declaration is not None and declaration.type != "declaration":
+            declaration = declaration.parent
+        kind = declaration.child_by_field_name("type") if declaration is not None else None
+        if declarator is None or declarator.type != "identifier" or size is None or kind is None:
+            continue
+        if _text(function["source"], kind).strip() != "char":
+            continue
+        capacity = _constant_c_integer(_text(function["source"], size))
+        if capacity is not None and capacity > 0:
+            capacities.setdefault(_text(function["source"], declarator), set()).add(capacity)
+
+    findings = []
+    for call in function["calls"]:
+        name = _call_name(call, function["source"])
+        args = _arguments(call)
+        if name in {"read", "pread", "recv", "recvfrom"}:
+            destination_index, count_index = 1, 2
+            count = (
+                _constant_c_integer(_text(function["source"], args[count_index]))
+                if len(args) > count_index else None
+            )
+        elif name == "fgets":
+            destination_index, count_index = 0, 1
+            count = (
+                _constant_c_integer(_text(function["source"], args[count_index]))
+                if len(args) > count_index else None
+            )
+        elif name == "fread":
+            destination_index = 0
+            size = _constant_c_integer(_text(function["source"], args[1])) if len(args) > 2 else None
+            items = _constant_c_integer(_text(function["source"], args[2])) if len(args) > 2 else None
+            count = size * items if size is not None and items is not None else None
+        else:
+            continue
+        if len(args) <= destination_index or args[destination_index].type != "identifier" or count is None:
+            continue
+        destination = _text(function["source"], args[destination_index])
+        possible_capacities = capacities.get(destination, set())
+        if len(possible_capacities) != 1:
+            continue
+        capacity = next(iter(possible_capacities))
+        if count <= capacity:
+            continue
+        findings.append({
+            "tool": "aletheore_graph",
+            "rule_id": "c-cpp-graph-constant-input-buffer-overflow",
+            "rule_name": (
+                "A fixed-size C/C++ character array is smaller than a constant input limit"
+            ),
+            "severity": "warning",
+            "type": "vulnerability",
+            "category": "security",
+            "cwe": ["CWE-787"],
+            "confidence": "MEDIUM",
+            "hint": True,
+            "evidence_type": "bounded_write_candidate",
+            "request_input_flow": False,
+            "path": function["path"],
+            "line": call.start_point[0] + 1,
+            "message": (
+                f"This input call can write up to {count} bytes into {destination}, "
+                f"which has a fixed capacity of {capacity} bytes."
+            ),
+            "proof": {
+                "destination": destination, "capacity_bytes": capacity, "input_limit_bytes": count,
+            },
+            "flow_source": {"file": function["path"], "line": call.start_point[0] + 1},
+            "flow_hops": [],
+        })
+    return findings
+
+
 def _constant_c_integer(text: str) -> int | None:
     """Parse a non-negative C/C++ integer literal with standard suffixes."""
     digits = re.sub(r"[uUlL]+$", "", text.strip())
@@ -1743,6 +1827,7 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
         if candidate is not None:
             findings.append(candidate)
         findings.extend(_constant_string_copy_overflows(function))
+        findings.extend(_constant_input_buffer_overflows(function))
         for call in function["calls"]:
             callee = resolved.get(call.start_byte)
             if callee is not None and (candidate := _sizeof_element_count_mismatch(function, call, callee)) is not None:
