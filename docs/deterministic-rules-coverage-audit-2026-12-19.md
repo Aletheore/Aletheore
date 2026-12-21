@@ -3349,3 +3349,15 @@ symbol or prove that a reachable package call triggers it.
   safe-control checks validate the new rule and its marked lines; five catalog
   tests passed (**5 passed in 33.77 seconds**), with Ruff and
   `git diff --check` clean.
+
+### Aletheore-native Python cross-file template injection (2026-12-21)
+
+- The Python graph-taint pass follows route-derived values through resolved
+  helper calls into `jinja2.Template`, `Environment.from_string`, and
+  `render_template_string` source arguments. Findings carry CWE-1336 and map
+  into the CLI `request-input-to-template-injection` dataflow category.
+- A request-to-helper-to-template-source flow is detected, while ordinary
+  untrusted template context data remains quiet. The full graph-taint suite
+  passed (**245 passed**); Ruff and `git diff --check` passed. The model is
+  intentionally limited to common Python template-source APIs and resolved
+  local call edges.

@@ -1061,6 +1061,39 @@ def test_python_graph_xpath_is_integrated_into_cli_dataflow_paths(tmp_path):
     assert path["category"] == "request-input-to-xpath-injection"
 
 
+def test_python_graph_follows_request_input_to_cross_file_template_source_and_maps_cli_path(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'from db import render_user\ndef handler(request):\n    render_user(request.args.get("template"))\n',
+        'from jinja2 import Template\ndef render_user(source):\n    return Template(source).render()\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, _route(), repo, build_call_graph(repo),
+    )
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "python-graph-cross-file-template-injection"
+    assert finding["cwe"] == ["CWE-1336"]
+    path, = evidence["dataflow_paths"]
+    assert path["category"] == "request-input-to-template-injection"
+
+
+def test_python_graph_keeps_untrusted_template_context_data_quiet(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'from db import render_user\ndef handler(request):\n    render_user(request.args.get("name"))\n',
+        'from jinja2 import Template\ndef render_user(name):\n    return Template("Hello {{ name }}").render(name=name)\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert skipped == []
+    assert not any(finding["cwe"] == ["CWE-1336"] for finding in findings)
+
+
 def test_python_graph_open_redirect_is_integrated_into_cli_dataflow_paths(tmp_path):
     repo = _repo(
         tmp_path,

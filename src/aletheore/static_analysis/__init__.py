@@ -524,6 +524,8 @@ def annotate_route_reachable_findings(
                             "java-graph-cross-file-open-redirect",
                             "ruby-graph-cross-file-open-redirect",
                         }
+                        else "request-input-to-template-injection"
+                        if finding.get("rule_id") == "python-graph-cross-file-template-injection"
                         else "request-input-to-sql"
                     ),
                     "source": finding["flow_source"],

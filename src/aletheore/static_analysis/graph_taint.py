@@ -620,6 +620,19 @@ def _redirect_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
     return _is_request_source(destination, function.source) or _contains_identifier(destination, function.source, tainted)
 
 
+def _template_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
+    """Detect request-derived text used as template source, not template context."""
+    qualified = _text(function.source, call.child_by_field_name("function")).casefold()
+    if qualified.rsplit(".", 1)[-1] not in {"template", "from_string", "render_template_string"}:
+        return False
+    positional, keywords = _call_arguments(call, function.source)
+    template = positional[0] if positional else keywords.get("source")
+    return template is not None and (
+        _is_request_source(template, function.source)
+        or _contains_identifier(template, function.source, tainted)
+    )
+
+
 def find_python_graph_sql_candidates(
     repo_path: Path,
     call_graph: CallGraph | None,
@@ -683,7 +696,8 @@ def find_python_graph_sql_candidates(
                     xss_flow = _html_sink(current, sink, html_names)
                     xpath_flow = _xpath_sink(current, sink, sink_names)
                     redirect_flow = _redirect_sink(current, sink, sink_names)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not xpath_flow and not redirect_flow:
+                    template_flow = _template_sink(current, sink, sink_names)
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not xpath_flow and not redirect_flow and not template_flow:
                         continue
                     sink_line = sink.start_point[0] + 1
                     rule_id = (
@@ -693,7 +707,8 @@ def find_python_graph_sql_candidates(
                         if path_flow else "python-graph-cross-file-reflected-xss"
                         if xss_flow else "python-graph-cross-file-xpath-injection"
                         if xpath_flow else "python-graph-cross-file-open-redirect"
-                        if redirect_flow else "python-graph-cross-file-sql-injection"
+                        if redirect_flow else "python-graph-cross-file-template-injection"
+                        if template_flow else "python-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, sink_line, root.path, source_line, rule_id)
                     if identity in seen:
@@ -715,12 +730,14 @@ def find_python_graph_sql_candidates(
                             if xpath_flow else
                             "Request input may reach a redirect destination through a resolved cross-file call path"
                             if redirect_flow else
+                            "Request input may reach dynamic template source through a resolved cross-file call path"
+                            if template_flow else
                             "Request input may reach dynamic SQL through a resolved cross-file call path"
                         ),
                         "severity": "info",
                         "type": "vulnerability",
                         "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-643" if xpath_flow else "CWE-601" if redirect_flow else "CWE-89"],
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-643" if xpath_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-89"],
                         "confidence": "LOW",
                         "hint": True,
                         "evidence_type": "internal_graph_taint_candidate",
@@ -740,6 +757,8 @@ def find_python_graph_sql_candidates(
                             if xpath_flow else
                             "Request-derived Python input reaches a redirect destination through Aletheore's resolved cross-file call graph; accept only local paths or validate the destination against an explicit origin allowlist."
                             if redirect_flow else
+                            "Request-derived Python input reaches dynamic template source through Aletheore's resolved cross-file call graph; keep template source static and pass input as escaped context data."
+                            if template_flow else
                             "Request-derived Python input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters."
                         ),
                         "flow_source": {"file": root.path, "line": source_line},
