@@ -192,7 +192,8 @@ def test_inventory_reports_and_skips_paths_exceeding_os_path_limits(tmp_path):
     files, skipped = _inventory(tmp_path)
 
     assert [path.name for path in files] == ["openapi.json"]
-    assert any("could not inspect directory" in reason for reason in skipped)
+    # Python 3.13 reports the over-long path when checking it for a symlink; 3.14 only when walking into it.
+    assert any("could not inspect directory" in reason or "directory traversal failed" in reason for reason in skipped)
 
 
 def test_matches_route_evidence_from_every_supported_source_language(tmp_path):
