@@ -36,7 +36,6 @@ tainted value yields a tainted value), when:
 - the call graph has a recursion cycle through the callee;
 - the callee's return expression reads instance state (`self`, `this`, receiver, `@ivar`, an unqualified C++ member);
 - the callee has more than 64 return expressions;
-- Go: named results with a bare `return`.
 
 ## Export
 

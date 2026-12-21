@@ -416,7 +416,11 @@ def _go_return_expressions(function: _Function):
             continue
         if not node.named_children:
             if named_results:
-                return None
+                # a bare return hands back the named results as they stand
+                expressions.extend(
+                    (name, node.start_byte) for item in result.named_children for name in item.children_by_field_name("name")
+                    if _text(function.source, name) != "_"
+                )
             continue
         expressions.append(node.named_children[0])
     return expressions

@@ -333,7 +333,10 @@ class Flow:
         receiver_pattern = (
             re.compile(r"\b(?:" + "|".join(re.escape(name) for name in sorted(receivers)) + r")\b") if receivers else None
         )
-        for expression in returns:
+        # an entry is a node, or ``(node, byte)`` when the value is read at a later position
+        # than where the node sits (a Go bare return reads its named results at the return)
+        returns = [item if isinstance(item, tuple) else (item, item.start_byte) for item in returns]
+        for expression, _at in returns:
             text = _text(source, expression)
             if adapter.state_pattern.search(text) or (receiver_pattern is not None and receiver_pattern.search(text)):
                 return None
@@ -346,17 +349,17 @@ class Flow:
         source_line: int | None = None
         flowing: set[str] = set()
         sourced_returns: set[int] = set()
-        for index, expression in enumerate(returns):
-            names = model.names_at(function, set(), expression.start_byte, fx)
+        for index, (expression, at) in enumerate(returns):
+            names = model.names_at(function, set(), at, fx)
             if self._returns_value(fx, model, expression, names):
                 sourced_returns.add(index)
                 returns_source = True
                 source_line = source_line or expression.start_point[0] + 1
         for parameter in parameters:
-            for index, expression in enumerate(returns):
+            for index, (expression, at) in enumerate(returns):
                 if index in sourced_returns:
                     continue
-                names = model.names_at(function, {parameter}, expression.start_byte, fx)
+                names = model.names_at(function, {parameter}, at, fx)
                 if self._returns_value(fx, model, expression, names):
                     flowing.add(parameter)
                     break

@@ -1287,6 +1287,13 @@ def test_csharp_unresolved_call_keeps_the_conservative_argument_rule(tmp_path):
     assert rules == {CS_SQL}
 
 
+def test_go_named_result_bare_return_is_summarized(tmp_path):
+    util = "package util\n\nfunc Pick(v string) (out string) {\n\tout = v\n\treturn\n}\n"
+    assert _go(tmp_path, "db.Run(util.Pick(itemID))", util) == {GO_SQL}
+    clean = "package util\n\nfunc Pick(v string) (out string) {\n\tout = \"items\"\n\treturn\n}\n"
+    assert _go(tmp_path / "clean", "db.Run(util.Pick(itemID))", clean) == set()
+
+
 def test_go_unresolved_call_keeps_the_conservative_argument_rule(tmp_path):
     rules = _go(tmp_path, "id := missing.Wrap(itemID)\n\tdb.Run(id)", "package util\n\nfunc Pick(v string) string { return v }\n")
     assert rules == {GO_SQL}
