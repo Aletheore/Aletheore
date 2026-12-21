@@ -3324,3 +3324,17 @@ symbol or prove that a reachable package call triggers it.
 - A cross-file servlet redirect and fixed local destination control pass with
   the complete graph-taint suite (**243 passed**); Ruff and `git diff --check`
   passed. Other redirect APIs and origin-allowlist proofs remain unmodeled.
+
+### Dev Container automatic lifecycle command hint (2026-12-21)
+
+- Added `devcontainer-lifecycle-command` for the Dev Container JSON lifecycle
+  keys `initializeCommand`, `onCreateCommand`, `updateContentCommand`,
+  `postCreateCommand`, `postStartCommand`, and `postAttachCommand`. It is an
+  INFO/LOW hint because lifecycle commands are common and require trust/context
+  review; the rule points to the external-code execution boundary rather than
+  claiming each command is malicious.
+- The fixture corpus includes a repository bootstrap command and a safe
+  Dev Container with no lifecycle command. The full Semgrep fixture replay,
+  CWE metadata check, and audited safe-control check passed (**3 passed**).
+  Catalog positive-language and safe-control invariants passed (**2 passed**);
+  Ruff and `git diff --check` passed.
