@@ -403,6 +403,26 @@ def test_internal_graph_taint_drops_numeric_sanitizer_assigned_to_object_field(t
     assert skipped == []
 
 
+def test_python_object_field_graph_flow_is_mapped_into_cli_dataflow(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("id"))\n',
+        'def run_query(value):\n'
+        '    state.query = value\n'
+        '    cursor.execute("SELECT * FROM items WHERE id=" + state.query)\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(evidence, modules, _route(), repo, build_call_graph(repo))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "python-graph-cross-file-sql-injection"
+    assert finding["route_taint_candidate"] is True
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-sql"
+    assert evidence["dataflow_paths"][0]["sink"] == {"file": "db.py", "line": 3}
+
+
 def test_internal_graph_taint_follows_two_resolved_call_edges(tmp_path):
     (tmp_path / "app.py").write_text(
         'from service import forward\ndef handler(request):\n    forward(request.args.get("id"))\n',

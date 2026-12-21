@@ -3616,6 +3616,7 @@ symbol or prove that a reachable package call triggers it.
   to the taint pass.
 - Added cross-file SQL positive cases across the language adapters, numeric
   sanitizer quiet controls for Python and JavaScript/TypeScript, and a Swift
-  fixed-literal quiet control. The focused field-flow set passed (**11
-  passed**); the full graph-taint suite passed (**302 passed**), along with
-  Ruff and `git diff --check`.
+  fixed-literal quiet control. Added a Python integration case confirming the
+  native field flow is emitted through CLI `dataflow_paths`. The focused
+  field-flow set passed (**11 passed**); the full graph-taint suite passed
+  (**303 passed**), along with Ruff and `git diff --check`.
