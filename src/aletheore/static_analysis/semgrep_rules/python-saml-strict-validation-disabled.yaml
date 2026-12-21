@@ -1,6 +1,7 @@
 rules:
   - id: python-saml-strict-validation-disabled
     languages: [python]
+    mode: taint
     severity: INFO
     metadata:
       category: security
@@ -12,12 +13,14 @@ rules:
         - https://github.com/SAML-Toolkits/python3-saml
       fix: "Enable strict mode for python3-saml in production and validate SAML messages against trusted IdP metadata."
     message: python3-saml strict validation is explicitly disabled; production SAML messages may bypass required security checks.
-    patterns:
-      - pattern-inside: |
-          from onelogin.saml2.settings import OneLogin_Saml2_Settings
-          ...
+    pattern-sources:
       - pattern-either:
-          - pattern: >-
-              OneLogin_Saml2_Settings({..., "strict": False, ...}, ...)
-          - pattern: >-
-              OneLogin_Saml2_Settings({..., 'strict': False, ...}, ...)
+          - pattern: '{..., "strict": False, ...}'
+          - pattern: "{..., 'strict': False, ...}"
+    pattern-sinks:
+      - patterns:
+          - pattern: OneLogin_Saml2_Settings($SETTINGS, ...)
+          - pattern-inside: |
+              from onelogin.saml2.settings import OneLogin_Saml2_Settings
+              ...
+          - focus-metavariable: $SETTINGS

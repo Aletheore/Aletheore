@@ -1371,6 +1371,7 @@ CASES = [
     ("java-saml-signature-validation-disabled", "saml/unsafe.kt"),
     ("java-saml-signature-validation-disabled", "saml/safe.java"),
     ("python-saml-strict-validation-disabled", "saml/unsafe.py"),
+    ("python-saml-strict-validation-disabled", "saml/unsafe-variable.py"),
     ("python-saml-strict-validation-disabled", "saml/safe.py"),
     ("javascript-saml-inresponse-to-disabled", "saml/unsafe.js"),
     ("javascript-saml-inresponse-to-disabled", "saml/safe.js"),

@@ -5,3 +5,6 @@ settings = OneLogin_Saml2_Settings({
     "sp": {},
     "idp": {},
 })
+
+unrelated = {"strict": False}  # ok: python-saml-strict-validation-disabled
+other = object()
