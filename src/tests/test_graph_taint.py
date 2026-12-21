@@ -2032,6 +2032,41 @@ def test_php_graph_taint_keeps_escaped_shell_argument_quiet(tmp_path):
     assert skipped == []
 
 
+def test_php_graph_taint_follows_route_parameter_to_cross_file_raw_html_output(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($name) { Renderer::show($name); } }\n',
+        'class Renderer { public static function show($value) { echo "<p>" . $value . "</p>"; } }\n',
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/hello/{name}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "php-graph-cross-file-reflected-xss"
+    assert finding["cwe"] == ["CWE-79"]
+    assert finding["path"] == "Db.php" and finding["line"] == 2
+
+
+def test_php_graph_taint_keeps_html_escaped_output_quiet(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($name) { Renderer::show($name); } }\n',
+        'class Renderer { public static function show($value) { echo "<p>" . htmlspecialchars($value, ENT_QUOTES, "UTF-8") . "</p>"; } }\n',
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/hello/{name}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
 def test_php_native_graph_command_flow_is_mapped_to_cli_dataflow(tmp_path):
     repo = _php_repo(
         tmp_path,
@@ -2080,6 +2115,22 @@ def test_php_graph_taint_is_integrated_into_route_dataflow(tmp_path):
     finding, = evidence["findings"]
     assert finding["rule_id"] == "php-graph-cross-file-sql-injection"
     assert evidence["dataflow_paths"][0]["category"] == "request-input-to-sql"
+
+
+def test_php_graph_xss_is_integrated_into_route_dataflow(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($name) { Renderer::show($name); } }\n',
+        'class Renderer { public static function show($value) { echo "<p>" . $value . "</p>"; } }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.php", "handler": "Controller::handler", "path": "/hello/{name}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["php"]))
+
+    assert evidence["findings"][0]["rule_id"] == "php-graph-cross-file-reflected-xss"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-xss"
 
 
 def _ruby_repo(tmp_path: Path, handler: str, helper: str) -> Path:
