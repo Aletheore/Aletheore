@@ -14,7 +14,7 @@ import json
 import re
 import tomllib
 from collections import deque
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import tree_sitter_go
 import tree_sitter_java
@@ -44,13 +44,53 @@ def _text(source: bytes, node) -> str:
     return source[node.start_byte:node.end_byte].decode("utf-8", errors="replace")
 
 
-def _js_imported_packages(repo_path: Path) -> tuple[list[dict], list[dict], set[str]]:
-    """Collect direct npm package calls and their enclosing local functions."""
+def _npm_cli_paths(repo_path: Path, skips: list[dict]) -> set[str]:
+    """Return safe, repository-relative JavaScript paths declared as npm bins."""
+    manifest_path = repo_path / "package.json"
+    if manifest_path.is_symlink():
+        skips.append({"path": "package.json", "reason": "npm manifest symlinks are not followed"})
+        return set()
+    if not manifest_path.is_file():
+        return set()
+    raw = read_bytes_or_none(manifest_path)
+    if raw is None:
+        skips.append({"path": "package.json", "reason": "npm manifest was unreadable"})
+        return set()
+    try:
+        document = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+        skips.append({"path": "package.json", "reason": "npm manifest did not parse cleanly"})
+        return set()
+    if not isinstance(document, dict):
+        return set()
+    declared = document.get("bin")
+    targets = [declared] if isinstance(declared, str) else (
+        list(declared.values()) if isinstance(declared, dict) else []
+    )
+    paths: set[str] = set()
+    for target in targets:
+        if not isinstance(target, str) or "\\" in target:
+            continue
+        candidate = PurePosixPath(target)
+        if candidate.is_absolute() or ".." in candidate.parts:
+            continue
+        normalized = candidate.as_posix().removeprefix("./")
+        if normalized and normalized != ".":
+            paths.add(normalized)
+    return paths
+
+
+def _js_imported_packages(
+    repo_path: Path,
+) -> tuple[list[dict], list[dict], set[str], set[tuple[str, str]]]:
+    """Collect direct npm calls and exact top-level calls in declared CLI bins."""
     from .scanner import graph as graph_scanner
 
     calls: list[dict] = []
     skips: list[dict] = []
     uncertain_packages: set[str] = set()
+    cli_paths = _npm_cli_paths(repo_path, skips)
+    cli_entrypoints: set[tuple[str, str]] = set()
     files_seen = 0
     for path in _iter_source_files(repo_path):
         if path.suffix not in _JS_EXTENSIONS:
@@ -196,6 +236,13 @@ def _js_imported_packages(repo_path: Path) -> tuple[list[dict], list[dict], set[
                     context = enclosing_function(node)
                     if package and context and not shadowed_in_function(local, context[1]):
                         calls.append({"file": relative, "caller": context[0], "line": node.start_point[0] + 1, "package": package})
+                    elif package and context is None and relative in cli_paths:
+                        # A direct package call at module scope in a manifest-declared
+                        # executable is an actual CLI root; ordinary module top-level
+                        # calls are not promoted merely because their package is used.
+                        caller = "<module>"
+                        calls.append({"file": relative, "caller": caller, "line": node.start_point[0] + 1, "package": package})
+                        cli_entrypoints.add((relative, caller))
             elif node.type == "identifier" and _text(source, node) in bindings:
                 current = node.parent
                 declaration = False
@@ -211,7 +258,7 @@ def _js_imported_packages(repo_path: Path) -> tuple[list[dict], list[dict], set[
                 if not declaration:
                     uncertain_packages.add(bindings[_text(source, node)])
             stack.extend(reversed(node.named_children))
-    return calls, skips, uncertain_packages
+    return calls, skips, uncertain_packages, cli_entrypoints
 
 
 def _reachable_import_callers(
@@ -1951,12 +1998,13 @@ def annotate_sca_reachability(
     npm_calls: list[dict] = []
     npm_skips: list[dict] = []
     if npm_findings:
-        npm_calls, npm_skips, npm_uncertain_packages = _js_imported_packages(repo_path)
+        npm_calls, npm_skips, npm_uncertain_packages, npm_cli_entrypoints = _js_imported_packages(repo_path)
         npm_reachable, npm_graph_reason = _reachable_import_callers(
-            call_graph, npm_calls, endpoints or [], {"javascript", "typescript"}, "JavaScript/TypeScript"
+            call_graph, npm_calls, endpoints or [], {"javascript", "typescript"}, "JavaScript/TypeScript",
+            cli_entrypoints=npm_cli_entrypoints,
         )
     else:
-        npm_reachable, npm_graph_reason, npm_uncertain_packages = set(), None, set()
+        npm_reachable, npm_graph_reason, npm_uncertain_packages, npm_cli_entrypoints = set(), None, set(), set()
 
     cargo_findings = [
         finding for finding in findings

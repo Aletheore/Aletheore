@@ -1,3 +1,4 @@
+import json
 from dataclasses import replace
 
 import pytest
@@ -70,6 +71,47 @@ def test_go_osv_symbol_reachability_uses_exact_scip_edges(tmp_path):
     reachability = result["findings"][0]["reachability"]
     assert reachability["status"] == "reachable"
     assert reachability["calls"] == [{"path": "main.go", "line": 4, "symbol": "Parse"}]
+
+
+def test_npm_top_level_package_call_in_declared_bin_is_cli_reachable(tmp_path):
+    (tmp_path / "package.json").write_text(
+        '{"name":"tool","bin":{"tool":"./bin/cli.js"}}', encoding="utf-8"
+    )
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "cli.js").write_text(
+        'const parser = require("example-vuln");\nparser.parse(process.argv[2]);\n', encoding="utf-8"
+    )
+    result = {"findings": [{"ecosystem": "npm", "package": "example-vuln", "advisory_id": "GHSA-test"}]}
+
+    annotate_sca_reachability(result, tmp_path, CallGraph())
+
+    assert result["findings"][0]["reachability"]["status"] == "package_call_reachable"
+    assert result["findings"][0]["reachability"]["calls"] == [{"path": "bin/cli.js", "line": 2}]
+
+
+def test_npm_top_level_package_call_outside_a_declared_bin_stays_unresolved(tmp_path):
+    (tmp_path / "package.json").write_text('{"name":"tool","bin":"bin/cli.js"}', encoding="utf-8")
+    (tmp_path / "lib.js").write_text(
+        'const parser = require("example-vuln");\nparser.parse(process.argv[2]);\n', encoding="utf-8"
+    )
+    result = {"findings": [{"ecosystem": "npm", "package": "example-vuln", "advisory_id": "GHSA-test"}]}
+
+    annotate_sca_reachability(result, tmp_path, CallGraph())
+
+    assert result["findings"][0]["reachability"]["status"] != "package_call_reachable"
+
+
+@pytest.mark.parametrize("target", ["../bin/cli.js", "/outside/cli.js", "..\\outside\\cli.js"])
+def test_npm_bin_paths_that_escape_the_repo_do_not_create_cli_roots(tmp_path, target):
+    (tmp_path / "package.json").write_text(json.dumps({"bin": target}), encoding="utf-8")
+    (tmp_path / "cli.js").write_text(
+        'const parser = require("example-vuln");\nparser.parse(process.argv[2]);\n', encoding="utf-8"
+    )
+    result = {"findings": [{"ecosystem": "npm", "package": "example-vuln", "advisory_id": "GHSA-test"}]}
+
+    annotate_sca_reachability(result, tmp_path, CallGraph())
+
+    assert result["findings"][0]["reachability"]["status"] != "package_call_reachable"
 
 
 def test_rubygems_exact_require_and_constant_call_is_route_reachable(tmp_path):

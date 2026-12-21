@@ -3973,3 +3973,15 @@ symbol or prove that a reachable package call triggers it.
   route-or-CLI call-path evidence and does not prove the advisory-listed
   vulnerable symbol was called. The SCA reachability and CLI summary suites
   pass (**102 passed**), with Ruff F checks and `git diff --check` clean.
+
+### npm executable bins in native SCA reachability (2026-12-21)
+
+- Native npm reachability now recognizes a direct top-level dependency call in
+  a file named by the package manifest's `bin` field as a CLI root. Ordinary
+  module-level calls remain unpromoted when the file is not a declared binary;
+  absolute and parent-traversing bin paths are rejected, and a symlinked or
+  malformed root manifest is reported as a skip.
+- Positive CLI-bin and non-bin controls pass with the complete SCA reachability
+  suite (**70 passed**), Ruff F checks, and `git diff --check`. This evidence
+  identifies a reachable package call, not use of an advisory-vulnerable
+  function, and never suppresses the advisory.
