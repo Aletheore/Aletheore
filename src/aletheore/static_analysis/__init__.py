@@ -201,8 +201,9 @@ def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
 
     The exact sink line and a shared CWE are required. Keep the rule-engine
     finding as the primary row and retain Joern or Aletheore graph paths as
-    corroborating evidence; other cross-tool or same-line findings remain
-    independent.
+    corroborating evidence. When only graph engines reach a sink, the first
+    one stays primary and the other engine's path is kept as corroboration;
+    other cross-tool or same-line findings remain independent.
     """
     merged: list[dict] = []
     index_by_sink: dict[tuple[str, int, str], list[int]] = {}
@@ -241,7 +242,12 @@ def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
                 key = (path, line, cwe)
                 for previous_index in index_by_sink.get(key, ()):
                     previous = merged[previous_index]
-                    if is_graph_candidate(previous) != graph_candidate:
+                    # A rule finding and a graph candidate on one sink are one finding; so are two graph engines
+                    # (Joern and Aletheore's own graph) reaching the same sink. Two rules stay separate rows.
+                    previous_graph = is_graph_candidate(previous)
+                    if previous_graph != graph_candidate or (
+                        graph_candidate and previous_graph and previous.get("tool") != finding.get("tool")
+                    ):
                         duplicate_index = previous_index
                         break
                 if duplicate_index is not None:

@@ -170,9 +170,16 @@ def test_inventory_reports_os_walk_errors_instead_of_silently_dropping_directori
 @pytest.mark.skipif(os.name != "posix", reason="deep directory setup uses dirfd syscalls")
 def test_inventory_reports_and_skips_paths_exceeding_os_path_limits(tmp_path):
     (tmp_path / "openapi.json").write_text('{"openapi":"3.0.0","paths":{}}')
+    # Deep enough to pass the platform's path limit (1024 on macOS, 4096 on Linux): 500 levels of "d/"
+    # only exceeded the macOS limit, so on Linux nothing failed to inspect and the test could not pass.
+    try:
+        path_max = os.pathconf(tmp_path, "PC_PATH_MAX")
+    except (AttributeError, OSError, ValueError):
+        path_max = 4096
+    depth = path_max // 2 + 16
     directory_fd = os.open(tmp_path, os.O_RDONLY)
     try:
-        for _ in range(500):
+        for _ in range(depth):
             os.mkdir("d", dir_fd=directory_fd)
             child_fd = os.open("d", os.O_RDONLY, dir_fd=directory_fd)
             os.close(directory_fd)

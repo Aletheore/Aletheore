@@ -1102,7 +1102,7 @@ when started with `--agent`:
   under `aletheore audit` above for why that's a deliberate boundary, not a gap.
 - `aletheore_healthcheck(base_url)` — runs the same GET-only live health check as the CLI and
   persists the result under `.aletheore/healthchecks/`.
-- `aletheore_dast(base_url, ...)` — runs bounded dynamic checks against mapped routes and optionally crawls same-origin pages; persists reports under `.aletheore/dast/`.
+- `aletheore_dast(base_url, ...)` — runs bounded dynamic checks against mapped routes and optionally crawls same-origin pages; persists reports under `.aletheore/dast/`. Loopback targets only unless `ALETHEORE_DAST_ALLOWED_HOSTS`, set in the server's own environment, lists the host; the scanned repository cannot change that list.
 - `aletheore_index()` — builds the local semantic search index, same as `aletheore index`.
 - `aletheore_search_codebase(query, k=10)` — semantic search over the local code index.
 - `aletheore_managed_audit(token=None)` — **not registered by default** (see below). Runs a full

@@ -5912,7 +5912,7 @@ _DOCTOR_SCANNERS: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("trivy", ("trivy",), "see https://trivy.dev/docs/latest/getting-started/installation/"),
     ("pmd", ("pmd",), "see https://docs.pmd-code.org/latest/pmd_userdocs_installation.html"),
     ("bearer", ("bearer",), "see https://docs.bearer.com/reference/installation/"),
-    ("joern", ("joern", "gosrc2cpg"), "see https://docs.joern.io/installation/"),
+    ("joern", ("joern", "joern-parse", "joern-export", "gosrc2cpg"), "see https://docs.joern.io/installation/"),
     ("checkov", ("checkov",), "pipx install checkov"),
     ("prowler", ("prowler",), "pipx install prowler"),
     (

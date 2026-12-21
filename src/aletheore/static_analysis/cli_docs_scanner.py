@@ -67,8 +67,11 @@ def _walk_docs(repo: Path) -> tuple[list[Path], list[str]]:
 
 
 def _cli_specs() -> dict[tuple[str, ...], set[str]]:
-    """Return command paths and inherited long flags from the live Typer app."""
-    from click.core import Group, Option
+    """Return command paths and inherited long flags from the live Typer app.
+
+    Duck-typed on purpose: newer Typer releases build commands on their own vendored copy of Click, so an
+    ``isinstance`` check against ``click.core.Group``/``Option`` silently matches nothing and every example
+    would look unverifiable."""
     from typer.main import get_command
 
     from aletheore.cli import app
@@ -79,9 +82,10 @@ def _cli_specs() -> dict[tuple[str, ...], set[str]]:
     def visit(command, path: tuple[str, ...], inherited: set[str]) -> None:
         flags = set(inherited)
         for param in getattr(command, "params", []):
-            if isinstance(param, Option):
-                flags.update(option for option in (*param.opts, *param.secondary_opts) if option.startswith("--"))
-        if isinstance(command, Group):
+            if getattr(param, "param_type_name", None) == "option":
+                options = (*getattr(param, "opts", ()), *getattr(param, "secondary_opts", ()))
+                flags.update(option for option in options if option.startswith("--"))
+        if isinstance(getattr(command, "commands", None), dict):
             for name, child in sorted(command.commands.items()):
                 visit(child, (*path, name), flags)
         elif path:
