@@ -43,13 +43,27 @@ rules:
       cwe: "CWE-400"
       category: performance
       confidence: LOW
-      fix: "This loop starts one goroutine per item. Bound concurrency with a worker pool or semaphore when the input can be large."
+      fix: "This loop starts one goroutine or errgroup task per item. For large or untrusted collections, use a fixed worker pool, semaphore, or errgroup.SetLimit; verify any existing limit applies to this group."
       references:
         - "https://cwe.mitre.org/data/definitions/400.html"
     message: >
-      This loop starts one goroutine per item. Bound concurrency with a worker
-      pool or semaphore when the input can be large.
-    pattern: |
-      for _, $ITEM := range $ITEMS {
-        go $FUNC($ITEM)
-      }
+      This loop starts one goroutine or errgroup task per item. Bound
+      concurrency with a worker pool, semaphore, or errgroup limit when the
+      input can be large.
+    pattern-either:
+      - pattern: |
+          for _, $ITEM := range $ITEMS {
+            go $FUNC($ITEM)
+          }
+      - patterns:
+          - pattern: $GROUP.Go(...)
+          - pattern-inside: |
+              for _, $ITEM := range $ITEMS {
+                ...
+              }
+      - patterns:
+          - pattern: $GROUP.Go(...)
+          - pattern-inside: |
+              for $ITEM := range $ITEMS {
+                ...
+              }

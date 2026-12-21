@@ -386,9 +386,9 @@ Semgrep findings now retain normalized HIGH/MEDIUM/LOW confidence and rule
 category in AIR 0.16.0; LOW-confidence findings stay non-blocking hints. Scanner output and
 the GitHub scan check show HIGH/MEDIUM/INFO tier counts, and the check wraps
 hint details in a collapsed section. Semgrep's per-rule/file time limit is
-explicitly set to 10 seconds; its JSON timeout and partial-parse errors flow
-into `tools_skipped` with the affected rule and path, so downstream checks can
-report incomplete scans.
+explicitly set to 20 seconds on the current branch; its JSON timeout and
+partial-parse errors flow into `tools_skipped` with the affected rule and path,
+so downstream checks can report incomplete scans.
 
 Semgrep now uses the shared `file_cache.py` content-hash cache for local custom
 rules. The cache key covers the Semgrep version, scanner/cache dependencies,
@@ -4378,9 +4378,12 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 
 - The bounded-concurrency hint now recognizes JavaScript and TypeScript
   `Promise.all`, `allSettled`, `any`, and `race` when used with `.map(...)`, plus
-  Python `asyncio.gather`, `wait`, and `as_completed`. Fixtures exercise each
-  API and retain quiet controls for a concurrency-limited mapper and semaphore.
+  Python `asyncio.gather`, `wait`, and `as_completed`. Go loop fan-out includes
+  both `go` statements and `errgroup.Group.Go`. Fixtures exercise each API and
+  retain quiet controls for a concurrency-limited mapper, semaphore, and
+  sequential Go worker loop.
 - The real Semgrep deterministic-catalog fixture gate passes (**13 passed**).
   This remains a LOW-confidence hint: it does not prove that the input
-  collection is attacker-controlled or large, and it does not resolve aliases
-  of the scheduling APIs.
+  collection is attacker-controlled or large, does not resolve aliases of the
+  scheduling APIs, and requires review when `errgroup.SetLimit` or another
+  concurrency bound may already apply.
