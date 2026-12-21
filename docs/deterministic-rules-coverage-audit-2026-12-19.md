@@ -3507,3 +3507,15 @@ symbol or prove that a reachable package call triggers it.
 - Positive wrapper and mixed-return controls pass. The full graph-taint suite
   passed (**273 passed**); Ruff and `git diff --check` passed. Native
   sanitizer-return summaries now cover five of the 13 supported languages.
+
+### C# and Kotlin graph sanitizer-return summaries (2026-12-21)
+
+- Extended the same conservative proof to C# methods returning framework HTML
+  encoders and Kotlin helpers returning Jsoup-cleaned values. Kotlin argument
+  wrapper nodes are unwrapped before both direct sanitizer checks and resolved
+  helper-call checks.
+- Paired positive and mixed raw/encoded-return controls pass for both
+  languages. The full graph-taint suite passed (**277 passed**); Ruff and
+  `git diff --check` passed. Native HTML sanitizer-return summaries now cover
+  seven of 13 supported languages; PHP, Ruby, and Swift remain for this
+  sanitizer-specific improvement.

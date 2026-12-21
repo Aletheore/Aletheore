@@ -139,6 +139,10 @@ def _csharp_arguments(node):
     return list(arguments.named_children) if arguments is not None else []
 
 
+def _csharp_argument_expression(argument):
+    return argument.named_children[-1] if argument.type == "argument" and argument.named_children else argument
+
+
 def _csharp_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None) -> set[str]:
     names = set(seeds)
     for item in function.assignments:
@@ -163,7 +167,12 @@ def _csharp_tainted_names_at(function: _Function, seeds: set[str], before_byte: 
     return names
 
 
-def _csharp_html_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None) -> set[str]:
+def _csharp_html_tainted_names_at(
+    function: _Function,
+    seeds: set[str],
+    before_byte: int | None = None,
+    sanitized_call_bytes: frozenset[int] = frozenset(),
+) -> set[str]:
     names = set(seeds)
     for item in function.assignments:
         if before_byte is not None and item.start_byte >= before_byte:
@@ -175,13 +184,40 @@ def _csharp_html_tainted_names_at(function: _Function, seeds: set[str], before_b
             if left is None or right is None or left.type != "identifier":
                 continue
             name = _text(function.source, left)
-            if _csharp_is_html_sanitized(right, function.source):
+            if _csharp_is_html_sanitized(right, function.source) or (
+                right.type == "invocation_expression" and right.start_byte in sanitized_call_bytes
+            ):
                 names.discard(name)
             elif _csharp_is_source(right, function.source) or _contains_identifier(right, function.source, names):
                 names.add(name)
             else:
                 names.discard(name)
     return names
+
+
+def _csharp_html_sanitized_return_parameters(function: _Function) -> frozenset[str]:
+    body = function.node.child_by_field_name("body")
+    if body is None:
+        return frozenset()
+    returns = [node for node in _walk(body) if node.type == "return_statement"]
+    if not returns or any(len(node.named_children) != 1 for node in returns):
+        return frozenset()
+    parameters = set()
+    for statement in returns:
+        value = statement.named_children[0]
+        if not _csharp_is_html_sanitized(value, function.source):
+            return frozenset()
+        arguments = _csharp_arguments(value)
+        if not arguments:
+            return frozenset()
+        input_value = _csharp_argument_expression(arguments[0])
+        if input_value.type != "identifier":
+            return frozenset()
+        parameter = _text(function.source, input_value)
+        if parameter not in function.parameters:
+            return frozenset()
+        parameters.add(parameter)
+    return frozenset(parameters) if len(parameters) == 1 else frozenset()
 
 
 def _csharp_is_xss_sink(function: _Function, call, tainted: set[str]) -> bool:
@@ -301,6 +337,28 @@ def _csharp_edge_call(function: _Function, edge: CallEdge):
     return possible[0] if len(possible) == 1 else None
 
 
+def _csharp_sanitized_html_calls(
+    function: _Function,
+    outgoing: dict[tuple[str, str], list[CallEdge]],
+    unique: dict[tuple[str, str], _Function],
+    summaries: dict[tuple[str, str], frozenset[str]],
+) -> frozenset[int]:
+    sanitized: set[int] = set()
+    for edge in outgoing.get(function.key, ()):
+        target_key = (edge.callee_file, edge.callee)
+        target = unique.get(target_key)
+        returned = summaries.get(target_key, frozenset())
+        if target is None or not returned or target.line != edge.callee_line:
+            continue
+        call = _csharp_edge_call(function, edge)
+        if call is None:
+            continue
+        arguments = _csharp_arguments(call)
+        if any(index < len(arguments) for index, parameter in enumerate(target.parameters) if parameter in returned):
+            sanitized.add(call.start_byte)
+    return frozenset(sanitized)
+
+
 def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, endpoints: list[dict]) -> tuple[list[dict], list[dict]]:
     if call_graph is None:
         return [], [{"reason": "Aletheore call graph is unavailable for C# graph-taint analysis"}]
@@ -311,6 +369,11 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
         return [], [{"reason": f"C# graph-taint pass exceeded its {_MAX_CALL_EDGES}-edge limit"}]
     functions, skipped = _csharp_functions(repo_path)
     unique = {key: values[0] for key, values in functions.items() if len(values) == 1}
+    html_return_summaries = {
+        key: summary
+        for key, function in unique.items()
+        if (summary := _csharp_html_sanitized_return_parameters(function))
+    }
     outgoing: dict[tuple[str, str], list[CallEdge]] = {}
     for edge in edges:
         outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
@@ -337,6 +400,9 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
             current, seed_names, html_seed_names, hops = pending.pop()
+            html_sanitized_calls = _csharp_sanitized_html_calls(
+                current, outgoing, unique, html_return_summaries,
+            )
             state = (current.key, seed_names, html_seed_names, root.path, source_line)
             if state in states_seen:
                 continue
@@ -344,7 +410,9 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
             if current.path != root.path or any(hop["file"] != root.path for hop in hops):
                 for sink in current.calls:
                     tainted = _csharp_tainted_names_at(current, set(seed_names), sink.start_byte)
-                    html_tainted = _csharp_html_tainted_names_at(current, set(html_seed_names), sink.start_byte)
+                    html_tainted = _csharp_html_tainted_names_at(
+                        current, set(html_seed_names), sink.start_byte, html_sanitized_calls,
+                    )
                     sql_flow = _csharp_is_sql_sink(current, sink, tainted)
                     ssrf_flow = _csharp_is_ssrf_sink(current, sink, tainted)
                     command_flow = _csharp_is_command_sink(current, sink, tainted)
@@ -396,7 +464,9 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                     continue
                 args = _csharp_arguments(call)
                 tainted = _csharp_tainted_names_at(current, set(seed_names), call.start_byte)
-                html_tainted = _csharp_html_tainted_names_at(current, set(html_seed_names), call.start_byte)
+                html_tainted = _csharp_html_tainted_names_at(
+                    current, set(html_seed_names), call.start_byte, html_sanitized_calls,
+                )
                 transferred = {
                     parameter for index, parameter in enumerate(target.parameters)
                     if index < len(args) and not _csharp_is_sanitized(args[index], current.source)
@@ -405,6 +475,10 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                 html_transferred = {
                     parameter for index, parameter in enumerate(target.parameters)
                     if index < len(args) and not _csharp_is_html_sanitized(args[index], current.source)
+                    and not (
+                        _csharp_argument_expression(args[index]).type == "invocation_expression"
+                        and _csharp_argument_expression(args[index]).start_byte in html_sanitized_calls
+                    )
                     and (_csharp_is_source(args[index], current.source) or _contains_identifier(args[index], current.source, html_tainted))
                 }
                 if transferred:

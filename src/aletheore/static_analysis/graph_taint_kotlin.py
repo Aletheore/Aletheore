@@ -102,6 +102,12 @@ def _kotlin_arguments(call):
     return list(args.named_children) if args is not None else []
 
 
+def _kotlin_argument_expression(argument):
+    if argument.type == "value_argument" and argument.named_children:
+        return argument.named_children[-1]
+    return argument
+
+
 def _kotlin_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None) -> set[str]:
     names = set(seeds)
     for assignment in function.assignments:
@@ -124,13 +130,19 @@ def _kotlin_tainted_names_at(function: _Function, seeds: set[str], before_byte: 
 
 
 def _kotlin_is_html_sanitized(node, source: bytes) -> bool:
+    node = _kotlin_argument_expression(node)
     if node.type != "call_expression":
         return False
     function = node.child_by_field_name("function") or (node.named_children[0] if node.named_children else None)
     return function is not None and is_html_sanitizer("kotlin", _text(source, function))
 
 
-def _kotlin_html_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None) -> set[str]:
+def _kotlin_html_tainted_names_at(
+    function: _Function,
+    seeds: set[str],
+    before_byte: int | None = None,
+    sanitized_call_bytes: frozenset[int] = frozenset(),
+) -> set[str]:
     names = set(seeds)
     for assignment in function.assignments:
         if before_byte is not None and assignment.start_byte >= before_byte:
@@ -144,13 +156,45 @@ def _kotlin_html_tainted_names_at(function: _Function, seeds: set[str], before_b
         if left is None:
             continue
         name = _text(function.source, left)
-        if _kotlin_is_html_sanitized(right, function.source):
+        if _kotlin_is_html_sanitized(right, function.source) or (
+            right.type == "call_expression" and right.start_byte in sanitized_call_bytes
+        ):
             names.discard(name)
         elif _kotlin_is_source(right, function.source) or _contains_identifier(right, function.source, names):
             names.add(name)
         else:
             names.discard(name)
     return names
+
+
+def _kotlin_html_sanitized_return_parameters(function: _Function) -> frozenset[str]:
+    body = next((child for child in function.node.children if child.type == "function_body"), None)
+    if body is None:
+        return frozenset()
+    direct = [node for node in body.named_children if node.type == "call_expression"]
+    returns = [node for node in _walk(body) if node.type == "return_expression"]
+    values = direct if len(direct) == 1 and not returns else []
+    for statement in returns:
+        if len(statement.named_children) != 1:
+            return frozenset()
+        values.append(statement.named_children[0])
+    if not values:
+        return frozenset()
+    parameters = set()
+    for value in values:
+        if not _kotlin_is_html_sanitized(value, function.source):
+            return frozenset()
+        arguments = _kotlin_arguments(value)
+        if not arguments:
+            return frozenset()
+        value_argument = _kotlin_argument_expression(arguments[0])
+        if value_argument.type != "identifier":
+            return frozenset()
+        parameter = _text(function.source, value_argument)
+        if parameter not in function.parameters:
+            return frozenset()
+        parameters.add(parameter)
+    return frozenset(parameters) if len(parameters) == 1 else frozenset()
 
 
 def _kotlin_is_xss_sink(function: _Function, call, tainted: set[str]) -> bool:
@@ -218,6 +262,28 @@ def _kotlin_edge_call(function: _Function, edge: CallEdge):
     return possible[0] if len(possible) == 1 else None
 
 
+def _kotlin_sanitized_html_calls(
+    function: _Function,
+    outgoing: dict[tuple[str, str], list[CallEdge]],
+    unique: dict[tuple[str, str], _Function],
+    summaries: dict[tuple[str, str], frozenset[str]],
+) -> frozenset[int]:
+    sanitized: set[int] = set()
+    for edge in outgoing.get(function.key, ()):
+        target_key = (edge.callee_file, edge.callee)
+        target = unique.get(target_key)
+        returned = summaries.get(target_key, frozenset())
+        if target is None or not returned or target.line != edge.callee_line:
+            continue
+        call = _kotlin_edge_call(function, edge)
+        if call is None:
+            continue
+        arguments = _kotlin_arguments(call)
+        if any(index < len(arguments) for index, parameter in enumerate(target.parameters) if parameter in returned):
+            sanitized.add(call.start_byte)
+    return frozenset(sanitized)
+
+
 def _kotlin_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
     if _kotlin_call_name(call, function.source) not in _KOTLIN_SQL_SINKS:
         return False
@@ -260,6 +326,11 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
         return [], [{"reason": f"Kotlin graph-taint pass exceeded its {_MAX_CALL_EDGES}-edge limit"}]
     functions, skipped = _kotlin_functions(repo_path)
     unique = {key: values[0] for key, values in functions.items() if len(values) == 1}
+    html_return_summaries = {
+        key: summary
+        for key, function in unique.items()
+        if (summary := _kotlin_html_sanitized_return_parameters(function))
+    }
     outgoing: dict[tuple[str, str], list[CallEdge]] = {}
     for edge in edges:
         outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
@@ -286,6 +357,9 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
             current, seed_names, html_seed_names, hops = pending.pop()
+            html_sanitized_calls = _kotlin_sanitized_html_calls(
+                current, outgoing, unique, html_return_summaries,
+            )
             state = (current.key, seed_names, html_seed_names, root.path, source_line)
             if state in states_seen:
                 continue
@@ -293,7 +367,9 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
             if current.path != root.path or any(hop["file"] != root.path for hop in hops):
                 for sink in current.calls:
                     tainted = _kotlin_tainted_names_at(current, set(seed_names), sink.start_byte)
-                    html_tainted = _kotlin_html_tainted_names_at(current, set(html_seed_names), sink.start_byte)
+                    html_tainted = _kotlin_html_tainted_names_at(
+                        current, set(html_seed_names), sink.start_byte, html_sanitized_calls,
+                    )
                     sql_flow = _kotlin_is_sql_sink(current, sink, tainted)
                     ssrf_flow = _kotlin_is_ssrf_sink(current, sink, tainted)
                     command_flow = _kotlin_is_command_sink(current, sink, tainted)
@@ -348,7 +424,9 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                     continue
                 args = _kotlin_arguments(call)
                 tainted = _kotlin_tainted_names_at(current, set(seed_names), call.start_byte)
-                html_tainted = _kotlin_html_tainted_names_at(current, set(html_seed_names), call.start_byte)
+                html_tainted = _kotlin_html_tainted_names_at(
+                    current, set(html_seed_names), call.start_byte, html_sanitized_calls,
+                )
                 transferred = {
                     parameter for index, parameter in enumerate(target.parameters)
                     if index < len(args) and (_kotlin_is_source(args[index], current.source) or _contains_identifier(args[index], current.source, tainted))
@@ -356,6 +434,10 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                 html_transferred = {
                     parameter for index, parameter in enumerate(target.parameters)
                     if index < len(args) and not _kotlin_is_html_sanitized(args[index], current.source)
+                    and not (
+                        _kotlin_argument_expression(args[index]).type == "call_expression"
+                        and _kotlin_argument_expression(args[index]).start_byte in html_sanitized_calls
+                    )
                     and (_kotlin_is_source(args[index], current.source) or _contains_identifier(args[index], current.source, html_tainted))
                 }
                 if transferred:

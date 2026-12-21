@@ -1931,6 +1931,55 @@ def test_csharp_graph_taint_keeps_html_encoded_htmlstring_constructor_quiet(tmp_
     assert findings == []
 
 
+def test_csharp_graph_taint_uses_unique_html_sanitizer_return_summary(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public object Handler(HttpRequest request) { return View.Render(Encoder.Safe(request.Query["name"].ToString())); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Encoder.cs").write_text(
+        'class Encoder { public static string Safe(string value) { return System.Net.WebUtility.HtmlEncode(value); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "View.cs").write_text(
+        'class View { public static object Render(string value) { return Html.Raw("<p>" + value + "</p>"); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/hello"}],
+    )
+
+    assert skipped == []
+    assert findings == []
+
+
+def test_csharp_graph_taint_keeps_mixed_html_sanitizer_return_tainted(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public object Handler(HttpRequest request) { return View.Render(Encoder.Safe(request.Query["name"].ToString(), true)); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Encoder.cs").write_text(
+        'class Encoder { public static string Safe(string value, bool trusted) { '
+        'if (trusted) return System.Net.WebUtility.HtmlEncode(value); return value; } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "View.cs").write_text(
+        'class View { public static object Render(string value) { return Html.Raw("<p>" + value + "</p>"); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/hello"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "csharp-graph-cross-file-reflected-xss"
+    assert finding["path"] == "View.cs"
+
+
 def test_csharp_html_encoding_does_not_hide_separate_cross_file_sql_taint(tmp_path):
     (tmp_path / "Controller.cs").write_text(
         'class Controller { public void Handler(HttpRequest request) { Db.Run(System.Net.WebUtility.HtmlEncode(request.Query["name"].ToString())); } }\n',
@@ -3499,6 +3548,43 @@ def test_kotlin_graph_taint_keeps_jsoup_clean_webview_html_quiet(tmp_path):
 
     assert findings == []
     assert skipped == []
+
+
+def test_kotlin_graph_taint_uses_unique_html_sanitizer_return_summary(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(value: String) { Db.render(Db.safe(value)) } }\n',
+        'object Db { fun safe(value: String): String = Jsoup.clean(value, Safelist.basic())\n'
+        'fun render(value: String) { webView.loadData(value, "text/html", "UTF-8") } }\n',
+    )
+
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        repo, build_call_graph(repo, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/render/{value}"}],
+    )
+
+    assert skipped == []
+    assert findings == []
+
+
+def test_kotlin_graph_taint_keeps_mixed_html_sanitizer_return_tainted(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(value: String) { Db.render(Db.safe(value, true)) } }\n',
+        'object Db { fun safe(value: String, trusted: Boolean): String { '
+        'if (trusted) return Jsoup.clean(value, Safelist.basic()); return value }\n'
+        'fun render(value: String) { webView.loadData(value, "text/html", "UTF-8") } }\n',
+    )
+
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        repo, build_call_graph(repo, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/render/{value}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "kotlin-graph-cross-file-reflected-xss"
+    assert finding["path"] == "Db.kt"
 
 
 def test_kotlin_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
