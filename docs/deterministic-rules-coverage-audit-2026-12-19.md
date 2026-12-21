@@ -3272,3 +3272,26 @@ symbol or prove that a reachable package call triggers it.
   Ruff and `git diff --check` passed. This is fixture evidence, not held-out
   precision; custom redirect wrappers, aliases, and explicit origin-allowlist
   proofs remain outside this candidate model.
+
+### Aletheore-native JavaScript and TypeScript cross-file open redirect (2026-12-21)
+
+- The JavaScript/TypeScript graph-taint pass now follows request-derived route
+  input through resolved helpers into `res.redirect(...)` and browser
+  `location` assignments. Findings carry CWE-601 and map to the CLI
+  `request-input-to-open-redirect` category. Semgrep still covers direct
+  single-file patterns and additional syntax forms.
+- Positive tests cover Express-style response redirects and browser location
+  writes; a fixed local redirect is a safe control. The complete graph-taint
+  module passed (**235 passed**); Ruff and `git diff --check` passed. This is
+  fixture evidence, not held-out precision; custom wrappers, aliases, and
+  origin-allowlist proofs remain outside the model.
+
+### Aletheore-native Go cross-file open redirect (2026-12-21)
+
+- The Go graph-taint pass follows request query input through a resolved helper
+  into the URL argument of `http.Redirect`. Findings carry CWE-601 and the CLI
+  `request-input-to-open-redirect` category.
+- A route-to-redirect integration case and a fixed local destination control
+  pass. The complete graph-taint module passed (**237 passed**); Ruff and
+  `git diff --check` passed. Aliased `net/http` imports and custom redirect
+  wrappers remain outside this bounded model; this is not held-out precision.

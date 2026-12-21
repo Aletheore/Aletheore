@@ -845,6 +845,50 @@ def test_javascript_graph_xss_is_integrated_into_cli_dataflow_paths(tmp_path):
     assert path["category"] == "request-input-to-xss"
 
 
+@pytest.mark.parametrize(
+    "helper", [
+        'function sendNext(url) { res.redirect(url); }\nmodule.exports = { sendNext };\n',
+        'function sendNext(url) { window.location.href = url; }\nmodule.exports = { sendNext };\n',
+    ],
+)
+def test_javascript_graph_follows_request_input_to_cross_file_open_redirect(tmp_path, helper):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { sendNext } = require("./db");\nfunction handler(req) { sendNext(req.query.next); }\n',
+        helper,
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, [{"file": "app.js", "handler": "handler", "path": "/next"}],
+        repo, build_call_graph(repo, ["javascript"]),
+    )
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "javascript-graph-cross-file-open-redirect"
+    assert finding["cwe"] == ["CWE-601"]
+    path, = evidence["dataflow_paths"]
+    assert path["category"] == "request-input-to-open-redirect"
+
+
+def test_javascript_graph_keeps_fixed_local_redirect_quiet(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { sendNext } = require("./db");\nfunction handler(req) { sendNext(req.query.next); }\n',
+        'function sendNext(url) { res.redirect("/dashboard"); }\nmodule.exports = { sendNext };\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, [{"file": "app.js", "handler": "handler", "path": "/next"}],
+        repo, build_call_graph(repo, ["javascript"]),
+    )
+
+    assert evidence["findings"] == []
+
+
 def test_javascript_browser_graph_xss_is_integrated_without_server_routes(tmp_path):
     repo = _js_repo(
         tmp_path, ".js",
@@ -1992,6 +2036,44 @@ def test_go_graph_xss_is_integrated_into_cli_dataflow(tmp_path):
     assert finding["rule_id"] == "go-graph-cross-file-reflected-xss"
     path, = evidence["dataflow_paths"]
     assert path["category"] == "request-input-to-xss"
+
+
+def test_go_graph_follows_request_input_to_cross_file_open_redirect(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import ("net/http"; "example.test/app/db")\n'
+        'func Handler(w http.ResponseWriter, r *http.Request) { db.Redirect(w, r.URL.Query().Get("next")) }\n',
+        'import "net/http"\n'
+        'func Redirect(w http.ResponseWriter, destination string) { http.Redirect(w, nil, destination, http.StatusFound) }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "api.go", "handler": "Handler", "path": "/next"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["go"]))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "go-graph-cross-file-open-redirect"
+    assert finding["cwe"] == ["CWE-601"]
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-open-redirect"
+
+
+def test_go_graph_keeps_fixed_local_redirect_quiet(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import ("net/http"; "example.test/app/db")\n'
+        'func Handler(w http.ResponseWriter, r *http.Request) { db.Redirect(w, r.URL.Query().Get("next")) }\n',
+        'import "net/http"\n'
+        'func Redirect(w http.ResponseWriter, destination string) { http.Redirect(w, nil, "/dashboard", http.StatusFound) }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/next"}],
+    )
+
+    assert findings == []
+    assert skipped == []
 
 
 def _php_repo(tmp_path: Path, handler: str, helper: str) -> Path:

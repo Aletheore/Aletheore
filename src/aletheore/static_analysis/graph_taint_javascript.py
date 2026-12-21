@@ -338,6 +338,28 @@ def _js_path_traversal_sink(function: _Function, call, tainted: set[str]) -> boo
     ) and (_js_is_source(path, function.source) or _contains_identifier(path, function.source, tainted))
 
 
+def _js_open_redirect_sink(function: _Function, node, tainted: set[str]) -> bool:
+    """Recognize request-tainted Express redirects and browser location writes."""
+    if node.type == "call_expression":
+        qualified = _text(function.source, node.child_by_field_name("function")).casefold()
+        if qualified.rsplit(".", 1)[-1] != "redirect" or "." not in qualified:
+            return False
+        positional, keywords = _call_arguments(node, function.source)
+        destination = positional[0] if positional else keywords.get("url") or keywords.get("path")
+    elif node.type == "assignment_expression":
+        left = node.child_by_field_name("left")
+        right = node.child_by_field_name("right")
+        target = _text(function.source, left).replace(" ", "").casefold() if left is not None else ""
+        if target not in {"location", "location.href", "window.location", "window.location.href", "document.location", "document.location.href"}:
+            return False
+        destination = right
+    else:
+        return False
+    return destination is not None and (
+        _js_is_source(destination, function.source) or _contains_identifier(destination, function.source, tainted)
+    )
+
+
 def find_javascript_graph_sql_candidates(
     repo_path: Path,
     call_graph: CallGraph | None,
@@ -401,7 +423,8 @@ def find_javascript_graph_sql_candidates(
                     path_tainted = _js_path_tainted_names_at(current, set(seeds), sink.start_byte)
                     path_flow = is_call and _js_path_traversal_sink(current, sink, path_tainted)
                     xss_flow = _js_xss_sink(current, sink, html_tainted)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow:
+                    redirect_flow = _js_open_redirect_sink(current, sink, tainted)
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow:
                         continue
                     sink_line = sink.start_point[0] + 1
                     rule_id = (
@@ -409,7 +432,8 @@ def find_javascript_graph_sql_candidates(
                         if ssrf_flow else "javascript-graph-cross-file-command-injection"
                         if command_flow else "javascript-graph-cross-file-path-traversal"
                         if path_flow else "javascript-graph-cross-file-reflected-xss"
-                        if xss_flow else "javascript-graph-cross-file-sql-injection"
+                        if xss_flow else "javascript-graph-cross-file-open-redirect"
+                        if redirect_flow else "javascript-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, sink_line, root.path, source_line, rule_id)
                     if identity in seen:
@@ -422,10 +446,11 @@ def find_javascript_graph_sql_candidates(
                             if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
                             if command_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
                             if path_flow else "Request input may reach an HTML response through a resolved cross-file call path"
-                            if xss_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                            if xss_flow else "Request input may reach a redirect destination through a resolved cross-file call path"
+                            if redirect_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-89"], "confidence": "LOW", "hint": True,
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-89"], "confidence": "LOW", "hint": True,
                         "evidence_type": "internal_graph_taint_candidate", "request_input_flow": True,
                         "path": current.path, "line": sink_line,
                         "message": (
@@ -433,7 +458,8 @@ def find_javascript_graph_sql_candidates(
                             if ssrf_flow else "Request-derived JavaScript/TypeScript input reaches shell execution through Aletheore's resolved cross-file call graph; use execFile with an argument array and no shell."
                             if command_flow else "Request-derived JavaScript/TypeScript input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
                             if path_flow else "Request-derived JavaScript/TypeScript input reaches an HTML response through Aletheore's resolved cross-file call graph; escape for HTML or sanitize markup with a maintained context-aware sanitizer."
-                            if xss_flow else "Request-derived JavaScript/TypeScript input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters."
+                            if xss_flow else "Request-derived JavaScript/TypeScript input reaches a redirect destination through Aletheore's resolved cross-file call graph; accept only local paths or validate against an explicit origin allowlist."
+                            if redirect_flow else "Request-derived JavaScript/TypeScript input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters."
                         ),
                         "flow_source": {"file": root.path, "line": source_line}, "flow_hops": list(path),
                     })
