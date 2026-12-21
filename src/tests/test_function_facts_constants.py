@@ -68,3 +68,16 @@ def test_fold_module_attribute_and_raise_message(tmp_path: Path):
     fn = FunctionFacts("api/users.py", "f", 1, 3, "def f()", raises=(Raise(2, "HTTPException", "strings.USERNAME_TAKEN", "400"),))
     out = apply_to_facts([FileFacts("api/users.py", "python", (fn,))], t)[0].functions[0]
     assert out.raises[0].message == "user with this username already exists"
+
+
+def test_a_quoted_number_or_flag_keeps_its_quotes_in_the_constants_card():
+    from aletheore.function_facts.constants import ConstantTable, attach_constant_cards
+    from aletheore.function_facts.model import FileFacts
+
+    table = ConstantTable(
+        by_file={"c.py": {"CODE": '"123"', "FLAG": '"true"', "LIMIT": "50", "ON": "true"}},
+        lines={("c.py", "CODE"): 1, ("c.py", "FLAG"): 2, ("c.py", "LIMIT"): 3, ("c.py", "ON"): 4},
+    )
+    (card,) = attach_constant_cards([FileFacts("c.py", "python", (), ())], table)[0].types
+    shown = {f.name: f.default for f in card.fields}
+    assert shown == {"CODE": "'123'", "FLAG": "'true'", "LIMIT": "50", "ON": "true"}

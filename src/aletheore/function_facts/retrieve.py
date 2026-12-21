@@ -265,8 +265,11 @@ _VALUE_CACHE: dict = {}
 def _value_lines(repo: Path) -> list[tuple]:
     """(type, field, token set) for every configuration value, template key, enum member and named constant."""
     types = load_types(repo)
-    key = (id(types), len(types))
-    if key not in _VALUE_CACHE:
+    key = str(Path(repo).resolve())
+    cached = _VALUE_CACHE.get(key)
+    # Keep the list the lines were built from and compare identity, not id(): an id can be reused by another repo's list
+    # once the first is freed, which would serve one repository's lines for another.
+    if cached is None or cached[0] is not types:
         _VALUE_CACHE.clear()
         lines = []
         for t in types:
@@ -277,8 +280,8 @@ def _value_lines(repo: Path) -> list[tuple]:
                     toks = set(tokens(f"{f.name} {f.default or ''}")) | {x for x in tokens(t.name) if t.kind == "enum"}
                     if toks:
                         lines.append((t, f, toks))
-        _VALUE_CACHE[key] = lines
-    return _VALUE_CACHE[key]
+        _VALUE_CACHE[key] = (types, lines)
+    return _VALUE_CACHE[key][1]
 
 
 def rank_value_lines(question: str, repo: Path, k: int = 24, min_score: float = 2.2) -> list[tuple]:

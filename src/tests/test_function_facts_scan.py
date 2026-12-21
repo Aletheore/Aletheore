@@ -126,3 +126,28 @@ def test_pool_and_serial_paths_give_the_same_facts(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("ALETHEORE_FACTS_WORKERS", "3")
     scan.refresh(tmp_path, build_call_graph(tmp_path))
     assert store.load(tmp_path) == serial and len(serial) == 45
+
+
+def test_the_facts_pack_is_built_only_by_the_branches_that_use_it(tmp_path: Path, monkeypatch):
+    from aletheore import tool_router
+    from aletheore.tool_router import Route
+
+    calls = []
+    monkeypatch.setattr(tool_router, "_facts_pack", lambda question, repo: calls.append(question) or "PACK")
+    # An open-ended question with no file to anchor it, asked without semantic search, ends in the low-confidence reply: no pack.
+    monkeypatch.setattr(
+        tool_router, "route",
+        lambda question, target, paths: Route("low", reason="needs a file path", tool="aletheore_imports"),
+    )
+    evidence = {"repository": {"modules": []}}
+    question = "explain how every part of the whole application hangs together at a high level today"
+    result = tool_router.answer(question, None, evidence, tmp_path)
+    assert result["confidence"] == "low" and calls == []
+
+    # With nothing else to answer from, the pack is the answer, and it is built once.
+    monkeypatch.setattr(
+        tool_router, "route",
+        lambda question, target, paths: Route("none", reason=tool_router._NO_INTENT_REASON),
+    )
+    result = tool_router.answer("how does the user update flow work in this project", None, evidence, tmp_path)
+    assert result["answer"] == "PACK" and len(calls) == 1

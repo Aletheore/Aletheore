@@ -61,3 +61,10 @@ def test_not_shown_statements_are_never_flagged(tmp_path: Path):
 def test_no_index_means_no_symbol_or_status_judgements(tmp_path: Path):
     (tmp_path / "a.py").write_text("x = 1\n")
     assert _kinds("`whatever()` returns status 500; see a.py:1 and b.py:1.", tmp_path) == ["missing_file"]
+
+
+def test_a_citation_past_the_last_line_of_a_newline_terminated_file_is_flagged(tmp_path: Path):
+    # users.py has five lines and ends with a newline: the newline closes line 5, it does not open a line 6.
+    repo = _repo(tmp_path)
+    assert _kinds("See app/users.py:6 for the guard.", repo) == ["bad_line"]
+    assert _kinds("See app/users.py:5 for the guard.", repo) == []

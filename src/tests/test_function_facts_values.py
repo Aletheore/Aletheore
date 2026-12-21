@@ -139,3 +139,26 @@ def test_java_and_csharp_static_final_constants_are_already_fields():
     cs = 'class C { public const int Max = 5; public static readonly string Name = "x"; }\n'
     (c,) = _types("C.cs", cs)
     assert {f.name: f.default for f in c.fields} == {"Max": "5", "Name": '"x"'}
+
+
+def test_the_value_cache_never_serves_one_repository_the_lines_of_another(tmp_path: Path, monkeypatch):
+    from aletheore.function_facts.model import FieldFacts, TypeFacts
+
+    def types_with(name: str):
+        return [TypeFacts("a.py", "config", "value", 1, (FieldFacts(f"config.{name}", "", (), "1", 1),))]
+
+    per_repo = {"a": types_with("alpha"), "b": types_with("beta")}
+    current = {"repo": "a"}
+    monkeypatch.setattr(retrieve, "load_types", lambda repo: list(per_repo[current["repo"]]))
+    retrieve._VALUE_CACHE.clear()
+    # Force the collision a freed list's reused id() would cause: every list reports the same id.
+    monkeypatch.setattr(retrieve, "id", lambda obj: 1, raising=False)
+
+    def names(repo_key: str) -> set[str]:
+        current["repo"] = repo_key
+        return {f.name for _, f, _ in retrieve._value_lines(tmp_path / repo_key)}
+
+    # load_types hands back a fresh list on every call here, so a cache keyed by id() could match a stale entry.
+    assert names("a") == {"config.alpha"}
+    assert names("b") == {"config.beta"}
+    assert names("a") == {"config.alpha"}

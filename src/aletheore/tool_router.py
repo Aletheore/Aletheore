@@ -723,7 +723,14 @@ def answer(
     # An explicit target that did not resolve must not quietly turn into a repo-wide search: the low-confidence reply below tells
     # the caller its file was not recognised.
     target_dropped = bool(target) and decision.target is None
-    facts_pack = _facts_pack(question, repo_path) if open_ended and not target_dropped else None
+    # Rendering the pack loads every indexed function, and only two branches below use it: build it on first use.
+    facts_memo: list[str | None] = []
+
+    def facts_pack() -> str | None:
+        if not facts_memo:
+            facts_memo.append(_facts_pack(question, repo_path) if open_ended and not target_dropped else None)
+        return facts_memo[0]
+
     if semantic and open_ended and not target_dropped:
         hits, unavailable = _semantic_answer(question, repo_path, search, allow_hosted)
         if hits:
@@ -733,7 +740,7 @@ def answer(
             return {
                 "routed_to": "aletheore_search_codebase",
                 "confidence": "low" if keyword_only else "medium",
-                **({"function_facts": facts_pack} if facts_pack else {}),
+                **({"function_facts": pack} if (pack := facts_pack()) else {}),
                 "answer": hits,
                 "note": (
                     "keyword matches only: the semantic index is incomplete or unreadable, so these are not ranked by meaning; "
@@ -744,11 +751,11 @@ def answer(
             }
         if unavailable:
             result["next"] = unavailable
-    if facts_pack and decision.confidence == "none":
+    if decision.confidence == "none" and (pack := facts_pack()):
         return {
             "routed_to": "aletheore_explain",
             "confidence": "medium",
-            "answer": facts_pack,
+            "answer": pack,
             "note": "from static analysis of the indexed code, not a model; call aletheore_explain on a function for its full card",
         }
     if decision.confidence == "none":

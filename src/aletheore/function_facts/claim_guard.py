@@ -85,7 +85,9 @@ def check_answer(answer: str, repo: Path) -> list[Violation]:
             if path is None:
                 add("missing_file", m.group(0), f"{cited} is not a file in the repository")
                 continue
-            lines = path.read_bytes().count(b"\n") + 1
+            data = path.read_bytes()
+            # A final newline ends the last line; it does not start another one.
+            lines = data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0)
             if start < 1 or end > lines or end < start:
                 add("bad_line", m.group(0), f"{cited} has {lines} lines")
         if not functions:

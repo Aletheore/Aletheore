@@ -26,7 +26,7 @@ _PHRASES = {
 _STATUS_HOLDERS = {"httpstatus", "httpstatuscode", "httpstatuscodes", "statuscodes", "status", "http", "statuscode", "codes", "response", "httpresponse"}
 
 _ASSIGN = re.compile(
-    r"^(?P<indent>[ \t]*)(?P<pre>(?:[\w$<>\[\],.?*&:@]+\s+)*?)(?P<name>[A-Za-z_$][\w$]*)\s*(?::\s*[^=]+?)?\s*=(?!=)\s*(?P<val>.+?)\s*;?\s*$"
+    r"^(?P<indent>[ \t]*)(?P<pre>(?:[\w$\x3c\x3e\[\],.?*&:@]+\s+)*?)(?P<name>[A-Za-z_$][\w$]*)\s*(?::\s*[^=]+?)?\s*=(?!=)\s*(?P<val>.+?)\s*;?\s*$"
 )
 _DEFINE = re.compile(r"^\s*#\s*define\s+([A-Za-z_]\w*)\s+(.+?)\s*$")
 _CLASS = re.compile(r"^\s*(?:[\w@()\"',.\s]*?\s)?(?:class|interface|object|struct|enum|trait|impl|module)\s+([A-Za-z_]\w*)")
@@ -245,10 +245,12 @@ def attach_constant_cards(files: list[FileFacts], table: ConstantTable, min_cons
 
     out: list[FileFacts] = []
     for f in files:
-        consts = [(n, lit, table.lines.get((f.file, n), 0)) for n, raw in table.by_file.get(f.file, {}).items() if (lit := _literal(raw)) is not None]
+        # A quoted value stays a string ("123" and "true" are text, not a number or a flag), so its quotes are kept.
+        consts = [(n, lit, table.lines.get((f.file, n), 0), bool(_STR.match(raw.strip())))
+                  for n, raw in table.by_file.get(f.file, {}).items() if (lit := _literal(raw)) is not None]
         if len(consts) >= min_constants and not any(t.kind == "constants" for t in f.types):
             consts.sort(key=lambda c: c[2])
-            fields = tuple(FieldFacts(n, "", (), repr(v) if not v.lstrip("-").isdigit() and v not in ("true", "false") else v, ln) for n, v, ln in consts[:cap])
+            fields = tuple(FieldFacts(n, "", (), repr(v) if is_text else v, ln) for n, v, ln, is_text in consts[:cap])
             card = TypeFacts(f.file, Path(f.file).name, "constants", consts[0][2], fields, end_line=consts[-1][2], truncated=max(0, len(consts) - cap))
             f = replace(f, types=(*f.types, card))
         out.append(f)

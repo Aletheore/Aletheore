@@ -21,6 +21,11 @@
   ],
   "words": [
     "Alamofire",
+    "callees",
+    "dataclasses",
+    "getattr",
+    "jbuilder",
+    "rescan",
     "clikt",
     "cxxopts",
     "kotlinpoet",
