@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import time
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -31,6 +32,9 @@ _SKIP_DIRS = {".git"}
 _MAX_ARTIFACTS = 400
 _MAX_FILE_BYTES = 512 * 1024 * 1024
 _PROBE_TIMEOUT_SECONDS = 60
+# The whole stage's budget. Without it a hostile repository with 400 binaries that each hang the parser could
+# hold a scan for 400 x 60 s / 4 workers, about 100 minutes; artifacts left when it runs out are reported.
+_TOTAL_BUDGET_SECONDS = 600
 _WORKERS = 4
 _HEAD_BYTES = 1_048_576 + 64
 _STRONG = {"download-and-run", "decode-and-run", "reverse-shell", "persistence"}
@@ -225,8 +229,14 @@ def check_binary_artifacts(repo_path: Path) -> dict:
     if skipped:
         findings.append(_finding(f"{len(skipped)} binary artifacts", "limit", f"{len(skipped)} more binary artifacts were not analyzed (limit {_MAX_ARTIFACTS}), starting with {skipped[0]}.", "MEDIUM", cwe="CWE-1050"))
 
+    deadline = time.monotonic() + _TOTAL_BUDGET_SECONDS
+    out_of_time: list[str] = []
+
     def analyze(item: tuple[Path, str]) -> list[dict]:
         path, relative = item
+        if time.monotonic() > deadline:
+            out_of_time.append(relative)
+            return []
         facts, error = _run_probe(path, relative)
         if facts is None:
             record_unreadable(path, f"binary analysis failed: {error}")
@@ -252,9 +262,21 @@ def check_binary_artifacts(repo_path: Path) -> dict:
     with ThreadPoolExecutor(max_workers=_WORKERS) as pool:
         for result in pool.map(analyze, candidates):
             findings.extend(result)
-    output = {"checked": True, "reason": None, "findings": findings, "artifacts_analyzed": len(candidates)}
+    if out_of_time:
+        out_of_time.sort()
+        findings.append(_finding(
+            f"{len(out_of_time)} binary artifacts", "limit",
+            f"{len(out_of_time)} binary artifacts were not analyzed because the {_TOTAL_BUDGET_SECONDS}s stage budget ran out, starting with {out_of_time[0]}.",
+            "MEDIUM", cwe="CWE-1050",
+        ))
+    output = {"checked": True, "reason": None, "findings": findings, "artifacts_analyzed": len(candidates) - len(out_of_time)}
+    reasons = []
     if skipped:
-        output["tools_skipped"] = [f"binary_artifacts: stopped after {_MAX_ARTIFACTS} artifacts"]
+        reasons.append(f"binary_artifacts: stopped after {_MAX_ARTIFACTS} artifacts")
+    if out_of_time:
+        reasons.append(f"binary_artifacts: {len(out_of_time)} artifacts left when the {_TOTAL_BUDGET_SECONDS}s budget ran out")
+    if reasons:
+        output["tools_skipped"] = reasons
     return output
 
 

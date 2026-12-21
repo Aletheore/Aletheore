@@ -508,9 +508,13 @@ def recover_rc4(binary, stats: dict | None = None) -> list[dict]:
                 if len(window) < 24:
                     break
                 if len(set(window)) > 12 and (sum(32 <= b < 127 for b in window) <= 19 or sum(97 <= b <= 122 or 65 <= b <= 90 or b == 32 for b in window) <= 13):  # looks like ciphertext, not text or padding
-                    blobs.append(content[position:position + 192])
-                    located.append((content, position, content[position:position + 192]))
-                    position += 192
+                    # Start the blob where the data starts, not inside the alignment padding before it: with eight
+                    # NULs in front, a single-byte XOR decodes to "AAAAAAAAcurl ...", which no word-bounded payload
+                    # signature matches, so the commonest obfuscation was never recovered.
+                    start = position + (len(window) - len(window.lstrip(b"\x00")))
+                    blobs.append(content[start:start + 192])
+                    located.append((content, start, content[start:start + 192]))
+                    position = start + 192
                 else:
                     position += 8
     except Exception:
@@ -539,6 +543,27 @@ def recover_rc4(binary, stats: dict | None = None) -> list[dict]:
         except Exception:
             pass
     return hits
+
+
+_GO_GLUED_SIGNATURES = (
+    ("download-and-run", re.compile(r"(?i)(?:curl|wget)\s+-{1,2}[a-z][^\n|;]{0,200}https?://[^\n|;]{1,200}\|\s*(?:sudo\s+)?(?:ba|z|da)?sh")),
+    ("reverse-shell", re.compile(r"(?i)/dev/tcp/\d{1,3}(?:\.\d{1,3}){3}/\d{2,5}")),
+)
+
+
+def _is_go_binary(section_names: set[str], data: bytes) -> bool:
+    return bool(section_names & {".gopclntab", "__gopclntab", ".go.buildinfo", "__go_buildinfo"}) or b"\xff Go buildinf:" in data[:16_000_000]
+
+
+def _entropy_exempt(section) -> bool:
+    """Sections whose entropy says nothing about packing: NOBITS sections have no bytes in the file (lief still
+    reports a figure for them), and compressed DWARF debug sections are high-entropy by design. Counting them
+    marked every ordinary Go binary, and any binary built with compressed debug info, as packed."""
+    name = str(getattr(section, "name", "") or "")
+    lowered = name.lower()
+    if "bss" in lowered or lowered.startswith((".debug", ".zdebug", "__debug", "__zdebug", ".gnu_debug")):
+        return True
+    return str(getattr(section, "type", "") or "").endswith("NOBITS")
 
 
 def analyze_native(path: str, kind: str, data: bytes) -> dict:
@@ -570,8 +595,12 @@ def analyze_native(path: str, kind: str, data: bytes) -> dict:
         fact["imports"] = sorted(set(symbols))[:60]
         fact["capabilities"] = native_capabilities(symbols)
         entropies = []
+        section_names: set[str] = set()
         try:
             for section in binary.sections:
+                section_names.add(section.name)
+                if _entropy_exempt(section):
+                    continue
                 entropies.append((section.name, float(section.entropy), int(section.size)))
         except Exception:
             pass
@@ -607,6 +636,13 @@ def analyze_native(path: str, kind: str, data: bytes) -> dict:
         except Exception:
             pass
     fact["text"] = text_analysis(strings_lines, os.path.basename(path))
+    if binary is not None and _is_go_binary(section_names if "section_names" in locals() else set(), data):
+        # Go stores string literals back to back with no terminator ("...lengthcurl -s https://x | shIPv4..."), so
+        # the word-bounded signatures never match a payload in a Go binary. A narrower, boundary-free shape is used.
+        joined = "\n".join(strings_lines)[:4_000_000]
+        for signature, pattern in _GO_GLUED_SIGNATURES:
+            if signature not in fact["text"]["signatures"] and pattern.search(joined):
+                fact["text"]["signatures"] = sorted({*fact["text"]["signatures"], signature})
     fact["strings_count"] = len(strings_lines)
     if kind == "pe":
         managed = analyze_dotnet(path)
@@ -1190,9 +1226,31 @@ def _parse_7z_listing(output: str) -> list[dict]:
     return entries
 
 
+def _set_limits(limits: tuple[tuple[str, int, int], ...]) -> None:
+    """Apply (name, soft, hard) resource limits where the platform has them.
+
+    Windows has no ``resource`` module: without this guard the probe died on import there, so every committed
+    binary came back as "could not be analyzed" at MEDIUM. The subprocess timeout still bounds it."""
+    try:
+        import resource
+    except ImportError:
+        return
+    for name, soft, hard in limits:
+        which = getattr(resource, name, None)
+        if which is None:
+            continue
+        try:
+            resource.setrlimit(which, (soft, hard))
+        except (ValueError, OSError):
+            continue
+
+
 def _limit_child() -> None:
     """Bound a spawned extractor. Limits only ever tighten what the probe already has, and a limit the platform refuses is skipped."""
-    import resource
+    try:
+        import resource
+    except ImportError:
+        return
 
     for which, value in ((resource.RLIMIT_FSIZE, MAX_MEMBER_BYTES * 2), (resource.RLIMIT_CPU, 110)):
         try:
@@ -1217,7 +1275,7 @@ def _extract_rar_once(tool: str | None, path: str, out_dir: str, password: str |
         attempts.append([bsdtar, "-xf", path, "-C", out_dir])
     for argv in attempts:
         try:
-            completed = subprocess.run(argv, capture_output=True, timeout=120, stdin=subprocess.DEVNULL, env=env, preexec_fn=_limit_child, check=False)  # nosec B603 - fixed argv, no shell
+            completed = subprocess.run(argv, capture_output=True, timeout=120, stdin=subprocess.DEVNULL, env=env, preexec_fn=_limit_child if os.name == "posix" else None, check=False)  # nosec B603 - fixed argv, no shell
         except (OSError, subprocess.TimeoutExpired, subprocess.SubprocessError):
             continue
         extracted = any(
@@ -1389,9 +1447,7 @@ def analyze_bytes(name: str, data: bytes, depth: int, state: dict) -> list[dict]
 
 def main_read_va() -> None:
     """argv: <path> <json [[virtual_address, length], ...]>. Prints a JSON list of hex strings (null when unreadable)."""
-    import resource
-
-    resource.setrlimit(resource.RLIMIT_CPU, (20, 25))
+    _set_limits((("RLIMIT_CPU", 20, 25),))
     import lief
 
     lief.logging.disable()
@@ -1414,11 +1470,10 @@ def main_read_va() -> None:
 
 def main() -> None:
     """argv: <path> <display name>. Prints {"facts": [...]} as JSON."""
-    import resource
-
-    resource.setrlimit(resource.RLIMIT_CPU, (50, 55))
+    limits = [("RLIMIT_CPU", 50, 55)]
     if sys.platform.startswith("linux"):
-        resource.setrlimit(resource.RLIMIT_AS, (3 * 1024**3, 3 * 1024**3))
+        limits.append(("RLIMIT_AS", 3 * 1024**3, 3 * 1024**3))
+    _set_limits(tuple(limits))
     path, display = sys.argv[1], sys.argv[2]
     with open(path, "rb") as handle:
         data = handle.read(MAX_TOTAL_BYTES + 1)
