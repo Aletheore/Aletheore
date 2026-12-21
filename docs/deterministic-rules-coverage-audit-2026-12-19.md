@@ -3839,16 +3839,20 @@ symbol or prove that a reachable package call triggers it.
 - Added C and C++ coverage for unbounded `scanf` string/scanset conversions,
   with bounded widths, assignment suppression, and escaped percent controls.
   C and C++ external-input models now carry `scanf`, `fscanf`, and `sscanf`
-  buffer writes into the existing unsafe append rule; the append rule links
-  both language-specific models.
-- The first full combined-catalog run exposed a missing C++ model link. That
-  integration was corrected before rerunning the full fixture gate. The
-  combined positive/safe-control catalog gate then passed (**1 passed in 77.82
-  seconds**); Ruff and `git diff --check` passed.
+  buffer writes into existing unbounded append and string-copy rules; both
+  rules link the language-specific input models, and the copy rule recognizes
+  `std::strcpy` as well. Regression fixtures cover `read`, `recv`, `fgets`,
+  `fread`, `getenv`, `scanf`, and quiet trusted literals.
+- The full combined-catalog gate exposed both a missing C++ model link and the
+  qualified `std::strcpy` sink form. After correcting both, the complete
+  positive/safe-control gate passed (**1 passed in 69.05 seconds**); Ruff and
+  `git diff --check` passed.
 - The current catalog contains 478 rules. CASTLE observations prompted this
-  targeted gap closure. On the pinned ten-case CWE-787 slice, the rule reports
-  3 TP, 0 FP, 3 FN, and 4 TN (100% precision, 50% recall). The misses are two
-  `strcpy` cases and one array-length calculation bug. This corpus was inspected
-  during development and is not held-out; the narrow score is not broad C/C++
-  memory-safety recall. Checksums and reproduction details are in
+  targeted gap closure. On the pinned ten-case CWE-787 slice, the unbounded
+  input and unsafe-copy rules together report 4 TP, 0 FP, 2 FN, and 4 TN (100%
+  precision, 66.7% recall). They detect the environment-to-`strcpy` case in
+  addition to three unbounded scanf cases; the misses are an overlong literal
+  copy and an array-length calculation bug. This corpus was inspected during
+  development and is not held-out; this narrow score is not broad C/C++ memory
+  safety recall. Checksums and reproduction details are in
   `benchmarks/deterministic-sast-corpora/CASTLE_CWE787_2026-12-21.md`.

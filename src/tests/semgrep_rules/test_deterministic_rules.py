@@ -1281,6 +1281,8 @@ CASES = [
     ("c-memory-unsafe-copy-taint", "c-memory/example.cpp"),
     ("c-memory-unsafe-copy-taint", "c-memory/safe.c"),
     ("c-memory-unsafe-copy-taint", "c-memory/safe.cpp"),
+    ("c-memory-unsafe-copy-taint", "c-memory/tainted-input-unsafe-copy.c"),
+    ("c-memory-unsafe-copy-taint", "c-memory/tainted-input-unsafe-copy.cpp"),
     ("c-unsafe-gets", "c-memory/unsafe-gets.c"),
     ("c-unsafe-gets", "c-memory/unsafe-gets.cpp"),
     ("c-unsafe-gets", "c-memory/safe-gets.c"),
