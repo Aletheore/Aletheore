@@ -1,95 +1,103 @@
 import type { Metadata } from "next";
-import { PageHead } from "@/components/site/page-head";
-import { Section } from "@/components/site/section";
-import { Terminal } from "@/components/site/terminal";
-import { FileTree } from "@/components/site/file-tree";
-import { FlowScene } from "@/components/site/flow-scene";
+import { Cta } from "@/components/site/cta";
+import { DevFlow, type FlowStep } from "@/components/site/dev-flow";
+import { Chip, CopyPre, PageHero, Section, Shead, Small } from "@/components/site/kit";
 import { ToolExplorer } from "@/components/site/tool-explorer";
 import {
-  contract, depth, developersHead, flow, flowPanels, languageSupport, mcpHead, mcpSetup, mcpToolNote, mcpTools, quickstart, terminalNote, terminals, toolGroups, toolInfo,
+  contract, depth, developersHead, flow, flowPanels, languageSupport, mcpHead, mcpSetup, mcpToolNote, mcpTools, queryGroups, queryHead, queryKindCount, quickstart, terminalNote, terminals, toolGroups, toolInfo,
 } from "@/data/developers";
 
 export const metadata: Metadata = {
-  title: "Developers: CLI, MCP, AIR, and Source-Grounded Tools",
+  title: "Local Codebase Analysis: CLI and MCP Server",
   description:
-    "Developer guide for Aletheore: pip install, CLI commands, query subcommands, MCP tools, AIR evidence files, semantic search, AIRview, and managed audits.",
+    "Analyze your codebase locally with the Aletheore CLI and MCP server. Map dependencies, search code, and give coding agents file-and-line evidence.",
   alternates: { canonical: "/developers" },
   openGraph: {
-    title: "Aletheore Developers: CLI, MCP, AIR, and Source-Grounded Tools",
+    title: "Aletheore Local Codebase Analysis: CLI and MCP Server",
     description: "Install Aletheore from PyPI, scan repositories locally, query AIR evidence, run MCP tools for coding agents, and use AIRview for architecture intelligence.",
     url: "/developers",
   },
 };
 
 const scanLines = terminals.find((t) => t.id === "scan")!.lines;
+const mcpNames = ["aletheore_overview", "aletheore_neighborhood", "aletheore_get_blast_radius", "aletheore_find_evidence_for_endpoint", "aletheore_ownership", "aletheore_hotspots", "aletheore_search_codebase", "aletheore_symbol_source", "aletheore_verify_citations"];
 const mcpLines = [
-  { text: "aletheore mcp .", kind: "cmd" as const },
-  ...["aletheore_overview", "aletheore_neighborhood", "aletheore_get_blast_radius", "aletheore_find_evidence_for_endpoint", "aletheore_ownership", "aletheore_hotspots", "aletheore_search_codebase", "aletheore_symbol_source", "aletheore_verify_citations"]
-    .map((n) => toolInfo.find((t) => t.name === n))
-    .filter((t): t is (typeof toolInfo)[number] => Boolean(t))
-    .map((t) => ({ text: `${t.name.padEnd(40)}${t.group}` })),
+  { text: "aletheore mcp .", kind: "cmd" },
+  ...mcpNames.map((n) => toolInfo.find((t) => t.name === n)).filter((t): t is (typeof toolInfo)[number] => Boolean(t)).map((t) => ({ text: `${t.name.padEnd(38)}${t.group}` })),
   { text: `... ${mcpTools.defaults.length - 9} more, all read-only` },
 ];
-const panels = {
+const panels: Record<string, { label: string; lines: { text: string; kind?: string }[] }> = {
   scan: { label: "aletheore scan .", lines: scanLines },
   app: flowPanels.app,
   mcp: { label: "aletheore mcp .", lines: mcpLines },
 };
+const steps: FlowStep[] = flow.map((f) => ({ id: f.id, k: f.k, title: f.title, body: f.body, ...panels[f.id] }));
 
 export default function DevelopersPage() {
   return (
     <>
-      <PageHead eyebrow={developersHead.eyebrow} title={developersHead.title}>
-        <p>{developersHead.intro}</p>
-      </PageHead>
+      <PageHero eyebrow={developersHead.eyebrow} title={<>Analyze your codebase.<br />Stay <span className="serif">local</span>.</>} intro={developersHead.intro}
+        meta={<><Chip tone="stamp">pip install Aletheore</Chip><Chip>{mcpTools.defaults.length} MCP tools</Chip><Chip>{queryKindCount} query kinds</Chip><Chip>AGPL-3.0</Chip></>} />
+      <Section id="try-the-demo">
+        <Shead eyebrow="No project required" title="Try the local demo" intro="With uv installed, run a scan on a bundled example repository and see the evidence Aletheore returns. No account, API key, or repository setup needed." />
+        <CopyPre code="uvx --python 3.12 aletheore demo --plain" />
+      </Section>
+      <DevFlow steps={steps} />
 
-      <section aria-label="How the surfaces fit together" className="mx-auto max-w-[1080px] px-8 pb-10 pt-4">
-        <FlowScene steps={flow} panels={panels} />
-      </section>
-
-      <Section id="quickstart" eyebrow={quickstart.eyebrow} title={quickstart.title} intro={quickstart.intro}>
-        <Terminal terms={terminals} />
-        <p className="mt-3 max-w-[76ch] text-[12px] leading-[1.6] text-faint">{terminalNote}</p>
-        <div className="mt-10 grid grid-cols-1 gap-x-10 gap-y-8 md:grid-cols-3">
-          {quickstart.commands.map((c) => (
-            <article key={c.title} className="rule-dashed pt-5">
-              <h3 className="font-display text-[14px] font-bold">{c.title}</h3>
-              <pre className="mt-3 overflow-x-auto whitespace-pre-wrap break-words font-display text-[12px] leading-[1.75] text-ink"><code>{c.code}</code></pre>
-              <p className="mt-3 text-[12.5px] leading-[1.6] text-muted">{c.body}</p>
+      <Section id="quickstart">
+        <Shead eyebrow={quickstart.eyebrow} title={quickstart.title} intro={quickstart.intro} />
+        <div className="gr g3">
+          {quickstart.commands.map((c, i) => (
+            <article className="card card--flat" data-reveal style={{ "--i": i } as React.CSSProperties} key={c.title}>
+              <h3 style={{ fontSize: "1.2rem", marginTop: 0 }}>{c.title}</h3><CopyPre code={c.code} /><p style={{ fontSize: ".92rem" }}>{c.body}</p>
             </article>
           ))}
         </div>
-        <article className="rule-dashed mt-10 max-w-[76ch] pt-5">
-          <h3 className="font-display text-[14px] font-bold">{languageSupport.title}</h3>
-          <p className="mt-3 text-[12.5px] leading-[1.6] text-muted">{languageSupport.body}</p>
-        </article>
+        <div className="callout" style={{ marginTop: "2rem" }} data-reveal><b>{languageSupport.title}</b><p>{languageSupport.body}</p></div>
+        <Small>{terminalNote}</Small>
       </Section>
 
-      <Section id="mcp" eyebrow={mcpHead.eyebrow} title={mcpHead.title} intro={mcpHead.intro}>
-        <article className="rule-dashed mb-10 max-w-[76ch] pt-5">
-          <h3 className="font-display text-[14px] font-bold">{mcpSetup.title}</h3>
-          <pre className="mt-3 overflow-x-auto whitespace-pre-wrap break-words font-display text-[12px] leading-[1.75] text-ink"><code>{mcpSetup.code}</code></pre>
-          <p className="mt-3 text-[12.5px] leading-[1.6] text-muted">{mcpSetup.body}</p>
-        </article>
-        <ToolExplorer tools={toolInfo} groups={toolGroups} />
-        <p className="mt-8 max-w-[76ch] text-[12.5px] leading-[1.65] text-faint">{mcpToolNote}</p>
-      </Section>
-
-      <Section id="contract" eyebrow={contract.eyebrow} title={contract.title} intro={contract.intro}>
-        <FileTree files={contract.files} readers={contract.readers} />
-      </Section>
-
-      <Section id="depth" eyebrow={depth.eyebrow} title={depth.title} className="pb-20">
-        <ul className="flex flex-col">
-          {depth.cards.map((c) => (
-            <li key={c.title} className="rule-dashed grid gap-2 py-5 md:grid-cols-[8rem_14rem_1fr] md:gap-8">
-              <span className="font-display text-[12px] text-stamp">{c.tag}</span>
-              <h3 className="font-display text-[15px] font-bold">{c.title}</h3>
-              <p className="max-w-[60ch] text-[13.5px] leading-[1.65] text-muted">{c.body}</p>
-            </li>
+      <Section id="mcp">
+        <Shead eyebrow={mcpHead.eyebrow} title={mcpHead.title} intro={mcpHead.intro} />
+        <div className="gr g4" style={{ marginBottom: "2.5rem" }}>
+          {mcpHead.features.map((f, i) => (
+            <article className="card" data-reveal style={{ "--i": i } as React.CSSProperties} key={f.name}><code style={{ color: "var(--stamp)", fontSize: ".85rem" }}>{f.name}</code><p style={{ fontSize: ".93rem" }}>{f.body}</p></article>
           ))}
-        </ul>
+        </div>
+        <div className="card card--flat" data-reveal style={{ marginBottom: "2.5rem" }}>
+          <h3 style={{ marginTop: 0, fontSize: "1.2rem" }}>{mcpSetup.title}</h3><CopyPre code={mcpSetup.code} /><p style={{ fontSize: ".92rem" }}>{mcpSetup.body}</p>
+        </div>
+        <ToolExplorer tools={toolInfo} groups={toolGroups} />
+        <Small>{mcpToolNote}</Small>
       </Section>
+
+      <Section id="query">
+        <Shead eyebrow={queryHead.eyebrow} title={queryHead.title} />
+        <div className="gr g3">
+          {queryGroups.map(([g, kinds], i) => (
+            <article className="card card--flat" data-reveal style={{ "--i": i } as React.CSSProperties} key={g}>
+              <h3 style={{ fontSize: "1.1rem", marginTop: 0 }}>{g}</h3>
+              <div className="readers">{kinds.map((k) => <Chip key={k}>{k}</Chip>)}</div>
+            </article>
+          ))}
+        </div>
+      </Section>
+
+      <Section id="contract">
+        <Shead eyebrow={contract.eyebrow} title={contract.title} intro={contract.intro} />
+        <div className="files">
+          {contract.files.map((f, i) => <article className="card" data-reveal style={{ "--i": i } as React.CSSProperties} key={f.name}><code>{f.name}</code><p style={{ fontSize: ".93rem" }}>{f.body}</p></article>)}
+        </div>
+        <div className="readers" data-reveal><Chip tone="stamp">read by</Chip>{contract.readers.map((r) => <Chip key={r}>{r}</Chip>)}</div>
+      </Section>
+
+      <Section id="depth">
+        <Shead eyebrow={depth.eyebrow} title={depth.title} />
+        <div className="gr g3">
+          {depth.cards.map((c, i) => <article className="card" data-reveal style={{ "--i": i } as React.CSSProperties} key={c.title}><span className="card__n">{c.tag}</span><h3>{c.title}</h3><p>{c.body}</p></article>)}
+        </div>
+      </Section>
+      <Cta />
     </>
   );
 }

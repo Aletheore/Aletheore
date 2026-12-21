@@ -104,6 +104,48 @@ def test_a_rename_with_no_edits_is_kept_with_no_hunks():
     assert (change.path, change.old_path, change.status, change.hunks) == ("q.py", "p.py", "renamed", [])
 
 
+def test_a_rename_between_directories_named_a_and_b_keeps_both():
+    # Real git output for `git mv a/x.py b/x.py`: rename from/to carry no a/ b/ prefix,
+    # so those are the directories the file moved between, not prefixes to strip.
+    diff = ("diff --git a/a/x.py b/b/x.py\nsimilarity index 100%\n"
+            "rename from a/x.py\nrename to b/x.py\n")
+
+    [change] = parse_unified_diff(diff)
+
+    assert (change.path, change.old_path, change.status) == ("b/x.py", "a/x.py", "renamed")
+
+
+def test_a_rename_with_edits_between_directories_named_a_and_b_keeps_both():
+    # Below 100% similarity the ---/+++ lines follow; they must not overwrite
+    # the rename paths (their a/a/x.py strips to a/x.py only by accident here).
+    diff = ("diff --git a/a/x.py b/b/x.py\nsimilarity index 90%\n"
+            "rename from a/x.py\nrename to b/x.py\n"
+            "--- a/a/x.py\n+++ b/b/x.py\n@@ -2 +2 @@\n-old\n+new\n")
+
+    [change] = parse_unified_diff(diff)
+
+    assert (change.path, change.old_path, change.status, change.hunks) == ("b/x.py", "a/x.py", "renamed", [Hunk(2, 1, 2, 1)])
+
+
+def test_a_quoted_rename_path_is_unquoted_without_stripping_a_or_b():
+    diff = ('diff --git "a/a/sp\\303\\251.py" "b/b/sp\\303\\251.py"\nsimilarity index 100%\n'
+            'rename from "a/sp\\303\\251.py"\nrename to "b/sp\\303\\251.py"\n')
+
+    [change] = parse_unified_diff(diff)
+
+    assert (change.path, change.old_path, change.status) == ("b/spé.py", "a/spé.py", "renamed")
+
+
+def test_a_rename_path_ending_in_a_space_keeps_it():
+    # Git does not pad rename lines, so a trailing space is part of the name.
+    diff = ("diff --git a/a/x.py b/b/x.py \nsimilarity index 100%\n"
+            "rename from a/x.py\nrename to b/x.py \n")
+
+    [change] = parse_unified_diff(diff)
+
+    assert (change.path, change.old_path, change.status) == ("b/x.py ", "a/x.py", "renamed")
+
+
 def test_binary_and_mode_only_changes_are_skipped():
     assert parse_unified_diff(BINARY_AND_MODE) == []
 

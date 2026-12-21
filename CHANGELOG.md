@@ -6,6 +6,9 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 ## Unreleased
 
 - Improved: endpoint records now omit empty metadata and carry per-field provenance; auth booleans require explicit policy/configuration, while name-only hints leave the requirement unknown. FastAPI router dependencies, Express app/router mounts, Rails callback filters and base-controller callbacks, Laravel route-group middleware, and Spring exception-advice statuses now flow to applicable routes. Default evidence, map, query, dashboard, CLI and MCP route lists exclude test routes. Coverage and evaluation limits are documented in [Endpoint scanner coverage](docs/ENDPOINT-SCANNER-COVERAGE.md).
+- Added: a static analysis rule for Kotlin `ObjectInputStream` reading a Ktor or Spring request body or upload (`kotlin-object-input-stream-untrusted`, [#1922](https://github.com/Aletheore/Aletheore/issues/1922)).
+- Added: a static analysis rule for Ruby request data flowing into `constantize`, `safe_constantize`, or `const_get` (`ruby-constantize-request`).
+- Added: a static analysis rule for PHP request data from superglobals (`$_GET`, `$_POST`, `$_REQUEST`, `$_COOKIE`) flowing into `mysqli_query`, `mysql_query`, or PDO `query`/`exec` SQL calls (`php-sql-user-input`).
 
 ## 0.18.1 - 2026-12-18
 
@@ -27,6 +30,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
   - on a shallow clone (the GitHub Action's default checkout) no longer credits every symbol to the one boundary commit; coverage reports `shallow_history`;
   - finds ADRs in `doc/adr`, `docs/decisions` and `docs/architecture-decisions`;
   - uses `class` as the label for classes;
+  - labels classes `class` (correcting the earlier label);
   - no longer reads a color like `#000000` in a commit message as issue 0;
   - scans the files changed in the last year first, 8 at a time, and prints a "Partial coverage" line when a time or size limit cut it short; `aletheore intent <file>` computes a file the stored scan missed. On Apache Camel (89k commits): 28 s instead of a 60 s time-out, 19,163 symbols linked instead of 1,943. (#1936)
 

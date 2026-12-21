@@ -2,12 +2,11 @@
   <img src="assets/logo.png" alt="Aletheore" width="320">
 </p>
 
-<h3 align="center">See what a change will break before you merge it.</h3>
+<h3 align="center">See what a code change touches before you merge.</h3>
 
 <p align="center">
-  Aletheore scans a repository once into a graph of imports, symbols, tests and owners.
-  You and your coding agent query that graph instead of guessing from a diff.
-  Deterministic, runs locally, no account or model API key. 13 languages.
+  Aletheore builds a repository graph so you and your coding agent can trace imports, find callers, and choose which tests to run.
+  Use it from the CLI or over MCP. The local scanner covers 13 languages with no account or model API key.
 </p>
 
 <p align="center">
@@ -28,7 +27,8 @@
 </p>
 
 <p align="center">
-  <a href="#quickstart">Quickstart</a> ·
+  <a href="#quickstart">Try the sample repo</a> ·
+  <a href="#give-your-coding-agent-repository-evidence">Connect an MCP client</a> ·
   <a href="https://www.aletheore.com/#walkthrough">Watch the walkthrough</a> ·
   <a href="#see-the-evidence">Explore the evidence</a> ·
   <a href="https://github.com/Aletheore/Aletheore/labels/good%20first%20issue">Good first issues</a> ·
@@ -38,6 +38,51 @@
 <p align="center">
   Used by <a href="https://github.com/RustingStudio/RustingStrata">RustingStrata</a>, a pure-Rust inference engine for GGUF models.
 </p>
+
+## Quickstart
+
+### Try the sample repo
+
+With [uv](https://docs.astral.sh/uv/getting-started/installation/) and Git installed:
+
+```bash
+uvx --python 3.12 aletheore demo --plain
+```
+
+The demo builds and scans a small Python repository on your machine. It shows why
+changing `pricing.py` reaches `app.py` through `service.py`, then suggests
+`test_service.py` as a test to run. It does not execute tests. The demo needs no
+repository clone, Aletheore account, or model API key. The first run downloads
+the CLI and its dependencies. The sample and scan data stay in the temporary
+directory printed in the output; delete it when you are done.
+
+Prefer the guided terminal view? Run `aletheore demo` from an existing installation.
+
+### Scan your own repo
+
+Requires **Python 3.11–3.14** and [pipx](https://pipx.pypa.io/latest/how-to/install-pipx.html).
+Run these commands from a repository you want to inspect:
+
+```bash
+pipx install aletheore
+aletheore scan .
+aletheore dashboard .
+```
+
+Open the local URL printed in your terminal. To answer a specific change-impact
+question, use the path of a file in your repository:
+
+```bash
+aletheore dependents path/to/changed_file.py
+aletheore tests-for path/to/changed_file.py
+```
+
+The scan writes `.aletheore/air.json`, a compact `.aletheore/air.toon`, and history snapshots.
+The deterministic scanner does not call an LLM. Registry lookups and optional scanner
+integrations can use the network; see [Data and network behavior](#data-and-network-behavior).
+
+Already installed? Update with `pipx upgrade aletheore`.
+For a virtual environment or source installation, see the [setup guide](src/README.md#setup).
 
 ## See the workflow
 
@@ -52,46 +97,6 @@ https://github.com/user-attachments/assets/91b58344-d5b7-4be5-b71f-32f1da8499ed
 With background music and on-screen explanations. Follow a scan of Aletheore's own CLI source, inspect dependencies and related tests,
 then see how the evidence connects to MCP and PR review. The walkthrough separates
 captured local output from explanations of hosted features.
-
-## Quickstart
-
-Requires **Python 3.11–3.14** and [pipx](https://pipx.pypa.io/latest/how-to/install-pipx.html).
-Run these commands from a repository you want to inspect:
-
-```bash
-pipx install aletheore
-aletheore scan .
-aletheore query hotspots
-aletheore dashboard .
-```
-
-Open the dashboard at the local URL printed in your terminal. The scan writes
-`.aletheore/air.json`, a compact `.aletheore/air.toon`, and history snapshots.
-The deterministic scanner does not call an LLM. Local scanning and structural queries
-need no Aletheore account or model API key. Registry lookups and optional scanner integrations
-can use the network; see [Data and network behavior](#data-and-network-behavior).
-
-Already installed? Update with `pipx upgrade aletheore`.
-Looking for a first contribution? Small, well-scoped tasks are labeled
-[good first issue](https://github.com/Aletheore/Aletheore/labels/good%20first%20issue).
-For a virtual environment or source installation, see the [setup guide](src/README.md#setup).
-
-### Try the built-in demo
-
-```bash
-aletheore demo
-```
-
-The demo creates a small synthetic Python repository with local Git history and runs
-the real scanner to build reusable evidence, retrieve source, trace imports, and execute
-a local MCP tool call. In a terminal, arrow-key menus guide one screen at a time,
-with actions to open the sample dashboard or try your own repository. Use `aletheore demo --plain`
-for a printable report; piped output also runs without prompts.
-You can also select **Take the guided demo** from the `aletheore` home menu.
-Tests are suggested, not executed. Git must be installed; no account,
-model, or repository clone is needed. The sample and evidence remain in a temporary
-directory for follow-up queries and the dashboard. Delete that directory when finished.
-
 
 ## See the evidence
 

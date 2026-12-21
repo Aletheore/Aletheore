@@ -398,6 +398,10 @@
     "akamanocha",
     "nodeexpress",
     "scalaj",
-    "sttp"
+    "sttp",
+    "constantize",
+    "superglobals",
+    "mysqli",
+    "colour"
   ]
 }
