@@ -1472,6 +1472,49 @@ def _swift_imported_packages(
                         identity_to_package[pin["identity"].casefold()] = packages[package.casefold()]
 
     modules: dict[str, set[str]] = {}
+    pod_lock = repo_path / "Podfile.lock"
+    if pod_lock.is_symlink():
+        skips.append({"path": "Podfile.lock", "reason": "CocoaPods lockfile symlinks are not followed"})
+    elif pod_lock.is_file():
+        from .vulnerabilities import _parse_podfile_lock_pins, safe_yaml
+        import yaml
+
+        raw_pods = read_bytes_or_none(pod_lock)
+        if raw_pods is None:
+            skips.append({"path": "Podfile.lock", "reason": "CocoaPods lockfile was unreadable"})
+        else:
+            try:
+                pod_data = safe_yaml.safe_load(raw_pods.decode("utf-8", errors="replace"))
+            except (yaml.YAMLError, RecursionError):
+                skips.append({"path": "Podfile.lock", "reason": "CocoaPods lockfile did not parse"})
+            else:
+                supported_pins = {
+                    package for package, _version, _ecosystem_name in _parse_podfile_lock_pins(repo_path)
+                }
+                resolved_pods: dict[str, set[str]] = {}
+                entries = pod_data.get("PODS") if isinstance(pod_data, dict) else None
+                for entry in entries if isinstance(entries, list) else []:
+                    value = entry if isinstance(entry, str) else next(iter(entry), "") if isinstance(entry, dict) else ""
+                    match = re.match(r"\s*([^ (]+) \(([^)]+)\)", value)
+                    if match:
+                        resolved_pods.setdefault(match.group(1).split("/", 1)[0], set()).add(match.group(2))
+                external = pod_data.get("EXTERNAL SOURCES") if isinstance(pod_data, dict) else None
+                for pod, source in external.items() if isinstance(external, dict) else []:
+                    if not isinstance(pod, str) or not isinstance(source, dict):
+                        continue
+                    url = source.get(":git") or source.get("git")
+                    tag = source.get(":tag") or source.get("tag")
+                    package = _swift_package_url_to_osv_name(url) if isinstance(url, str) else None
+                    if (
+                        package not in supported_pins or not re.fullmatch(r"[A-Za-z0-9]+", pod)
+                        or not isinstance(tag, str)
+                    ):
+                        continue
+                    versions = resolved_pods.get(pod, set())
+                    if any(tag not in {version, f"v{version}"} for version in versions):
+                        continue
+                    modules.setdefault(pod.casefold(), set()).add(package)
+
     manifest_files = 0
     for path in _iter_source_files(repo_path):
         if path.name != "Package.swift":
