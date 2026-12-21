@@ -456,3 +456,10 @@ def test_every_candidate_of_an_ambiguous_call_must_validate():
     assert guard_repo("python", {"main.py": both}, "f", "run", {"x"}).status != "proven"
     one = base.format(b="pass")
     assert guard_repo("python", {"main.py": one}, "f", "run", {"x"}).status != "proven"
+
+
+def test_rust_assert_eq_against_a_literal_is_an_allowlist_guard_and_assert_ne_is_not():
+    code = 'fn f(x: String) { assert_eq!(x, "admin", "bad"); run(&x); }\nfn run(v: &String) {}\n'
+    assert guard_repo("rust", {"main.rs": code}, "f", "run", {"x"}).status == "proven"
+    ne = code.replace("assert_eq!", "assert_ne!")
+    assert guard_repo("rust", {"main.rs": ne}, "f", "run", {"x"}).status != "proven"

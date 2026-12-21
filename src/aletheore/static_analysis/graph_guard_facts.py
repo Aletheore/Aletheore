@@ -572,13 +572,14 @@ class GuardAnalysis:
     def _rust_assertion(self, call: Node) -> "tuple[Node, bytes | None] | None":
         """``assert!(cond, ..)``: macro arguments are a token tree, so re-parse the first argument as an expression."""
         head = call.child_by_field_name("macro") or (call.named_children[0] if call.named_children else None)
-        if _text(self.source, head).strip().rstrip("!") not in {"assert", "debug_assert"}:
+        macro = _text(self.source, head).strip().rstrip("!")
+        if macro not in {"assert", "debug_assert", "assert_eq", "debug_assert_eq"}:
             return None
         tree_node = next((child for child in call.named_children if child.type == "token_tree"), None)
         if tree_node is None:
             return None
         inner = _text(self.source, tree_node).strip()[1:-1]
-        depth, cut, quote = 0, len(inner), False
+        depth, cuts, quote = 0, [], False
         for index, char in enumerate(inner):
             if char == '"':
                 quote = not quote
@@ -587,11 +588,18 @@ class GuardAnalysis:
             elif not quote and char in ")]}":
                 depth -= 1
             elif not quote and char == "," and depth == 0:
-                cut = index
-                break
+                cuts.append(index)
+        cut = cuts[0] if cuts else len(inner)
         from tree_sitter import Parser
         from aletheore.scanner.graph import RUST_LANGUAGE
-        wrapped = ("fn __guard() { let _ = " + inner[:cut] + "; }").encode()
+        if macro.endswith("_eq"):
+            if not cuts:
+                return None
+            second_end = cuts[1] if len(cuts) > 1 else len(inner)
+            expression = inner[:cut] + " == " + inner[cut + 1:second_end]
+        else:
+            expression = inner[:cut]
+        wrapped = ("fn __guard() { let _ = " + expression + "; }").encode()
         tree = Parser(RUST_LANGUAGE).parse(wrapped)
         self._keep = getattr(self, "_keep", [])
         self._keep.append(tree)

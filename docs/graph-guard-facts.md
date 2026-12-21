@@ -42,8 +42,8 @@ Summaries compose through nested helpers; recursion contributes nothing (never a
 
 ## Calls the call graph only infers
 
-Edges that are not `resolved`/`exact` (an `obj.method()` on an untyped local, dispatch candidates) are attached to the flow with `attach_inferred`. Their callee summary is used but capped at `weak`, so the check is named and linked (status `unknown`) and is never `proven`: the receiver type may be wrong. When one call has several candidate callees, only guarantees every candidate gives are kept. Rust `assert!`/`debug_assert!` are parsed by re-parsing the first macro argument as an expression.
+Edges that are not `resolved`/`exact` (an `obj.method()` on an untyped local, dispatch candidates) are attached to the flow with `attach_inferred`. Their callee summary is used but capped at `weak`, so the check is named and linked (status `unknown`) and is never `proven`: the receiver type may be wrong. When one call has several candidate callees, only guarantees every candidate gives are kept. Rust `assert!`, `debug_assert!`, `assert_eq!` and `assert_ne!` are parsed by re-parsing the macro arguments as an expression (`assert_eq!(x, "lit")` is an allowlist guard; `assert_ne!` proves nothing).
 
 ## Known limits
 
-A call with no edge at all (reflection, `eval`, calls through function values the graph cannot see) has no summary: the value reads `unguarded` or `unknown`, never `proven`. `assert_eq!`/`assert_ne!` are not interpreted. Failures inside the analysis return `unknown`, never an exception.
+A call with no edge at all (reflection, `eval`, calls through function values the graph cannot see) has no summary: the value reads `unguarded` or `unknown`, never `proven`. Failures inside the analysis return `unknown`, never an exception.
