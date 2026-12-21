@@ -3591,3 +3591,17 @@ symbol or prove that a reachable package call triggers it.
   shared taint registry, so this NestJS parameter flow is currently supplied by
   Aletheore's native graph engine; direct Semgrep-only scans do not gain this
   source model yet.
+
+### CodeQL regex hardening for SQL identifiers (2026-12-21)
+
+- Made quoted, bracketed, and bare SQL identifier components possessive in
+  `_IDENT`, preventing backtracking inside the identifier portions used by
+  qualified-name regexes. This preserves complete token consumption while
+  bounding the hostile repeated-identifier suffix called out by CodeQL.
+- Added a 10,000-component adversarial qualified-identifier control. The full
+  schema-index scanner suite passed (**51 passed**); Ruff and `git diff
+  --check` passed.
+- The separate URL finding from the PR thread is already addressed in current
+  code: configured SonarQube URLs are reduced with `urlsplit(...).hostname`,
+  and the network-plan test compares the expected GitHub API domain by exact
+  equality.
