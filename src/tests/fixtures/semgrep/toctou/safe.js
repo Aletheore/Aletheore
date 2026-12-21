@@ -9,3 +9,8 @@ async function loadAfterAccess(path, marker) {
   await fs.promises.access(marker, fs.constants.R_OK); // ok: javascript-toctou-path-hint
   return await fs.promises.readFile(path, "utf8");
 }
+
+fs.access(markerPath, fs.constants.R_OK, (err) => { // ok: javascript-toctou-path-hint
+  if (err) return;
+  fs.readFile(filePath, "utf8", callback);
+});

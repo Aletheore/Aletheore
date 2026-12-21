@@ -39,3 +39,26 @@ rules:
           - metavariable-regex:
               metavariable: $OP
               regex: "^(?:open|readFile|writeFile|appendFile|createReadStream)$"
+      - patterns:
+          - pattern: |
+              $FS.access($PATH, ..., ($ERR) => {
+                if ($ERR) return;
+                ...
+                $FS.$OP($PATH, ...)
+                ...
+              })
+          - metavariable-regex:
+              metavariable: $OP
+              regex: "^(?:open|readFile|writeFile|appendFile|createReadStream)$"
+      - patterns:
+          - pattern: |
+              $FS.access($PATH, ..., ($ERR) => {
+                if (!$ERR) {
+                  ...
+                  $FS.$OP($PATH, ...)
+                  ...
+                }
+              })
+          - metavariable-regex:
+              metavariable: $OP
+              regex: "^(?:open|readFile|writeFile|appendFile|createReadStream)$"
