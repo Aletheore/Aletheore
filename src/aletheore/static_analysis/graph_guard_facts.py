@@ -261,6 +261,11 @@ class GuardAnalysis:
         self._loops: list[dict] = []
         self._predicates = PREDICATES.get(language, [])
         self._exit_calls = EXIT_CALLS.get(language, frozenset())
+        # This is a whole-file scan. Compute it once per function analysis,
+        # rather than once per isNaN occurrence in a potentially large file.
+        self._js_isnan_shadowed = (
+            language == "javascript" and self._js_global_binding_is_shadowed("isNaN")
+        )
 
     # -- ids -------------------------------------------------------------------
 
@@ -991,7 +996,7 @@ class GuardAnalysis:
                 continue
             if (
                 self.language == "javascript" and entry_name == "isNaN" and receiver is None
-                and self._js_global_binding_is_shadowed("isNaN")
+                and self._js_isnan_shadowed
             ):
                 continue
             if kind == "regex":
@@ -1027,7 +1032,10 @@ class GuardAnalysis:
             root = root.parent
         if name in self.function.parameters:
             return True
-        declaration_types = {"function_declaration", "generator_function_declaration", "class_declaration"}
+        declaration_types = {
+            "function_declaration", "generator_function_declaration", "class_declaration",
+            "function_expression", "generator_function",
+        }
         for candidate in _walk(root):
             if candidate.type in declaration_types:
                 declared = candidate.child_by_field_name("name")
@@ -1048,6 +1056,11 @@ class GuardAnalysis:
                     return True
             elif candidate.type in {"formal_parameters", "parameters"}:
                 if any(_text(self.source, child) == name for child in _walk(candidate)):
+                    return True
+            elif candidate.type == "catch_clause":
+                # Catch parameters are lexical bindings too (e.g. catch (isNaN)).
+                parameter = candidate.child_by_field_name("parameter")
+                if parameter is not None and any(_text(self.source, child) == name for child in _walk(parameter)):
                     return True
             elif candidate.type in {"import_specifier", "import_clause"}:
                 if any(_text(self.source, child) == name for child in _walk(candidate)):
