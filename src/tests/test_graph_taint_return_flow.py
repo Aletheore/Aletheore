@@ -1251,7 +1251,7 @@ def test_cpp_compound_assignment_keeps_taint(tmp_path):
     assert C_CMD in rules
 
 
-def test_cpp_method_returning_instance_state_gets_no_summary(tmp_path):
+def test_cpp_method_returning_instance_state_gets_a_state_summary(tmp_path):
     from aletheore.static_analysis import graph_taint_c_cpp as module
 
     repo = _write(tmp_path, {
@@ -1260,7 +1260,7 @@ def test_cpp_method_returning_instance_state_gets_no_summary(tmp_path):
     functions, _ = module._functions(repo)
     getter = functions[("s.cpp", "S.get")][0]["fn"]
     identity = functions[("s.cpp", "S.id")][0]["fn"]
-    assert module._c_return_expressions(getter) is None
+    assert module._c_return_expressions(getter) is not None  # its own member is read through the state model
     assert module._c_return_expressions(identity) is not None
 
 
@@ -1770,3 +1770,46 @@ def test_go_factory_and_composite_literal_fields(tmp_path):
     assert _go(tmp_path / "a", "b := util.NewBox(itemID)\n\tdb.Run(b.Get())", GO_BOX) == {GO_SQL}
     assert _go(tmp_path / "b", "b := util.NewBox(itemID)\n\tdb.Run(b.Table())", GO_BOX) == set()
     assert _go(tmp_path / "c", "b := util.Box{}\n\tb.Set(itemID)\n\tdb.Run(b.Get())", GO_BOX) == {GO_SQL}
+
+
+CPP_BOX = (
+    "#include <string>\nclass Box {\n public:\n  Box() : t(\"items\") {}\n  Box(const char *v) : q(v), t(\"items\") {}\n"
+    "  void set(const char *v) { this->q = v; }\n  const char *get() { return q; }\n"
+    "  const char *table() { return t; }\n  Box &with(const char *v) { q = v; return *this; }\n"
+    "  void reset() { q = \"x\"; }\n private:\n  const char *q = \"\";\n  const char *t;\n};\n"
+)
+CPP_RUN = "void run(const char *c) { system(c); }\n"
+
+
+def _cpp_box(tmp_path: Path, body: str) -> set[str]:
+    return _c(
+        tmp_path,
+        '#include <cstdlib>\nclass Box; void run(const char *);\n#include "box.hpp"\n'
+        f"int main() {{ {body} return 0; }}\n",
+        CPP_RUN, ".cpp",
+    ) if False else _cpp_box_run(tmp_path, body)
+
+
+def _cpp_box_run(tmp_path: Path, body: str) -> set[str]:
+    repo = _write(tmp_path, {
+        "box.hpp": CPP_BOX,
+        "main.cpp": '#include <stdlib.h>\n#include "box.hpp"\nvoid run(const char *);\n'
+                    f"int main() {{ {body} return 0; }}\n",
+        "helper.cpp": "#include <stdlib.h>\n" + CPP_RUN,
+    })
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+    assert skipped == []
+    return {finding["rule_id"] for finding in findings}
+
+
+def test_cpp_setter_getter_other_field_overwrite_and_builder(tmp_path):
+    assert _cpp_box(tmp_path / "a", 'Box b; b.set(getenv("X")); run(b.get());') == {C_CMD}
+    assert _cpp_box(tmp_path / "b", 'Box b; b.set(getenv("X")); run(b.table());') == set()
+    assert _cpp_box(tmp_path / "c", 'Box b; b.set(getenv("X")); b.reset(); run(b.get());') == set()
+    assert _cpp_box(tmp_path / "d", 'Box b; b.with(getenv("X")); run(b.get());') == {C_CMD}
+
+
+def test_cpp_direct_initialization_keeps_the_conservative_rule(tmp_path):
+    # `Box b(arg)` is not a call expression, so there is no constructor edge to summarise: the object
+    # as a whole carries the argument (a known limit, documented in docs/graph-return-flow.md).
+    assert _cpp_box(tmp_path / "a", 'Box b(getenv("X")); run(b.get());') == {C_CMD}

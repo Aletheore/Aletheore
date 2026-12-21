@@ -21,7 +21,7 @@ from aletheore.static_analysis.graph_taint import (
 )
 from aletheore.static_analysis.graph_taint import _Function
 from aletheore.static_analysis.graph_taint_flow import (
-    Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx,
+    Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, type_name, use_fx,
 )
 from aletheore.static_analysis.graph_taint_models import is_sql_output_sanitizer, request_source_text
 
@@ -587,7 +587,7 @@ def _c_return_expressions(function: _Function):
         if node.type == "return_statement" and node.named_children
     ]
     if "." in function.name:
-        known = _c_declared_names(function)
+        known = _c_declared_names(function) | _c_implicit_fields(function)
         call_names = {
             id(item) for expression in expressions for call in _walk(expression) if call.type == "call_expression"
             for item in _walk(call.child_by_field_name("function") or call)
@@ -701,6 +701,50 @@ def _c_edge_call(function: _Function, edge: CallEdge):
     return _edge_call({"calls": function.calls, "source": function.source}, edge)
 
 
+def _c_class_node(function: _Function):
+    if "." not in function.name:
+        return None
+    owner = function.node.parent
+    while owner is not None and owner.type not in {"class_specifier", "struct_specifier"}:
+        owner = owner.parent
+    return owner
+
+
+def _c_implicit_fields(function: _Function) -> frozenset[str]:
+    owner = _c_class_node(function)
+    body = owner.child_by_field_name("body") if owner is not None else None
+    found = set()
+    for item in body.named_children if body is not None else ():
+        if item.type != "field_declaration":
+            continue
+        for declarator in item.children_by_field_name("declarator"):
+            ident = _decl_identifier(declarator)
+            if ident is not None:
+                found.add(_text(function.source, ident))
+    return frozenset(found - _c_declared_names(function))
+
+
+def _c_declared_types(function: _Function) -> dict[str, str]:
+    source = function.source
+    found: dict[str, str] = {}
+    fn_decl = _function_declarator(function.node)
+    params = fn_decl.child_by_field_name("parameters") if fn_decl is not None else None
+    body = function.node.child_by_field_name("body")
+    nodes = [*(params.named_children if params is not None else ()), *(_walk_c_scope(body) if body is not None else ())]
+    for node in nodes:
+        if node.type not in {"parameter_declaration", "declaration"}:
+            continue
+        kind = node.child_by_field_name("type")
+        label = type_name(_text(source, kind)) if kind is not None and kind.type == "type_identifier" else None
+        if not label:
+            continue
+        for declarator in node.children_by_field_name("declarator"):
+            ident = _decl_identifier(declarator)
+            if ident is not None:
+                found[_text(source, ident)] = label
+    return found
+
+
 _C_ADAPTER = LanguageAdapter(
     language="c_cpp",
     walk_scope=_walk_c_scope,
@@ -715,6 +759,9 @@ _C_ADAPTER = LanguageAdapter(
     state_pattern=re.compile(r"\bthis\b"),
     this_names=frozenset({"this"}),
     receiver_parameters=_c_receiver_parameters,
+    state_reads=True,
+    implicit_fields=_c_implicit_fields,
+    declared_types=_c_declared_types,
     path_of=_c_path,
     base_of=_c_base,
     plain_targets=_c_plain_targets,
