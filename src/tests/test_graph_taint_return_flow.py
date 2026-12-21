@@ -16,6 +16,7 @@ from aletheore.static_analysis.graph_taint_go import find_go_graph_sql_candidate
 from aletheore.static_analysis.graph_taint_java import find_java_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_javascript import find_javascript_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_kotlin import find_kotlin_graph_sql_candidates
+from aletheore.static_analysis.graph_taint_php import find_php_graph_sql_candidates
 
 
 def _write(root: Path, files: dict[str, str]) -> Path:
@@ -764,3 +765,98 @@ def test_go_method_receiver_state_is_not_summarized_away(tmp_path):
     assert _go(
         tmp_path, "s := util.NewSvc(itemID)\n\tdb.Run(s.Value())", files,
     ) == {GO_SQL}
+
+
+# =============================== PHP ===========================================
+
+PHP_SQL = "php-graph-cross-file-sql-injection"
+PHP_DB = (
+    "<?php\nclass Db {\n"
+    '  public static function run($value) { $pdo->query("SELECT * FROM items WHERE id=" . $value); }\n'
+    "}\n"
+)
+
+
+def _php(tmp_path: Path, body: str, util: str, params: str = "$itemId") -> set[str]:
+    repo = _write(tmp_path, {
+        "Controller.php": "<?php\nclass Controller { public function handler(" + params + ") { " + body + " } }\n",
+        "Util.php": "<?php\n" + util,
+        "Db.php": PHP_DB,
+    })
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/items/{itemId}"}],
+    )
+    assert skipped == []
+    return {finding["rule_id"] for finding in findings}
+
+
+def test_php_helper_returning_request_source_taints_the_caller(tmp_path):
+    rules = _php(
+        tmp_path, "$id = Util::readId(); Db::run($id);",
+        "class Util { public static function readId() { return $_GET['id']; } }\n",
+        params="",
+    )
+    assert rules == {PHP_SQL}
+
+
+def test_php_returned_parameter_flows_through_helper_chain(tmp_path):
+    rules = _php(
+        tmp_path, "Db::run(Util::outer($itemId));",
+        "class Util { public static function inner($v) { return trim($v); } "
+        "public static function outer($v) { return self::inner($v); } }\n",
+    )
+    assert rules == {PHP_SQL}
+
+
+def test_php_helper_that_ignores_its_argument_stays_clean(tmp_path):
+    rules = _php(
+        tmp_path, "Db::run(Util::table($itemId));",
+        "class Util { public static function table($v) { return 'items'; } }\n",
+    )
+    assert rules == set()
+
+
+def test_php_array_push_subscript_and_foreach_aliases(tmp_path):
+    rules = _php(
+        tmp_path, "$ids = []; $ids[] = $itemId; foreach ($ids as $id) { Db::run($id); }",
+        "class Util { }\n",
+    )
+    assert rules == {PHP_SQL}
+
+
+def test_php_reference_parameter_write_taints_the_caller_variable(tmp_path):
+    rules = _php(
+        tmp_path, "$out = ''; Util::load($out, $itemId); Db::run($out);",
+        "class Util { public static function load(&$out, $v) { $out = $v; } }\n",
+    )
+    assert rules == {PHP_SQL}
+
+
+def test_php_by_value_rebinding_is_not_a_caller_visible_write(tmp_path):
+    rules = _php(
+        tmp_path, "$slot = 'fixed'; Util::load($slot, $itemId); Db::run($slot);",
+        "class Util { public static function load($slot, $v) { $slot = $v; } }\n",
+    )
+    assert rules == set()
+
+
+def test_php_list_destructuring_and_concat_assignment(tmp_path):
+    rules = _php(
+        tmp_path, "[$a, $b] = [$itemId, 'x']; $q = 'id='; $q .= $a; Db::run($q);",
+        "class Util { }\n",
+    )
+    assert rules == {PHP_SQL}
+
+
+def test_php_this_property_store_alias(tmp_path):
+    repo = _write(tmp_path, {
+        "Controller.php": "<?php\nclass Controller { public $q; public function handler($itemId) { $this->q = $itemId; Db::run($this->q); } }\n",
+        "Db.php": PHP_DB,
+    })
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/items/{itemId}"}],
+    )
+    assert skipped == []
+    assert {finding["rule_id"] for finding in findings} == {PHP_SQL}
