@@ -16,3 +16,5 @@ rules:
     pattern-either:
       - pattern: $FACTORY.setFeature("http://xml.org/sax/features/external-general-entities", true)
       - pattern: $FACTORY.setFeature("http://xml.org/sax/features/external-parameter-entities", true)
+      - pattern: $FACTORY.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", true)
+      - pattern: $FACTORY.setXIncludeAware(true)

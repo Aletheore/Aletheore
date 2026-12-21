@@ -4043,3 +4043,13 @@ files are not roots; absolute, parent-traversing, and symlinked bin paths are
 rejected. The advisory remains present. SCA reachability and PHP call-edge
 suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 `git diff --check` clean.
+
+### Java and Kotlin XML external-resource settings (2026-12-21)
+
+- Extended the Java and Kotlin XML entity rules to flag explicit external DTD
+  loading and XInclude enablement, in addition to external entity features and
+  StAX DTD/entity settings. Both fixtures include unsafe and explicitly
+  disabled controls for the new settings.
+- The combined-catalog positive and safe-control replay passed (**1 passed,
+  12 deselected**, 27.73 seconds). The rule remains a configuration signal; it
+  does not prove that a particular parser receives attacker-controlled XML.
