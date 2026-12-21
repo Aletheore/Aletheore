@@ -36,6 +36,7 @@ from aletheore.static_analysis.graph_taint_models import (
 _contains_identifier = fx_contains(_contains_identifier_base)
 _CSHARP_FUNCTIONS = {"method_declaration", "constructor_declaration"}
 _CSHARP_SQL_SINKS = {"ExecuteSqlRaw", "FromSqlRaw", "ExecuteSqlCommand", "ExecuteSqlCommandAsync", "SqlQueryRaw"}
+_CSHARP_SQL_COMMAND_EXECUTION = {"ExecuteNonQuery", "ExecuteScalar", "ExecuteReader", "ExecuteXmlReader"}
 _CSHARP_HTTP_SINKS = {"GetAsync", "GetStringAsync", "GetByteArrayAsync", "GetStreamAsync", "PostAsync", "PutAsync", "PatchAsync", "DeleteAsync"}
 
 
@@ -301,7 +302,30 @@ def _csharp_is_path_sink(function: _Function, call, tainted: set[str]) -> bool:
 
 
 def _csharp_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
-    if _csharp_name(call, function.source) not in _CSHARP_SQL_SINKS:
+    name = _csharp_name(call, function.source)
+    if name in _CSHARP_SQL_COMMAND_EXECUTION:
+        member = call.child_by_field_name("function")
+        receiver = member.child_by_field_name("expression") if member is not None else None
+        receiver_path = _csharp_path(receiver, function.source) if receiver is not None else None
+        if receiver is not None and receiver.type == "object_creation_expression":
+            command_type = receiver.child_by_field_name("type")
+            arguments = _csharp_arguments(receiver)
+            return (
+                command_type is not None
+                and _text(function.source, command_type).rsplit(".", 1)[-1] == "SqlCommand"
+                and bool(arguments)
+                and (
+                    _csharp_is_source(arguments[0], function.source)
+                    or _contains_identifier(arguments[0], function.source, tainted)
+                )
+            )
+        if receiver_path is None or not _csharp_is_sql_command_receiver(function, receiver_path, call.start_byte):
+            return False
+        command_text = f"{receiver_path}.CommandText"
+        return command_text in tainted or _csharp_sql_command_constructor_is_tainted(
+            function, receiver_path, call.start_byte, tainted,
+        )
+    if name not in _CSHARP_SQL_SINKS:
         return False
     args = _csharp_arguments(call)
     if not args:
@@ -312,6 +336,75 @@ def _csharp_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
     if not (_csharp_is_source(query, function.source) or _contains_identifier(query, function.source, tainted)):
         return False
     return any(node.type in {"string_literal", "interpolated_string_expression", "string_content"} and _SQL_LITERAL.search(_text(function.source, node)) for node in _walk(query))
+
+
+def _csharp_is_sql_command_receiver(function: _Function, receiver: str, before_byte: int) -> bool:
+    """Require a local or parameter declaration whose type is SqlCommand."""
+    if not re.fullmatch(r"[A-Za-z_]\w*", receiver):
+        return False
+    params = function.node.child_by_field_name("parameters")
+    if params is not None:
+        for parameter in params.named_children:
+            name = parameter.child_by_field_name("name")
+            kind = parameter.child_by_field_name("type")
+            if (
+                name is not None
+                and kind is not None
+                and _text(function.source, name) == receiver
+                and _text(function.source, kind).rsplit(".", 1)[-1] == "SqlCommand"
+            ):
+                return True
+
+    for item in function.assignments:
+        if item.start_byte >= before_byte:
+            break
+        if item.type != "variable_declaration":
+            continue
+        declared_type = item.child_by_field_name("type")
+        for declarator in (node for node in _walk(item) if node.type == "variable_declarator"):
+            name = declarator.child_by_field_name("name")
+            value = declarator.child_by_field_name("initializer") or declarator.child_by_field_name("value")
+            if value is None and len(declarator.named_children) > 1:
+                value = declarator.named_children[-1]
+            if name is None or _text(function.source, name) != receiver:
+                continue
+            if declared_type is not None and _text(function.source, declared_type).rsplit(".", 1)[-1] == "SqlCommand":
+                return True
+            if value is not None and value.type == "object_creation_expression":
+                constructed_type = value.child_by_field_name("type")
+                if constructed_type is not None and _text(function.source, constructed_type).rsplit(".", 1)[-1] == "SqlCommand":
+                    return True
+    return False
+
+
+def _csharp_sql_command_constructor_is_tainted(
+    function: _Function, receiver: str, before_byte: int, tainted: set[str],
+) -> bool:
+    for item in function.assignments:
+        if item.type != "variable_declaration" or item.start_byte >= before_byte:
+            continue
+        for declarator in (node for node in _walk(item) if node.type == "variable_declarator"):
+            name = declarator.child_by_field_name("name")
+            value = declarator.child_by_field_name("initializer") or declarator.child_by_field_name("value")
+            if value is None and len(declarator.named_children) > 1:
+                value = declarator.named_children[-1]
+            if name is None or _text(function.source, name) != receiver or value is None:
+                continue
+            if value.type != "object_creation_expression":
+                continue
+            command_type = value.child_by_field_name("type")
+            arguments = _csharp_arguments(value)
+            if (
+                command_type is not None
+                and _text(function.source, command_type).rsplit(".", 1)[-1] == "SqlCommand"
+                and arguments
+                and (
+                    _csharp_is_source(arguments[0], function.source)
+                    or _contains_identifier(arguments[0], function.source, tainted)
+                )
+            ):
+                return True
+    return False
 
 
 def _csharp_is_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:

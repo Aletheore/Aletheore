@@ -4130,3 +4130,17 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   surfaces in CLI findings without inventing a request-to-sink dataflow path.
   This closes one narrowly modeled development-corpus gap; it is not broad
   array-bounds or held-out memory-safety coverage.
+
+### C# SqlCommand property and constructor SQL sinks (2026-12-21)
+
+- The native C# graph now recognizes request-derived SQL in a `SqlCommand`
+  `CommandText` assignment followed by `ExecuteReader`, `ExecuteScalar`,
+  `ExecuteNonQuery`, or `ExecuteXmlReader`. It also recognizes SQL text supplied
+  to a `SqlCommand` constructor and later executed through the same local
+  command object. Receiver types must resolve to `SqlCommand`.
+- Cross-file route-handler coverage includes unsafe property and constructor
+  forms, a separately bound parameter control, and a custom class with the
+  same method/property names. The adapter keeps those distinctions in its
+  LOW-confidence candidate model; custom wrappers, aliases, and held-out
+  precision remain open. The complete native graph-taint suite passes (**364
+  tests**), along with Ruff and `git diff --check`.

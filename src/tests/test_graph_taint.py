@@ -2205,6 +2205,50 @@ def test_csharp_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     assert finding["path"] == "Db.cs"
 
 
+def test_csharp_graph_taint_tracks_sqlcommand_commandtext_to_execute_with_safe_controls(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        "class Controller { public void Handler([FromRoute] string itemId) { "
+        "Db.Run(itemId); Db.Constructed(itemId); Db.Safe(itemId); Db.Custom(itemId); } }\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "Db.cs").write_text(
+        """class Db {
+    public static void Run(string value) {
+        System.Data.SqlClient.SqlCommand command = new System.Data.SqlClient.SqlCommand();
+        command.CommandText = "SELECT * FROM Items WHERE Id = " + value;
+        command.ExecuteReader();
+    }
+    public static void Safe(string value) {
+        System.Data.SqlClient.SqlCommand command = new System.Data.SqlClient.SqlCommand("SELECT * FROM Items WHERE Id = @id");
+        command.Parameters.AddWithValue("@id", value);
+        command.ExecuteReader();
+    }
+    public static void Constructed(string value) {
+        var command = new System.Data.SqlClient.SqlCommand("SELECT * FROM Items WHERE Id = " + value);
+        command.ExecuteReader();
+    }
+    public static void Custom(string value) {
+        FakeCommand command = new FakeCommand();
+        command.CommandText = "SELECT * FROM Items WHERE Id = " + value;
+        command.ExecuteReader();
+    }
+}
+class FakeCommand { public string CommandText; public void ExecuteReader() {} }
+""",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/items/{itemId}"}],
+    )
+
+    assert skipped == []
+    assert sorted(finding["line"] for finding in findings) == [5, 14]
+    assert all(finding["rule_id"] == "csharp-graph-cross-file-sql-injection" for finding in findings)
+    assert all(finding["path"] == "Db.cs" for finding in findings)
+
+
 def test_csharp_graph_taint_tracks_object_field_alias_to_sql(tmp_path):
     (tmp_path / "Controller.cs").write_text(
         'class Controller { public void Handler([FromRoute] string itemId) { Db.Run(itemId); } }\n', encoding="utf-8"
