@@ -201,9 +201,11 @@ additional safe-case alerts (combined: 6 TP, 2 FP, 0 FN, 2 TN). The two clean
 alerts involved a custom digit-validation helper and MySQL-escaped input. The
 shared runtime model now treats `mysql_real_escape_string` as an output-buffer
 sanitizer for the native C/C++ graph path, with paired C and C++ safe-flow
-fixtures. The CASTLE corpus has not been replayed after this change, so the
-historical score is unchanged and the expected reduction in one false positive
-is not yet a measured benchmark result. The custom digit-validation case
+fixtures. A post-change static replay confirms the graph remains quiet on the
+MySQL-escaped case; Semgrep still reports it. The native graph detects all six
+vulnerable cases and also alerts on the custom digit-validation case. The
+combined result therefore remains 6 TP, 2 FP, 0 FN, 2 TN; this change adds no
+benchmark improvement to the combined score. The custom digit-validation case
 remains unmodeled. This is development benchmark evidence, not held-out
 repository precision; provenance and
 reproduction details are in
