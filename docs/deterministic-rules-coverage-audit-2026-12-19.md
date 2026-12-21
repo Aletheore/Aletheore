@@ -4293,3 +4293,16 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   superclass with no override retains the builtin exit proof; unknown external
   superclasses remain conservative. The combined guard, graph-taint, and
   helper suites pass (**806 passed**); Ruff and `git diff --check` pass.
+
+### Follow-up review: JavaScript response and middleware calls (2026-12-22)
+
+- Guard control-flow handling now treats `next` as a loop-control keyword only
+  for Ruby. JavaScript `next()`, `res.next()`, and other `.next()` calls remain
+  ordinary calls, just like `res.sendStatus(400)`, so statements after them
+  remain reachable in the function-level proof.
+- Added combined regressions where a multiline `/^[0-9]+$/m` check is followed
+  on the rejection path by `sendStatus` or `next` calls. Since multiline `$`
+  can accept a digit prefix followed by a newline, none of these response or
+  middleware calls can establish containment. The combined guard, graph-taint,
+  and helper suites pass (**810 passed**) with `PYTHONPATH=src`; `git diff
+  --check` passes. Ruff is not installed in this worktree.
