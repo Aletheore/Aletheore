@@ -28,18 +28,14 @@ logger = logging.getLogger(__name__)
 _CUSTOM_RULES_DIR = Path(__file__).parent / "semgrep_rules"
 _TAINT_MODELS_PATH = Path(__file__).with_name("taint_models.yaml")
 
-# Real bug found by an independent benchmark run the same night: a flat
-# 180s (this package's original default) was fast enough for this repo's
-# own ~3,331-file tree (12.8s, real-measured) but timed out on every real
-# full-scan pass against a genuinely monorepo-scale Go repo
-# (grafana/grafana) - the same "fast on a moderate repo, not fast on a
-# huge one" gap already found and fixed for Bearer. Scaled the same way,
-# generously over the one real rate this package has measured (~3.8ms/file
-# at 3331 files/12.8s) rather than a tight fit to it - Semgrep is on by
-# default (unlike Bearer/Joern), so under-scaling here silently degrades
-# every large-repo scan's coverage, not just an opt-in one's.
+# Real repository evidence shows the catalog's outer cost can be far above
+# its earlier 3.8ms/file estimate: a 2,843-file TypeScript monorepo took
+# 210s for a local-catalog pass (about 74ms/file), while Semgrep's remote
+# registry setup can take another 100s before returning. Keep the deadline
+# uncapped and leave room for both layers; rule/file timeouts remain the
+# visible bound on individual checks.
 SEMGREP_BASE_TIMEOUT_SECONDS = 60
-SEMGREP_PER_FILE_SECONDS = 0.05
+SEMGREP_PER_FILE_SECONDS = 0.1
 # The outer deadline scales with repository size without a fixed ceiling.
 # Per-rule Semgrep timeouts and visible omission reporting bound individual
 # rules while allowing large repositories the time their file count needs.
@@ -52,7 +48,10 @@ SEMGREP_MAX_JOBS = 4
 # Semgrep applies this per rule/file pair. Keep its per-file rule timeout
 # explicit so a rule that cannot finish is reported as a partial result,
 # rather than silently losing coverage behind Semgrep's implicit default.
-SEMGREP_RULE_TIMEOUT_SECONDS = 10
+# A pinned public TypeScript monorepo hit one repeatable taint fixpoint timeout
+# at 10s (`open-redirect-javascript-hint` in a large adapter file). Give each
+# rule/file pair twice that budget; timeouts still surface as skipped coverage.
+SEMGREP_RULE_TIMEOUT_SECONDS = 20
 SEMGREP_TIMEOUT_THRESHOLD = 3
 
 # Semgrep's own three-level severity (ERROR/WARNING/INFO) has no
@@ -774,12 +773,29 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
             }
     custom_rules_config = custom_rules_dir.with_suffix(".yaml") if has_custom_rules else None
     cache_plan = _prepare_semgrep_cache(repo_path, binary) if has_custom_rules else None
+    registry_fallback_reason = None
     if cache_plan and cache_plan["incremental"]:
         cache_plan["custom_rules_config"] = custom_rules_config
         payload, error = _run_incremental_semgrep(binary, repo_path, timeout, cache_plan)
     else:
         configs = ["auto", str(custom_rules_config)] if has_custom_rules else ["auto"]
         payload, error = _run_semgrep_payload(binary, configs, [str(repo_path)], repo_path, timeout)
+    if error and has_custom_rules:
+        # Registry rules require Semgrep's remote auto-config. In offline or
+        # restricted environments that can fail before the local catalog is
+        # scanned; keep Aletheore's deterministic rules available and report
+        # the lost registry coverage explicitly instead of dropping every
+        # Semgrep result.
+        registry_error = error
+        local_payload, local_error = _run_semgrep_payload(
+            binary, [str(custom_rules_config)], [str(repo_path)], repo_path, timeout
+        )
+        if local_payload is not None and not local_error:
+            payload = local_payload
+            error = None
+            registry_fallback_reason = (
+                f"registry rules unavailable; local catalog completed: {registry_error}"
+            )
     if error:
         return {
             "checked": False,
@@ -932,6 +948,8 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
     # run clean. Include rule and file for timeouts; cap display volume while
     # retaining an overflow count for very large repositories.
     skipped: list[str] = []
+    if registry_fallback_reason:
+        skipped.append(registry_fallback_reason)
     if test_directory_error:
         skipped.append(f"test-directory hint scan skipped: {test_directory_error}")
     errors = payload.get("errors") or []

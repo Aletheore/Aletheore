@@ -637,6 +637,22 @@ def _js_repo(tmp_path: Path, extension: str, route: str, helper: str) -> Path:
     return tmp_path
 
 
+@pytest.mark.parametrize("reexport", [
+    "export type * from './types.js';",
+    "export type * as Types from './types.js';",
+])
+def test_typescript_type_star_reexports_do_not_hide_runtime_graph_functions(tmp_path, reexport):
+    (tmp_path / "barrel.ts").write_text(
+        reexport + "\nexport function handler(value: string) { return value; }\n",
+        encoding="utf-8",
+    )
+
+    functions, skipped = _js_functions(tmp_path)
+
+    assert skipped == []
+    assert ("barrel.ts", "handler") in functions
+
+
 def test_javascript_graph_taint_seeds_nest_query_parameter_to_cross_file_sql(tmp_path):
     repo = _js_repo(
         tmp_path,

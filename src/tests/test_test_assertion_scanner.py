@@ -76,6 +76,22 @@ def test_recognizes_common_framework_assertion_forms(tmp_path, extension, source
     assert check_test_assertions(tmp_path)["findings"] == []
 
 
+@pytest.mark.parametrize("source", [
+    "it('status', () => { return request(server).get('/').expect(404); });\n",
+    "it('status', () => { return supertest(server).post('/').expect(204); });\n",
+    "it('helper assertion', () => { expectNackedOnDeliveryChannelOnly(message); });\n",
+    "it.each([['never', () => NEVER]])('rejects %s', async (_, make) => {\n"
+    "  await expect(make()).rejects.toThrow();\n"
+    "});\n",
+])
+def test_recognizes_supertest_and_named_expect_helpers_without_treating_each_data_as_test(tmp_path, source):
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tests / "sample.test.ts").write_text(source, encoding="utf-8")
+
+    assert check_test_assertions(tmp_path)["findings"] == []
+
+
 def test_skips_test_shaped_source_fixtures(tmp_path):
     fixtures = tmp_path / "tests" / "fixtures"
     fixtures.mkdir(parents=True)

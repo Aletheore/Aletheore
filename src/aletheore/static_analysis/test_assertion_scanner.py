@@ -24,7 +24,7 @@ _TEST_CALLBACK = re.compile(r"(?is)\b(?:test|it)(?:\.(?:only|skip|each))?\s*\([^
 _RUBY_TEST_CALLBACK = re.compile(r"(?im)\b(?:it|specify)\s+(['\"]).{0,160}\1\s+do\s*$")
 _ASSERTION_NAME = re.compile(
     r"(?i)(?:^|[.:>_])(?:assert[a-z0-9_]*|should(?:be|equal|notbe|notcontain|contain|match|raise|throw)?|"
-    r"verify[a-z0-9_]*|fail[a-z0-9_]*|xctassert[a-z0-9_]*|(?:eq|eql|include|raise_error)|"
+    r"verify[a-z0-9_]*|fail[a-z0-9_]*|expect[A-Z][A-Za-z0-9_]*|xctassert[a-z0-9_]*|(?:eq|eql|include|raise_error)|"
     r"to(?:be|equal|contain|match|have|throw)[a-z0-9_]*|"
     r"(?:EXPECT|ASSERT|CHECK|REQUIRE|TEST_ASSERT)_[A-Z0-9_]+)$"
 )
@@ -35,6 +35,7 @@ _ASSERT_MODULE_METHOD = re.compile(
     r"match|doesNotMatch|throws|doesNotThrow|rejects|ifError|contains|notContains)$"
 )
 _EXPECTED_FAILURE_CALL = re.compile(r"(?i)(?:^|[.:])(?:raises|throws|rejects)$")
+_SUPERTEST_HTTP_EXPECT = re.compile(r"(?is)\b(?:request|supertest|agent)\s*\(.*")
 _DOTNET_ASSERTION = re.compile(r"(?i)(?:^|\.)(?:Assert|Assertions)\.(?:True|False|Equal|NotEqual|Null|NotNull|Same|NotSame|That|Throws|ThrowsAsync|Contains|DoesNotContain|Fail)$")
 _CALL_NODES = {"call", "call_expression", "method_invocation", "invocation_expression", "function_call_expression",
                "member_call_expression", "scoped_call_expression", "macro_invocation", "command_call"}
@@ -82,7 +83,17 @@ def _is_test_node(node, source: bytes, language: str, name: str) -> bool:
     prefix = source[max(0, node.start_byte - 384):node.start_byte].decode("utf-8", errors="ignore")
     if language in {"rust", "java", "kotlin", "csharp", "php"} and _TEST_ANNOTATION.search(prefix):
         return True
-    if language in {"javascript", "typescript", "ruby"} and _TEST_CALLBACK.search(prefix):
+    if language in {"javascript", "typescript"}:
+        # In `it.each([[label, () => value]])(title, callback)`, callbacks in
+        # the data table are not tests. Only the callback passed as an
+        # argument to the invocation may be classified through the test-name
+        # prefix heuristic.
+        parent = node.parent
+        while parent is not None and parent.type == "parenthesized_expression":
+            parent = parent.parent
+        if parent is not None and parent.type == "arguments" and _TEST_CALLBACK.search(prefix):
+            return True
+    if language == "ruby" and _TEST_CALLBACK.search(prefix):
         return True
     if language == "ruby" and _RUBY_TEST_CALLBACK.search(prefix):
         return True
@@ -122,6 +133,12 @@ def _contains_assertion(node, source: bytes, language: str) -> bool:
                 or _DOTNET_ASSERTION.search(text)
             ):
                 return True
+            if language in {"javascript", "typescript"}:
+                expression = _node_text(current, source)
+                if (_SUPERTEST_HTTP_EXPECT.search(expression)
+                        and re.search(r"\.(?:get|post|put|patch|delete|head|options)\s*\(", expression)
+                        and re.search(r"\.expect\s*\(", expression)):
+                    return True
             if language == "go" and re.search(r"\b\w+\.\s*(?:Error|Errorf|Fatal|Fatalf|Fail|FailNow)\b", text):
                 return True
             if current.type == "macro_invocation" and _ASSERTION_NAME.search(text):

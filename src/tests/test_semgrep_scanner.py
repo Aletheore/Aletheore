@@ -26,7 +26,7 @@ def _mock_run(returncode: int, stdout: str = "", stderr: str = "") -> MagicMock:
 
 def test_semgrep_outer_timeout_scales_without_a_fixed_ceiling(tmp_path):
     with patch("aletheore.static_analysis.semgrep_scanner.count_real_files", return_value=100_000):
-        assert _scaled_timeout(tmp_path) == 5_060
+        assert _scaled_timeout(tmp_path) == 10_060
 
 
 def test_check_semgrep_reports_not_installed(tmp_path):
@@ -811,6 +811,37 @@ def test_check_semgrep_treats_a_fatal_exit_code_as_a_real_failure(tmp_path):
     assert "fatal config error" in result["reason"]
 
 
+def test_check_semgrep_falls_back_to_local_rules_when_registry_config_fails(tmp_path):
+    calls = []
+
+    def run_payload(binary, configs, targets, repo_path, timeout):
+        calls.append(configs)
+        if "auto" in configs:
+            return None, "registry config unavailable"
+        return {"results": [{
+            "check_id": "local.java-runtime-exec-command-injection",
+            "path": str(tmp_path / "Commands.java"),
+            "start": {"line": 7},
+            "extra": {"severity": "WARNING", "message": "Review variable command",
+                      "metadata": {"category": "security"}},
+        }], "errors": []}, None
+
+    with patch("aletheore.static_analysis.semgrep_scanner.shutil.which", return_value="/usr/bin/semgrep"), \
+         patch("aletheore.static_analysis.semgrep_scanner._prepare_semgrep_cache", return_value=None), \
+         patch("aletheore.static_analysis.semgrep_scanner._run_semgrep_payload", side_effect=run_payload), \
+         patch("aletheore.static_analysis.semgrep_scanner._run_test_directory_hint_scan", return_value=(None, None)):
+        result = check_semgrep(tmp_path)
+
+    assert len(calls) == 2
+    assert calls[0][0] == "auto"
+    assert calls[1] == [calls[0][1]]
+    assert result["checked"] is True
+    assert [finding["rule_id"] for finding in result["findings"]] == [
+        "java-runtime-exec-command-injection"
+    ]
+    assert any("registry rules unavailable" in reason for reason in result["tools_skipped"])
+
+
 def test_check_semgrep_does_not_report_a_crash_as_a_clean_scan(tmp_path):
     # Real bug found live (2026-10-22): a Semgrep that dies on import (a Python traceback, here from an
     # mcp 2.x install that removed FastMCP) exits 1 with empty stdout. Exit 1 means "findings present",
@@ -879,7 +910,7 @@ def test_check_semgrep_loads_the_custom_rules_when_the_directory_exists(tmp_path
     assert Path(custom_config).name.startswith("aletheore-semgrep-rules-")
     assert Path(custom_config).is_file()
     assert Path(custom_config).with_suffix("").joinpath("r.yaml").is_file()
-    assert cmd[cmd.index("--timeout") + 1] == "10"
+    assert cmd[cmd.index("--timeout") + 1] == "20"
     assert cmd[cmd.index("--timeout-threshold") + 1] == "3"
     assert cmd[cmd.index("--max-target-bytes") + 1] == "0"
 

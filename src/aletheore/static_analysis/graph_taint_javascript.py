@@ -48,6 +48,25 @@ _JS_FUNCTIONS = {
     "function_declaration", "function_expression", "generator_function",
     "generator_function_declaration", "arrow_function", "method_definition",
 }
+_TS_TYPE_STAR_EXPORT = re.compile(
+    rb"^[ \t]*export[ \t]+type[ \t]+\*[ \t]*(?:as[ \t]+[A-Za-z_$][A-Za-z0-9_$]*[ \t]*)?"
+    rb"from[ \t]*(['\"]).*?\1[ \t]*;?[ \t]*(?=\r?$)",
+    re.MULTILINE,
+)
+
+
+def _mask_typescript_type_star_exports(source: bytes) -> bytes:
+    """Blank type-only re-export lines unsupported by the pinned TS grammar.
+
+    TypeScript 5's ``export type *`` has no runtime behavior. Masking only a
+    complete, standalone re-export preserves every later byte offset and lets
+    graph taint continue through otherwise valid files without trusting a
+    partially recovered syntax tree.
+    """
+    def blank_line(match: re.Match[bytes]) -> bytes:
+        return bytes(byte if byte in (10, 13) else 32 for byte in match.group(0))
+
+    return _TS_TYPE_STAR_EXPORT.sub(blank_line, source)
 
 
 def _walk_js_scope(node):
@@ -154,6 +173,15 @@ def _js_functions(repo_path: Path):
         language = LANGUAGE_BY_EXTENSION[path.suffix][1]
         parser = parser_by_language.setdefault(path.suffix, Parser(language))
         tree = parser.parse(source)
+        if tree.root_node.has_error and path.suffix in {".ts", ".mts", ".cts"}:
+            normalized_source = _mask_typescript_type_star_exports(source)
+            if normalized_source != source:
+                normalized_tree = parser.parse(normalized_source)
+                if not normalized_tree.root_node.has_error:
+                    # The only changed bytes are non-runtime, type-only
+                    # re-export declarations. Keep slicing nodes from the
+                    # original source, whose byte offsets are identical.
+                    tree = normalized_tree
         if tree.root_node.has_error:
             skipped.append({"path": relative, "reason": "JavaScript/TypeScript file did not parse cleanly for graph-taint analysis"})
             continue
