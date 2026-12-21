@@ -543,6 +543,21 @@ def _use_after_free_candidate(function: dict, local_definitions_by_name: dict | 
     if body is None:
         return None
     events = []
+    exiting_scopes: dict[int, tuple[object, dict]] = {}
+    for scope_id, statement in enumerate(_walk(body)):
+        if statement.type != "if_statement":
+            continue
+        consequence = statement.child_by_field_name("consequence")
+        if consequence is None or consequence.type != "compound_statement":
+            continue
+        statements = [item for item in consequence.named_children if item.type != "comment"]
+        if statements and statements[-1].type == "return_statement":
+            # A path that frees during cleanup cannot reach code after this block.
+            # Restore the pre-branch state at the join, while still checking uses
+            # that occur inside the cleanup block itself.
+            exiting_scopes[scope_id] = (consequence, {})
+            events.append((consequence.start_byte, "scope_enter", scope_id, None))
+            events.append((consequence.end_byte, "scope_exit", scope_id, None))
     for call in function["calls"]:
         name = _call_name(call, function["source"])
         args = _arguments(call)
@@ -612,6 +627,12 @@ def _use_after_free_candidate(function: dict, local_definitions_by_name: dict | 
                 freed[other] = left_state
             if right_state is not None:
                 freed[name] = right_state
+        elif kind == "scope_enter":
+            scope_id = name
+            exiting_scopes[scope_id] = (exiting_scopes[scope_id][0], dict(freed))
+        elif kind == "scope_exit":
+            scope_id = name
+            freed = exiting_scopes[scope_id][1]
         elif name in freed:
             free_line, _free_node = freed[name]
             return {

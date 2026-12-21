@@ -3111,10 +3111,15 @@ open. The combined deterministic Semgrep, shared-model, and graph suite passes
 The UAF state now also follows a locally defined helper when its body proves a
 straight-line temporary-based swap of two pointer-to-pointer parameters. Address
 passing (`&pointer`) is not counted as a dereference, and the freed-pointer state
-moves with the swapped value. C and C++ fixtures verify that dereferencing the
-valid destination stays quiet while dereferencing the destination that received
-the freed value still reports. The focused C/C++ graph selection passes **45
-tests**; this does not model arbitrary helpers, branches, aliases, or ownership.
+moves with the swapped value. Cleanup frees in a conditional block that ends in
+an unconditional return are scoped to that branch, so they do not contaminate
+the state of code that can only run when the branch was not taken. C and C++
+fixtures verify safe and unsafe post-swap dereferences. On the complete pinned
+CASTLE C250 CWE-416 slice, native graph analysis reports **2 TP / 0 FP / 4 FN /
+4 TN** with no skipped files. This is development-corpus evidence with low
+recall, not held-out precision. The focused C/C++ graph selection passes **45
+tests**; arbitrary helpers, general branch joins, aliases, and ownership remain
+outside this narrow model.
 
 ### Uncapped source-file size for native graph taint (2026-12-21)
 
