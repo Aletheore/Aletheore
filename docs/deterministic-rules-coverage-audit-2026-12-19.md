@@ -3754,3 +3754,19 @@ symbol or prove that a reachable package call triggers it.
   repositories, and real-repository false-positive measurement. The
   repository-wide local pytest run remains in progress and has no final result
   yet.
+
+### Native language-checker inventory visibility (2026-12-21)
+
+- Removed the per-source 512 KB cutoff from the opt-in native language checker
+  inventory, so larger supported-language files are passed through to the
+  checker. Source paths are now ordered deterministically, and symlinked source
+  files are explicitly reported as skipped instead of being followed.
+- The existing 500-file and 8 MiB aggregate inventory budgets remain, but every
+  source omitted by either budget is now reported through `tools_skipped`;
+  repositories where all candidates are omitted return an unchecked result.
+  This avoids presenting a truncated checker inventory as a complete clean run.
+- Added integration coverage for a 2 MiB+ source file, both inventory budgets,
+  and symlink skips. `src/tests/test_language_tools.py` passes (**17 passed**),
+  Ruff passes for the changed implementation and tests, and `git diff --check`
+  passes. The repository-wide test session started at the earlier graph head is
+  still live and does not cover this change.
