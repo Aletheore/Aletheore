@@ -883,6 +883,37 @@ def test_pypi_named_import_alias_follows_python_cross_file_edge(tmp_path):
     assert result["findings"][0]["reachability"]["calls"] == [{"path": "helper.py", "line": 3}]
 
 
+def test_pypi_import_inside_route_handler_is_reachability_evidence(tmp_path):
+    (tmp_path / "app.py").write_text(
+        "def handler(request):\n    import sample_lib.api as api\n    return api.parse(request.data)\n",
+        encoding="utf-8",
+    )
+    result = {"findings": [_pypi_finding()]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(), [{"file": "app.py", "handler": "handler", "path": "/parse"}]
+    )
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "package_call_reachable"
+    assert reachability["calls"] == [{"path": "app.py", "line": 3}]
+
+
+def test_pypi_function_local_import_reassigned_before_call_stays_unknown(tmp_path):
+    (tmp_path / "app.py").write_text(
+        "def handler(request):\n    import sample_lib.api as api\n"
+        "    api = request.client\n    return api.parse(request.data)\n",
+        encoding="utf-8",
+    )
+    result = {"findings": [_pypi_finding()]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(), [{"file": "app.py", "handler": "handler", "path": "/parse"}]
+    )
+
+    assert result["findings"][0]["reachability"]["status"] == "unknown"
+
+
 def test_pypi_distribution_with_differently_named_module_stays_unknown(tmp_path):
     (tmp_path / "app.py").write_text("import PIL\ndef handler():\n    return PIL.Image.open('x')\n", encoding="utf-8")
     result = {"findings": [_pypi_finding("Pillow")]}

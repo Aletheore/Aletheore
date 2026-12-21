@@ -3657,3 +3657,16 @@ symbol or prove that a reachable package call triggers it.
 - All four cases pass. The full graph-taint suite passes (**311 passed**),
   and Ruff passes. These fixtures exercise existing route-source behavior;
   broader held-out framework precision is still outstanding.
+
+### Follow Python function-local imports in package reachability (2026-12-21)
+
+- PyPI reachability previously recognized imports only at module scope. A
+  route handler importing a vulnerable package inside its function was left
+  `unknown` even when the package call was direct and the handler was known.
+  The SCA pass now maps unconditional function-body imports and named imports
+  to the function's package calls. Reassigned local import names remain
+  unknown rather than being promoted.
+- Added route-reachable and reassigned-name controls. The full SCA reachability
+  suite passes (**60 passed**), and Ruff passes. Conditional imports, indirect
+  dispatch, and advisory-vulnerable-symbol proof remain outside this direct
+  package-call model.

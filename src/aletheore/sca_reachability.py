@@ -589,6 +589,62 @@ def _python_imported_packages(
                     elif imported.type in {"wildcard_import", "import_star"} and package:
                         uncertain_packages.add(package)
 
+        local_bindings_by_function: dict[int, dict[str, str]] = {}
+        for function_node in _walk_nodes(tree.root_node):
+            if function_node.type not in {"function_definition", "async_function_definition"}:
+                continue
+            body = function_node.child_by_field_name("body")
+            if body is None:
+                continue
+            local_bindings: dict[str, str] = {}
+            for declaration in body.named_children:
+                if declaration.type == "import_statement":
+                    for imported in declaration.named_children:
+                        target = imported.child_by_field_name("name") if imported.type == "aliased_import" else imported
+                        package = module_root(target)
+                        if package is None:
+                            continue
+                        if imported.type == "aliased_import":
+                            alias = imported.child_by_field_name("alias")
+                            if alias is not None:
+                                local_bindings[_text(source, alias)] = package
+                        elif imported.type == "dotted_name" and imported.named_children:
+                            local_bindings[_text(source, imported.named_children[0])] = package
+                elif declaration.type == "import_from_statement":
+                    module = declaration.child_by_field_name("module_name")
+                    package = module_root(module)
+                    if package is None:
+                        continue
+                    for imported in declaration.named_children:
+                        if imported == module:
+                            continue
+                        if imported.type == "aliased_import":
+                            alias = imported.child_by_field_name("alias")
+                            if alias is not None:
+                                local_bindings[_text(source, alias)] = package
+                        elif imported.type == "dotted_name" and imported.named_children:
+                            local_bindings[_text(source, imported.named_children[0])] = package
+            if local_bindings:
+                local_bindings_by_function[function_node.start_byte] = local_bindings
+
+        def reassigned_in_function(function: Node, local: str) -> bool:
+            for item in _walk_nodes(function):
+                if item.type in {"assignment", "augmented_assignment", "named_expression"}:
+                    target = item.child_by_field_name("left") or item.child_by_field_name("name")
+                    if target is not None and any(
+                        child.type == "identifier" and _text(source, child) == local
+                        for child in _walk_nodes(target)
+                    ):
+                        return True
+                elif item.type == "for_statement":
+                    target = item.child_by_field_name("left")
+                    if target is not None and any(
+                        child.type == "identifier" and _text(source, child) == local
+                        for child in _walk_nodes(target)
+                    ):
+                        return True
+            return False
+
         def enclosing_function(node: Node) -> tuple[str, Node] | None:
             functions: list[str] = []
             class_names: list[str] = []
@@ -622,13 +678,18 @@ def _python_imported_packages(
                         local = _text(source, obj).split(".", 1)[0] if obj is not None else ""
                     else:
                         local = ""
-                    package = bindings.get(local)
                     context = enclosing_function(node)
+                    local_bindings = local_bindings_by_function.get(context[1].start_byte, {}) if context else {}
+                    local_package = local_bindings.get(local)
+                    package = local_package or bindings.get(local)
                     if package and context:
                         function_key = context[1].start_byte
                         if function_key not in local_names_by_function:
                             local_names_by_function[function_key] = _own_names(context[1], source)[0]
-                        if local not in local_names_by_function[function_key]:
+                        if (
+                            local not in local_names_by_function[function_key]
+                            or (local_package == package and not reassigned_in_function(context[1], local))
+                        ):
                             calls.append({"file": relative, "caller": context[0], "line": node.start_point[0] + 1, "package": package})
                         else:
                             uncertain_packages.add(package)
