@@ -3895,3 +3895,11 @@ symbol or prove that a reachable package call triggers it.
   graph-taint, and Python containment suites passed (**675 tests**); Ruff and
   `git diff --check` passed. These tests establish the modeled proof cases, not
   held-out path-traversal precision.
+- Follow-up review hardening keeps one shared proof result for validation and
+  reported evidence, so a weaker earlier check cannot be reported when a later
+  guard is the one that actually proves the sink safe. Post-check early-exit
+  validation must be a direct statement in the containing function/module;
+  conditional and nested guards no longer promote sinks after a bypass path.
+  Regression tests cover nested early exits and a reassignment followed by a
+  valid later guard. The four affected suites now pass (**677 tests**); Ruff
+  and `git diff --check` pass.

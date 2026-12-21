@@ -1,4 +1,7 @@
-from aletheore.static_analysis.python_path_containment import finding_uses_proven_python_path_containment
+from aletheore.static_analysis.python_path_containment import (
+    finding_uses_proven_python_path_containment,
+    source_path_containment_check,
+)
 
 
 def _check(tmp_path, body: str, sink_line: int) -> bool:
@@ -188,3 +191,34 @@ def test_unrelated_realpath_guard_does_not_prove_candidate_containment(tmp_path)
         "        return open(candidate)\n",
         7,
     )
+
+
+def test_nested_early_exit_does_not_dominate_sink(tmp_path):
+    source = (
+        "from pathlib import Path\n"
+        "def download(name, condition):\n"
+        "    root = Path('/srv/data').resolve()\n"
+        "    candidate = (root / name).resolve()\n"
+        "    if condition:\n"
+        "        if not candidate.is_relative_to(root):\n"
+        "            raise PermissionError()\n"
+        "    return open(candidate)\n"
+    )
+    assert not _check(tmp_path, source, 7)
+    assert source_path_containment_check(source, 7, "candidate") is None
+
+
+def test_evidence_is_from_the_guard_that_survives_reassignment(tmp_path):
+    source = (
+        "from pathlib import Path\n"
+        "def download(name, other):\n"
+        "    root = Path('/srv/data').resolve()\n"
+        "    candidate = (root / name).resolve()\n"
+        "    if not candidate.is_relative_to(root):\n"
+        "        raise PermissionError()\n"
+        "    candidate = (root / other).resolve()\n"
+        "    if candidate.is_relative_to(root):\n"
+        "        return open(candidate)\n"
+    )
+    evidence = source_path_containment_check(source, 9, "candidate")
+    assert evidence == (8, "candidate.is_relative_to(root)")
