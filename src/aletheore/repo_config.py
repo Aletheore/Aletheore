@@ -132,6 +132,10 @@ def validate_repo_config_text(raw_text: str | None) -> list[str]:
         ]
     problems: list[str] = []
     for key in data:
+        if key == "$schema":
+            if not isinstance(data[key], str):
+                problems.append(".aletheore.json: $schema must be a string; ignored")
+            continue
         if key not in DEFAULT_CONFIG:
             problems.append(
                 f".aletheore.json: unknown key {key!r} ignored (known keys: {', '.join(sorted(DEFAULT_CONFIG))})"
