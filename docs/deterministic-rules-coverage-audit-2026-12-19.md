@@ -4251,3 +4251,14 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   combined guard, graph-taint, and helper suites pass (**769 passed**) with
   `PYTHONPATH=src` so the test process imports this worktree; Ruff and
   `git diff --check` pass.
+
+### Ruby Kernel exit methods with overrides and class reopening (2026-12-22)
+
+- Bare `exit`, `abort`, `raise`, and `fail` no longer terminate guard paths
+  when a same-file method, `define_method`, or `alias_method` overrides the
+  Kernel method. Ruby graph loading carries method, dynamic-definition, alias,
+  and included-module overrides across reopened classes in sibling files. An
+  unresolved included module or any skipped Ruby source disables the proof;
+  explicit Kernel and unshadowed builtin behavior remain proven. The combined
+  guard, graph-taint, and helper suites pass (**781 passed**) with
+  `PYTHONPATH=src`; Ruff and `git diff --check` pass.

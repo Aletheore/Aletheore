@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from pathlib import Path
 
 from tree_sitter import Parser
@@ -54,6 +55,17 @@ def _ruby_qualified_name(node, source: bytes) -> str:
     return method
 
 
+def _ruby_owner(node, source: bytes) -> str:
+    current = node.parent
+    while current is not None:
+        if current.type in {"class", "module"}:
+            name = current.child_by_field_name("name")
+            if name is not None:
+                return _text(source, name).replace("::", ".")
+        current = current.parent
+    return ""
+
+
 def _ruby_parameters(node, source: bytes) -> tuple[str, ...]:
     params = node.child_by_field_name("parameters")
     if params is None:
@@ -69,6 +81,9 @@ def _ruby_parameters(node, source: bytes) -> tuple[str, ...]:
 def _ruby_functions(repo_path: Path):
     indexed: dict[tuple[str, str], list[_Function]] = {}
     skipped: list[dict] = []
+    exit_overrides: dict[str, set[str]] = {}
+    included_modules: dict[str, set[str]] = {}
+    defined_owners: set[str] = set()
     parser = Parser(RUBY_LANGUAGE)
     files_seen = 0
     for path in _iter_source_files(repo_path):
@@ -91,6 +106,34 @@ def _ruby_functions(repo_path: Path):
             skipped.append({"path": relative, "reason": f"Ruby AST exceeded its {_MAX_AST_NODES_PER_FILE}-node graph-taint limit"})
             continue
         for node in _walk(tree.root_node):
+            if node.type in {"class", "module"}:
+                declared = node.child_by_field_name("name")
+                owner = _text(source, declared).replace("::", ".") if declared is not None else ""
+                if owner:
+                    defined_owners.add(owner)
+            if node.type in _RUBY_FUNCTIONS:
+                method_name = _ruby_name(node, source)
+                if method_name in {"exit", "abort", "raise", "fail"}:
+                    exit_overrides.setdefault(_ruby_owner(node, source), set()).add(method_name)
+            elif node.type == "call":
+                method = node.child_by_field_name("method")
+                arguments = node.child_by_field_name("arguments")
+                if method is not None and _text(source, method) in {"include", "prepend"} and arguments is not None:
+                    owner = _ruby_owner(node, source)
+                    module = _text(source, arguments.named_children[0]).replace("::", ".") if arguments.named_children else ""
+                    if owner and module:
+                        included_modules.setdefault(owner, set()).add(module)
+                if method is not None and _text(source, method) in {"define_method", "alias_method"} and arguments is not None:
+                    for item in arguments.named_children[:1]:
+                        value = _text(source, item).strip(":'\" ")
+                        if value in {"exit", "abort", "raise", "fail"}:
+                            exit_overrides.setdefault(_ruby_owner(node, source), set()).add(value)
+            elif node.type == "alias":
+                declared = node.child_by_field_name("name") or (node.named_children[0] if node.named_children else None)
+                if declared is not None:
+                    value = _text(source, declared).strip(":'\" ")
+                    if value in {"exit", "abort", "raise", "fail"}:
+                        exit_overrides.setdefault(_ruby_owner(node, source), set()).add(value)
             if node.type not in _RUBY_FUNCTIONS:
                 continue
             body = node.child_by_field_name("body")
@@ -102,6 +145,35 @@ def _ruby_functions(repo_path: Path):
                 tuple(sorted((item for item in scoped if item.type == "call"), key=lambda item: item.start_byte)),
             )
             indexed.setdefault(fn.key, []).append(fn)
+    if skipped:
+        exit_overrides.setdefault("", set()).update({"exit", "abort", "raise", "fail"})
+    def module_exit_overrides(module: str, visited: set[str]) -> set[str]:
+        if module == "Kernel" or module in visited:
+            return set()
+        if module not in defined_owners:
+            return {"exit", "abort", "raise", "fail"}
+        visited.add(module)
+        found = set(exit_overrides.get(module, set()))
+        for nested in included_modules.get(module, ()):
+            found.update(module_exit_overrides(nested, visited))
+        return found
+
+    for owner, modules in included_modules.items():
+        for module in modules:
+            exit_overrides.setdefault(owner, set()).update(module_exit_overrides(module, set()))
+    global_overrides = exit_overrides.get("", set())
+    indexed = {
+        key: [
+            replace(
+                fn,
+                ruby_exit_overrides=frozenset(
+                    global_overrides | exit_overrides.get(fn.name.rpartition(".")[0], set())
+                ),
+            )
+            for fn in values
+        ]
+        for key, values in indexed.items()
+    }
     return indexed, skipped
 
 

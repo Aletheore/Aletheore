@@ -663,6 +663,81 @@ def test_unqualified_python_abort_is_not_assumed_to_terminate():
     assert fact.status == "unguarded", fact.to_dict()
 
 
+def test_ruby_kernel_exit_still_stops_the_current_path():
+    code = ('class A\n def f(x)\n  if !x.match?(/\\A[0-9]+\\z/)\n   exit(1)\n  end\n  run(x)\n end\n'
+            " def run(value); end\nend\n")
+    fact = guard("ruby", code, "f", "run", {"x"})
+    assert fact.status == "proven", fact.to_dict()
+
+
+def test_ruby_explicit_kernel_include_keeps_exit_nonreturning():
+    code = ('class A\n include Kernel\n def f(x)\n  if !x.match?(/\\A[0-9]+\\z/)\n   exit(1)\n  end\n  run(x)\n end\n'
+            " def run(value); end\nend\n")
+    fact = guard("ruby", code, "f", "run", {"x"})
+    assert fact.status == "proven", fact.to_dict()
+
+
+@pytest.mark.parametrize("method_name", ["exit", "abort", "raise", "fail"])
+def test_ruby_overridden_kernel_terminator_does_not_prove_guard(method_name):
+    definition = f"def {method_name}(value); end"
+    code = (f"class A\n {definition}\n def f(x)\n  if !x.match?(/\\A[0-9]+\\z/)\n   {method_name}(1)\n  end\n  run(x)\n end\n"
+            " def run(value); end\nend\n")
+    fact = guard("ruby", code, "f", "run", {"x"})
+    assert fact.status == "unguarded", fact.to_dict()
+
+
+def test_ruby_define_method_exit_does_not_prove_guard():
+    code = ("class A\n define_method(:exit) { |value| }\n def f(x)\n  if !x.match?(/\\A[0-9]+\\z/)\n"
+            "   exit(1)\n  end\n  run(x)\n end\n def run(value); end\nend\n")
+    fact = guard("ruby", code, "f", "run", {"x"})
+    assert fact.status == "unguarded", fact.to_dict()
+
+
+def test_ruby_alias_method_exit_does_not_prove_guard():
+    code = ("class A\n def replacement(value); end\n alias_method :exit, :replacement\n"
+            " def f(x)\n  if !x.match?(/\\A[0-9]+\\z/)\n   exit(1)\n  end\n  run(x)\n end\n"
+            " def run(value); end\nend\n")
+    fact = guard("ruby", code, "f", "run", {"x"})
+    assert fact.status == "unguarded", fact.to_dict()
+
+
+def test_ruby_alias_keyword_exit_does_not_prove_guard():
+    code = ("class A\n def replacement(value); end\n alias exit replacement\n"
+            " def f(x)\n  if !x.match?(/\\A[0-9]+\\z/)\n   exit(1)\n  end\n  run(x)\n end\n"
+            " def run(value); end\nend\n")
+    fact = guard("ruby", code, "f", "run", {"x"})
+    assert fact.status == "unguarded", fact.to_dict()
+
+
+def test_ruby_reopened_class_in_sibling_file_disables_kernel_exit_proof():
+    from tests.guard_harness import guard_repo
+
+    fact = guard_repo("ruby", {
+        "app.rb": ('class A\n def f(x)\n  if !x.match?(/\\A[0-9]+\\z/)\n   exit(1)\n  end\n  run(x)\n end\n'
+                    " def run(value); end\nend\n"),
+        "reopen.rb": "class A\n def exit(value); end\nend\n",
+    }, "A.f", "run", {"x"})
+    assert fact.status == "unguarded", fact.to_dict()
+
+
+@pytest.mark.parametrize("files", [
+    {
+        "app.rb": ('class A\n include ExternalExitHooks\n def f(x)\n  if !x.match?(/\\A[0-9]+\\z/)\n'
+                   "   exit(1)\n  end\n  run(x)\n end\n def run(value); end\nend\n"),
+    },
+    {
+        "app.rb": ('module ExitHooks\n def exit(value); end\nend\nclass A\n include ExitHooks\n'
+                   ' def f(x)\n  if !x.match?(/\\A[0-9]+\\z/)\n   exit(1)\n  end\n  run(x)\n end\n'
+                   " def run(value); end\nend\n"),
+    },
+])
+def test_ruby_included_module_exit_override_does_not_prove_guard(files):
+    from tests.guard_harness import guard_repo
+
+    fact = guard_repo("ruby", files, "A.f", "run", {"x"})
+    assert fact.status == "unguarded", fact.to_dict()
+
+
 @pytest.mark.parametrize("flags", ["m", "gm", "my"])
 def test_javascript_multiline_or_stateful_regex_flags_are_not_strong_guards(flags):
     code = (f"function f(x) {{ if (!/^[0-9]+$/{flags}.test(x)) {{ return; }} run(x); }}\n"

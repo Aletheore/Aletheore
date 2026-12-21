@@ -65,6 +65,8 @@ class _Function:
     # Go attaches package-scope identifiers here so guard analysis can tell
     # predeclared builtins from package declarations in sibling source files.
     package_scope_names: frozenset[str] = frozenset()
+    # Ruby attaches same-class exit overrides across reopened classes/files.
+    ruby_exit_overrides: frozenset[str] = frozenset()
 
     @property
     def key(self) -> tuple[str, str]:

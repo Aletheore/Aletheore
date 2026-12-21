@@ -276,6 +276,7 @@ class GuardAnalysis:
         self._java_system_shadowed = language == "java" and self._declared_binding_is_shadowed("System")
         self._csharp_environment_shadowed = language == "csharp" and self._declared_binding_is_shadowed("Environment")
         self._python_shadowed_names = self._python_declared_bindings() if language == "python" else set()
+        self._ruby_shadowed_exit_names = self._ruby_declared_exit_methods() if language == "ruby" else set()
 
     # -- ids -------------------------------------------------------------------
 
@@ -446,6 +447,8 @@ class GuardAnalysis:
                     return False
                 if qualified in {"sys.exit", "os._exit", "os.abort"} and qualified.split(".", 1)[0] in self._python_shadowed_names:
                     return False
+            if self.language == "ruby" and receiver is None and name in self._ruby_shadowed_exit_names:
+                return False
             return name in self._exit_calls or qualified in self._exit_calls
         if call.type in {"exit_statement", "die_statement"}:
             return True
@@ -1192,6 +1195,36 @@ class GuardAnalysis:
                     )
                     if not actual_terminator:
                         names.add(bound)
+        return names
+
+    def _ruby_declared_exit_methods(self) -> set[str]:
+        """Find local method definitions that can override Ruby's Kernel exits."""
+        root = self.function.node
+        while root.parent is not None:
+            root = root.parent
+        names: set[str] = set()
+        for candidate in _walk(root):
+            if candidate.type in {"method", "singleton_method"}:
+                declared = candidate.child_by_field_name("name")
+                if declared is not None:
+                    value = _text(self.source, declared)
+                    if value in {"exit", "abort", "raise", "fail"}:
+                        names.add(value)
+            elif candidate.type == "call":
+                method = candidate.child_by_field_name("method")
+                args = candidate.child_by_field_name("arguments")
+                if method is not None and _text(self.source, method) == "define_method" and args is not None:
+                    names.update(
+                        value for item in args.named_children
+                        if (value := _text(self.source, item).strip(":'\" ")) in {"exit", "abort", "raise", "fail"}
+                    )
+            elif candidate.type == "alias":
+                declared = candidate.child_by_field_name("name") or (candidate.named_children[0] if candidate.named_children else None)
+                if declared is not None:
+                    value = _text(self.source, declared).strip(":'\" ")
+                    if value in {"exit", "abort", "raise", "fail"}:
+                        names.add(value)
+        names.update(getattr(self.function, "ruby_exit_overrides", frozenset()))
         return names
 
     def _regex_fact(self, call: Node, receiver: Node | None, positional: list[Node], keywords: dict, receiver_is_library: bool, spec: str = ""):
