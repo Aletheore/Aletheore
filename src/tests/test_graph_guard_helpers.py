@@ -475,7 +475,7 @@ def test_a_helper_that_validates_its_argument_does_not_validate_the_value_assign
 
 @pytest.mark.parametrize("expression", ["not(x)", "not x", "-x"])
 def test_a_negated_or_computed_value_is_not_an_alias_of_the_checked_one(expression):
-    code = ("ALLOWED = {'a', 'b'}\ndef f(x):\n    if x not in ALLOWED:\n        return\n    y = " + expression + "\n    run(y)\ndef run(v):\n    pass\n")
+    code = ("ALLOWED = frozenset({'a', 'b'})\ndef f(x):\n    if x not in ALLOWED:\n        return\n    y = " + expression + "\n    run(y)\ndef run(v):\n    pass\n")
     assert guard_repo("python", {"main.py": code}, "f", "run", {"y"}).status != "proven"
     alias = code.replace(expression, "x")
     assert guard_repo("python", {"main.py": alias}, "f", "run", {"y"}).status == "proven"

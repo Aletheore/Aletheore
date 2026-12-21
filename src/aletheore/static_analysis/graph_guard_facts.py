@@ -98,10 +98,6 @@ _STATEMENT_ROOTS = {
 _REF_PREFIXES = ("&", "*", "ref ", "out ", "in ", "inout ")
 _RESULT_TESTS = {"is_ok": "ok", "is_some": "ok", "isSuccess": "ok", "is_err": "fail", "is_none": "fail", "isFailure": "fail"}
 _ASSERT_CALLS = {"assert", "assertTrue", "require", "check", "checkArgument", "checkState", "precondition", "Assert", "assert_", "debug_assert"}
-_UPPER = re.compile(r"^[A-Z][A-Z0-9_]*$")
-_ALLOWISH = re.compile(r"(?:allow|white|valid|permitted|known|choices|options|enum|whitelist)", re.I)
-
-
 def _text(source: bytes, node: Node | None) -> str:
     return "" if node is None else source[node.start_byte:node.end_byte].decode("utf-8", errors="replace")
 
@@ -899,13 +895,64 @@ class GuardAnalysis:
     def _allow_container(self, node: Node) -> bool:
         kind = node.type
         text = _text(self.source, node)
-        if any(word in kind for word in ("list", "array", "set", "tuple", "dictionary", "hash", "collection", "slice_expression")):
-            return all(self._is_literal(child) or child.type in {"pair"} for child in node.named_children)
+        if kind == "composite_literal":
+            literal = next((child for child in node.named_children if child.type == "literal_value"), None)
+            return literal is not None and self._literal_container_entry(literal)
+        if any(word in kind for word in ("list", "array", "set", "tuple", "dictionary", "hash", "collection", "slice_expression", "composite_literal")):
+            return bool(node.named_children) and all(self._literal_container_entry(child) for child in node.named_children)
         if kind in {"identifier", "constant", "name", "simple_identifier", "member_expression", "attribute", "field_expression",
                     "scoped_identifier", "navigation_expression", "member_access_expression", "selector_expression"}:
-            leaf = re.split(r"[.:>\-]+", text)[-1]
-            return bool(_UPPER.match(leaf) or _ALLOWISH.search(leaf))
+            return self._immutable_literal_container(text)
         return False
+
+    def _literal_container_entry(self, node: Node) -> bool:
+        """Only literal contents make an inline membership container a proof."""
+        if self._is_literal(node):
+            return True
+        if node.type in {"pair", "pair_pattern", "key_value_pair", "dictionary_element", "literal_element"}:
+            return bool(node.named_children) and all(self._literal_container_entry(child) for child in node.named_children)
+        if any(word in node.type for word in ("list", "array", "set", "tuple", "dictionary", "hash", "collection", "composite_literal", "literal_value")):
+            return bool(node.named_children) and all(self._literal_container_entry(child) for child in node.named_children)
+        return False
+
+    def _immutable_literal_container(self, path: str) -> bool:
+        """Recognise only narrow immutable literal declarations, never names alone.
+
+        A conventional name such as ``ALLOWED`` says nothing about who populated or
+        mutated the value. These deliberately small declaration forms are the ones
+        whose syntax establishes both literal contents and immutable membership.
+        Anything outside them remains a weak candidate.
+        """
+        leaf = path.split(".")[-1].split("::")[-1].lstrip("$")
+        if leaf in {str(param).lstrip("$") for param in getattr(self.function, "parameters", ())}:
+            return False
+        root = self.function.node
+        while root.parent is not None:
+            root = root.parent
+        writes = 0
+        for candidate in _walk(root):
+            if any(target.split(".")[-1].split("::")[-1].lstrip("$") == leaf for target in self._targets_of(candidate)):
+                writes += 1
+                if writes > 1:
+                    return False
+        if writes != 1:
+            return False
+        name = re.escape(leaf)
+        source = self.source.decode("utf-8", errors="replace")
+        atom = r"(?:'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"|\d+|true|false|null|nil|None)"
+        items = rf"{atom}(?:\s*,\s*{atom})*\s*,?"
+        literal = rf"(?:\[\s*{items}\s*\]|\{{\s*{items}\s*\}})"
+        patterns = {
+            "python": rf"\b{name}\s*=\s*frozenset\(\s*{literal}\s*\)",
+            "javascript": rf"\bconst\s+{name}\s*=\s*Object\.freeze\(\s*{literal}\s*\)",
+            "java": rf"\b(?:final\s+)?(?:Set|List)(?:\s*<[^>]+>)?\s+{name}\s*=\s*(?:Set|List)\.of\(\s*{items}\s*\)",
+            "kotlin": rf"\bval\s+{name}\s*=\s*(?:setOf|listOf)\(\s*{items}\s*\)",
+            "swift": rf"\blet\s+{name}\s*=\s*{literal}",
+            "rust": rf"\b(?:const|static)\s+{name}\s*:.+?=\s*&?{literal}",
+            "php": rf"\bconst\s+{name}\s*=\s*{literal}",
+        }
+        pattern = patterns.get(self.language)
+        return bool(pattern and re.search(pattern, source, re.DOTALL))
 
     def _call_predicate(self, node: Node, null_test: bool = False):
         name, receiver = self.adapter.call_parts(node, self.source)
@@ -1191,7 +1238,7 @@ class GuardAnalysis:
                     "compound_assignment_expr", "operator_assignment", "update_expression", "inc_dec_statement"}:
             left = node.child_by_field_name("left") or (node.named_children[0] if node.named_children else None)
             out.extend(self._lvalues(left))
-        elif kind in {"variable_declarator", "let_declaration", "init_declarator", "var_spec", "const_spec"}:
+        elif kind in {"variable_declarator", "let_declaration", "init_declarator", "var_spec", "const_spec", "const_item", "static_item"}:
             target = (node.child_by_field_name("name") or node.child_by_field_name("pattern")
                       or node.child_by_field_name("declarator"))
             out.extend(self._lvalues(target))

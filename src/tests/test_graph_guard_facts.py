@@ -260,8 +260,8 @@ NATIVE = {
     "java": ("class A { static void f(String x) { if (!StringUtils.isNumeric(x)) { return; } run(x); } static void run(String v) {} }\n", {}),
     "csharp": ("class A { static void f(string x) { if (!int.TryParse(x, out var n)) { return; } run(x); } static void run(string v) {} }\n", {}),
     "php": ("<?php\nfunction f($x) { if (!ctype_digit($x)) { return; } run($x); }\nfunction run($v) {}\n", {}),
-    "go": ("package a\nimport \"slices\"\nvar ALLOWED = []string{\"1\", \"2\"}\nfunc f(x string) { if !slices.Contains(ALLOWED, x) { return }; run(x) }\nfunc run(v string) {}\n", {}),
-    "ruby": ("ALLOWED = %w[1 2]\ndef f(x)\n  return unless ALLOWED.include?(x)\n  run(x)\nend\ndef run(v)\nend\n", {}),
+    "go": ("package a\nimport \"slices\"\nfunc f(x string) { if !slices.Contains([]string{\"1\", \"2\"}, x) { return }; run(x) }\nfunc run(v string) {}\n", {}),
+    "ruby": ("def f(x)\n  return unless [\"1\", \"2\"].include?(x)\n  run(x)\nend\ndef run(v)\nend\n", {}),
     "rust": ("const ALLOWED: [&str; 2] = [\"1\", \"2\"];\nfn f(x: String) { if !ALLOWED.contains(&x.as_str()) { return; } run(&x); }\nfn run(v: &String) {}\n", {}),
     "kotlin": ("val ALLOWED = setOf(\"1\", \"2\")\nfun f(x: String) { if (x !in ALLOWED) { return }; run(x) }\nfun run(v: String) {}\n", {}),
     "swift": ("let ALLOWED = [\"1\", \"2\"]\nfunc f(x: String) { if !ALLOWED.contains(x) { return }; run(x) }\nfunc run(_ v: String) {}\n", {}),
@@ -284,8 +284,38 @@ def test_allowlist_membership_against_a_non_constant_container_is_weak():
 
 
 def test_python_membership_against_a_constant_set_is_an_allowlist():
-    code = "ALLOWED = {'a', 'b'}\ndef f(x):\n    if x not in ALLOWED:\n        return\n    run(x)\ndef run(v):\n    pass\n"
+    code = "def f(x):\n    if x not in {'a', 'b'}:\n        return\n    run(x)\ndef run(v):\n    pass\n"
     fact = guard("python", code, "f", "run", {"x"})
+    assert fact.status == "proven" and fact.checks[0].kind == "allowlist"
+
+
+def test_names_do_not_prove_a_runtime_populated_allowlist():
+    code = "def f(x, values):\n    OPTIONS = values\n    if x not in OPTIONS:\n        return\n    run(x)\ndef run(v):\n    pass\n"
+    fact = guard("python", code, "f", "run", {"x"})
+    assert fact.status == "unknown" and fact.checks[0].assurance == "weak"
+
+
+@pytest.mark.parametrize("language,code", [
+    ("python", "def f(x, supplied):\n    OPTIONS = frozenset(supplied)\n    if x not in OPTIONS: return\n    run(x)\ndef run(v): pass\n"),
+    ("javascript", "function f(x, supplied) { const OPTIONS = Object.freeze(supplied); if (!OPTIONS.includes(x)) return; run(x); } function run(v) {}\n"),
+    ("java", "import java.util.Set; class A { void f(String x, String supplied) { Set<String> OPTIONS = Set.of(supplied); if (!OPTIONS.contains(x)) return; run(x); } void run(String v) {} }\n"),
+    ("kotlin", "fun f(x: String, supplied: String) { val OPTIONS = setOf(supplied); if (x !in OPTIONS) return; run(x) }\nfun run(v: String) {}\n"),
+    ("swift", "func f(x: String, supplied: String) { let OPTIONS = [supplied]; if !OPTIONS.contains(x) { return }; run(x) }\nfunc run(_ v: String) {}\n"),
+])
+def test_immutable_container_constructor_with_computed_values_is_not_proven(language, code):
+    fact = guard(language, code, "f", "run", {"x"})
+    assert fact.status != "proven", fact.to_dict()
+
+
+def test_dictionary_allowlist_requires_literal_keys_and_values():
+    code = "def f(x, supplied):\n    if x not in {'safe': supplied}:\n        return\n    run(x)\ndef run(v):\n    pass\n"
+    fact = guard("python", code, "f", "run", {"x"})
+    assert fact.status == "unknown" and fact.checks[0].assurance == "weak"
+
+
+def test_rust_const_literal_allowlist_remains_proven():
+    code = "const ALLOWED: [&str; 2] = [\"a\", \"b\"];\nfn f(x: String) { if !ALLOWED.contains(&x.as_str()) { return; } run(&x); }\nfn run(v: &String) {}\n"
+    fact = guard("rust", code, "f", "run", {"x"})
     assert fact.status == "proven" and fact.checks[0].kind == "allowlist"
 
 
