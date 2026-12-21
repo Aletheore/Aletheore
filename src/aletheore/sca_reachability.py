@@ -15,6 +15,7 @@ from collections import deque
 from pathlib import Path
 
 import tree_sitter_go
+import tree_sitter_java
 import tree_sitter_python
 import tree_sitter_rust
 from tree_sitter import Language, Node, Parser
@@ -27,6 +28,7 @@ _MAX_SOURCE_FILES = 20_000
 _MAX_SOURCE_FILE_BYTES = 2 * 1024 * 1024
 _MAX_GRAPH_NODES = 100_000
 _JS_EXTENSIONS = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"}
+_JAVA_SOURCE_EXTENSIONS = {".java"}
 
 
 def _ecosystem(finding: dict) -> str:
@@ -653,6 +655,195 @@ def _python_imported_packages(
     return calls, skips, uncertain_packages, recognized_packages
 
 
+def _java_imported_packages(
+    repo_path: Path, package_names: set[str]
+) -> tuple[list[dict], list[dict], set[str], set[str]]:
+    """Collect direct Java calls through uniquely mapped Maven group imports.
+
+    A Maven group ID is only a candidate Java package prefix. Groups with
+    multiple affected artifacts, wildcard imports, or indirect uses stay
+    unknown rather than being guessed as absent or reachable.
+    """
+    parser = Parser(Language(tree_sitter_java.language()))
+    packages_by_group: dict[str, set[str]] = {}
+    for package in package_names:
+        if not isinstance(package, str):
+            continue
+        group, separator, artifact = package.partition(":")
+        if separator and group and artifact:
+            packages_by_group.setdefault(group, set()).add(package)
+
+    calls: list[dict] = []
+    skips: list[dict] = []
+    uncertain_packages: set[str] = set()
+    recognized_packages: set[str] = set()
+    files_seen = 0
+    for path in _iter_source_files(repo_path):
+        if path.suffix not in _JAVA_SOURCE_EXTENSIONS:
+            continue
+        files_seen += 1
+        relative = path.relative_to(repo_path).as_posix()
+        if files_seen > _MAX_SOURCE_FILES:
+            skips.append({"reason": f"Java source scan reached its {_MAX_SOURCE_FILES}-file limit"})
+            break
+        source = read_bytes_or_none(path, max_bytes=_MAX_SOURCE_FILE_BYTES)
+        if source is None:
+            skips.append({"path": relative, "reason": "Java source was unreadable or exceeded the analysis size limit"})
+            continue
+        tree = parser.parse(source)
+        if tree.root_node.has_error:
+            skips.append({"path": relative, "reason": "Java source did not parse cleanly"})
+            continue
+
+        def package_for_import(import_name: str) -> str | None:
+            matches = [
+                package
+                for group, packages in packages_by_group.items()
+                if import_name == group or import_name.startswith(group + ".")
+                for package in packages
+            ]
+            unique = set(matches)
+            if len(unique) == 1:
+                package = next(iter(unique))
+                recognized_packages.add(package)
+                return package
+            if len(unique) > 1:
+                uncertain_packages.update(unique)
+            return None
+
+        type_bindings: dict[str, str] = {}
+        static_bindings: dict[str, str] = {}
+        wildcard_packages: set[str] = set()
+        for top in tree.root_node.named_children:
+            if top.type != "import_declaration":
+                continue
+            raw = _text(source, top)
+            match = re.fullmatch(
+                r"\s*import\s+(static\s+)?([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*|\.\*)*)\s*;\s*",
+                raw,
+            )
+            if match is None:
+                continue
+            is_static, imported = bool(match.group(1)), match.group(2)
+            wildcard = imported.endswith(".*")
+            normalized = imported[:-2] if wildcard else imported
+            package = package_for_import(normalized)
+            if package is None:
+                continue
+            if wildcard:
+                wildcard_packages.add(package)
+                continue
+            local = normalized.rsplit(".", 1)[-1]
+            (static_bindings if is_static else type_bindings)[local] = package
+
+        field_object_bindings: dict[str, str] = {}
+        for declaration in _walk_nodes(tree.root_node):
+            if declaration.type != "field_declaration":
+                continue
+            declared_type = declaration.child_by_field_name("type")
+            if declared_type is None:
+                continue
+            type_name = _text(source, declared_type).split("<", 1)[0].rsplit(".", 1)[-1]
+            package = type_bindings.get(type_name)
+            if package is None:
+                continue
+            for descendant in _walk_nodes(declaration):
+                if descendant.type == "variable_declarator":
+                    variable = descendant.child_by_field_name("name")
+                    if variable is not None:
+                        field_object_bindings[_text(source, variable)] = package
+
+        for function in _walk_nodes(tree.root_node):
+            if function.type not in {"method_declaration", "constructor_declaration"}:
+                continue
+            method_name = function.child_by_field_name("name")
+            if method_name is None:
+                continue
+            class_names: list[str] = []
+            parent = function.parent
+            while parent is not None:
+                if parent.type in {"class_declaration", "enum_declaration", "interface_declaration", "record_declaration"}:
+                    class_name = parent.child_by_field_name("name")
+                    if class_name is not None:
+                        class_names.append(_text(source, class_name))
+                parent = parent.parent
+            caller = ".".join([*reversed(class_names), _text(source, method_name)])
+            body = function.child_by_field_name("body")
+            if body is None:
+                continue
+
+            local_object_bindings = dict(field_object_bindings)
+            shadowed_names = {
+                _text(source, variable)
+                for declaration in _walk_nodes(body)
+                if declaration.type == "variable_declarator"
+                and (variable := declaration.child_by_field_name("name")) is not None
+            }
+            for declaration in _walk_nodes(body):
+                if declaration.type not in {"local_variable_declaration", "formal_parameter", "field_declaration"}:
+                    continue
+                declared_type = declaration.child_by_field_name("type")
+                if declared_type is None:
+                    continue
+                type_name = _text(source, declared_type).split("<", 1)[0].rsplit(".", 1)[-1]
+                package = type_bindings.get(type_name)
+                if package is None:
+                    continue
+                for descendant in _walk_nodes(declaration):
+                    if descendant.type == "variable_declarator":
+                        variable = descendant.child_by_field_name("name")
+                        if variable is not None:
+                            local_object_bindings[_text(source, variable)] = package
+                    elif declaration.type == "formal_parameter" and descendant.type == "identifier":
+                        if descendant != declared_type:
+                            variable_name = _text(source, descendant)
+                            local_object_bindings[variable_name] = package
+                            break
+            for declaration in _walk_nodes(body):
+                if declaration.type == "formal_parameter":
+                    parameter_name = declaration.child_by_field_name("name")
+                    if parameter_name is not None:
+                        shadowed_names.add(_text(source, parameter_name))
+
+            for invocation in _walk_nodes(body):
+                if invocation.type != "method_invocation":
+                    continue
+                method = invocation.child_by_field_name("name")
+                if method is None:
+                    continue
+                method_text = _text(source, method)
+                object_node = invocation.child_by_field_name("object")
+                package = None
+                if object_node is None:
+                    package = static_bindings.get(method_text)
+                    if package is None and method_text in wildcard_packages:
+                        uncertain_packages.update(wildcard_packages)
+                elif object_node.type == "identifier":
+                    object_text = _text(source, object_node)
+                    package = local_object_bindings.get(object_text)
+                    if package is None and object_text not in shadowed_names:
+                        package = type_bindings.get(object_text)
+                    elif package is None and object_text in type_bindings:
+                        uncertain_packages.add(type_bindings[object_text])
+                elif object_node.type == "object_creation_expression":
+                    created_type = object_node.child_by_field_name("type")
+                    if created_type is not None:
+                        package = type_bindings.get(_text(source, created_type).split("<", 1)[0].rsplit(".", 1)[-1])
+                elif object_node.type in {"field_access", "scoped_identifier"}:
+                    package = package_for_import(_text(source, object_node))
+                if package:
+                    calls.append({
+                        "file": relative,
+                        "caller": caller,
+                        "line": invocation.start_point[0] + 1,
+                        "package": package,
+                    })
+
+        if wildcard_packages:
+            uncertain_packages.update(wildcard_packages)
+    return calls, skips, uncertain_packages, recognized_packages
+
+
 def _walk_nodes(root: Node):
     stack = [root]
     while stack:
@@ -894,6 +1085,32 @@ def annotate_sca_reachability(
         pypi_calls, pypi_skips, pypi_uncertain_packages, pypi_recognized_packages = [], [], set(), set()
         pypi_reachable, pypi_graph_reason = set(), None
 
+    maven_findings = [
+        finding for finding in findings
+        if isinstance(finding, dict) and _ecosystem(finding) == "maven"
+    ]
+    if maven_findings:
+        maven_names = {
+            finding["package"] for finding in maven_findings
+            if isinstance(finding.get("package"), str)
+        }
+        # Maven group IDs commonly own several artifacts. Include the
+        # repository's complete pinned Maven inventory so a vulnerable
+        # artifact is not credited for calls to a sibling artifact that has
+        # no advisory finding of its own.
+        from .vulnerabilities import _parse_maven_pins
+
+        maven_names.update(name for name, _version, _ecosystem in _parse_maven_pins(repo_path))
+        maven_calls, maven_skips, maven_uncertain_packages, maven_recognized_packages = _java_imported_packages(
+            repo_path, maven_names
+        )
+        maven_reachable, maven_graph_reason = _reachable_import_callers(
+            call_graph, maven_calls, endpoints or [], {"java"}, "Java"
+        )
+    else:
+        maven_calls, maven_skips, maven_uncertain_packages, maven_recognized_packages = [], [], set(), set()
+        maven_reachable, maven_graph_reason = set(), None
+
     for finding in findings:
         if not isinstance(finding, dict):
             continue
@@ -905,6 +1122,8 @@ def annotate_sca_reachability(
             finding.setdefault("reachability_scan_skips", cargo_skips[:20])
         if pypi_skips and _ecosystem(finding) == "pypi":
             finding.setdefault("reachability_scan_skips", pypi_skips[:20])
+        if maven_skips and _ecosystem(finding) == "maven":
+            finding.setdefault("reachability_scan_skips", maven_skips[:20])
         affected = finding.get("go_affected_imports")
         if _ecosystem(finding) == "npm":
             package_name = finding.get("package")
@@ -1018,6 +1237,48 @@ def annotate_sca_reachability(
                 finding["reachability"] = {
                     "status": "unknown",
                     "basis": "the PyPI distribution may expose a differently named import module, so absence of a matching module is inconclusive",
+                }
+            continue
+        if _ecosystem(finding) == "maven":
+            package_name = finding.get("package")
+            matches = [call for call in maven_calls if call.get("package") == package_name]
+            if matches and maven_graph_reason is None:
+                reached_calls = [call for call in matches if (call["file"], call["caller"]) in maven_reachable]
+                if reached_calls:
+                    finding["reachability"] = {
+                        "status": "package_call_reachable",
+                        "basis": "a direct call through a uniquely mapped Java Maven import is on an Aletheore route-reachable call path; this does not identify an advisory-vulnerable symbol",
+                        "calls": [{"path": call["file"], "line": call["line"]} for call in reached_calls[:10]],
+                    }
+                else:
+                    finding["reachability"] = {
+                        "status": "package_call_unresolved",
+                        "basis": "a direct call through a uniquely mapped Java Maven import was found, but no route-reachable graph path was resolved",
+                        "calls": [{"path": call["file"], "line": call["line"]} for call in matches[:10]],
+                    }
+            elif matches:
+                finding["reachability"] = {"status": "unknown", "basis": maven_graph_reason}
+            elif maven_skips:
+                finding["reachability"] = {
+                    "status": "unknown",
+                    "basis": "the bounded Java source pass skipped files, so absence of a direct Maven package call is inconclusive",
+                }
+            elif package_name in maven_uncertain_packages:
+                finding["reachability"] = {
+                    "status": "unknown",
+                    "basis": "the Java Maven import is ambiguous, wildcard-bound, or used indirectly outside the direct-call model",
+                }
+            elif maven_graph_reason is not None:
+                finding["reachability"] = {"status": "unknown", "basis": maven_graph_reason}
+            elif package_name in maven_recognized_packages:
+                finding["reachability"] = {
+                    "status": "no_static_package_call",
+                    "basis": "a unique Maven group-to-Java-import mapping was found, but no supported direct call through that import was identified",
+                }
+            else:
+                finding["reachability"] = {
+                    "status": "unknown",
+                    "basis": "the Maven group ID did not map uniquely to a Java import prefix, so absence of a package call is inconclusive",
                 }
             continue
         if _ecosystem(finding) != "go" or not isinstance(affected, list):

@@ -3105,3 +3105,17 @@ budget. A valid Terraform JSON document above the previous 16 MiB aggregate
 budget is parsed and counted in the scan summary. The document-count and
 GraphQL token budgets remain in force. The focused structured-syntax suite
 passes (**7 passed**).
+
+### Maven package-call route reachability (2026-12-21)
+
+Java Maven findings now receive Aletheore graph-backed package-call
+reachability when a unique Maven group ID matches the Java import prefix.
+Direct static, imported-type, locally typed object, and imported field-type
+calls can be followed through resolved Java call edges from a uniquely mapped route handler. Shared
+or ambiguous groups, wildcard imports, skipped source, and missing route roots
+remain `unknown`; all advisory findings stay in the result. The regular scan
+CLI now includes Maven counts. Group mapping considers the complete pinned
+Maven inventory, including nonvulnerable siblings, to avoid falsely crediting
+one artifact for calls through another. Java SCA and CLI reachability tests
+pass (**71 passed**). This evidence does not identify the advisory-vulnerable
+symbol or prove that a reachable package call triggers it.

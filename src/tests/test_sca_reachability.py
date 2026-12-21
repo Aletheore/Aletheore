@@ -1,6 +1,6 @@
 import pytest
 
-from aletheore.call_edges import CallEdge, CallGraph
+from aletheore.call_edges import CallEdge, CallGraph, build_call_graph
 from aletheore.sca_reachability import annotate_sca_reachability, _reachable_functions
 from aletheore.vulnerabilities import _go_affected_imports
 
@@ -513,3 +513,93 @@ def test_pypi_local_module_shadow_stays_unknown(tmp_path):
 
     assert result["findings"][0]["reachability"]["status"] == "unknown"
     assert "shadowed by a local module" in result["findings"][0]["reachability"]["basis"]
+
+
+def test_maven_package_call_follows_java_route_call_graph(tmp_path):
+    (tmp_path / "Handler.java").write_text(
+        "import org.jsoup.Jsoup;\n"
+        "class Handler { String handle() { return Cleaner.clean(); } }\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "Cleaner.java").write_text(
+        "import org.jsoup.Jsoup;\n"
+        "class Cleaner { static String clean() { return Jsoup.clean(\"<b>x</b>\", \"\"); } }\n",
+        encoding="utf-8",
+    )
+    result = {"findings": [{"ecosystem": "Maven", "package": "org.jsoup:jsoup", "advisory_id": "GHSA-test"}]}
+
+    annotate_sca_reachability(
+        result,
+        tmp_path,
+        build_call_graph(tmp_path, ["java"]),
+        [{"file": "Handler.java", "handler": "Handler.handle", "path": "/clean"}],
+    )
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "package_call_reachable"
+    assert reachability["calls"] == [{"path": "Cleaner.java", "line": 2}]
+    assert result["findings"][0]["advisory_id"] == "GHSA-test"
+
+
+def test_maven_group_shared_by_multiple_packages_stays_unknown(tmp_path):
+    (tmp_path / "App.java").write_text(
+        "import org.example.Client;\nclass App { String run() { return Client.call(); } }\n",
+        encoding="utf-8",
+    )
+    result = {"findings": [
+        {"ecosystem": "Maven", "package": "org.example:client-a"},
+        {"ecosystem": "Maven", "package": "org.example:client-b"},
+    ]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(), [{"file": "App.java", "handler": "App.run", "path": "/run"}]
+    )
+
+    assert [item["reachability"]["status"] for item in result["findings"]] == ["unknown", "unknown"]
+    assert all("ambiguous" in item["reachability"]["basis"] for item in result["findings"])
+
+
+def test_maven_group_mapping_includes_nonvulnerable_sibling_artifacts(tmp_path):
+    (tmp_path / "pom.xml").write_text(
+        "<project><dependencies>"
+        "<dependency><groupId>org.example</groupId><artifactId>unsafe</artifactId><version>1.0</version></dependency>"
+        "<dependency><groupId>org.example</groupId><artifactId>other</artifactId><version>1.0</version></dependency>"
+        "</dependencies></project>",
+        encoding="utf-8",
+    )
+    (tmp_path / "App.java").write_text(
+        "import org.example.Client;\nclass App { String run() { return Client.call(); } }\n",
+        encoding="utf-8",
+    )
+    result = {"findings": [{"ecosystem": "Maven", "package": "org.example:unsafe"}]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(), [{"file": "App.java", "handler": "App.run", "path": "/run"}]
+    )
+
+    assert result["findings"][0]["reachability"]["status"] == "unknown"
+    assert "ambiguous" in result["findings"][0]["reachability"]["basis"]
+
+
+def test_maven_instance_call_through_imported_field_type_is_reachable(tmp_path):
+    (tmp_path / "Handler.java").write_text(
+        "class Handler { String handle() { return new Cleaner().clean(); } }\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "Cleaner.java").write_text(
+        "import org.jsoup.Jsoup;\n"
+        "class Cleaner { private Jsoup parser; String clean() { return parser.clean(\"x\", \"\"); } }\n",
+        encoding="utf-8",
+    )
+    result = {"findings": [{"ecosystem": "Maven", "package": "org.jsoup:jsoup"}]}
+
+    annotate_sca_reachability(
+        result,
+        tmp_path,
+        build_call_graph(tmp_path, ["java"]),
+        [{"file": "Handler.java", "handler": "Handler.handle", "path": "/clean"}],
+    )
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "package_call_reachable"
+    assert reachability["calls"] == [{"path": "Cleaner.java", "line": 2}]
