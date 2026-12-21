@@ -220,6 +220,7 @@ def _reachable_import_callers(
     endpoints: list[dict],
     languages: set[str],
     label: str,
+    callee_names: dict[tuple[str, int], str] | None = None,
 ) -> tuple[set[tuple[str, str]], str | None]:
     if graph is None:
         return set(), "Aletheore call graph is unavailable"
@@ -231,7 +232,9 @@ def _reachable_import_callers(
     for edge in graph.edges:
         if edge.confidence != "resolved":
             continue
-        source, target = (edge.caller_file, edge.caller), (edge.callee_file, edge.callee)
+        source = (edge.caller_file, edge.caller)
+        target = callee_names.get((edge.callee_file, edge.callee_line), edge.callee) if callee_names else edge.callee
+        target = (edge.callee_file, target)
         graph_nodes.update((source, target))
         adjacency.setdefault(source, set()).add(target)
     roots: set[tuple[str, str]] = set()
@@ -1281,6 +1284,156 @@ def _packagist_imported_packages(
     return calls, skips, uncertain_packages, recognized_packages
 
 
+def _ruby_imported_packages(
+    repo_path: Path, package_names: set[str]
+) -> tuple[list[dict], list[dict], set[str], set[str], dict[tuple[str, int], str]]:
+    """Collect direct RubyGems calls through exact require/constant-name pairs.
+
+    Gem names and Ruby constants often differ. This adapter deliberately only
+    recognizes the canonical one-to-one form (for example, `rack` -> `Rack`);
+    aliases, generated constants, and noncanonical gem APIs remain unknown.
+    """
+    from .scanner import graph as graph_scanner
+
+    parser = Parser(graph_scanner.RUBY_LANGUAGE)
+    packages = {name.casefold(): name for name in package_names if isinstance(name, str)}
+    package_roots: dict[str, set[str]] = {}
+    root_by_package: dict[str, str] = {}
+    for folded, package in packages.items():
+        if package.isascii() and package.isalnum():
+            package_roots.setdefault(folded, set()).add(package)
+            root_by_package[folded] = package
+
+    calls: list[dict] = []
+    skips: list[dict] = []
+    uncertain_packages: set[str] = set()
+    recognized_packages: set[str] = set()
+    method_names: dict[tuple[str, int], str] = {}
+    files_seen = 0
+
+    def constant_root(node: Node | None, source: bytes) -> tuple[str, Node] | None:
+        if node is None:
+            return None
+        if node.type == "constant":
+            return _text(source, node), node
+        if node.type == "scope_resolution":
+            scope = node.child_by_field_name("scope")
+            name = node.child_by_field_name("name")
+            if scope is None and name is not None:
+                return _text(source, name), name
+            return constant_root(scope, source)
+        return None
+
+    def enclosing_method(node: Node, source: bytes) -> tuple[str, int] | None:
+        method = None
+        owners: list[str] = []
+        current = node.parent
+        while current is not None:
+            if current.type in {"method", "singleton_method"} and method is None:
+                method = current
+            elif current.type in {"class", "module"}:
+                name = current.child_by_field_name("name")
+                if name is not None:
+                    owners.append(_text(source, name).replace("::", "."))
+            current = current.parent
+        if method is None:
+            return None
+        name = method.child_by_field_name("name")
+        if name is None:
+            return None
+        method_name = _text(source, name)
+        qualified = ".".join([*reversed(owners), method_name]) if owners else method_name
+        return qualified, method.start_point[0] + 1
+
+    for path in _iter_source_files(repo_path):
+        if path.suffix.casefold() != ".rb":
+            continue
+        files_seen += 1
+        relative = path.relative_to(repo_path).as_posix()
+        if files_seen > _MAX_SOURCE_FILES:
+            skips.append({"reason": f"Ruby source scan reached its {_MAX_SOURCE_FILES}-file limit"})
+            break
+        source = read_bytes_or_none(path)
+        if source is None:
+            skips.append({"path": relative, "reason": "Ruby source was unreadable"})
+            continue
+        tree = parser.parse(source)
+        if tree.root_node.has_error:
+            skips.append({"path": relative, "reason": "Ruby source did not parse cleanly"})
+            continue
+
+        bindings: dict[str, str] = {}
+        bound_packages: set[str] = set()
+        for definition in _walk_nodes(tree.root_node):
+            if definition.type not in {"method", "singleton_method"}:
+                continue
+            name_node = definition.child_by_field_name("name")
+            if name_node is None:
+                continue
+            owners = []
+            current = definition.parent
+            while current is not None:
+                if current.type in {"class", "module"}:
+                    owner = current.child_by_field_name("name")
+                    if owner is not None:
+                        owners.append(_text(source, owner).replace("::", "."))
+                current = current.parent
+            method_name = _text(source, name_node)
+            qualified = ".".join([*reversed(owners), method_name]) if owners else method_name
+            method_names[(relative, definition.start_point[0] + 1)] = qualified
+        for node in _walk_nodes(tree.root_node):
+            if node.type != "call" or _text(source, node.child_by_field_name("method")) != "require":
+                continue
+            arguments = node.child_by_field_name("arguments")
+            values = arguments.named_children if arguments is not None else []
+            if len(values) != 1 or values[0].type != "string":
+                continue
+            required = _text(source, values[0]).strip("\"'").split("/", 1)[0].casefold()
+            package = packages.get(required)
+            if package is None:
+                continue
+            root = root_by_package.get(package.casefold())
+            if root is None:
+                uncertain_packages.add(package)
+                continue
+            root_key = root.casefold()
+            owners = package_roots.get(root_key, set())
+            if len(owners) == 1:
+                bindings[root_key] = package
+                bound_packages.add(package)
+            else:
+                uncertain_packages.update(owners)
+
+        handled_roots: set[int] = set()
+        for node in _walk_nodes(tree.root_node):
+            if node.type != "call":
+                continue
+            receiver = node.child_by_field_name("receiver")
+            root = constant_root(receiver, source)
+            if root is None:
+                continue
+            root_name, root_node = root
+            package = bindings.get(root_name.casefold())
+            if package is None:
+                continue
+            caller = enclosing_method(node, source)
+            if caller is None:
+                uncertain_packages.add(package)
+                continue
+            calls.append({"file": relative, "caller": caller[0], "line": node.start_point[0] + 1, "package": package})
+            recognized_packages.add(package)
+            handled_roots.add(root_node.start_byte)
+
+        for node in _walk_nodes(tree.root_node):
+            if node.type != "constant" or node.start_byte in handled_roots:
+                continue
+            package = bindings.get(_text(source, node).casefold())
+            if package is not None:
+                uncertain_packages.add(package)
+        uncertain_packages.update(bound_packages - recognized_packages)
+    return calls, skips, uncertain_packages, recognized_packages, method_names
+
+
 def _walk_nodes(root: Node):
     stack = [root]
     while stack:
@@ -1601,6 +1754,30 @@ def annotate_sca_reachability(
         packagist_calls, packagist_skips, packagist_uncertain_packages, packagist_recognized_packages = [], [], set(), set()
         packagist_reachable, packagist_graph_reason = set(), None
 
+    rubygems_findings = [
+        finding for finding in findings
+        if isinstance(finding, dict) and _ecosystem(finding) == "rubygems"
+    ]
+    if rubygems_findings:
+        from .vulnerabilities import _parse_gemfile_lock_pins
+
+        rubygems_names = {
+            finding["package"] for finding in rubygems_findings
+            if isinstance(finding.get("package"), str)
+        }
+        rubygems_names.update(name for name, _version, _ecosystem_name in _parse_gemfile_lock_pins(repo_path))
+        (rubygems_calls, rubygems_skips, rubygems_uncertain_packages,
+         rubygems_recognized_packages, rubygems_method_names) = (
+            _ruby_imported_packages(repo_path, rubygems_names)
+        )
+        rubygems_reachable, rubygems_graph_reason = _reachable_import_callers(
+            call_graph, rubygems_calls, endpoints or [], {"ruby"}, "Ruby", rubygems_method_names
+        )
+    else:
+        rubygems_calls, rubygems_skips, rubygems_uncertain_packages, rubygems_recognized_packages = [], [], set(), set()
+        rubygems_method_names = {}
+        rubygems_reachable, rubygems_graph_reason = set(), None
+
     for finding in findings:
         if not isinstance(finding, dict):
             continue
@@ -1618,6 +1795,8 @@ def annotate_sca_reachability(
             finding.setdefault("reachability_scan_skips", nuget_skips[:20])
         if packagist_skips and _ecosystem(finding) == "packagist":
             finding.setdefault("reachability_scan_skips", packagist_skips[:20])
+        if rubygems_skips and _ecosystem(finding) == "rubygems":
+            finding.setdefault("reachability_scan_skips", rubygems_skips[:20])
         affected = finding.get("go_affected_imports")
         if _ecosystem(finding) == "npm":
             package_name = finding.get("package")
@@ -1857,6 +2036,48 @@ def annotate_sca_reachability(
                 finding["reachability"] = {
                     "status": "unknown",
                     "basis": "no exact Composer PSR-4/PSR-0 namespace mapping was available for this package",
+                }
+            continue
+        if _ecosystem(finding) == "rubygems":
+            package_name = finding.get("package")
+            matches = [call for call in rubygems_calls if call.get("package") == package_name]
+            if matches and rubygems_graph_reason is None:
+                reached_calls = [call for call in matches if (call["file"], call["caller"]) in rubygems_reachable]
+                if reached_calls:
+                    finding["reachability"] = {
+                        "status": "package_call_reachable",
+                        "basis": "a direct Ruby call through an exact require and canonical gem constant is on an Aletheore route-reachable call path; this does not identify an advisory-vulnerable symbol",
+                        "calls": [{"path": call["file"], "line": call["line"]} for call in reached_calls[:10]],
+                    }
+                else:
+                    finding["reachability"] = {
+                        "status": "package_call_unresolved",
+                        "basis": "a direct RubyGems call was found, but no route-reachable graph path was resolved",
+                        "calls": [{"path": call["file"], "line": call["line"]} for call in matches[:10]],
+                    }
+            elif matches:
+                finding["reachability"] = {"status": "unknown", "basis": rubygems_graph_reason}
+            elif rubygems_skips:
+                finding["reachability"] = {
+                    "status": "unknown",
+                    "basis": "the bounded Ruby source or Gemfile.lock pass skipped files, so absence of a package call is inconclusive",
+                }
+            elif package_name in rubygems_uncertain_packages:
+                finding["reachability"] = {
+                    "status": "unknown",
+                    "basis": "the RubyGems binding uses an alias, metaprogramming, or a noncanonical gem-to-constant name, outside the direct-call model",
+                }
+            elif rubygems_graph_reason is not None:
+                finding["reachability"] = {"status": "unknown", "basis": rubygems_graph_reason}
+            elif package_name in rubygems_recognized_packages:
+                finding["reachability"] = {
+                    "status": "no_static_package_call",
+                    "basis": "an exact require and canonical gem constant were found, but no supported direct call through the constant was identified",
+                }
+            else:
+                finding["reachability"] = {
+                    "status": "unknown",
+                    "basis": "Ruby gem name to top-level constant mapping is not canonical or was not found",
                 }
             continue
         if _ecosystem(finding) != "go" or not isinstance(affected, list):

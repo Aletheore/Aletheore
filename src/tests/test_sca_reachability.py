@@ -6,6 +6,7 @@ from aletheore.sca_reachability import (
     _kotlin_imported_packages,
     _nuget_imported_packages,
     _packagist_imported_packages,
+    _ruby_imported_packages,
     annotate_sca_reachability,
     _reachable_functions,
 )
@@ -53,6 +54,53 @@ def test_go_osv_symbol_reachability_uses_internal_call_graph(tmp_path):
     reachability = result["findings"][0]["reachability"]
     assert reachability["status"] == "reachable"
     assert reachability["calls"] == [{"path": "main.go", "line": 4, "symbol": "Parse"}]
+
+
+def test_rubygems_exact_require_and_constant_call_is_route_reachable(tmp_path):
+    source = tmp_path / "app.rb"
+    source.write_text(
+        "require 'rack'\n"
+        "class App\n"
+        "  def handler(req)\n"
+        "    sanitize(req)\n"
+        "  end\n"
+        "  def sanitize(req)\n"
+        "    Rack::Utils.escape_html(req.params[:value])\n"
+        "  end\n"
+        "end\n",
+        encoding="utf-8",
+    )
+    graph = build_call_graph(tmp_path, ["ruby"])
+    result = {"findings": [{"ecosystem": "RubyGems", "package": "rack", "advisory_id": "GHSA-test"}]}
+
+    annotate_sca_reachability(
+        result, tmp_path, graph, [{"file": "app.rb", "handler": "App.handler", "path": "/"}]
+    )
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "package_call_reachable", reachability
+    assert reachability["calls"] == [{"path": "app.rb", "line": 7}]
+
+
+def test_rubygems_noncanonical_constant_remains_unknown(tmp_path):
+    source = tmp_path / "app.rb"
+    source.write_text(
+        "require 'aws-sdk-s3'\n"
+        "class App\n"
+        "  def handler(req)\n"
+        "    Aws::S3::Client.new\n"
+        "  end\n"
+        "end\n",
+        encoding="utf-8",
+    )
+    names = {"aws-sdk-s3"}
+
+    calls, skips, uncertain, recognized, _method_names = _ruby_imported_packages(tmp_path, names)
+
+    assert calls == []
+    assert skips == []
+    assert uncertain == names
+    assert recognized == set()
 
 
 def test_go_symbol_in_unreachable_function_is_reported_without_suppressing_advisory(tmp_path):

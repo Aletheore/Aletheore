@@ -3217,3 +3217,14 @@ symbol or prove that a reachable package call triggers it.
   limit, so an absent summary is no longer confused with no vulnerable package.
 - The CLI summary regression includes Hex alongside supported ecosystems and
   verifies its finding appears in the unknown count.
+
+### RubyGems package-call route reachability (2026-12-21)
+
+- Added a Ruby adapter that maps an exact `require` of a pinned gem to its
+  canonical top-level constant, then follows direct calls through Aletheore's
+  Ruby route graph. Aliases, metaprogramming, and noncanonical gem-to-constant
+  mappings remain `unknown`; package advisories stay visible.
+- RubyGems route-reachability counts now appear in the regular scan CLI and
+  scan/audit help. Fixtures cover a Rack call reached through a helper and an
+  AWS SDK naming pattern that must remain unknown. SCA reachability and CLI
+  tests passed (**89 passed**); Ruff and `git diff --check` passed.
