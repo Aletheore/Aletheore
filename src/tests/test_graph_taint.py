@@ -3201,6 +3201,50 @@ def test_cpp_graph_memory_taint_keeps_bounded_snprintf_quiet(tmp_path):
     assert skipped == []
 
 
+def test_c_graph_memory_taint_follows_argv_to_printf_format_string(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <stdio.h>\nint main(int argc, char **argv) { if (argc > 1) printf(argv[1]); return 0; }\n',
+        'void safe_format(const char *value) { printf("%s", value); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "c-cpp-graph-untrusted-format-string"
+    assert finding["cwe"] == ["CWE-134"]
+    assert finding["path"] == "main.c"
+
+
+def test_cpp_graph_memory_taint_keeps_fixed_printf_format_quiet(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".cpp",
+        '#include <cstdio>\nint main(int argc, char **argv) { if (argc > 1) std::printf("%s", argv[1]); return 0; }\n',
+        'void safe_format(const char *value) { std::printf("%s", value); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_c_graph_memory_taint_tracks_sscanf_output_into_dynamic_format_string(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <stdio.h>\nint main(int argc, char **argv) { int id; char format[64]; if (argc < 2) return 1; if (sscanf(argv[1], "%9d", &id) != 1) return 1; snprintf(format, sizeof(format), "%%%d$d", id); printf(format, id); return 0; }\n',
+        'void fixed(const char *value) { printf("%s", value); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "c-cpp-graph-untrusted-format-string"
+    assert finding["cwe"] == ["CWE-134"]
+
+
 def test_c_graph_taint_follows_environment_input_to_cross_file_curl_url(tmp_path):
     repo = _c_repo(
         tmp_path, ".c",
@@ -3471,3 +3515,50 @@ def test_c_cpp_memory_candidates_are_emitted_without_route_endpoints(tmp_path):
     finding, = result["findings"]
     assert finding["rule_id"] == "c-cpp-graph-untrusted-buffer-operation"
     assert result["dataflow_paths"][0]["category"] == "request-input-to-buffer"
+
+
+def test_c_graph_memory_candidates_detect_use_after_free_string_read(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <stdlib.h>\n#include <stdio.h>\nvoid show(char *value) { free(value); puts(value); }\n',
+        'void safe(char *value) { free(value); value = NULL; }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "c-cpp-graph-use-after-free"
+    assert finding["cwe"] == ["CWE-416"]
+    assert finding["path"] == "main.c"
+
+
+def test_cpp_graph_memory_candidates_detect_use_after_delete_member_access(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".cpp",
+        '#include <string>\nvoid show(std::string *value) { delete value; value->size(); }\n',
+        'void safe(std::string *value) { delete value; value = nullptr; }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "c-cpp-graph-use-after-free"
+    assert finding["cwe"] == ["CWE-416"]
+    assert finding["path"] == "main.cpp"
+
+
+def test_c_cpp_graph_memory_use_after_free_is_mapped_into_cli_dataflow(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <stdlib.h>\n#include <stdio.h>\nvoid show(char *value) { free(value); puts(value); }\n',
+        'void safe(char *value) { free(value); value = NULL; }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(evidence, modules, [], repo, build_call_graph(repo, ["c"]))
+
+    assert evidence["findings"][0]["rule_id"] == "c-cpp-graph-use-after-free"
+    assert evidence["dataflow_paths"][0]["category"] == "use-after-free"

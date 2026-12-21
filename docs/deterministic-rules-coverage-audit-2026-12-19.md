@@ -3049,3 +3049,37 @@ CLI mapping, and the complete deterministic Semgrep, shared-model, and graph
 suites passed (**231 passed**). Ruff and `git diff --check` passed. Razor
 specific implicit output behavior still needs additional parser support and
 tests.
+
+### Aletheore-native cross-file XSS expansion (2026-12-21)
+
+The native graph now also follows Python request input into Django `mark_safe`
+and MarkupSafe `Markup`, PHP route arguments into raw `echo`/`print`, Ruby
+route arguments into Rails `html_safe`/`raw`, Rust route arguments into `Html`
+and `RawHtml` response wrappers, Kotlin route arguments into Android WebView
+HTML loading methods, and Swift route arguments into `WKWebView.loadHTMLString`.
+Shared HTML sanitizer models cover the corresponding explicit escape/clean
+helpers. Each language has unsafe and safe controls plus CLI dataflow mapping
+to `request-input-to-xss`. Python, PHP, Ruby, Rust, Kotlin, and Swift additions
+passed the combined deterministic Semgrep, shared-model, and graph suite
+(**249 passed**). Findings remain LOW-confidence candidates; import aliases,
+framework wrappers, and complete context-sensitive HTML safety are open.
+
+### C/C++ format strings and use-after-free candidates (2026-12-21)
+
+The C/C++ graph pass now treats tainted arguments to `printf`, `fprintf`,
+`sprintf`, and `snprintf` families as CWE-134 sinks, including input values
+written through `sscanf` output pointers. Same-function sources are scanned
+alongside cross-function flows. A pinned CASTLE-C250 development slice covering
+10 CWE-134 cases produced 6 true positives, 1 false positive, 0 false
+negatives, and 3 true negatives when each micro-benchmark was scanned in
+isolation. The false positive is the alphabetic-input validator case; the
+dynamic-format case built from `sscanf` output is now detected. This corpus has
+informed rule changes and is not held-out precision evidence.
+
+The graph pass also emits LOW-confidence CWE-416 candidates for a direct
+`free`/`delete` followed by a recognized read or dereference before visible
+pointer reassignment. C `puts` and C++ member-access positives, reassignment
+controls, and CLI dataflow mapping are covered. Alias ownership, branch
+conditions, smart pointers, and benchmark-wide use-after-free precision remain
+open. The combined deterministic Semgrep, shared-model, and graph suite passes
+**255 tests**; Ruff and `git diff --check` pass.

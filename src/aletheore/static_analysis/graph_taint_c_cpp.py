@@ -22,8 +22,12 @@ from aletheore.static_analysis.graph_taint_models import request_source_text
 
 _C_EXTENSIONS = {".c", ".h"}
 _CPP_EXTENSIONS = {".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx"}
-_INPUT_CALLS = {"getenv", "secure_getenv", "read", "pread", "recv", "recvfrom", "fgets", "fread", "gets", "scanf", "fscanf", "getline"}
+_INPUT_CALLS = {"getenv", "secure_getenv", "read", "pread", "recv", "recvfrom", "fgets", "fread", "gets", "scanf", "fscanf", "sscanf", "getline"}
 _BUFFER_SINKS = {"strcpy", "strcat", "sprintf", "vsprintf", "memcpy", "memmove", "bcopy", "gets"}
+_FORMAT_SINK_ARGUMENTS = {
+    "printf": 0, "vprintf": 0, "fprintf": 1, "vfprintf": 1,
+    "sprintf": 1, "vsprintf": 1, "snprintf": 2, "vsnprintf": 2,
+}
 _SHELL_SINKS = {"system", "popen"}
 _PATH_SINKS = {"fopen", "freopen", "open", "openat", "creat", "remove", "unlink", "rename", "stat", "lstat", "access", "opendir"}
 _SQL_SINK_ARGUMENTS = {
@@ -152,6 +156,8 @@ def _source_buffers(function: dict) -> tuple[set[str], int | None]:
             # POSIX getline and std::cin.getline write through their first
             # argument; std::getline(stream, string) writes through its second.
             output_index = 1 if qualified_name.endswith("std::getline") else 0
+        elif name == "sscanf":
+            output_index = 2
         if output_index is None:
             output_index = 1 if name == "fscanf" else 1
             if name == "fscanf":
@@ -223,9 +229,12 @@ def _edge_call(function: dict, edge: CallEdge):
 
 def _sink_tainted(function: dict, call, tainted: set[str]) -> tuple[bool, str | None]:
     name = _call_name(call, function["source"])
+    args = _arguments(call)
+    format_index = _FORMAT_SINK_ARGUMENTS.get(name)
+    if format_index is not None and format_index < len(args) and _contains(args[format_index], function["source"], tainted):
+        return True, "CWE-134"
     if name not in _BUFFER_SINKS:
         return False, None
-    args = _arguments(call)
     if name == "gets":
         return bool(args and _contains(args[0], function["source"], tainted)), "CWE-120"
     if name in {"strcpy", "strcat", "memcpy", "memmove", "bcopy"}:
@@ -271,6 +280,76 @@ def _sql_sink_tainted(function: dict, call, tainted: set[str]) -> bool:
     return index is not None and index < len(args) and _contains(args[index], function["source"], tainted)
 
 
+def _use_after_free_candidate(function: dict) -> dict | None:
+    body = function["node"].child_by_field_name("body")
+    if body is None:
+        return None
+    events = []
+    for call in function["calls"]:
+        name = _call_name(call, function["source"])
+        args = _arguments(call)
+        if name in {"free", "cfree"} and args:
+            pointer = _decl_identifier(args[0])
+            if pointer is not None:
+                events.append((call.start_byte, "free", _text(function["source"], pointer), call))
+            continue
+        if name in {"strlen", "strnlen", "puts", "fputs", "strcmp", "strncmp", "strstr", "memchr", "memcpy", "memmove", "printf", "fprintf", "sprintf", "snprintf"}:
+            for index, argument in enumerate(args):
+                if name in {"printf", "sprintf"} and index == 0:
+                    continue
+                if name in {"fprintf", "snprintf"} and index < (1 if name == "fprintf" else 2):
+                    continue
+                if name in {"printf", "fprintf", "sprintf", "snprintf"}:
+                    format_index = 0 if name in {"printf", "sprintf"} else (1 if name == "fprintf" else 2)
+                    if format_index < len(args) and "%s" not in _text(function["source"], args[format_index]):
+                        continue
+                pointer = _decl_identifier(argument)
+                if pointer is not None:
+                    events.append((call.start_byte, "use", _text(function["source"], pointer), call))
+        elif name in {"read", "pread", "recv", "recvfrom", "fgets", "fread"}:
+            index = 1 if name in {"read", "pread", "recv", "recvfrom"} else 0
+            if index < len(args):
+                pointer = _decl_identifier(args[index])
+                if pointer is not None:
+                    events.append((call.start_byte, "use", _text(function["source"], pointer), call))
+    for node in _walk(body):
+        if node.type == "delete_expression":
+            identifiers = [item for item in _walk(node) if item.type == "identifier"]
+            if identifiers:
+                events.append((node.start_byte, "free", _text(function["source"], identifiers[-1]), node))
+        elif node.type in {"pointer_expression", "subscript_expression", "field_expression"}:
+            text = _text(function["source"], node)
+            is_deref = node.type in {"pointer_expression", "subscript_expression"} or "->" in text
+            if is_deref:
+                identifiers = [item for item in _walk(node) if item.type == "identifier"]
+                if identifiers:
+                    events.append((node.start_byte, "use", _text(function["source"], identifiers[0]), node))
+    for assignment in function["assignments"]:
+        left = assignment.child_by_field_name("left") or assignment.child_by_field_name("declarator")
+        identifier = _decl_identifier(left)
+        if identifier is not None:
+            events.append((assignment.start_byte, "assign", _text(function["source"], identifier), assignment))
+    freed: dict[str, tuple[int, object]] = {}
+    for position, kind, name, node in sorted(events, key=lambda item: item[0]):
+        if kind == "free":
+            freed[name] = (node.start_point[0] + 1, node)
+        elif kind == "assign":
+            freed.pop(name, None)
+        elif name in freed:
+            free_line, _free_node = freed[name]
+            return {
+                "tool": "aletheore_graph", "rule_id": "c-cpp-graph-use-after-free",
+                "rule_name": "A freed C/C++ pointer may be read or dereferenced later in the same function",
+                "severity": "info", "type": "vulnerability", "category": "security",
+                "cwe": ["CWE-416"], "confidence": "LOW", "hint": True,
+                "evidence_type": "internal_graph_memory_candidate", "request_input_flow": False,
+                "path": function["path"], "line": node.start_point[0] + 1,
+                "message": "A pointer is used after free or delete before a visible reassignment; clear it or establish a new valid allocation before use.",
+                "flow_source": {"file": function["path"], "line": free_line}, "flow_hops": [],
+            }
+    return None
+
+
 def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) -> tuple[list[dict], list[dict]]:
     if call_graph is None:
         return [], [{"reason": "Aletheore call graph is unavailable for C/C++ graph-memory analysis"}]
@@ -285,6 +364,10 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
     findings: list[dict] = []
     seen = set()
     states_seen = set()
+    for function in unique.values():
+        candidate = _use_after_free_candidate(function)
+        if candidate is not None:
+            findings.append(candidate)
     for (path, _name), roots in unique.items():
         root = roots
         seeds, source_line = _source_buffers(root)
@@ -297,7 +380,7 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
             if state in states_seen:
                 continue
             states_seen.add(state)
-            if current["path"] != root["path"] or hops:
+            if current is root or current["path"] != root["path"] or hops:
                 for sink in current["calls"]:
                     tainted = _tainted_names(current, set(tainted_names), sink.start_byte)
                     vulnerable, cwe = _sink_tainted(current, sink, tainted)
@@ -313,6 +396,7 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                         "c-cpp-graph-cross-file-command-injection" if command else
                         "c-cpp-graph-external-input-path-traversal" if path_flow else
                         "c-cpp-graph-cross-file-sql-injection" if sql else
+                        "c-cpp-graph-untrusted-format-string" if cwe == "CWE-134" else
                         "c-cpp-graph-untrusted-buffer-operation"
                     )
                     identity = (current["path"], line, root["path"], source_line, rule_id)
@@ -327,11 +411,12 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                             if command else "External input may reach a C/C++ filesystem path through resolved calls"
                             if path_flow else "External input may reach a C/C++ SQL text argument through resolved calls"
                             if sql else "External input may reach an unbounded C/C++ buffer operation through resolved calls"
+                            if cwe != "CWE-134" else "External input may control a C/C++ format string through resolved calls"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
                         "cwe": ["CWE-918" if ssrf else "CWE-78" if command else "CWE-22" if path_flow else "CWE-89" if sql else (cwe or "CWE-120")],
                         "confidence": "LOW", "hint": True,
-                        "evidence_type": "internal_graph_taint_candidate" if ssrf or command or path_flow or sql else "internal_graph_memory_candidate",
+                        "evidence_type": "internal_graph_taint_candidate" if ssrf or command or path_flow or sql or cwe == "CWE-134" else "internal_graph_memory_candidate",
                         "request_input_flow": True, "path": current["path"], "line": line,
                         "message": (
                             "External C/C++ input reaches an outbound HTTP URL setting through Aletheore's resolved call graph; validate the destination against an explicit allowlist."
@@ -339,6 +424,7 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                             if command else "External C/C++ input reaches a filesystem path through Aletheore's resolved call graph; validate it against an approved base directory."
                             if path_flow else "External C/C++ input reaches a SQL text argument through Aletheore's resolved call graph; bind values as parameters and keep query structure fixed."
                             if sql else "External C/C++ input may reach an unbounded buffer operation through Aletheore's resolved call graph; validate lengths and use bounded APIs."
+                            if cwe != "CWE-134" else "External C/C++ input may control a printf-family format string through Aletheore's resolved call graph; use a fixed format such as %s."
                         ),
                         "flow_source": {"file": root["path"], "line": source_line or root["line"]}, "flow_hops": list(hops),
                     })

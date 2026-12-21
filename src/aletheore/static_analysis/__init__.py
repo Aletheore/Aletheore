@@ -397,6 +397,9 @@ def annotate_route_reachable_findings(
                 paths.extend({
                     "tool": finding["tool"], "rule_id": finding["rule_id"],
                     "category": (
+                        "use-after-free"
+                        if finding.get("rule_id") == "c-cpp-graph-use-after-free"
+                        else
                         "request-input-to-ssrf"
                         if finding.get("rule_id") == "c-cpp-graph-untrusted-ssrf-url"
                         else "external-input-to-command-injection"
@@ -405,6 +408,8 @@ def annotate_route_reachable_findings(
                         if finding.get("rule_id") == "c-cpp-graph-external-input-path-traversal"
                         else "external-input-to-sql-injection"
                         if finding.get("rule_id") == "c-cpp-graph-cross-file-sql-injection"
+                        else "external-input-to-format-string"
+                        if finding.get("rule_id") == "c-cpp-graph-untrusted-format-string"
                         else "request-input-to-buffer"
                     ),
                     "source": finding["flow_source"], "hops": finding["flow_hops"],
