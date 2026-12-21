@@ -4017,5 +4017,12 @@ unambiguously scoped project whose unconditional `OutputType` is `Exe` or
 library projects, invalid signatures, and projects with multiple valid
 entrypoints remain unresolved. The NuGet advisory remains present, and the
 reachability annotation does not prove that the advisory-vulnerable symbol was
-called. The SCA reachability suite passes (**91 passed**), along with Ruff F
+called. The SCA reachability suite passes (**98 passed**), along with Ruff F
 checks and `git diff --check`.
+
+RubyGems reachability now recognizes direct dependency calls under the positive
+body of Ruby's `if __FILE__ == $PROGRAM_NAME` guard, including the reversed
+comparison and `$0` aliases. Calls outside that guard, in its negative or else
+branch, or in helper methods without a resolved call path remain unresolved.
+The advisory remains present; this is package-call reachability evidence, not
+proof that the advisory-vulnerable symbol executed.

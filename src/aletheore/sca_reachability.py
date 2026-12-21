@@ -1676,7 +1676,9 @@ def _packagist_imported_packages(
 
 def _ruby_imported_packages(
     repo_path: Path, package_names: set[str]
-) -> tuple[list[dict], list[dict], set[str], set[str], dict[tuple[str, int], str]]:
+) -> tuple[
+    list[dict], list[dict], set[str], set[str], dict[tuple[str, int], str], set[tuple[str, str]]
+]:
     """Collect direct RubyGems calls through exact require/constant-name pairs.
 
     Gem names and Ruby constants often differ. This adapter deliberately only
@@ -1699,6 +1701,7 @@ def _ruby_imported_packages(
     uncertain_packages: set[str] = set()
     recognized_packages: set[str] = set()
     method_names: dict[tuple[str, int], str] = {}
+    cli_entrypoints: set[tuple[str, str]] = set()
     files_seen = 0
 
     def constant_root(node: Node | None, source: bytes) -> tuple[str, Node] | None:
@@ -1734,6 +1737,26 @@ def _ruby_imported_packages(
         method_name = _text(source, name)
         qualified = ".".join([*reversed(owners), method_name]) if owners else method_name
         return qualified, method.start_point[0] + 1
+
+    def in_positive_cli_guard(node: Node, root: Node, source: bytes) -> bool:
+        current = node
+        while current is not root:
+            parent = current.parent
+            if parent is None or parent.type in {"method", "singleton_method", "class", "module"}:
+                return False
+            if parent.type == "if":
+                children = parent.named_children
+                condition = children[0] if children else None
+                consequence = next((child for child in children if child.type == "then"), None)
+                if condition is not None and consequence is not None:
+                    expression = re.sub(r"\s+", "", _text(source, condition))
+                    if expression in {
+                        "__FILE__==$PROGRAM_NAME", "$PROGRAM_NAME==__FILE__",
+                        "__FILE__==$0", "$0==__FILE__",
+                    } and consequence.start_byte <= node.start_byte and node.end_byte <= consequence.end_byte:
+                        return True
+            current = parent
+        return False
 
     for path in _iter_source_files(repo_path):
         if path.suffix.casefold() != ".rb":
@@ -1808,9 +1831,15 @@ def _ruby_imported_packages(
                 continue
             caller = enclosing_method(node, source)
             if caller is None:
-                uncertain_packages.add(package)
-                continue
-            calls.append({"file": relative, "caller": caller[0], "line": node.start_point[0] + 1, "package": package})
+                if in_positive_cli_guard(node, tree.root_node, source):
+                    caller_name = "<cli>"
+                    cli_entrypoints.add((relative, caller_name))
+                else:
+                    uncertain_packages.add(package)
+                    continue
+            else:
+                caller_name = caller[0]
+            calls.append({"file": relative, "caller": caller_name, "line": node.start_point[0] + 1, "package": package})
             recognized_packages.add(package)
             handled_roots.add(root_node.start_byte)
 
@@ -1821,7 +1850,7 @@ def _ruby_imported_packages(
             if package is not None:
                 uncertain_packages.add(package)
         uncertain_packages.update(bound_packages - recognized_packages)
-    return calls, skips, uncertain_packages, recognized_packages, method_names
+    return calls, skips, uncertain_packages, recognized_packages, method_names, cli_entrypoints
 
 
 def _swift_imported_packages(
@@ -2391,14 +2420,16 @@ def annotate_sca_reachability(
         }
         rubygems_names.update(name for name, _version, _ecosystem_name in _parse_gemfile_lock_pins(repo_path))
         (rubygems_calls, rubygems_skips, rubygems_uncertain_packages,
-         rubygems_recognized_packages, rubygems_method_names) = (
+         rubygems_recognized_packages, rubygems_method_names, rubygems_cli_entrypoints) = (
             _ruby_imported_packages(repo_path, rubygems_names)
         )
         rubygems_reachable, rubygems_graph_reason = _reachable_import_callers(
-            call_graph, rubygems_calls, endpoints or [], {"ruby"}, "Ruby", rubygems_method_names
+            call_graph, rubygems_calls, endpoints or [], {"ruby"}, "Ruby", rubygems_method_names,
+            cli_entrypoints=rubygems_cli_entrypoints,
         )
     else:
-        rubygems_calls, rubygems_skips, rubygems_uncertain_packages, rubygems_recognized_packages = [], [], set(), set()
+        (rubygems_calls, rubygems_skips, rubygems_uncertain_packages,
+         rubygems_recognized_packages, rubygems_cli_entrypoints) = [], [], set(), set(), set()
         rubygems_method_names = {}
         rubygems_reachable, rubygems_graph_reason = set(), None
 

@@ -153,12 +153,44 @@ def test_rubygems_noncanonical_constant_remains_unknown(tmp_path):
     )
     names = {"aws-sdk-s3"}
 
-    calls, skips, uncertain, recognized, _method_names = _ruby_imported_packages(tmp_path, names)
+    calls, skips, uncertain, recognized, _method_names, _cli = _ruby_imported_packages(tmp_path, names)
 
     assert calls == []
     assert skips == []
     assert uncertain == names
     assert recognized == set()
+
+
+@pytest.mark.parametrize("guard", [
+    "__FILE__ == $PROGRAM_NAME", "$PROGRAM_NAME == __FILE__",
+    "__FILE__ == $0", "$0 == __FILE__",
+])
+def test_rubygems_call_in_ruby_cli_guard_is_reachable(tmp_path, guard):
+    (tmp_path / "app.rb").write_text(
+        f"require 'rack'\nif {guard}\n  Rack::Utils.escape_html('<b>x</b>')\nend\n",
+        encoding="utf-8",
+    )
+    result = {"findings": [{"ecosystem": "RubyGems", "package": "rack", "advisory_id": "GHSA-test"}]}
+
+    annotate_sca_reachability(result, tmp_path, CallGraph())
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "package_call_reachable", reachability
+    assert reachability["calls"] == [{"path": "app.rb", "line": 3}]
+
+
+@pytest.mark.parametrize("source", [
+    "Rack::Utils.escape_html('<b>x</b>')\n",
+    "if __FILE__ != $PROGRAM_NAME\n  Rack::Utils.escape_html('<b>x</b>')\nend\n",
+    "if __FILE__ == $PROGRAM_NAME\nelse\n  Rack::Utils.escape_html('<b>x</b>')\nend\n",
+])
+def test_rubygems_non_cli_or_negative_guard_call_stays_unresolved(tmp_path, source):
+    (tmp_path / "app.rb").write_text("require 'rack'\n" + source, encoding="utf-8")
+    result = {"findings": [{"ecosystem": "RubyGems", "package": "rack", "advisory_id": "GHSA-test"}]}
+
+    annotate_sca_reachability(result, tmp_path, CallGraph())
+
+    assert result["findings"][0]["reachability"]["status"] != "package_call_reachable"
 
 
 def test_swiftpm_product_call_is_route_reachable_through_helper(tmp_path):
