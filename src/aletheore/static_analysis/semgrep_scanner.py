@@ -97,10 +97,10 @@ def _cache_candidate_files(repo_path: Path) -> list[tuple[Path, str]]:
     """List regular files that can be supplied to a targeted Semgrep run.
 
     Unlike secrets.iter_all_files, this deliberately keeps large files in the
-    candidate set: they cannot be cached by file_cache.py's 2 MiB hash limit,
-    so they must be rescanned on every run rather than disappearing on a
-    cache hit. Semgrep still applies its own gitignore/semgrepignore selection
-    when these explicit paths are passed.
+    candidate set. The shared cache hashes files incrementally without a
+    per-file size cap, so large-file results can be reused safely too. Semgrep
+    still applies its own gitignore/semgrepignore selection when these explicit
+    paths are passed.
     """
     from aletheore.repo_config import is_ignored, load_repo_config
 

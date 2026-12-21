@@ -31,13 +31,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from aletheore import __version__
-from aletheore.safe_io import record_unreadable
 
 _DISABLE_LOCAL_CACHE_ENV = "ALETHEORE_DISABLE_LOCAL_SCAN_CACHE"
 _CACHE_PATH_ENV = "ALETHEORE_FILE_CACHE_PATH"
 _FILENAME = "file-cache.db"
 _HASH_CHUNK_BYTES = 1024 * 1024
-_MAX_HASHED_FILE_BYTES = 2 * 1024 * 1024
 
 _code_versions: dict[tuple[str, ...], str] = {}
 
@@ -75,17 +73,12 @@ def code_version(*module_files: str, parses: bool = False) -> str:
 def _hash_one(path: Path) -> str | None:
     try:
         hasher = hashlib.blake2b(digest_size=16)
-        remaining = _MAX_HASHED_FILE_BYTES
         with path.open("rb") as f:
             while True:
-                chunk = f.read(min(_HASH_CHUNK_BYTES, remaining + 1))
+                chunk = f.read(_HASH_CHUNK_BYTES)
                 if not chunk:
                     break
-                if len(chunk) > remaining:
-                    record_unreadable(path, f"file exceeds {_MAX_HASHED_FILE_BYTES}-byte read limit")
-                    return None
                 hasher.update(chunk)
-                remaining -= len(chunk)
         return hasher.hexdigest()
     except OSError:
         return None

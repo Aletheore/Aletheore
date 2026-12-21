@@ -3172,3 +3172,16 @@ symbol or prove that a reachable package call triggers it.
 - This keeps Aletheore's graph pass useful as an additive SCA signal alongside
   Semgrep and other scanner evidence. The size regression plus the SCA and CLI
   integration selection passed (**75 passed**).
+
+### Uncapped per-file cache hashing (2026-12-21)
+
+- The shared per-file cache now hashes incrementally in 1 MiB chunks until EOF,
+  without the former 2 MiB per-file hashing ceiling. Large files remain in
+  Semgrep's target set and their results can now be reused by content hash.
+- Added a 3 MiB+ cache regression that runs the same file twice and confirms
+  the second result is reused without recomputation. This cache is used by
+  local file-scoped stages and Semgrep custom-rule findings; cross-file native
+  graph-taint analysis still recomputes its flow pass.
+- The cache and Semgrep scanner selection passed (**65 passed**), including
+  the real Semgrep large-target integration with `SSL_CERT_FILE` pointed at
+  the system CA bundle. Ruff and `git diff --check` passed.
