@@ -656,6 +656,54 @@ def test_find_secrets_recognizes_a_key_body_wrapped_in_comment_markup(tmp_path):
     assert result["findings"][0]["likely_placeholder"] is False
 
 
+def test_find_secrets_detects_dsa_encrypted_and_pgp_private_keys(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    body = "MIIBogIBAAJBAMYyESZLdNb8DPh2SXP0h9E5cLXCwd6P8XkYzWuJZR3kV0Cw6R7X"
+    (repo / "dsa.pem").write_text(
+        f"-----BEGIN DSA PRIVATE KEY-----\n{body}\n-----END DSA PRIVATE KEY-----\n"
+    )
+    (repo / "encrypted.pem").write_text(
+        f"-----BEGIN ENCRYPTED PRIVATE KEY-----\n{body}\n-----END ENCRYPTED PRIVATE KEY-----\n"
+    )
+    (repo / "gpg.asc").write_text(
+        "-----BEGIN PGP PRIVATE KEY BLOCK-----\n"
+        "Version: GnuPG v2\n"
+        "Comment: release key\n"
+        "Charset: UTF-8\n"
+        "Hash: SHA256\n"
+        "\n"
+        f"{body}\n"
+        "-----END PGP PRIVATE KEY BLOCK-----\n"
+    )
+    (repo / "public.asc").write_text(
+        f"-----BEGIN PGP PUBLIC KEY BLOCK-----\n\n{body}\n-----END PGP PUBLIC KEY BLOCK-----\n"
+    )
+
+    result = find_secrets(repo)
+    by_file = {f["path"]: f for f in result["findings"]}
+
+    assert set(by_file) == {"dsa.pem", "encrypted.pem", "gpg.asc"}
+    for name in ("dsa.pem", "encrypted.pem", "gpg.asc"):
+        assert by_file[name]["pattern"] == "private_key_header"
+        assert by_file[name]["likely_placeholder"] is False
+
+
+def test_find_secrets_flags_pgp_header_without_body_as_likely_placeholder(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "armor.py").write_text(
+        'HEADER = "-----BEGIN PGP PRIVATE KEY BLOCK-----"\n'
+        'FOOTER = "-----END PGP PRIVATE KEY BLOCK-----"\n'
+    )
+
+    result = find_secrets(repo)
+
+    assert len(result["findings"]) == 1
+    assert result["findings"][0]["pattern"] == "private_key_header"
+    assert result["findings"][0]["likely_placeholder"] is True
+
+
 def test_find_secrets_flags_a_property_reference_as_likely_placeholder(tmp_path):
     # Found by running find_secrets() against real open-source repos
     # (security-scanner-benchmark's real-repo validation run), independently

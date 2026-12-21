@@ -162,7 +162,11 @@ SECRET_PATTERNS = [
     ("aws_access_key_id", re.compile(r"(?:AKIA|ASIA)[0-9A-Z]{16}"), 0),
     ("github_token", re.compile(r"(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{20,})"), 0),
     ("stripe_key", re.compile(r"(sk|pk)_(live|test)_[A-Za-z0-9]{16,}"), 0),
-    ("private_key_header", re.compile(r"-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----"), 0),
+    (
+        "private_key_header",
+        re.compile(r"-----BEGIN (?:(?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY|PGP PRIVATE KEY BLOCK)-----"),
+        0,
+    ),
     ("slack_token", re.compile(r"xox[baprs]-[A-Za-z0-9-]{10,}"), 0),
     ("google_api_key", re.compile(r"AIza[0-9A-Za-z_-]{35}"), 0),
     ("gitlab_token", re.compile(r"(?<![A-Za-z0-9_-])gl(?:pat|ft|so|rt|dt)-[A-Za-z0-9_-]{20}(?![A-Za-z0-9_-])"), 0),
@@ -521,6 +525,12 @@ _KEY_BODY_RUN_RE = re.compile(rf"[A-Za-z0-9+/]{{{_KEY_BODY_MIN_RUN_LENGTH},}}")
 # concluding no body follows - bounded so a huge file with a stray header
 # line can't turn this into an unbounded scan.
 _KEY_BODY_LOOKAHEAD_LINES = 3
+# ASCII-armored PGP blocks (`Version:`, `Comment:`, `Charset:`, `Hash:`) and
+# legacy encrypted PEM keys (`Proc-Type:`, `DEK-Info:`) can precede the base64
+# body with key-value header lines; skip a bounded number so they do not exhaust
+# the body lookahead.
+_KEY_ARMOR_HEADER_RE = re.compile(r"^[A-Za-z][A-Za-z0-9-]*:\s")
+_KEY_ARMOR_MAX_HEADERS = 10
 
 
 def _private_key_header_has_no_body(lines: list[str], header_line_no: int) -> bool:
@@ -528,12 +538,16 @@ def _private_key_header_has_no_body(lines: list[str], header_line_no: int) -> bo
     lines is the full file, 0-indexed - so lines[header_line_no:] is
     everything after it."""
     checked = 0
+    armor_headers = 0
     for candidate in lines[header_line_no:]:
         stripped = candidate.strip()
         if not stripped:
             continue
         if _KEY_BODY_RUN_RE.search(stripped):
             return False
+        if _KEY_ARMOR_HEADER_RE.match(stripped) and armor_headers < _KEY_ARMOR_MAX_HEADERS:
+            armor_headers += 1
+            continue
         checked += 1
         if checked >= _KEY_BODY_LOOKAHEAD_LINES:
             break
