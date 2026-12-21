@@ -3882,11 +3882,15 @@ def ingest_traces(
     ),
     host: str = typer.Option("127.0.0.1", "--host", help="with --listen: interface to bind (no authentication; keep it loopback)"),
     flush_seconds: float = typer.Option(10.0, "--flush-seconds", help="with --listen: how often to save what has arrived"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON summary instead of text (file mode only)"),
 ) -> None:
     from aletheore.trace_evidence.store import TraceStoreError, ingest
 
     repo = Path(_resolve_path(".", path_option)).resolve()
     if listen is not None:
+        if as_json:
+            print("error: --json cannot be used with --listen", file=sys.stderr)
+            raise typer.Exit(code=1)
         if flush_seconds <= 0:
             print("error: --flush-seconds must be greater than zero", file=sys.stderr)
             raise typer.Exit(code=1)
@@ -3922,6 +3926,17 @@ def ingest_traces(
     except TraceStoreError as exc:
         print(f"error: {exc}", file=sys.stderr)
         raise typer.Exit(code=1)
+    if as_json:
+        summary = {
+            "read": doc["read"],
+            "spans": doc["spans"],
+            "endpoints_observed": len(doc["endpoints"]),
+            "symbols_observed": len(doc["symbols"]),
+            "unmapped_reasons": doc["unmapped_reasons"],
+            "stored": ".aletheore/otel-traces.json",
+        }
+        print(json.dumps(summary, ensure_ascii=False))
+        return
     spans = doc["spans"]
     print(
         f"read {doc['read']['spans']} spans from {doc['read']['files']} file(s): {spans['http_server']} HTTP server spans, "
