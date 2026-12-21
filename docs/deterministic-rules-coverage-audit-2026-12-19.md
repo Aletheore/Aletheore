@@ -2574,7 +2574,7 @@ complete.
 
 - Extended the native C/C++ graph pass to follow external input over resolved calls into SQL-text arguments for SQLite, MySQL, PostgreSQL, and ODBC APIs. Shared source models include external reads plus libmicrohttpd/Mongoose request accessors and Crow URL parameters/body/headers. The pass tracks tainted writes through `sprintf`/`snprintf` and related format/string builders, while respecting a later formatted overwrite of the query buffer. Findings carry CWE-89 and source/call-hop/sink evidence into CLI `dataflow_paths`.
 - The matcher checks the query-text argument only; a fixed prepared statement with tainted values passed separately to a bind API remains quiet. C and C++ request-to-SQL positives, built-query positives, prepared-value and overwrite negatives, and CLI mapping tests pass. The graph-taint, orchestrator, and shared-model selection passed **227 tests**, and Ruff plus `git diff --check` passed.
-- This is a bounded direct-argument candidate model. It does not model SQL object state, query-builder semantics, aliases, or general parameterization flows, and it has not had held-out precision validation.
+- This is a bounded direct-argument candidate model. Native graph taint now follows a direct function-local field assignment and read in the same function (for example, `state.query = value` followed by `sqlite3_exec(..., state.query, ...)`) across C and C++ as well as the other supported language adapters. Cross-function object state, query-builder semantics, general pointer/object aliases, and broad parameterization flows remain unmodeled; held-out precision validation is also still outstanding.
 
 ### Shared source and sanitizer models (2026-12-21)
 
@@ -3620,3 +3620,20 @@ symbol or prove that a reachable package call triggers it.
   native field flow is emitted through CLI `dataflow_paths`. The focused
   field-flow set passed (**11 passed**); the full graph-taint suite passed
   (**303 passed**), along with Ruff and `git diff --check`.
+
+### Scope C/C++ numeric validator proofs to caller-resolved definitions (2026-12-21)
+
+- The graph-memory pass no longer groups numeric validators by simple name
+  across the entire repository. A caller can use a proven validator only when
+  a unique same-file definition exists or a trusted graph edge resolves to a
+  unique proven definition. This prevents an unrelated same-named helper from
+  blocking a valid proof or lending a proof to an unsafe helper.
+- Added a duplicate-name regression. Replaying the local CASTLE CWE-89 C250
+  subset now gives native graph SQL candidates on cases 89-1 through 89-6 and
+  none on safe case 89-8. Semgrep 1.177.0 reports cases 89-1 through 89-5,
+  89-8, and 89-9 with no scan errors. The combined case-level result remains
+  six true positives, two false positives, zero false negatives, and two true
+  negatives; the two combined false positives are Semgrep's safe-case alerts.
+  The full graph-taint suite passes (**304 passed**); Ruff and
+  `git diff --check` pass. This small development corpus is not held-out
+  precision evidence.

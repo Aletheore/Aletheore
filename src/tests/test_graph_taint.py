@@ -4872,6 +4872,24 @@ def test_c_cpp_graph_accepts_proven_digit_validator_guard(tmp_path, suffix, lang
     assert skipped == []
 
 
+def test_c_graph_digit_validator_proof_is_scoped_to_resolved_local_definition(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <stdio.h>\n#include <stdlib.h>\n'
+        'int validate_id(const char *id) { for (int i = 0; id[i] != \'\\0\'; i++) '
+        "{ if (id[i] < '0' || id[i] > '9') return 0; } return 1; }\n"
+        'int main() { char id[32]; '
+        'fgets(id, sizeof(id), stdin); if (!validate_id(id)) return 1; '
+        'mysql_query(connection, id); return 0; }\n',
+        'int validate_id(const char *id) { return 1; }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    assert not any(finding["rule_id"] == "c-cpp-graph-cross-file-sql-injection" for finding in findings)
+    assert skipped == []
+
+
 def test_c_graph_does_not_trust_an_incomplete_digit_validator(tmp_path):
     repo = _c_repo(
         tmp_path, ".c",
