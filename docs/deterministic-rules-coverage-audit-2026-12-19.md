@@ -3846,4 +3846,9 @@ symbol or prove that a reachable package call triggers it.
   combined positive/safe-control catalog gate then passed (**1 passed in 77.82
   seconds**); Ruff and `git diff --check` passed.
 - The current catalog contains 478 rules. CASTLE observations prompted this
-  targeted gap closure; no broad C/C++ memory-safety recall claim is made.
+  targeted gap closure. On the pinned ten-case CWE-787 slice, the rule reports
+  3 TP, 0 FP, 3 FN, and 4 TN (100% precision, 50% recall). The misses are two
+  `strcpy` cases and one array-length calculation bug. This corpus was inspected
+  during development and is not held-out; the narrow score is not broad C/C++
+  memory-safety recall. Checksums and reproduction details are in
+  `benchmarks/deterministic-sast-corpora/CASTLE_CWE787_2026-12-21.md`.
