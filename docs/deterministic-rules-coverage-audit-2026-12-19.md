@@ -3464,3 +3464,20 @@ symbol or prove that a reachable package call triggers it.
   suites passed (**65 passed**); Ruff and `git diff --check` passed.
 - Interprocedural sanitizer verification remains open: the remaining benchmark
   XSS alerts include sanitization performed inside a separate helper method.
+
+### Java and JavaScript graph sanitizer-return summaries (2026-12-21)
+
+- The native cross-file graph now recognizes a uniquely resolved Java or
+  JavaScript/TypeScript helper as an HTML sanitizer only when every explicit
+  return directly applies a shared, language-specific sanitizer to the same
+  declared parameter. The caller's taint transfer then marks the helper call
+  safe, including when the request expression is passed directly.
+- Raw-return and mixed sanitized/raw-return helpers remain tainted. Ambiguous
+  helpers, aliases, non-direct sanitizer expressions, and unresolved calls do
+  not receive a safe summary. This improves graph-backed XSS precision; it does
+  not suppress separate Semgrep findings or establish held-out precision.
+- Cross-file positive/safe and raw/mixed-return controls pass. The full native
+  graph-taint suite passed (**267 passed**); Ruff and `git diff --check` passed.
+- Equivalent return-value summaries remain to be added to the other native
+  language passes, and return/alias propagation beyond direct HTML sanitizer
+  wrappers is still incomplete.

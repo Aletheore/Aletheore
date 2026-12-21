@@ -190,19 +190,76 @@ def _js_tainted_names_at(function: _Function, seeds: set[str], before_byte: int 
     return names
 
 
-def _js_html_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None) -> set[str]:
+def _js_html_tainted_names_at(
+    function: _Function,
+    seeds: set[str],
+    before_byte: int | None = None,
+    sanitized_call_bytes: frozenset[int] = frozenset(),
+) -> set[str]:
     names = set(seeds)
     for assignment, left, right in _js_assignments(function):
         if before_byte is not None and assignment.start_byte >= before_byte:
             break
         name = _text(function.source, left)
-        if _js_is_html_sanitized(right, function.source):
+        if _js_is_html_sanitized(right, function.source) or (
+            right.type == "call_expression" and right.start_byte in sanitized_call_bytes
+        ):
             names.discard(name)
         elif _js_is_source(right, function.source) or _contains_identifier(right, function.source, names):
             names.add(name)
         else:
             names.discard(name)
     return names
+
+
+def _js_html_sanitized_return_parameters(function: _Function) -> frozenset[str]:
+    """Summarize a helper only when every returned value sanitizes one input."""
+    body = function.node.child_by_field_name("body")
+    if body is None:
+        return frozenset()
+    if body.type != "statement_block":
+        return frozenset({_js_html_sanitized_parameter(body, function)}) - {""}
+    returns = [node for node in _walk_js_scope(body) if node.type == "return_statement"]
+    if not returns or any(len(node.named_children) != 1 for node in returns):
+        return frozenset()
+    parameters = {_js_html_sanitized_parameter(node.named_children[0], function) for node in returns}
+    return frozenset(parameters) - {""} if len(parameters) == 1 and "" not in parameters else frozenset()
+
+
+def _js_html_sanitized_parameter(expression, function: _Function) -> str:
+    if not _js_is_html_sanitized(expression, function.source):
+        return ""
+    positional, keywords = _call_arguments(expression, function.source)
+    if len(positional) != 1 or keywords or positional[0].type != "identifier":
+        return ""
+    parameter = _text(function.source, positional[0])
+    return parameter if parameter in function.parameters else ""
+
+
+def _js_sanitized_html_calls(
+    function: _Function,
+    outgoing: dict[tuple[str, str], list[CallEdge]],
+    by_key: dict[tuple[str, str], _Function],
+    summaries: dict[tuple[str, str], frozenset[str]],
+) -> frozenset[int]:
+    sanitized: set[int] = set()
+    for edge in outgoing.get(function.key, ()):
+        target_key = (edge.callee_file, edge.callee)
+        target = by_key.get(target_key)
+        returned = summaries.get(target_key, frozenset())
+        if target is None or not returned or target.line != edge.callee_line:
+            continue
+        call = _edge_call(function, edge)
+        if call is None:
+            continue
+        positional, keywords = _call_arguments(call, function.source)
+        if any(
+            (parameter in keywords) or (index < len(positional))
+            for index, parameter in enumerate(target.parameters)
+            if parameter in returned
+        ):
+            sanitized.add(call.start_byte)
+    return frozenset(sanitized)
 
 
 def _js_xss_sink(function: _Function, call, tainted: set[str]) -> bool:
@@ -419,6 +476,11 @@ def find_javascript_graph_sql_candidates(
         return [], [{"reason": f"JavaScript/TypeScript graph-taint pass exceeded its {_MAX_CALL_EDGES}-edge limit"}]
     functions, skipped = _js_functions(repo_path)
     by_key = {key: values[0] for key, values in functions.items() if len(values) == 1}
+    html_return_summaries = {
+        key: summary
+        for key, function in by_key.items()
+        if (summary := _js_html_sanitized_return_parameters(function))
+    }
     outgoing: dict[tuple[str, str], list[CallEdge]] = {}
     for edge in edges:
         outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
@@ -451,6 +513,9 @@ def find_javascript_graph_sql_candidates(
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
             current, seeds, html_seeds, structured_seeds, path = pending.pop()
+            html_sanitized_calls = _js_sanitized_html_calls(
+                current, outgoing, by_key, html_return_summaries,
+            )
             state = (current.key, seeds, html_seeds, structured_seeds, root.path, source_line)
             if state in states_seen:
                 continue
@@ -461,7 +526,9 @@ def find_javascript_graph_sql_candidates(
                 for sink in sink_nodes:
                     is_call = sink.type == "call_expression"
                     tainted = _js_tainted_names_at(current, set(seeds), sink.start_byte)
-                    html_tainted = _js_html_tainted_names_at(current, set(html_seeds), sink.start_byte)
+                    html_tainted = _js_html_tainted_names_at(
+                        current, set(html_seeds), sink.start_byte, html_sanitized_calls,
+                    )
                     sql_flow = is_call and _js_sql_sink(current, sink, tainted)
                     ssrf_flow = is_call and _js_ssrf_sink(current, sink, tainted)
                     command_flow = is_call and _js_command_injection_sink(current, sink, tainted)
@@ -526,7 +593,9 @@ def find_javascript_graph_sql_candidates(
                     continue
                 positional, keywords = _call_arguments(call, current.source)
                 tainted = _js_tainted_names_at(current, set(seeds), call.start_byte)
-                html_tainted = _js_html_tainted_names_at(current, set(html_seeds), call.start_byte)
+                html_tainted = _js_html_tainted_names_at(
+                    current, set(html_seeds), call.start_byte, html_sanitized_calls,
+                )
                 structured_names = _js_structured_names_at(current, set(structured_seeds), call.start_byte)
                 transferred = set()
                 html_transferred = set()
@@ -537,7 +606,9 @@ def find_javascript_graph_sql_candidates(
                         continue
                     if _js_is_source(argument, current.source) or _contains_identifier(argument, current.source, tainted):
                         transferred.add(parameter)
-                    if not _js_is_html_sanitized(argument, current.source) and (
+                    if not _js_is_html_sanitized(argument, current.source) and not (
+                        argument.type == "call_expression" and argument.start_byte in html_sanitized_calls
+                    ) and (
                         _js_is_source(argument, current.source) or _contains_identifier(argument, current.source, html_tainted)
                     ):
                         html_transferred.add(parameter)

@@ -532,6 +532,52 @@ def test_javascript_graph_taint_follows_request_input_to_cross_file_html_respons
     assert finding["path"] == "db.js" and finding["line"] == 1
 
 
+def test_javascript_graph_taint_uses_unique_html_sanitizer_return_summary(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { sendName } = require("./db");\nconst { clean } = require("./sanitize");\nfunction handler(req, res) { sendName(res, clean(req.query.name)); }\n',
+        'function sendName(res, name) { res.send("<p>" + name + "</p>"); }\nmodule.exports = { sendName };\n',
+    )
+    (repo / "sanitize.js").write_text(
+        'const DOMPurify = require("dompurify");\nfunction clean(value) { return DOMPurify.sanitize(value); }\nmodule.exports = { clean };\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/hello"}],
+    )
+
+    assert skipped == []
+    assert findings == []
+
+
+@pytest.mark.parametrize("helper_body, call_args", [
+    ("return value;", "req.query.name"),
+    ("if (allowed) return DOMPurify.sanitize(value); return value;", "req.query.name, true"),
+])
+def test_javascript_graph_taint_does_not_trust_unproven_helper_return(tmp_path, helper_body, call_args):
+    repo = _js_repo(
+        tmp_path, ".js",
+        f'const {{ sendName }} = require("./db");\nconst {{ clean }} = require("./sanitize");\nfunction handler(req, res) {{ sendName(res, clean({call_args})); }}\n',
+        'function sendName(res, name) { res.send("<p>" + name + "</p>"); }\nmodule.exports = { sendName };\n',
+    )
+    (repo / "sanitize.js").write_text(
+        f'const DOMPurify = require("dompurify");\nfunction clean(value, allowed) {{ {helper_body} }}\nmodule.exports = {{ clean }};\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/hello"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "javascript-graph-cross-file-reflected-xss"
+    assert finding["path"] == "db.js"
+
+
 @pytest.mark.parametrize("route_value,sink", [
     ('DOMPurify.sanitize(req.query.name)', 'res.send("<p>" + name + "</p>")'),
     ('req.query.name', 'res.json(name)'),
@@ -1631,13 +1677,21 @@ def test_java_graph_taint_uses_unique_helper_html_return_summary(tmp_path):
     assert findings == []
 
 
-def test_java_graph_taint_does_not_trust_raw_helper_return(tmp_path):
+@pytest.mark.parametrize("helper_body, call_args", [
+    ("return value;", 'request.getParameter("name"), true'),
+    (
+        'if (trusted) return org.owasp.encoder.Encode.forHtml(value); return value;',
+        'request.getParameter("name"), true',
+    ),
+])
+def test_java_graph_taint_does_not_trust_unproven_helper_return(tmp_path, helper_body, call_args):
     (tmp_path / "Controller.java").write_text(
-        'class Controller { void handler(javax.servlet.http.HttpServletRequest request, javax.servlet.http.HttpServletResponse response) { String value = Encoder.raw(request.getParameter("name")); View.write(value, response); } }\n',
+        f'class Controller {{ void handler(javax.servlet.http.HttpServletRequest request, javax.servlet.http.HttpServletResponse response) {{ String value = Encoder.raw({call_args}); View.write(value, response); }} }}\n',
         encoding="utf-8",
     )
     (tmp_path / "Encoder.java").write_text(
-        'class Encoder { static String raw(String value) { return value; } }\n', encoding="utf-8",
+        f'class Encoder {{ static String raw(String value, boolean trusted) {{ {helper_body} }} }}\n',
+        encoding="utf-8",
     )
     (tmp_path / "View.java").write_text(
         'class View { static void write(String value, javax.servlet.http.HttpServletResponse response) throws Exception { response.getWriter().write("<p>" + value + "</p>"); } }\n',
