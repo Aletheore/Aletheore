@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import tempfile
 import time
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -58,8 +59,13 @@ def _source_root() -> str:
 
 def _run_probe(path: Path, display: str) -> tuple[list[dict] | None, str | None]:
     code = "import sys; sys.path[:0]=[sys.argv.pop(1)]; from aletheore.static_analysis.binary_probe import main; main()"
+    scratch = tempfile.gettempdir()
     environment = {"PATH": os.environ.get("PATH", ""), "ALETHEORE_SRC": _source_root(), "PYTHONDONTWRITEBYTECODE": "1",
-                   "HOME": os.environ.get("TMPDIR", "/tmp"), "TMPDIR": os.environ.get("TMPDIR", "/tmp")}
+                   "HOME": scratch, "TMPDIR": scratch}
+    # Windows needs SYSTEMROOT (and the temp variables) for a child interpreter to start at all.
+    for name in ("SYSTEMROOT", "TEMP", "TMP"):
+        if name in os.environ:
+            environment[name] = os.environ[name]
     try:
         completed = subprocess.run(  # nosec B603 - fixed argv, no shell, the interpreter is our own
             [sys.executable, "-I", "-c", code, _source_root(), str(path), display],
