@@ -4389,3 +4389,12 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   collection is attacker-controlled or large, does not resolve aliases of the
   scheduling APIs, and requires review when `errgroup.SetLimit` or another
   concurrency bound may already apply.
+
+### Cookie header documentation false positive (2026-12-22)
+
+- The public Flask sample exposed a cookie hint on `Set-Cookie` text in a
+  method docstring. The generic rule now requires raw `Set-Cookie:` header
+  syntax or a recognized header-writing call, including `setHeader`; the
+  Python documentation control and positive/safe JS `setHeader` cases cover
+  both behaviors. The sampled cohort informed this change and is no longer
+  held out for subsequent precision claims.
