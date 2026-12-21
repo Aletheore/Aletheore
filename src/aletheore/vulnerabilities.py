@@ -1297,7 +1297,7 @@ def _parse_julia_manifest_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     OSV.dev's ecosystem name for Julia packages is `"Julia"`. A
     `Manifest.toml` is only a Julia manifest when a `Project.toml` sits next
     to it, so an unrelated file with the same name is not misread. Format
-    2.0 (`manifest_format = "2.0"`) lists packages as `[[deps.NAME]]`;
+    2.x (`manifest_format = "2.0"`) lists packages as `[[deps.NAME]]`;
     pre-1.7 manifests list them as top-level `[[NAME]]` tables, which this
     also reads. Standard-library and path entries have no `version` key and
     are skipped.
@@ -1309,7 +1309,7 @@ def _parse_julia_manifest_pins(repo_path: Path) -> list[tuple[str, str, str]]:
         data = tomllib.loads(manifest.read_text(encoding="utf-8", errors="ignore"))
     except tomllib.TOMLDecodeError:
         return []
-    if data.get("manifest_format") == "2.0":
+    if str(data.get("manifest_format", "")).startswith("2"):
         packages = data.get("deps", {})
     else:
         # Older manifests put `[[NAME]]` at the top level next to scalar

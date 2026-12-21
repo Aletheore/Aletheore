@@ -2195,6 +2195,16 @@ def test_parse_julia_manifest_pins_reads_format_2_and_skips_stdlib_and_duplicate
     assert manifests_by_pin[("HTTP", "1.10.1", "Julia")] == ["."]
 
 
+def test_parse_julia_manifest_pins_reads_a_future_2x_format(tmp_path):
+    from aletheore.vulnerabilities import _parse_julia_manifest_pins
+
+    (tmp_path / "Project.toml").write_text('name = "Example"\n')
+    (tmp_path / "Manifest.toml").write_text(
+        'manifest_format = "2.1"\n\n[[deps.Example]]\nversion = "0.5.3"\n'
+    )
+    assert _parse_julia_manifest_pins(tmp_path) == [("Example", "0.5.3", "Julia")]
+
+
 def test_parse_julia_manifest_pins_reads_legacy_format(tmp_path):
     from aletheore.vulnerabilities import _parse_julia_manifest_pins
 
