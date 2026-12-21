@@ -27,7 +27,11 @@ from aletheore.static_analysis.graph_taint import (
     _walk,
 )
 from aletheore.static_analysis.graph_taint_models import (
-    is_html_sanitizer, is_numeric_sanitizer, is_path_sanitizer, request_source_text,
+    is_html_sanitizer,
+    is_numeric_sanitizer,
+    is_path_sanitizer,
+    is_structured_json_source,
+    request_source_text,
 )
 
 _JS_EXTENSIONS = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"}
@@ -372,6 +376,35 @@ def _js_template_sink(function: _Function, call, tainted: set[str]) -> bool:
     )
 
 
+def _js_structured_names_at(function: _Function, seeds: set[str], before_byte: int) -> set[str]:
+    names = set(seeds)
+    for assignment, left, right in _js_assignments(function):
+        if assignment.start_byte >= before_byte:
+            break
+        name = _text(function.source, left)
+        if is_structured_json_source("javascript", _text(function.source, right)) or _contains_identifier(
+            right, function.source, names,
+        ):
+            names.add(name)
+        else:
+            names.discard(name)
+    return names
+
+
+def _js_nosql_sink(function: _Function, call, structured_names: set[str]) -> bool:
+    if _text(function.source, call.child_by_field_name("function")).rsplit(".", 1)[-1] not in {
+        "find", "findOne", "updateOne", "deleteOne", "aggregate",
+    }:
+        return False
+    positional, keywords = _call_arguments(call, function.source)
+    query = positional[0] if positional else keywords.get("filter") or keywords.get("query") or keywords.get("pipeline")
+    if query is None:
+        return False
+    return is_structured_json_source("javascript", _text(function.source, query)) or _contains_identifier(
+        query, function.source, structured_names,
+    )
+
+
 def find_javascript_graph_sql_candidates(
     repo_path: Path,
     call_graph: CallGraph | None,
@@ -413,12 +446,12 @@ def find_javascript_graph_sql_candidates(
         if not sources and not route_parameters:
             continue
         source_line = min((node.start_point[0] + 1 for node in sources), default=root.line)
-        pending: list[tuple[_Function, frozenset[str], frozenset[str], tuple[dict, ...]]] = [
-            (root, frozenset(route_parameters), frozenset(route_parameters), ())
+        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
+            (root, frozenset(route_parameters), frozenset(route_parameters), frozenset(), ())
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
-            current, seeds, html_seeds, path = pending.pop()
-            state = (current.key, seeds, html_seeds, root.path, source_line)
+            current, seeds, html_seeds, structured_seeds, path = pending.pop()
+            state = (current.key, seeds, html_seeds, structured_seeds, root.path, source_line)
             if state in states_seen:
                 continue
             states_seen.add(state)
@@ -437,7 +470,9 @@ def find_javascript_graph_sql_candidates(
                     xss_flow = _js_xss_sink(current, sink, html_tainted)
                     redirect_flow = _js_open_redirect_sink(current, sink, tainted)
                     template_flow = is_call and _js_template_sink(current, sink, tainted)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow:
+                    structured_names = _js_structured_names_at(current, set(structured_seeds), sink.start_byte)
+                    nosql_flow = is_call and _js_nosql_sink(current, sink, structured_names)
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow and not nosql_flow:
                         continue
                     sink_line = sink.start_point[0] + 1
                     rule_id = (
@@ -447,7 +482,8 @@ def find_javascript_graph_sql_candidates(
                         if path_flow else "javascript-graph-cross-file-reflected-xss"
                         if xss_flow else "javascript-graph-cross-file-open-redirect"
                         if redirect_flow else "javascript-graph-cross-file-template-injection"
-                        if template_flow else "javascript-graph-cross-file-sql-injection"
+                        if template_flow else "javascript-graph-cross-file-nosql-injection"
+                        if nosql_flow else "javascript-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, sink_line, root.path, source_line, rule_id)
                     if identity in seen:
@@ -462,10 +498,11 @@ def find_javascript_graph_sql_candidates(
                             if path_flow else "Request input may reach an HTML response through a resolved cross-file call path"
                             if xss_flow else "Request input may reach a redirect destination through a resolved cross-file call path"
                             if redirect_flow else "Request input may reach dynamic template source through a resolved cross-file call path"
-                            if template_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                            if template_flow else "Client-controlled JSON structure may reach a document database query through a resolved cross-file call path"
+                            if nosql_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-89"], "confidence": "LOW", "hint": True,
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-943" if nosql_flow else "CWE-89"], "confidence": "LOW", "hint": True,
                         "evidence_type": "internal_graph_taint_candidate", "request_input_flow": True,
                         "path": current.path, "line": sink_line,
                         "message": (
@@ -475,7 +512,8 @@ def find_javascript_graph_sql_candidates(
                             if path_flow else "Request-derived JavaScript/TypeScript input reaches an HTML response through Aletheore's resolved cross-file call graph; escape for HTML or sanitize markup with a maintained context-aware sanitizer."
                             if xss_flow else "Request-derived JavaScript/TypeScript input reaches a redirect destination through Aletheore's resolved cross-file call graph; accept only local paths or validate against an explicit origin allowlist."
                             if redirect_flow else "Request-derived JavaScript/TypeScript input reaches dynamic template source through Aletheore's resolved cross-file call graph; keep the template static and pass input as escaped context data."
-                            if template_flow else "Request-derived JavaScript/TypeScript input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters."
+                            if template_flow else "Client-controlled JSON structure reaches a document database query through Aletheore's resolved cross-file call graph; build query operators server-side and validate scalar values."
+                            if nosql_flow else "Request-derived JavaScript/TypeScript input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters."
                         ),
                         "flow_source": {"file": root.path, "line": source_line}, "flow_hops": list(path),
                     })
@@ -489,8 +527,10 @@ def find_javascript_graph_sql_candidates(
                 positional, keywords = _call_arguments(call, current.source)
                 tainted = _js_tainted_names_at(current, set(seeds), call.start_byte)
                 html_tainted = _js_html_tainted_names_at(current, set(html_seeds), call.start_byte)
+                structured_names = _js_structured_names_at(current, set(structured_seeds), call.start_byte)
                 transferred = set()
                 html_transferred = set()
+                structured_transferred = set()
                 for index, parameter in enumerate(target.parameters):
                     argument = keywords.get(parameter) if parameter in keywords else (positional[index] if index < len(positional) else None)
                     if argument is None or _js_is_sanitized(argument, current.source):
@@ -501,8 +541,12 @@ def find_javascript_graph_sql_candidates(
                         _js_is_source(argument, current.source) or _contains_identifier(argument, current.source, html_tainted)
                     ):
                         html_transferred.add(parameter)
+                    if is_structured_json_source("javascript", _text(current.source, argument)) or _contains_identifier(
+                        argument, current.source, structured_names,
+                    ):
+                        structured_transferred.add(parameter)
                 if transferred:
-                    pending.append((target, frozenset(transferred), frozenset(html_transferred), (*path, {"file": current.path, "line": edge.line, "callee": edge.callee})))
+                    pending.append((target, frozenset(transferred), frozenset(html_transferred), frozenset(structured_transferred), (*path, {"file": current.path, "line": edge.line, "callee": edge.callee})))
         if len(states_seen) >= _MAX_FLOW_STATES:
             skipped.append({"reason": f"JavaScript/TypeScript graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
             break

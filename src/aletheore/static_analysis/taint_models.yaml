@@ -1138,10 +1138,11 @@ runtime_models:
     path-sanitizers: [safe_join, secure_filename, relative_to]
     html-sanitizers: [html.escape, django.utils.html.escape]
     ldap-filter-sanitizers: [escape_filter_chars]
-    structured-json-sources: ['\b(?:request|req)\s*\.\s*(?:json\b|get_json\s*\()']
+    structured-json-sources: ['^\s*(?:request|req)\s*\.\s*json\s*$', '^\s*(?:request|req)\s*\.\s*get_json\s*\([^()]*\)\s*$']
     path-containment-guards: [is_relative_to, commonpath]
   javascript:
     common: ['\b(?:req|request)\s*\.\s*(?:query|params|body|headers)\b', '\bctx\s*\.\s*request\s*\.\s*(?:query|body|headers)\b', '\b(?:event|evt)\s*\.\s*(?:queryStringParameters|pathParameters|body)\b', '\b(?:request|url)\s*\.\s*(?:nextUrl\s*\.\s*)?searchParams\b']
+    structured-json-sources: ['^\s*(?:req|request)\s*\.\s*(?:body|query)\s*$', '^\s*ctx\s*\.\s*request\s*\.\s*(?:body|query)\s*$']
     express: ['\breq\s*\.\s*(?:query|params|body|headers)\b']
     fastify: ['\brequest\s*\.\s*(?:query|params|body|headers)\b']
     hono: ['\b\w+\s*\.\s*req\s*\.\s*(?:query|param|json|header)\s*\(']

@@ -907,6 +907,41 @@ def test_javascript_graph_keeps_static_template_source_with_user_context_quiet(t
     assert not any(finding["cwe"] == ["CWE-1336"] for finding in findings)
 
 
+def test_javascript_graph_follows_structured_json_to_cross_file_nosql_query_and_cli_flow(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { runQuery } = require("./db");\nfunction handler(req) { runQuery(req.body); }\n',
+        'function runQuery(query) { return collection.find(query); }\nmodule.exports = { runQuery };\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, [{"file": "app.js", "handler": "handler", "path": "/query"}],
+        repo, build_call_graph(repo, ["javascript"]),
+    )
+
+    finding, = [item for item in evidence["findings"] if item["cwe"] == ["CWE-943"]]
+    assert finding["rule_id"] == "javascript-graph-cross-file-nosql-injection"
+    path, = [item for item in evidence["dataflow_paths"] if item["sink"]["file"] == "db.js"]
+    assert path["category"] == "request-input-to-nosql-injection"
+
+
+def test_javascript_graph_keeps_scalar_query_value_out_of_nosql_structure_taint(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { runQuery } = require("./db");\nfunction handler(req) { runQuery(req.body.name); }\n',
+        'function runQuery(name) { return collection.find({ name }); }\nmodule.exports = { runQuery };\n',
+    )
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/query"}],
+    )
+
+    assert skipped == []
+    assert not any(finding["cwe"] == ["CWE-943"] for finding in findings)
+
+
 def test_javascript_graph_keeps_fixed_local_redirect_quiet(tmp_path):
     repo = _js_repo(
         tmp_path, ".js",

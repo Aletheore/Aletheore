@@ -104,6 +104,6 @@ def is_structured_json_source(language: str, text: str) -> bool:
     """Return whether an expression represents a client-controlled JSON document."""
     models = _runtime_models().get(_language_key(language), {})
     return any(
-        re.search(pattern, text, re.IGNORECASE)
+        re.fullmatch(pattern, text, re.IGNORECASE)
         for pattern in models.get("structured-json-sources", [])
     )
