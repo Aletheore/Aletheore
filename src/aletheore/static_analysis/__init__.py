@@ -493,7 +493,10 @@ def annotate_route_reachable_findings(
                             "csharp-graph-cross-file-path-traversal",
                         }
                         else "request-input-to-xss"
-                        if finding.get("rule_id") == "go-graph-cross-file-reflected-xss"
+                        if finding.get("rule_id") in {
+                            "python-graph-cross-file-reflected-xss",
+                            "go-graph-cross-file-reflected-xss",
+                        }
                         else "request-input-to-xss"
                         if finding.get("rule_id") == "java-graph-cross-file-reflected-xss"
                         else "request-input-to-xss"

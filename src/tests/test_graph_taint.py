@@ -866,6 +866,55 @@ def test_python_graph_taint_seeds_framework_path_parameter_handler_argument(tmp_
     assert finding["path"] == "db.py"
 
 
+def test_python_graph_follows_request_input_to_cross_file_unsafe_html_marker(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("name"))\n',
+        'from markupsafe import Markup\ndef run_query(value):\n    return Markup("<p>" + value + "</p>")\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "python-graph-cross-file-reflected-xss"
+    assert finding["cwe"] == ["CWE-79"]
+    assert finding["flow_hops"] == [{"file": "app.py", "line": 3, "callee": "run_query"}]
+    assert finding["path"] == "db.py"
+
+
+def test_python_graph_keeps_html_escaped_value_quiet_at_unsafe_html_marker(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'import html\ndef handler(request):\n    run_query(html.escape(request.args.get("name")))\n',
+        'from markupsafe import Markup\ndef run_query(value):\n    return Markup("<p>" + value + "</p>")\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_python_graph_xss_is_integrated_into_cli_dataflow_paths(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'from db import run_query\ndef handler(request):\n    run_query(request.args.get("name"))\n',
+        'from markupsafe import Markup\ndef run_query(value):\n    return Markup("<p>" + value + "</p>")\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, _route(), repo, build_call_graph(repo),
+    )
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "python-graph-cross-file-reflected-xss"
+    path, = evidence["dataflow_paths"]
+    assert path["category"] == "request-input-to-xss"
+
+
 def test_javascript_graph_taint_seeds_express_path_parameter_handler_argument(tmp_path):
     repo = _js_repo(
         tmp_path, ".js",

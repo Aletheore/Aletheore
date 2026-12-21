@@ -19,6 +19,7 @@ from aletheore.call_edges.model import CallGraph, CallEdge
 from aletheore.safe_io import read_bytes_or_none
 from aletheore.scanner.graph import _iter_source_files
 from aletheore.static_analysis.graph_taint_models import (
+    is_html_sanitizer,
     is_numeric_sanitizer,
     is_path_containment_guard,
     is_path_sanitizer,
@@ -166,6 +167,12 @@ def _is_sanitized(node: Node, source: bytes) -> bool:
     return is_numeric_sanitizer("python", name)
 
 
+def _is_html_sanitized(node: Node, source: bytes) -> bool:
+    if node.type != "call":
+        return False
+    return is_html_sanitizer("python", _text(source, node.child_by_field_name("function")))
+
+
 def _tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None) -> set[str]:
     """Propagate simple ordered Python assignments within one function body."""
     names = set(seeds)
@@ -181,6 +188,24 @@ def _tainted_names_at(function: _Function, seeds: set[str], before_byte: int | N
             continue
         name = _text(function.source, left)
         if _is_sanitized(right, function.source):
+            names.discard(name)
+        elif _is_request_source(right, function.source) or _contains_identifier(right, function.source, names):
+            names.add(name)
+        else:
+            names.discard(name)
+    return names
+
+
+def _html_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None) -> set[str]:
+    names = set(seeds)
+    for assignment in function.assignments:
+        if before_byte is not None and assignment.start_byte >= before_byte:
+            break
+        left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
+        if left is None or right is None or left.type != "identifier":
+            continue
+        name = _text(function.source, left)
+        if _is_html_sanitized(right, function.source):
             names.discard(name)
         elif _is_request_source(right, function.source) or _contains_identifier(right, function.source, names):
             names.add(name)
@@ -432,6 +457,22 @@ def _call_arguments(node: Node, source: bytes) -> tuple[list[Node], dict[str, No
     return positional, keywords
 
 
+def _html_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
+    qualified = _text(function.source, call.child_by_field_name("function"))
+    name = qualified.rsplit(".", 1)[-1]
+    if name == "mark_safe" and qualified not in {"mark_safe", "django.utils.safestring.mark_safe"}:
+        return False
+    if name == "Markup" and qualified not in {"Markup", "markupsafe.Markup"}:
+        return False
+    if name not in {"mark_safe", "Markup"}:
+        return False
+    positional, keywords = _call_arguments(call, function.source)
+    value = positional[0] if positional else keywords.get("s")
+    return value is not None and not _is_html_sanitized(value, function.source) and (
+        _is_request_source(value, function.source) or _contains_identifier(value, function.source, tainted)
+    )
+
+
 def _edge_call(function: _Function, edge: CallEdge) -> Node | None:
     possible = []
     for call in _call_nodes(function):
@@ -574,7 +615,7 @@ def find_python_graph_sql_candidates(
 
     findings: list[dict] = []
     seen: set[tuple[str, int, str, int, str]] = set()
-    states_seen: set[tuple[tuple[str, str], frozenset[str], str, int]] = set()
+    states_seen: set[tuple[tuple[str, str], frozenset[str], frozenset[str], str, int]] = set()
     for root in _route_functions(functions, endpoints):
         root_body = root.node.child_by_field_name("body")
         route_parameters = _route_parameter_names(root, endpoints)
@@ -590,10 +631,12 @@ def find_python_graph_sql_candidates(
             [node.start_point[0] + 1 for node in root_sources] + parameter_source_lines,
             default=root.line,
         )
-        pending: list[tuple[_Function, frozenset[str], tuple[dict, ...]]] = [(root, frozenset(route_parameters), ())]
+        pending: list[tuple[_Function, frozenset[str], frozenset[str], tuple[dict, ...]]] = [
+            (root, frozenset(route_parameters), frozenset(route_parameters), ())
+        ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
-            current, current_names_frozen, path = pending.pop()
-            state = (current.key, current_names_frozen, root.path, source_line)
+            current, current_names_frozen, html_names_frozen, path = pending.pop()
+            state = (current.key, current_names_frozen, html_names_frozen, root.path, source_line)
             if state in states_seen:
                 continue
             states_seen.add(state)
@@ -601,6 +644,7 @@ def find_python_graph_sql_candidates(
             if cross_file:
                 for sink in _call_nodes(current):
                     sink_names = _tainted_names_at(current, set(current_names_frozen), sink.start_byte)
+                    html_names = _html_tainted_names_at(current, set(html_names_frozen), sink.start_byte)
                     sql_flow = _sql_sink(current, sink, sink_names)
                     ssrf_flow = _ssrf_sink(current, sink, sink_names)
                     command_flow = _command_injection_sink(current, sink, sink_names)
@@ -608,14 +652,16 @@ def find_python_graph_sql_candidates(
                     path_flow = _path_traversal_sink(current, sink, path_names) and not _python_path_is_guarded(
                         current, sink, path_names,
                     )
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow:
+                    xss_flow = _html_sink(current, sink, html_names)
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow:
                         continue
                     sink_line = sink.start_point[0] + 1
                     rule_id = (
                         "python-graph-cross-file-ssrf"
                         if ssrf_flow else "python-graph-cross-file-command-injection"
                         if command_flow else "python-graph-cross-file-path-traversal"
-                        if path_flow else "python-graph-cross-file-sql-injection"
+                        if path_flow else "python-graph-cross-file-reflected-xss"
+                        if xss_flow else "python-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, sink_line, root.path, source_line, rule_id)
                     if identity in seen:
@@ -631,12 +677,14 @@ def find_python_graph_sql_candidates(
                             if command_flow else
                             "Request input may reach a filesystem operation through a resolved cross-file call path"
                             if path_flow else
+                            "Request input may reach an unsafe HTML-marking function through a resolved cross-file call path"
+                            if xss_flow else
                             "Request input may reach dynamic SQL through a resolved cross-file call path"
                         ),
                         "severity": "info",
                         "type": "vulnerability",
                         "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-89"],
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-89"],
                         "confidence": "LOW",
                         "hint": True,
                         "evidence_type": "internal_graph_taint_candidate",
@@ -650,6 +698,8 @@ def find_python_graph_sql_candidates(
                             if command_flow else
                             "Request-derived Python input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
                             if path_flow else
+                            "Request-derived Python input reaches Markup or mark_safe through Aletheore's resolved cross-file call graph; HTML-escape the value before marking it safe."
+                            if xss_flow else
                             "Request-derived Python input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters."
                         ),
                         "flow_source": {"file": root.path, "line": source_line},
@@ -666,7 +716,9 @@ def find_python_graph_sql_candidates(
                     continue
                 positional, keywords = _call_arguments(call, current.source)
                 call_names = _tainted_names_at(current, set(current_names_frozen), call.start_byte)
+                html_names = _html_tainted_names_at(current, set(html_names_frozen), call.start_byte)
                 transferred = set()
+                html_transferred = set()
                 for index, parameter in enumerate(target.parameters):
                     argument = keywords.get(parameter)
                     if argument is None and index < len(positional):
@@ -675,9 +727,13 @@ def find_python_graph_sql_candidates(
                         continue
                     if _is_request_source(argument, current.source) or _contains_identifier(argument, current.source, call_names):
                         transferred.add(parameter)
+                    if not _is_html_sanitized(argument, current.source) and (
+                        _is_request_source(argument, current.source) or _contains_identifier(argument, current.source, html_names)
+                    ):
+                        html_transferred.add(parameter)
                 if transferred:
                     next_path = (*path, {"file": current.path, "line": edge.line, "callee": edge.callee})
-                    pending.append((target, frozenset(transferred), next_path))
+                    pending.append((target, frozenset(transferred), frozenset(html_transferred), next_path))
         if len(states_seen) >= _MAX_FLOW_STATES:
             skips.append({"reason": f"Python graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
             break

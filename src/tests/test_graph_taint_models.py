@@ -77,6 +77,9 @@ def test_html_sanitizer_model_is_exact_and_language_scoped():
     assert is_html_sanitizer("csharp", "System.Net.WebUtility.HtmlEncode")
     assert not is_html_sanitizer("javascript", "sanitize")
     assert not is_html_sanitizer("python", "DOMPurify.sanitize")
+    assert is_html_sanitizer("python", "html.escape")
+    assert is_html_sanitizer("python", "django.utils.html.escape")
+    assert not is_html_sanitizer("python", "escape")
 
 
 @pytest.mark.parametrize("name", ["is_relative_to", "commonpath"])
