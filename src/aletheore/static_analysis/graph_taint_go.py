@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from tree_sitter import Parser
@@ -16,16 +17,20 @@ from aletheore.static_analysis.graph_taint import (
     _MAX_FLOW_STATES,
     _MAX_PYTHON_FILES,
     _SQL_LITERAL,
-    _contains_identifier,
+    _contains_identifier_base,
     _route_parameter_names,
     _route_functions,
     _text,
     _walk,
 )
+from aletheore.static_analysis.graph_taint_flow import (
+    Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx,
+)
 from aletheore.static_analysis.graph_taint_models import (
     is_html_sanitizer, is_numeric_sanitizer, is_path_sanitizer, request_source_text,
 )
 
+_contains_identifier = fx_contains(_contains_identifier_base)
 _GO_FUNCTIONS = {"function_declaration", "method_declaration"}
 _GO_SQL_SINKS = {"Query", "QueryContext", "QueryRow", "QueryRowContext", "Exec", "ExecContext", "Prepare", "PrepareContext", "Raw"}
 _GO_HTTP_METHODS = {"Get", "Post", "PostForm"}
@@ -118,11 +123,29 @@ def _go_is_html_sanitized(node, source: bytes) -> bool:
     return is_html_sanitizer("go", _text(source, function))
 
 
-def _go_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None) -> set[str]:
+def _go_flows(fx, node, source: bytes, names: set[str]) -> bool:
+    if fx is None:
+        return _go_is_source(node, source) or _contains_identifier_base(node, source, names)
+    return fx.flows(node, names)
+
+
+def _go_compound(assignment, source: bytes) -> bool:
+    """True for ``x += y`` style updates, which can only add taint to ``x``."""
+    if assignment.type != "assignment_statement":
+        return False
+    left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
+    if left is None or right is None:
+        return False
+    return source[left.end_byte:right.start_byte].decode("utf-8", errors="replace").strip() != "="
+
+
+def _go_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None, fx=None) -> set[str]:
     names = set(seeds)
-    for assignment in function.assignments:
+    for assignment in fx_steps(function, fx):
         if before_byte is not None and assignment.start_byte >= before_byte:
             break
+        if fx_event(assignment, names, fx):
+            continue
         left = assignment.child_by_field_name("left")
         right = assignment.child_by_field_name("right")
         if left is None or right is None:
@@ -133,23 +156,29 @@ def _go_tainted_names_at(function: _Function, seeds: set[str], before_byte: int 
             if target.type != "identifier" or _text(function.source, target) == "_":
                 continue
             name = _text(function.source, target)
-            value = rhs[index] if index < len(rhs) else None
+            value = rhs[index] if index < len(rhs) else (rhs[0] if len(rhs) == 1 and len(lhs) > 1 else None)
             if value is None:
+                continue
+            if _go_compound(assignment, function.source):
+                if _go_flows(fx, value, function.source, names):
+                    names.add(name)
                 continue
             if _go_is_sanitized(value, function.source):
                 names.discard(name)
-            elif _go_is_source(value, function.source) or _contains_identifier(value, function.source, names):
+            elif _go_flows(fx, value, function.source, names):
                 names.add(name)
             else:
                 names.discard(name)
     return names
 
 
-def _go_html_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None) -> set[str]:
+def _go_html_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None, fx=None) -> set[str]:
     names = set(seeds)
-    for assignment in function.assignments:
+    for assignment in fx_steps(function, fx):
         if before_byte is not None and assignment.start_byte >= before_byte:
             break
+        if fx_event(assignment, names, fx):
+            continue
         left = assignment.child_by_field_name("left")
         right = assignment.child_by_field_name("right")
         if left is None or right is None:
@@ -159,13 +188,17 @@ def _go_html_tainted_names_at(function: _Function, seeds: set[str], before_byte:
         for index, target in enumerate(lhs):
             if target.type != "identifier" or _text(function.source, target) == "_":
                 continue
-            value = rhs[index] if index < len(rhs) else None
+            value = rhs[index] if index < len(rhs) else (rhs[0] if len(rhs) == 1 and len(lhs) > 1 else None)
             if value is None:
                 continue
             name = _text(function.source, target)
+            if _go_compound(assignment, function.source):
+                if _go_flows(fx, value, function.source, names):
+                    names.add(name)
+                continue
             if _go_is_html_sanitized(value, function.source):
                 names.discard(name)
-            elif _go_is_source(value, function.source) or _contains_identifier(value, function.source, names):
+            elif _go_flows(fx, value, function.source, names):
                 names.add(name)
             else:
                 names.discard(name)
@@ -186,11 +219,13 @@ def _go_is_xss_sink(function: _Function, call, tainted: set[str]) -> bool:
     )
 
 
-def _go_path_tainted_names_at(function: _Function, seeds: set[str], before_byte: int) -> set[str]:
+def _go_path_tainted_names_at(function: _Function, seeds: set[str], before_byte: int, fx=None) -> set[str]:
     names = set(seeds)
-    for assignment in function.assignments:
+    for assignment in fx_steps(function, fx):
         if assignment.start_byte >= before_byte:
             break
+        if fx_event(assignment, names, fx):
+            continue
         left = assignment.child_by_field_name("left")
         right = assignment.child_by_field_name("right")
         if left is None or right is None:
@@ -200,15 +235,19 @@ def _go_path_tainted_names_at(function: _Function, seeds: set[str], before_byte:
         for index, target in enumerate(lhs):
             if target.type != "identifier" or _text(function.source, target) == "_":
                 continue
-            value = rhs[index] if index < len(rhs) else None
+            value = rhs[index] if index < len(rhs) else (rhs[0] if len(rhs) == 1 and len(lhs) > 1 else None)
             if value is None:
                 continue
             name = _text(function.source, target)
+            if _go_compound(assignment, function.source):
+                if _go_flows(fx, value, function.source, names):
+                    names.add(name)
+                continue
             if value.type == "call_expression" and is_path_sanitizer(
                 "go", _go_call_name(value, function.source),
             ):
                 names.discard(name)
-            elif _go_is_source(value, function.source) or _contains_identifier(value, function.source, names):
+            elif _go_flows(fx, value, function.source, names):
                 names.add(name)
             else:
                 names.discard(name)
@@ -314,6 +353,181 @@ def _go_is_open_redirect_sink(function: _Function, call, tainted: set[str]) -> b
     return _go_is_source(destination, function.source) or _contains_identifier(destination, function.source, tainted)
 
 
+# -- return-value and alias flow adapter ---------------------------------------
+
+_GO_SCOPE_BOUNDARIES = {"function_declaration", "method_declaration", "func_literal"}
+_GO_MUTATORS = frozenset({
+    "WriteString", "Write", "WriteByte", "WriteRune", "Add", "Set", "Push", "Append", "Store", "Put",
+    "Insert", "PushBack", "PushFront", "AddQuery",
+})
+_go_path = make_path_of({"selector_expression"}, {"identifier"})
+_go_base = make_base_of(
+    {"identifier"},
+    {"selector_expression": "operand", "index_expression": "operand", "unary_expression": "operand",
+     "call_expression": "function", "parenthesized_expression": None, "slice_expression": "operand",
+     "type_assertion_expression": "operand"},
+    path_of=_go_path,
+)
+
+
+def _walk_go_scope(node):
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        yield current
+        if current is not node and current.type in _GO_SCOPE_BOUNDARIES:
+            continue
+        stack.extend(reversed(current.named_children))
+
+
+def _go_receiver_name(function: _Function) -> str:
+    receiver = function.node.child_by_field_name("receiver")
+    if receiver is None:
+        return ""
+    for item in receiver.named_children:
+        if item.type == "parameter_declaration":
+            name = item.child_by_field_name("name")
+            if name is not None:
+                return _text(function.source, name)
+    return ""
+
+
+def _go_call_parts(call, source: bytes):
+    function = call.child_by_field_name("function")
+    if function is None:
+        return "", None
+    if function.type == "selector_expression":
+        return _text(source, function.child_by_field_name("field")), function.child_by_field_name("operand")
+    return _text(source, function), None
+
+
+def _go_return_expressions(function: _Function):
+    body = function.node.child_by_field_name("body")
+    if body is None:
+        return None
+    result = function.node.child_by_field_name("result")
+    named_results = result is not None and result.type == "parameter_list" and any(
+        item.child_by_field_name("name") is not None for item in result.named_children
+    )
+    expressions = []
+    for node in _walk_go_scope(body):
+        if node.type != "return_statement":
+            continue
+        if not node.named_children:
+            if named_results:
+                return None
+            continue
+        expressions.append(node.named_children[0])
+    return expressions
+
+
+def _go_store_targets(left, source: bytes) -> list[tuple[str, bool]]:
+    if left.type == "identifier":
+        return [(_text(source, left), False)] if _text(source, left) != "_" else []
+    if left.type == "selector_expression":
+        path = _go_path(left, source)
+        if path is not None:
+            return [(path, True)]
+    base = _go_base(left, source)
+    return [(base, False)] if base else []
+
+
+def _go_bindings(function: _Function) -> list[Binding]:
+    body = function.node.child_by_field_name("body")
+    if body is None:
+        return []
+    source = function.source
+    found: list[Binding] = []
+    for node in _walk_go_scope(body):
+        kind = node.type
+        if kind == "assignment_statement":
+            left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+            if left is None or right is None:
+                continue
+            compound = _go_compound(node, source)
+            targets: list[tuple[str, bool]] = []
+            for target in (left.named_children if left.type == "expression_list" else [left]):
+                if target.type == "identifier" and not compound:
+                    continue
+                targets.extend(_go_store_targets(target, source))
+            if targets:
+                found.append(Binding(
+                    node.start_byte, tuple(name for name, _ in targets), (right,),
+                    strong=not compound and len(targets) == 1 and targets[0][1],
+                ))
+        elif kind == "var_spec":
+            names = [_text(source, item) for item in node.children_by_field_name("name")]
+            value = node.child_by_field_name("value")
+            if names and value is not None:
+                found.append(Binding(node.start_byte, tuple(names), (value,), strong=len(names) == 1))
+        elif kind == "range_clause":
+            left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+            if left is not None and right is not None:
+                names = [
+                    _text(source, item) for item in (left.named_children if left.type == "expression_list" else [left])
+                    if item.type == "identifier" and _text(source, item) != "_"
+                ]
+                if names:
+                    found.append(Binding(node.start_byte, tuple(names), (right,)))
+        elif kind == "call_expression":
+            name, receiver = _go_call_parts(node, source)
+            arguments = _go_arguments(node)
+            owner = _text(source, receiver) if receiver is not None else ""
+            if not owner and name == "copy" and len(arguments) == 2:
+                base = _go_base(arguments[0], source)
+                if base:
+                    found.append(Binding(node.start_byte, (base,), (arguments[1],)))
+            elif owner == "fmt" and name in {"Fprintf", "Fprint", "Fprintln"} and len(arguments) >= 2:
+                base = _go_base(arguments[0], source)
+                if base:
+                    found.append(Binding(node.start_byte, (base,), tuple(arguments[1:])))
+    return found
+
+
+def _go_plain_targets(function: _Function) -> frozenset[str]:
+    names = set()
+    for item in function.assignments:
+        left = item.child_by_field_name("left")
+        if left is None or _go_compound(item, function.source):
+            continue
+        for target in (left.named_children if left.type == "expression_list" else [left]):
+            if target.type == "identifier":
+                names.add(_text(function.source, target))
+    return frozenset(names)
+
+
+_GO_ADAPTER = LanguageAdapter(
+    language="go",
+    walk_scope=_walk_go_scope,
+    return_expressions=_go_return_expressions,
+    arguments=lambda call, source: (_go_arguments(call), {}),
+    edge_call=lambda function, edge: _go_edge_call(function, edge),
+    bindings=_go_bindings,
+    call_parts=_go_call_parts,
+    path_types=frozenset({"selector_expression"}),
+    identifier_types=frozenset({"identifier"}),
+    mutators=_GO_MUTATORS,
+    state_pattern=re.compile(r"(?!x)x"),
+    receiver_parameters=lambda function: frozenset({name}) if (name := _go_receiver_name(function)) and name != "_" else frozenset(),
+    path_of=_go_path,
+    base_of=_go_base,
+    plain_targets=_go_plain_targets,
+    transparent_types=frozenset({"unary_expression", "parenthesized_expression"}),
+)
+
+
+def _go_path_clean(node, source: bytes) -> bool:
+    return node.type == "call_expression" and is_path_sanitizer("go", _go_call_name(node, source))
+
+
+def _go_models() -> dict[str, ClassModel]:
+    return {
+        "general": ClassModel("general", _go_tainted_names_at, _go_is_source, _contains_identifier_base, _go_is_sanitized),
+        "html": ClassModel("html", _go_html_tainted_names_at, _go_is_source, _contains_identifier_base, _go_is_html_sanitized),
+        "path": ClassModel("path", _go_path_tainted_names_at, _go_is_source, _contains_identifier_base, _go_path_clean),
+    }
+
+
 def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, endpoints: list[dict]) -> tuple[list[dict], list[dict]]:
     if call_graph is None:
         return [], [{"reason": "Aletheore call graph is unavailable for Go graph-taint analysis"}]
@@ -327,6 +541,8 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
     outgoing: dict[tuple[str, str], list[CallEdge]] = {}
     for edge in edges:
         outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
+    models = _go_models()
+    flow = Flow(_GO_ADAPTER, unique, outgoing, models)
     findings: list[dict] = []
     seen = set()
     states_seen = set()
@@ -334,29 +550,38 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
         body = root.node.child_by_field_name("body")
         sources = [node for node in _walk(body) if node.type in {"call_expression", "selector_expression", "index_expression"} and _go_is_source(node, root.source)] if body is not None else []
         route_params = _route_parameter_names(root, endpoints)
-        if not sources and not route_params:
+        returned_sources = flow.returned_sources(root)
+        if not sources and not route_params and not returned_sources:
             continue
         source_line = min((node.start_point[0] + 1 for node in sources), default=root.line)
+        flow_source_file = root.path
+        if not sources and not route_params and returned_sources:
+            flow_source_file = returned_sources[0].source_file or root.path
+            source_line = returned_sources[0].source_line or root.line
         pending: list[tuple[_Function, frozenset[str], frozenset[str], tuple[dict, ...]]] = [
             (root, frozenset(route_params), frozenset(route_params), ())
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
             current, seed_names, html_seed_names, hops = pending.pop()
+            fx = {name: flow.effects(current, model) for name, model in models.items()}
             state = (current.key, seed_names, html_seed_names, root.path, source_line)
             if state in states_seen:
                 continue
             states_seen.add(state)
             if current.path != root.path or any(hop["file"] != root.path for hop in hops):
                 for sink in current.calls:
-                    tainted = _go_tainted_names_at(current, set(seed_names), sink.start_byte)
-                    html_tainted = _go_html_tainted_names_at(current, set(html_seed_names), sink.start_byte)
-                    sql_flow = _go_is_sql_sink(current, sink, tainted)
-                    ssrf_flow = _go_is_ssrf_sink(current, sink, tainted)
-                    command_flow = _go_is_command_sink(current, sink, tainted)
-                    path_tainted = _go_path_tainted_names_at(current, set(seed_names), sink.start_byte)
-                    path_flow = _go_is_path_sink(current, sink, path_tainted)
-                    xss_flow = _go_is_xss_sink(current, sink, html_tainted)
-                    redirect_flow = _go_is_open_redirect_sink(current, sink, tainted)
+                    tainted = _go_tainted_names_at(current, set(seed_names), sink.start_byte, fx["general"])
+                    html_tainted = _go_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"])
+                    with use_fx(fx["general"]):
+                        sql_flow = _go_is_sql_sink(current, sink, tainted)
+                        ssrf_flow = _go_is_ssrf_sink(current, sink, tainted)
+                        command_flow = _go_is_command_sink(current, sink, tainted)
+                        redirect_flow = _go_is_open_redirect_sink(current, sink, tainted)
+                    path_tainted = _go_path_tainted_names_at(current, set(seed_names), sink.start_byte, fx["path"])
+                    with use_fx(fx["path"]):
+                        path_flow = _go_is_path_sink(current, sink, path_tainted)
+                    with use_fx(fx["html"]):
+                        xss_flow = _go_is_xss_sink(current, sink, html_tainted)
                     if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow:
                         continue
                     line = sink.start_point[0] + 1
@@ -394,7 +619,7 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
                             if xss_flow else "Request-derived Go input reaches a redirect destination through Aletheore's resolved cross-file call graph; accept only local paths or validate against an explicit origin allowlist."
                             if redirect_flow else "Request-derived Go input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
                         ),
-                        "flow_source": {"file": root.path, "line": source_line}, "flow_hops": list(hops),
+                        "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
                     })
             for edge in outgoing.get(current.key, ()):
                 target = unique.get((edge.callee_file, edge.callee))
@@ -403,19 +628,10 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
                 call = _go_edge_call(current, edge)
                 if call is None:
                     continue
-                args = _go_arguments(call)
-                tainted = _go_tainted_names_at(current, set(seed_names), call.start_byte)
-                html_tainted = _go_html_tainted_names_at(current, set(html_seed_names), call.start_byte)
-                transferred = {
-                    parameter for index, parameter in enumerate(target.parameters)
-                    if index < len(args) and not _go_is_sanitized(args[index], current.source)
-                    and (_go_is_source(args[index], current.source) or _contains_identifier(args[index], current.source, tainted))
-                }
-                html_transferred = {
-                    parameter for index, parameter in enumerate(target.parameters)
-                    if index < len(args) and not _go_is_html_sanitized(args[index], current.source)
-                    and (_go_is_source(args[index], current.source) or _contains_identifier(args[index], current.source, html_tainted))
-                }
+                tainted = _go_tainted_names_at(current, set(seed_names), call.start_byte, fx["general"])
+                html_tainted = _go_html_tainted_names_at(current, set(html_seed_names), call.start_byte, fx["html"])
+                transferred = flow.transfer(current, call, target, tainted, models["general"])
+                html_transferred = flow.transfer(current, call, target, html_tainted, models["html"])
                 if transferred:
                     pending.append((target, frozenset(transferred), frozenset(html_transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
         if len(states_seen) >= _MAX_FLOW_STATES:

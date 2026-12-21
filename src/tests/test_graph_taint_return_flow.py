@@ -12,6 +12,7 @@ from pathlib import Path
 from aletheore.call_edges import build_call_graph
 from aletheore.static_analysis.graph_taint import find_python_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_csharp import find_csharp_graph_sql_candidates
+from aletheore.static_analysis.graph_taint_go import find_go_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_java import find_java_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_javascript import find_javascript_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_kotlin import find_kotlin_graph_sql_candidates
@@ -614,7 +615,7 @@ def test_csharp_numeric_helper_return_is_a_sql_sanitizer(tmp_path):
         tmp_path, "Db.Run(Util.ToId(itemId));",
         "class Util { public static string ToId(string v) { return Convert.ToInt32(v).ToString(); } }\n",
     )
-    assert rules == {CS_SQL} or rules == set()
+    assert rules == set()
 
 
 def test_csharp_helper_that_ignores_its_argument_stays_clean(tmp_path):
@@ -664,3 +665,102 @@ def test_csharp_compound_assignment_keeps_taint(tmp_path):
         "class Util { }\n",
     )
     assert rules == {CS_SQL}
+
+
+# =============================== Go ============================================
+
+GO_SQL = "go-graph-cross-file-sql-injection"
+
+
+def _go(tmp_path: Path, body: str, util: str, params: str = "itemID string") -> set[str]:
+    repo = _write(tmp_path, {
+        "go.mod": "module example.test/app\n\ngo 1.21\n",
+        "api.go": 'package app\n\nimport ("net/http"; "example.test/app/db"; "example.test/app/util")\n'
+                  f"var _ = http.StatusOK\nvar _ = util.Pick\nfunc Handler({params}) {{\n{body}\n}}\n",
+        "util/util.go": "package util\n\n" + util,
+        "db/db.go": 'package db\n\nfunc Run(value string) { conn.Query("SELECT * FROM items WHERE id=" + value) }\n',
+    })
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/items/{itemID}"}],
+    )
+    assert skipped == []
+    return {finding["rule_id"] for finding in findings}
+
+
+def test_go_helper_returning_request_source_taints_the_caller(tmp_path):
+    rules = _go(
+        tmp_path, "id := util.ReadID(r)\n\tdb.Run(id)",
+        'import "net/http"\n\nfunc ReadID(r *http.Request) string { return r.URL.Query().Get("id") }\n',
+        params="w http.ResponseWriter, r *http.Request",
+    )
+    assert rules == {GO_SQL}
+
+
+def test_go_multiple_return_values_unpack_into_the_caller(tmp_path):
+    rules = _go(
+        tmp_path, "head, tail := util.Split(itemID)\n\t_ = head\n\tdb.Run(tail)",
+        'func Split(v string) (string, string) { return "x", v }\n',
+    )
+    assert rules == {GO_SQL}
+
+
+def test_go_numeric_helper_return_is_a_sql_sanitizer(tmp_path):
+    rules = _go(
+        tmp_path, "n, _ := util.ToID(itemID)\n\tdb.Run(n)",
+        'import "strconv"\n\nfunc ToID(v string) (string, error) { n, err := strconv.Atoi(v); return strconv.Itoa(n), err }\n',
+    )
+    assert rules == set()
+
+
+def test_go_helper_that_ignores_its_argument_stays_clean(tmp_path):
+    rules = _go(
+        tmp_path, "db.Run(util.Table(itemID))",
+        'func Table(v string) string { return "items" }\n',
+    )
+    assert rules == set()
+
+
+def test_go_pointer_out_parameter_write_taints_the_caller_variable(tmp_path):
+    rules = _go(
+        tmp_path, "var out string\n\tutil.Load(&out, itemID)\n\tdb.Run(out)",
+        "func Load(out *string, v string) { *out = v }\n",
+    )
+    assert rules == {GO_SQL}
+
+
+def test_go_struct_field_store_through_a_helper_taints_that_field_only(tmp_path):
+    files = (
+        "type Box struct{ Value string; Label string }\n\nfunc Load(b *Box, v string) { b.Value = v }\n"
+    )
+    assert _go(
+        tmp_path, "var b util.Box\n\tutil.Load(&b, itemID)\n\tdb.Run(b.Value)", files,
+    ) == {GO_SQL}
+
+
+def test_go_other_struct_field_after_helper_store_stays_clean(tmp_path):
+    files = (
+        "type Box struct{ Value string; Label string }\n\nfunc Load(b *Box, v string) { b.Value = v }\n"
+    )
+    assert _go(
+        tmp_path, "var b util.Box\n\tutil.Load(&b, itemID)\n\tdb.Run(b.Label)", files,
+    ) == set()
+
+
+def test_go_slice_append_range_and_builder_aliases(tmp_path):
+    rules = _go(
+        tmp_path,
+        'var ids []string\n\tids = append(ids, itemID)\n\tfor _, id := range ids {\n\t\tdb.Run(id)\n\t}',
+        "func Pick() {}\n",
+    )
+    assert rules == {GO_SQL}
+
+
+def test_go_method_receiver_state_is_not_summarized_away(tmp_path):
+    files = (
+        "type Svc struct{ v string }\n\nfunc NewSvc(v string) *Svc { return &Svc{v: v} }\n"
+        "func (s *Svc) Value() string { return s.v }\n"
+    )
+    assert _go(
+        tmp_path, "s := util.NewSvc(itemID)\n\tdb.Run(s.Value())", files,
+    ) == {GO_SQL}

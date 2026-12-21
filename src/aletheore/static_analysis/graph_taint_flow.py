@@ -185,6 +185,8 @@ class LanguageAdapter:
     plain_targets: Callable[[object], frozenset[str]] = lambda function: frozenset()
     # parameters passed by reference (C# out/ref, Swift inout, PHP &$p): rebinding is caller-visible
     reference_parameters: Callable[[object], frozenset[str]] = lambda function: frozenset()
+    # wrappers that do not change which location an expression names (``&x``, ``(x)``, ``x!``)
+    transparent_types: frozenset[str] = frozenset()
 
 
 def _text(source: bytes, node: Node | None) -> str:
@@ -307,6 +309,9 @@ class Flow:
     # -- internals --------------------------------------------------------------
 
     def _path(self, node: Node, source: bytes) -> str | None:
+        transparent = self.adapter.transparent_types
+        while node.type in transparent and node.named_children:
+            node = node.named_children[0]
         if self.adapter.path_of is not None:
             return self.adapter.path_of(node, source)
         text = _text(source, node)
@@ -324,8 +329,13 @@ class Flow:
         if returns is None or len(returns) > MAX_RETURN_EXPRESSIONS:
             return None
         source = function.source
+        receivers = adapter.receiver_parameters(function)
+        receiver_pattern = (
+            re.compile(r"\b(?:" + "|".join(re.escape(name) for name in sorted(receivers)) + r")\b") if receivers else None
+        )
         for expression in returns:
-            if adapter.state_pattern.search(_text(source, expression)):
+            text = _text(source, expression)
+            if adapter.state_pattern.search(text) or (receiver_pattern is not None and receiver_pattern.search(text)):
                 return None
         fx = self.effects(function, model)
         parameters = [
@@ -369,7 +379,7 @@ class Flow:
 
     def _writes(self, function, model: ClassModel, fx: "CallEffects", parameters: list[str]):
         adapter = self.adapter
-        roots = set(function.parameters) | set(adapter.this_names)
+        roots = set(function.parameters) | set(adapter.this_names) | set(adapter.receiver_parameters(function))
         collected: dict[str, tuple[set[str], bool]] = {}
         end = function.node.end_byte + 1
         rebound = adapter.plain_targets(function) - adapter.reference_parameters(function)
