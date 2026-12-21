@@ -1,0 +1,1128 @@
+from dataclasses import replace
+
+import pytest
+
+from aletheore.call_edges import CallEdge, CallGraph, build_call_graph
+from aletheore.sca_reachability import (
+    _go_external_calls,
+    _kotlin_imported_packages,
+    _nuget_imported_packages,
+    _packagist_imported_packages,
+    _ruby_imported_packages,
+    _swift_imported_packages,
+    annotate_sca_reachability,
+    _reachable_functions,
+)
+from aletheore.vulnerabilities import _go_affected_imports
+
+
+def _finding():
+    return {
+        "ecosystem": "Go",
+        "package": "example.com/vuln",
+        "installed_version": "v1.2.3",
+        "advisory_id": "GO-2026-1234",
+        "go_affected_imports": [{
+            "package": "example.com/vuln",
+            "path": "example.com/vuln/parser",
+            "symbols": ["Parse"],
+        }],
+    }
+
+
+def _repo(tmp_path, include_live_call=True):
+    (tmp_path / "main.go").write_text(
+        'package main\nimport "example.com/vuln/parser"\n'
+        "func main() { helper() }\n"
+        "func helper() { parser.Parse() }\n"
+        + ("func unused() { parser.Parse() }\n" if not include_live_call else ""),
+        encoding="utf-8",
+    )
+    return tmp_path
+
+
+def _graph():
+    return CallGraph(edges={CallEdge(
+        caller_file="main.go", caller="main", line=3,
+        callee_file="main.go", callee="helper", confidence="resolved", callee_line=4,
+    )})
+
+
+def test_go_osv_symbol_reachability_uses_internal_call_graph(tmp_path):
+    repo = _repo(tmp_path)
+    result = {"findings": [_finding()]}
+
+    annotate_sca_reachability(result, repo, _graph())
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "reachable"
+    assert reachability["calls"] == [{"path": "main.go", "line": 4, "symbol": "Parse"}]
+
+
+def test_go_osv_symbol_reachability_uses_exact_scip_edges(tmp_path):
+    repo = _repo(tmp_path)
+    resolved = next(iter(_graph().edges))
+    graph = CallGraph(edges={replace(resolved, confidence="exact")})
+    result = {"findings": [_finding()]}
+
+    annotate_sca_reachability(result, repo, graph)
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "reachable"
+    assert reachability["calls"] == [{"path": "main.go", "line": 4, "symbol": "Parse"}]
+
+
+def test_rubygems_exact_require_and_constant_call_is_route_reachable(tmp_path):
+    source = tmp_path / "app.rb"
+    source.write_text(
+        "require 'rack'\n"
+        "class App\n"
+        "  def handler(req)\n"
+        "    sanitize(req)\n"
+        "  end\n"
+        "  def sanitize(req)\n"
+        "    Rack::Utils.escape_html(req.params[:value])\n"
+        "  end\n"
+        "end\n",
+        encoding="utf-8",
+    )
+    graph = build_call_graph(tmp_path, ["ruby"])
+    result = {"findings": [{"ecosystem": "RubyGems", "package": "rack", "advisory_id": "GHSA-test"}]}
+
+    annotate_sca_reachability(
+        result, tmp_path, graph, [{"file": "app.rb", "handler": "App.handler", "path": "/"}]
+    )
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "package_call_reachable", reachability
+    assert reachability["calls"] == [{"path": "app.rb", "line": 7}]
+
+
+def test_rubygems_noncanonical_constant_remains_unknown(tmp_path):
+    source = tmp_path / "app.rb"
+    source.write_text(
+        "require 'aws-sdk-s3'\n"
+        "class App\n"
+        "  def handler(req)\n"
+        "    Aws::S3::Client.new\n"
+        "  end\n"
+        "end\n",
+        encoding="utf-8",
+    )
+    names = {"aws-sdk-s3"}
+
+    calls, skips, uncertain, recognized, _method_names = _ruby_imported_packages(tmp_path, names)
+
+    assert calls == []
+    assert skips == []
+    assert uncertain == names
+    assert recognized == set()
+
+
+def test_swiftpm_product_call_is_route_reachable_through_helper(tmp_path):
+    (tmp_path / "Package.resolved").write_text(
+        '{"version": 3, "pins": [{"identity": "swiftsoup", '
+        '"location": "https://github.com/scinfu/SwiftSoup.git", '
+        '"state": {"version": "2.6.0"}}]}',
+        encoding="utf-8",
+    )
+    (tmp_path / "Package.swift").write_text(
+        'let package = Package(name: "App", targets: [.target(name: "App", '
+        'dependencies: [.product(name: "SwiftSoup", package: "swiftsoup")])])',
+        encoding="utf-8",
+    )
+    (tmp_path / "app.swift").write_text(
+        "import SwiftSoup\n"
+        "func handler() { helper() }\n"
+        'func helper() { SwiftSoup.clean("<b>x</b>") }\n',
+        encoding="utf-8",
+    )
+    graph = build_call_graph(tmp_path, ["swift"])
+    result = {"findings": [{
+        "ecosystem": "SwiftURL", "package": "github.com/scinfu/SwiftSoup", "advisory_id": "GHSA-test",
+    }]}
+
+    annotate_sca_reachability(
+        result, tmp_path, graph, [{"file": "app.swift", "handler": "handler", "path": "/"}]
+    )
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "package_call_reachable", reachability
+    assert reachability["calls"] == [{"path": "app.swift", "line": 3}]
+
+
+def test_swiftpm_missing_product_mapping_remains_unknown(tmp_path):
+    (tmp_path / "Package.resolved").write_text(
+        '{"pins": [{"identity": "swiftsoup", '
+        '"location": "https://github.com/scinfu/SwiftSoup.git", '
+        '"state": {"version": "2.6.0"}}]}',
+        encoding="utf-8",
+    )
+    (tmp_path / "app.swift").write_text(
+        "import SwiftSoup\nfunc handler() { SwiftSoup.clean(\"x\") }\n", encoding="utf-8"
+    )
+
+    calls, skips, uncertain, recognized = _swift_imported_packages(
+        tmp_path, {"github.com/scinfu/SwiftSoup"}
+    )
+
+    assert calls == []
+    assert skips == []
+    assert uncertain == set()
+    assert recognized == set()
+
+
+def test_github_cocoapod_maps_imported_module_to_reachable_package_call(tmp_path):
+    (tmp_path / "Podfile.lock").write_text(
+        "PODS:\n  - Alamofire (5.9.1)\n"
+        "EXTERNAL SOURCES:\n  Alamofire:\n"
+        "    :git: https://github.com/Alamofire/Alamofire.git\n"
+        "    :tag: 5.9.1\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "app.swift").write_text(
+        'import Alamofire\nfunc handler() { Alamofire.request("https://example.com") }\n',
+        encoding="utf-8",
+    )
+    graph = build_call_graph(tmp_path, ["swift"])
+    result = {"findings": [{
+        "ecosystem": "SwiftURL", "package": "github.com/Alamofire/Alamofire", "advisory_id": "GHSA-test",
+    }]}
+
+    annotate_sca_reachability(
+        result, tmp_path, graph, [{"file": "app.swift", "handler": "handler", "path": "/"}]
+    )
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "package_call_reachable", reachability
+    assert reachability["calls"] == [{"path": "app.swift", "line": 2}]
+
+
+def test_github_cocoapod_tag_mismatch_stays_unknown(tmp_path):
+    (tmp_path / "Podfile.lock").write_text(
+        "PODS:\n  - Alamofire (5.9.1)\n"
+        "EXTERNAL SOURCES:\n  Alamofire:\n"
+        "    :git: https://github.com/Alamofire/Alamofire.git\n"
+        "    :tag: 5.9.0\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "app.swift").write_text(
+        'import Alamofire\nfunc handler() { Alamofire.request("https://example.com") }\n',
+        encoding="utf-8",
+    )
+    result = {"findings": [{
+        "ecosystem": "SwiftURL", "package": "github.com/Alamofire/Alamofire", "advisory_id": "GHSA-test",
+    }]}
+
+    annotate_sca_reachability(
+        result, tmp_path, build_call_graph(tmp_path, ["swift"]),
+        [{"file": "app.swift", "handler": "handler", "path": "/"}],
+    )
+
+    assert result["findings"][0]["reachability"]["status"] == "unknown"
+
+
+def test_go_symbol_in_unreachable_function_is_reported_without_suppressing_advisory(tmp_path):
+    repo = _repo(tmp_path, include_live_call=False)
+    (repo / "main.go").write_text(
+        'package main\nimport "example.com/vuln/parser"\n'
+        "func main() {}\nfunc unused() { parser.Parse() }\n",
+        encoding="utf-8",
+    )
+    result = {"findings": [_finding()]}
+
+    annotate_sca_reachability(result, repo, CallGraph())
+
+    assert result["findings"][0]["reachability"]["status"] == "referenced_unresolved"
+    assert result["findings"][0]["advisory_id"] == "GO-2026-1234"
+
+
+def test_go_sca_does_not_promote_an_inferred_call_edge_to_reachable(tmp_path):
+    repo = _repo(tmp_path)
+    graph = CallGraph(edges={CallEdge(
+        caller_file="main.go", caller="main", line=3,
+        callee_file="main.go", callee="helper", confidence="inferred", callee_line=4,
+    )})
+    result = {"findings": [_finding()]}
+
+    annotate_sca_reachability(result, repo, graph)
+
+    assert result["findings"][0]["reachability"]["status"] == "referenced_unresolved"
+
+
+def test_go_symbol_absence_is_distinguished_from_unknown_entrypoint(tmp_path):
+    (tmp_path / "main.go").write_text("package main\nfunc main() {}\n", encoding="utf-8")
+    result = {"findings": [_finding()]}
+
+    annotate_sca_reachability(result, tmp_path, CallGraph())
+
+    assert result["findings"][0]["reachability"]["status"] == "no_static_reference"
+
+
+def test_go_symbol_absence_is_unknown_for_inferred_package_name(tmp_path):
+    (tmp_path / "main.go").write_text(
+        'package main\nimport "example.com/vuln/parser"\nfunc main() {}\n',
+        encoding="utf-8",
+    )
+    result = {"findings": [_finding()]}
+
+    annotate_sca_reachability(result, tmp_path, CallGraph())
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "unknown"
+    assert "inferred" in reachability["basis"]
+
+
+def test_go_symbol_absence_is_unknown_for_dot_imported_affected_package(tmp_path):
+    (tmp_path / "main.go").write_text(
+        'package main\nimport . "example.com/vuln/parser"\nfunc main() {}\nfunc helper() { Parse() }\n',
+        encoding="utf-8",
+    )
+    result = {"findings": [_finding()]}
+
+    annotate_sca_reachability(result, tmp_path, CallGraph())
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "unknown"
+    assert "inferred or dot-imported" in reachability["basis"]
+
+
+def test_go_reachability_reads_source_larger_than_previous_two_mib_cap(tmp_path):
+    source = (
+        'package main\nimport "example.com/vuln/parser"\n'
+        "func main() { helper() }\n"
+        + " " * (2 * 1024 * 1024 + 10)
+        + "\nfunc helper() { parser.Parse() }\n"
+    )
+    (tmp_path / "main.go").write_text(source, encoding="utf-8")
+
+    calls, skips, functions, _ = _go_external_calls(tmp_path)
+
+    assert not skips
+    assert {function["name"] for function in functions} == {"main", "helper"}
+    assert any(call["symbol"] == "Parse" for call in calls)
+
+
+@pytest.mark.parametrize("call", [
+    "Newtonsoft.Json.JsonConvert.DeserializeObject(\"{}\");",
+    "Json.JsonConvert.DeserializeObject(\"{}\");",
+])
+def test_nuget_exact_namespace_and_alias_calls_are_collected(tmp_path, call):
+    alias = "using Json = Newtonsoft.Json;\n" if call.startswith("Json.") else ""
+    (tmp_path / "Controller.cs").write_text(
+        alias + "namespace App { class Controller { public void Get() { " + call + " } } }",
+        encoding="utf-8",
+    )
+
+    calls, skips, uncertain, recognized = _nuget_imported_packages(
+        tmp_path, {"Newtonsoft.Json"}
+    )
+
+    assert not skips
+    assert not uncertain
+    assert "Newtonsoft.Json" in recognized
+    assert calls == [{
+        "file": "Controller.cs", "caller": "Controller.Get", "line": 2 if alias else 1,
+        "package": "Newtonsoft.Json",
+    }]
+
+
+def test_nuget_namespace_matching_stays_unknown_when_package_ids_overlap(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        "namespace App { class Controller { public void Get() { "
+        "Newtonsoft.Json.Extensions.Serializer.Read(); } } }",
+        encoding="utf-8",
+    )
+
+    calls, skips, uncertain, recognized = _nuget_imported_packages(
+        tmp_path, {"Newtonsoft.Json", "Newtonsoft.Json.Extensions"}
+    )
+
+    assert not skips
+    assert calls == []
+    assert recognized == set()
+    assert uncertain == {"Newtonsoft.Json", "Newtonsoft.Json.Extensions"}
+
+
+def test_nuget_unqualified_namespace_import_stays_unknown(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        "using Newtonsoft.Json;\nnamespace App { class Controller { public void Get() { "
+        "JsonConvert.DeserializeObject(\"{}\"); } } }",
+        encoding="utf-8",
+    )
+
+    calls, skips, uncertain, recognized = _nuget_imported_packages(
+        tmp_path, {"Newtonsoft.Json"}
+    )
+
+    assert not skips
+    assert calls == []
+    assert recognized == set()
+    assert uncertain == {"Newtonsoft.Json"}
+
+
+def test_nuget_top_level_call_stays_unknown_without_graph_method_node(tmp_path):
+    (tmp_path / "Program.cs").write_text(
+        "Newtonsoft.Json.JsonConvert.DeserializeObject(\"{}\");\n",
+        encoding="utf-8",
+    )
+
+    calls, skips, uncertain, recognized = _nuget_imported_packages(
+        tmp_path, {"Newtonsoft.Json"}
+    )
+
+    assert not skips
+    assert calls == []
+    assert recognized == {"Newtonsoft.Json"}
+    assert uncertain == {"Newtonsoft.Json"}
+
+
+def _composer_repo(tmp_path, source):
+    (tmp_path / "composer.lock").write_text(
+        '{"packages":[{"name":"guzzlehttp/guzzle","version":"7.9.0",'
+        '"autoload":{"psr-4":{"GuzzleHttp\\\\":"src/"}}}]}',
+        encoding="utf-8",
+    )
+    (tmp_path / "Handler.php").write_text(source, encoding="utf-8")
+    return tmp_path
+
+
+@pytest.mark.parametrize("source", [
+    "<?php\nnamespace App;\nuse GuzzleHttp\\Client as HttpClient;\n"
+    "function handler() { new HttpClient(); }\n",
+    "<?php\nnamespace App;\nfunction handler() { new \\GuzzleHttp\\Client(); }\n",
+])
+def test_packagist_calls_follow_composer_psr4_and_import_aliases(tmp_path, source):
+    repo = _composer_repo(tmp_path, source)
+
+    calls, skips, uncertain, recognized = _packagist_imported_packages(
+        repo, {"guzzlehttp/guzzle"}
+    )
+
+    assert not skips
+    assert not uncertain
+    assert recognized == {"guzzlehttp/guzzle"}
+    assert calls == [{
+        "file": "Handler.php", "caller": "handler", "line": 4 if "use " in source else 3,
+        "package": "guzzlehttp/guzzle",
+    }]
+
+
+def test_packagist_overlapping_composer_autoload_prefixes_stay_unknown(tmp_path):
+    (tmp_path / "composer.lock").write_text(
+        '{"packages":['
+        '{"name":"vendor/one","version":"1.0.0","autoload":{"psr-4":{"Vendor\\\\":"src/"}}},'
+        '{"name":"vendor/two","version":"1.0.0","autoload":{"psr-4":{"Vendor\\\\":"src/"}}}'
+        ']}',
+        encoding="utf-8",
+    )
+    (tmp_path / "Handler.php").write_text(
+        "<?php\nnamespace App;\nuse Vendor\\Client;\nfunction handler() { new Client(); }\n",
+        encoding="utf-8",
+    )
+
+    calls, skips, uncertain, recognized = _packagist_imported_packages(
+        tmp_path, {"vendor/one", "vendor/two"}
+    )
+
+    assert not skips
+    assert calls == []
+    assert recognized == set()
+    assert uncertain == {"vendor/one", "vendor/two"}
+
+
+def test_packagist_psr0_class_prefix_is_followed(tmp_path):
+    (tmp_path / "composer.lock").write_text(
+        '{"packages":[{"name":"legacy/pkg","version":"1.0.0",'
+        '"autoload":{"psr-0":{"Legacy_":"src/"}}}]}',
+        encoding="utf-8",
+    )
+    (tmp_path / "Handler.php").write_text(
+        "<?php\nfunction handler() { new Legacy_Client(); }\n",
+        encoding="utf-8",
+    )
+
+    calls, skips, uncertain, recognized = _packagist_imported_packages(
+        tmp_path, {"legacy/pkg"}
+    )
+
+    assert not skips
+    assert not uncertain
+    assert recognized == {"legacy/pkg"}
+    assert calls == [{
+        "file": "Handler.php", "caller": "handler", "line": 2,
+        "package": "legacy/pkg",
+    }]
+
+
+def test_packagist_same_alias_in_multiple_php_namespaces_stays_unknown(tmp_path):
+    (tmp_path / "composer.lock").write_text(
+        '{"packages":['
+        '{"name":"guzzlehttp/guzzle","version":"7.9.0",'
+        '"autoload":{"psr-4":{"GuzzleHttp\\\\":"src/"}}},'
+        '{"name":"symfony/http-foundation","version":"7.0.0",'
+        '"autoload":{"psr-4":{"Symfony\\\\Component\\\\HttpFoundation\\\\":"src/"}}}'
+        ']}',
+        encoding="utf-8",
+    )
+    (tmp_path / "Handler.php").write_text(
+        "<?php\nnamespace First { use GuzzleHttp\\Client; function handler() { new Client(); } }\n"
+        "namespace Second { use Symfony\\Component\\HttpFoundation\\Client; function other() { new Client(); } }\n",
+        encoding="utf-8",
+    )
+
+    calls, skips, uncertain, recognized = _packagist_imported_packages(
+        tmp_path, {"guzzlehttp/guzzle", "symfony/http-foundation"}
+    )
+
+    assert not skips
+    assert calls == []
+    assert recognized == {"guzzlehttp/guzzle", "symfony/http-foundation"}
+    assert uncertain == {"guzzlehttp/guzzle", "symfony/http-foundation"}
+
+
+def test_packagist_route_reachability_retains_advisory_finding(tmp_path):
+    repo = _composer_repo(
+        tmp_path,
+        "<?php\nnamespace App;\nuse GuzzleHttp\\Client;\n"
+        "function handler() { new Client(); }\n",
+    )
+    result = {"findings": [{"ecosystem": "Packagist", "package": "guzzlehttp/guzzle", "advisory_id": "GHSA-test"}]}
+
+    annotate_sca_reachability(
+        result, repo, CallGraph(),
+        [{"file": "Handler.php", "handler": "handler", "path": "/items"}],
+    )
+
+    assert len(result["findings"]) == 1
+    assert result["findings"][0]["reachability"]["status"] == "package_call_reachable"
+    assert result["findings"][0]["reachability"]["calls"] == [{"path": "Handler.php", "line": 4}]
+
+
+def test_nuget_advisory_gets_native_route_reachability_without_suppression(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        "namespace App { class Controller { public void Get() { "
+        "Newtonsoft.Json.JsonConvert.DeserializeObject(\"{}\"); } } }",
+        encoding="utf-8",
+    )
+    result = {"findings": [{"ecosystem": "NuGet", "package": "Newtonsoft.Json", "advisory_id": "GHSA-test"}]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(),
+        [{"file": "Controller.cs", "handler": "Get", "path": "/items"}],
+    )
+
+    assert len(result["findings"]) == 1
+    assert result["findings"][0]["reachability"]["status"] == "package_call_reachable"
+    assert result["findings"][0]["reachability"]["calls"] == [{"path": "Controller.cs", "line": 1}]
+
+
+def test_sca_reachability_stays_unknown_without_symbol_metadata(tmp_path):
+    result = {"findings": [{"ecosystem": "Maven", "package": "example:lib"}]}
+
+    annotate_sca_reachability(result, tmp_path, CallGraph())
+
+    assert result["findings"][0]["reachability"]["status"] == "unknown"
+
+
+def test_go_advisory_symbols_are_scoped_to_the_exact_affected_module():
+    detail = {
+        "affected": [
+            {
+                "package": {"ecosystem": "Go", "name": "example.com/vuln"},
+                "ecosystem_specific": {"imports": [{
+                    "path": "example.com/vuln/parser", "symbols": ["Parse", 3],
+                }]},
+            },
+            {
+                "package": {"ecosystem": "Go", "name": "example.com/other"},
+                "ecosystem_specific": {"imports": [{
+                    "path": "example.com/other", "symbols": ["Run"],
+                }]},
+            },
+        ]
+    }
+
+    assert _go_affected_imports(detail, "example.com/vuln") == [{
+        "package": "example.com/vuln",
+        "path": "example.com/vuln/parser",
+        "symbols": ["Parse"],
+        "goos": [],
+        "goarch": [],
+    }]
+
+
+def test_go_platform_scoped_symbol_is_conditionally_reachable(tmp_path):
+    repo = _repo(tmp_path)
+    finding = _finding()
+    finding["go_affected_imports"][0]["goos"] = ["linux"]
+    result = {"findings": [finding]}
+
+    annotate_sca_reachability(result, repo, _graph())
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "conditionally_reachable"
+    assert reachability["platform_constraints"] == [{"goos": ["linux"], "goarch": []}]
+
+
+def test_only_package_main_and_unique_route_handlers_are_graph_roots():
+    functions = [
+        {"file": "lib.go", "name": "main", "kind": "function_declaration", "package": "lib"},
+        {"file": "web.go", "name": "Service.serve", "kind": "method_declaration", "package": "web"},
+        {"file": "web.go", "name": "Other.serve", "kind": "method_declaration", "package": "web"},
+    ]
+
+    reached, reason = _reachable_functions(
+        CallGraph(), functions, [{"file": "web.go", "handler": "serve", "path": "/"}]
+    )
+
+    assert reached == set()
+    assert reason.startswith("No Go main or uniquely mapped route handler")
+
+
+def _npm_finding(package="@scope/vuln"):
+    return {"ecosystem": "npm", "package": package, "advisory_id": "GHSA-test"}
+
+
+def test_npm_package_call_uses_internal_route_call_graph(tmp_path):
+    (tmp_path / "handler.ts").write_text(
+        'import { parse as parseInput } from "@scope/vuln/parser";\nexport function handler() { parseInput(); }\n',
+        encoding="utf-8",
+    )
+    result = {"findings": [_npm_finding()]}
+    graph = CallGraph()
+
+    annotate_sca_reachability(result, tmp_path, graph, [{"file": "handler.ts", "handler": "handler", "path": "/parse"}])
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "package_call_reachable"
+    assert reachability["calls"] == [{"path": "handler.ts", "line": 2}]
+    assert "does not identify an advisory-vulnerable symbol" in reachability["basis"]
+
+
+def test_npm_package_call_follows_internal_cross_file_edge(tmp_path):
+    (tmp_path / "handler.js").write_text("export function handler() { run(); }\n", encoding="utf-8")
+    (tmp_path / "helper.js").write_text(
+        'const vuln = require("@scope/vuln");\nexport function run() { vuln.parse(); }\n',
+        encoding="utf-8",
+    )
+    graph = CallGraph(edges={CallEdge(
+        caller_file="handler.js", caller="handler", line=1,
+        callee_file="helper.js", callee="run", confidence="resolved", callee_line=2,
+    )})
+    result = {"findings": [_npm_finding()]}
+
+    annotate_sca_reachability(result, tmp_path, graph, [{"file": "handler.js", "handler": "handler", "path": "/run"}])
+
+    assert result["findings"][0]["reachability"]["status"] == "package_call_reachable"
+    assert result["findings"][0]["reachability"]["calls"] == [{"path": "helper.js", "line": 2}]
+
+
+def test_npm_package_call_follows_exact_scip_cross_file_edge(tmp_path):
+    (tmp_path / "handler.js").write_text("export function handler() { run(); }\n", encoding="utf-8")
+    (tmp_path / "helper.js").write_text(
+        'const vuln = require("@scope/vuln");\nexport function run() { vuln.parse(); }\n',
+        encoding="utf-8",
+    )
+    graph = CallGraph(edges={CallEdge(
+        caller_file="handler.js", caller="handler", line=1,
+        callee_file="helper.js", callee="run", confidence="exact", callee_line=2,
+    )})
+    result = {"findings": [_npm_finding()]}
+
+    annotate_sca_reachability(result, tmp_path, graph, [{"file": "handler.js", "handler": "handler", "path": "/run"}])
+
+    assert result["findings"][0]["reachability"]["status"] == "package_call_reachable"
+    assert result["findings"][0]["reachability"]["calls"] == [{"path": "helper.js", "line": 2}]
+
+
+def test_npm_sca_keeps_inferred_cross_file_edge_unresolved(tmp_path):
+    (tmp_path / "handler.js").write_text("export function handler() { run(); }\n", encoding="utf-8")
+    (tmp_path / "helper.js").write_text(
+        'const vuln = require("@scope/vuln");\nexport function run() { vuln.parse(); }\n',
+        encoding="utf-8",
+    )
+    graph = CallGraph(edges={CallEdge(
+        caller_file="handler.js", caller="handler", line=1,
+        callee_file="helper.js", callee="run", confidence="inferred", callee_line=2,
+    )})
+    result = {"findings": [_npm_finding()]}
+
+    annotate_sca_reachability(result, tmp_path, graph, [{"file": "handler.js", "handler": "handler", "path": "/run"}])
+
+    assert result["findings"][0]["reachability"]["status"] == "unknown"
+
+
+def test_npm_package_scan_skip_keeps_absence_unknown(tmp_path):
+    (tmp_path / "handler.js").write_text("export function handler() { run(); }\n", encoding="utf-8")
+    (tmp_path / "broken.ts").write_text("export function broken( {", encoding="utf-8")
+    graph = CallGraph(edges={CallEdge(
+        caller_file="handler.js", caller="handler", line=1,
+        callee_file="handler.js", callee="run", confidence="resolved", callee_line=1,
+    )})
+    result = {"findings": [_npm_finding()]}
+
+    annotate_sca_reachability(result, tmp_path, graph, [{"file": "handler.js", "handler": "handler", "path": "/run"}])
+
+    assert result["findings"][0]["reachability"]["status"] == "unknown"
+    assert result["findings"][0]["reachability_scan_skips"][0]["path"] == "broken.ts"
+
+
+def test_npm_import_binding_shadowed_by_handler_parameter_is_not_counted(tmp_path):
+    (tmp_path / "handler.js").write_text(
+        'import { parse } from "@scope/vuln";\nexport function handler(parse) { parse(); helper(); }\nfunction helper() {}\n',
+        encoding="utf-8",
+    )
+    graph = CallGraph(edges={CallEdge(
+        caller_file="handler.js", caller="handler", line=2,
+        callee_file="handler.js", callee="helper", confidence="resolved", callee_line=3,
+    )})
+    result = {"findings": [_npm_finding()]}
+
+    annotate_sca_reachability(result, tmp_path, graph, [{"file": "handler.js", "handler": "handler", "path": "/run"}])
+
+    assert result["findings"][0]["reachability"]["status"] == "unknown"
+
+
+@pytest.mark.parametrize("source", [
+    'export async function handler() { const mod = await import("@scope/vuln"); return mod.parse(); }\n',
+    'const vuln = require("@scope/vuln");\nexport function handler(req) { return vuln[req.method](); }\n',
+    'import "@scope/vuln";\nexport function handler() {}\n',
+])
+def test_npm_dynamic_computed_or_side_effect_package_use_stays_unknown(tmp_path, source):
+    (tmp_path / "handler.js").write_text(source, encoding="utf-8")
+    result = {"findings": [_npm_finding()]}
+
+    annotate_sca_reachability(result, tmp_path, CallGraph(), [{"file": "handler.js", "handler": "handler", "path": "/run"}])
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "unknown"
+    assert "outside the direct-call model" in reachability["basis"]
+
+
+def _cargo_finding(package="example-vuln"):
+    return {"ecosystem": "crates.io", "package": package, "advisory_id": "RUSTSEC-2026-1234"}
+
+
+def test_cargo_alias_calls_use_internal_route_graph(tmp_path):
+    (tmp_path / "Cargo.toml").write_text(
+        '[workspace]\nmembers = ["crates/app"]\nresolver = "2"\n',
+        encoding="utf-8",
+    )
+    member = tmp_path / "crates" / "app"
+    (member / "src").mkdir(parents=True)
+    (member / "Cargo.toml").write_text(
+        '[package]\nname = "sample"\nversion = "0.1.0"\n'
+        '[dependencies]\nvuln_alias = { package = "example-vuln", version = "1" }\n',
+        encoding="utf-8",
+    )
+    (member / "src" / "lib.rs").write_text(
+        'use vuln_alias::parser::parse as parse_input;\npub fn handler() { parse_input(); }\n',
+        encoding="utf-8",
+    )
+    result = {"findings": [_cargo_finding()]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(),
+        [{"file": "crates/app/src/lib.rs", "handler": "handler", "path": "/parse"}],
+    )
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "package_call_reachable"
+    assert reachability["calls"] == [{"path": "crates/app/src/lib.rs", "line": 2}]
+    assert "does not identify an advisory-vulnerable symbol" in reachability["basis"]
+
+
+def test_cargo_package_call_follows_resolved_rust_cross_file_edge(tmp_path):
+    (tmp_path / "Cargo.toml").write_text(
+        '[package]\nname = "sample"\nversion = "0.1.0"\n'
+        '[dependencies]\nexample-vuln = "1"\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "lib.rs").write_text("pub fn handler() { helper::run(); }\n", encoding="utf-8")
+    (tmp_path / "src" / "helper.rs").write_text(
+        'use example_vuln::parse;\npub fn run() { parse(); }\n',
+        encoding="utf-8",
+    )
+    graph = CallGraph(edges={CallEdge(
+        caller_file="src/lib.rs", caller="handler", line=1,
+        callee_file="src/helper.rs", callee="run", confidence="resolved", callee_line=2,
+    )})
+    result = {"findings": [_cargo_finding()]}
+
+    annotate_sca_reachability(
+        result, tmp_path, graph,
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/run"}],
+    )
+
+    assert result["findings"][0]["reachability"]["status"] == "package_call_reachable"
+    assert result["findings"][0]["reachability"]["calls"] == [{"path": "src/helper.rs", "line": 2}]
+
+
+def test_cargo_indirect_crate_use_stays_unknown(tmp_path):
+    (tmp_path / "Cargo.toml").write_text(
+        '[package]\nname = "sample"\nversion = "0.1.0"\n'
+        '[dependencies]\nexample-vuln = "1"\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "lib.rs").write_text(
+        'use example_vuln::parse;\npub fn handler() { let f = parse; f(); }\n',
+        encoding="utf-8",
+    )
+    result = {"findings": [_cargo_finding()]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/run"}],
+    )
+
+    assert result["findings"][0]["reachability"]["status"] == "unknown"
+
+
+def test_cargo_macro_crate_use_stays_unknown(tmp_path):
+    (tmp_path / "Cargo.toml").write_text(
+        '[package]\nname = "sample"\nversion = "0.1.0"\n'
+        '[dependencies]\nexample-vuln = "1"\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "lib.rs").write_text(
+        'pub fn handler() { example_vuln::run_macro!(); }\n',
+        encoding="utf-8",
+    )
+    result = {"findings": [_cargo_finding()]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/run"}],
+    )
+
+    assert result["findings"][0]["reachability"]["status"] == "unknown"
+
+
+def test_cargo_workspace_members_cannot_escape_repository(tmp_path):
+    (tmp_path / "Cargo.toml").write_text(
+        '[workspace]\nmembers = ["../outside"]\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "lib.rs").write_text("pub fn handler() {}\n", encoding="utf-8")
+    result = {"findings": [_cargo_finding()]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/run"}],
+    )
+
+    assert result["findings"][0]["reachability"]["status"] == "unknown"
+    assert result["findings"][0]["reachability_scan_skips"][0] == {
+        "path": "../outside", "reason": "Cargo workspace member path escaped the repository"
+    }
+
+
+def test_cargo_root_manifest_symlink_is_not_followed(tmp_path):
+    manifest = tmp_path / "manifest-source.toml"
+    manifest.write_text(
+        '[package]\nname = "sample"\nversion = "0.1.0"\n'
+        '[dependencies]\nexample-vuln = "1"\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Cargo.toml").symlink_to(manifest)
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "lib.rs").write_text("pub fn handler() {}\n", encoding="utf-8")
+    result = {"findings": [_cargo_finding()]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/run"}],
+    )
+
+    assert result["findings"][0]["reachability"]["status"] == "unknown"
+    assert result["findings"][0]["reachability_scan_skips"][0]["reason"] == "Cargo root manifest symlinks are not followed"
+
+
+def _pypi_finding(package="sample-lib"):
+    return {"ecosystem": "PyPI", "package": package, "advisory_id": "PYSEC-2026-1234"}
+
+
+def test_pypi_normalized_module_import_uses_internal_route_graph(tmp_path):
+    (tmp_path / "app.py").write_text(
+        "import sample_lib.api as api\ndef handler(request):\n    return api.parse(request.data)\n",
+        encoding="utf-8",
+    )
+    result = {"findings": [_pypi_finding()]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(), [{"file": "app.py", "handler": "handler", "path": "/parse"}]
+    )
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "package_call_reachable"
+    assert reachability["calls"] == [{"path": "app.py", "line": 3}]
+
+
+def test_pypi_named_import_alias_follows_python_cross_file_edge(tmp_path):
+    (tmp_path / "app.py").write_text("def handler(request):\n    return helper.run(request)\n", encoding="utf-8")
+    (tmp_path / "helper.py").write_text(
+        "from sample_lib import parse as do_parse\ndef run(request):\n    return do_parse(request.data)\n",
+        encoding="utf-8",
+    )
+    graph = CallGraph(edges={CallEdge(
+        caller_file="app.py", caller="handler", line=2,
+        callee_file="helper.py", callee="run", confidence="resolved", callee_line=2,
+    )})
+    result = {"findings": [_pypi_finding()]}
+
+    annotate_sca_reachability(
+        result, tmp_path, graph, [{"file": "app.py", "handler": "handler", "path": "/run"}]
+    )
+
+    assert result["findings"][0]["reachability"]["status"] == "package_call_reachable"
+    assert result["findings"][0]["reachability"]["calls"] == [{"path": "helper.py", "line": 3}]
+
+
+def test_pypi_import_inside_route_handler_is_reachability_evidence(tmp_path):
+    (tmp_path / "app.py").write_text(
+        "def handler(request):\n    import sample_lib.api as api\n    return api.parse(request.data)\n",
+        encoding="utf-8",
+    )
+    result = {"findings": [_pypi_finding()]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(), [{"file": "app.py", "handler": "handler", "path": "/parse"}]
+    )
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "package_call_reachable"
+    assert reachability["calls"] == [{"path": "app.py", "line": 3}]
+
+
+def test_pypi_function_local_import_reassigned_before_call_stays_unknown(tmp_path):
+    (tmp_path / "app.py").write_text(
+        "def handler(request):\n    import sample_lib.api as api\n"
+        "    api = request.client\n    return api.parse(request.data)\n",
+        encoding="utf-8",
+    )
+    result = {"findings": [_pypi_finding()]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(), [{"file": "app.py", "handler": "handler", "path": "/parse"}]
+    )
+
+    assert result["findings"][0]["reachability"]["status"] == "unknown"
+
+
+def test_pypi_distribution_with_differently_named_module_stays_unknown(tmp_path):
+    (tmp_path / "app.py").write_text("import PIL\ndef handler():\n    return PIL.Image.open('x')\n", encoding="utf-8")
+    result = {"findings": [_pypi_finding("Pillow")]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(), [{"file": "app.py", "handler": "handler", "path": "/run"}]
+    )
+
+    assert result["findings"][0]["reachability"]["status"] == "unknown"
+    assert "differently named import module" in result["findings"][0]["reachability"]["basis"]
+
+
+def test_pypi_dynamic_import_stays_unknown(tmp_path):
+    (tmp_path / "app.py").write_text(
+        "import importlib\ndef handler():\n    return importlib.import_module('sample_lib')\n",
+        encoding="utf-8",
+    )
+    result = {"findings": [_pypi_finding()]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(), [{"file": "app.py", "handler": "handler", "path": "/run"}]
+    )
+
+    assert result["findings"][0]["reachability"]["status"] == "unknown"
+    assert "indirectly, dynamically" in result["findings"][0]["reachability"]["basis"]
+
+
+def test_pypi_local_module_shadow_stays_unknown(tmp_path):
+    (tmp_path / "sample_lib").mkdir()
+    (tmp_path / "sample_lib" / "__init__.py").write_text("def parse(value): return value\n", encoding="utf-8")
+    (tmp_path / "app.py").write_text(
+        "import sample_lib.api as api\ndef handler(request):\n    return api.parse(request.data)\n",
+        encoding="utf-8",
+    )
+    result = {"findings": [_pypi_finding()]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(), [{"file": "app.py", "handler": "handler", "path": "/run"}]
+    )
+
+    assert result["findings"][0]["reachability"]["status"] == "unknown"
+    assert "shadowed by a local module" in result["findings"][0]["reachability"]["basis"]
+
+
+def test_maven_package_call_follows_java_route_call_graph(tmp_path):
+    (tmp_path / "Handler.java").write_text(
+        "import org.jsoup.Jsoup;\n"
+        "class Handler { String handle() { return Cleaner.clean(); } }\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "Cleaner.java").write_text(
+        "import org.jsoup.Jsoup;\n"
+        "class Cleaner { static String clean() { return Jsoup.clean(\"<b>x</b>\", \"\"); } }\n",
+        encoding="utf-8",
+    )
+    result = {"findings": [{"ecosystem": "Maven", "package": "org.jsoup:jsoup", "advisory_id": "GHSA-test"}]}
+
+    annotate_sca_reachability(
+        result,
+        tmp_path,
+        build_call_graph(tmp_path, ["java"]),
+        [{"file": "Handler.java", "handler": "Handler.handle", "path": "/clean"}],
+    )
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "package_call_reachable"
+    assert reachability["calls"] == [{"path": "Cleaner.java", "line": 2}]
+    assert result["findings"][0]["advisory_id"] == "GHSA-test"
+
+
+def test_maven_group_shared_by_multiple_packages_stays_unknown(tmp_path):
+    (tmp_path / "App.java").write_text(
+        "import org.example.Client;\nclass App { String run() { return Client.call(); } }\n",
+        encoding="utf-8",
+    )
+    result = {"findings": [
+        {"ecosystem": "Maven", "package": "org.example:client-a"},
+        {"ecosystem": "Maven", "package": "org.example:client-b"},
+    ]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(), [{"file": "App.java", "handler": "App.run", "path": "/run"}]
+    )
+
+    assert [item["reachability"]["status"] for item in result["findings"]] == ["unknown", "unknown"]
+    assert all("ambiguous" in item["reachability"]["basis"] for item in result["findings"])
+
+
+def test_maven_group_mapping_includes_nonvulnerable_sibling_artifacts(tmp_path):
+    (tmp_path / "pom.xml").write_text(
+        "<project><dependencies>"
+        "<dependency><groupId>org.example</groupId><artifactId>unsafe</artifactId><version>1.0</version></dependency>"
+        "<dependency><groupId>org.example</groupId><artifactId>other</artifactId><version>1.0</version></dependency>"
+        "</dependencies></project>",
+        encoding="utf-8",
+    )
+    (tmp_path / "App.java").write_text(
+        "import org.example.Client;\nclass App { String run() { return Client.call(); } }\n",
+        encoding="utf-8",
+    )
+    result = {"findings": [{"ecosystem": "Maven", "package": "org.example:unsafe"}]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(), [{"file": "App.java", "handler": "App.run", "path": "/run"}]
+    )
+
+    assert result["findings"][0]["reachability"]["status"] == "unknown"
+    assert "ambiguous" in result["findings"][0]["reachability"]["basis"]
+
+
+def test_maven_instance_call_through_imported_field_type_is_reachable(tmp_path):
+    (tmp_path / "Handler.java").write_text(
+        "class Handler { String handle() { return new Cleaner().clean(); } }\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "Cleaner.java").write_text(
+        "import org.jsoup.Jsoup;\n"
+        "class Cleaner { private Jsoup parser; String clean() { return parser.clean(\"x\", \"\"); } }\n",
+        encoding="utf-8",
+    )
+    result = {"findings": [{"ecosystem": "Maven", "package": "org.jsoup:jsoup"}]}
+
+    annotate_sca_reachability(
+        result,
+        tmp_path,
+        build_call_graph(tmp_path, ["java"]),
+        [{"file": "Handler.java", "handler": "Handler.handle", "path": "/clean"}],
+    )
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "package_call_reachable"
+    assert reachability["calls"] == [{"path": "Cleaner.java", "line": 2}]
+
+
+def test_maven_package_call_follows_kotlin_route_call_graph(tmp_path):
+    (tmp_path / "App.kt").write_text(
+        "package app\nimport org.jsoup.Jsoup\n"
+        "class Handler {\n    fun handle(): String { return Cleaner.clean() }\n}\n"
+        "object Cleaner {\n    fun clean(): String { return Jsoup.clean(\"<b>x</b>\", \"\") }\n}\n",
+        encoding="utf-8",
+    )
+    calls, skips, _uncertain, _recognized = _kotlin_imported_packages(tmp_path, {"org.jsoup:jsoup"})
+    assert skips == []
+    assert calls == [{"file": "App.kt", "caller": "Cleaner.clean", "line": 7, "package": "org.jsoup:jsoup"}]
+    result = {"findings": [{"ecosystem": "Maven", "package": "org.jsoup:jsoup"}]}
+
+    annotate_sca_reachability(
+        result,
+        tmp_path,
+        build_call_graph(tmp_path, ["kotlin"]),
+        [{"file": "App.kt", "handler": "Handler.handle", "path": "/clean"}],
+    )
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "package_call_reachable", reachability
+    assert reachability["calls"] == [{"path": "App.kt", "line": 7}]
+
+
+def test_maven_kotlin_alias_import_is_reachable(tmp_path):
+    (tmp_path / "App.kt").write_text(
+        "package app\nimport org.jsoup.Jsoup.clean as cleanHtml\n"
+        "class Handler {\n    fun handle(): String {\n        return cleanHtml(\"x\", \"\")\n    }\n}\n",
+        encoding="utf-8",
+    )
+    calls, skips, uncertain, recognized = _kotlin_imported_packages(tmp_path, {"org.jsoup:jsoup"})
+    assert skips == []
+    assert calls and calls[0]["package"] == "org.jsoup:jsoup", (calls, skips, uncertain, recognized)
+    result = {"findings": [{"ecosystem": "Maven", "package": "org.jsoup:jsoup"}]}
+
+    annotate_sca_reachability(
+        result,
+        tmp_path,
+        build_call_graph(tmp_path, ["kotlin"]),
+        [{"file": "App.kt", "handler": "Handler.handle", "path": "/clean"}],
+    )
+
+    assert result["findings"][0]["reachability"]["status"] == "package_call_reachable"
+
+
+def test_maven_kotlin_wildcard_import_stays_unknown(tmp_path):
+    (tmp_path / "App.kt").write_text(
+        "package app\nimport org.jsoup.*\nclass Handler { fun handle() = Jsoup.clean(\"x\", \"\") }\n",
+        encoding="utf-8",
+    )
+    result = {"findings": [{"ecosystem": "Maven", "package": "org.jsoup:jsoup"}]}
+
+    annotate_sca_reachability(
+        result,
+        tmp_path,
+        build_call_graph(tmp_path, ["kotlin"]),
+        [{"file": "App.kt", "handler": "Handler.handle", "path": "/clean"}],
+    )
+
+    assert result["findings"][0]["reachability"]["status"] == "unknown"
+
+
+def test_maven_kotlin_shadowed_import_binding_stays_unknown(tmp_path):
+    (tmp_path / "App.kt").write_text(
+        "package app\nimport org.jsoup.Jsoup\n"
+        "class Handler { fun handle(Jsoup: Fake) = Jsoup.clean(\"x\", \"\") }\n",
+        encoding="utf-8",
+    )
+    result = {"findings": [{"ecosystem": "Maven", "package": "org.jsoup:jsoup"}]}
+
+    annotate_sca_reachability(
+        result,
+        tmp_path,
+        build_call_graph(tmp_path, ["kotlin"]),
+        [{"file": "App.kt", "handler": "Handler.handle", "path": "/clean"}],
+    )
+
+    assert result["findings"][0]["reachability"]["status"] == "unknown"

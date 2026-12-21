@@ -15,3 +15,9 @@ rules:
     pattern-either:
       - pattern: $FACTORY.setFeature("http://xml.org/sax/features/external-general-entities", true)
       - pattern: $FACTORY.setFeature("http://xml.org/sax/features/external-parameter-entities", true)
+      - pattern: $FACTORY.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, true)
+      - pattern: $FACTORY.setProperty(javax.xml.stream.XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, true)
+      - pattern: $FACTORY.setProperty("javax.xml.stream.isSupportingExternalEntities", true)
+      - pattern: $FACTORY.setProperty(XMLInputFactory.SUPPORT_DTD, true)
+      - pattern: $FACTORY.setProperty(javax.xml.stream.XMLInputFactory.SUPPORT_DTD, true)
+      - pattern: $FACTORY.setProperty("javax.xml.stream.supportDTD", true)

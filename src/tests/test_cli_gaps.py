@@ -11,6 +11,53 @@ from aletheore import cli, credentials, device_auth
 runner = CliRunner()
 
 
+def test_scan_help_exposes_cross_file_security_analysis_in_joern_option():
+    result = runner.invoke(cli.app, ["scan", "--help"], env={"COLUMNS": "240"})
+    assert result.exit_code == 0
+    assert "--check-joern" in result.output
+    assert "bounded cross-file CPG taint" in result.output
+    for language in ("Go", "C/C++", "JavaScript/TypeScript", "Python", "Swift"):
+        assert language in result.output
+    assert "compatible Joern toolchain" in result.output
+    assert "Go symbol and npm/Cargo/PyPI/Maven/NuGet/Packagist/RubyGems/SwiftPM" in result.output
+    assert "package-call reachability are added when supported" in result.output
+    assert "other ecosystems show unknown reachability" in result.output
+
+
+def test_scan_summary_surfaces_graph_backed_sca_reachability_counts():
+    summary = cli._sca_reachability_summary({
+        "security": {"dependency_vulnerabilities": {"findings": [
+            {"ecosystem": "Go", "reachability": {"status": "reachable"}},
+            {"ecosystem": "Go", "reachability": {"status": "no_static_reference"}},
+            {"ecosystem": "Go", "reachability": {"status": "unknown"}},
+            {"ecosystem": "npm", "reachability": {"status": "package_call_reachable"}},
+            {"ecosystem": "npm", "reachability": {"status": "no_static_package_call"}},
+            {"ecosystem": "npm", "reachability": {"status": "unknown"}},
+            {"ecosystem": "crates.io", "reachability": {"status": "package_call_reachable"}},
+            {"ecosystem": "PyPI", "reachability": {"status": "package_call_reachable"}},
+            {"ecosystem": "Maven", "reachability": {"status": "package_call_reachable"}},
+            {"ecosystem": "NuGet", "reachability": {"status": "package_call_reachable"}},
+            {"ecosystem": "Packagist", "reachability": {"status": "package_call_reachable"}},
+            {"ecosystem": "RubyGems", "reachability": {"status": "package_call_reachable"}},
+            {"ecosystem": "SwiftURL", "reachability": {"status": "package_call_reachable"}},
+            {"ecosystem": "Hex", "reachability": {"status": "unknown"}},
+        ]}}
+    })
+    assert summary == (
+        "SCA reachability: go 1 reachable, 1 no static reference found, 1 unknown; "
+        "npm 1 route-reachable package calls, 1 no direct package call found, 1 unknown; "
+        "crates.io 1 route-reachable package calls; "
+        "pypi 1 route-reachable package calls; "
+        "maven 1 route-reachable package calls; "
+        "nuget 1 route-reachable package calls; "
+        "packagist 1 route-reachable package calls; "
+        "rubygems 1 route-reachable package calls; "
+        "swifturl 1 route-reachable package calls; "
+        "hex 1 unknown (no reachability adapter) "
+        "(advisory findings retained)"
+    )
+
+
 @pytest.mark.parametrize("cmd", [["scan"], ["init"], ["watch"], ["mcp-install"], ["index"], ["dashboard"]])
 def test_missing_path_is_a_clean_error(cmd, tmp_path):
     result = runner.invoke(cli.app, [*cmd, str(tmp_path / "nope")])

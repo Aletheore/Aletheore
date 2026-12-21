@@ -1932,6 +1932,37 @@ async def test_aletheore_dast_tool_scans_mapped_routes_and_saves_report(tmp_path
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "base_url",
+    ["http://169.254.169.254/latest/meta-data/", "http://10.0.0.5:8080", "https://internal.example.com", "http://[fd00:ec2::254]/"],
+)
+async def test_aletheore_dast_tool_refuses_non_loopback_targets_by_default(tmp_path, monkeypatch, base_url):
+    # Text in a scanned repository can steer an agent; the tool must not reach internal hosts on its say-so.
+    monkeypatch.delenv("ALETHEORE_DAST_ALLOWED_HOSTS", raising=False)
+    repo = make_repo_with_evidence(tmp_path)
+    server = build_server(repo)
+    with patch("aletheore.mcp_server.run_dast") as run_scan:
+        result = await server.call_tool("aletheore_dast", {"base_url": base_url})
+    run_scan.assert_not_called()
+    assert "ALETHEORE_DAST_ALLOWED_HOSTS" in json.dumps(tool_result_body(result))
+
+
+@pytest.mark.asyncio
+async def test_aletheore_dast_tool_accepts_an_operator_allowed_host(tmp_path, monkeypatch):
+    monkeypatch.setenv("ALETHEORE_DAST_ALLOWED_HOSTS", "staging.example.com, 10.0.0.5")
+    repo = make_repo_with_evidence(tmp_path)
+    server = build_server(repo)
+    scan = {"base_url": "https://staging.example.com", "results": [], "findings": []}
+    with (
+        patch("aletheore.mcp_server.run_dast", return_value=scan) as run_scan,
+        patch("aletheore.mcp_server.save_dast", return_value=repo / ".aletheore" / "dast" / "r.json"),
+    ):
+        await server.call_tool("aletheore_dast", {"base_url": "https://staging.example.com"})
+        await server.call_tool("aletheore_dast", {"base_url": "http://10.0.0.5:8080"})
+    assert run_scan.call_count == 2
+
+
+@pytest.mark.asyncio
 async def test_aletheore_dast_tool_requires_network_and_write_effects(tmp_path):
     repo = make_repo_with_evidence(tmp_path)
     for effects in (frozenset({"write"}), frozenset({"network"})):
@@ -2704,7 +2735,9 @@ def test_server_instructions_tell_agents_to_search_hallbook_before_specialist_ta
 # aletheore_http_clients adds the paged HTTP evidence query, 51 in all: 29,447 measured.
 # The environment-variables and http-clients targets are now described: 29,541 plus the longest wording change.
 # aletheore_explain (one symbol from the code graph index) adds one more tool, 52 in all: 29,887 characters measured.
-FULL_PROFILE_DEFINITION_CHAR_BUDGET = 29_900
+# The full profile now also includes the permission-gated DAST tool and its
+# bounded target/request parameters.
+FULL_PROFILE_DEFINITION_CHAR_BUDGET = 32_000
 
 
 async def _full_profile_tools(tmp_path):
@@ -2795,6 +2828,7 @@ EXEMPT_TOOLS: dict[str, str] = {
     "aletheore_add_custom_skill": "mutating write tool, not a target lookup",
     "aletheore_changes": "repo-wide git diff summary without a target parameter",
     "aletheore_database": "repo-wide database summary without a target parameter",
+    "aletheore_dast": "bounded live HTTP scan against an explicitly supplied authorized base URL",
     "aletheore_dead_code": "repo-wide dead code summary without a target parameter",
     "aletheore_endpoints": "repo-wide endpoint list without a target parameter",
     "aletheore_error_handling": "repo-wide error handling summary without a target parameter",

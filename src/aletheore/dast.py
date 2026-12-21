@@ -11,8 +11,10 @@ authorized to assess.
 from __future__ import annotations
 
 import http.client
+import ipaddress
 import json
 import math
+import os
 import posixpath
 import re
 import secrets
@@ -63,6 +65,52 @@ _REDIRECT_PARAMETER_NAMES = {
     "callback", "continue", "destination", "next", "next_url", "redirect",
     "redirect_to", "redirect_uri", "return", "return_to", "return_url", "url",
 }
+_DAST_RULE_CWES = {
+    "authorization-boundary-violation": ["CWE-862"],
+    "cors-reflected-origin-credentials": ["CWE-942"],
+    "external-open-redirect": ["CWE-601"],
+}
+
+
+AGENT_ALLOWED_HOSTS_ENV = "ALETHEORE_DAST_ALLOWED_HOSTS"
+_LOOPBACK_HOSTNAMES = {"localhost", "localhost.localdomain", "ip6-localhost", "ip6-loopback"}
+
+
+def _is_loopback_host(host: str) -> bool:
+    host = host.strip("[]").lower().rstrip(".")
+    if host in _LOOPBACK_HOSTNAMES or host.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def agent_allowed_hosts(environ: dict[str, str] | None = None) -> set[str]:
+    """Hosts beyond loopback that an agent may point DAST at, from the operator's own environment.
+
+    Never read from the scanned repository: a repository is attacker-controlled input, and its text can steer an
+    agent. The value is a comma-separated list of host names or IP literals; ports are not part of the match."""
+    raw = (environ if environ is not None else os.environ).get(AGENT_ALLOWED_HOSTS_ENV, "")
+    return {item.strip().strip("[]").lower().rstrip(".") for item in raw.split(",") if item.strip()}
+
+
+def require_agent_dast_target(base_url: str, environ: dict[str, str] | None = None) -> None:
+    """Refuse an agent-chosen target outside loopback unless the operator allow-listed its host.
+
+    The CLI takes a URL the person typed. The MCP tool takes one an agent chose, possibly after reading a hostile
+    repository, so without this an agent could be steered at internal services or cloud metadata endpoints."""
+    _require_http_scheme(base_url)
+    host = (urllib.parse.urlsplit(base_url).hostname or "").lower().rstrip(".")
+    if not host:
+        raise ValueError("base_url has no host")
+    if _is_loopback_host(host) or host in agent_allowed_hosts(environ):
+        return
+    raise ValueError(
+        f"the MCP DAST tool only targets loopback hosts unless {AGENT_ALLOWED_HOSTS_ENV} lists the host; "
+        f"{host!r} is not listed. Set {AGENT_ALLOWED_HOSTS_ENV} in the environment that starts the MCP server, "
+        "or run `aletheore dast` from the command line."
+    )
 
 
 def _validate_dast_timeout(timeout: float) -> float:
@@ -100,6 +148,9 @@ def _finding(
     }
     if parameter is not None:
         finding["parameter"] = parameter
+    cwe = _DAST_RULE_CWES.get(rule_id)
+    if cwe:
+        finding["cwe"] = list(cwe)
     return finding
 
 
@@ -1603,12 +1654,16 @@ def dast_to_sarif(result: dict) -> dict:
             "id": rule_id,
             "name": rule_id.rsplit("/", 1)[-1],
             "shortDescription": {"text": f"Dynamic security check: {rule_id}"},
-            "properties": {"tags": ["security", "dynamic-analysis"]},
+            "properties": {
+                "tags": ["security", "dynamic-analysis"],
+                **({"cwe": _DAST_RULE_CWES[rule_id]} if rule_id in _DAST_RULE_CWES else {}),
+            },
         }
         for rule_id in rule_ids
     ]
     sarif_results = []
     for finding in findings:
+        cwe = finding.get("cwe") or _DAST_RULE_CWES.get(finding.get("rule_id"))
         finding_result = {
             "ruleId": finding.get("rule_id", "aletheore/dast"),
             "level": severity_level.get(finding.get("severity"), "note"),
@@ -1620,6 +1675,7 @@ def dast_to_sarif(result: dict) -> dict:
                 "evidence": finding.get("evidence"),
                 "hint": finding.get("hint", False),
                 "evidenceType": finding.get("evidence_type"),
+                **({"cwe": cwe} if cwe else {}),
             },
         }
         file_path = finding.get("file")

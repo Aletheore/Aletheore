@@ -18,6 +18,7 @@ from pathlib import Path
 
 from aletheore.call_edges.store import language_for
 from aletheore.fuzzy import close_matches
+from aletheore.safe_io import read_text_or_none
 from aletheore.scope_filter import normalize_under
 from aletheore.usage_edges import definition_state, qualified_parts, resolved_callers
 

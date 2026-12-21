@@ -147,6 +147,16 @@ models:
           - pattern: django.utils._os.safe_join(...)
           - pattern: Path($ROOT).resolve().joinpath($VALUE).resolve().relative_to(Path($ROOT).resolve())
           - pattern: pathlib.Path($ROOT).resolve().joinpath($VALUE).resolve().relative_to(pathlib.Path($ROOT).resolve())
+      - patterns:
+          - pattern: $PATH
+          - pattern-inside: |
+              if os.path.commonpath([os.path.realpath($ROOT), os.path.realpath($PATH)]) == os.path.realpath($ROOT):
+                ...
+      - patterns:
+          - pattern: $PATH
+          - pattern-inside: |
+              if Path($PATH).resolve().is_relative_to(Path($ROOT).resolve()):
+                ...
   archive.python_member_name:
     pattern-sources:
       - pattern: $ENTRY.filename
@@ -166,6 +176,11 @@ models:
       - pattern-either:
           - pattern: html.escape(...)
           - pattern: django.utils.html.escape(...)
+  python.ldap_filter_escape:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: ldap.filter.escape_filter_chars(...)
+          - pattern: escape_filter_chars(...)
   javascript.web_request_fields:
     source_context: request_input
     pattern-sources:
@@ -246,6 +261,18 @@ models:
           - pattern: document.URL
           - pattern: document.documentURI
           - pattern: document.referrer
+      - patterns:
+          - pattern: $EVENT.data
+          - pattern-inside: |
+              $WINDOW.addEventListener("message", ($EVENT) => {
+                ...
+              })
+      - patterns:
+          - pattern: $EVENT.data
+          - pattern-inside: |
+              $WINDOW.addEventListener("message", function ($EVENT, ...) {
+                ...
+              })
   archive.javascript_member_name:
     pattern-sources:
       - pattern: $ENTRY.entryName
@@ -284,8 +311,17 @@ models:
               - pattern: read(..., $BUFFER, ...)
               - pattern: fgets($BUFFER, ...)
               - pattern: fread($BUFFER, ...)
+              - pattern: scanf($FORMAT, $BUFFER, ...)
+              - pattern: fscanf($STREAM, $FORMAT, $BUFFER, ...)
+              - pattern: sscanf($INPUT, $FORMAT, $BUFFER, ...)
           - focus-metavariable: $BUFFER
         by-side-effect: true
+  c.mysql_sql_escape:
+    pattern-sanitizers:
+      - by-side-effect: true
+        patterns:
+          - pattern: mysql_real_escape_string($CONNECTION, $DESTINATION, $SOURCE, ...)
+          - focus-metavariable: $DESTINATION
   javascript.nosql_request_document:
     source_context: request_input
     pattern-sources:
@@ -405,6 +441,24 @@ models:
       - pattern-either:
           - pattern: argv[$INDEX]
           - pattern: std::getenv(...)
+  cpp.external_input:
+    pattern-sources:
+      - pattern-either:
+          - pattern: argv[$INDEX]
+          - pattern: std::getenv(...)
+      - patterns:
+          - pattern-either:
+              - pattern: recv(..., $BUFFER, ...)
+              - pattern: read(..., $BUFFER, ...)
+              - pattern: fgets($BUFFER, ...)
+              - pattern: fread($BUFFER, ...)
+              - pattern: std::scanf($FORMAT, $BUFFER, ...)
+              - pattern: std::fscanf($STREAM, $FORMAT, $BUFFER, ...)
+              - pattern: std::sscanf($INPUT, $FORMAT, $BUFFER, ...)
+              - pattern: std::getline($STREAM, $BUFFER, ...)
+              - pattern: std::cin.getline($BUFFER, ...)
+          - focus-metavariable: $BUFFER
+        by-side-effect: true
   cpp.web_request_fields:
     source_context: request_input
     pattern-sources:
@@ -469,7 +523,9 @@ models:
           - pattern: strconv.ParseBool(...)
   go.template_html_sanitizer:
     pattern-sanitizers:
-      - pattern: template.HTMLEscapeString(...)
+      - pattern-either:
+          - pattern: template.HTMLEscapeString(...)
+          - pattern: html.EscapeString(...)
   archive.go_member_name:
     pattern-sources:
       - pattern: $HEADER.Name
@@ -579,11 +635,17 @@ models:
       - pattern-either:
           - pattern: System.getenv(...)
           - pattern: System.getProperty(...)
+  java.ldap_filter_escape:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: LdapEncoder.filterEncode(...)
+          - pattern: org.springframework.ldap.support.LdapEncoder.filterEncode(...)
   java.html_encoder:
     pattern-sanitizers:
       - pattern-either:
           - pattern: org.owasp.encoder.Encode.forHtml(...)
           - pattern: org.springframework.web.util.HtmlUtils.htmlEscape(...)
+          - pattern: org.apache.commons.lang.StringEscapeUtils.escapeHtml(...)
           - pattern: org.apache.commons.text.StringEscapeUtils.escapeHtml4(...)
           - pattern: org.owasp.esapi.ESAPI.encoder().encodeForHTML(...)
   archive.java_member_name:
@@ -1089,3 +1151,107 @@ models:
       - pattern-either:
           - pattern: $VALUE.toInt()
           - pattern: $VALUE.toLong()
+runtime_models:
+  python:
+    common: ['\b(?:request|req)\s*\.\s*(?:args|form|values|json|data|GET|POST|FILES|COOKIES|query|params|body|query_params|path_params|view_args)\b', '\b(?:request|req)\s*\.\s*get_json\s*\(']
+    django: ['\brequest\s*\.\s*(?:GET|POST|FILES|COOKIES|body)\b', '\bkwargs\s*\[']
+    fastapi: ['\b(?:request|req)\s*\.\s*(?:query_params|path_params|headers|stream|json)\b', '\b(?:Query|Path|Header|Cookie|Body|Form|File)\s*\(']
+    flask: ['\brequest\s*\.\s*(?:args|form|values|view_args|files|json)\b']
+    starlette: ['\brequest\s*\.\s*(?:query_params|path_params|headers|stream|json)\b']
+    numeric-sanitizers: [int, float, decimal, Decimal]
+    path-sanitizers: [safe_join, secure_filename, relative_to]
+    html-sanitizers: [html.escape, django.utils.html.escape]
+    ldap-filter-sanitizers: [escape_filter_chars]
+    structured-json-sources: ['^\s*(?:request|req)\s*\.\s*json\s*$', '^\s*(?:request|req)\s*\.\s*get_json\s*\([^()]*\)\s*$']
+    path-containment-guards: [is_relative_to, commonpath]
+  javascript:
+    common: ['\b(?:req|request)\s*\.\s*(?:query|params|body|headers)\b', '\bctx\s*\.\s*request\s*\.\s*(?:query|body|headers)\b', '\b(?:event|evt)\s*\.\s*(?:queryStringParameters|pathParameters|body)\b', '\b(?:request|url)\s*\.\s*(?:nextUrl\s*\.\s*)?searchParams\b']
+    structured-json-sources: ['^\s*(?:req|request)\s*\.\s*(?:body|query)\s*$', '^\s*ctx\s*\.\s*request\s*\.\s*(?:body|query)\s*$']
+    express: ['\breq\s*\.\s*(?:query|params|body|headers)\b']
+    fastify: ['\brequest\s*\.\s*(?:query|params|body|headers)\b']
+    hono: ['\b\w+\s*\.\s*req\s*\.\s*(?:query|param|json|header)\s*\(']
+    koa: ['\bctx\s*\.\s*(?:query|params|request\s*\.\s*(?:query|body))\b']
+    lambda: ['\b(?:event|evt)\s*\.\s*(?:queryStringParameters|pathParameters|body)\b']
+    nextjs: ['\b(?:request|req)\s*\.\s*(?:nextUrl\s*\.\s*searchParams|url\s*\.\s*searchParams)\b']
+    nestjs: ['@(?:Query|Param|Body|Headers)\s*\(']
+    browser: ['\b(?:window\s*\.\s*)?location\s*\.\s*(?:search|hash|href)\b', '\bdocument\s*\.\s*(?:URL|documentURI|referrer)\b']
+    numeric-sanitizers: [Number, parseInt, parseFloat, BigInt]
+    path-sanitizers: [basename]
+    html-sanitizers: [DOMPurify.sanitize]
+  java:
+    common: ['\b(?:request|req|httpRequest)\s*\.\s*(?:getParameter|getParameterValues|getHeader|getQueryString|getInputStream|getReader|getParameterMap)\s*\(', '\b(?:request|req)\s*\.\s*(?:queryParams|pathParams)\b']
+    jaxrs: ['@(?:QueryParam|PathParam|FormParam|HeaderParam)\b']
+    servlet: ['\b(?:request|req)\s*\.\s*(?:getParameter|getParameterValues|getHeader|getInputStream|getReader)\s*\(']
+    spring: ['@(?:RequestParam|PathVariable|RequestBody|RequestHeader)\b', '\b(?:request|req)\s*\.\s*(?:getParameter|getHeader)\s*\(']
+    numeric-sanitizers: [parseInt, parseLong, parseShort, parseByte, parseDouble, parseFloat, valueOf]
+    path-sanitizers: [getFileName]
+    html-sanitizers: [Encode.forHtml, HtmlUtils.htmlEscape, org.apache.commons.lang.StringEscapeUtils.escapeHtml, StringEscapeUtils.escapeHtml4, ESAPI.encoder().encodeForHTML]
+    ldap-filter-sanitizers: [LdapEncoder.filterEncode, org.springframework.ldap.support.LdapEncoder.filterEncode]
+    sanitizer-receivers:
+      parseInt: [Integer, java.lang.Integer]
+      parseLong: [Long, java.lang.Long]
+      parseShort: [Short]
+      parseByte: [Byte]
+      parseDouble: [Double]
+      parseFloat: [Float]
+      valueOf: [Integer, Long, Short, Byte, Double, Float, BigDecimal]
+  csharp:
+    common: ['\b(?:request|req|httpRequest)\s*\.\s*(?:Query|Form|RouteValues|Headers|Body)\b', '\bHttpContext\s*\.\s*Request\s*\.\s*(?:Query|Form|RouteValues|Headers|Body)\b']
+    aspnet: ['\[(?:FromQuery|FromRoute|FromForm|FromHeader|FromBody)\b', '\bHttpContext\s*\.\s*Request\b']
+    numeric-sanitizers: [Parse, TryParse, ToInt32, ToInt64, ToDecimal, ToDouble, ToSingle]
+    html-sanitizers: [System.Net.WebUtility.HtmlEncode, System.Web.HttpUtility.HtmlEncode, System.Text.Encodings.Web.HtmlEncoder.Default.Encode]
+    sanitizer-receivers:
+      Parse: [int, Int32, long, Int64, decimal, Decimal, Convert]
+      TryParse: [int, Int32, long, Int64, decimal, Decimal]
+      ToInt32: [Convert]
+      ToInt64: [Convert]
+      ToDecimal: [Convert]
+      ToDouble: [Convert]
+      ToSingle: [Convert]
+    path-sanitizers: [GetFileName]
+  go:
+    common: ['\b(?:r|req|request)\s*\.\s*(?:URL\s*\.\s*(?:Query|RawQuery)|Form|PostForm|PathValue)\b', '\b(?:c|ctx|context)\s*\.\s*(?:Query|QueryParam|Param|FormValue|PostForm)\s*\(']
+    echo: ['\b\w+\s*\.\s*(?:QueryParam|Param|FormValue|FormParams|Header)\s*\(']
+    fiber: ['\b\w+\s*\.\s*(?:Query|Params|BodyParser)\s*\(']
+    gin: ['\b\w+\s*\.\s*(?:Query|GetQuery|DefaultQuery|PostForm|Param|GetHeader)\s*\(']
+    net_http: ['\b(?:r|req|request)\s*\.\s*(?:URL\s*\.\s*(?:Query|RawQuery)|Form|PostForm|PathValue)\b']
+    numeric-sanitizers: [Atoi, ParseInt, ParseUint, ParseFloat]
+    path-sanitizers: [Base]
+    html-sanitizers: [template.HTMLEscapeString, html.EscapeString]
+  php:
+    common: ['\$_(?:GET|POST|REQUEST|COOKIE|FILES)\b', '\bfilter_input\s*\(\s*INPUT_(?:GET|POST|COOKIE)\b', '\b(?:request|req)\s*(?:->|\.)\s*(?:query|request|input|all|get)\b']
+    laravel: ['\b(?:request|req)\s*->\s*(?:input|query|all|get)\b']
+    path-sanitizers: [basename]
+    html-sanitizers: [htmlspecialchars, htmlentities]
+  ruby:
+    common: ['\bparams\b', '\brequest\s*\.\s*(?:params|query_parameters|request_parameters)\b', '\b(?:request|req)\s*\.\s*(?:GET|POST)\b']
+    rails: ['\bparams\b', '\brequest\s*\.\s*(?:query_parameters|request_parameters)\b']
+    sinatra: ['\b(?:params|request\s*\.\s*(?:GET|POST))\b']
+    path-sanitizers: [basename]
+    html-sanitizers: [CGI.escapeHTML, ERB::Util.html_escape, Rack::Utils.escape_html]
+  rust:
+    common: ['\b(?:request|req)\s*\.\s*(?:query_string|uri|path|method)\b', '\b(?:params|query_params|path_params)\s*\.']
+    actix: ['\b(?:Query|Path|Form)\s*<', '\b(?:query|path|form)\s*:\s*(?:Query|Path|Form)\b']
+    axum: ['\b(?:Query|Path|Form)\s*\(', '\b(?:query|path|form)\s*:\s*(?:Query|Path|Form)\b']
+    path-sanitizers: [file_name]
+    html-sanitizers: [html_escape::encode_text, ammonia::clean, v_htmlescape::escape]
+  kotlin:
+    common: ['\b(?:call|request)\s*\.\s*(?:request\s*\.\s*)?(?:queryParameters|pathParameters|headers|receive)\b', '\bintent\s*\.\s*(?:getStringExtra|getIntExtra|getData)\s*\(']
+    android: ['\bintent\s*\.\s*(?:getStringExtra|getIntExtra|getData)\s*\(']
+    ktor: ['\bcall\s*\.\s*request\s*\.\s*(?:queryParameters|headers)\b', '\bcall\s*\.\s*receive\s*(?:<[^>]+>)?\s*\(']
+    spring: ['@(?:RequestParam|PathVariable|RequestBody|RequestHeader)\b']
+    path-sanitizers: [name]
+    html-sanitizers: [Jsoup.clean, org.jsoup.Jsoup.clean]
+  swift:
+    common: ['\b(?:request|req)\s*\.\s*(?:url|query|httpBody|allHTTPHeaderFields)\b', '\b(?:queryItems|pathParameters|routeParameters)\b', '@(?:Query|Path|Body|Header)\b']
+    kitura: ['\brequest\s*\.\s*(?:queryParameters|urlParameters|body)\b']
+    vapor: ['\b(?:req|request)\s*\.\s*(?:query|parameters|content)\b']
+    path-sanitizers: [lastPathComponent]
+    html-sanitizers: [SwiftSoup.clean]
+  c_cpp:
+    common:
+      - '\b(?:getenv|secure_getenv|read|pread|recv|recvfrom|fgets|fread|gets|scanf|fscanf)\s*\('
+      - '\b(?:std::getline|(?:std::)?cin\.getline|getline)\s*\('
+      - '\b(?:MHD_lookup_connection_value|mg_get_http_var|mg_http_get_var)\s*\('
+      - '\b(?:req|request)\s*\.\s*(?:url_params|body|headers)\b'
+    sql-output-sanitizers: [mysql_real_escape_string]

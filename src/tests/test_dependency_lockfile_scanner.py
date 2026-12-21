@@ -20,6 +20,15 @@ from aletheore.static_analysis.dependency_lockfile_scanner import check_dependen
         ("pubspec.yaml", 'name: sample\ndependencies:\n  http: ^1.0.0\n', "pubspec.lock", "packages: {}\n"),
         ("mix.exs", 'defp deps do\n  [{:phoenix, "~> 1.7"}]\nend\n', "mix.lock", "%{}\n"),
         ("Podfile", "target 'App' do\n  pod 'Alamofire', '~> 5.0'\nend\n", "Podfile.lock", "PODS: []\n"),
+        ("vcpkg.json", '{"name":"sample","version-string":"1","dependencies":["fmt"]}', "vcpkg-lock.json", '{"version":1,"dependencies":[{"name":"fmt","version":"10.1.1"}]}'),
+        ("conanfile.txt", "[requires]\nfmt/10.1.1\n", "conan.lock", '{"version":"0.5","requires":[]}'),
+        ("conanfile.py", 'requires = ["fmt/10.1.1"]\n', "conan.lock", '{"version":"0.5","requires":[]}'),
+        (
+            "conanfile.py",
+            'from conan import ConanFile\nclass Sample(ConanFile):\n'
+            '    def requirements(self):\n        self.requires("fmt/10.1.1")\n',
+            "conan.lock", '{"version":"0.5","requires":[]}',
+        ),
     ],
 )
 def test_reports_declared_dependencies_without_lockfile_and_accepts_lockfile(
@@ -70,6 +79,11 @@ def test_cargo_workspace_dependencies_require_workspace_lockfile(tmp_path):
 def test_empty_manifest_does_not_require_a_lockfile(tmp_path):
     (tmp_path / "package.json").write_text('{"name":"empty-project"}')
     (tmp_path / "Cargo.toml").write_text('[package]\nname="empty"\nversion="0.1.0"\n')
+    (tmp_path / "vcpkg.json").write_text('{"name":"sample","version-string":"1","dependencies":[]}')
+    (tmp_path / "conanfile.txt").write_text("[generators]\nCMakeDeps\n")
+    (tmp_path / "conanfile.py").write_text(
+        'name = "sample"\nclass Sample:\n    def unrelated(self):\n        self.requires("fmt/10.1.1")\n'
+    )
 
     assert check_dependency_lockfiles(tmp_path)["findings"] == []
 
@@ -358,6 +372,7 @@ def test_reports_public_npm_collision_only_for_private_scope(monkeypatch, tmp_pa
     from aletheore.static_analysis import dependency_lockfile_scanner as scanner
 
     scanner._public_registry_exists.cache_clear()
+    monkeypatch.setenv(scanner.DEPENDENCY_CONFUSION_ENV, "1")
     (tmp_path / ".npmrc").write_text("@acme:registry=https://npm.acme.example/\n")
     (tmp_path / "package.json").write_text(json.dumps({
         "dependencies": {"@acme/auth": "^1.0", "@elsewhere/auth": "^1.0"},
@@ -384,6 +399,7 @@ def test_reports_public_pypi_collision_for_project_prefixed_private_dependency(m
     from aletheore.static_analysis import dependency_lockfile_scanner as scanner
 
     scanner._public_registry_exists.cache_clear()
+    monkeypatch.setenv(scanner.DEPENDENCY_CONFUSION_ENV, "1")
     (tmp_path / "pip.conf").write_text("[global]\nindex-url = https://packages.acme.example/simple\n")
     (tmp_path / "pyproject.toml").write_text(
         '[project]\nname = "acme-service"\ndependencies = ["acme-auth>=1", "requests>=2"]\n'
@@ -407,6 +423,7 @@ def test_public_registry_failure_is_reported_as_incomplete_coverage(monkeypatch,
     from aletheore.static_analysis import dependency_lockfile_scanner as scanner
 
     scanner._public_registry_exists.cache_clear()
+    monkeypatch.setenv(scanner.DEPENDENCY_CONFUSION_ENV, "1")
     (tmp_path / ".npmrc").write_text("@acme:registry=https://npm.acme.example/\n")
     (tmp_path / "package.json").write_text(json.dumps({"dependencies": {"@acme/auth": "1.0"}}))
     monkeypatch.setattr(scanner.urllib.request, "urlopen", lambda *_args, **_kwargs: (_ for _ in ()).throw(TimeoutError()))
@@ -423,6 +440,7 @@ def test_public_registry_lookups_have_a_repo_wide_candidate_cap(monkeypatch, tmp
     from aletheore.static_analysis import dependency_lockfile_scanner as scanner
 
     scanner._public_registry_exists.cache_clear()
+    monkeypatch.setenv(scanner.DEPENDENCY_CONFUSION_ENV, "1")
     monkeypatch.setattr(scanner, "_PUBLIC_REGISTRY_MAX_NAMES", 1)
     (tmp_path / "pip.conf").write_text("[global]\nindex-url = https://packages.acme.example/simple\n")
     (tmp_path / "pyproject.toml").write_text(
@@ -439,3 +457,21 @@ def test_public_registry_lookups_have_a_repo_wide_candidate_cap(monkeypatch, tmp
 
     assert len(requests) == 1
     assert "capped at 1 names" in result["note"]
+
+
+def test_dependency_confusion_lookups_are_off_unless_opted_in(monkeypatch, tmp_path):
+    from aletheore.static_analysis import dependency_lockfile_scanner as scanner
+
+    scanner._public_registry_exists.cache_clear()
+    monkeypatch.delenv(scanner.DEPENDENCY_CONFUSION_ENV, raising=False)
+    (tmp_path / ".npmrc").write_text("@acme:registry=https://npm.acme.example/\n")
+    (tmp_path / "package.json").write_text(json.dumps({"dependencies": {"@acme/auth": "^1.0"}}))
+
+    def no_network(*_args, **_kwargs):
+        raise AssertionError("a private package name was sent to a public registry without opt-in")
+
+    monkeypatch.setattr(scanner.urllib.request, "urlopen", no_network)
+    result = check_dependency_lockfiles(tmp_path)
+
+    assert not any(item["rule_id"] == "dependency-confusion-public-name-collision" for item in result["findings"])
+    assert any(scanner.DEPENDENCY_CONFUSION_ENV in reason for reason in result["tools_skipped"])

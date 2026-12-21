@@ -1,0 +1,1136 @@
+"""Conservative Aletheore call-graph taint candidates.
+
+These checks complement per-file rule engines: they transfer explicit request
+values through resolved local call edges and report only source-to-sink paths
+that cross a file boundary. They remain INFO hints because this first model
+does not prove complete aliasing, control flow, or framework semantics.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+import tree_sitter_python
+from tree_sitter import Language, Node, Parser
+
+from aletheore.call_edges.model import CallGraph, CallEdge
+from aletheore.safe_io import read_bytes_or_none
+from aletheore.scanner.graph import _iter_source_files
+from aletheore.static_analysis.graph_taint_flow import (
+    Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_flows, fx_steps, use_fx,
+)
+from aletheore.static_analysis.graph_taint_models import (
+    is_html_sanitizer,
+    is_ldap_filter_sanitizer,
+    is_structured_json_source,
+    is_numeric_sanitizer,
+    is_path_containment_guard,
+    is_path_sanitizer,
+    request_source_text,
+)
+
+def trusted_call_edges(call_graph: CallGraph) -> list[CallEdge]:
+    """Return statically resolved and SCIP-exact edges; inferred edges stay out of taint paths."""
+    return [edge for edge in call_graph.edges if edge.confidence in {"resolved", "exact"}]
+
+
+_MAX_PYTHON_FILES = 5_000
+_MAX_AST_NODES_PER_FILE = 500_000
+_MAX_CALL_EDGES = 100_000
+_MAX_FLOW_STATES = 100_000
+_SQL_LITERAL = re.compile(r"\b(?:SELECT|INSERT|UPDATE|DELETE|REPLACE|ALTER|DROP|CREATE)\b", re.IGNORECASE)
+_SQL_SINKS = {"execute", "executemany", "executescript", "query", "raw", "executesql", "exec_driver_sql"}
+_HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "options", "request"}
+_CALLABLES = {"function_definition", "async_function_definition"}
+_ROUTE_PARAMETER = re.compile(
+    r"\{(?:[A-Za-z_]\w*:)?([A-Za-z_]\w*)\}"
+    r"|<(?:(?:int|float|path|string|uuid|any):)?([A-Za-z_]\w*)>"
+    r"|(?<!:):([A-Za-z_]\w*)"
+)
+
+
+@dataclass(frozen=True)
+class _Function:
+    path: str
+    name: str
+    line: int
+    node: Node
+    source: bytes
+    parameters: tuple[str, ...]
+    assignments: tuple[Node, ...]
+    calls: tuple[Node, ...]
+
+    @property
+    def key(self) -> tuple[str, str]:
+        return self.path, self.name
+
+
+def _text(source: bytes, node: Node | None) -> str:
+    if node is None:
+        return ""
+    return source[node.start_byte:node.end_byte].decode("utf-8", errors="replace")
+
+
+def _walk(node: Node):
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        yield current
+        stack.extend(reversed(current.named_children))
+
+
+def _walk_scope(node: Node):
+    """Walk one function body without attributing nested scopes to its caller."""
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        yield current
+        if current is not node and current.type in _CALLABLES:
+            continue
+        stack.extend(reversed(current.named_children))
+
+
+def _qualified_function_name(node: Node, source: bytes) -> str:
+    parts = [_text(source, node.child_by_field_name("name"))]
+    current = node.parent
+    while current is not None:
+        if current.type in _CALLABLES | {"class_definition"}:
+            name = current.child_by_field_name("name")
+            if name is not None:
+                parts.append(_text(source, name))
+        current = current.parent
+    return ".".join(reversed([part for part in parts if part]))
+
+
+def _parameter_names(node: Node, source: bytes) -> tuple[str, ...]:
+    parameters = node.child_by_field_name("parameters")
+    if parameters is None:
+        return ()
+    names: list[str] = []
+    for parameter in parameters.named_children:
+        candidate = parameter
+        if parameter.type in {"typed_parameter", "default_parameter", "typed_default_parameter", "list_splat_pattern", "dictionary_splat_pattern"}:
+            candidate = parameter.child_by_field_name("name") or parameter.child_by_field_name("left") or (
+                parameter.named_children[0] if parameter.named_children else parameter
+            )
+        if candidate.type == "identifier":
+            names.append(_text(source, candidate))
+    return tuple(names)
+
+
+def _functions(repo_path: Path) -> tuple[dict[tuple[str, str], list[_Function]], list[dict]]:
+    parser = Parser(Language(tree_sitter_python.language()))
+    indexed: dict[tuple[str, str], list[_Function]] = {}
+    skipped: list[dict] = []
+    files_seen = 0
+    for path in _iter_source_files(repo_path):
+        if path.suffix != ".py":
+            continue
+        files_seen += 1
+        relative = path.relative_to(repo_path).as_posix()
+        if files_seen > _MAX_PYTHON_FILES:
+            skipped.append({"reason": f"Python graph-taint pass reached its {_MAX_PYTHON_FILES}-file limit"})
+            break
+        source = read_bytes_or_none(path)
+        if source is None:
+            skipped.append({"path": relative, "reason": "Python file was unreadable"})
+            continue
+        tree = parser.parse(source)
+        if tree.root_node.has_error:
+            skipped.append({"path": relative, "reason": "Python file did not parse cleanly for graph-taint analysis"})
+            continue
+        if sum(1 for _ in _walk(tree.root_node)) > _MAX_AST_NODES_PER_FILE:
+            skipped.append({"path": relative, "reason": f"Python AST exceeded its {_MAX_AST_NODES_PER_FILE}-node graph-taint limit"})
+            continue
+        for node in _walk(tree.root_node):
+            if node.type not in _CALLABLES:
+                continue
+            name = _qualified_function_name(node, source)
+            body = node.child_by_field_name("body")
+            scoped_nodes = tuple(_walk_scope(body)) if body is not None else ()
+            function = _Function(
+                relative, name, node.start_point[0] + 1, node, source,
+                _parameter_names(node, source),
+                tuple(sorted((item for item in scoped_nodes if item.type == "assignment"), key=lambda item: item.start_byte)),
+                tuple(sorted((item for item in scoped_nodes if item.type == "call"), key=lambda item: item.start_byte)),
+            )
+            indexed.setdefault(function.key, []).append(function)
+    return indexed, skipped
+
+
+def _is_request_source(node: Node, source: bytes) -> bool:
+    return request_source_text("python", _text(source, node))
+
+
+def _taint_binding_name(node: Node, source: bytes) -> str | None:
+    """Return a stable local or explicit field name across supported tree-sitter grammars."""
+    if node.type in {
+        "identifier", "simple_identifier", "attribute", "member_expression", "field_access",
+        "member_access_expression", "selector_expression", "field_expression",
+        "nullsafe_member_access_expression", "navigation_expression",
+        "directly_assignable_expression", "instance_variable", "variable_name",
+    }:
+        name = _text(source, node)
+        return name.lstrip("$") if node.type in {
+            "variable_name", "member_access_expression", "nullsafe_member_access_expression",
+        } else name
+    return None
+
+
+def _contains_identifier_base(node: Node, source: bytes, names: set[str]) -> bool:
+    return any(current.type == "identifier" and _text(source, current) in names for current in _walk(node))
+
+
+_contains_identifier = fx_contains(_contains_identifier_base)
+
+
+def _is_sanitized(node: Node, source: bytes) -> bool:
+    if node.type != "call":
+        return False
+    function = node.child_by_field_name("function")
+    name = _text(source, function).rsplit(".", 1)[-1]
+    return is_numeric_sanitizer("python", name)
+
+
+def _is_html_sanitized(node: Node, source: bytes) -> bool:
+    if node.type != "call":
+        return False
+    return is_html_sanitizer("python", _text(source, node.child_by_field_name("function")))
+
+
+def _tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None, fx=None) -> set[str]:
+    """Propagate simple ordered Python assignments within one function body."""
+    names = set(seeds)
+    body = function.node.child_by_field_name("body")
+    if body is None:
+        return names
+    for assignment in fx_steps(function, fx):
+        if before_byte is not None and assignment.start_byte >= before_byte:
+            break
+        if fx_event(assignment, names, fx):
+            continue
+        left = assignment.child_by_field_name("left")
+        right = assignment.child_by_field_name("right")
+        name = _taint_binding_name(left, function.source) if left is not None else None
+        if name is None or right is None:
+            continue
+        if _is_sanitized(right, function.source):
+            names.discard(name)
+        elif fx_flows(fx, right, function.source, names, _is_request_source, _contains_identifier):
+            names.add(name)
+        else:
+            names.discard(name)
+    return names
+
+
+def _html_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None, fx=None) -> set[str]:
+    names = set(seeds)
+    for assignment in fx_steps(function, fx):
+        if before_byte is not None and assignment.start_byte >= before_byte:
+            break
+        if fx_event(assignment, names, fx):
+            continue
+        left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
+        name = _taint_binding_name(left, function.source) if left is not None else None
+        if name is None or right is None:
+            continue
+        name = _text(function.source, left)
+        if _is_html_sanitized(right, function.source):
+            names.discard(name)
+        elif fx_flows(fx, right, function.source, names, _is_request_source, _contains_identifier):
+            names.add(name)
+        else:
+            names.discard(name)
+    return names
+
+
+def _call_nodes(function: _Function) -> list[Node]:
+    return list(function.calls)
+
+
+def _call_function_name(node: Node, source: bytes) -> str:
+    function = node.child_by_field_name("function")
+    return _text(source, function).rsplit(".", 1)[-1]
+
+
+def _ssrf_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
+    """Recognize common Python outbound HTTP calls with a tainted URL argument."""
+    function_node = call.child_by_field_name("function")
+    qualified = _text(function.source, function_node).casefold()
+    name = qualified.rsplit(".", 1)[-1]
+    if name == "urlopen":
+        if not any(prefix in qualified for prefix in ("urllib", "urlopen")):
+            return False
+        url_index = 0
+    elif name in _HTTP_METHODS and any(
+        prefix in qualified for prefix in ("requests.", "httpx.", "aiohttp.", "session.", "client.")
+    ):
+        url_index = 1 if name == "request" else 0
+    else:
+        return False
+    positional, keywords = _call_arguments(call, function.source)
+    url = positional[url_index] if len(positional) > url_index else keywords.get("url")
+    return url is not None and not _is_sanitized(url, function.source) and (
+        _is_request_source(url, function.source) or _contains_identifier(url, function.source, tainted)
+    )
+
+
+def _command_injection_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
+    """Recognize request-tainted strings passed to Python shell execution APIs."""
+    qualified = _text(function.source, call.child_by_field_name("function")).casefold()
+    positional, keywords = _call_arguments(call, function.source)
+    if qualified in {"os.system", "os.popen", "popen"}:
+        command = positional[0] if positional else keywords.get("cmd")
+        shell_enabled = True
+    elif qualified in {
+        "subprocess.run", "subprocess.popen", "subprocess.call",
+        "subprocess.check_call", "subprocess.check_output",
+    }:
+        command = positional[0] if positional else keywords.get("args")
+        shell = keywords.get("shell")
+        shell_enabled = shell is not None and _text(function.source, shell).strip().casefold() == "true"
+    else:
+        return False
+    if not shell_enabled or command is None or _shell_escaped(command, function.source, tainted):
+        return False
+    return not _is_sanitized(command, function.source) and (
+        _is_request_source(command, function.source) or _contains_identifier(command, function.source, tainted)
+    )
+
+
+def _path_is_contained(node: Node, source: bytes) -> bool:
+    """Recognize explicit path construction APIs that constrain an untrusted path."""
+    for current in _walk(node):
+        if current.type != "call":
+            continue
+        name = _call_function_name(current, source).casefold()
+        qualified = _text(source, current.child_by_field_name("function")).casefold()
+        if is_path_sanitizer("python", name) and name != "relative_to":
+            return True
+        if is_path_sanitizer("python", name) and name == "relative_to" and any(
+            nested.type == "call"
+            and _text(source, nested.child_by_field_name("function")).casefold().endswith(".resolve")
+            for nested in _walk(current)
+        ):
+            return True
+        if name == "join" and "safe_join" in qualified:
+            return True
+    return False
+
+
+def _path_tainted_names_at(function: _Function, seeds: set[str], before_byte: int, fx=None) -> set[str]:
+    """Propagate path taint while dropping values assigned through known containment helpers."""
+    names = set(seeds)
+    for assignment in fx_steps(function, fx):
+        if assignment.start_byte >= before_byte:
+            break
+        if fx_event(assignment, names, fx):
+            continue
+        left = assignment.child_by_field_name("left")
+        right = assignment.child_by_field_name("right")
+        name = _taint_binding_name(left, function.source) if left is not None else None
+        if name is None or right is None:
+            continue
+        if _path_is_contained(right, function.source):
+            names.discard(name)
+        elif fx_flows(fx, right, function.source, names, _is_request_source, _contains_identifier):
+            names.add(name)
+        else:
+            names.discard(name)
+    return names
+
+
+def _path_traversal_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
+    """Recognize file operations receiving request-derived paths."""
+    qualified = _text(function.source, call.child_by_field_name("function")).casefold()
+    name = qualified.rsplit(".", 1)[-1]
+    positional, keywords = _call_arguments(call, function.source)
+    path = None
+    if name == "open" and (qualified == "open" or qualified.endswith(".open")):
+        path = positional[0] if positional else keywords.get("file")
+    elif name in {"read_text", "read_bytes", "write_text", "write_bytes", "unlink", "mkdir", "rmdir"}:
+        receiver = call.child_by_field_name("function")
+        receiver = receiver.child_by_field_name("object") if receiver is not None else None
+        path = receiver
+    if path is None or _path_is_contained(path, function.source):
+        return False
+    return _is_request_source(path, function.source) or _contains_identifier(path, function.source, tainted)
+
+
+def _python_path_is_guarded(function: _Function, sink: Node, tainted: set[str]) -> bool:
+    """Suppress path flow only inside a branch proving canonical containment."""
+    sink_function = _text(function.source, sink.child_by_field_name("function")).casefold()
+    positional, keywords = _call_arguments(sink, function.source)
+    if sink_function == "open" or sink_function.endswith(".open"):
+        sink_path = positional[0] if positional else keywords.get("file")
+    else:
+        receiver = sink.child_by_field_name("function")
+        sink_path = receiver.child_by_field_name("object") if receiver is not None else None
+    if sink_path is None:
+        return False
+    sink_names = {
+        _text(function.source, item) for item in _walk(sink_path)
+        if item.type == "identifier" and _text(function.source, item) in tainted
+    }
+    if not sink_names:
+        return False
+    canonical_names: set[str] = set()
+    for assignment in function.assignments:
+        if assignment.start_byte >= sink.start_byte:
+            break
+        left = assignment.child_by_field_name("left")
+        right = assignment.child_by_field_name("right")
+        if left is not None and left.type == "identifier" and right is not None:
+            if any(
+                item.type == "call" and _call_function_name(item, function.source) in {"realpath", "resolve"}
+                for item in _walk(right)
+            ):
+                canonical_names.add(_text(function.source, left))
+    sink_is_canonical = bool(sink_names.intersection(canonical_names)) or any(
+        item.type == "call" and _call_function_name(item, function.source) == "resolve"
+        for item in _walk(sink_path)
+    )
+    if not sink_is_canonical:
+        return False
+    for ancestor in _walk_scope(function.node.child_by_field_name("body")):
+        if ancestor.type != "if_statement":
+            continue
+        condition = ancestor.child_by_field_name("condition")
+        body = ancestor.child_by_field_name("consequence")
+        if condition is None or body is None or not (body.start_byte <= sink.start_byte < body.end_byte):
+            continue
+        for candidate in _walk(condition):
+            if candidate.type == "call":
+                function_node = candidate.child_by_field_name("function")
+                name = _text(function.source, function_node).rsplit(".", 1)[-1]
+                if is_path_containment_guard("python", name) and name == "is_relative_to":
+                    receiver = function_node.child_by_field_name("object") if function_node is not None else None
+                    call_args = _call_arguments(candidate, function.source)[0]
+                    canonical_receiver = bool(sink_names.intersection(canonical_names))
+                    canonical_root = any(
+                        item.type == "identifier" and _text(function.source, item) in canonical_names
+                        for arg in call_args for item in _walk(arg)
+                    )
+                    if (
+                        receiver is not None
+                        and _contains_identifier(receiver, function.source, sink_names)
+                        and (
+                            sum(1 for item in _walk(condition) if item.type == "call" and _call_function_name(item, function.source) == "resolve") >= 2
+                            or (canonical_receiver and canonical_root)
+                        )
+                    ):
+                        return True
+            if candidate.type == "comparison_operator":
+                operands = [item for item in candidate.named_children if item.type != "operator"]
+                if len(operands) != 2:
+                    continue
+                for checked, root in (operands, operands[::-1]):
+                    if checked.type != "call":
+                        continue
+                    if _call_function_name(checked, function.source) != "commonpath":
+                        continue
+                    root_is_canonical = (
+                        root.type == "call" and _call_function_name(root, function.source) == "realpath"
+                    ) or (root.type == "identifier" and _text(function.source, root) in canonical_names)
+                    if not root_is_canonical:
+                        continue
+                    direct_realpaths = sum(
+                        1 for item in _walk(checked)
+                        if item.type == "call" and _call_function_name(item, function.source) == "realpath"
+                    )
+                    canonical_input = canonical_names.intersection(sink_names)
+                    checked_input_is_canonical = any(
+                        _contains_identifier(checked, function.source, {name}) for name in canonical_input
+                    )
+                    if direct_realpaths < 2 and not checked_input_is_canonical:
+                        continue
+                    if _contains_identifier(checked, function.source, sink_names):
+                        return True
+    return False
+
+
+def _shell_escaped(node: Node, source: bytes, tainted: set[str]) -> bool:
+    """Return true when every propagated tainted identifier is inside shlex.quote."""
+    tainted_nodes = [current for current in _walk(node)
+                     if current.type == "identifier" and _text(source, current) in tainted]
+    if not tainted_nodes:
+        return False
+    for current in tainted_nodes:
+        parent = current.parent
+        escaped = False
+        while parent is not None and parent != node.parent:
+            if parent.type == "call":
+                function = parent.child_by_field_name("function")
+                if function is not None and _text(source, function).casefold() == "shlex.quote":
+                    escaped = True
+                    break
+            if parent == node:
+                break
+            parent = parent.parent
+        if not escaped:
+            return False
+    return True
+
+
+def _call_arguments(node: Node, source: bytes) -> tuple[list[Node], dict[str, Node]]:
+    arguments = node.child_by_field_name("arguments")
+    positional: list[Node] = []
+    keywords: dict[str, Node] = {}
+    if arguments is None:
+        return positional, keywords
+    for argument in arguments.named_children:
+        if argument.type == "keyword_argument":
+            name = argument.child_by_field_name("name")
+            value = argument.child_by_field_name("value")
+            if name is not None and value is not None:
+                keywords[_text(source, name)] = value
+        else:
+            positional.append(argument)
+    return positional, keywords
+
+
+def _html_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
+    qualified = _text(function.source, call.child_by_field_name("function"))
+    name = qualified.rsplit(".", 1)[-1]
+    if name == "mark_safe" and qualified not in {"mark_safe", "django.utils.safestring.mark_safe"}:
+        return False
+    if name == "Markup" and qualified not in {"Markup", "markupsafe.Markup"}:
+        return False
+    if name not in {"mark_safe", "Markup"}:
+        return False
+    positional, keywords = _call_arguments(call, function.source)
+    value = positional[0] if positional else keywords.get("s")
+    return value is not None and not _is_html_sanitized(value, function.source) and (
+        _is_request_source(value, function.source) or _contains_identifier(value, function.source, tainted)
+    )
+
+
+def _edge_call(function: _Function, edge: CallEdge) -> Node | None:
+    possible = []
+    for call in _call_nodes(function):
+        callee = _call_function_name(call, function.source)
+        function_node = call.child_by_field_name("function")
+        if call.start_point[0] + 1 != edge.line and (function_node is None or function_node.start_point[0] + 1 != edge.line):
+            continue
+        if callee != edge.callee.rsplit(".", 1)[-1]:
+            continue
+        if edge.col and function_node is not None and function_node.start_point[1] != edge.col:
+            continue
+        possible.append(call)
+    return possible[0] if len(possible) == 1 else None
+
+
+def _route_functions(
+    functions: dict[tuple[str, str], list[_Function]], endpoints: list[dict]
+) -> list[_Function]:
+    roots: list[_Function] = []
+    for endpoint in endpoints:
+        if not isinstance(endpoint, dict):
+            continue
+        path, handler = endpoint.get("file"), endpoint.get("handler")
+        if not isinstance(path, str) or not isinstance(handler, str):
+            continue
+        terminal = re.split(r"[.#:\\\\]", handler)[-1]
+        matches = [
+            item for (file_path, name), values in functions.items()
+            if file_path == path and re.split(r"[.#:\\\\]", name)[-1] == terminal
+            for item in values
+        ]
+        if len(matches) == 1:
+            roots.append(matches[0])
+    return roots
+
+
+def _route_parameter_names(function: _Function, endpoints: list[dict]) -> set[str]:
+    """Return handler arguments named by matched route-template parameters."""
+    names: set[str] = set()
+    for endpoint in endpoints:
+        if not isinstance(endpoint, dict) or endpoint.get("file") != function.path:
+            continue
+        handler = endpoint.get("handler")
+        route = endpoint.get("path")
+        if not isinstance(handler, str) or not isinstance(route, str):
+            continue
+        if re.split(r"[.#:\\\\]", handler)[-1] != re.split(r"[.#:\\\\]", function.name)[-1]:
+            continue
+        route_names = {next(group for group in match.groups() if group) for match in _ROUTE_PARAMETER.finditer(route)}
+        names.update(route_names.intersection(function.parameters))
+        # Django and some adapters expose matched path values in kwargs.
+        if route_names and any(parameter in {"kwargs", "path_params", "pathParameters"} for parameter in function.parameters):
+            names.update({parameter for parameter in function.parameters if parameter in {"kwargs", "path_params", "pathParameters"}})
+    return names
+
+
+def _framework_parameter_sources(function: _Function, endpoints: list[dict]) -> tuple[set[str], list[int]]:
+    """Find handler parameters explicitly modeled as request input by a framework."""
+    parameters = function.node.child_by_field_name("parameters")
+    if parameters is None:
+        return set(), []
+    names = set(function.parameters)
+    sources: set[str] = set()
+    lines: list[int] = []
+    for endpoint in endpoints:
+        if not isinstance(endpoint, dict) or endpoint.get("file") != function.path:
+            continue
+        handler = endpoint.get("handler")
+        framework = endpoint.get("framework")
+        if not isinstance(handler, str) or not isinstance(framework, str):
+            continue
+        if re.split(r"[.#:\\\\]", handler)[-1] != re.split(r"[.#:\\\\]", function.name)[-1]:
+            continue
+        for parameter in parameters.named_children:
+            parameter_name = next(
+                (_text(function.source, item) for item in _walk(parameter)
+                 if item.type == "identifier" and _text(function.source, item) in names),
+                None,
+            )
+            if parameter_name and request_source_text(
+                "python", _text(function.source, parameter), framework
+            ):
+                sources.add(parameter_name)
+                lines.append(parameter.start_point[0] + 1)
+    return sources, lines
+
+
+def _sql_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
+    if _call_function_name(call, function.source).casefold() not in _SQL_SINKS:
+        return False
+    positional, _keywords = _call_arguments(call, function.source)
+    if not positional:
+        return False
+    query = positional[0]
+    if _is_sanitized(query, function.source):
+        return False
+    if not (_is_request_source(query, function.source) or _contains_identifier(query, function.source, tainted)):
+        return False
+    if any(
+        node.type in {"string", "concatenated_string", "string_content"}
+        and _SQL_LITERAL.search(_text(function.source, node))
+        for node in _walk(query)
+    ):
+        return True
+    for node in function.assignments:
+        if node.start_byte >= call.start_byte:
+            continue
+        left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+        if left is None or right is None or left.type != "identifier" or _text(function.source, left) not in tainted:
+            continue
+        if any(
+            child.type in {"string", "concatenated_string", "string_content"}
+            and _SQL_LITERAL.search(_text(function.source, child))
+            for child in _walk(right)
+        ):
+            return True
+    return False
+
+
+def _xpath_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
+    """Detect request-tainted expression text passed to common lxml XPath APIs."""
+    function_node = call.child_by_field_name("function")
+    qualified = _text(function.source, function_node).casefold()
+    name = qualified.rsplit(".", 1)[-1]
+    if name != "xpath" or "." not in qualified:
+        return False
+    positional, keywords = _call_arguments(call, function.source)
+    expression = positional[0] if positional else keywords.get("_path") or keywords.get("path")
+    if expression is None or _is_sanitized(expression, function.source):
+        return False
+    return _is_request_source(expression, function.source) or _contains_identifier(expression, function.source, tainted)
+
+
+def _redirect_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
+    """Detect request-tainted destinations passed to common Python redirect APIs."""
+    qualified = _text(function.source, call.child_by_field_name("function")).casefold()
+    name = qualified.rsplit(".", 1)[-1]
+    if name not in {"redirect", "httpresponseredirect", "redirectresponse"}:
+        return False
+    positional, keywords = _call_arguments(call, function.source)
+    destination = positional[0] if positional else (
+        keywords.get("to") or keywords.get("url") or keywords.get("location")
+    )
+    if destination is None or _is_sanitized(destination, function.source):
+        return False
+    return _is_request_source(destination, function.source) or _contains_identifier(destination, function.source, tainted)
+
+
+def _template_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
+    """Detect request-derived text used as template source, not template context."""
+    qualified = _text(function.source, call.child_by_field_name("function")).casefold()
+    if qualified.rsplit(".", 1)[-1] not in {"template", "from_string", "render_template_string"}:
+        return False
+    positional, keywords = _call_arguments(call, function.source)
+    template = positional[0] if positional else keywords.get("source")
+    return template is not None and (
+        _is_request_source(template, function.source)
+        or _contains_identifier(template, function.source, tainted)
+    )
+
+
+def _ldap_tainted_names_at(function: _Function, seeds: set[str], before_byte: int, fx=None) -> set[str]:
+    names = set(seeds)
+    for assignment in fx_steps(function, fx):
+        if assignment.start_byte >= before_byte:
+            break
+        if fx_event(assignment, names, fx):
+            continue
+        left = assignment.child_by_field_name("left")
+        right = assignment.child_by_field_name("right")
+        name = _taint_binding_name(left, function.source) if left is not None else None
+        if name is None or right is None:
+            continue
+        if right.type == "call" and is_ldap_filter_sanitizer(
+            "python", _text(function.source, right.child_by_field_name("function")),
+        ):
+            names.discard(name)
+        elif fx_flows(fx, right, function.source, names, _is_request_source, _contains_identifier):
+            names.add(name)
+        else:
+            names.discard(name)
+    return names
+
+
+def _ldap_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
+    qualified = _text(function.source, call.child_by_field_name("function")).casefold()
+    if qualified.rsplit(".", 1)[-1] not in {"search", "search_s"}:
+        return False
+    positional, keywords = _call_arguments(call, function.source)
+    filter_expression = positional[2] if len(positional) >= 3 else (
+        keywords.get("filterstr") or keywords.get("search_filter")
+    )
+    if filter_expression is None:
+        return False
+    if filter_expression.type == "call" and is_ldap_filter_sanitizer(
+        "python", _text(function.source, filter_expression.child_by_field_name("function")),
+    ):
+        return False
+    return _is_request_source(filter_expression, function.source) or _contains_identifier(
+        filter_expression, function.source, tainted,
+    )
+
+
+def _structured_source(node: Node, source: bytes) -> bool:
+    return is_structured_json_source("python", _text(source, node))
+
+
+def _structured_json_names_at(function: _Function, seeds: set[str], before_byte: int, fx=None) -> set[str]:
+    names = set(seeds)
+    for assignment in fx_steps(function, fx):
+        if assignment.start_byte >= before_byte:
+            break
+        if fx_event(assignment, names, fx):
+            continue
+        left = assignment.child_by_field_name("left")
+        right = assignment.child_by_field_name("right")
+        name = _taint_binding_name(left, function.source) if left is not None else None
+        if name is None or right is None:
+            continue
+        name = _text(function.source, left)
+        if fx_flows(fx, right, function.source, names, _structured_source, _contains_identifier):
+            names.add(name)
+        else:
+            names.discard(name)
+    return names
+
+
+def _nosql_sink(function: _Function, call: Node, structured_names: set[str]) -> bool:
+    if _call_function_name(call, function.source).casefold() not in {
+        "find", "find_one", "update_one", "update_many", "replace_one", "delete_one", "delete_many", "aggregate",
+    }:
+        return False
+    positional, keywords = _call_arguments(call, function.source)
+    query = positional[0] if positional else keywords.get("filter") or keywords.get("query") or keywords.get("pipeline")
+    if query is None:
+        return False
+    return is_structured_json_source("python", _text(function.source, query)) or _contains_identifier(
+        query, function.source, structured_names,
+    )
+
+
+# -- return-value and alias flow adapter ---------------------------------------
+
+_PY_MUTATORS = frozenset({
+    "append", "extend", "add", "update", "insert", "setdefault", "appendleft", "extendleft",
+    "write", "writelines", "push", "put",
+})
+_PY_PATH_TEXT = re.compile(r"^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$")
+
+
+def _py_path(node: Node, source: bytes) -> str | None:
+    if node.type not in {"identifier", "attribute"}:
+        return None
+    text = re.sub(r"\s+", "", _text(source, node))
+    return text if _PY_PATH_TEXT.match(text) else None
+
+
+def _py_base(node: Node, source: bytes) -> str | None:
+    current: Node | None = node
+    while current is not None:
+        if current.type == "identifier":
+            return _text(source, current)
+        if current.type == "attribute":
+            current = current.child_by_field_name("object")
+        elif current.type == "subscript":
+            current = current.child_by_field_name("value")
+        elif current.type in {"call", "parenthesized_expression", "await"}:
+            inner = current.child_by_field_name("function") if current.type == "call" else (
+                current.named_children[0] if current.named_children else None
+            )
+            current = inner
+        else:
+            return None
+    return None
+
+
+def _py_call_parts(call: Node, source: bytes) -> tuple[str, Node | None]:
+    function = call.child_by_field_name("function")
+    if function is None:
+        return "", None
+    if function.type == "attribute":
+        return _text(source, function.child_by_field_name("attribute")), function.child_by_field_name("object")
+    return _text(source, function), None
+
+
+def _py_return_expressions(function: _Function) -> list[Node] | None:
+    body = function.node.child_by_field_name("body")
+    if body is None:
+        return None
+    expressions: list[Node] = []
+    for node in _walk_scope(body):
+        if node.type == "return_statement" and node.named_children:
+            expressions.append(node.named_children[0])
+        elif node.type == "yield" and node.named_children:
+            expressions.append(node.named_children[-1])
+    return expressions
+
+
+def _py_target_names(node: Node, source: bytes) -> list[tuple[str, bool]]:
+    """Alias targets in a store: (name, exact-path store)."""
+    if node.type == "identifier":
+        return [(_text(source, node), False)]
+    if node.type == "attribute":
+        path = _py_path(node, source)
+        if path is not None:
+            return [(path, True)]
+        base = _py_base(node, source)
+        return [(base, False)] if base else []
+    if node.type == "subscript":
+        base = _py_base(node, source)
+        return [(base, False)] if base else []
+    if node.type in {"pattern_list", "tuple_pattern", "list_pattern", "tuple", "list", "list_splat_pattern", "parenthesized_expression", "expression_list", "list_splat"}:
+        found: list[tuple[str, bool]] = []
+        for child in node.named_children:
+            found.extend((name, False) for name, _ in _py_target_names(child, source))
+        return found
+    return []
+
+
+def _py_bindings(function: _Function) -> list[Binding]:
+    body = function.node.child_by_field_name("body")
+    if body is None:
+        return []
+    source = function.source
+    found: list[Binding] = []
+    for node in _walk_scope(body):
+        kind = node.type
+        if kind in {"assignment", "augmented_assignment"}:
+            left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+            if left is None or right is None or (kind == "assignment" and left.type == "identifier"):
+                continue
+            targets = _py_target_names(left, source)
+            if targets:
+                found.append(Binding(
+                    node.start_byte, tuple(name for name, _ in targets), (right,),
+                    strong=kind == "assignment" and all(strong for _, strong in targets),
+                ))
+        elif kind in {"for_statement", "for_in_clause"}:
+            left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+            if left is not None and right is not None:
+                targets = _py_target_names(left, source)
+                if targets:
+                    found.append(Binding(node.start_byte, tuple(name for name, _ in targets), (right,)))
+        elif kind == "named_expression":
+            name, value = node.child_by_field_name("name"), node.child_by_field_name("value")
+            if name is not None and value is not None:
+                found.append(Binding(node.start_byte, (_text(source, name),), (value,)))
+        elif kind == "as_pattern":
+            children = node.named_children
+            alias = node.child_by_field_name("alias") or (children[-1] if len(children) > 1 else None)
+            if alias is not None and children:
+                targets = _py_target_names(alias.named_children[0] if alias.type == "as_pattern_target" and alias.named_children else alias, source)
+                if targets:
+                    found.append(Binding(node.start_byte, tuple(name for name, _ in targets), (children[0],)))
+    return found
+
+
+def _py_receiver_parameters(function: _Function) -> frozenset[str]:
+    first = function.parameters[0] if function.parameters else ""
+    return frozenset({first}) if first in {"self", "cls"} else frozenset()
+
+
+def _py_constructor_target(call: Node, function, by_key):
+    name, _receiver = _py_call_parts(call, function.source)
+    if not name or not name[:1].isupper():
+        return None
+    matches = [item for (_path, key), item in by_key.items() if key.rsplit(".", 2)[-2:] == [name, "__init__"]]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _py_constructed_variable(call: Node, source: bytes):
+    parent = call.parent
+    if parent is not None and parent.type == "assignment" and parent.child_by_field_name("right") == call:
+        left = parent.child_by_field_name("left")
+        return _py_path(left, source) if left is not None else None
+    return None
+
+
+_PYTHON_ADAPTER = LanguageAdapter(
+    language="python",
+    walk_scope=_walk_scope,
+    return_expressions=_py_return_expressions,
+    arguments=lambda call, source: _call_arguments(call, source),
+    edge_call=lambda function, edge: _edge_call(function, edge),
+    bindings=_py_bindings,
+    call_parts=_py_call_parts,
+    path_types=frozenset({"attribute"}),
+    identifier_types=frozenset({"identifier"}),
+    mutators=_PY_MUTATORS,
+    state_pattern=re.compile(r"\b(?:self|cls)\b"),
+    this_names=frozenset({"self", "cls"}),
+    receiver_parameters=_py_receiver_parameters,
+    state_reads=True,
+    constructor_target=_py_constructor_target,
+    constructed_variable=_py_constructed_variable,
+    path_of=_py_path,
+    base_of=_py_base,
+    plain_targets=lambda function: frozenset(
+        _text(function.source, left)
+        for assignment in function.assignments
+        if (left := assignment.child_by_field_name("left")) is not None and left.type == "identifier"
+    ),
+)
+
+
+def _py_structured_source(node: Node, source: bytes) -> bool:
+    return is_structured_json_source("python", _text(source, node))
+
+
+def _py_call_is(check):
+    def clean(node: Node, source: bytes) -> bool:
+        return node.type == "call" and check(node, source)
+    return clean
+
+
+def _python_models() -> dict[str, ClassModel]:
+    return {
+        "general": ClassModel(
+            "general", _tainted_names_at, _is_request_source, _contains_identifier_base,
+            _py_call_is(lambda node, source: _is_sanitized(node, source)),
+        ),
+        "html": ClassModel(
+            "html", _html_tainted_names_at, _is_request_source, _contains_identifier_base,
+            _py_call_is(lambda node, source: _is_html_sanitized(node, source)),
+        ),
+        "path": ClassModel(
+            "path", _path_tainted_names_at, _is_request_source, _contains_identifier_base,
+            _py_call_is(lambda node, source: _path_is_contained(node, source)),
+        ),
+        "ldap": ClassModel(
+            "ldap", _ldap_tainted_names_at, _is_request_source, _contains_identifier_base,
+            _py_call_is(lambda node, source: is_ldap_filter_sanitizer(
+                "python", _text(source, node.child_by_field_name("function")),
+            )),
+        ),
+        "structured": ClassModel(
+            "structured", _structured_json_names_at, _py_structured_source, _contains_identifier_base,
+            lambda node, source: False,
+        ),
+    }
+
+
+
+def find_python_graph_sql_candidates(
+    repo_path: Path,
+    call_graph: CallGraph | None,
+    endpoints: list[dict],
+) -> tuple[list[dict], list[dict]]:
+    """Find direct request-to-dynamic-SQL flows crossing resolved Python calls."""
+    if call_graph is None:
+        return [], [{"reason": "Aletheore call graph is unavailable for Python graph-taint analysis"}]
+    if "python" in set(getattr(call_graph, "failed_languages", ())):
+        return [], [{"reason": "Aletheore Python call-graph extraction failed"}]
+    edges = trusted_call_edges(call_graph)
+    if len(edges) > _MAX_CALL_EDGES:
+        return [], [{"reason": f"Python graph-taint pass exceeded its {_MAX_CALL_EDGES}-edge limit"}]
+    functions, skips = _functions(repo_path)
+    if not functions:
+        return [], skips
+    by_key = {key: values[0] for key, values in functions.items() if len(values) == 1}
+    outgoing: dict[tuple[str, str], list[CallEdge]] = {}
+    for edge in edges:
+        outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
+    models = _python_models()
+    flow = Flow(_PYTHON_ADAPTER, by_key, outgoing, models)
+
+    findings: list[dict] = []
+    seen: set[tuple[str, int, str, int, str]] = set()
+    states_seen: set[tuple[tuple[str, str], frozenset[str], frozenset[str], frozenset[str], str, int]] = set()
+    for root in _route_functions(functions, endpoints):
+        root_body = root.node.child_by_field_name("body")
+        route_parameters = _route_parameter_names(root, endpoints)
+        framework_parameters, parameter_source_lines = _framework_parameter_sources(root, endpoints)
+        route_parameters.update(framework_parameters)
+        root_sources = [
+            node for node in _walk_scope(root_body)
+            if node.type in {"call", "attribute", "subscript"} and _is_request_source(node, root.source)
+        ] if root_body is not None else []
+        returned_sources = flow.returned_sources(root)
+        if not root_sources and not route_parameters and not returned_sources:
+            continue
+        source_line = min(
+            [node.start_point[0] + 1 for node in root_sources] + parameter_source_lines,
+            default=root.line,
+        )
+        flow_source_file = root.path
+        if not root_sources and not parameter_source_lines and returned_sources:
+            first = returned_sources[0]
+            flow_source_file, source_line = first.source_file or root.path, first.source_line or root.line
+        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
+            (root, frozenset(route_parameters), frozenset(route_parameters), frozenset(), ())
+        ]
+        while pending and len(states_seen) < _MAX_FLOW_STATES:
+            current, current_names_frozen, html_names_frozen, structured_names_frozen, path = pending.pop()
+            state = (current.key, current_names_frozen, html_names_frozen, structured_names_frozen, root.path, source_line)
+            if state in states_seen:
+                continue
+            states_seen.add(state)
+            cross_file = any(item["file"] != root.path for item in path) or current.path != root.path
+            fx = {name: flow.effects(current, model) for name, model in models.items()}
+            if cross_file:
+                for sink in _call_nodes(current):
+                    sink_names = _tainted_names_at(current, set(current_names_frozen), sink.start_byte, fx["general"])
+                    html_names = _html_tainted_names_at(current, set(html_names_frozen), sink.start_byte, fx["html"])
+                    with use_fx(fx["general"]):
+                        sql_flow = _sql_sink(current, sink, sink_names)
+                        ssrf_flow = _ssrf_sink(current, sink, sink_names)
+                        command_flow = _command_injection_sink(current, sink, sink_names)
+                        xpath_flow = _xpath_sink(current, sink, sink_names)
+                        redirect_flow = _redirect_sink(current, sink, sink_names)
+                        template_flow = _template_sink(current, sink, sink_names)
+                    path_names = _path_tainted_names_at(current, set(current_names_frozen), sink.start_byte, fx["path"])
+                    with use_fx(fx["path"]):
+                        path_flow = _path_traversal_sink(current, sink, path_names) and not _python_path_is_guarded(
+                            current, sink, path_names,
+                        )
+                    with use_fx(fx["html"]):
+                        xss_flow = _html_sink(current, sink, html_names)
+                    ldap_names = _ldap_tainted_names_at(current, set(current_names_frozen), sink.start_byte, fx["ldap"])
+                    with use_fx(fx["ldap"]):
+                        ldap_flow = _ldap_sink(current, sink, ldap_names)
+                    structured_names = _structured_json_names_at(
+                        current, set(structured_names_frozen), sink.start_byte, fx["structured"],
+                    )
+                    with use_fx(fx["structured"]):
+                        nosql_flow = _nosql_sink(current, sink, structured_names)
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not xpath_flow and not redirect_flow and not template_flow and not ldap_flow and not nosql_flow:
+                        continue
+                    sink_line = sink.start_point[0] + 1
+                    rule_id = (
+                        "python-graph-cross-file-ssrf"
+                        if ssrf_flow else "python-graph-cross-file-command-injection"
+                        if command_flow else "python-graph-cross-file-path-traversal"
+                        if path_flow else "python-graph-cross-file-reflected-xss"
+                        if xss_flow else "python-graph-cross-file-xpath-injection"
+                        if xpath_flow else "python-graph-cross-file-open-redirect"
+                        if redirect_flow else "python-graph-cross-file-template-injection"
+                        if template_flow else "python-graph-cross-file-ldap-injection"
+                        if ldap_flow else "python-graph-cross-file-nosql-injection"
+                        if nosql_flow else "python-graph-cross-file-sql-injection"
+                    )
+                    identity = (current.path, sink_line, root.path, source_line, rule_id)
+                    if identity in seen:
+                        continue
+                    seen.add(identity)
+                    findings.append({
+                        "tool": "aletheore_graph",
+                        "rule_id": rule_id,
+                        "rule_name": (
+                            "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
+                            if ssrf_flow else
+                            "Request input may reach shell execution through a resolved cross-file call path"
+                            if command_flow else
+                            "Request input may reach a filesystem operation through a resolved cross-file call path"
+                            if path_flow else
+                            "Request input may reach an unsafe HTML-marking function through a resolved cross-file call path"
+                            if xss_flow else
+                            "Request input may reach an XPath expression through a resolved cross-file call path"
+                            if xpath_flow else
+                            "Request input may reach a redirect destination through a resolved cross-file call path"
+                            if redirect_flow else
+                            "Request input may reach dynamic template source through a resolved cross-file call path"
+                            if template_flow else
+                            "Request input may reach an LDAP search filter through a resolved cross-file call path"
+                            if ldap_flow else
+                            "Client-controlled JSON structure may reach a document database query through a resolved cross-file call path"
+                            if nosql_flow else
+                            "Request input may reach dynamic SQL through a resolved cross-file call path"
+                        ),
+                        "severity": "info",
+                        "type": "vulnerability",
+                        "category": "security",
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-643" if xpath_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-90" if ldap_flow else "CWE-943" if nosql_flow else "CWE-89"],
+                        "confidence": "LOW",
+                        "hint": True,
+                        "evidence_type": "internal_graph_taint_candidate",
+                        "request_input_flow": True,
+                        "path": current.path,
+                        "line": sink_line,
+                        "message": (
+                            "Request-derived Python input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
+                            if ssrf_flow else
+                            "Request-derived Python input reaches shell execution through Aletheore's resolved cross-file call graph; pass arguments without a shell or use a strict allowlist."
+                            if command_flow else
+                            "Request-derived Python input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
+                            if path_flow else
+                            "Request-derived Python input reaches Markup or mark_safe through Aletheore's resolved cross-file call graph; HTML-escape the value before marking it safe."
+                            if xss_flow else
+                            "Request-derived Python input reaches an XPath expression through Aletheore's resolved cross-file call graph; keep the expression fixed and bind values through XPath variables."
+                            if xpath_flow else
+                            "Request-derived Python input reaches a redirect destination through Aletheore's resolved cross-file call graph; accept only local paths or validate the destination against an explicit origin allowlist."
+                            if redirect_flow else
+                            "Request-derived Python input reaches dynamic template source through Aletheore's resolved cross-file call graph; keep template source static and pass input as escaped context data."
+                            if template_flow else
+                            "Request-derived Python input reaches an LDAP search filter through Aletheore's resolved cross-file call graph; escape assertion values and keep filter structure server-controlled."
+                            if ldap_flow else
+                            "Client-controlled JSON structure reaches a document database query through Aletheore's resolved cross-file call graph; build query operators server-side and validate scalar values."
+                            if nosql_flow else
+                            "Request-derived Python input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters."
+                        ),
+                        "flow_source": {"file": flow_source_file, "line": source_line},
+                        "flow_hops": list(path),
+                    })
+
+            for edge in outgoing.get(current.key, ()):
+                target_key = (edge.callee_file, edge.callee)
+                target = by_key.get(target_key)
+                if target is None or target.line != edge.callee_line:
+                    continue
+                call = _edge_call(current, edge)
+                if call is None:
+                    continue
+                call_names = _tainted_names_at(current, set(current_names_frozen), call.start_byte, fx["general"])
+                html_names = _html_tainted_names_at(current, set(html_names_frozen), call.start_byte, fx["html"])
+                structured_names = _structured_json_names_at(
+                    current, set(structured_names_frozen), call.start_byte, fx["structured"],
+                )
+                transferred = flow.transfer(current, call, target, call_names, models["general"])
+                html_transferred = flow.transfer(current, call, target, html_names, models["html"])
+                structured_transferred = flow.transfer(current, call, target, structured_names, models["structured"])
+                if transferred:
+                    next_path = (*path, {"file": current.path, "line": edge.line, "callee": edge.callee})
+                    pending.append((target, frozenset(transferred), frozenset(html_transferred), frozenset(structured_transferred), next_path))
+        if len(states_seen) >= _MAX_FLOW_STATES:
+            skips.append({"reason": f"Python graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
+            break
+    return findings, skips

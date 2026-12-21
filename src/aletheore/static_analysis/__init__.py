@@ -196,6 +196,108 @@ def _add_content_fingerprints(findings: list[dict], repo_path: Path) -> list[dic
     return findings
 
 
+def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
+    """Merge graph candidates into same-sink, same-CWE scanner findings.
+
+    The exact sink line and a shared CWE are required. Keep the rule-engine
+    finding as the primary row and retain Joern or Aletheore graph paths as
+    corroborating evidence. When only graph engines reach a sink, the first
+    one stays primary and the other engine's path is kept as corroboration;
+    other cross-tool or same-line findings remain independent.
+    """
+    merged: list[dict] = []
+    index_by_sink: dict[tuple[str, int, str], list[int]] = {}
+
+    def cwe_values(finding: dict) -> set[str]:
+        value = finding.get("cwe")
+        values = value if isinstance(value, list) else [value]
+        return {str(item).casefold() for item in values if isinstance(item, (str, int)) and str(item)}
+
+    def is_graph_candidate(finding: dict) -> bool:
+        return (
+            finding.get("tool") == "joern"
+            and finding.get("evidence_type") == "cross_file_candidate"
+        ) or (
+            finding.get("tool") == "aletheore_graph"
+            and finding.get("evidence_type") in {
+                "internal_graph_taint_candidate", "internal_graph_memory_candidate",
+                "confirmed_static_overflow",
+            }
+        )
+
+    for finding in findings:
+        if not isinstance(finding, dict):
+            continue
+        path, line = finding.get("path"), finding.get("line")
+        cwes = cwe_values(finding)
+        graph_candidate = is_graph_candidate(finding)
+        duplicate_index = None
+        if (
+            finding.get("category") == "security"
+            and isinstance(path, str) and path
+            and type(line) is int and line > 0
+            and cwes
+        ):
+            for cwe in sorted(cwes):
+                key = (path, line, cwe)
+                for previous_index in index_by_sink.get(key, ()):
+                    previous = merged[previous_index]
+                    # A rule finding and a graph candidate on one sink are one finding; so are two graph engines
+                    # (Joern and Aletheore's own graph) reaching the same sink. Two rules stay separate rows.
+                    previous_graph = is_graph_candidate(previous)
+                    if previous_graph != graph_candidate or (
+                        graph_candidate and previous_graph and previous.get("tool") != finding.get("tool")
+                    ):
+                        duplicate_index = previous_index
+                        break
+                if duplicate_index is not None:
+                    break
+        if duplicate_index is None:
+            merged.append(finding)
+            if (
+                finding.get("category") == "security"
+                and isinstance(path, str) and path
+                and type(line) is int and line > 0
+            ):
+                for cwe in cwes:
+                    index_by_sink.setdefault((path, line, cwe), []).append(len(merged) - 1)
+            continue
+
+        existing = merged[duplicate_index]
+        candidate = finding if graph_candidate else existing
+        primary = existing if graph_candidate else finding
+        if not graph_candidate:
+            merged[duplicate_index] = primary
+        rule_ids = {str(primary.get("rule_id"))} if primary.get("rule_id") else set()
+        previous_rule_ids = primary.get("also_matched_by", [])
+        for item in previous_rule_ids if isinstance(previous_rule_ids, list) else []:
+            if isinstance(item, str):
+                rule_ids.add(item)
+        if candidate.get("rule_id"):
+            rule_ids.add(str(candidate["rule_id"]))
+        if primary.get("rule_id"):
+            primary["also_matched_by"] = sorted(rule_ids - {str(primary["rule_id"])})
+        if candidate.get("evidence_type") == "confirmed_static_overflow":
+            primary["confidence"] = "HIGH"
+            primary["hint"] = False
+            primary["confidence_basis"] = (
+                "Aletheore proved that the copied ASCII string literal exceeds the fixed local array capacity"
+            )
+        evidence = primary.setdefault("corroborating_evidence", [])
+        if isinstance(evidence, list):
+            evidence.append({
+                "tool": candidate.get("tool"),
+                "rule_id": candidate.get("rule_id"),
+                "evidence_type": candidate.get("evidence_type"),
+                "confidence": candidate.get("confidence"),
+                **({"request_input_flow": True} if candidate.get("request_input_flow") is True else {}),
+                "flow_source": candidate.get("flow_source"),
+                "flow_hops": candidate.get("flow_hops", []),
+                **({"proof": candidate["proof"]} if isinstance(candidate.get("proof"), dict) else {}),
+            })
+    return merged
+
+
 _FINDING_CATEGORIES = (
     "security", "correctness", "supply-chain", "performance", "portability", "reliability", "other",
 )
@@ -279,6 +381,7 @@ def annotate_route_reachable_findings(
     modules: list[dict],
     endpoints: list[dict],
     repo_path: Path | None = None,
+    call_graph=None,
 ) -> None:
     """Attach route evidence only when a finding is inside a mapped handler.
 
@@ -291,7 +394,179 @@ def annotate_route_reachable_findings(
     remain unknown.
     """
     findings = static_analysis.get("findings")
-    if not isinstance(findings, list) or not findings or not modules or not endpoints:
+    if not isinstance(findings, list):
+        findings = []
+        static_analysis["findings"] = findings
+    if repo_path is not None and call_graph is not None:
+        from aletheore.static_analysis.graph_taint_c_cpp import find_c_cpp_memory_candidates
+
+        memory_candidates, memory_skips = find_c_cpp_memory_candidates(repo_path, call_graph)
+        if memory_candidates:
+            findings.extend(memory_candidates)
+            static_analysis["findings"] = _deduplicate_graph_candidates(findings)
+            findings = static_analysis["findings"]
+            paths = static_analysis.setdefault("dataflow_paths", [])
+            if isinstance(paths, list):
+                paths.extend({
+                    "tool": finding["tool"], "rule_id": finding["rule_id"],
+                    "category": (
+                        "use-after-free"
+                        if finding.get("rule_id") == "c-cpp-graph-use-after-free"
+                        else
+                        "request-input-to-ssrf"
+                        if finding.get("rule_id") == "c-cpp-graph-untrusted-ssrf-url"
+                        else "external-input-to-command-injection"
+                        if finding.get("rule_id") == "c-cpp-graph-cross-file-command-injection"
+                        else "external-input-to-path-traversal"
+                        if finding.get("rule_id") == "c-cpp-graph-external-input-path-traversal"
+                        else "external-input-to-sql-injection"
+                        if finding.get("rule_id") == "c-cpp-graph-cross-file-sql-injection"
+                        else "external-input-to-format-string"
+                        if finding.get("rule_id") == "c-cpp-graph-untrusted-format-string"
+                        else "constant-to-buffer-copy"
+                        if finding.get("rule_id") == "c-cpp-graph-constant-buffer-overflow"
+                        else "request-input-to-buffer"
+                    ),
+                    "source": finding["flow_source"], "hops": finding["flow_hops"],
+                    "sink": {"file": finding["path"], "line": finding["line"]},
+                    "evidence_type": finding["evidence_type"],
+                } for finding in memory_candidates)
+            refresh_finding_summary(static_analysis)
+        if memory_skips:
+            skipped = static_analysis.setdefault("tools_skipped", [])
+            if isinstance(skipped, list):
+                skipped.extend({"tool": "internal_graph_memory", **item} for item in memory_skips)
+    if not isinstance(findings, list) or not modules:
+        return
+
+    if repo_path is not None and call_graph is not None:
+        from aletheore.static_analysis.graph_taint import find_python_graph_sql_candidates
+        from aletheore.static_analysis.graph_taint_javascript import find_javascript_graph_sql_candidates
+        from aletheore.static_analysis.graph_taint_java import find_java_graph_sql_candidates
+        from aletheore.static_analysis.graph_taint_csharp import find_csharp_graph_sql_candidates
+        from aletheore.static_analysis.graph_taint_go import find_go_graph_sql_candidates
+        from aletheore.static_analysis.graph_taint_php import find_php_graph_sql_candidates
+        from aletheore.static_analysis.graph_taint_ruby import find_ruby_graph_sql_candidates
+        from aletheore.static_analysis.graph_taint_rust import find_rust_graph_sql_candidates
+        from aletheore.static_analysis.graph_taint_kotlin import find_kotlin_graph_sql_candidates
+        from aletheore.static_analysis.graph_taint_swift import find_swift_graph_sql_candidates
+
+        python_candidates, graph_taint_skips = find_python_graph_sql_candidates(repo_path, call_graph, endpoints)
+        javascript_candidates, javascript_skips = find_javascript_graph_sql_candidates(repo_path, call_graph, endpoints)
+        java_candidates, java_skips = find_java_graph_sql_candidates(repo_path, call_graph, endpoints)
+        csharp_candidates, csharp_skips = find_csharp_graph_sql_candidates(repo_path, call_graph, endpoints)
+        go_candidates, go_skips = find_go_graph_sql_candidates(repo_path, call_graph, endpoints)
+        php_candidates, php_skips = find_php_graph_sql_candidates(repo_path, call_graph, endpoints)
+        ruby_candidates, ruby_skips = find_ruby_graph_sql_candidates(repo_path, call_graph, endpoints)
+        rust_candidates, rust_skips = find_rust_graph_sql_candidates(repo_path, call_graph, endpoints)
+        kotlin_candidates, kotlin_skips = find_kotlin_graph_sql_candidates(repo_path, call_graph, endpoints)
+        swift_candidates, swift_skips = find_swift_graph_sql_candidates(repo_path, call_graph, endpoints)
+        candidates = [*python_candidates, *javascript_candidates, *java_candidates, *csharp_candidates, *go_candidates, *php_candidates, *ruby_candidates, *rust_candidates, *kotlin_candidates, *swift_candidates]
+        graph_taint_skips.extend([*javascript_skips, *java_skips, *csharp_skips, *go_skips, *php_skips, *ruby_skips, *rust_skips, *kotlin_skips, *swift_skips])
+        if candidates:
+            findings.extend(candidates)
+            static_analysis["findings"] = _deduplicate_graph_candidates(findings)
+            findings = static_analysis["findings"]
+            paths = static_analysis.setdefault("dataflow_paths", [])
+            if isinstance(paths, list):
+                paths.extend({
+                    "tool": finding["tool"],
+                    "rule_id": finding["rule_id"],
+                    "category": (
+                        "request-input-to-ssrf"
+                        if finding.get("rule_id") in {
+                            "python-graph-cross-file-ssrf",
+                            "javascript-graph-cross-file-ssrf",
+                            "java-graph-cross-file-ssrf",
+                            "go-graph-cross-file-ssrf",
+                            "csharp-graph-cross-file-ssrf",
+                            "php-graph-cross-file-ssrf",
+                            "ruby-graph-cross-file-ssrf",
+                            "rust-graph-cross-file-ssrf",
+                            "kotlin-graph-cross-file-ssrf",
+                            "swift-graph-cross-file-ssrf",
+                        }
+                        else "request-input-to-command-injection"
+                        if finding.get("rule_id") in {
+                            "python-graph-cross-file-command-injection",
+                            "javascript-graph-cross-file-command-injection",
+                            "java-graph-cross-file-command-injection",
+                            "go-graph-cross-file-command-injection",
+                            "csharp-graph-cross-file-command-injection",
+                            "php-graph-cross-file-command-injection",
+                            "kotlin-graph-cross-file-command-injection",
+                            "ruby-graph-cross-file-command-injection",
+                            "swift-graph-cross-file-command-injection",
+                            "rust-graph-cross-file-command-injection",
+                        }
+                        else "request-input-to-path-traversal"
+                        if finding.get("rule_id") in {
+                            "python-graph-cross-file-path-traversal",
+                            "javascript-graph-cross-file-path-traversal",
+                            "java-graph-cross-file-path-traversal",
+                            "go-graph-cross-file-path-traversal",
+                            "ruby-graph-cross-file-path-traversal",
+                            "php-graph-cross-file-path-traversal",
+                            "rust-graph-cross-file-path-traversal",
+                            "kotlin-graph-cross-file-path-traversal",
+                            "swift-graph-cross-file-path-traversal",
+                            "csharp-graph-cross-file-path-traversal",
+                        }
+                        else "request-input-to-xss"
+                        if finding.get("rule_id") in {
+                            "python-graph-cross-file-reflected-xss",
+                            "php-graph-cross-file-reflected-xss",
+                            "ruby-graph-cross-file-reflected-xss",
+                            "rust-graph-cross-file-reflected-xss",
+                            "kotlin-graph-cross-file-reflected-xss",
+                            "swift-graph-cross-file-reflected-xss",
+                            "go-graph-cross-file-reflected-xss",
+                        }
+                        else "request-input-to-xss"
+                        if finding.get("rule_id") == "java-graph-cross-file-reflected-xss"
+                        else "request-input-to-xss"
+                        if finding.get("rule_id") == "csharp-graph-cross-file-reflected-xss"
+                        else "request-input-to-xss"
+                        if finding.get("rule_id") == "javascript-graph-cross-file-reflected-xss"
+                        else "request-input-to-xpath-injection"
+                        if finding.get("rule_id") == "python-graph-cross-file-xpath-injection"
+                        else "request-input-to-open-redirect"
+                        if finding.get("rule_id") in {
+                            "python-graph-cross-file-open-redirect",
+                            "javascript-graph-cross-file-open-redirect",
+                            "go-graph-cross-file-open-redirect",
+                            "php-graph-cross-file-open-redirect",
+                            "java-graph-cross-file-open-redirect",
+                            "ruby-graph-cross-file-open-redirect",
+                        }
+                        else "request-input-to-template-injection"
+                        if finding.get("rule_id") in {
+                            "python-graph-cross-file-template-injection",
+                            "javascript-graph-cross-file-template-injection",
+                            "ruby-graph-cross-file-template-injection",
+                            "java-graph-cross-file-template-injection",
+                        }
+                        else "request-input-to-ldap-injection"
+                        if finding.get("rule_id") == "python-graph-cross-file-ldap-injection"
+                        else "request-input-to-nosql-injection"
+                        if finding.get("rule_id") == "python-graph-cross-file-nosql-injection"
+                        else "request-input-to-nosql-injection"
+                        if finding.get("rule_id") == "javascript-graph-cross-file-nosql-injection"
+                        else "request-input-to-jndi-injection"
+                        if finding.get("rule_id") == "java-graph-cross-file-jndi-injection"
+                        else "request-input-to-sql"
+                    ),
+                    "source": finding["flow_source"],
+                    "hops": finding["flow_hops"],
+                    "sink": {"file": finding["path"], "line": finding["line"]},
+                    "evidence_type": finding["evidence_type"],
+                } for finding in candidates)
+            refresh_finding_summary(static_analysis)
+        if graph_taint_skips:
+            skipped = static_analysis.setdefault("tools_skipped", [])
+            if isinstance(skipped, list):
+                skipped.extend({"tool": "internal_graph_taint", **item} for item in graph_taint_skips)
+    if not findings:
         return
 
     modules_by_path = {
@@ -581,9 +856,36 @@ def annotate_route_reachable_findings(
         class_scope_cache[key] = result
         return result
 
+    graph_targets: dict[tuple[str, str, int, int], set[tuple[str, str, int, int]]] = {}
+    if call_graph is not None:
+        # Reuse Aletheore's resolved cross-file call edges to bridge imports and
+        # language constructs the bounded local AST resolver cannot follow.
+        # The graph proves reachability only; it does not by itself prove that
+        # request data is passed through the call.
+        def terminal_symbol(name: str) -> str:
+            return re.split(r"(?:\.|::|#|->)", name)[-1]
+
+        for edge in getattr(call_graph, "edges", ()):
+            caller_matches = functions_at_line(edge.caller_file, edge.line)
+            if not caller_matches:
+                continue
+            caller_name = terminal_symbol(str(edge.caller))
+            caller_matches = [item for item in caller_matches if item.get("name") == caller_name] or caller_matches
+            if len(caller_matches) != 1:
+                continue
+            callee_matches = functions_by_name.get(edge.callee_file, {}).get(terminal_symbol(str(edge.callee)), [])
+            if edge.callee_line:
+                exact = [item for item in callee_matches if item.get("start_line") == edge.callee_line]
+                callee_matches = exact or [item for item in callee_matches if item.get("start_line", 0) <= edge.callee_line <= item.get("end_line", 0)]
+            if len(callee_matches) != 1:
+                continue
+            source_key = function_key(edge.caller_file, caller_matches[0])
+            target_key = function_key(edge.callee_file, callee_matches[0])
+            graph_targets.setdefault(source_key, set()).add(target_key)
+
     def call_targets(key: tuple[str, str, int, int]) -> set[tuple[str, str, int, int]]:
         path = key[0]
-        targets: set[tuple[str, str, int, int]] = set()
+        targets: set[tuple[str, str, int, int]] = set(graph_targets.get(key, ()))
         modules = modules_by_path.get(path, {})
         imports = modules.get("imports", []) if isinstance(modules, dict) else []
         imported_paths = [candidate for candidate in imports if isinstance(candidate, str) and candidate in modules_by_path]
@@ -677,6 +979,36 @@ def annotate_route_reachable_findings(
                 finding["confidence_basis"] = (
                     "Joern request-to-sink CPG path is reachable from a uniquely mapped HTTP route; "
                     "sanitizer and framework coverage remain bounded"
+                )
+                promoted = True
+            corroborating = finding.get("corroborating_evidence")
+            native_graph_flow = (
+                finding.get("tool") == "aletheore_graph"
+                and finding.get("evidence_type") == "internal_graph_taint_candidate"
+                and finding.get("request_input_flow") is True
+            ) or (
+                isinstance(corroborating, list)
+                and any(
+                    isinstance(item, dict)
+                    and item.get("evidence_type") == "internal_graph_taint_candidate"
+                    and item.get("request_input_flow") is True
+                    and isinstance(item.get("flow_source"), dict)
+                    for item in corroborating
+                )
+            )
+            if (
+                native_graph_flow
+                and finding.get("category") == "security"
+                and bool(finding.get("cwe"))
+                and confidence == "LOW"
+                and finding.get("test_code") is not True
+                and finding.get("unreachable_module") is not True
+            ):
+                finding["confidence"] = "MEDIUM"
+                finding["hint"] = False
+                finding["route_taint_candidate"] = True
+                finding["confidence_basis"] = (
+                    "Aletheore's resolved cross-file request-to-sink path is reachable from a uniquely mapped HTTP route; alias and sanitizer coverage remain bounded"
                 )
                 promoted = True
             if (
@@ -798,7 +1130,14 @@ def check_static_analysis(
                 for reason in language_result.get("tools_skipped", [])
             )
         else:
-            tools_skipped.append({"tool": "language_tools", "reason": language_result["reason"]})
+            skipped = language_result.get("tools_skipped", [])
+            if skipped:
+                tools_skipped.extend(
+                    {"tool": "language_tools", "reason": reason}
+                    for reason in skipped
+                )
+            else:
+                tools_skipped.append({"tool": "language_tools", "reason": language_result["reason"]})
     else:
         tools_skipped.append({
             "tool": "language_tools",
@@ -826,6 +1165,6 @@ def check_static_analysis(
             category: sum(_finding_category(finding) == category for finding in findings)
             for category in _FINDING_CATEGORIES
         },
-        "findings": _add_content_fingerprints(findings, repo_path),
+        "findings": _add_content_fingerprints(_deduplicate_graph_candidates(findings), repo_path),
         "dataflow_paths": dataflow_paths,
     }

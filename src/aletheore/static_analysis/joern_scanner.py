@@ -56,7 +56,7 @@ def _store_dataflow_paths(repo_path: Path, paths: list[dict]) -> None:
         "coverage": {
             **data.get("coverage", {}),
             "joern_paths_imported": len(paths),
-            "joern_scope": "Go HTTP-to-command; JavaScript/TypeScript request-to-shell; PHP request-to-shell functions; Ruby request-to-Kernel/IO shell functions; C/C++ request-to-system/popen; Swift request-to-Darwin/Glibc shell functions; C# request-to-Process.Start arguments; Kotlin request-to-Runtime.exec/ProcessBuilder; Rust request-to-process executable selection; and C/C++/C#/Python/Java/JavaScript/TypeScript/Kotlin/PHP/Ruby/Rust/Swift request-to-SQL graph-reachable candidate flows",
+            "joern_scope": "Go HTTP-to-command and net/http URL; JavaScript/TypeScript request-to-filesystem paths, shell and HTTP-client URLs; Java servlet request-to-filesystem paths, URL construction, Spring RestTemplate URLs, SQL and process execution; PHP request-to-cURL/Guzzle URLs and shell functions; Ruby request-to-Net::HTTP/URI URLs and Kernel/IO shell functions; C/C++ request-to-libcurl URLs and system/popen; Swift Vapor request-to-URLSession URLs and Darwin/Glibc shell functions; C# request-to-HttpClient URLs and Process.Start arguments; Kotlin Ktor request-to-HttpClient URLs and Runtime.exec/ProcessBuilder; Rust request-to-reqwest URLs and process executable selection; Python request-to-file paths, HTTP-client URLs, shell and SQL; and C/C++/C#/Python/Java/JavaScript/TypeScript/Kotlin/PHP/Ruby/Rust/Swift request-to-SQL graph-reachable candidate flows",
         },
     }
     temporary = target.with_suffix(".json.tmp")
@@ -263,10 +263,17 @@ def _check_joern_go(repo_path: Path, timeout: int) -> dict:
                         location["line"] = node["line"]
                     normalized.append(location)
                 if len(normalized) >= 2:
+                    category = row.get("category", "go-http-command-flow")
+                    is_ssrf = category == "go-http-input-to-ssrf-url"
                     candidate = {
-                        "tool": "joern", "rule_id": row.get("category", "go-http-command-flow"),
-                        "rule_name": "HTTP input reaches command execution", "level": "warning",
-                        "message": "A source-to-sink data-flow path connects an HTTP input to command execution.",
+                        "tool": "joern", "rule_id": category,
+                        "rule_name": "HTTP input reaches a Go HTTP client URL" if is_ssrf else "HTTP input reaches command execution",
+                        "level": "warning",
+                        "message": (
+                            "A source-to-sink data-flow path connects an HTTP input to a Go HTTP client URL."
+                            if is_ssrf else "A source-to-sink data-flow path connects an HTTP input to command execution."
+                        ),
+                        **({"cwe": "CWE-918"} if is_ssrf else {}),
                         "source": normalized[0], "hops": normalized[1:-1], "sink": normalized[-1],
                         "confidence": "matched", "evidence_type": "static",
                     }
@@ -292,13 +299,13 @@ def _check_joern_go(repo_path: Path, timeout: int) -> dict:
 
 
 def _check_joern_python(repo_path: Path, timeout: int) -> dict:
-    """Run the bounded Python CPG export flow without the broken script runner."""
+    """Run bounded Python CPG flows to SQL, command, URL, and file sinks."""
     joern_parse = shutil.which("joern-parse")
     joern_export = shutil.which("joern-export")
     if joern_parse is None or joern_export is None:
         return {"checked": False, "reason": "joern-parse and joern-export are required for Python cross-file taint", "findings": [], "skipped_languages": ["Python"]}
     joern_parse, joern_export = os.path.abspath(joern_parse), os.path.abspath(joern_export)
-    from aletheore.static_analysis.joern_crossfile_taint import CPGExportLimitExceeded, extract_python_request_sql_flows
+    from aletheore.static_analysis.joern_crossfile_taint import CPGExportLimitExceeded, extract_python_request_flows
 
     with tempfile.TemporaryDirectory(prefix="aletheore-joern-python-") as tmp:
         tmp_path = Path(tmp)
@@ -321,7 +328,7 @@ def _check_joern_python(repo_path: Path, timeout: int) -> dict:
         except OSError as exc:
             return {"checked": False, "reason": f"joern Python CPG build/export failed to run: {exc}", "findings": [], "skipped_languages": ["Python"]}
         try:
-            paths = extract_python_request_sql_flows(export_path, repo_path)
+            paths = extract_python_request_flows(export_path, repo_path)
         except CPGExportLimitExceeded as exc:
             return {"checked": False, "reason": f"joern Python flow extraction skipped: {exc}", "findings": [], "skipped_languages": ["Python"]}
 
@@ -338,7 +345,7 @@ def _check_joern_python(repo_path: Path, timeout: int) -> dict:
 
 
 def _check_joern_java(repo_path: Path, timeout: int) -> dict:
-    """Run Java CPG export and expose cross-file SQL paths as hints."""
+    """Run Java CPG export and expose cross-file SQL, command, and URL paths as hints."""
     joern_parse = shutil.which("joern-parse")
     joern_export = shutil.which("joern-export")
     if joern_parse is None or joern_export is None:
@@ -412,7 +419,7 @@ def _check_joern_ruby(repo_path: Path, timeout: int) -> dict:
 
 
 def _check_joern_kotlin(repo_path: Path, timeout: int) -> dict:
-    """Run Kotlin CPG export and expose Ktor request-to-SQL/command hints."""
+    """Run Kotlin CPG export and expose Ktor request-to-SQL/command/URL hints."""
     from aletheore.static_analysis.joern_crossfile_taint import extract_kotlin_request_sql_flows
 
     return _check_joern_export(
@@ -426,7 +433,7 @@ def _check_joern_kotlin(repo_path: Path, timeout: int) -> dict:
 
 
 def _check_joern_php(repo_path: Path, timeout: int) -> dict:
-    """Run PHP CPG export and expose request-to-SQL/command hints."""
+    """Run PHP CPG export and expose request-to-SQL/command/URL hints."""
     from aletheore.static_analysis.joern_crossfile_taint import extract_php_request_sql_flows
 
     return _check_joern_export(

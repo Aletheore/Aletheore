@@ -1,0 +1,815 @@
+"""Bounded Aletheore-native JavaScript/TypeScript cross-file taint candidates."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from tree_sitter import Parser
+
+from aletheore.call_edges.model import CallGraph, CallEdge
+from aletheore.safe_io import read_bytes_or_none
+from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION, _iter_source_files
+from aletheore.static_analysis.graph_taint import (
+    trusted_call_edges,
+    _Function,
+    _MAX_AST_NODES_PER_FILE,
+    _MAX_CALL_EDGES,
+    _MAX_FLOW_STATES,
+    _MAX_PYTHON_FILES,
+    _SQL_LITERAL,
+    _SQL_SINKS,
+    _call_arguments,
+    _call_function_name,
+    _contains_identifier_base,
+    _edge_call,
+    _route_parameter_names,
+    _route_functions,
+    _text,
+    _walk,
+)
+from aletheore.static_analysis.graph_taint_flow import (
+    Binding, ClassModel, Flow, LanguageAdapter, Step, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx,
+)
+from aletheore.static_analysis.graph_taint_models import (
+    is_html_sanitizer,
+    is_numeric_sanitizer,
+    is_path_sanitizer,
+    is_structured_json_source,
+    request_source_text,
+)
+
+_contains_identifier = fx_contains(_contains_identifier_base)
+_JS_EXTENSIONS = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"}
+_HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "options"}
+_JS_FUNCTIONS = {
+    "function_declaration", "function_expression", "generator_function",
+    "generator_function_declaration", "arrow_function", "method_definition",
+}
+
+
+def _walk_js_scope(node):
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        yield current
+        if current is not node and current.type in _JS_FUNCTIONS:
+            continue
+        stack.extend(reversed(current.named_children))
+
+
+def _js_name(node, source: bytes) -> str:
+    name = node.child_by_field_name("name")
+    if name is not None:
+        return _text(source, name)
+    current = node.parent
+    for _ in range(5):
+        if current is None:
+            break
+        if current.type in {"variable_declarator", "assignment_expression"}:
+            assigned = current.child_by_field_name("name") or current.child_by_field_name("left")
+            if assigned is not None and assigned.type == "identifier":
+                return _text(source, assigned)
+        current = current.parent
+    return "<anonymous>"
+
+
+def _js_qualified_name(node, source: bytes) -> str:
+    parts = [_js_name(node, source)]
+    current = node.parent
+    while current is not None:
+        if current.type in {"class_declaration", "class", "function_declaration", "method_definition"}:
+            name = current.child_by_field_name("name")
+            if name is not None:
+                parts.append(_text(source, name))
+        current = current.parent
+    return ".".join(reversed([part for part in parts if part]))
+
+
+def _js_parameters(node, source: bytes) -> tuple[str, ...]:
+    parameters = node.child_by_field_name("parameters")
+    if parameters is None:
+        parameter = node.child_by_field_name("parameter")
+        if parameter is not None:
+            return (_text(source, parameter),) if parameter.type == "identifier" else ()
+        return ()
+    names = []
+    for item in parameters.named_children:
+        name = item
+        if item.type in {"required_parameter", "optional_parameter", "rest_pattern"}:
+            name = item.child_by_field_name("pattern") or item.child_by_field_name("name") or (
+                item.named_children[0] if item.named_children else item
+            )
+        if name.type == "identifier":
+            names.append(_text(source, name))
+    return tuple(names)
+
+
+def _js_framework_parameter_sources(function: _Function, endpoints: list[dict]) -> tuple[set[str], list[int]]:
+    parameters = function.node.child_by_field_name("parameters")
+    if parameters is None:
+        return set(), []
+    sources: set[str] = set()
+    lines: list[int] = []
+    for endpoint in endpoints:
+        if not isinstance(endpoint, dict) or endpoint.get("file") != function.path:
+            continue
+        handler = endpoint.get("handler")
+        framework = endpoint.get("framework")
+        if not isinstance(handler, str) or not isinstance(framework, str):
+            continue
+        if handler.rsplit(".", 1)[-1] != function.name.rsplit(".", 1)[-1]:
+            continue
+        for parameter in parameters.named_children:
+            name = parameter.child_by_field_name("pattern") or parameter.child_by_field_name("name")
+            if name is None and parameter.named_children:
+                name = parameter.named_children[0]
+            if name is None or name.type != "identifier":
+                continue
+            if request_source_text("javascript", _text(function.source, parameter), framework):
+                sources.add(_text(function.source, name))
+                lines.append(parameter.start_point[0] + 1)
+    return sources, lines
+
+
+def _js_functions(repo_path: Path):
+    indexed: dict[tuple[str, str], list[_Function]] = {}
+    skipped: list[dict] = []
+    parser_by_language = {}
+    files_seen = 0
+    for path in _iter_source_files(repo_path):
+        if path.suffix not in _JS_EXTENSIONS:
+            continue
+        files_seen += 1
+        relative = path.relative_to(repo_path).as_posix()
+        if files_seen > _MAX_PYTHON_FILES:
+            skipped.append({"reason": f"JavaScript/TypeScript graph-taint pass reached its {_MAX_PYTHON_FILES}-file limit"})
+            break
+        source = read_bytes_or_none(path)
+        if source is None:
+            skipped.append({"path": relative, "reason": "JavaScript/TypeScript file was unreadable"})
+            continue
+        language = LANGUAGE_BY_EXTENSION[path.suffix][1]
+        parser = parser_by_language.setdefault(path.suffix, Parser(language))
+        tree = parser.parse(source)
+        if tree.root_node.has_error:
+            skipped.append({"path": relative, "reason": "JavaScript/TypeScript file did not parse cleanly for graph-taint analysis"})
+            continue
+        if sum(1 for _ in _walk(tree.root_node)) > _MAX_AST_NODES_PER_FILE:
+            skipped.append({"path": relative, "reason": f"JavaScript/TypeScript AST exceeded its {_MAX_AST_NODES_PER_FILE}-node graph-taint limit"})
+            continue
+        for node in _walk(tree.root_node):
+            if node.type not in _JS_FUNCTIONS:
+                continue
+            name = _js_qualified_name(node, source)
+            body = node.child_by_field_name("body")
+            scoped_nodes = tuple(_walk_js_scope(body)) if body is not None else ()
+            function = _Function(
+                relative, name, node.start_point[0] + 1, node, source,
+                _js_parameters(node, source),
+                tuple(sorted((item for item in scoped_nodes if item.type in {"variable_declarator", "assignment_expression"}), key=lambda item: item.start_byte)),
+                tuple(sorted((item for item in scoped_nodes if item.type in {"call_expression", "new_expression"}), key=lambda item: item.start_byte)),
+            )
+            indexed.setdefault(function.key, []).append(function)
+    return indexed, skipped
+
+
+def _js_is_source(node, source: bytes) -> bool:
+    return request_source_text("javascript", _text(source, node))
+
+
+def _js_is_browser_source(node, source: bytes) -> bool:
+    return request_source_text("javascript", _text(source, node), "browser")
+
+
+def _js_is_sanitized(node, source: bytes) -> bool:
+    if node.type != "call_expression":
+        return False
+    function = node.child_by_field_name("function")
+    name = _text(source, function).rsplit(".", 1)[-1]
+    return is_numeric_sanitizer("javascript", name)
+
+
+def _js_is_html_sanitized(node, source: bytes) -> bool:
+    if node.type != "call_expression":
+        return False
+    function = node.child_by_field_name("function")
+    qualified = _text(source, function).replace(" ", "").casefold()
+    return is_html_sanitizer("javascript", qualified)
+
+
+def _js_flows(fx, node, source: bytes, names: set[str]) -> bool:
+    if fx is None:
+        return _js_is_source(node, source) or _contains_identifier_base(node, source, names)
+    return fx.flows(node, names)
+
+
+def _js_assignments(function: _Function, fx=None):
+    for assignment in fx_steps(function, fx):
+        if isinstance(assignment, Step):
+            yield assignment, None, None
+            continue
+        if assignment.type == "variable_declarator":
+            left, right = assignment.child_by_field_name("name"), assignment.child_by_field_name("value")
+        else:
+            left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
+        if left is not None and right is not None and left.type in {"identifier", "member_expression"}:
+            yield assignment, left, right
+
+
+def _js_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None, fx=None) -> set[str]:
+    names = set(seeds)
+    for assignment, left, right in _js_assignments(function, fx):
+        if before_byte is not None and assignment.start_byte >= before_byte:
+            break
+        if left is None:
+            fx_event(assignment, names, fx)
+            continue
+        name = _text(function.source, left)
+        if _js_is_sanitized(right, function.source):
+            names.discard(name)
+        elif _js_flows(fx, right, function.source, names):
+            names.add(name)
+        else:
+            names.discard(name)
+    return names
+
+
+def _js_html_tainted_names_at(
+    function: _Function,
+    seeds: set[str],
+    before_byte: int | None = None,
+    fx=None,
+) -> set[str]:
+    names = set(seeds)
+    for assignment, left, right in _js_assignments(function, fx):
+        if before_byte is not None and assignment.start_byte >= before_byte:
+            break
+        if left is None:
+            fx_event(assignment, names, fx)
+            continue
+        name = _text(function.source, left)
+        if _js_is_html_sanitized(right, function.source):
+            names.discard(name)
+        elif _js_flows(fx, right, function.source, names):
+            names.add(name)
+        else:
+            names.discard(name)
+    return names
+
+
+def _js_xss_sink(function: _Function, call, tainted: set[str]) -> bool:
+    if call.type == "assignment_expression":
+        left = call.child_by_field_name("left")
+        body = call.child_by_field_name("right")
+        target = _text(function.source, left).casefold()
+        if left is None or body is None or not any(
+            target.endswith("." + property_name)
+            for property_name in ("innerhtml", "outerhtml", "dangerouslysetinnerhtml")
+        ):
+            return False
+        if target.endswith(".dangerouslysetinnerhtml"):
+            html_values = [
+                pair.child_by_field_name("value") for pair in _walk(body)
+                if pair.type == "pair" and _text(function.source, pair.child_by_field_name("key")).strip("'\" ").casefold() == "__html"
+            ]
+            body = next((value for value in html_values if value is not None), body)
+        return not _js_is_html_sanitized(body, function.source) and (
+            _js_is_source(body, function.source) or _contains_identifier(body, function.source, tainted)
+        )
+    qualified = _text(function.source, call.child_by_field_name("function")).casefold()
+    name = qualified.rsplit(".", 1)[-1]
+    is_express_html = qualified in {"res.send", "response.send"}
+    is_dom_html = name in {"write", "writeln", "insertadjacenthtml"} and (
+        qualified.startswith("document.") or name == "insertadjacenthtml"
+    )
+    if not is_express_html and not is_dom_html:
+        return False
+    positional, keywords = _call_arguments(call, function.source)
+    body_index = 1 if name == "insertadjacenthtml" else 0
+    body = positional[body_index] if len(positional) > body_index else keywords.get("body")
+    return body is not None and not _js_is_html_sanitized(body, function.source) and (
+        _js_is_source(body, function.source) or _contains_identifier(body, function.source, tainted)
+    )
+
+
+def _js_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
+    if _call_function_name(call, function.source).casefold() not in _SQL_SINKS:
+        return False
+    positional, _keywords = _call_arguments(call, function.source)
+    if not positional:
+        return False
+    query = positional[0]
+    if _js_is_sanitized(query, function.source):
+        return False
+    if not (_js_is_source(query, function.source) or _contains_identifier(query, function.source, tainted)):
+        return False
+    if any(node.type in {"string", "template_string", "string_fragment"} and _SQL_LITERAL.search(_text(function.source, node)) for node in _walk(query)):
+        return True
+    for _assignment, left, right in _js_assignments(function):
+        if left.start_byte >= call.start_byte or _text(function.source, left) not in tainted:
+            continue
+        if any(node.type in {"string", "template_string", "string_fragment"} and _SQL_LITERAL.search(_text(function.source, node)) for node in _walk(right)):
+            return True
+    return False
+
+
+def _js_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
+    function_node = call.child_by_field_name("function")
+    qualified = _text(function.source, function_node).casefold()
+    name = qualified.rsplit(".", 1)[-1]
+    if name == "fetch":
+        url_index = 0
+    elif name in _HTTP_METHODS and any(prefix in qualified for prefix in ("axios.", "http.", "https.")):
+        url_index = 0
+    else:
+        return False
+    positional, keywords = _call_arguments(call, function.source)
+    url = positional[url_index] if len(positional) > url_index else keywords.get("url")
+    return url is not None and not _js_is_sanitized(url, function.source) and (
+        _js_is_source(url, function.source) or _contains_identifier(url, function.source, tainted)
+    )
+
+
+def _js_command_injection_sink(function: _Function, call, tainted: set[str]) -> bool:
+    """Recognize tainted commands passed to Node shell APIs or shell-enabled spawn."""
+    qualified = _text(function.source, call.child_by_field_name("function")).casefold()
+    name = qualified.rsplit(".", 1)[-1]
+    positional, keywords = _call_arguments(call, function.source)
+    if name in {"exec", "execsync"} and any(
+        prefix in qualified for prefix in ("child_process.", "util.promisify(")
+    ):
+        command = positional[0] if positional else keywords.get("command")
+        shell_enabled = True
+    elif name in {"spawn", "spawnsync"} and "child_process." in qualified:
+        command = positional[0] if positional else keywords.get("command")
+        options = positional[2] if len(positional) > 2 else keywords.get("options")
+        shell_enabled = options is not None and any(
+            node.type == "pair" and _text(function.source, node).replace(" ", "").casefold() in {"shell:true", "shell:!0"}
+            for node in _walk(options)
+        )
+    else:
+        return False
+    return shell_enabled and command is not None and not _js_is_sanitized(command, function.source) and (
+        _js_is_source(command, function.source) or _contains_identifier(command, function.source, tainted)
+    )
+
+
+def _js_path_tainted_names_at(function: _Function, seeds: set[str], before_byte: int, fx=None) -> set[str]:
+    names = set(seeds)
+    for assignment, left, right in _js_assignments(function, fx):
+        if assignment.start_byte >= before_byte:
+            break
+        if left is None:
+            fx_event(assignment, names, fx)
+            continue
+        name = _text(function.source, left)
+        if right.type == "call_expression":
+            callee = _text(function.source, right.child_by_field_name("function")).rsplit(".", 1)[-1]
+            if is_path_sanitizer("javascript", callee):
+                names.discard(name)
+                continue
+        if _js_flows(fx, right, function.source, names):
+            names.add(name)
+        else:
+            names.discard(name)
+    return names
+
+
+def _js_path_traversal_sink(function: _Function, call, tainted: set[str]) -> bool:
+    qualified = _text(function.source, call.child_by_field_name("function")).casefold()
+    name = qualified.rsplit(".", 1)[-1]
+    if name not in {
+        "readfile", "readfilesync", "writefile", "writefilesync", "appendfile",
+        "appendfilesync", "unlink", "unlinksync", "readdir", "readdirsync",
+        "createreadstream", "createwritestream", "stat", "statsync", "access", "accesssync",
+    }:
+        return False
+    if not any(prefix in qualified for prefix in ("fs.", "filesystem.", "file.", "readfile", "writefile")):
+        return False
+    positional, keywords = _call_arguments(call, function.source)
+    path = positional[0] if positional else keywords.get("path")
+    return path is not None and not (
+        path.type == "call_expression"
+        and is_path_sanitizer(
+            "javascript",
+            _text(function.source, path.child_by_field_name("function")).rsplit(".", 1)[-1],
+        )
+    ) and (_js_is_source(path, function.source) or _contains_identifier(path, function.source, tainted))
+
+
+def _js_open_redirect_sink(function: _Function, node, tainted: set[str]) -> bool:
+    """Recognize request-tainted Express redirects and browser location writes."""
+    if node.type == "call_expression":
+        qualified = _text(function.source, node.child_by_field_name("function")).casefold()
+        if qualified.rsplit(".", 1)[-1] != "redirect" or "." not in qualified:
+            return False
+        positional, keywords = _call_arguments(node, function.source)
+        destination = positional[0] if positional else keywords.get("url") or keywords.get("path")
+    elif node.type == "assignment_expression":
+        left = node.child_by_field_name("left")
+        right = node.child_by_field_name("right")
+        target = _text(function.source, left).replace(" ", "").casefold() if left is not None else ""
+        if target not in {"location", "location.href", "window.location", "window.location.href", "document.location", "document.location.href"}:
+            return False
+        destination = right
+    else:
+        return False
+    return destination is not None and (
+        _js_is_source(destination, function.source) or _contains_identifier(destination, function.source, tainted)
+    )
+
+
+def _js_template_sink(function: _Function, call, tainted: set[str]) -> bool:
+    qualified = _text(function.source, call.child_by_field_name("function")).casefold()
+    if qualified not in {"handlebars.compile", "ejs.render", "pug.compile"}:
+        return False
+    positional, keywords = _call_arguments(call, function.source)
+    template = positional[0] if positional else keywords.get("template")
+    return template is not None and (
+        _js_is_source(template, function.source)
+        or _contains_identifier(template, function.source, tainted)
+    )
+
+
+def _js_structured_source(node, source: bytes) -> bool:
+    return is_structured_json_source("javascript", _text(source, node))
+
+
+def _js_structured_names_at(function: _Function, seeds: set[str], before_byte: int, fx=None) -> set[str]:
+    names = set(seeds)
+    for assignment, left, right in _js_assignments(function, fx):
+        if assignment.start_byte >= before_byte:
+            break
+        if left is None:
+            fx_event(assignment, names, fx)
+            continue
+        name = _text(function.source, left)
+        if (
+            fx.flows(right, names) if fx is not None
+            else _js_structured_source(right, function.source) or _contains_identifier_base(right, function.source, names)
+        ):
+            names.add(name)
+        else:
+            names.discard(name)
+    return names
+
+
+def _js_nosql_sink(function: _Function, call, structured_names: set[str]) -> bool:
+    if _text(function.source, call.child_by_field_name("function")).rsplit(".", 1)[-1] not in {
+        "find", "findOne", "updateOne", "deleteOne", "aggregate",
+    }:
+        return False
+    positional, keywords = _call_arguments(call, function.source)
+    query = positional[0] if positional else keywords.get("filter") or keywords.get("query") or keywords.get("pipeline")
+    if query is None:
+        return False
+    return is_structured_json_source("javascript", _text(function.source, query)) or _contains_identifier(
+        query, function.source, structured_names,
+    )
+
+
+# -- return-value and alias flow adapter ---------------------------------------
+
+_JS_MUTATORS = frozenset({
+    "push", "unshift", "add", "set", "append", "write", "splice", "fill", "concat_into", "assign",
+    "setAttribute", "appendChild", "send", "end",
+})
+_JS_PATH_TYPES = frozenset({"member_expression"})
+_JS_IDENTIFIERS = frozenset({"identifier", "this", "shorthand_property_identifier", "property_identifier"})
+_js_path = make_path_of({"member_expression"}, {"identifier", "this"})
+_js_base = make_base_of(
+    {"identifier", "this"},
+    {"member_expression": "object", "subscript_expression": "object", "call_expression": "function",
+     "parenthesized_expression": None, "await_expression": None, "non_null_expression": None, "as_expression": None},
+)
+
+
+def _js_call_parts(call, source: bytes):
+    function = call.child_by_field_name("function")
+    if function is None:
+        return "", None
+    if function.type == "member_expression":
+        return _text(source, function.child_by_field_name("property")), function.child_by_field_name("object")
+    return _text(source, function), None
+
+
+def _js_return_expressions(function: _Function):
+    body = function.node.child_by_field_name("body")
+    if body is None:
+        return None
+    if body.type != "statement_block":
+        return [body]
+    expressions = []
+    for node in _walk_js_scope(body):
+        if node.type == "return_statement" and node.named_children:
+            expressions.append(node.named_children[0])
+        elif node.type == "yield_expression" and node.named_children:
+            expressions.append(node.named_children[-1])
+    return expressions
+
+
+def _js_pattern_names(node, source: bytes) -> list[str]:
+    if node is None:
+        return []
+    if node.type in {"identifier", "shorthand_property_identifier_pattern"}:
+        return [_text(source, node)]
+    if node.type == "pair_pattern":
+        return _js_pattern_names(node.child_by_field_name("value"), source)
+    if node.type == "assignment_pattern":
+        return _js_pattern_names(node.child_by_field_name("left"), source)
+    if node.type in {"object_pattern", "array_pattern", "rest_pattern", "object_assignment_pattern"}:
+        names: list[str] = []
+        for child in node.named_children:
+            names.extend(_js_pattern_names(child, source))
+        return names
+    if node.type == "shorthand_property_identifier":
+        return [_text(source, node)]
+    return []
+
+
+def _js_store_targets(left, source: bytes) -> list[tuple[str, bool]]:
+    if left.type == "member_expression":
+        path = _js_path(left, source)
+        if path is not None:
+            return [(path, True)]
+        base = _js_base(left, source)
+        return [(base, False)] if base else []
+    if left.type == "subscript_expression":
+        base = _js_base(left, source)
+        return [(base, False)] if base else []
+    if left.type == "identifier":
+        return [(_text(source, left), False)]
+    return [(name, False) for name in _js_pattern_names(left, source)]
+
+
+def _js_bindings(function: _Function) -> list[Binding]:
+    body = function.node.child_by_field_name("body")
+    if body is None:
+        return []
+    source = function.source
+    found: list[Binding] = []
+    for node in _walk_js_scope(body):
+        kind = node.type
+        if kind == "assignment_expression":
+            left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+            if left is None or right is None or left.type == "identifier":
+                continue
+            targets = _js_store_targets(left, source)
+            if targets:
+                found.append(Binding(
+                    node.start_byte, tuple(name for name, _ in targets), (right,),
+                    strong=all(strong for _, strong in targets),
+                ))
+        elif kind == "augmented_assignment_expression":
+            left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+            if left is not None and right is not None:
+                targets = _js_store_targets(left, source)
+                if targets:
+                    found.append(Binding(node.start_byte, tuple(name for name, _ in targets), (right,)))
+        elif kind == "variable_declarator":
+            name, value = node.child_by_field_name("name"), node.child_by_field_name("value")
+            if name is not None and value is not None and name.type != "identifier":
+                targets = _js_pattern_names(name, source)
+                if targets:
+                    found.append(Binding(node.start_byte, tuple(targets), (value,)))
+        elif kind == "for_in_statement":
+            left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+            if left is not None and right is not None:
+                targets = _js_store_targets(left, source)
+                if targets:
+                    found.append(Binding(node.start_byte, tuple(name for name, _ in targets), (right,)))
+        elif kind == "call_expression":
+            name, receiver = _js_call_parts(node, source)
+            if name == "assign" and receiver is not None and _text(source, receiver) == "Object":
+                positional, _keywords = _call_arguments(node, source)
+                if len(positional) >= 2:
+                    base = _js_base(positional[0], source)
+                    if base:
+                        found.append(Binding(node.start_byte, (base,), tuple(positional[1:])))
+    return found
+
+
+def _js_constructor_target(call, function, by_key):
+    if call.type != "new_expression":
+        return None
+    callee = call.child_by_field_name("constructor")
+    if callee is None:
+        return None
+    name = _text(function.source, callee).rsplit(".", 1)[-1]
+    arguments = call.child_by_field_name("arguments")
+    count = len(arguments.named_children) if arguments is not None else 0
+    matches = [
+        item for (_path, key), item in by_key.items()
+        if key.rsplit(".", 2)[-2:] == [name, "constructor"] and len(item.parameters) >= count
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _js_constructed_variable(call, source: bytes):
+    parent = call.parent
+    if parent is None:
+        return None
+    if parent.type == "variable_declarator" and parent.child_by_field_name("value") == call:
+        name = parent.child_by_field_name("name")
+        return _text(source, name) if name is not None and name.type == "identifier" else None
+    if parent.type == "assignment_expression" and parent.child_by_field_name("right") == call:
+        left = parent.child_by_field_name("left")
+        return _js_path(left, source) if left is not None else None
+    return None
+
+
+_JAVASCRIPT_ADAPTER = LanguageAdapter(
+    language="javascript",
+    walk_scope=_walk_js_scope,
+    return_expressions=_js_return_expressions,
+    arguments=lambda call, source: _call_arguments(call, source),
+    edge_call=lambda function, edge: _edge_call(function, edge),
+    bindings=_js_bindings,
+    call_parts=_js_call_parts,
+    path_types=_JS_PATH_TYPES,
+    identifier_types=frozenset({"identifier", "this"}),
+    mutators=_JS_MUTATORS,
+    state_pattern=re.compile(r"\bthis\b"),
+    this_names=frozenset({"this"}),
+    state_reads=True,
+    constructor_target=_js_constructor_target,
+    constructed_variable=_js_constructed_variable,
+    path_of=_js_path,
+    base_of=_js_base,
+    plain_targets=lambda function: frozenset(
+        _text(function.source, left) for _item, left, _right in _js_assignments(function)
+        if left is not None and left.type == "identifier"
+    ),
+)
+
+
+def _js_path_clean(node, source: bytes) -> bool:
+    if node.type != "call_expression":
+        return False
+    callee = _text(source, node.child_by_field_name("function")).rsplit(".", 1)[-1]
+    return is_path_sanitizer("javascript", callee)
+
+
+def _javascript_models() -> dict[str, ClassModel]:
+    return {
+        "general": ClassModel("general", _js_tainted_names_at, _js_is_source, _contains_identifier_base, _js_is_sanitized),
+        "html": ClassModel("html", _js_html_tainted_names_at, _js_is_source, _contains_identifier_base, _js_is_html_sanitized),
+        "path": ClassModel("path", _js_path_tainted_names_at, _js_is_source, _contains_identifier_base, _js_path_clean),
+        "structured": ClassModel(
+            "structured", _js_structured_names_at, _js_structured_source, _contains_identifier_base,
+            lambda node, source: False,
+        ),
+    }
+
+
+def find_javascript_graph_sql_candidates(
+    repo_path: Path,
+    call_graph: CallGraph | None,
+    endpoints: list[dict],
+) -> tuple[list[dict], list[dict]]:
+    if call_graph is None:
+        return [], [{"reason": "Aletheore call graph is unavailable for JavaScript/TypeScript graph-taint analysis"}]
+    if "typescript" in set(getattr(call_graph, "failed_languages", ())):
+        return [], [{"reason": "Aletheore JavaScript/TypeScript call-graph extraction failed"}]
+    edges = trusted_call_edges(call_graph)
+    if len(edges) > _MAX_CALL_EDGES:
+        return [], [{"reason": f"JavaScript/TypeScript graph-taint pass exceeded its {_MAX_CALL_EDGES}-edge limit"}]
+    functions, skipped = _js_functions(repo_path)
+    by_key = {key: values[0] for key, values in functions.items() if len(values) == 1}
+    outgoing: dict[tuple[str, str], list[CallEdge]] = {}
+    for edge in edges:
+        outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
+    models = _javascript_models()
+    flow = Flow(_JAVASCRIPT_ADAPTER, by_key, outgoing, models)
+    findings: list[dict] = []
+    states_seen = set()
+    seen = set()
+    roots = _route_functions(functions, endpoints)
+    root_keys = {root.key for root in roots}
+    for key, candidates_for_key in functions.items():
+        if key in root_keys or len(candidates_for_key) != 1:
+            continue
+        candidate = candidates_for_key[0]
+        body = candidate.node.child_by_field_name("body")
+        if body is not None and any(
+            _js_is_browser_source(node, candidate.source)
+            for node in _walk_js_scope(body)
+            if node.type in {"call_expression", "member_expression", "subscript_expression"}
+        ):
+            roots.append(candidate)
+            root_keys.add(key)
+    for root in roots:
+        root_body = root.node.child_by_field_name("body")
+        route_parameters = _route_parameter_names(root, endpoints)
+        framework_parameters, framework_source_lines = _js_framework_parameter_sources(root, endpoints)
+        seeds = route_parameters | framework_parameters
+        sources = [node for node in _walk_js_scope(root_body) if node.type in {"call_expression", "member_expression", "subscript_expression"} and _js_is_source(node, root.source)] if root_body is not None else []
+        returned_sources = flow.returned_sources(root)
+        if not sources and not route_parameters and not framework_parameters and not returned_sources:
+            continue
+        source_line = min(
+            (node.start_point[0] + 1 for node in sources),
+            default=min(framework_source_lines, default=root.line),
+        )
+        flow_source_file = root.path
+        if not sources and not route_parameters and not framework_parameters and returned_sources:
+            flow_source_file = returned_sources[0].source_file or root.path
+            source_line = returned_sources[0].source_line or root.line
+        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
+            (root, frozenset(seeds), frozenset(seeds), frozenset(), ())
+        ]
+        while pending and len(states_seen) < _MAX_FLOW_STATES:
+            current, seeds, html_seeds, structured_seeds, path = pending.pop()
+            fx = {name: flow.effects(current, model) for name, model in models.items()}
+            state = (current.key, seeds, html_seeds, structured_seeds, root.path, source_line)
+            if state in states_seen:
+                continue
+            states_seen.add(state)
+            cross_file = current.path != root.path or any(item["file"] != root.path for item in path)
+            if cross_file:
+                sink_nodes = [*current.calls, *(item for item in current.assignments if item.type == "assignment_expression")]
+                for sink in sink_nodes:
+                    is_call = sink.type == "call_expression"
+                    tainted = _js_tainted_names_at(current, set(seeds), sink.start_byte, fx["general"])
+                    html_tainted = _js_html_tainted_names_at(current, set(html_seeds), sink.start_byte, fx["html"])
+                    with use_fx(fx["general"]):
+                        sql_flow = is_call and _js_sql_sink(current, sink, tainted)
+                        ssrf_flow = is_call and _js_ssrf_sink(current, sink, tainted)
+                        command_flow = is_call and _js_command_injection_sink(current, sink, tainted)
+                        redirect_flow = _js_open_redirect_sink(current, sink, tainted)
+                        template_flow = is_call and _js_template_sink(current, sink, tainted)
+                    path_tainted = _js_path_tainted_names_at(current, set(seeds), sink.start_byte, fx["path"])
+                    with use_fx(fx["path"]):
+                        path_flow = is_call and _js_path_traversal_sink(current, sink, path_tainted)
+                    with use_fx(fx["html"]):
+                        xss_flow = _js_xss_sink(current, sink, html_tainted)
+                    structured_names = _js_structured_names_at(
+                        current, set(structured_seeds), sink.start_byte, fx["structured"],
+                    )
+                    with use_fx(fx["structured"]):
+                        nosql_flow = is_call and _js_nosql_sink(current, sink, structured_names)
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow and not nosql_flow:
+                        continue
+                    sink_line = sink.start_point[0] + 1
+                    rule_id = (
+                        "javascript-graph-cross-file-ssrf"
+                        if ssrf_flow else "javascript-graph-cross-file-command-injection"
+                        if command_flow else "javascript-graph-cross-file-path-traversal"
+                        if path_flow else "javascript-graph-cross-file-reflected-xss"
+                        if xss_flow else "javascript-graph-cross-file-open-redirect"
+                        if redirect_flow else "javascript-graph-cross-file-template-injection"
+                        if template_flow else "javascript-graph-cross-file-nosql-injection"
+                        if nosql_flow else "javascript-graph-cross-file-sql-injection"
+                    )
+                    identity = (current.path, sink_line, root.path, source_line, rule_id)
+                    if identity in seen:
+                        continue
+                    seen.add(identity)
+                    findings.append({
+                        "tool": "aletheore_graph", "rule_id": rule_id,
+                        "rule_name": (
+                            "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
+                            if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
+                            if command_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
+                            if path_flow else "Request input may reach an HTML response through a resolved cross-file call path"
+                            if xss_flow else "Request input may reach a redirect destination through a resolved cross-file call path"
+                            if redirect_flow else "Request input may reach dynamic template source through a resolved cross-file call path"
+                            if template_flow else "Client-controlled JSON structure may reach a document database query through a resolved cross-file call path"
+                            if nosql_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                        ),
+                        "severity": "info", "type": "vulnerability", "category": "security",
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-943" if nosql_flow else "CWE-89"], "confidence": "LOW", "hint": True,
+                        "evidence_type": "internal_graph_taint_candidate", "request_input_flow": True,
+                        "path": current.path, "line": sink_line,
+                        "message": (
+                            "Request-derived JavaScript/TypeScript input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
+                            if ssrf_flow else "Request-derived JavaScript/TypeScript input reaches shell execution through Aletheore's resolved cross-file call graph; use execFile with an argument array and no shell."
+                            if command_flow else "Request-derived JavaScript/TypeScript input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
+                            if path_flow else "Request-derived JavaScript/TypeScript input reaches an HTML response through Aletheore's resolved cross-file call graph; escape for HTML or sanitize markup with a maintained context-aware sanitizer."
+                            if xss_flow else "Request-derived JavaScript/TypeScript input reaches a redirect destination through Aletheore's resolved cross-file call graph; accept only local paths or validate against an explicit origin allowlist."
+                            if redirect_flow else "Request-derived JavaScript/TypeScript input reaches dynamic template source through Aletheore's resolved cross-file call graph; keep the template static and pass input as escaped context data."
+                            if template_flow else "Client-controlled JSON structure reaches a document database query through Aletheore's resolved cross-file call graph; build query operators server-side and validate scalar values."
+                            if nosql_flow else "Request-derived JavaScript/TypeScript input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters."
+                        ),
+                        "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(path),
+                    })
+            for edge in outgoing.get(current.key, ()):
+                target = by_key.get((edge.callee_file, edge.callee))
+                if target is None or target.line != edge.callee_line:
+                    continue
+                call = _edge_call(current, edge)
+                if call is None:
+                    continue
+                tainted = _js_tainted_names_at(current, set(seeds), call.start_byte, fx["general"])
+                html_tainted = _js_html_tainted_names_at(current, set(html_seeds), call.start_byte, fx["html"])
+                structured_names = _js_structured_names_at(current, set(structured_seeds), call.start_byte, fx["structured"])
+                transferred = flow.transfer(current, call, target, tainted, models["general"])
+                html_transferred = flow.transfer(current, call, target, html_tainted, models["html"])
+                structured_transferred = flow.transfer(current, call, target, structured_names, models["structured"])
+                if transferred:
+                    pending.append((target, frozenset(transferred), frozenset(html_transferred), frozenset(structured_transferred), (*path, {"file": current.path, "line": edge.line, "callee": edge.callee})))
+        if len(states_seen) >= _MAX_FLOW_STATES:
+            skipped.append({"reason": f"JavaScript/TypeScript graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
+            break
+    return findings, skipped

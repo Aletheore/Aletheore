@@ -1,0 +1,127 @@
+import pytest
+
+from aletheore.static_analysis.graph_taint_models import (
+    is_html_sanitizer,
+    is_ldap_filter_sanitizer,
+    is_numeric_sanitizer,
+    is_path_containment_guard,
+    is_path_sanitizer,
+    is_sql_output_sanitizer,
+    is_structured_json_source,
+    request_source_text,
+)
+
+
+@pytest.mark.parametrize(
+    ("language", "framework", "source"),
+    [
+        ("python", "flask", "request.view_args['id']"),
+        ("python", "django", "request.GET['id']"),
+        ("python", "fastapi", "request.path_params['id']"),
+        ("javascript", "express", "req.params.id"),
+        ("javascript", "nestjs", "@Query('id') id: string"),
+        ("typescript", "koa", "ctx.request.body"),
+        ("javascript", "nextjs", "request.nextUrl.searchParams"),
+        ("javascript", "browser", "window.location.search"),
+        ("javascript", "browser", "document.referrer"),
+        ("java", "spring", "@RequestParam String id"),
+        ("java", "servlet", "request.getParameter(\"id\")"),
+        ("csharp", "aspnet", "[FromQuery] string id"),
+        ("go", "gin", "c.Query(\"id\")"),
+        ("go", "net_http", "r.URL.Query()"),
+        ("php", "common", "$_GET['id']"),
+        ("ruby", "rails", "params[:id]"),
+        ("rust", "axum", "Query(id): Query<Item>"),
+        ("kotlin", "ktor", "call.request.queryParameters"),
+        ("swift", "vapor", "req.query"),
+        ("swift", "common", "@Query(\"id\") var id: String"),
+        ("c", "common", "recv(fd, buffer, size, 0)"),
+        ("cpp", "common", "std::getenv(\"INPUT\")"),
+        ("cpp", "common", "std::getline(std::cin, input)"),
+        ("cpp", "common", "std::cin.getline(input, sizeof(input))"),
+        ("c", "common", "getline(&line, &capacity, stdin)"),
+    ],
+)
+def test_shared_framework_models_recognize_request_sources(language, framework, source):
+    assert request_source_text(language, source, framework)
+    assert request_source_text(language, source)
+
+
+@pytest.mark.parametrize(
+    ("language", "name", "receiver", "expected"),
+    [
+        ("python", "int", "", True),
+        ("javascript", "parseInt", "", True),
+        ("java", "parseInt", "Integer", True),
+        ("java", "parseInt", "UntrustedHelper", False),
+        ("csharp", "Parse", "int", True),
+        ("go", "ParseInt", "strconv", True),
+        ("ruby", "to_i", "", False),
+    ],
+)
+def test_shared_numeric_sanitizer_models_are_language_scoped(language, name, receiver, expected):
+    assert is_numeric_sanitizer(language, name, receiver) is expected
+
+
+@pytest.mark.parametrize("name", ["safe_join", "secure_filename", "relative_to"])
+def test_shared_python_path_sanitizer_models(name):
+    assert is_path_sanitizer("python", name)
+
+
+@pytest.mark.parametrize("name", ["escape_filter_chars", "ldap.filter.escape_filter_chars"])
+def test_shared_python_ldap_filter_sanitizer_model(name):
+    assert is_ldap_filter_sanitizer("python", name)
+
+
+@pytest.mark.parametrize("source", ["request.json", "request.get_json()", "req.get_json(force=True)"])
+def test_shared_structured_json_source_model(source):
+    assert is_structured_json_source("python", source)
+
+
+@pytest.mark.parametrize("source", ["req.body", "request.query", "ctx.request.body"])
+def test_shared_javascript_structured_json_source_model(source):
+    assert is_structured_json_source("javascript", source)
+
+
+def test_shared_structured_json_source_model_excludes_scalar_query_values():
+    assert not is_structured_json_source("python", 'request.args.get("name")')
+    assert not is_structured_json_source("python", 'request.json["name"]')
+    assert not is_structured_json_source("javascript", "req.body.name")
+
+
+def test_unknown_path_helper_is_not_a_sanitizer():
+    assert not is_path_sanitizer("python", "normalize")
+
+
+def test_c_sql_output_sanitizer_is_shared_and_language_scoped():
+    assert is_sql_output_sanitizer("c", "mysql_real_escape_string")
+    assert is_sql_output_sanitizer("cpp", "MYSQL_REAL_ESCAPE_STRING")
+    assert not is_sql_output_sanitizer("python", "mysql_real_escape_string")
+
+
+def test_html_sanitizer_model_is_exact_and_language_scoped():
+    assert is_html_sanitizer("javascript", "DOMPurify.sanitize")
+    assert is_html_sanitizer("go", "template.HTMLEscapeString")
+    assert is_html_sanitizer("go", "html.EscapeString")
+    assert is_html_sanitizer("java", "org.owasp.encoder.Encode.forHtml")
+    assert is_html_sanitizer("java", "org.springframework.web.util.HtmlUtils.htmlEscape")
+    assert is_html_sanitizer("java", "org.apache.commons.lang.StringEscapeUtils.escapeHtml")
+    assert is_html_sanitizer("csharp", "System.Net.WebUtility.HtmlEncode")
+    assert not is_html_sanitizer("javascript", "sanitize")
+    assert not is_html_sanitizer("python", "DOMPurify.sanitize")
+    assert is_html_sanitizer("python", "html.escape")
+    assert is_html_sanitizer("python", "django.utils.html.escape")
+    assert not is_html_sanitizer("python", "escape")
+    assert is_html_sanitizer("php", "htmlspecialchars")
+    assert is_html_sanitizer("php", "htmlentities")
+    assert is_html_sanitizer("ruby", "CGI.escapeHTML")
+    assert is_html_sanitizer("ruby", "ERB::Util.html_escape")
+    assert is_html_sanitizer("rust", "html_escape::encode_text")
+    assert is_html_sanitizer("rust", "ammonia::clean")
+    assert is_html_sanitizer("kotlin", "Jsoup.clean")
+    assert is_html_sanitizer("swift", "SwiftSoup.clean")
+
+
+@pytest.mark.parametrize("name", ["is_relative_to", "commonpath"])
+def test_shared_python_path_containment_guard_models(name):
+    assert is_path_containment_guard("python", name)

@@ -192,20 +192,25 @@ def test_hash_memo_holds_one_entry_per_file(repo):
     assert list(file_cache._hash_memo) == [str(target)]
 
 
-def test_hash_read_is_bounded_and_oversize_is_recorded(repo):
-    from aletheore.safe_io import collect_unreadable, reset_unreadable
+def test_large_file_hash_is_cached_without_a_size_cap(repo):
+    target = repo / "large.py"
+    target.write_bytes(b"x" * (3 * 1024 * 1024 + 17))
+    calls = []
 
-    target = repo / "oversized.py"
-    target.write_bytes(b"x" * (file_cache._MAX_HASHED_FILE_BYTES + 17))
-    reset_unreadable()
+    def compute(jobs):
+        calls.append([relative for _path, relative in jobs])
+        return ["large-file-result" for _path, _relative in jobs]
 
-    assert file_cache._hash_one(target) is None
-    assert collect_unreadable(repo) == [
-        {
-            "path": "oversized.py",
-            "reason": f"file exceeds {file_cache._MAX_HASHED_FILE_BYTES}-byte read limit",
-        }
-    ]
+    first = file_cache.cached_per_file(
+        repo, "large-file-test", "v1", [(target, "large.py")], compute
+    )
+    second = file_cache.cached_per_file(
+        repo, "large-file-test", "v1", [(target, "large.py")], compute
+    )
+
+    assert file_cache._hash_one(target) is not None
+    assert first == second == ["large-file-result"]
+    assert calls == [["large.py"]]
 
 
 def test_hash_memo_is_bounded_and_evicts_oldest_first(repo, monkeypatch):

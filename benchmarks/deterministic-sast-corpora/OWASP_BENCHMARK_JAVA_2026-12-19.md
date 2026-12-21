@@ -460,25 +460,101 @@ CWE-89: 93.0% precision, 83.5% recall, 92.7% specificity, and 87.98% F1. All
 result comes from the same pinned, inspected development corpus; it is not
 held-out precision and does not qualify the rule for promotion.
 
+## Current 477-rule custom-catalog replay — PR head `d671a1d8d` (2026-12-21)
+
+The pinned benchmark checkout remained at `86d670ff5ef683a73ba81926c7ba69412e77d364` with the unchanged Benchmark 1.2 labels (SHA-256 `1809f6a690c6cf7dd6685df6ebe2eef8fe3ca93d19a7ca0ce45987ca4f5d78e1`). The current catalog contains 477 rules. It was compiled through Aletheore's shared taint-model materializer (compiled configuration digest `b5c63520baaa528ba43b41272fbeabaf04de34c5a1867d3d6756434a3b0466f6`) and scanned with Semgrep OSS 1.177.0, four jobs, a 10-second rule timeout, a three-timeout threshold, and uncapped target size. The scan covered 2,740 Java files, ran 80 applicable custom rules (42 Java-specific and 38 multi-language), and produced 2,813 findings with zero scan errors and zero skipped rules. The benchmark application was not built or executed.
+
+Raw scan JSON SHA-256: `f245a81cd2d93dc6a59f66eb67f223d10c1b7284179afdc16563e4ecf4e238ff`.
+
+| Case-level outcome | Raw custom rules | After production Java constant-branch filter |
+| --- | ---: | ---: |
+| True positives | 630 | 630 |
+| False positives | 407 | 270 |
+| False negatives | 702 | 702 |
+| True negatives | 875 | 1,012 |
+| Precision | 60.8% | 70.0% |
+| Recall | 47.3% | 47.3% |
+| Specificity | 68.3% | 78.9% |
+| F1 | 53.2% | 56.5% |
+
+The production filter removed 137 `sql-injection-java-hint` findings whose only local input was proven to come from a constant-dead Java branch. It preserved all 227 SQL vulnerable-case matches and removed all 137 SQL safe-case alerts:
+
+| CWE-89 result | Raw custom rules | After production filter |
+| --- | ---: | ---: |
+| True positives | 227 | 227 |
+| False positives | 137 | 0 |
+| False negatives | 45 | 45 |
+| True negatives | 95 | 232 |
+| Precision | 62.4% | 100.0% |
+| Recall | 83.5% | 83.5% |
+
+The filtered scan JSON SHA-256 is `3b4c3f02daafa01cb0fccd735c57483eb131f00b5de9e3fc28d59656f11c6636`; filtered score JSON SHA-256 is `1f6d429bb250c8bcf69abedf4559e55774fd6b72762baf753e7a64a8ddf7726b`. The other currently comparable classes still have substantial planted safe-case alerts, notably CWE-79 (119), CWE-78 (49), CWE-22 (44), and CWE-90 (18). These are concrete rule-quality follow-ups, not promotion evidence.
+
+This scan uses the same planted benchmark that informed previous rule work, so it is development evidence only. Its overall score aggregates ten catalog-supported CWEs and cannot establish customer-repository precision. All rules remain hints unless independently reviewed on held-out repositories.
+
+### Shared Java HTML-sanitizer model follow-up — PR head `9da034319` (2026-12-21)
+
+Added the exact fully qualified `org.apache.commons.lang.StringEscapeUtils.escapeHtml(...)` form to the shared Java HTML-encoder model consumed by Semgrep rule materialization and Aletheore's native runtime sanitizer lookup. The safe Java fixture now covers this legacy API alongside `Encode.forHtml`. The model/materializer fixture suites passed 65 tests.
+
+The same pinned benchmark replay kept Semgrep 1.177.0, 477 custom rules, 80 applicable rules, four jobs, a 10-second per-rule timeout, a three-timeout threshold, and uncapped target size. It scanned 2,740 Java files, emitted 2,803 findings, and reported zero errors and zero skipped rules. The updated compiled configuration digest is `ba17ad20026c769fb8cb9d2be4b35496ff590fa4e1ed4e39affb9ef063870b6b`.
+
+| Case-level outcome | Raw custom rules | After production Java constant-branch filter |
+| --- | ---: | ---: |
+| True positives | 630 | 630 |
+| False positives | 403 | 266 |
+| False negatives | 702 | 702 |
+| True negatives | 879 | 1,016 |
+| Precision | 61.0% | 70.3% |
+| Recall | 47.3% | 47.3% |
+| Specificity | 68.6% | 79.3% |
+
+The CWE-79 slice improved from 207 TP / 119 FP / 39 FN / 90 TN to 207 / 115 / 39 / 94: precision rose from 63.5% to 64.3%, with 84.1% recall unchanged. Four safe-case labels no longer alert after adding the direct sanitizer model. The CWE-89 result is unchanged by this sanitizer addition; the production constant-branch filter still changes it from 227 TP / 137 FP / 45 FN / 95 TN to 227 / 0 / 45 / 232.
+
+Updated raw scan JSON SHA-256: `7b6f19487c299325b9073b7dfb3c42fa983f9bba9712492389f33843f8259898`. Filtered scan JSON SHA-256: `2f6686b18c6c79e03639202d2bcc8f20b68cf83b68ff4b67cf0abbf29b9e3e9f`. Raw and filtered score JSON SHA-256 values: `76f98a69675c89ae215958e080ab4e57e026a4c1586f1936f22aa82855d3f3a3` and `2c9a4dcdd06eb52b956bfb83b831432c1d86f0183a54f4e3889fab4b08219b3f`.
+
+Other Java XSS safe cases remain because their sanitizer executes in a separate helper method. This single-function model does not claim interprocedural sanitizer verification. The replay is development evidence on the same inspected planted benchmark, not held-out precision evidence.
+
 ## Limits
 
 This is a controlled, planted benchmark, not a representative production-repository precision score. Its labels are per test case and CWE; a case-level label cannot establish that every individual alert on a vulnerable file is exploitable. Results for other CWEs, rules without CWE metadata, and non-security checks were excluded rather than guessed. The revised cookie rule was changed after inspecting this benchmark's safe cases, so the revised score is development evidence, not a held-out result. The precision target in the backlog still requires manually reviewed hits from public repositories; this score does not meet or claim that target.
 
 ## Reproduction
 
-Fetch the pinned upstream checkout outside the repository, then run Semgrep statically over its Java test source directory. For this environment, use its configured CA bundle if the default trust store is empty:
+Fetch the pinned upstream checkout outside the repository, then materialize the current rules before running Semgrep statically over its Java test source directory. Directly passing `semgrep_rules/` is invalid because the shared taint references are not Semgrep's native rule schema. For this environment, use an available CA bundle and a writable Semgrep log path:
 
 ```sh
+PYTHONPATH=src python -c 'from pathlib import Path; from aletheore.static_analysis.taint_models import materialize_semgrep_rules; print(materialize_semgrep_rules(Path("src/aletheore/static_analysis/semgrep_rules"), Path("src/aletheore/static_analysis/taint_models.yaml")))' \
+  > /tmp/aletheore-materialized-rules-path
+RULES_DIR="$(cat /tmp/aletheore-materialized-rules-path)"
+SEMGREP_LOG_FILE=/tmp/aletheore-semgrep.log \
 SSL_CERT_FILE=/path/to/ca-bundle.pem \
 SEMGREP_ENABLE_VERSION_CHECK=0 \
 semgrep scan \
-  --config src/aletheore/static_analysis/semgrep_rules \
-  --metrics=off --disable-version-check --timeout 10 --json \
+  --config "$RULES_DIR" \
+  --metrics=off --disable-version-check --timeout 10 --timeout-threshold 3 \
+  --jobs 4 --max-target-bytes 0 --json \
   /path/to/BenchmarkJava/src/main/java/org/owasp/benchmark/testcode \
   > /tmp/aletheore-owasp-semgrep.json
 
+PYTHONPATH=src python - <<'PY'
+import json
+from pathlib import Path
+from aletheore.static_analysis.semgrep_scanner import _filter_proven_dead_java_sql_findings
+
+scan_path = Path("/tmp/aletheore-owasp-semgrep.json")
+repo_path = Path("/path/to/BenchmarkJava")
+payload = json.loads(scan_path.read_text(encoding="utf-8"))
+payload["results"] = _filter_proven_dead_java_sql_findings(payload.get("results") or [], repo_path)
+Path("/tmp/aletheore-owasp-semgrep-filtered.json").write_text(json.dumps(payload), encoding="utf-8")
+PY
+
 python benchmarks/deterministic-sast-corpora/score_owasp_semgrep_json.py \
   /tmp/aletheore-owasp-semgrep.json \
+  /path/to/BenchmarkJava/expectedresults-1.2.csv \
+  --rules-dir src/aletheore/static_analysis/semgrep_rules
+
+python benchmarks/deterministic-sast-corpora/score_owasp_semgrep_json.py \
+  /tmp/aletheore-owasp-semgrep-filtered.json \
   /path/to/BenchmarkJava/expectedresults-1.2.csv \
   --rules-dir src/aletheore/static_analysis/semgrep_rules
 ```
@@ -488,3 +564,70 @@ security rule are eligible for case-level classification. Cases for CWEs
 outside that catalog are reported as unscorable and do not inflate false
 negatives. Without `--rules-dir`, the scorer retains the historical
 finding-level and unique-pair metrics and sets `case_level` to `null`.
+
+## Current 478-rule custom-catalog replay — PR head `fd6b4e6ef` (2026-12-21)
+
+The pinned BenchmarkJava checkout remains at `86d670ff5ef683a73ba81926c7ba69412e77d364`, with 2,740 labeled cases and the unchanged Benchmark 1.2 label file (SHA-256 `1809f6a690c6cf7dd6685df6ebe2eef8fe3ca93d19a7ca0ce45987ca4f5d78e1`). The scanner catalog at PR head `fd6b4e6ef` has 478 rule objects in 294 YAML files. The shared taint models materialized to configuration digest `84819efa28684e38c6546ba15fdb0f1bb3e98210ab4c6f6409f5980989ff29ed`. Semgrep OSS was 1.177.0, with four jobs, a 10-second per-rule timeout, a three-timeout threshold, and uncapped target size. The command targeted the full pinned repository tree; Semgrep scanned 5,689 targets and returned 2,825 findings, zero errors, zero fixpoint timeouts, and zero skipped rules. The benchmark application was not built or executed.
+
+Raw scan JSON SHA-256: `71cd1660341edfd09c62e2e8df2f477c25ac608a5d783610c56c2ca6f157531b`.
+
+| Case-level outcome | Raw custom rules | After production Java constant-branch filter |
+| --- | ---: | ---: |
+| True positives | 630 | 630 |
+| False positives | 403 | 266 |
+| False negatives | 702 | 702 |
+| True negatives | 879 | 1,016 |
+| Precision | 61.0% | 70.3% |
+| Recall | 47.3% | 47.3% |
+| Specificity | 68.6% | 79.3% |
+| F1 | 53.3% | 56.6% |
+
+The existing production filter removed the 137 same-file Java SQL findings whose tainted inputs are proven to originate only in a constant-dead branch. It preserved all 227 vulnerable CWE-89 cases and removed all 137 safe-case alerts:
+
+| CWE-89 result | Raw custom rules | After production filter |
+| --- | ---: | ---: |
+| True positives | 227 | 227 |
+| False positives | 137 | 0 |
+| False negatives | 45 | 45 |
+| True negatives | 95 | 232 |
+| Precision | 62.4% | 100.0% |
+| Recall | 83.5% | 83.5% |
+| Specificity | 40.9% | 100.0% |
+
+Filtered scan JSON SHA-256: `95f4ad6149e5dc12036cb06ed19d0ce3e4962b8d2d29c7067e4e94a0b7f35805`. Raw and filtered score JSON SHA-256 values: `0529183e0c56186a3be1d629945c17a530c23eabf6cb6172c62bce867492ba67` and `6d220a673bb4c77c8605efa3f3621fe12f58c23c114ad58f386b0394fc432795`.
+
+The score is exact-CWE, case-level coverage for the ten catalog-supported CWEs; 126 labeled cases with other CWEs are unscorable. The production filter changes only the SQL slice. This is a repeat on the same inspected, planted corpus, so it is current catalog-wide development evidence, not held-out precision evidence or promotion proof. It does not satisfy the backlog's manually reviewed sample of 50 real findings from public repositories.
+
+## Java LDAP constant-branch filter follow-up — 2026-12-21
+
+The existing conservative Java constant-branch proof now also recognizes
+`DirContext.search` / `InitialDirContext.search` filter arguments. The
+production post-filter applies it to `jvm-ldap-injection` results in Java;
+Kotlin findings and any parse failure or uncertain dataflow remain untouched.
+Regression coverage includes constant-dead input, live input, and the scanner
+filter's rule-ID selection.
+
+Reapplying the production filter to the unchanged 2,825-result raw catalog
+scan removed 155 findings: the existing 137 proven-dead Java SQL cases plus
+18 proven-dead Java LDAP cases. All 23 vulnerable CWE-90 cases stayed detected;
+the 18 safe-case alerts fell to zero. The CWE-90 slice moved from 23 TP / 18
+FP / 4 FN / 14 TN (56.1% precision, 85.2% recall) to 23 / 0 / 4 / 32 (100%
+precision, 85.2% recall).
+
+| Case-level outcome | SQL-only production filter | SQL + LDAP production filter |
+| --- | ---: | ---: |
+| True positives | 630 | 630 |
+| False positives | 266 | 248 |
+| False negatives | 702 | 702 |
+| True negatives | 1,016 | 1,034 |
+| Precision | 70.3% | 71.8% |
+| Recall | 47.3% | 47.3% |
+| Specificity | 79.3% | 80.7% |
+| F1 | 56.6% | 57.0% |
+
+The filtered JSON SHA-256 is
+`739adb4c3d2e7838caea021646567c70d823096e13a1ae55a89138ec67466a4d`; its
+case-level score JSON SHA-256 is
+`e618782963d0f964007a9f478d328548ff75a712182893715961bfe81fc2283e`. This is
+still a retuning of the same inspected planted corpus, not held-out precision
+evidence or rule-promotion proof.

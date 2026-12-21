@@ -187,6 +187,16 @@ def test_detects_postgres_ilike_and_standard_range_predicates(tmp_path):
     }
 
 
+def test_qualified_identifier_regex_rejects_long_ambiguous_suffix_without_backtracking():
+    import re
+
+    from aletheore.static_analysis.schema_index_scanner import _QUALIFIED_IDENT
+
+    identifier = ("__A." * 10_000) + "!"
+
+    assert re.fullmatch(_QUALIFIED_IDENT, identifier) is None
+
+
 def test_matches_functional_index_only_for_the_same_filter_expression(tmp_path):
     (tmp_path / "schema.sql").write_text(
         "CREATE TABLE users (id BIGINT, email TEXT);\n"

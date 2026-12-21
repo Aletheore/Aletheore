@@ -28,6 +28,82 @@ def test_dotnet_version_sort_uses_numeric_components():
     assert scanner._numeric_version(Path("10.0.100")) > scanner._numeric_version(Path("9.0.400"))
 
 
+def test_language_tool_scan_passes_files_above_the_old_per_file_limit(tmp_path):
+    large_source = tmp_path / "large.py"
+    large_source.write_text("# large source fixture\n" + ("x = 1\n" * 400_000), encoding="utf-8")
+
+    calls = []
+
+    def fake_run(argv, **_kwargs):
+        calls.append(argv)
+        result = MagicMock()
+        result.returncode = 0
+        result.stdout = "[]"
+        result.stderr = ""
+        return result
+
+    with patch.object(scanner.shutil, "which", side_effect=lambda name: f"/tools/{name}"), patch.object(
+        scanner.subprocess, "run", side_effect=fake_run
+    ):
+        result = scanner.check_language_tools(tmp_path)
+
+    assert result["checked"] is True
+    assert len(calls) == 2
+    assert all(str(large_source) in argv for argv in calls)
+    assert not result.get("tools_skipped")
+
+
+def test_language_tool_scan_reports_repository_inventory_limits(tmp_path):
+    for index in range(scanner._MAX_FILES + 1):
+        (tmp_path / f"module_{index:04}.py").write_text("x = 1\n", encoding="utf-8")
+
+    def fake_run(_argv, **_kwargs):
+        result = MagicMock()
+        result.returncode = 0
+        result.stdout = "[]"
+        result.stderr = ""
+        return result
+
+    with patch.object(scanner.shutil, "which", side_effect=lambda name: f"/tools/{name}"), patch.object(
+        scanner.subprocess, "run", side_effect=fake_run
+    ):
+        result = scanner.check_language_tools(tmp_path)
+
+    assert result["checked"] is True
+    assert any("inventory limit of 500 source files reached" in item for item in result["tools_skipped"])
+
+
+def test_source_inventory_reports_byte_budget_skips_and_keeps_later_small_files(tmp_path):
+    oversized = tmp_path / "a_over_budget.py"
+    oversized.write_bytes(b"x" * (scanner._MAX_TOTAL_SOURCE_BYTES + 1))
+    small = tmp_path / "z_small.py"
+    small.write_text("x = 1\n", encoding="utf-8")
+
+    inventory, skipped = scanner._source_inventory(tmp_path)
+
+    assert small in inventory["python"]
+    assert oversized not in inventory["python"]
+    assert any(
+        f"byte budget of {scanner._MAX_TOTAL_SOURCE_BYTES} exceeded" in item for item in skipped
+    )
+
+
+def test_language_tool_scan_reports_source_symlinks_as_skipped(tmp_path):
+    target = tmp_path / "outside.py"
+    target.write_text("x = 1\n", encoding="utf-8")
+    link = tmp_path / "linked.py"
+    try:
+        link.symlink_to(target)
+    except OSError:
+        import pytest
+        pytest.skip("symlinks are unavailable")
+
+    inventory, skipped = scanner._source_inventory(tmp_path)
+
+    assert target in inventory["python"]
+    assert any("linked.py: symlinked source is not passed" in item for item in skipped)
+
+
 def test_parsers_normalize_mypy_compiler_and_go_vet_diagnostics(tmp_path):
     source = tmp_path / "src" / "main.go"
     source.parent.mkdir()

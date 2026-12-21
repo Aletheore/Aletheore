@@ -1,0 +1,732 @@
+"""Bounded Aletheore-native Swift cross-file SQL candidates."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from tree_sitter import Parser
+
+from aletheore.call_edges.model import CallEdge, CallGraph
+from aletheore.safe_io import read_bytes_or_none
+from aletheore.scanner.graph import SWIFT_LANGUAGE, _iter_source_files
+from aletheore.static_analysis.graph_taint import (
+    trusted_call_edges,
+    _Function,
+    _MAX_AST_NODES_PER_FILE,
+    _MAX_CALL_EDGES,
+    _MAX_FLOW_STATES,
+    _MAX_PYTHON_FILES,
+    _SQL_LITERAL,
+    _taint_binding_name,
+    _route_parameter_names,
+    _route_functions,
+    _text,
+    _walk,
+)
+from aletheore.static_analysis.graph_taint_flow import (
+    Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx,
+)
+from aletheore.static_analysis.graph_taint_models import is_html_sanitizer, is_path_sanitizer, request_source_text
+
+_SWIFT_FUNCTIONS = {"function_declaration", "init_declaration"}
+_SWIFT_SQL_SINKS = {"execute", "query", "executeQuery", "executeUpdate", "prepare", "executeUpdate"}
+_SWIFT_HTTP_SINKS = {"data", "download", "upload", "bytes"}
+
+
+def _swift_functions(repo_path: Path):
+    indexed: dict[tuple[str, str], list[_Function]] = {}
+    skipped: list[dict] = []
+    parser = Parser(SWIFT_LANGUAGE)
+    class_index: dict[str, list[str]] = {}
+    files_seen = 0
+    for path in _iter_source_files(repo_path):
+        if path.suffix != ".swift":
+            continue
+        files_seen += 1
+        relative = path.relative_to(repo_path).as_posix()
+        if files_seen > _MAX_PYTHON_FILES:
+            skipped.append({"reason": f"Swift graph-taint pass reached its {_MAX_PYTHON_FILES}-file limit"})
+            break
+        source = read_bytes_or_none(path)
+        if source is None:
+            skipped.append({"path": relative, "reason": "Swift file was unreadable"})
+            continue
+        tree = parser.parse(source)
+        if tree.root_node.has_error:
+            skipped.append({"path": relative, "reason": "Swift file did not parse cleanly for graph-taint analysis"})
+            continue
+        if sum(1 for _ in _walk(tree.root_node)) > _MAX_AST_NODES_PER_FILE:
+            skipped.append({"path": relative, "reason": f"Swift AST exceeded its {_MAX_AST_NODES_PER_FILE}-node graph-taint limit"})
+            continue
+        for node in _walk(tree.root_node):
+            if node.type in _SWIFT_TYPE_NODES:
+                _swift_index_type(node, source, class_index)
+        for node in _walk(tree.root_node):
+            if node.type not in _SWIFT_FUNCTIONS:
+                continue
+            name = node.child_by_field_name("name")
+            if name is None and node.type != "init_declaration":
+                continue
+            owner = node.parent
+            while owner is not None and owner.type not in {"class_declaration", "struct_declaration", "enum_declaration", "protocol_declaration", "actor_declaration", "source_file"}:
+                owner = owner.parent
+            function_name = _text(source, name) if name is not None else "init"
+            if owner is not None and owner.type != "source_file":
+                owner_name = owner.child_by_field_name("name")
+                if owner_name is not None:
+                    function_name = f"{_text(source, owner_name)}.{function_name}"
+            parameters = []
+            for parameter in (child for child in node.children if child.type == "parameter"):
+                internal = parameter.child_by_field_name("name")
+                if internal is not None:
+                    parameters.append(_text(source, internal))
+            body = node.child_by_field_name("body")
+            scoped = tuple(_walk(body)) if body is not None else ()
+            fn = _Function(
+                relative, function_name, node.start_point[0] + 1, node, source, tuple(parameters),
+                tuple(sorted((item for item in scoped if item.type in {"property_declaration", "assignment"}), key=lambda item: item.start_byte)),
+                tuple(sorted((item for item in scoped if item.type == "call_expression"), key=lambda item: item.start_byte)),
+            )
+            object.__setattr__(fn, "class_index", class_index)  # shared per-load type table
+            indexed.setdefault(fn.key, []).append(fn)
+    return indexed, skipped
+
+
+def _swift_is_source(node, source: bytes) -> bool:
+    return request_source_text("swift", _text(source, node))
+
+
+def _swift_contains_base(node, source: bytes, names: set[str]) -> bool:
+    return any(item.type in {"simple_identifier", "identifier", "self_expression"} and _text(source, item) in names for item in _walk(node))
+
+
+_swift_contains = fx_contains(_swift_contains_base)
+
+
+def _swift_flows(fx, node, source: bytes, names: set[str]) -> bool:
+    if fx is None:
+        return _swift_is_source(node, source) or _swift_contains_base(node, source, names)
+    return fx.flows(node, names)
+
+
+def _swift_called_expression(call):
+    return next((item for item in call.named_children if item.type != "call_suffix"), None)
+
+
+def _swift_call_name(call, source: bytes) -> str:
+    called = _swift_called_expression(call)
+    if called is None:
+        return ""
+    identifiers = [node for node in _walk(called) if node.type in {"simple_identifier", "identifier"}]
+    return _text(source, identifiers[-1]) if identifiers else _text(source, called).rsplit(".", 1)[-1]
+
+
+def _swift_arguments(call):
+    suffix = next((item for item in call.named_children if item.type == "call_suffix"), None)
+    values = next((item for item in suffix.named_children if item.type == "value_arguments"), None) if suffix is not None else None
+    return list(values.named_children) if values is not None else []
+
+
+def _swift_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None, fx=None) -> set[str]:
+    names = set(seeds)
+    for assignment in fx_steps(function, fx):
+        if before_byte is not None and assignment.start_byte >= before_byte:
+            break
+        if fx_event(assignment, names, fx):
+            continue
+        left = assignment.child_by_field_name("left") or assignment.child_by_field_name("target")
+        right = assignment.child_by_field_name("right") or assignment.child_by_field_name("value") or assignment.child_by_field_name("result")
+        if assignment.type == "assignment" and _swift_compound(assignment, function.source):
+            if right is not None and _swift_flows(fx, right, function.source, names):
+                inner = left.named_children[0] if left is not None and left.type == "directly_assignable_expression" and left.named_children else left
+                if inner is not None and inner.type == "simple_identifier":
+                    names.add(_text(function.source, inner))
+            continue
+        if left is None or right is None:
+            continue
+        name = _taint_binding_name(left, function.source)
+        if name is None:
+            continue
+        name = _text(function.source, left)
+        if _swift_flows(fx, right, function.source, names):
+            names.add(name)
+        else:
+            names.discard(name)
+    return names
+
+
+def _swift_is_html_sanitized(node, source: bytes) -> bool:
+    return node.type == "call_expression" and is_html_sanitizer("swift", _text(source, _swift_called_expression(node)))
+
+
+def _swift_html_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None, fx=None) -> set[str]:
+    names = set(seeds)
+    for assignment in fx_steps(function, fx):
+        if before_byte is not None and assignment.start_byte >= before_byte:
+            break
+        if fx_event(assignment, names, fx):
+            continue
+        left = assignment.child_by_field_name("left") or assignment.child_by_field_name("target")
+        right = assignment.child_by_field_name("right") or assignment.child_by_field_name("value") or assignment.child_by_field_name("result")
+        if assignment.type == "assignment" and _swift_compound(assignment, function.source):
+            if right is not None and _swift_flows(fx, right, function.source, names):
+                inner = left.named_children[0] if left is not None and left.type == "directly_assignable_expression" and left.named_children else left
+                if inner is not None and inner.type == "simple_identifier":
+                    names.add(_text(function.source, inner))
+            continue
+        if left is None or right is None:
+            continue
+        name = _taint_binding_name(left, function.source)
+        if name is None:
+            continue
+        name = _text(function.source, left)
+        if _swift_is_html_sanitized(right, function.source):
+            names.discard(name)
+        elif _swift_flows(fx, right, function.source, names):
+            names.add(name)
+        else:
+            names.discard(name)
+    return names
+
+
+def _swift_is_xss_sink(function: _Function, call, tainted: set[str]) -> bool:
+    called = _swift_called_expression(call)
+    qualified = _text(function.source, called).casefold() if called is not None else ""
+    if _swift_call_name(call, function.source) != "loadHTMLString" or "webview" not in qualified:
+        return False
+    args = _swift_arguments(call)
+    if not args or _swift_is_html_sanitized(args[0], function.source):
+        return False
+    return _swift_is_source(args[0], function.source) or _swift_contains(args[0], function.source, tainted)
+
+
+def _swift_path_tainted_names_at(function: _Function, seeds: set[str], before_byte: int, fx=None) -> set[str]:
+    names = set(seeds)
+    for assignment in fx_steps(function, fx):
+        if assignment.start_byte >= before_byte:
+            break
+        if fx_event(assignment, names, fx):
+            continue
+        left = assignment.child_by_field_name("left") or assignment.child_by_field_name("target")
+        right = assignment.child_by_field_name("right") or assignment.child_by_field_name("value") or assignment.child_by_field_name("result")
+        if assignment.type == "assignment" and _swift_compound(assignment, function.source):
+            if right is not None and _swift_flows(fx, right, function.source, names):
+                inner = left.named_children[0] if left is not None and left.type == "directly_assignable_expression" and left.named_children else left
+                if inner is not None and inner.type == "simple_identifier":
+                    names.add(_text(function.source, inner))
+            continue
+        if left is None or right is None:
+            continue
+        name = _taint_binding_name(left, function.source)
+        if name is None:
+            continue
+        right_text = _text(function.source, right)
+        if right.type == "call_expression" and is_path_sanitizer("swift", _swift_call_name(right, function.source)):
+            names.discard(name)
+        elif right_text.rstrip().endswith(".lastPathComponent"):
+            names.discard(name)
+        elif _swift_flows(fx, right, function.source, names):
+            names.add(name)
+        else:
+            names.discard(name)
+    return names
+
+
+def _swift_is_path_sink(function: _Function, call, tainted: set[str]) -> bool:
+    name = _swift_call_name(call, function.source)
+    called = _swift_called_expression(call)
+    qualified = _text(function.source, called).casefold() if called is not None else ""
+    if "filemanager" not in qualified or name not in {
+        "fileexists", "contents", "contentsatpath", "removeitem", "createfile",
+        "copyitem", "moveitem", "createDirectory", "attributesofitem",
+    }:
+        return False
+    args = _swift_arguments(call)
+    return any(_swift_is_source(arg, function.source) or _swift_contains(arg, function.source, tainted) for arg in args)
+
+
+def _swift_edge_call(function: _Function, edge: CallEdge):
+    possible = []
+    for call in function.calls:
+        if call.start_point[0] + 1 != edge.line or _swift_call_name(call, function.source) != edge.callee.rsplit(".", 1)[-1]:
+            continue
+        called = _swift_called_expression(call)
+        identifiers = [item for item in _walk(called) if item.type in {"simple_identifier", "identifier"}] if called is not None else []
+        leaf = identifiers[-1] if identifiers else None
+        if edge.col and leaf is not None and leaf.start_point[1] != edge.col:
+            continue
+        possible.append(call)
+    return possible[0] if len(possible) == 1 else None
+
+
+def _swift_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
+    if _swift_call_name(call, function.source) not in _SWIFT_SQL_SINKS:
+        return False
+    args = _swift_arguments(call)
+    if not args:
+        return False
+    query = args[0]
+    if not _swift_contains(query, function.source, tainted):
+        return False
+    return any(node.type in {"line_string_literal", "multi_line_string_literal", "string_literal", "interpolated_expression"} and _SQL_LITERAL.search(_text(function.source, node)) for node in _walk(query))
+
+
+def _swift_is_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
+    if _swift_call_name(call, function.source) not in _SWIFT_HTTP_SINKS:
+        return False
+    called = _swift_called_expression(call)
+    if called is None or "URLSession" not in _text(function.source, called):
+        return False
+    args = _swift_arguments(call)
+    return bool(args) and _swift_contains(args[0], function.source, tainted)
+
+
+def _swift_is_command_sink(function: _Function, call, tainted: set[str]) -> bool:
+    if _swift_call_name(call, function.source).casefold() not in {"system", "popen"}:
+        return False
+    args = _swift_arguments(call)
+    return bool(args) and _swift_contains(args[0], function.source, tainted)
+
+
+# -- return-value and alias flow adapter ---------------------------------------
+
+_SWIFT_SCOPE_BOUNDARIES = {
+    "function_declaration", "lambda_literal", "class_declaration", "struct_declaration", "actor_declaration",
+    "enum_declaration", "init_declaration",
+}
+_SWIFT_MUTATORS = frozenset({
+    "append", "insert", "add", "push", "formUnion", "updateValue", "set", "extend", "appendString",
+    "replaceSubrange", "setValue", "addEntries",
+})
+_SWIFT_TYPE_NODES = {"class_declaration", "struct_declaration", "actor_declaration"}
+
+
+def _swift_stored_properties(owner, source: bytes) -> list[tuple[str, bool]]:
+    """(name, has default value) for each stored instance property of a type, in order."""
+    body = owner.child_by_field_name("body")
+    found = []
+    for member in body.named_children if body is not None else ():
+        if member.type != "property_declaration" or "static" in _text(source, member).split("var")[0].split("let")[0]:
+            continue
+        if any(child.type == "computed_property" for child in member.named_children):
+            continue
+        pattern = member.child_by_field_name("name")
+        names = _swift_pattern_names(pattern, source)
+        value = member.child_by_field_name("value")
+        found.extend((name, value is not None and _text(source, member).lstrip().startswith("let")) for name in names)
+    return found
+
+
+def _swift_index_type(node, source: bytes, index: dict[str, list[str]]) -> None:
+    """Memberwise-initializer fields of a struct that declares no ``init``."""
+    name = node.child_by_field_name("name")
+    body = node.child_by_field_name("body")
+    is_struct = node.type == "struct_declaration" or any(
+        child.type == "struct" or _text(source, child) == "struct" for child in node.children if not child.is_named
+    )
+    if name is None or body is None or not is_struct:
+        return
+    if any(child.type == "init_declaration" for child in body.named_children):
+        return
+    index[_text(source, name)] = [field for field, fixed in _swift_stored_properties(node, source) if not fixed]
+
+
+def _swift_owner(function: _Function):
+    owner = function.node.parent
+    while owner is not None and owner.type not in _SWIFT_TYPE_NODES:
+        owner = owner.parent
+    return owner
+
+
+def _swift_implicit_fields(function: _Function) -> frozenset[str]:
+    owner = _swift_owner(function)
+    if owner is None or any(
+        child.type == "modifiers" and "static" in _text(function.source, child) for child in function.node.children
+    ):
+        return frozenset()
+    fields = {name for name, _ in _swift_stored_properties(owner, function.source)}
+    shadowed = set(function.parameters)
+    body = function.node.child_by_field_name("body")
+    for node in _walk(body) if body is not None else ():
+        if node.type == "property_declaration":
+            shadowed.update(_swift_pattern_names(node.child_by_field_name("name"), function.source))
+    return frozenset(fields - shadowed)
+
+
+def _swift_constructor_target(call, function, by_key):
+    if call.type != "call_expression":
+        return None
+    callee = _swift_called_expression(call)
+    if callee is None or callee.type != "simple_identifier":
+        return None
+    name = _text(function.source, callee)
+    count = len(_swift_arguments(call))
+    matches = [
+        item for (_path, key), item in by_key.items()
+        if key.rsplit(".", 2)[-2:] == [name, "init"] and len(item.parameters) == count
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _swift_constructed_variable(call, source: bytes):
+    parent = call.parent
+    if parent is None:
+        return None
+    if parent.type == "property_declaration":
+        names = _swift_pattern_names(parent.child_by_field_name("name"), source)
+        return names[0] if len(names) == 1 else None
+    if parent.type == "assignment" and parent.child_by_field_name("result") == call:
+        target = parent.child_by_field_name("target")
+        inner = target.named_children[0] if target is not None and target.type == "directly_assignable_expression" and target.named_children else target
+        return _swift_path(inner, source) if inner is not None else None
+    return None
+
+
+def _swift_constructor_fields(call, function) -> dict:
+    if call.type != "call_expression":
+        return {}
+    callee = _swift_called_expression(call)
+    index = getattr(function, "class_index", None)
+    if callee is None or callee.type != "simple_identifier" or not index:
+        return {}
+    fields = index.get(_text(function.source, callee))
+    if not fields:
+        return {}
+    found = {}
+    for position, argument in enumerate(_swift_arguments(call)):
+        label = argument.child_by_field_name("name")
+        value = argument.child_by_field_name("value") or (argument.named_children[-1] if argument.named_children else argument)
+        field = _text(function.source, label).rstrip(":") if label is not None else (fields[position] if position < len(fields) else "")
+        if field in fields:
+            found[field] = value
+    return found
+
+
+_swift_path = make_path_of({"navigation_expression"}, {"simple_identifier", "self_expression"})
+_swift_base = make_base_of(
+    {"simple_identifier", "self_expression"},
+    {"navigation_expression": "target", "call_expression": None, "directly_assignable_expression": None,
+     "prefix_expression": "target", "parenthesized_expression": None, "postfix_expression": None,
+     "try_expression": None, "await_expression": None},
+    path_of=_swift_path,
+)
+
+
+def _walk_swift_scope(node):
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        yield current
+        if current is not node and current.type in _SWIFT_SCOPE_BOUNDARIES:
+            continue
+        stack.extend(reversed(current.named_children))
+
+
+def _swift_call_parts(call, source: bytes):
+    if call.type != "call_expression":
+        return "", None
+    called = _swift_called_expression(call)
+    if called is not None and called.type == "navigation_expression":
+        return _swift_call_name(call, source), called.child_by_field_name("target")
+    return _swift_call_name(call, source), None
+
+
+def _swift_adapter_arguments(call):
+    positional = []
+    for argument in _swift_arguments(call):
+        value = argument.child_by_field_name("value")
+        positional.append(value if value is not None else (argument.named_children[-1] if argument.named_children else argument))
+    return positional, {}
+
+
+def _swift_body_statements(function: _Function):
+    body = function.node.child_by_field_name("body")
+    if body is None:
+        return None, []
+    statements = next((child for child in body.named_children if child.type == "statements"), None)
+    return body, list(statements.named_children) if statements is not None else []
+
+
+def _swift_return_expressions(function: _Function):
+    body, statements = _swift_body_statements(function)
+    if body is None:
+        return None
+    expressions = []
+    for node in _walk_swift_scope(body):
+        if node.type == "control_transfer_statement" and _text(function.source, node).lstrip().startswith("return"):
+            result = node.child_by_field_name("result")
+            if result is not None:
+                expressions.append(result)
+    returns_value = any(child.type == "->" for child in function.node.children)
+    if returns_value and len(statements) == 1:
+        only = statements[0]
+        if only.type not in {
+            "property_declaration", "assignment", "control_transfer_statement", "for_statement", "while_statement",
+            "if_statement", "guard_statement", "switch_statement", "do_statement",
+        }:
+            expressions.append(only)
+    return expressions
+
+
+def _swift_pattern_names(node, source: bytes) -> list[str]:
+    if node is None:
+        return []
+    if node.type == "simple_identifier":
+        return [_text(source, node)]
+    if node.type == "pattern":
+        bound = node.child_by_field_name("bound_identifier")
+        if bound is not None:
+            return [_text(source, bound)]
+        names: list[str] = []
+        for child in node.named_children:
+            names.extend(_swift_pattern_names(child, source))
+        return names
+    return []
+
+
+def _swift_assignment_parts(node, source: bytes):
+    target, result = node.child_by_field_name("target"), node.child_by_field_name("result")
+    return target, result
+
+
+def _swift_compound(node, source: bytes) -> bool:
+    target, result = _swift_assignment_parts(node, source)
+    if target is None or result is None:
+        return False
+    return source[target.end_byte:result.start_byte].decode("utf-8", errors="replace").strip() != "="
+
+
+def _swift_store_targets(target, source: bytes) -> list[tuple[str, bool]]:
+    inner = target.named_children[0] if target.type == "directly_assignable_expression" and target.named_children else target
+    if inner.type == "simple_identifier":
+        return [(_text(source, inner), False)]
+    if inner.type == "navigation_expression":
+        path = _swift_path(inner, source)
+        if path is not None:
+            return [(path, True)]
+    base = _swift_base(inner, source)
+    return [(base, False)] if base else []
+
+
+def _swift_bindings(function: _Function) -> list[Binding]:
+    body = function.node.child_by_field_name("body")
+    if body is None:
+        return []
+    source = function.source
+    found: list[Binding] = []
+    for node in _walk_swift_scope(body):
+        kind = node.type
+        if kind == "property_declaration":
+            pattern, value = node.child_by_field_name("name"), node.child_by_field_name("value")
+            if pattern is not None and value is not None:
+                names = _swift_pattern_names(pattern, source)
+                if names:
+                    found.append(Binding(node.start_byte, tuple(names), (value,), strong=len(names) == 1))
+        elif kind == "assignment":
+            target, result = _swift_assignment_parts(node, source)
+            if target is None or result is None:
+                continue
+            compound = _swift_compound(node, source)
+            targets = _swift_store_targets(target, source)
+            if targets:
+                strong = not compound and len(targets) == 1 and targets[0][1]
+                found.append(Binding(node.start_byte, tuple(name for name, _ in targets), (result,), strong=strong))
+        elif kind == "for_statement":
+            item, collection = node.child_by_field_name("item"), node.child_by_field_name("collection")
+            if item is not None and collection is not None:
+                names = _swift_pattern_names(item, source)
+                if names:
+                    found.append(Binding(node.start_byte, tuple(names), (collection,)))
+        elif kind in {"if_statement", "guard_statement", "while_statement"}:
+            children = list(node.named_children)
+            for index, child in enumerate(children):
+                if child.type == "value_binding_pattern" and index + 2 < len(children):
+                    bound, value = children[index + 1], children[index + 2]
+                    if bound.type == "simple_identifier":
+                        found.append(Binding(node.start_byte, (_text(source, bound),), (value,)))
+    return found
+
+
+def _swift_plain_targets(function: _Function) -> frozenset[str]:
+    names = set()
+    for item in function.assignments:
+        if item.type != "assignment" or _swift_compound(item, function.source):
+            continue
+        target = item.child_by_field_name("target")
+        inner = target.named_children[0] if target is not None and target.type == "directly_assignable_expression" and target.named_children else target
+        if inner is not None and inner.type == "simple_identifier":
+            names.add(_text(function.source, inner))
+    return frozenset(names)
+
+
+def _swift_reference_parameters(function: _Function) -> frozenset[str]:
+    found = set()
+    for parameter in (child for child in function.node.children if child.type == "parameter"):
+        name = parameter.child_by_field_name("name")
+        if name is not None and "inout" in _text(function.source, parameter):
+            found.add(_text(function.source, name))
+    return frozenset(found)
+
+
+def _swift_resolve(edge: CallEdge, by_key: dict):
+    target = by_key.get((edge.callee_file, edge.callee))
+    if target is None:
+        matches = [item for (path, name), item in by_key.items() if path == edge.callee_file and name.rsplit(".", 1)[-1] == edge.callee.rsplit(".", 1)[-1]]
+        target = matches[0] if len(matches) == 1 else None
+    return target
+
+
+_SWIFT_ADAPTER = LanguageAdapter(
+    language="swift",
+    walk_scope=_walk_swift_scope,
+    return_expressions=_swift_return_expressions,
+    arguments=lambda call, source: _swift_adapter_arguments(call),
+    edge_call=lambda function, edge: _swift_edge_call(function, edge),
+    bindings=_swift_bindings,
+    call_parts=_swift_call_parts,
+    path_types=frozenset({"navigation_expression"}),
+    identifier_types=frozenset({"simple_identifier", "self_expression"}),
+    mutators=_SWIFT_MUTATORS,
+    state_pattern=re.compile(r"\bself\b"),
+    this_names=frozenset({"self"}),
+    state_reads=True,
+    implicit_fields=_swift_implicit_fields,
+    constructor_target=_swift_constructor_target,
+    constructed_variable=_swift_constructed_variable,
+    constructor_fields=_swift_constructor_fields,
+    path_of=_swift_path,
+    base_of=_swift_base,
+    resolve_target=_swift_resolve,
+    plain_targets=_swift_plain_targets,
+    reference_parameters=_swift_reference_parameters,
+    transparent_types=frozenset({"prefix_expression", "parenthesized_expression"}),
+)
+
+
+def _swift_path_clean(node, source: bytes) -> bool:
+    if node.type == "navigation_expression":
+        return _text(source, node).rstrip().endswith(".lastPathComponent")
+    return node.type == "call_expression" and is_path_sanitizer("swift", _swift_call_name(node, source))
+
+
+def _swift_models() -> dict[str, ClassModel]:
+    return {
+        "general": ClassModel("general", _swift_tainted_names_at, _swift_is_source, _swift_contains_base, lambda node, source: False),
+        "html": ClassModel("html", _swift_html_tainted_names_at, _swift_is_source, _swift_contains_base, _swift_is_html_sanitized),
+        "path": ClassModel("path", _swift_path_tainted_names_at, _swift_is_source, _swift_contains_base, _swift_path_clean),
+    }
+
+
+def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, endpoints: list[dict]) -> tuple[list[dict], list[dict]]:
+    if call_graph is None:
+        return [], [{"reason": "Aletheore call graph is unavailable for Swift graph-taint analysis"}]
+    if "swift" in set(getattr(call_graph, "failed_languages", ())):
+        return [], [{"reason": "Aletheore Swift call-graph extraction failed"}]
+    edges = trusted_call_edges(call_graph)
+    if len(edges) > _MAX_CALL_EDGES:
+        return [], [{"reason": f"Swift graph-taint pass exceeded its {_MAX_CALL_EDGES}-edge limit"}]
+    functions, skipped = _swift_functions(repo_path)
+    unique = {key: values[0] for key, values in functions.items() if len(values) == 1}
+    outgoing: dict[tuple[str, str], list[CallEdge]] = {}
+    for edge in edges:
+        outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
+    models = _swift_models()
+    flow = Flow(_SWIFT_ADAPTER, unique, outgoing, models)
+    findings: list[dict] = []
+    seen = set()
+    states_seen = set()
+    for root in _route_functions(functions, endpoints):
+        body = root.node.child_by_field_name("body")
+        sources = [node for node in _walk(body) if node.type in {"call_expression", "navigation_expression", "simple_identifier"} and _swift_is_source(node, root.source)] if body is not None else []
+        route_params = _route_parameter_names(root, endpoints)
+        annotated = set()
+        for parameter in (child for child in root.node.children if child.type == "parameter"):
+            name = parameter.child_by_field_name("name")
+            if name is not None and request_source_text("swift", _text(root.source, parameter)):
+                annotated.add(_text(root.source, name))
+        seeds = route_params | annotated
+        returned_sources = flow.returned_sources(root)
+        if not sources and not seeds and not returned_sources:
+            continue
+        source_line = min((node.start_point[0] + 1 for node in sources), default=root.line)
+        flow_source_file = root.path
+        if not sources and not seeds and returned_sources:
+            flow_source_file = returned_sources[0].source_file or root.path
+            source_line = returned_sources[0].source_line or root.line
+        pending: list[tuple[_Function, frozenset[str], frozenset[str], tuple[dict, ...]]] = [
+            (root, frozenset(seeds), frozenset(seeds), ())
+        ]
+        while pending and len(states_seen) < _MAX_FLOW_STATES:
+            current, seed_names, html_seed_names, hops = pending.pop()
+            fx = {name: flow.effects(current, model) for name, model in models.items()}
+            state = (current.key, seed_names, html_seed_names, root.path, source_line)
+            if state in states_seen:
+                continue
+            states_seen.add(state)
+            if current.path != root.path or any(hop["file"] != root.path for hop in hops):
+                for sink in current.calls:
+                    tainted = _swift_tainted_names_at(current, set(seed_names), sink.start_byte, fx["general"])
+                    html_tainted = _swift_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"])
+                    with use_fx(fx["general"]):
+                        sql_flow = _swift_is_sql_sink(current, sink, tainted)
+                        ssrf_flow = _swift_is_ssrf_sink(current, sink, tainted)
+                        command_flow = _swift_is_command_sink(current, sink, tainted)
+                    path_tainted = _swift_path_tainted_names_at(current, set(seed_names), sink.start_byte, fx["path"])
+                    with use_fx(fx["path"]):
+                        path_flow = _swift_is_path_sink(current, sink, path_tainted)
+                    with use_fx(fx["html"]):
+                        xss_flow = _swift_is_xss_sink(current, sink, html_tainted)
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow:
+                        continue
+                    line = sink.start_point[0] + 1
+                    rule_id = (
+                        "swift-graph-cross-file-ssrf" if ssrf_flow else
+                        "swift-graph-cross-file-command-injection" if command_flow else
+                        "swift-graph-cross-file-path-traversal" if path_flow else
+                        "swift-graph-cross-file-reflected-xss" if xss_flow else
+                        "swift-graph-cross-file-sql-injection"
+                    )
+                    identity = (current.path, line, root.path, source_line, rule_id)
+                    if identity in seen:
+                        continue
+                    seen.add(identity)
+                    findings.append({
+                        "tool": "aletheore_graph", "rule_id": rule_id,
+                        "rule_name": (
+                            "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
+                            if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
+                            if command_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
+                            if path_flow else "Request input may reach a WebKit HTML rendering sink through a resolved cross-file call path"
+                            if xss_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                        ),
+                        "severity": "info", "type": "vulnerability", "category": "security",
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-89"],
+                        "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
+                        "request_input_flow": True, "path": current.path, "line": line,
+                        "message": (
+                            "Request-derived Swift input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
+                            if ssrf_flow else "Request-derived Swift input reaches a shell command through Aletheore's resolved cross-file call graph; avoid system/popen or use fixed command arguments."
+                            if command_flow else "Request-derived Swift input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
+                            if path_flow else "Request-derived Swift input reaches WKWebView.loadHTMLString through Aletheore's resolved cross-file call graph; escape it or sanitize markup first."
+                            if xss_flow else "Request-derived Swift input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
+                        ),
+                        "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
+                    })
+            for edge in outgoing.get(current.key, ()):
+                target = _swift_resolve(edge, unique)
+                if target is None or target.line != edge.callee_line:
+                    continue
+                call = _swift_edge_call(current, edge)
+                if call is None:
+                    continue
+                tainted = _swift_tainted_names_at(current, set(seed_names), call.start_byte, fx["general"])
+                html_tainted = _swift_html_tainted_names_at(current, set(html_seed_names), call.start_byte, fx["html"])
+                transferred = flow.transfer(current, call, target, tainted, models["general"])
+                html_transferred = flow.transfer(current, call, target, html_tainted, models["html"])
+                if transferred:
+                    pending.append((target, frozenset(transferred), frozenset(html_transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
+        if len(states_seen) >= _MAX_FLOW_STATES:
+            skipped.append({"reason": f"Swift graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
+            break
+    return findings, skipped

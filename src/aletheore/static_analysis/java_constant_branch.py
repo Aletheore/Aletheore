@@ -293,7 +293,7 @@ def _sink_variables(method: Node, source: bytes, line: int) -> set[str]:
             "execute", "executeQuery", "executeUpdate", "executeBatch", "addBatch",
             "prepareStatement", "prepareCall", "batchUpdate", "query", "queryForObject",
             "queryForList", "queryForMap", "queryForRowSet", "queryForLong", "queryForInt",
-            "update", "createNativeQuery", "createQuery",
+            "update", "createNativeQuery", "createQuery", "search",
         }:
             continue
         arguments = node.child_by_field_name("arguments")
@@ -854,7 +854,7 @@ def _helper_returns_safe_literal_map_value(helper: Node, source: bytes, seeded_n
 
 
 def finding_uses_only_proven_dead_java_input(path: Path, line: int) -> bool:
-    """Return true when a Java SQL finding is proven independent of its input."""
+    """Return true when supported Java SQL/LDAP sinks are independent of their input."""
     try:
         source = Path(path).read_bytes()
     except OSError:

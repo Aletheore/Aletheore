@@ -949,6 +949,24 @@ def scan_repository(
             "findings": [],
         }
 
+    if vulnerabilities_data.get("checked") and vulnerabilities_data.get("findings"):
+        try:
+            from .sca_reachability import annotate_sca_reachability
+
+            annotate_sca_reachability(
+                vulnerabilities_data,
+                repo_path,
+                uncapped_graph,
+                api_endpoints_data.get("endpoints", []),
+            )
+        except Exception as exc:  # noqa: BLE001 - reachability enriches but never blocks package advisories
+            for finding in vulnerabilities_data.get("findings", []):
+                if isinstance(finding, dict):
+                    finding.setdefault("reachability", {
+                        "status": "unknown",
+                        "basis": f"SCA symbol reachability failed: {type(exc).__name__}",
+                    })
+
     if check_licenses:
         report("Checking dependency licenses (one registry lookup per pinned dependency)")
         if overlap.started("licenses"):
@@ -1081,7 +1099,11 @@ def scan_repository(
     if check_static_analysis and static_analysis_data.get("checked"):
         if map_endpoints:
             annotate_route_reachable_findings(
-                static_analysis_data, modules, api_endpoints_data.get("endpoints", []), repo_path
+                static_analysis_data,
+                modules,
+                api_endpoints_data.get("endpoints", []),
+                repo_path,
+                call_graph=uncapped_graph,
             )
         downrank_findings_in_unreachable_modules(static_analysis_data, dead_code_data)
         refresh_finding_summary(static_analysis_data)

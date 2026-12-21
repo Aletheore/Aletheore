@@ -800,6 +800,9 @@ def _scan(
         )
         return 1, {}, repo
     result_lines = [f"Evidence written to {evidence_path}", f"Snapshot saved to {snapshot_path}"]
+    reachability_line = _sca_reachability_summary(evidence)
+    if reachability_line:
+        result_lines.append(reachability_line)
     if evidence.get("security", {}).get("secrets", {}).get("history_scan_timed_out"):
         result_lines.append(
             "[yellow]Warning: secrets history scan timed out - findings reflect a partial scan[/yellow]"
@@ -812,6 +815,100 @@ def _scan(
     result_lines.extend(f"Exact edges: {n}" for n in scip_notes)
     _print_result("Scan complete", result_lines)
     return 0, evidence, evidence_path
+
+
+def _sca_reachability_summary(evidence: dict) -> str | None:
+    """Show graph-backed SCA usage counts in the normal scan CLI."""
+    findings = (
+        evidence.get("security", {})
+        .get("dependency_vulnerabilities", {})
+        .get("findings", [])
+    )
+    if not isinstance(findings, list):
+        return None
+    supported_order = ("go", "npm", "crates.io", "pypi", "maven", "nuget", "packagist", "rubygems", "swifturl")
+    supported_ecosystems = set(supported_order)
+    groups: dict[str, list[str]] = {}
+    for item in findings:
+        if not isinstance(item, dict) or not isinstance(item.get("reachability"), dict):
+            continue
+        ecosystem = str(item.get("ecosystem") or "unknown").casefold()
+        status = str(item["reachability"].get("status") or "unknown")
+        groups.setdefault(ecosystem, []).append(status)
+    if not groups:
+        return None
+    labels_by_ecosystem = {
+        "go": (
+            ("reachable", "reachable"),
+            ("conditionally_reachable", "conditionally reachable"),
+            ("referenced_unresolved", "referenced; reachability unresolved"),
+            ("no_static_reference", "no static reference found"),
+            ("unknown", "unknown"),
+        ),
+        "npm": (
+            ("package_call_reachable", "route-reachable package calls"),
+            ("package_call_unresolved", "package calls with unresolved route reachability"),
+            ("no_static_package_call", "no direct package call found"),
+            ("unknown", "unknown"),
+        ),
+        "crates.io": (
+            ("package_call_reachable", "route-reachable package calls"),
+            ("package_call_unresolved", "package calls with unresolved route reachability"),
+            ("no_static_package_call", "no direct package call found"),
+            ("unknown", "unknown"),
+        ),
+        "pypi": (
+            ("package_call_reachable", "route-reachable package calls"),
+            ("package_call_unresolved", "package calls with unresolved route reachability"),
+            ("no_static_package_call", "no direct package call found"),
+            ("unknown", "unknown"),
+        ),
+        "maven": (
+            ("package_call_reachable", "route-reachable package calls"),
+            ("package_call_unresolved", "package calls with unresolved route reachability"),
+            ("no_static_package_call", "no direct package call found"),
+            ("unknown", "unknown"),
+        ),
+        "nuget": (
+            ("package_call_reachable", "route-reachable package calls"),
+            ("package_call_unresolved", "package calls with unresolved route reachability"),
+            ("no_static_package_call", "no exact-namespace package call found"),
+            ("unknown", "unknown"),
+        ),
+        "packagist": (
+            ("package_call_reachable", "route-reachable package calls"),
+            ("package_call_unresolved", "package calls with unresolved route reachability"),
+            ("no_static_package_call", "no direct autoloaded package call found"),
+            ("unknown", "unknown"),
+        ),
+        "rubygems": (
+            ("package_call_reachable", "route-reachable package calls"),
+            ("package_call_unresolved", "package calls with unresolved route reachability"),
+            ("no_static_package_call", "no direct package call found"),
+            ("unknown", "unknown"),
+        ),
+        "swifturl": (
+            ("package_call_reachable", "route-reachable package calls"),
+            ("package_call_unresolved", "package calls with unresolved route reachability"),
+            ("no_static_package_call", "no direct module-qualified package call found"),
+            ("unknown", "unknown"),
+        ),
+    }
+    parts = []
+    for ecosystem in supported_order:
+        statuses = groups.get(ecosystem, [])
+        if not statuses:
+            continue
+        counts = {status: statuses.count(status) for status, _ in labels_by_ecosystem[ecosystem]}
+        summary = ", ".join(
+            f"{counts[key]} {label}" for key, label in labels_by_ecosystem[ecosystem] if counts[key]
+        )
+        parts.append(f"{ecosystem} {summary}")
+    for ecosystem in sorted(set(groups) - supported_ecosystems):
+        unknown = groups[ecosystem].count("unknown")
+        if unknown:
+            parts.append(f"{ecosystem} {unknown} unknown (no reachability adapter)")
+    return f"SCA reachability: {'; '.join(parts)} (advisory findings retained)"
 
 
 def _run_scip_indexers(repo: Path, out_dir: Path, scip_auto: bool | None) -> tuple[list[Path], list[str]]:
@@ -3284,7 +3381,7 @@ def audit(
         None,
         "--check-vulnerabilities/--no-check-vulnerabilities",
         help="Dependency-vulnerability check (on by default, or set by "
-        ".aletheore.json's disabled_checks)",
+        ".aletheore.json's disabled_checks); Go symbol and npm/Cargo/PyPI/Maven/NuGet/Packagist/RubyGems/SwiftPM package-call reachability are added when supported; other ecosystems show unknown reachability",
     ),
     scan_git_history: Optional[bool] = typer.Option(
         None,
@@ -3394,7 +3491,7 @@ def scan(
         None,
         "--check-vulnerabilities/--no-check-vulnerabilities",
         help="Dependency-vulnerability check (on by default, or set by "
-        ".aletheore.json's disabled_checks)",
+        ".aletheore.json's disabled_checks); Go symbol and npm/Cargo/PyPI/Maven/NuGet/Packagist/RubyGems/SwiftPM package-call reachability are added when supported; other ecosystems show unknown reachability",
     ),
     scan_git_history: Optional[bool] = typer.Option(
         None,
@@ -3435,9 +3532,10 @@ def scan(
     check_joern: Optional[bool] = typer.Option(
         None,
         "--check-joern/--no-check-joern",
-        help="include the CFG-based asymmetric-cache-trust query (Go only) in static "
-        "analysis - opt-in, off by default with no prompt: requires its separate install "
-        "separately, and a CPG build is real per-scan JVM/parsing cost",
+        help="include bounded cross-file CPG taint and the Go cache-trust query in static analysis "
+        "(Go, C/C++, C#, Java, JavaScript/TypeScript, Kotlin, PHP, Python, Ruby, Rust, Swift) - "
+        "opt-in, off by default with no prompt: requires a compatible Joern toolchain, and CPG builds "
+        "add per-scan JVM/parsing cost",
     ),
     check_infrastructure: Optional[bool] = typer.Option(
         None,
@@ -5814,7 +5912,7 @@ _DOCTOR_SCANNERS: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("trivy", ("trivy",), "see https://trivy.dev/docs/latest/getting-started/installation/"),
     ("pmd", ("pmd",), "see https://docs.pmd-code.org/latest/pmd_userdocs_installation.html"),
     ("bearer", ("bearer",), "see https://docs.bearer.com/reference/installation/"),
-    ("joern", ("joern", "gosrc2cpg"), "see https://docs.joern.io/installation/"),
+    ("joern", ("joern", "joern-parse", "joern-export", "gosrc2cpg"), "see https://docs.joern.io/installation/"),
     ("checkov", ("checkov",), "pipx install checkov"),
     ("prowler", ("prowler",), "pipx install prowler"),
     (

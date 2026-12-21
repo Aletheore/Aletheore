@@ -55,48 +55,40 @@ def test_structured_syntax_bounds_graphql_token_count(tmp_path: Path, monkeypatc
     assert "more than 2 tokens" in result["tools_skipped"][0]
 
 
-def test_structured_syntax_reports_oversized_documents_and_ignores_other_files(tmp_path: Path, monkeypatch):
-    import aletheore.static_analysis.structured_syntax_scanner as scanner
-
-    monkeypatch.setattr(scanner, "_MAX_FILE_BYTES", 8)
-    (tmp_path / "large.tf").write_text('name = "too large"\n')
+def test_structured_syntax_analyzes_documents_over_previous_one_megabyte_cap(tmp_path: Path):
+    (tmp_path / "large.tf.json").write_text(
+        '{"resource": {}, "padding": "' + ("x" * (1024 * 1024 + 10)) + '"}'
+    )
     (tmp_path / "notes.txt").write_text("not a parser input")
 
-    result = scanner.check_structured_syntax(tmp_path)
+    result = check_structured_syntax(tmp_path)
 
-    assert result["files_scanned"] == 0
-    assert result["tools_skipped"] == [
-        "large.tf: exceeds structured document size limit (8 bytes)"
-    ]
+    assert result["files_scanned"] == 1
+    assert result["bytes_scanned"] > 1024 * 1024
+    assert result["tools_skipped"] == []
 
 
-def test_structured_syntax_file_count_cap_includes_oversized_documents(tmp_path: Path, monkeypatch):
+def test_structured_syntax_file_count_cap_applies_to_every_document(tmp_path: Path, monkeypatch):
     import aletheore.static_analysis.structured_syntax_scanner as scanner
 
     monkeypatch.setattr(scanner, "_MAX_FILES", 1)
-    monkeypatch.setattr(scanner, "_MAX_FILE_BYTES", 8)
-    (tmp_path / "a-large.tf").write_text('value = "too large"\n')
-    (tmp_path / "b-small.tf").write_text("x=1\n")
-
-    result = scanner.check_structured_syntax(tmp_path)
-
-    assert result["files_scanned"] == 0
-    assert result["tools_skipped"] == [
-        "a-large.tf: exceeds structured document size limit (8 bytes)",
-        "structured syntax scan reached its 1-file limit",
-    ]
-
-
-def test_structured_syntax_stops_when_total_byte_budget_is_exhausted(tmp_path: Path, monkeypatch):
-    import aletheore.static_analysis.structured_syntax_scanner as scanner
-
-    monkeypatch.setattr(scanner, "_MAX_TOTAL_BYTES", 6)
-    (tmp_path / "a.tf").write_text("x=1\n")
-    (tmp_path / "b.tf").write_text("y=2\n")
+    (tmp_path / "a.tf").write_text('value = "large but allowed"\n')
+    (tmp_path / "b.tf").write_text("x=1\n")
 
     result = scanner.check_structured_syntax(tmp_path)
 
     assert result["files_scanned"] == 1
     assert result["tools_skipped"] == [
-        "b.tf: structured document scan reached its 6-byte limit"
+        "structured syntax scan reached its 1-file limit",
     ]
+
+
+def test_structured_syntax_analyzes_document_over_previous_total_byte_budget(tmp_path: Path):
+    content = '{"resource": {}, "padding": "' + ("x" * (16 * 1024 * 1024 + 10)) + '"}'
+    (tmp_path / "large.tf.json").write_text(content)
+
+    result = check_structured_syntax(tmp_path)
+
+    assert result["files_scanned"] == 1
+    assert result["bytes_scanned"] > 16 * 1024 * 1024
+    assert result["tools_skipped"] == []

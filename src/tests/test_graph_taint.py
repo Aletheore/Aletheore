@@ -1,0 +1,5287 @@
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from aletheore.call_edges import build_call_graph
+from aletheore.call_edges.model import CallEdge, CallGraph
+from aletheore.scanner.graph import build_module_graph
+from aletheore.scip.merge import merge_scip
+from aletheore.scip.reader import ROLE_DEFINITION, ROLE_IMPORT
+from aletheore.static_analysis import annotate_route_reachable_findings
+from aletheore.static_analysis.graph_taint import find_python_graph_sql_candidates
+from aletheore.static_analysis.graph_taint_javascript import find_javascript_graph_sql_candidates, _js_functions, _js_ssrf_sink
+from aletheore.static_analysis.graph_taint_java import find_java_graph_sql_candidates
+from aletheore.static_analysis.graph_taint_csharp import find_csharp_graph_sql_candidates
+from aletheore.static_analysis.graph_taint_go import find_go_graph_sql_candidates
+from aletheore.static_analysis.graph_taint_php import find_php_graph_sql_candidates
+from aletheore.static_analysis.graph_taint_ruby import find_ruby_graph_sql_candidates
+from aletheore.static_analysis.graph_taint_rust import find_rust_graph_sql_candidates
+from aletheore.static_analysis.graph_taint_kotlin import find_kotlin_graph_sql_candidates
+from aletheore.static_analysis.graph_taint_swift import find_swift_graph_sql_candidates
+from aletheore.static_analysis.graph_taint_c_cpp import find_c_cpp_memory_candidates
+import aletheore.static_analysis.graph_taint as graph_taint
+from tests.scip_fixture import doc, encode_index, occ, sym
+
+
+def _repo(tmp_path: Path, handler: str, helper: str) -> Path:
+    (tmp_path / "app.py").write_text(
+        "from db import run_query\n" + handler,
+        encoding="utf-8",
+    )
+    (tmp_path / "db.py").write_text(helper, encoding="utf-8")
+    return tmp_path
+
+
+def _route():
+    return [{"file": "app.py", "handler": "handler", "path": "/items"}]
+
+
+def test_internal_graph_taint_follows_request_input_to_cross_file_dynamic_sql(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    item = request.args.get("id")\n    run_query(item)\n',
+        'def run_query(value):\n    cursor.execute("SELECT * FROM items WHERE id=" + value)\n',
+    )
+    graph = build_call_graph(repo)
+
+    findings, skipped = find_python_graph_sql_candidates(repo, graph, _route())
+
+    assert skipped == []
+    finding, = findings
+    assert finding["tool"] == "aletheore_graph"
+    assert finding["evidence_type"] == "internal_graph_taint_candidate"
+    assert finding["confidence"] == "LOW" and finding["hint"] is True
+    assert finding["flow_source"] == {"file": "app.py", "line": 3}
+    assert finding["flow_hops"] == [{"file": "app.py", "line": 4, "callee": "run_query"}]
+    assert finding["path"] == "db.py" and finding["line"] == 2
+
+
+def test_internal_graph_taint_analyzes_python_source_over_previous_byte_cap(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("id"))\n',
+        '# large source padding\n' * 115_000
+        + '\ndef run_query(value):\n    cursor.execute("SELECT * FROM items WHERE id=" + value)\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "python-graph-cross-file-sql-injection"
+    assert finding["path"] == "db.py"
+
+
+def test_internal_graph_taint_follows_request_input_to_cross_file_http_url(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("url"))\n',
+        'import requests\ndef run_query(url):\n    return requests.get(url, timeout=3)\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "python-graph-cross-file-ssrf"
+    assert finding["cwe"] == ["CWE-918"]
+    assert finding["flow_source"] == {"file": "app.py", "line": 3}
+    assert finding["flow_hops"] == [{"file": "app.py", "line": 3, "callee": "run_query"}]
+    assert finding["path"] == "db.py" and finding["line"] == 3
+
+
+def test_internal_graph_taint_keeps_fixed_outbound_http_url_quiet(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("url"))\n',
+        'import requests\ndef run_query(_url):\n    return requests.get("https://api.example.test/status", timeout=3)\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_python_graph_taint_follows_route_input_to_cross_file_file_open(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("name"))\n',
+        'def run_query(name):\n    with open("/srv/items/" + name) as handle:\n        return handle.read()\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "python-graph-cross-file-path-traversal"]
+    assert finding["cwe"] == ["CWE-22"]
+    assert finding["flow_hops"] == [{"file": "app.py", "line": 3, "callee": "run_query"}]
+    assert finding["path"] == "db.py" and finding["line"] == 2
+
+
+def test_python_graph_taint_keeps_safe_join_path_quiet(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("name"))\n',
+        'from werkzeug.utils import safe_join\n'
+        'def run_query(name):\n    path = safe_join("/srv/items", name)\n    with open(path) as handle:\n        return handle.read()\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_python_graph_taint_keeps_resolved_relative_to_guard_quiet(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("name"))\n',
+        'from pathlib import Path\n'
+        'def run_query(name):\n'
+        '    root = Path("/srv/items").resolve()\n'
+        '    candidate = (root / name).resolve()\n'
+        '    if candidate.is_relative_to(root):\n'
+        '        return open(candidate).read()\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_python_graph_taint_keeps_realpath_commonpath_guard_quiet(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("name"))\n',
+        'import os\n'
+        'def run_query(name):\n'
+        '    root = os.path.realpath("/srv/items")\n'
+        '    candidate = os.path.realpath(name)\n'
+        '    if os.path.commonpath([root, candidate]) == root:\n'
+        '        return open(candidate).read()\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_python_graph_taint_does_not_trust_unresolved_commonpath_check(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("name"))\n',
+        'import os\n'
+        'def run_query(name):\n'
+        '    if os.path.commonpath(["/srv/items", name]) == "/srv/items":\n'
+        '        return open(name).read()\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    finding, = findings
+    assert finding["rule_id"] == "python-graph-cross-file-path-traversal"
+    assert skipped == []
+
+
+def test_python_graph_taint_keeps_original_path_alert_after_realpath_check(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("name"))\n',
+        'import os\n'
+        'def run_query(name):\n'
+        '    root = os.path.realpath("/srv/items")\n'
+        '    candidate = os.path.realpath(name)\n'
+        '    if os.path.commonpath([root, candidate]) == root:\n'
+        '        return open(name).read()\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    finding, = findings
+    assert finding["rule_id"] == "python-graph-cross-file-path-traversal"
+    assert skipped == []
+
+
+def test_python_graph_taint_does_not_suppress_raw_open_after_inline_realpath_check(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("name"))\n',
+        'import os\n'
+        'def run_query(name):\n'
+        '    root = os.path.realpath("/srv/items")\n'
+        '    if os.path.commonpath([root, os.path.realpath(name)]) == root:\n'
+        '        return open(name).read()\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    finding, = findings
+    assert finding["rule_id"] == "python-graph-cross-file-path-traversal"
+    assert skipped == []
+
+
+def test_internal_graph_taint_seeds_fastapi_query_handler_parameter(tmp_path):
+    (tmp_path / "app.py").write_text(
+        "from fastapi import FastAPI, Query\nfrom db import run_query\n"
+        "app = FastAPI()\n@app.get('/items')\n"
+        "def handler(item: str = Query(...)):\n    run_query(item)\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "db.py").write_text(
+        'def run_query(value):\n    cursor.execute("SELECT * FROM items WHERE id=" + value)\n',
+        encoding="utf-8",
+    )
+    endpoint = [{"file": "app.py", "handler": "handler", "path": "/items", "framework": "fastapi"}]
+
+    findings, skipped = find_python_graph_sql_candidates(tmp_path, build_call_graph(tmp_path), endpoint)
+
+    assert skipped == []
+    finding, = findings
+    assert finding["flow_source"] == {"file": "app.py", "line": 5}
+    assert finding["path"] == "db.py" and finding["line"] == 2
+
+
+def test_internal_graph_taint_does_not_seed_unmarked_fastapi_parameter(tmp_path):
+    (tmp_path / "app.py").write_text(
+        "from fastapi import FastAPI\nfrom db import run_query\n"
+        "app = FastAPI()\n@app.get('/items')\n"
+        "def handler(item: str):\n    run_query(item)\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "db.py").write_text(
+        'def run_query(value):\n    cursor.execute("SELECT * FROM items WHERE id=" + value)\n',
+        encoding="utf-8",
+    )
+    endpoint = [{"file": "app.py", "handler": "handler", "path": "/items", "framework": "fastapi"}]
+
+    findings, skipped = find_python_graph_sql_candidates(tmp_path, build_call_graph(tmp_path), endpoint)
+
+    assert findings == []
+    assert skipped == []
+
+
+@pytest.mark.parametrize(
+    ("source", "path", "framework"),
+    [
+        ("from flask import Flask\napp = Flask(__name__)\n@app.get('/items/<path:item>')\ndef handler(item):\n    run_query(item)\n", "/items/<path:item>", "flask"),
+        ("from fastapi import FastAPI, Path\napp = FastAPI()\n@app.get('/items/{item}')\ndef handler(item: str = Path(...)):\n    run_query(item)\n", "/items/{item}", "fastapi"),
+        ("from django.urls import path\ndef handler(request, **kwargs):\n    run_query(kwargs['item'])\n", "/items/<int:item>", "django"),
+    ],
+)
+def test_python_graph_taint_seeds_framework_route_parameters(tmp_path, source, path, framework):
+    (tmp_path / "app.py").write_text("from db import run_query\n" + source, encoding="utf-8")
+    (tmp_path / "db.py").write_text(
+        'def run_query(value):\n    cursor.execute("SELECT * FROM items WHERE id=" + value)\n',
+        encoding="utf-8",
+    )
+    endpoint = [{"file": "app.py", "handler": "handler", "path": path, "framework": framework}]
+
+    findings, skipped = find_python_graph_sql_candidates(tmp_path, build_call_graph(tmp_path), endpoint)
+
+    assert skipped == []
+    finding, = findings
+    assert finding["cwe"] == ["CWE-89"]
+    assert finding["flow_source"]["file"] == "app.py"
+    assert finding["path"] == "db.py"
+
+
+def test_python_graph_taint_does_not_seed_non_route_handler_parameters(tmp_path):
+    (tmp_path / "app.py").write_text(
+        "from flask import Flask\nfrom db import run_query\napp = Flask(__name__)\n"
+        "@app.get('/items/<path:item>')\ndef handler(item, internal_id):\n    run_query(internal_id)\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "db.py").write_text(
+        'def run_query(value):\n    cursor.execute("SELECT * FROM items WHERE id=" + value)\n',
+        encoding="utf-8",
+    )
+    endpoint = [{"file": "app.py", "handler": "handler", "path": "/items/<path:item>", "framework": "flask"}]
+
+    findings, skipped = find_python_graph_sql_candidates(tmp_path, build_call_graph(tmp_path), endpoint)
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_internal_graph_taint_keeps_parameterized_sql_quiet(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("id"))\n',
+        'def run_query(value):\n    cursor.execute("SELECT * FROM items WHERE id = ?", (value,))\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_python_graph_taint_follows_route_input_to_cross_file_shell_command(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("name"))\n',
+        'import os\ndef run_query(value):\n    os.system("tool " + value)\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "python-graph-cross-file-command-injection"
+    assert finding["cwe"] == ["CWE-78"]
+    assert finding["path"] == "db.py" and finding["line"] == 3
+
+
+def test_python_graph_taint_keeps_argument_based_subprocess_quiet(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("name"))\n',
+        'import subprocess\ndef run_query(value):\n    subprocess.run(["tool", value], check=True)\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_python_graph_taint_keeps_shlex_quoted_shell_argument_quiet(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("name"))\n',
+        'import os\nimport shlex\ndef run_query(value):\n    os.system("tool " + shlex.quote(value))\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_internal_graph_taint_does_not_propagate_numeric_sanitizer(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(int(request.args.get("id")))\n',
+        'def run_query(value):\n    cursor.execute("SELECT * FROM items WHERE id=" + str(value))\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_internal_graph_taint_does_not_include_source_assigned_after_the_call(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query("fixed")\n    value = request.args.get("id")\n',
+        'def run_query(value):\n    cursor.execute("SELECT * FROM items WHERE id=" + value)\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_internal_graph_taint_does_not_attribute_nested_function_sink_to_handler(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    def nested(value):\n        cursor.execute("SELECT * FROM items WHERE id=" + value)\n    run_query("fixed")\n',
+        'def run_query(value):\n    cursor.execute("SELECT * FROM items WHERE id=" + value)\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_internal_graph_taint_tracks_dynamic_sql_assigned_before_sink(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("id"))\n',
+        'def run_query(value):\n    query = "SELECT * FROM items WHERE id=" + value\n    cursor.execute(query)\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert skipped == []
+    finding, = findings
+    assert finding["path"] == "db.py" and finding["line"] == 3
+
+
+def test_internal_graph_taint_tracks_explicit_object_field_alias_to_sql_sink(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("id"))\n',
+        'def run_query(value):\n'
+        '    state.query = value\n'
+        '    cursor.execute("SELECT * FROM items WHERE id=" + state.query)\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert skipped == []
+    finding, = findings
+    assert finding["path"] == "db.py" and finding["line"] == 3
+
+
+def test_internal_graph_taint_drops_numeric_sanitizer_assigned_to_object_field(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("id"))\n',
+        'def run_query(value):\n'
+        '    state.query = int(value)\n'
+        '    cursor.execute("SELECT * FROM items WHERE id=" + str(state.query))\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_python_object_field_graph_flow_is_mapped_into_cli_dataflow(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("id"))\n',
+        'def run_query(value):\n'
+        '    state.query = value\n'
+        '    cursor.execute("SELECT * FROM items WHERE id=" + state.query)\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(evidence, modules, _route(), repo, build_call_graph(repo))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "python-graph-cross-file-sql-injection"
+    assert finding["route_taint_candidate"] is True
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-sql"
+    assert evidence["dataflow_paths"][0]["sink"] == {"file": "db.py", "line": 3}
+
+
+def test_internal_graph_taint_follows_two_resolved_call_edges(tmp_path):
+    (tmp_path / "app.py").write_text(
+        'from service import forward\ndef handler(request):\n    forward(request.args.get("id"))\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "service.py").write_text(
+        'from db import run_query\ndef forward(value):\n    run_query(value)\n', encoding="utf-8"
+    )
+    (tmp_path / "db.py").write_text(
+        'def run_query(value):\n    cursor.execute("SELECT * FROM items WHERE id=" + value)\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(tmp_path, build_call_graph(tmp_path), _route())
+
+    assert skipped == []
+    finding, = findings
+    assert [hop["file"] for hop in finding["flow_hops"]] == ["app.py", "service.py"]
+    assert finding["path"] == "db.py"
+
+
+def test_internal_graph_taint_is_integrated_into_route_annotation_and_dataflow(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("id"))\n',
+        'def run_query(value):\n    cursor.execute("SELECT * FROM items WHERE id=" + value)\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    semgrep = {
+        "tool": "semgrep", "rule_id": "sql-injection-python", "severity": "major",
+        "type": "vulnerability", "category": "security", "cwe": ["CWE-89"],
+        "path": "db.py", "line": 2, "message": "SQL input reaches execute",
+        "confidence": "LOW", "hint": True,
+    }
+    evidence = {"findings": [semgrep], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(evidence, modules, _route(), repo, build_call_graph(repo))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "sql-injection-python"
+    assert finding["also_matched_by"] == ["python-graph-cross-file-sql-injection"]
+    assert finding["corroborating_evidence"][0]["tool"] == "aletheore_graph"
+    assert finding["corroborating_evidence"][0]["request_input_flow"] is True
+    assert finding["confidence"] == "MEDIUM"
+    assert finding["hint"] is False
+    assert finding["route_call_context"] is True
+    path, = evidence["dataflow_paths"]
+    assert path["source"] == finding["corroborating_evidence"][0]["flow_source"]
+    assert path["sink"] == {"file": "db.py", "line": 2}
+
+
+def test_internal_graph_ssrf_is_integrated_into_dataflow_paths(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("url"))\n',
+        'import requests\ndef run_query(url):\n    return requests.get(url, timeout=3)\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(evidence, modules, _route(), repo, build_call_graph(repo))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "python-graph-cross-file-ssrf"
+    assert finding["confidence"] == "MEDIUM"
+    assert finding["route_taint_candidate"] is True
+    path, = evidence["dataflow_paths"]
+    assert path["category"] == "request-input-to-ssrf"
+
+
+def test_python_path_traversal_graph_flow_is_integrated_into_dataflow_paths(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("name"))\n',
+        'def run_query(name):\n    with open("/srv/items/" + name) as handle:\n        return handle.read()\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(evidence, modules, _route(), repo, build_call_graph(repo))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "python-graph-cross-file-path-traversal"
+    path, = evidence["dataflow_paths"]
+    assert path["category"] == "request-input-to-path-traversal"
+    assert path["sink"] == {"file": "db.py", "line": 2}
+
+
+def test_internal_graph_taint_follows_exact_scip_call_edges(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("id"))\n',
+        'def run_query(value):\n    cursor.execute("SELECT * FROM items WHERE id=" + value)\n',
+    )
+    graph = build_call_graph(repo)
+    exact_graph = CallGraph(edges={replace(edge, confidence="exact") for edge in graph.edges})
+
+    findings, skipped = find_python_graph_sql_candidates(repo, exact_graph, _route())
+
+    assert len(findings) == 1
+    assert findings[0]["rule_id"] == "python-graph-cross-file-sql-injection"
+    assert skipped == []
+
+
+def test_internal_graph_taint_uses_merged_scip_exact_edges(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    item = request.args.get("id")\n    run_query(item)\n',
+        'def run_query(value):\n    cursor.execute("SELECT * FROM items WHERE id=" + value)\n',
+    )
+    package = "scip-python pypi sample 0 "
+    handler = package + "`app.py`/handler()."
+    run_query = package + "`db.py`/run_query()."
+    app_doc = doc("app.py", [
+        occ(1, 4, 11, handler, ROLE_DEFINITION, enclosing=(1, 0, 3, 18)),
+        occ(3, 4, 13, run_query),
+        occ(0, 15, 24, run_query, ROLE_IMPORT),
+    ], [sym(handler, 17), sym(run_query, 17)])
+    db_doc = doc("db.py", [
+        occ(0, 4, 13, run_query, ROLE_DEFINITION, enclosing=(0, 0, 1, 0)),
+    ], [sym(run_query, 17)])
+    index = tmp_path / "index.scip"
+    index.write_bytes(encode_index(tool="scip-python", version="0.4", documents=[app_doc, db_doc]))
+    graph = build_call_graph(repo)
+    merged = merge_scip(graph, repo, [index])
+
+    findings, skipped = find_python_graph_sql_candidates(repo, graph, _route())
+
+    assert merged["indexes"][0]["edges"] == 1, repr(merged)
+    assert any(edge.confidence == "exact" and edge.caller == "handler" for edge in graph.edges)
+    assert [finding["rule_id"] for finding in findings] == ["python-graph-cross-file-sql-injection"]
+    assert skipped == []
+
+
+def test_internal_graph_taint_ignores_inferred_call_edges(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("id"))\n',
+        'def run_query(value):\n    cursor.execute("SELECT * FROM items WHERE id=" + value)\n',
+    )
+    graph = CallGraph(edges={CallEdge(
+        caller_file="app.py", caller="handler", line=2, callee_file="db.py", callee="run_query",
+        confidence="inferred", callee_line=1,
+    )})
+
+    findings, skipped = find_python_graph_sql_candidates(repo, graph, _route())
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_internal_graph_taint_reports_ast_size_limit(tmp_path, monkeypatch):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("id"))\n',
+        'def run_query(value):\n    cursor.execute("SELECT * FROM items WHERE id=" + value)\n',
+    )
+    monkeypatch.setattr(graph_taint, "_MAX_AST_NODES_PER_FILE", 1)
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert findings == []
+    assert skipped and "AST exceeded" in skipped[0]["reason"]
+
+
+def _js_repo(tmp_path: Path, extension: str, route: str, helper: str) -> Path:
+    (tmp_path / f"app{extension}").write_text(route, encoding="utf-8")
+    (tmp_path / f"db{extension}").write_text(helper, encoding="utf-8")
+    return tmp_path
+
+
+def test_javascript_graph_taint_seeds_nest_query_parameter_to_cross_file_sql(tmp_path):
+    repo = _js_repo(
+        tmp_path,
+        ".ts",
+        "import { Controller, Get, Query } from '@nestjs/common';\n"
+        "import { run } from './db';\n"
+        "@Controller('items') class ItemsController {\n"
+        "  @Get() handler(@Query('name') name: string) { run(name); }\n"
+        "  @Get('safe') safe(@Query('name') name: string) { run('fixed'); }\n"
+        "}\n",
+        'export function run(value: string) { db.query("SELECT * FROM items WHERE name = " + value); }\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["typescript"]),
+        [
+            {"file": "app.ts", "handler": "ItemsController.handler", "path": "/items", "framework": "nestjs"},
+            {"file": "app.ts", "handler": "ItemsController.safe", "path": "/items/safe", "framework": "nestjs"},
+        ],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "javascript-graph-cross-file-sql-injection"
+    assert finding["flow_source"]["file"] == "app.ts"
+    assert finding["path"] == "db.ts"
+
+
+def test_javascript_graph_taint_follows_request_input_to_cross_file_dynamic_sql(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { runQuery } = require("./db");\nfunction handler(req) { runQuery(req.query.id); }\n',
+        'function runQuery(value) { db.execute("SELECT * FROM items WHERE id=" + value); }\nmodule.exports = { runQuery };\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/items"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "javascript-graph-cross-file-sql-injection"
+    assert finding["flow_source"] == {"file": "app.js", "line": 2}
+    assert finding["path"] == "db.js" and finding["line"] == 1
+
+
+def test_javascript_graph_taint_follows_request_input_to_cross_file_html_response(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { sendName } = require("./db");\nfunction handler(req, res) { sendName(res, req.query.name); }\n',
+        'function sendName(res, name) { res.send("<p>" + name + "</p>"); }\nmodule.exports = { sendName };\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/hello"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "javascript-graph-cross-file-reflected-xss"
+    assert finding["cwe"] == ["CWE-79"]
+    assert finding["flow_source"] == {"file": "app.js", "line": 2}
+    assert finding["path"] == "db.js" and finding["line"] == 1
+
+
+def test_javascript_graph_taint_uses_unique_html_sanitizer_return_summary(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { sendName } = require("./db");\nconst { clean } = require("./sanitize");\nfunction handler(req, res) { sendName(res, clean(req.query.name)); }\n',
+        'function sendName(res, name) { res.send("<p>" + name + "</p>"); }\nmodule.exports = { sendName };\n',
+    )
+    (repo / "sanitize.js").write_text(
+        'const DOMPurify = require("dompurify");\nfunction clean(value) { return DOMPurify.sanitize(value); }\nmodule.exports = { clean };\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/hello"}],
+    )
+
+    assert skipped == []
+    assert findings == []
+
+
+@pytest.mark.parametrize("helper_body, call_args", [
+    ("return value;", "req.query.name"),
+    ("if (allowed) return DOMPurify.sanitize(value); return value;", "req.query.name, true"),
+])
+def test_javascript_graph_taint_does_not_trust_unproven_helper_return(tmp_path, helper_body, call_args):
+    repo = _js_repo(
+        tmp_path, ".js",
+        f'const {{ sendName }} = require("./db");\nconst {{ clean }} = require("./sanitize");\nfunction handler(req, res) {{ sendName(res, clean({call_args})); }}\n',
+        'function sendName(res, name) { res.send("<p>" + name + "</p>"); }\nmodule.exports = { sendName };\n',
+    )
+    (repo / "sanitize.js").write_text(
+        f'const DOMPurify = require("dompurify");\nfunction clean(value, allowed) {{ {helper_body} }}\nmodule.exports = {{ clean }};\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/hello"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "javascript-graph-cross-file-reflected-xss"
+    assert finding["path"] == "db.js"
+
+
+@pytest.mark.parametrize("route_value,sink", [
+    ('DOMPurify.sanitize(req.query.name)', 'res.send("<p>" + name + "</p>")'),
+    ('req.query.name', 'res.json(name)'),
+])
+def test_javascript_graph_taint_keeps_sanitized_html_and_json_responses_quiet(tmp_path, route_value, sink):
+    repo = _js_repo(
+        tmp_path, ".js",
+        f'const {{ sendName }} = require("./db");\nfunction handler(req, res) {{ sendName(res, {route_value}); }}\n',
+        f'function sendName(res, name) {{ {sink}; }}\nmodule.exports = {{ sendName }};\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/hello"}],
+    )
+
+    assert skipped == []
+    assert findings == []
+
+
+@pytest.mark.parametrize("sink", [
+    'document.write("<p>" + value + "</p>")',
+    'element.innerHTML = "<p>" + value + "</p>"',
+    'element.outerHTML = "<p>" + value + "</p>"',
+    'element.dangerouslySetInnerHTML = {__html: "<p>" + value + "</p>"}',
+    'element.insertAdjacentHTML("beforeend", "<p>" + value + "</p>")',
+])
+def test_javascript_graph_follows_browser_url_input_to_cross_file_dom_sinks(tmp_path, sink):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { render } = require("./db");\nfunction onLoad() { render(window.location.search); }\n',
+        f'function render(value) {{ const element = document.getElementById("out"); {sink}; }}\nmodule.exports = {{ render }};\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(repo, build_call_graph(repo, ["javascript"]), [])
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "javascript-graph-cross-file-reflected-xss"
+    assert finding["cwe"] == ["CWE-79"]
+    assert finding["flow_source"] == {"file": "app.js", "line": 2}
+    assert finding["path"] == "db.js" and finding["line"] == 1
+
+
+def test_javascript_graph_keeps_sanitized_cross_file_dom_sink_quiet(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { render } = require("./db");\nfunction onLoad() { render(DOMPurify.sanitize(window.location.search)); }\n',
+        'function render(value) { const element = document.getElementById("out"); element.innerHTML = value; }\nmodule.exports = { render };\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(repo, build_call_graph(repo, ["javascript"]), [])
+
+    assert skipped == []
+    assert findings == []
+
+
+def test_javascript_html_sanitizer_does_not_hide_a_separate_sql_flow(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { runQuery } = require("./db");\nfunction handler(req) { runQuery(DOMPurify.sanitize(req.query.name)); }\n',
+        'function runQuery(value) { db.execute("SELECT * FROM users WHERE name = \'" + value + "\'"); }\nmodule.exports = { runQuery };\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/search"}],
+    )
+
+    assert skipped == []
+    assert [finding["rule_id"] for finding in findings] == ["javascript-graph-cross-file-sql-injection"]
+
+
+def test_javascript_graph_taint_tracks_object_field_alias_to_cross_file_sql(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { runQuery } = require("./db");\nfunction handler(req) { runQuery(req.query.id); }\n',
+        'function runQuery(value) { state.query = value; db.execute("SELECT * FROM items WHERE id=" + state.query); }\n'
+        'module.exports = { runQuery };\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/items"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "javascript-graph-cross-file-sql-injection"
+    assert finding["path"] == "db.js" and finding["line"] == 1
+
+
+def test_javascript_graph_taint_drops_numeric_sanitizer_before_object_field_alias(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { runQuery } = require("./db");\nfunction handler(req) { runQuery(req.query.id); }\n',
+        'function runQuery(value) { state.query = parseInt(value, 10); db.execute("SELECT * FROM items WHERE id=" + state.query); }\n'
+        'module.exports = { runQuery };\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/items"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_javascript_graph_taint_follows_request_input_to_cross_file_fetch_url(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { fetchUrl } = require("./db");\nfunction handler(req) { fetchUrl(req.query.url); }\n',
+        'async function fetchUrl(url) { return fetch(url); }\nmodule.exports = { fetchUrl };\n',
+    )
+    functions, _ = _js_functions(repo)
+    assert _js_ssrf_sink(functions[("db.js", "fetchUrl")][0], functions[("db.js", "fetchUrl")][0].calls[0], {"url"})
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/proxy"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "javascript-graph-cross-file-ssrf"
+    assert finding["cwe"] == ["CWE-918"]
+    assert finding["path"] == "db.js" and finding["line"] == 1
+
+
+def test_javascript_graph_taint_follows_route_input_to_cross_file_shell_command(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { runCommand } = require("./db");\nfunction handler(req) { runCommand(req.query.name); }\n',
+        'const child_process = require("child_process");\nfunction runCommand(value) { child_process.exec("tool " + value); }\nmodule.exports = { runCommand };\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/run"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "javascript-graph-cross-file-command-injection"
+    assert finding["cwe"] == ["CWE-78"]
+    assert finding["path"] == "db.js" and finding["line"] == 2
+
+
+def test_javascript_graph_taint_follows_request_input_to_cross_file_file_read(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { runQuery } = require("./db");\nfunction handler(req) { runQuery(req.query.name); }\n',
+        'const fs = require("fs");\nfunction runQuery(file) { return fs.readFileSync(file); }\nmodule.exports = { runQuery };\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/files/:name"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "javascript-graph-cross-file-path-traversal"
+    assert finding["cwe"] == ["CWE-22"]
+    assert finding["path"] == "db.js" and finding["line"] == 2
+
+
+def test_javascript_graph_taint_keeps_basename_control_quiet(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { runQuery } = require("./db");\nfunction handler(req) { runQuery(req.query.name); }\n',
+        'const fs = require("fs");\nconst path = require("path");\n'
+        'function runQuery(file) { const safe = path.basename(file); return fs.readFileSync(safe); }\n'
+        'module.exports = { runQuery };\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/files/:name"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_javascript_graph_taint_keeps_exec_file_arguments_quiet(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { runCommand } = require("./db");\nfunction handler(req) { runCommand(req.query.name); }\n',
+        'const child_process = require("child_process");\nfunction runCommand(value) { child_process.execFile("tool", [value]); }\nmodule.exports = { runCommand };\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/run"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_native_graph_command_flow_is_mapped_to_cli_dataflow_category(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("name"))\n',
+        'import os\ndef run_query(value):\n    os.system("tool " + value)\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(evidence, modules, _route(), repo, build_call_graph(repo))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "python-graph-cross-file-command-injection"
+    assert finding["route_taint_candidate"] is True
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-command-injection"
+    assert evidence["dataflow_paths"][0]["sink"] == {"file": "db.py", "line": 3}
+
+
+def test_typescript_graph_taint_keeps_fixed_fetch_url_quiet(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".ts",
+        'import { fetchUrl } from "./db";\nexport function handler(req: RequestLike) { fetchUrl(req.query.url); }\n',
+        'export async function fetchUrl(_url: string) { return fetch("https://api.example.test/status"); }\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["typescript"]),
+        [{"file": "app.ts", "handler": "handler", "path": "/proxy"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_typescript_graph_taint_follows_request_input_to_cross_file_file_read(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".ts",
+        'import { runQuery } from "./db";\nexport function handler(req: RequestLike) { runQuery(req.query.name); }\n',
+        'import * as fs from "fs";\nexport function runQuery(file: string) { return fs.readFileSync(file); }\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["typescript"]),
+        [{"file": "app.ts", "handler": "handler", "path": "/files/:name"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "javascript-graph-cross-file-path-traversal"
+    assert finding["cwe"] == ["CWE-22"]
+
+
+def test_javascript_native_path_flow_is_mapped_into_cli_dataflow(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { runQuery } = require("./db");\nfunction handler(req) { runQuery(req.query.name); }\n',
+        'const fs = require("fs");\nfunction runQuery(file) { return fs.readFileSync(file); }\nmodule.exports = { runQuery };\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, [{"file": "app.js", "handler": "handler", "path": "/files/:name"}],
+        repo, build_call_graph(repo, ["javascript"]),
+    )
+
+    assert evidence["findings"][0]["rule_id"] == "javascript-graph-cross-file-path-traversal"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-path-traversal"
+
+
+def test_typescript_graph_taint_keeps_parameterized_sql_quiet(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".ts",
+        'import { runQuery } from "./db";\nexport function handler(req: RequestLike) { runQuery(req.query.id); }\n',
+        'export function runQuery(value: string) { db.execute("SELECT * FROM items WHERE id = ?", [value]); }\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["typescript"]),
+        [{"file": "app.ts", "handler": "handler", "path": "/items"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_javascript_graph_taint_is_integrated_into_route_annotation(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { runQuery } = require("./db");\nfunction handler(req) { runQuery(req.query.id); }\n',
+        'function runQuery(value) { db.execute("SELECT * FROM items WHERE id=" + value); }\nmodule.exports = { runQuery };\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, [{"file": "app.js", "handler": "handler", "path": "/items"}],
+        repo, build_call_graph(repo, ["javascript"]),
+    )
+
+    finding, = evidence["findings"]
+    assert finding["tool"] == "aletheore_graph"
+    assert finding["path"] == "db.js"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-sql"
+
+
+def test_javascript_graph_ssrf_is_integrated_into_dataflow_paths(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { fetchUrl } = require("./db");\nfunction handler(req) { fetchUrl(req.query.url); }\n',
+        'async function fetchUrl(url) { return fetch(url); }\nmodule.exports = { fetchUrl };\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, [{"file": "app.js", "handler": "handler", "path": "/proxy"}],
+        repo, build_call_graph(repo, ["javascript"]),
+    )
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "javascript-graph-cross-file-ssrf"
+    path, = evidence["dataflow_paths"]
+    assert path["category"] == "request-input-to-ssrf"
+
+
+def test_javascript_graph_xss_is_integrated_into_cli_dataflow_paths(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { sendName } = require("./db");\nfunction handler(req, res) { sendName(res, req.query.name); }\n',
+        'function sendName(res, name) { res.send("<p>" + name + "</p>"); }\nmodule.exports = { sendName };\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, [{"file": "app.js", "handler": "handler", "path": "/hello"}],
+        repo, build_call_graph(repo, ["javascript"]),
+    )
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "javascript-graph-cross-file-reflected-xss"
+    assert finding["cwe"] == ["CWE-79"]
+    path, = evidence["dataflow_paths"]
+    assert path["category"] == "request-input-to-xss"
+
+
+@pytest.mark.parametrize(
+    "helper", [
+        'function sendNext(url) { res.redirect(url); }\nmodule.exports = { sendNext };\n',
+        'function sendNext(url) { window.location.href = url; }\nmodule.exports = { sendNext };\n',
+    ],
+)
+def test_javascript_graph_follows_request_input_to_cross_file_open_redirect(tmp_path, helper):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { sendNext } = require("./db");\nfunction handler(req) { sendNext(req.query.next); }\n',
+        helper,
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, [{"file": "app.js", "handler": "handler", "path": "/next"}],
+        repo, build_call_graph(repo, ["javascript"]),
+    )
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "javascript-graph-cross-file-open-redirect"
+    assert finding["cwe"] == ["CWE-601"]
+    path, = evidence["dataflow_paths"]
+    assert path["category"] == "request-input-to-open-redirect"
+
+
+@pytest.mark.parametrize("sink", ["Handlebars.compile(source)", "ejs.render(source)", "pug.compile(source)"])
+def test_javascript_graph_follows_request_input_into_cross_file_template_source(tmp_path, sink):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { renderUser } = require("./db");\nfunction handler(req) { renderUser(req.query.template); }\n',
+        f'function renderUser(source) {{ return {sink}; }}\nmodule.exports = {{ renderUser }};\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, [{"file": "app.js", "handler": "handler", "path": "/render"}],
+        repo, build_call_graph(repo, ["javascript"]),
+    )
+
+    finding, = [item for item in evidence["findings"] if item["cwe"] == ["CWE-1336"]]
+    assert finding["rule_id"] == "javascript-graph-cross-file-template-injection"
+    path, = [item for item in evidence["dataflow_paths"] if item["sink"]["file"] == "db.js"]
+    assert path["category"] == "request-input-to-template-injection"
+
+
+def test_javascript_graph_keeps_static_template_source_with_user_context_quiet(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { renderUser } = require("./db");\nfunction handler(req) { renderUser(req.query.name); }\n',
+        'function renderUser(name) { return ejs.render("Hello <%= name %>", { name }); }\nmodule.exports = { renderUser };\n',
+    )
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]), [{"file": "app.js", "handler": "handler", "path": "/render"}],
+    )
+
+    assert skipped == []
+    assert not any(finding["cwe"] == ["CWE-1336"] for finding in findings)
+
+
+def test_javascript_graph_follows_structured_json_to_cross_file_nosql_query_and_cli_flow(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { runQuery } = require("./db");\nfunction handler(req) { runQuery(req.body); }\n',
+        'function runQuery(query) { return collection.find(query); }\nmodule.exports = { runQuery };\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, [{"file": "app.js", "handler": "handler", "path": "/query"}],
+        repo, build_call_graph(repo, ["javascript"]),
+    )
+
+    finding, = [item for item in evidence["findings"] if item["cwe"] == ["CWE-943"]]
+    assert finding["rule_id"] == "javascript-graph-cross-file-nosql-injection"
+    path, = [item for item in evidence["dataflow_paths"] if item["sink"]["file"] == "db.js"]
+    assert path["category"] == "request-input-to-nosql-injection"
+
+
+def test_javascript_graph_keeps_scalar_query_value_out_of_nosql_structure_taint(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { runQuery } = require("./db");\nfunction handler(req) { runQuery(req.body.name); }\n',
+        'function runQuery(name) { return collection.find({ name }); }\nmodule.exports = { runQuery };\n',
+    )
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/query"}],
+    )
+
+    assert skipped == []
+    assert not any(finding["cwe"] == ["CWE-943"] for finding in findings)
+
+
+def test_javascript_graph_keeps_fixed_local_redirect_quiet(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { sendNext } = require("./db");\nfunction handler(req) { sendNext(req.query.next); }\n',
+        'function sendNext(url) { res.redirect("/dashboard"); }\nmodule.exports = { sendNext };\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, [{"file": "app.js", "handler": "handler", "path": "/next"}],
+        repo, build_call_graph(repo, ["javascript"]),
+    )
+
+    assert evidence["findings"] == []
+
+
+def test_javascript_browser_graph_xss_is_integrated_without_server_routes(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { render } = require("./db");\nfunction onLoad() { render(window.location.search); }\n',
+        'function render(value) { const element = document.getElementById("out"); element.innerHTML = value; }\nmodule.exports = { render };\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, [], repo, build_call_graph(repo, ["javascript"]),
+    )
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "javascript-graph-cross-file-reflected-xss"
+    path, = evidence["dataflow_paths"]
+    assert path["category"] == "request-input-to-xss"
+
+
+def test_python_graph_taint_seeds_framework_path_parameter_handler_argument(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(item_id):\n    run_query(item_id)\n',
+        'def run_query(value):\n    cursor.execute("SELECT * FROM items WHERE id=" + value)\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(
+        repo, build_call_graph(repo),
+        [{"file": "app.py", "handler": "handler", "path": "/items/<int:item_id>"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["flow_source"] == {"file": "app.py", "line": 2}
+    assert finding["path"] == "db.py"
+
+
+def test_python_graph_follows_request_input_to_cross_file_unsafe_html_marker(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("name"))\n',
+        'from markupsafe import Markup\ndef run_query(value):\n    return Markup("<p>" + value + "</p>")\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "python-graph-cross-file-reflected-xss"
+    assert finding["cwe"] == ["CWE-79"]
+    assert finding["flow_hops"] == [{"file": "app.py", "line": 3, "callee": "run_query"}]
+    assert finding["path"] == "db.py"
+
+
+@pytest.mark.parametrize("sink_call", ["document.xpath(expression)", "etree.XPath(expression)"])
+def test_python_graph_follows_request_xpath_expression_across_resolved_helper(tmp_path, sink_call):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("path"))\n',
+        f"def run_query(expression):\n    return {sink_call}\n",
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "python-graph-cross-file-xpath-injection"
+    assert finding["cwe"] == ["CWE-643"]
+    assert finding["flow_hops"] == [{"file": "app.py", "line": 3, "callee": "run_query"}]
+
+
+def test_python_graph_keeps_xpath_variable_binding_quiet(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("item_id"))\n',
+        'def run_query(value):\n    return document.xpath("//item[@id=$value]", value=value)\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert findings == []
+    assert skipped == []
+
+
+@pytest.mark.parametrize(
+    "sink_call", [
+        "flask.redirect(destination)",
+        "HttpResponseRedirect(destination)",
+        "RedirectResponse(destination)",
+    ],
+)
+def test_python_graph_follows_request_input_to_cross_file_redirect(tmp_path, sink_call):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("next"))\n',
+        f"def run_query(destination):\n    return {sink_call}\n",
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "python-graph-cross-file-open-redirect"
+    assert finding["cwe"] == ["CWE-601"]
+    assert finding["flow_hops"] == [{"file": "app.py", "line": 3, "callee": "run_query"}]
+
+
+def test_python_graph_keeps_fixed_local_redirect_quiet(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("next"))\n',
+        'def run_query(destination):\n    return redirect("/dashboard")\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_python_graph_keeps_html_escaped_value_quiet_at_unsafe_html_marker(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'import html\ndef handler(request):\n    run_query(html.escape(request.args.get("name")))\n',
+        'from markupsafe import Markup\ndef run_query(value):\n    return Markup("<p>" + value + "</p>")\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_python_graph_taint_uses_unique_html_sanitizer_return_summary(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'from db import render\nfrom sanitizer import safe\ndef handler(request):\n    render(safe(request.args.get("name")))\n',
+        'from markupsafe import Markup\ndef render(value):\n    return Markup("<p>" + value + "</p>")\n',
+    )
+    (repo / "sanitizer.py").write_text(
+        'import html\ndef safe(value):\n    return html.escape(value)\n', encoding="utf-8",
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert skipped == []
+    assert findings == []
+
+
+def test_python_graph_taint_keeps_mixed_html_sanitizer_return_tainted(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'from db import render\nfrom sanitizer import safe\ndef handler(request):\n    render(safe(request.args.get("name"), True))\n',
+        'from markupsafe import Markup\ndef render(value):\n    return Markup("<p>" + value + "</p>")\n',
+    )
+    (repo / "sanitizer.py").write_text(
+        'import html\ndef safe(value, trusted):\n'
+        '    if trusted:\n        return html.escape(value)\n'
+        '    return value\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "python-graph-cross-file-reflected-xss"
+
+
+def test_python_graph_xss_is_integrated_into_cli_dataflow_paths(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'from db import run_query\ndef handler(request):\n    run_query(request.args.get("name"))\n',
+        'from markupsafe import Markup\ndef run_query(value):\n    return Markup("<p>" + value + "</p>")\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, _route(), repo, build_call_graph(repo),
+    )
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "python-graph-cross-file-reflected-xss"
+    path, = evidence["dataflow_paths"]
+    assert path["category"] == "request-input-to-xss"
+
+
+def test_python_graph_xpath_is_integrated_into_cli_dataflow_paths(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'from db import run_xpath\ndef handler(request):\n    run_xpath(request.args.get("path"))\n',
+        'def run_xpath(expression):\n    return document.xpath(expression)\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, _route(), repo, build_call_graph(repo),
+    )
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "python-graph-cross-file-xpath-injection"
+    assert finding["cwe"] == ["CWE-643"]
+    path, = evidence["dataflow_paths"]
+    assert path["category"] == "request-input-to-xpath-injection"
+
+
+def test_python_graph_follows_request_input_to_cross_file_template_source_and_maps_cli_path(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'from db import render_user\ndef handler(request):\n    render_user(request.args.get("template"))\n',
+        'from jinja2 import Template\ndef render_user(source):\n    return Template(source).render()\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, _route(), repo, build_call_graph(repo),
+    )
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "python-graph-cross-file-template-injection"
+    assert finding["cwe"] == ["CWE-1336"]
+    path, = evidence["dataflow_paths"]
+    assert path["category"] == "request-input-to-template-injection"
+
+
+def test_python_graph_keeps_untrusted_template_context_data_quiet(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'from db import render_user\ndef handler(request):\n    render_user(request.args.get("name"))\n',
+        'from jinja2 import Template\ndef render_user(name):\n    return Template("Hello {{ name }}").render(name=name)\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert skipped == []
+    assert not any(finding["cwe"] == ["CWE-1336"] for finding in findings)
+
+
+def test_python_graph_open_redirect_is_integrated_into_cli_dataflow_paths(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'from db import run_redirect\ndef handler(request):\n    run_redirect(request.args.get("next"))\n',
+        'def run_redirect(destination):\n    return flask.redirect(destination)\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, _route(), repo, build_call_graph(repo),
+    )
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "python-graph-cross-file-open-redirect"
+    assert finding["cwe"] == ["CWE-601"]
+    path, = evidence["dataflow_paths"]
+    assert path["category"] == "request-input-to-open-redirect"
+
+
+def test_javascript_graph_taint_seeds_express_path_parameter_handler_argument(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { runQuery } = require("./db");\nfunction handler(itemId) { runQuery(itemId); }\n',
+        'function runQuery(value) { db.execute("SELECT * FROM items WHERE id=" + value); }\nmodule.exports = { runQuery };\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/items/:itemId"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["flow_source"] == {"file": "app.js", "line": 2}
+    assert finding["path"] == "db.js"
+
+
+def test_java_graph_taint_follows_spring_path_parameter_to_cross_file_sql(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller {\n'
+        '  void handler(String itemId) { Db.run(itemId); }\n'
+        '}\n', encoding="utf-8"
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db {\n'
+        '  static java.sql.Statement stmt;\n'
+        '  static void run(String value) { stmt.executeQuery("SELECT * FROM items WHERE id=" + value); }\n'
+        '}\n', encoding="utf-8"
+    )
+    repo = tmp_path
+
+    findings, skipped = find_java_graph_sql_candidates(
+        repo, build_call_graph(repo, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/items/{itemId}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "java-graph-cross-file-sql-injection"
+    assert finding["flow_source"] == {"file": "Controller.java", "line": 2}
+    assert finding["path"] == "Db.java" and finding["line"] == 3
+
+
+def test_java_graph_taint_tracks_object_field_alias_to_sql(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(String itemId) { Db.run(itemId); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static java.sql.Statement stmt; static void run(String value) { '
+        'state.query = value; stmt.executeQuery("SELECT * FROM items WHERE id=" + state.query); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/items/{itemId}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "java-graph-cross-file-sql-injection"
+    assert finding["path"] == "Db.java"
+
+
+def test_java_graph_follows_route_input_to_cross_file_open_redirect(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(String destination) { Redirector.go(destination); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Redirector.java").write_text(
+        'class Redirector { static javax.servlet.http.HttpServletResponse response; '
+        'static void go(String value) { response.sendRedirect(value); } }\n',
+        encoding="utf-8",
+    )
+    modules, _graph, _warnings = build_module_graph(tmp_path)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.java", "handler": "Controller.handler", "path": "/next/{destination}"}]
+
+    annotate_route_reachable_findings(
+        evidence, modules, endpoints, tmp_path, build_call_graph(tmp_path, ["java"]),
+    )
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "java-graph-cross-file-open-redirect"
+    assert finding["cwe"] == ["CWE-601"]
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-open-redirect"
+
+
+def test_java_graph_follows_route_input_to_cross_file_template_source_and_cli_flow(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(String source) { Renderer.render(source); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Renderer.java").write_text(
+        'class Renderer { static void render(String source) throws Exception { '
+        'new Template("user", new StringReader(source), configuration); } }\n', encoding="utf-8"
+    )
+    modules, _graph, _warnings = build_module_graph(tmp_path)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.java", "handler": "Controller.handler", "path": "/render/{source}"}]
+
+    annotate_route_reachable_findings(
+        evidence, modules, endpoints, tmp_path, build_call_graph(tmp_path, ["java"]),
+    )
+
+    finding, = [item for item in evidence["findings"] if item["cwe"] == ["CWE-1336"]]
+    assert finding["rule_id"] == "java-graph-cross-file-template-injection"
+    path, = [item for item in evidence["dataflow_paths"] if item["sink"]["file"] == "Renderer.java"]
+    assert path["category"] == "request-input-to-template-injection"
+
+
+def test_java_graph_follows_route_input_to_cross_file_jndi_lookup_and_cli_flow(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(String name) { Registry.resolve(name); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Registry.java").write_text(
+        'class Registry { static Object context; static Object resolve(String name) throws Exception { '
+        'return context.lookup(name); } }\n', encoding="utf-8"
+    )
+    modules, _graph, _warnings = build_module_graph(tmp_path)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.java", "handler": "Controller.handler", "path": "/lookup/{name}"}]
+
+    annotate_route_reachable_findings(
+        evidence, modules, endpoints, tmp_path, build_call_graph(tmp_path, ["java"]),
+    )
+
+    finding, = [item for item in evidence["findings"] if item["cwe"] == ["CWE-90"]]
+    assert finding["rule_id"] == "java-graph-cross-file-jndi-injection"
+    path, = [item for item in evidence["dataflow_paths"] if item["sink"]["file"] == "Registry.java"]
+    assert path["category"] == "request-input-to-jndi-injection"
+
+
+def test_java_graph_follows_route_input_to_cross_file_ldap_filter(tmp_path):
+    (tmp_path / "Handler.java").write_text(
+        "class Handler { SearchService service; void handle(HttpServletRequest request) { "
+        'service.search(request.getParameter("uid")); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "SearchService.java").write_text(
+        "class SearchService { DirContext context; void search(String filter) { "
+        'context.search("dc=example", filter, new SearchControls()); } }\n',
+        encoding="utf-8",
+    )
+    endpoint = [{"file": "Handler.java", "handler": "Handler.handle", "path": "/users"}]
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]), endpoint
+    )
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "java-graph-cross-file-ldap-injection"]
+    assert finding["cwe"] == ["CWE-90"]
+    assert finding["path"] == "SearchService.java"
+
+
+def test_java_graph_keeps_parameterized_ldap_filter_quiet(tmp_path):
+    (tmp_path / "Handler.java").write_text(
+        "class Handler { SearchService service; void handle(HttpServletRequest request) { "
+        'service.search(request.getParameter("uid")); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "SearchService.java").write_text(
+        "class SearchService { DirContext context; void search(String uid) { "
+        'context.search("dc=example", "(uid={0})", new Object[] { uid }, new SearchControls()); } }\n',
+        encoding="utf-8",
+    )
+    endpoint = [{"file": "Handler.java", "handler": "Handler.handle", "path": "/users"}]
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]), endpoint
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_java_graph_keeps_ldap_filter_encoder_assignment_quiet(tmp_path):
+    (tmp_path / "Handler.java").write_text(
+        "class Handler { SearchService service; void handle(HttpServletRequest request) { "
+        'service.search(request.getParameter("uid")); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "SearchService.java").write_text(
+        "class SearchService { DirContext context; void search(String uid) { "
+        "String safe = LdapEncoder.filterEncode(uid); "
+        'context.search("dc=example", "(uid=" + safe + ")", new SearchControls()); } }\n',
+        encoding="utf-8",
+    )
+    endpoint = [{"file": "Handler.java", "handler": "Handler.handle", "path": "/users"}]
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]), endpoint
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_java_graph_keeps_server_owned_jndi_name_quiet(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(String ignored) { Registry.resolve(); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Registry.java").write_text(
+        'class Registry { static Object context; static Object resolve() throws Exception { '
+        'return context.lookup("java:comp/env/service"); } }\n', encoding="utf-8"
+    )
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/lookup/{ignored}"}],
+    )
+
+    assert skipped == []
+    assert not any(finding["cwe"] == ["CWE-90"] for finding in findings)
+
+
+def test_java_graph_keeps_static_template_source_with_user_context_quiet(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(String name) { Renderer.render(name); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Renderer.java").write_text(
+        'class Renderer { static void render(String name) throws Exception { '
+        'new Template("user", new StringReader("Hello"), configuration); } }\n', encoding="utf-8"
+    )
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/render/{name}"}],
+    )
+
+    assert skipped == []
+    assert not any(finding["cwe"] == ["CWE-1336"] for finding in findings)
+
+
+def test_java_graph_keeps_fixed_local_redirect_quiet(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(String destination) { Redirector.go(destination); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Redirector.java").write_text(
+        'class Redirector { static javax.servlet.http.HttpServletResponse response; '
+        'static void go(String value) { response.sendRedirect("/dashboard"); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/next/{destination}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_java_graph_taint_follows_route_parameter_to_cross_file_ssrf(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { String handler(String url) { return Fetcher.load(url); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Fetcher.java").write_text(
+        'class Fetcher { static RestTemplate client; static Object load(String url) { return client.getForObject(url, String.class); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/proxy/{url}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "java-graph-cross-file-ssrf"
+    assert finding["cwe"] == ["CWE-918"]
+    assert finding["path"] == "Fetcher.java" and finding["line"] == 1
+
+
+def test_java_graph_taint_follows_route_parameter_to_cross_file_file_read(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { String handler(String fileName) { return Storage.read(fileName); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Storage.java").write_text(
+        'class Storage { static String read(String name) throws Exception { return java.nio.file.Files.readString(java.nio.file.Path.of(name)); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/files/{fileName}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "java-graph-cross-file-path-traversal"
+    assert finding["cwe"] == ["CWE-22"]
+
+
+def test_java_graph_taint_keeps_path_filename_control_quiet(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { String handler(String fileName) { return Storage.read(fileName); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Storage.java").write_text(
+        'class Storage { static String read(String name) throws Exception { '
+        'java.nio.file.Path safe = java.nio.file.Path.of(name).getFileName(); '
+        'return java.nio.file.Files.readString(safe); } }\n', encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/files/{fileName}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_java_native_path_flow_is_mapped_into_cli_dataflow(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { String handler(String fileName) { return Storage.read(fileName); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Storage.java").write_text(
+        'class Storage { static String read(String name) throws Exception { return java.nio.file.Files.readString(java.nio.file.Path.of(name)); } }\n',
+        encoding="utf-8",
+    )
+    modules, _graph, _warnings = build_module_graph(tmp_path)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules,
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/files/{fileName}"}],
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+    )
+
+    assert evidence["findings"][0]["rule_id"] == "java-graph-cross-file-path-traversal"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-path-traversal"
+
+
+def test_java_graph_taint_keeps_fixed_outbound_url_quiet(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { String handler(String url) { return Fetcher.load(url); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Fetcher.java").write_text(
+        'class Fetcher { static RestTemplate client; static Object load(String _url) { return client.getForObject("https://api.example.test/status", String.class); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/proxy/{url}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_java_graph_taint_keeps_parameterized_sql_quiet(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(String itemId) { Db.run(itemId); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static java.sql.Statement stmt; static void run(String value) { stmt.executeQuery("SELECT * FROM items WHERE id = ?"); } }\n', encoding="utf-8"
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/items/{itemId}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_java_graph_taint_follows_route_parameter_to_cross_file_shell_command(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(String command) { Db.run(command); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static void run(String value) { new ProcessBuilder("sh", "-c", value).start(); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/run/{command}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "java-graph-cross-file-command-injection"
+    assert finding["cwe"] == ["CWE-78"]
+    assert finding["path"] == "Db.java" and finding["line"] == 1
+
+
+def test_java_graph_taint_keeps_direct_process_arguments_quiet(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(String command) { Db.run(command); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static void run(String value) { new ProcessBuilder("tool", value).start(); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/run/{command}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_java_graph_taint_follows_route_parameter_to_runtime_shell_string(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(String command) { Db.run(command); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static void run(String value) throws Exception { Runtime.getRuntime().exec("sh -c " + value); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/run/{command}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "java-graph-cross-file-command-injection"
+    assert finding["cwe"] == ["CWE-78"]
+    assert finding["path"] == "Db.java" and finding["line"] == 1
+
+
+def test_java_native_graph_command_flow_is_mapped_to_cli_dataflow(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(String command) { Db.run(command); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static void run(String value) { new ProcessBuilder("sh", "-c", value).start(); } }\n',
+        encoding="utf-8",
+    )
+    modules, _graph, _warnings = build_module_graph(tmp_path)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.java", "handler": "Controller.handler", "path": "/run/{command}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, tmp_path, build_call_graph(tmp_path, ["java"]))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "java-graph-cross-file-command-injection"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-command-injection"
+
+
+def test_java_graph_taint_is_integrated_into_route_dataflow(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(String itemId) { Db.run(itemId); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static java.sql.Statement stmt; static void run(String value) { stmt.executeQuery("SELECT * FROM items WHERE id=" + value); } }\n', encoding="utf-8"
+    )
+    modules, _graph, _warnings = build_module_graph(tmp_path)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.java", "handler": "Controller.handler", "path": "/items/{itemId}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, tmp_path, build_call_graph(tmp_path, ["java"]))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "java-graph-cross-file-sql-injection"
+    assert evidence["dataflow_paths"][0]["sink"] == {"file": "Db.java", "line": 1}
+
+
+@pytest.mark.parametrize("sink,parameters", [
+    ('writer.write("<p>" + value + "</p>")', 'String value, java.io.PrintWriter writer'),
+    ('response.getWriter().write("<p>" + value + "</p>")', 'String value, javax.servlet.http.HttpServletResponse response'),
+    ('writer.printf("<p>%s</p>", value)', 'String value, java.io.PrintWriter writer'),
+])
+def test_java_graph_taint_follows_request_input_to_cross_file_html_writer(tmp_path, sink, parameters):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(javax.servlet.http.HttpServletRequest request, javax.servlet.http.HttpServletResponse response) { View.write(request.getParameter("name"), response); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "View.java").write_text(
+        f'class View {{ static void write({parameters}) {{ {sink}; }} }}\n', encoding="utf-8"
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/hello"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "java-graph-cross-file-reflected-xss"
+    assert finding["cwe"] == ["CWE-79"]
+    assert finding["path"] == "View.java"
+
+
+def test_java_graph_taint_keeps_html_encoded_cross_file_writer_quiet(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(javax.servlet.http.HttpServletRequest request, javax.servlet.http.HttpServletResponse response) { View.write(org.owasp.encoder.Encode.forHtml(request.getParameter("name")), response); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "View.java").write_text(
+        'class View { static void write(String value, javax.servlet.http.HttpServletResponse response) throws Exception { response.getWriter().write("<p>" + value + "</p>"); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/hello"}],
+    )
+
+    assert skipped == []
+    assert findings == []
+
+
+def test_java_graph_taint_uses_unique_helper_html_return_summary(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(javax.servlet.http.HttpServletRequest request, javax.servlet.http.HttpServletResponse response) { String value = Encoder.safe(request.getParameter("name")); View.write(value, response); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Encoder.java").write_text(
+        'class Encoder { static String safe(String value) { return org.owasp.encoder.Encode.forHtml(value); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "View.java").write_text(
+        'class View { static void write(String value, javax.servlet.http.HttpServletResponse response) throws Exception { response.getWriter().write("<p>" + value + "</p>"); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/hello"}],
+    )
+
+    assert skipped == []
+    assert findings == []
+
+
+@pytest.mark.parametrize("helper_body, call_args", [
+    ("return value;", 'request.getParameter("name"), true'),
+    (
+        'if (trusted) return org.owasp.encoder.Encode.forHtml(value); return value;',
+        'request.getParameter("name"), true',
+    ),
+])
+def test_java_graph_taint_does_not_trust_unproven_helper_return(tmp_path, helper_body, call_args):
+    (tmp_path / "Controller.java").write_text(
+        f'class Controller {{ void handler(javax.servlet.http.HttpServletRequest request, javax.servlet.http.HttpServletResponse response) {{ String value = Encoder.raw({call_args}); View.write(value, response); }} }}\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Encoder.java").write_text(
+        f'class Encoder {{ static String raw(String value, boolean trusted) {{ {helper_body} }} }}\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "View.java").write_text(
+        'class View { static void write(String value, javax.servlet.http.HttpServletResponse response) throws Exception { response.getWriter().write("<p>" + value + "</p>"); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/hello"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "java-graph-cross-file-reflected-xss"
+    assert finding["path"] == "View.java"
+
+
+def test_python_graph_follows_request_input_to_cross_file_ldap_search_and_cli_flow(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'from db import find_user\ndef handler(request):\n    find_user(request.args.get("name"))\n',
+        'def find_user(value):\n    return ldap_conn.search_s("dc=example", SCOPE_SUBTREE, "(uid=" + value + ")")\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(evidence, modules, _route(), repo, build_call_graph(repo))
+    finding, = [item for item in evidence["findings"] if item["cwe"] == ["CWE-90"]]
+    assert finding["rule_id"] == "python-graph-cross-file-ldap-injection"
+    path, = [item for item in evidence["dataflow_paths"] if item["sink"]["file"] == "db.py"]
+    assert path["category"] == "request-input-to-ldap-injection"
+
+
+def test_python_graph_keeps_escaped_ldap_assertion_value_quiet(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'from db import find_user\ndef handler(request):\n    find_user(request.args.get("name"))\n',
+        'from ldap.filter import escape_filter_chars\n'
+        'def find_user(value):\n'
+        '    escaped = escape_filter_chars(value)\n'
+        '    return ldap_conn.search_s("dc=example", SCOPE_SUBTREE, "(uid=" + escaped + ")")\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert skipped == []
+    assert not any(finding["cwe"] == ["CWE-90"] for finding in findings)
+
+
+def test_python_graph_follows_structured_json_to_cross_file_nosql_query_and_cli_flow(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.get_json())\n',
+        'def run_query(query):\n    return collection.find(query)\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(evidence, modules, _route(), repo, build_call_graph(repo))
+
+    finding, = [item for item in evidence["findings"] if item["cwe"] == ["CWE-943"]]
+    assert finding["rule_id"] == "python-graph-cross-file-nosql-injection"
+    path, = [item for item in evidence["dataflow_paths"] if item["sink"]["file"] == "db.py"]
+    assert path["category"] == "request-input-to-nosql-injection"
+
+
+def test_python_graph_keeps_scalar_request_value_out_of_nosql_structure_taint(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("name"))\n',
+        'def run_query(name):\n    return collection.find({"name": name})\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert skipped == []
+    assert not any(finding["cwe"] == ["CWE-943"] for finding in findings)
+
+
+def test_java_html_encoding_does_not_hide_separate_cross_file_sql_taint(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(javax.servlet.http.HttpServletRequest request) { Db.run(org.owasp.encoder.Encode.forHtml(request.getParameter("name"))); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static void run(String value) { stmt.executeQuery("SELECT * FROM users WHERE name = \'" + value + "\'"); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/search"}],
+    )
+
+    assert skipped == []
+    assert [finding["rule_id"] for finding in findings] == ["java-graph-cross-file-sql-injection"]
+
+
+def test_java_graph_xss_is_integrated_into_cli_dataflow(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(javax.servlet.http.HttpServletRequest request, javax.servlet.http.HttpServletResponse response) { View.write(request.getParameter("name"), response); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "View.java").write_text(
+        'class View { static void write(String value, javax.servlet.http.HttpServletResponse response) throws Exception { response.getWriter().write("<p>" + value + "</p>"); } }\n',
+        encoding="utf-8",
+    )
+    modules, _graph, _warnings = build_module_graph(tmp_path)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules,
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/hello"}],
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+    )
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "java-graph-cross-file-reflected-xss"
+    path, = evidence["dataflow_paths"]
+    assert path["category"] == "request-input-to-xss"
+
+
+def test_csharp_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public void Handler([FromRoute] string itemId) { Db.Run(itemId); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Db.cs").write_text(
+        'class Db { public static void Run(string value) { context.Database.ExecuteSqlRaw("SELECT * FROM Items WHERE Id = " + value); } }\n', encoding="utf-8"
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/items/{itemId}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "csharp-graph-cross-file-sql-injection"
+    assert finding["path"] == "Db.cs"
+
+
+def test_csharp_graph_taint_tracks_object_field_alias_to_sql(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public void Handler([FromRoute] string itemId) { Db.Run(itemId); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Db.cs").write_text(
+        'class Db { public static void Run(string value) { state.Query = value; '
+        'context.Database.ExecuteSqlRaw("SELECT * FROM Items WHERE Id = " + state.Query); } }\n', encoding="utf-8"
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/items/{itemId}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "csharp-graph-cross-file-sql-injection"
+    assert finding["path"] == "Db.cs"
+
+
+@pytest.mark.parametrize("helper,route_call", [
+    ('static object Render(string value) { return Html.Raw("<p>" + value + "</p>"); }', 'View.Render(request.Query["name"].ToString())'),
+    ('static HtmlString Render(string value) { return new HtmlString("<p>" + value + "</p>"); }', 'View.Render(request.Query["name"].ToString())'),
+    ('static void Render(string value, System.Web.HttpResponse response) { response.Write("<p>" + value + "</p>"); }', 'View.Render(request.Query["name"].ToString(), response)'),
+])
+def test_csharp_graph_taint_follows_request_input_to_cross_file_html_output(tmp_path, helper, route_call):
+    (tmp_path / "Controller.cs").write_text(
+        f'class Controller {{ public object Handler(HttpRequest request, System.Web.HttpResponse response) {{ return {route_call}; }} }}\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "View.cs").write_text(f'class View {{ {helper} }}\n', encoding="utf-8")
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/hello"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "csharp-graph-cross-file-reflected-xss"
+    assert finding["cwe"] == ["CWE-79"]
+    assert finding["path"] == "View.cs"
+
+
+def test_csharp_graph_taint_keeps_html_encoded_raw_output_quiet(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public object Handler(HttpRequest request) { return View.Render(System.Net.WebUtility.HtmlEncode(request.Query["name"].ToString())); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "View.cs").write_text(
+        'class View { static object Render(string value) { return Html.Raw("<p>" + value + "</p>"); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/hello"}],
+    )
+
+    assert skipped == []
+    assert findings == []
+
+
+def test_csharp_graph_taint_keeps_html_encoded_htmlstring_constructor_quiet(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public object Handler(HttpRequest request) { return View.Render(System.Net.WebUtility.HtmlEncode(request.Query["name"].ToString())); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "View.cs").write_text(
+        'class View { static HtmlString Render(string value) { return new HtmlString("<p>" + value + "</p>"); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/hello"}],
+    )
+
+    assert skipped == []
+    assert findings == []
+
+
+def test_csharp_graph_taint_uses_unique_html_sanitizer_return_summary(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public object Handler(HttpRequest request) { return View.Render(Encoder.Safe(request.Query["name"].ToString())); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Encoder.cs").write_text(
+        'class Encoder { public static string Safe(string value) { return System.Net.WebUtility.HtmlEncode(value); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "View.cs").write_text(
+        'class View { public static object Render(string value) { return Html.Raw("<p>" + value + "</p>"); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/hello"}],
+    )
+
+    assert skipped == []
+    assert findings == []
+
+
+def test_csharp_graph_taint_keeps_mixed_html_sanitizer_return_tainted(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public object Handler(HttpRequest request) { return View.Render(Encoder.Safe(request.Query["name"].ToString(), true)); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Encoder.cs").write_text(
+        'class Encoder { public static string Safe(string value, bool trusted) { '
+        'if (trusted) return System.Net.WebUtility.HtmlEncode(value); return value; } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "View.cs").write_text(
+        'class View { public static object Render(string value) { return Html.Raw("<p>" + value + "</p>"); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/hello"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "csharp-graph-cross-file-reflected-xss"
+    assert finding["path"] == "View.cs"
+
+
+def test_csharp_html_encoding_does_not_hide_separate_cross_file_sql_taint(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public void Handler(HttpRequest request) { Db.Run(System.Net.WebUtility.HtmlEncode(request.Query["name"].ToString())); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Db.cs").write_text(
+        'class Db { static void Run(string value) { context.Database.ExecuteSqlRaw("SELECT * FROM users WHERE name = \'" + value + "\'"); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/search"}],
+    )
+
+    assert skipped == []
+    assert [finding["rule_id"] for finding in findings] == ["csharp-graph-cross-file-sql-injection"]
+
+
+def test_csharp_graph_xss_is_integrated_into_cli_dataflow(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public object Handler(HttpRequest request) { return View.Render(request.Query["name"].ToString()); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "View.cs").write_text(
+        'class View { static object Render(string value) { return Html.Raw("<p>" + value + "</p>"); } }\n',
+        encoding="utf-8",
+    )
+    modules, _graph, _warnings = build_module_graph(tmp_path)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules,
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/hello"}],
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+    )
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "csharp-graph-cross-file-reflected-xss"
+    path, = evidence["dataflow_paths"]
+    assert path["category"] == "request-input-to-xss"
+
+
+def test_csharp_graph_taint_follows_route_parameter_to_cross_file_ssrf(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public Task Handler([FromRoute] string url) { return Fetcher.Load(url); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Fetcher.cs").write_text(
+        'class Fetcher { static HttpClient client; public static Task<string> Load(string url) { return client.GetStringAsync(url); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/proxy/{url}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "csharp-graph-cross-file-ssrf"
+    assert finding["cwe"] == ["CWE-918"]
+    assert finding["path"] == "Fetcher.cs"
+
+
+def test_csharp_graph_taint_follows_route_parameter_to_cross_file_file_read(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public string Handler([FromRoute] string fileName) { return Storage.Read(fileName); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Storage.cs").write_text(
+        'class Storage { public static string Read(string name) { return System.IO.File.ReadAllText(name); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/files/{fileName}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "csharp-graph-cross-file-path-traversal"
+    assert finding["cwe"] == ["CWE-22"]
+
+
+def test_csharp_graph_taint_keeps_get_filename_control_quiet(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public string Handler([FromRoute] string fileName) { return Storage.Read(fileName); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Storage.cs").write_text(
+        'class Storage { public static string Read(string name) { var safe = System.IO.Path.GetFileName(name); return System.IO.File.ReadAllText(safe); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/files/{fileName}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_csharp_graph_taint_keeps_fixed_outbound_url_quiet(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public Task Handler([FromRoute] string url) { return Fetcher.Load(url); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Fetcher.cs").write_text(
+        'class Fetcher { static HttpClient client; public static Task<string> Load(string _url) { return client.GetStringAsync("https://api.example.test/status"); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/proxy/{url}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_csharp_graph_taint_keeps_raw_sql_parameters_quiet(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public void Handler([FromRoute] string itemId) { Db.Run(itemId); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Db.cs").write_text(
+        'class Db { public static void Run(string value) { context.Database.ExecuteSqlRaw("SELECT * FROM Items WHERE Id = {0}", value); } }\n', encoding="utf-8"
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/items/{itemId}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_csharp_graph_taint_follows_route_parameter_to_cross_file_shell_command(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public void Handler([FromRoute] string command) { Runner.Run(command); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Runner.cs").write_text(
+        'class Runner { public static void Run(string value) { Process.Start("cmd.exe", "/c " + value); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/run/{command}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "csharp-graph-cross-file-command-injection"
+    assert finding["cwe"] == ["CWE-78"]
+    assert finding["path"] == "Runner.cs" and finding["line"] == 1
+
+
+def test_csharp_graph_taint_keeps_direct_process_arguments_quiet(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public void Handler([FromRoute] string command) { Runner.Run(command); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Runner.cs").write_text(
+        'class Runner { public static void Run(string value) { Process.Start("tool.exe", value); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/run/{command}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_csharp_native_graph_command_flow_is_mapped_to_cli_dataflow(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public void Handler([FromRoute] string command) { Runner.Run(command); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Runner.cs").write_text(
+        'class Runner { public static void Run(string value) { Process.Start("cmd.exe", "/c " + value); } }\n',
+        encoding="utf-8",
+    )
+    modules, _graph, _warnings = build_module_graph(tmp_path)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/run/{command}"}]
+
+    annotate_route_reachable_findings(
+        evidence, modules, endpoints, tmp_path, build_call_graph(tmp_path, ["csharp"])
+    )
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "csharp-graph-cross-file-command-injection"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-command-injection"
+
+
+def test_csharp_graph_taint_is_integrated_into_route_dataflow(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public void Handler([FromRoute] string itemId) { Db.Run(itemId); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Db.cs").write_text(
+        'class Db { public static void Run(string value) { context.Database.ExecuteSqlRaw("SELECT * FROM Items WHERE Id = " + value); } }\n', encoding="utf-8"
+    )
+    modules, _graph, _warnings = build_module_graph(tmp_path)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/items/{itemId}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, tmp_path, build_call_graph(tmp_path, ["csharp"]))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "csharp-graph-cross-file-sql-injection"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-sql"
+
+
+def test_csharp_native_path_flow_is_mapped_into_cli_dataflow(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public string Handler([FromRoute] string fileName) { return Storage.Read(fileName); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Storage.cs").write_text(
+        'class Storage { public static string Read(string name) { return System.IO.File.ReadAllText(name); } }\n',
+        encoding="utf-8",
+    )
+    modules, _graph, _warnings = build_module_graph(tmp_path)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/files/{fileName}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, tmp_path, build_call_graph(tmp_path, ["csharp"]))
+
+    assert evidence["findings"][0]["rule_id"] == "csharp-graph-cross-file-path-traversal"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-path-traversal"
+
+
+def _go_repo(tmp_path: Path, handler: str, helper: str) -> Path:
+    (tmp_path / "go.mod").write_text("module example.test/app\n\ngo 1.22\n", encoding="utf-8")
+    (tmp_path / "api.go").write_text("package app\n" + handler, encoding="utf-8")
+    (tmp_path / "db").mkdir()
+    (tmp_path / "db" / "db.go").write_text("package db\n" + helper, encoding="utf-8")
+    return tmp_path
+
+
+def test_go_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(itemID string) { db.Run(itemID) }\n',
+        'func Run(value string) { conn.Query("SELECT * FROM items WHERE id=" + value) }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/items/{itemID}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "go-graph-cross-file-sql-injection"
+    assert finding["path"] == "db/db.go"
+
+
+def test_go_graph_taint_tracks_object_field_alias_to_sql(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(itemID string) { db.Run(itemID) }\n',
+        'func Run(value string) { state.Query = value; conn.Query("SELECT * FROM items WHERE id=" + state.Query) }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/items/{itemID}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "go-graph-cross-file-sql-injection"
+    assert finding["path"] == "db/db.go"
+
+
+def test_go_graph_taint_follows_request_input_to_cross_file_raw_html_type(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import ("net/http"; "example.test/app/db")\nfunc Handler(w http.ResponseWriter, r *http.Request) { db.Render(r.URL.Query().Get("name")) }\n',
+        'import "html/template"\nfunc Render(name string) template.HTML { return template.HTML("<b>" + name + "</b>") }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/hello"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "go-graph-cross-file-reflected-xss"
+    assert finding["cwe"] == ["CWE-79"]
+    assert finding["path"] == "db/db.go"
+
+
+@pytest.mark.parametrize("value", [
+    'template.HTMLEscapeString(r.URL.Query().Get("name"))',
+    'html.EscapeString(r.URL.Query().Get("name"))',
+])
+def test_go_graph_taint_keeps_escaped_cross_file_raw_html_quiet(tmp_path, value):
+    repo = _go_repo(
+        tmp_path,
+        'import ("net/http"; "example.test/app/db"; "html/template"; "html")\nfunc Handler(w http.ResponseWriter, r *http.Request) { db.Render(' + value + ') }\n',
+        'import "html/template"\nfunc Render(name string) template.HTML { return template.HTML("<b>" + name + "</b>") }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/hello"}],
+    )
+
+    assert skipped == []
+    assert findings == []
+
+
+def test_go_graph_taint_uses_unique_html_sanitizer_return_summary(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import ("net/http"; "example.test/app/db")\nfunc Handler(w http.ResponseWriter, r *http.Request) { db.Render(db.Safe(r.URL.Query().Get("name"))) }\n',
+        'import ("html/template"; "html")\nfunc Safe(value string) string { return html.EscapeString(value) }\nfunc Render(name string) template.HTML { return template.HTML("<b>" + name + "</b>") }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/hello"}],
+    )
+
+    assert skipped == []
+    assert findings == []
+
+
+def test_go_graph_taint_keeps_mixed_html_sanitizer_return_tainted(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import ("net/http"; "example.test/app/db")\nfunc Handler(w http.ResponseWriter, r *http.Request) { db.Render(db.Safe(r.URL.Query().Get("name"), true)) }\n',
+        'import ("html/template"; "html")\nfunc Safe(value string, trusted bool) string { if trusted { return html.EscapeString(value) }; return value }\nfunc Render(name string) template.HTML { return template.HTML("<b>" + name + "</b>") }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/hello"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "go-graph-cross-file-reflected-xss"
+    assert finding["path"] == "db/db.go"
+
+
+def test_go_html_escaping_does_not_hide_separate_cross_file_sql_taint(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import ("net/http"; "example.test/app/db"; "html/template")\nfunc Handler(w http.ResponseWriter, r *http.Request) { db.Run(template.HTMLEscapeString(r.URL.Query().Get("name"))) }\n',
+        'func Run(value string) { conn.Query(`SELECT * FROM users WHERE name = "` + value + `"`) }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/search"}],
+    )
+
+    assert skipped == []
+    assert [finding["rule_id"] for finding in findings] == ["go-graph-cross-file-sql-injection"]
+
+
+def test_go_graph_taint_follows_route_parameter_to_cross_file_ssrf(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(target string) { db.Fetch(target) }\n',
+        'import "net/http"\nfunc Fetch(url string) { http.Get(url) }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/proxy/{target}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "go-graph-cross-file-ssrf"
+    assert finding["cwe"] == ["CWE-918"]
+    assert finding["path"] == "db/db.go" and finding["line"] == 3
+
+
+def test_go_graph_taint_keeps_fixed_outbound_url_quiet(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(target string) { db.Fetch(target) }\n',
+        'import "net/http"\nfunc Fetch(_url string) { http.Get("https://api.example.test/status") }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/proxy/{target}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_go_graph_taint_keeps_parameterized_query_quiet(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(itemID string) { db.Run(itemID) }\n',
+        'func Run(value string) { conn.Query("SELECT * FROM items WHERE id = ?", value) }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/items/{itemID}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_go_graph_taint_follows_route_parameter_to_cross_file_shell_command(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(command string) { db.Run(command) }\n',
+        'import "os/exec"\nfunc Run(value string) { exec.Command("sh", "-c", value).Run() }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/run/{command}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "go-graph-cross-file-command-injection"
+    assert finding["cwe"] == ["CWE-78"]
+    assert finding["path"] == "db/db.go" and finding["line"] == 3
+
+
+def test_go_graph_taint_keeps_direct_exec_command_arguments_quiet(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(command string) { db.Run(command) }\n',
+        'import "os/exec"\nfunc Run(value string) { exec.Command("tool", value).Run() }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/run/{command}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_go_native_graph_command_flow_is_mapped_to_cli_dataflow(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(command string) { db.Run(command) }\n',
+        'import "os/exec"\nfunc Run(value string) { exec.Command("sh", "-c", value).Run() }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "api.go", "handler": "Handler", "path": "/run/{command}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["go"]))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "go-graph-cross-file-command-injection"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-command-injection"
+
+
+def test_go_graph_taint_follows_query_context_sql_argument(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(itemID string) { db.Run(itemID) }\n',
+        'func Run(value string) { conn.QueryContext(context.Background(), "SELECT * FROM items WHERE id=" + value) }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/items/{itemID}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["path"] == "db/db.go"
+
+
+def test_go_graph_taint_follows_route_parameter_to_cross_file_file_read(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(fileName string) { db.Read(fileName) }\n',
+        'import "os"\nfunc Read(name string) { os.ReadFile(name) }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/files/{fileName}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "go-graph-cross-file-path-traversal"
+    assert finding["cwe"] == ["CWE-22"]
+
+
+def test_go_graph_taint_keeps_filepath_base_control_quiet(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(fileName string) { db.Read(fileName) }\n',
+        'import ("os"; "path/filepath")\nfunc Read(name string) { safe := filepath.Base(name); os.ReadFile(safe) }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/files/{fileName}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_go_native_path_flow_is_mapped_into_cli_dataflow(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(fileName string) { db.Read(fileName) }\n',
+        'import "os"\nfunc Read(name string) { os.ReadFile(name) }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, [{"file": "api.go", "handler": "Handler", "path": "/files/{fileName}"}],
+        repo, build_call_graph(repo, ["go"]),
+    )
+
+    assert evidence["findings"][0]["rule_id"] == "go-graph-cross-file-path-traversal"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-path-traversal"
+
+
+def test_go_graph_taint_is_integrated_into_route_dataflow(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(itemID string) { db.Run(itemID) }\n',
+        'func Run(value string) { conn.Query("SELECT * FROM items WHERE id=" + value) }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "api.go", "handler": "Handler", "path": "/items/{itemID}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["go"]))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "go-graph-cross-file-sql-injection"
+    assert evidence["dataflow_paths"][0]["sink"] == {"file": "db/db.go", "line": 2}
+
+
+def test_go_graph_xss_is_integrated_into_cli_dataflow(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import ("net/http"; "example.test/app/db")\nfunc Handler(w http.ResponseWriter, r *http.Request) { db.Render(r.URL.Query().Get("name")) }\n',
+        'import "html/template"\nfunc Render(name string) template.HTML { return template.HTML("<b>" + name + "</b>") }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, [{"file": "api.go", "handler": "Handler", "path": "/hello"}],
+        repo, build_call_graph(repo, ["go"]),
+    )
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "go-graph-cross-file-reflected-xss"
+    path, = evidence["dataflow_paths"]
+    assert path["category"] == "request-input-to-xss"
+
+
+def test_go_graph_follows_request_input_to_cross_file_open_redirect(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import ("net/http"; "example.test/app/db")\n'
+        'func Handler(w http.ResponseWriter, r *http.Request) { db.Redirect(w, r.URL.Query().Get("next")) }\n',
+        'import "net/http"\n'
+        'func Redirect(w http.ResponseWriter, destination string) { http.Redirect(w, nil, destination, http.StatusFound) }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "api.go", "handler": "Handler", "path": "/next"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["go"]))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "go-graph-cross-file-open-redirect"
+    assert finding["cwe"] == ["CWE-601"]
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-open-redirect"
+
+
+def test_go_graph_keeps_fixed_local_redirect_quiet(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import ("net/http"; "example.test/app/db")\n'
+        'func Handler(w http.ResponseWriter, r *http.Request) { db.Redirect(w, r.URL.Query().Get("next")) }\n',
+        'import "net/http"\n'
+        'func Redirect(w http.ResponseWriter, destination string) { http.Redirect(w, nil, "/dashboard", http.StatusFound) }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/next"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def _php_repo(tmp_path: Path, handler: str, helper: str) -> Path:
+    (tmp_path / "Controller.php").write_text("<?php\n" + handler, encoding="utf-8")
+    (tmp_path / "Db.php").write_text("<?php\n" + helper, encoding="utf-8")
+    return tmp_path
+
+
+def test_php_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($itemId) { Db::run($itemId); } }\n',
+        'class Db { public static function run($value) { $pdo->query("SELECT * FROM items WHERE id=" . $value); } }\n',
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/items/{itemId}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "php-graph-cross-file-sql-injection"
+    assert finding["path"] == "Db.php"
+
+
+def test_php_graph_taint_tracks_object_field_alias_to_sql(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($itemId) { Db::run($itemId); } }\n',
+        'class Db { public static function run($value) { $this->query = $value; '
+        '$pdo->query("SELECT * FROM items WHERE id=" . $this->query); } }\n',
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/items/{itemId}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "php-graph-cross-file-sql-injection"
+    assert finding["path"] == "Db.php"
+
+
+def test_php_graph_taint_follows_route_parameter_to_cross_file_file_delete(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($fileName) { Storage::remove($fileName); } }\n',
+        'class Storage { public static function remove($name) { unlink($name); } }\n',
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/files/{fileName}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "php-graph-cross-file-path-traversal"
+    assert finding["cwe"] == ["CWE-22"]
+
+
+def test_php_graph_taint_keeps_basename_delete_control_quiet(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($fileName) { Storage::remove($fileName); } }\n',
+        'class Storage { public static function remove($name) { $safe = basename($name); unlink($safe); } }\n',
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/files/{fileName}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_php_graph_taint_follows_route_parameter_to_cross_file_ssrf(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($url) { Fetcher::load($url); } }\n',
+        'class Fetcher { public static function load($url) { return file_get_contents($url); } }\n',
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/proxy/{url}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "php-graph-cross-file-ssrf"
+    assert finding["cwe"] == ["CWE-918"]
+    assert finding["path"] == "Db.php" and finding["line"] == 2
+
+
+def test_php_graph_taint_keeps_fixed_remote_url_quiet(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($url) { Fetcher::load($url); } }\n',
+        'class Fetcher { public static function load($_url) { return file_get_contents("https://api.example.test/status"); } }\n',
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/proxy/{url}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_php_graph_taint_keeps_prepared_query_quiet(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($itemId) { Db::run($itemId); } }\n',
+        'class Db { public static function run($value) { $pdo->prepare("SELECT * FROM items WHERE id = ?"); } }\n',
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/items/{itemId}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_php_graph_taint_follows_route_parameter_to_cross_file_shell_command(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($command) { Runner::run($command); } }\n',
+        'class Runner { public static function run($value) { system("tool " . $value); } }\n',
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/run/{command}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "php-graph-cross-file-command-injection"
+    assert finding["cwe"] == ["CWE-78"]
+    assert finding["path"] == "Db.php" and finding["line"] == 2
+
+
+def test_php_graph_taint_keeps_separate_command_arguments_quiet(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($command) { Runner::run($command); } }\n',
+        'class Runner { public static function run($value) { system("tool", $value); } }\n',
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/run/{command}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_php_graph_taint_keeps_escaped_shell_argument_quiet(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($command) { Runner::run($command); } }\n',
+        'class Runner { public static function run($value) { system("tool " . escapeshellarg($value)); } }\n',
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/run/{command}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_php_graph_taint_follows_route_parameter_to_cross_file_raw_html_output(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($name) { Renderer::show($name); } }\n',
+        'class Renderer { public static function show($value) { echo "<p>" . $value . "</p>"; } }\n',
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/hello/{name}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "php-graph-cross-file-reflected-xss"
+    assert finding["cwe"] == ["CWE-79"]
+    assert finding["path"] == "Db.php" and finding["line"] == 2
+
+
+def test_php_graph_taint_keeps_html_escaped_output_quiet(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($name) { Renderer::show($name); } }\n',
+        'class Renderer { public static function show($value) { echo "<p>" . htmlspecialchars($value, ENT_QUOTES, "UTF-8") . "</p>"; } }\n',
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/hello/{name}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_php_graph_taint_uses_unique_html_sanitizer_return_summary(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($name) { Renderer::show(Encoder::safe($name)); } }\n',
+        'class Renderer { public static function show($value) { echo "<p>" . $value . "</p>"; } }\n',
+    )
+    (repo / "Encoder.php").write_text(
+        '<?php class Encoder { public static function safe($value) { return htmlspecialchars($value, ENT_QUOTES, "UTF-8"); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/hello/{name}"}],
+    )
+
+    assert skipped == []
+    assert findings == []
+
+
+def test_php_graph_taint_keeps_mixed_html_sanitizer_return_tainted(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($name) { Renderer::show(Encoder::safe($name, true)); } }\n',
+        'class Renderer { public static function show($value) { echo "<p>" . $value . "</p>"; } }\n',
+    )
+    (repo / "Encoder.php").write_text(
+        '<?php class Encoder { public static function safe($value, $trusted) { '
+        'if ($trusted) return htmlspecialchars($value, ENT_QUOTES, "UTF-8"); return $value; } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/hello/{name}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "php-graph-cross-file-reflected-xss"
+    assert finding["path"] == "Db.php"
+
+
+def test_php_native_graph_command_flow_is_mapped_to_cli_dataflow(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($command) { Runner::run($command); } }\n',
+        'class Runner { public static function run($value) { system("tool " . $value); } }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.php", "handler": "Controller::handler", "path": "/run/{command}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["php"]))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "php-graph-cross-file-command-injection"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-command-injection"
+
+
+def test_php_native_path_flow_is_mapped_into_cli_dataflow(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($fileName) { Storage::remove($fileName); } }\n',
+        'class Storage { public static function remove($name) { unlink($name); } }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.php", "handler": "Controller::handler", "path": "/files/{fileName}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["php"]))
+
+    assert evidence["findings"][0]["rule_id"] == "php-graph-cross-file-path-traversal"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-path-traversal"
+
+
+def test_php_graph_taint_is_integrated_into_route_dataflow(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($itemId) { Db::run($itemId); } }\n',
+        'class Db { public static function run($value) { $pdo->query("SELECT * FROM items WHERE id=" . $value); } }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.php", "handler": "Controller::handler", "path": "/items/{itemId}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["php"]))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "php-graph-cross-file-sql-injection"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-sql"
+
+
+def test_php_graph_xss_is_integrated_into_route_dataflow(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($name) { Renderer::show($name); } }\n',
+        'class Renderer { public static function show($value) { echo "<p>" . $value . "</p>"; } }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.php", "handler": "Controller::handler", "path": "/hello/{name}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["php"]))
+
+    assert evidence["findings"][0]["rule_id"] == "php-graph-cross-file-reflected-xss"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-xss"
+
+
+def test_php_graph_follows_request_input_to_cross_file_open_redirect(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($next) { Redirector::go($next); } }\n',
+        'class Redirector { public static function go($value) { header("Location: " . $value); } }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.php", "handler": "Controller::handler", "path": "/next/{next}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["php"]))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "php-graph-cross-file-open-redirect"
+    assert finding["cwe"] == ["CWE-601"]
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-open-redirect"
+
+
+def test_php_graph_keeps_fixed_local_redirect_quiet(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($next) { Redirector::go($next); } }\n',
+        'class Redirector { public static function go($value) { header("Location: /dashboard"); } }\n',
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/next/{next}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def _ruby_repo(tmp_path: Path, handler: str, helper: str) -> Path:
+    (tmp_path / "controller.rb").write_text(handler, encoding="utf-8")
+    (tmp_path / "db.rb").write_text(helper, encoding="utf-8")
+    return tmp_path
+
+
+def test_ruby_graph_taint_follows_route_parameter_to_cross_file_html_safe(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(name)\n    Renderer.show(name)\n  end\nend\n',
+        'class Renderer\n  def self.show(value)\n    value.html_safe\n  end\nend\n',
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/hello/{name}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "ruby-graph-cross-file-reflected-xss"
+    assert finding["cwe"] == ["CWE-79"]
+
+
+def test_ruby_graph_keeps_static_erb_source_with_user_context_quiet(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(name)\n    Renderer.render(name)\n  end\nend\n',
+        'class Renderer\n  def self.render(name)\n    ERB.new("Hello").result(binding)\n  end\nend\n',
+    )
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/render/{name}"}],
+    )
+
+    assert skipped == []
+    assert not any(finding["cwe"] == ["CWE-1336"] for finding in findings)
+
+
+def test_ruby_graph_follows_request_input_to_cross_file_open_redirect(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(next_url)\n    Renderer.go(next_url)\n  end\nend\n',
+        'class Renderer\n  def self.go(value)\n    redirect_to(value)\n  end\nend\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "controller.rb", "handler": "Controller.handler", "path": "/next/{next_url}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["ruby"]))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "ruby-graph-cross-file-open-redirect"
+    assert finding["cwe"] == ["CWE-601"]
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-open-redirect"
+
+
+def test_ruby_graph_follows_route_input_to_cross_file_erb_source_and_cli_flow(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(source)\n    Renderer.render(source)\n  end\nend\n',
+        'class Renderer\n  def self.render(source)\n    ERB.new(source)\n  end\nend\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "controller.rb", "handler": "Controller.handler", "path": "/render/{source}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["ruby"]))
+
+    finding, = [item for item in evidence["findings"] if item["cwe"] == ["CWE-1336"]]
+    assert finding["rule_id"] == "ruby-graph-cross-file-template-injection"
+    path, = [item for item in evidence["dataflow_paths"] if item["sink"]["file"] == "db.rb"]
+    assert path["category"] == "request-input-to-template-injection"
+
+
+def test_ruby_graph_keeps_fixed_local_redirect_quiet(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(next_url)\n    Renderer.go(next_url)\n  end\nend\n',
+        'class Renderer\n  def self.go(value)\n    redirect_to("/dashboard")\n  end\nend\n',
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/next/{next_url}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_ruby_graph_taint_keeps_html_escaped_value_quiet_at_html_safe(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(name)\n    Renderer.show(name)\n  end\nend\n',
+        'class Renderer\n  def self.show(value)\n    CGI.escapeHTML(value).html_safe\n  end\nend\n',
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/hello/{name}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_ruby_graph_taint_uses_unique_html_sanitizer_return_summary(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(name)\n    Renderer.show(Encoder.safe(name))\n  end\nend\n',
+        'class Encoder\n  def self.safe(value)\n    CGI.escapeHTML(value)\n  end\nend\n'
+        'class Renderer\n  def self.show(value)\n    value.html_safe\n  end\nend\n',
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/hello/{name}"}],
+    )
+
+    assert skipped == []
+    assert findings == []
+
+
+def test_ruby_graph_taint_keeps_mixed_html_sanitizer_return_tainted(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(name)\n    Renderer.show(Encoder.safe(name, true))\n  end\nend\n',
+        'class Encoder\n  def self.safe(value, trusted)\n    return CGI.escapeHTML(value) if trusted\n    value\n  end\nend\n'
+        'class Renderer\n  def self.show(value)\n    value.html_safe\n  end\nend\n',
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/hello/{name}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "ruby-graph-cross-file-reflected-xss"
+
+
+def test_ruby_graph_xss_is_integrated_into_route_dataflow(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(name)\n    Renderer.show(name)\n  end\nend\n',
+        'class Renderer\n  def self.show(value)\n    value.html_safe\n  end\nend\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "controller.rb", "handler": "Controller.handler", "path": "/hello/{name}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["ruby"]))
+
+    assert evidence["findings"][0]["rule_id"] == "ruby-graph-cross-file-reflected-xss"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-xss"
+
+
+def test_ruby_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(item_id)\n    Db.run(item_id)\n  end\nend\n',
+        'class Db\n  def self.run(value)\n    conn.execute("SELECT * FROM items WHERE id=" + value)\n  end\nend\n',
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/items/{item_id}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "ruby-graph-cross-file-sql-injection"
+    assert finding["path"] == "db.rb"
+
+
+def test_ruby_graph_taint_tracks_instance_field_alias_to_sql(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(item_id)\n    Db.run(item_id)\n  end\nend\n',
+        'class Db\n  def self.run(value)\n    @query = value\n    conn.execute("SELECT * FROM items WHERE id=" + @query)\n  end\nend\n',
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/items/{item_id}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "ruby-graph-cross-file-sql-injection"
+    assert finding["path"] == "db.rb"
+
+
+def test_ruby_graph_taint_follows_route_parameter_to_cross_file_ssrf(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(url)\n    Fetcher.load(url)\n  end\nend\n',
+        'class Fetcher\n  def self.load(url)\n    URI.open(url)\n  end\nend\n',
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/proxy/{url}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "ruby-graph-cross-file-ssrf"
+    assert finding["cwe"] == ["CWE-918"]
+    assert finding["path"] == "db.rb" and finding["line"] == 3
+
+
+def test_ruby_graph_taint_follows_route_parameter_to_cross_file_file_read(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(file_name)\n    Storage.read(file_name)\n  end\nend\n',
+        'class Storage\n  def self.read(name)\n    File.read(name)\n  end\nend\n',
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/files/{file_name}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "ruby-graph-cross-file-path-traversal"
+    assert finding["cwe"] == ["CWE-22"]
+
+
+def test_ruby_graph_taint_keeps_file_basename_control_quiet(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(file_name)\n    Storage.read(file_name)\n  end\nend\n',
+        'class Storage\n  def self.read(name)\n    safe = File.basename(name)\n    File.read(safe)\n  end\nend\n',
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/files/{file_name}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_ruby_graph_taint_keeps_fixed_uri_open_quiet(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(url)\n    Fetcher.load(url)\n  end\nend\n',
+        'class Fetcher\n  def self.load(_url)\n    URI.open("https://api.example.test/status")\n  end\nend\n',
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/proxy/{url}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_ruby_graph_taint_keeps_parameterized_query_quiet(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(item_id)\n    Db.run(item_id)\n  end\nend\n',
+        'class Db\n  def self.run(value)\n    conn.exec_query("SELECT * FROM items WHERE id = ?", "SQL", [value])\n  end\nend\n',
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/items/{item_id}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_ruby_graph_taint_follows_route_parameter_to_cross_file_shell_command(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(command)\n    Runner.run(command)\n  end\nend\n',
+        'class Runner\n  def self.run(value)\n    system("tool " + value)\n  end\nend\n',
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/run/{command}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "ruby-graph-cross-file-command-injection"
+    assert finding["cwe"] == ["CWE-78"]
+    assert finding["path"] == "db.rb"
+
+
+def test_ruby_graph_taint_keeps_separate_command_arguments_quiet(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(command)\n    Runner.run(command)\n  end\nend\n',
+        'class Runner\n  def self.run(value)\n    system("tool", value)\n  end\nend\n',
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/run/{command}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_ruby_graph_taint_keeps_shellwords_escaped_command_quiet(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(command)\n    Runner.run(command)\n  end\nend\n',
+        'class Runner\n  def self.run(value)\n    system("tool " + Shellwords.escape(value))\n  end\nend\n',
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/run/{command}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_ruby_native_graph_command_flow_is_mapped_to_cli_dataflow(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(command)\n    Runner.run(command)\n  end\nend\n',
+        'class Runner\n  def self.run(value)\n    system("tool " + value)\n  end\nend\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "controller.rb", "handler": "Controller.handler", "path": "/run/{command}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["ruby"]))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "ruby-graph-cross-file-command-injection"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-command-injection"
+
+
+def test_ruby_graph_taint_is_integrated_into_route_dataflow(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(item_id)\n    Db.run(item_id)\n  end\nend\n',
+        'class Db\n  def self.run(value)\n    conn.execute("SELECT * FROM items WHERE id=" + value)\n  end\nend\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "controller.rb", "handler": "Controller.handler", "path": "/items/{item_id}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["ruby"]))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "ruby-graph-cross-file-sql-injection"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-sql"
+
+
+def test_ruby_native_path_flow_is_mapped_into_cli_dataflow(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(file_name)\n    Storage.read(file_name)\n  end\nend\n',
+        'class Storage\n  def self.read(name)\n    File.read(name)\n  end\nend\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules,
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/files/{file_name}"}],
+        repo, build_call_graph(repo, ["ruby"]),
+    )
+
+    assert evidence["findings"][0]["rule_id"] == "ruby-graph-cross-file-path-traversal"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-path-traversal"
+
+
+def _rust_repo(tmp_path: Path, handler: str, helper: str) -> Path:
+    (tmp_path / "Cargo.toml").write_text('[package]\nname = "sample"\nversion = "0.1.0"\nedition = "2021"\n', encoding="utf-8")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "lib.rs").write_text("pub mod db;\n" + handler, encoding="utf-8")
+    (tmp_path / "src" / "db.rs").write_text(helper, encoding="utf-8")
+    return tmp_path
+
+
+def test_rust_graph_taint_follows_route_parameter_to_html_response_wrapper(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'pub fn handler(name: String) { db::render(name); }\n',
+        'use axum::response::Html;\npub fn render(value: String) -> Html<String> { Html(format!("<p>{}</p>", value)) }\n',
+    )
+
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/hello/{name}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "rust-graph-cross-file-reflected-xss"
+    assert finding["cwe"] == ["CWE-79"]
+    assert finding["path"] == "src/db.rs"
+
+
+def test_rust_graph_taint_keeps_escaped_html_response_wrapper_quiet(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'pub fn handler(name: String) { db::render(name); }\n',
+        'use axum::response::Html;\npub fn render(value: String) -> Html<String> { let safe = html_escape::encode_text(&value); Html(format!("<p>{}</p>", safe)) }\n',
+    )
+
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/hello/{name}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_rust_graph_taint_uses_unique_html_sanitizer_return_summary(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'pub fn handler(name: &str) { db::render(db::safe(name)); }\n',
+        'use axum::response::Html;\npub fn safe(value: &str) -> String { html_escape::encode_text(value) }\n'
+        'pub fn render(value: String) -> Html<String> { Html(format!("<p>{}</p>", value)) }\n',
+    )
+
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/hello/{name}"}],
+    )
+
+    assert skipped == []
+    assert findings == []
+
+
+def test_rust_graph_taint_keeps_mixed_html_sanitizer_return_tainted(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'pub fn handler(name: &str) { db::render(db::safe(name, true)); }\n',
+        'use axum::response::Html;\npub fn safe(value: &str, trusted: bool) -> String { '
+        'if trusted { return html_escape::encode_text(value); } value.to_string() }\n'
+        'pub fn render(value: String) -> Html<String> { Html(format!("<p>{}</p>", value)) }\n',
+    )
+
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/hello/{name}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "rust-graph-cross-file-reflected-xss"
+    assert finding["path"] == "src/db.rs"
+
+
+def test_rust_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'pub fn handler(item_id: String) { db::run(item_id); }\n',
+        'pub fn run(value: String) { conn.query(&format!("SELECT * FROM items WHERE id = {}", value)); }\n',
+    )
+
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/items/{item_id}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "rust-graph-cross-file-sql-injection"
+    assert finding["path"] == "src/db.rs"
+
+
+def test_rust_graph_taint_tracks_object_field_alias_to_sql(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'pub fn handler(item_id: String) { db::run(item_id); }\n',
+        'pub fn run(value: String) { state.query = value; let query = state.query; '
+        'conn.query(&format!("SELECT * FROM items WHERE id = {}", query)); }\n',
+    )
+
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/items/{item_id}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "rust-graph-cross-file-sql-injection"
+    assert finding["path"] == "src/db.rs"
+
+
+def test_rust_graph_taint_seeds_axum_extractor_parameter_to_cross_file_sql(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'use axum::extract::Query;\npub async fn handler(Query(query): Query<String>) { db::run(query); }\n',
+        'pub fn run(value: String) { conn.query(&format!("SELECT * FROM items WHERE id = {}", value)); }\n',
+    )
+
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/items"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "rust-graph-cross-file-sql-injection"
+    assert finding["flow_source"]["file"] == "src/lib.rs"
+    assert finding["path"] == "src/db.rs"
+
+
+def test_rust_graph_taint_follows_route_parameter_to_cross_file_ssrf(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'pub fn handler(url: String) { db::fetch(url); }\n',
+        'pub async fn fetch(url: String) { reqwest::get(url).await; }\n',
+    )
+
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/proxy/{url}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "rust-graph-cross-file-ssrf"
+    assert finding["cwe"] == ["CWE-918"]
+    assert finding["path"] == "src/db.rs" and finding["line"] == 1
+
+
+def test_rust_graph_taint_follows_route_parameter_to_cross_file_file_read(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'pub fn handler(file_name: String) { db::read_file(file_name); }\n',
+        'pub fn read_file(name: String) { std::fs::read_to_string(name); }\n',
+    )
+
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/files/{file_name}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "rust-graph-cross-file-path-traversal"
+    assert finding["cwe"] == ["CWE-22"]
+
+
+def test_rust_graph_taint_keeps_file_name_control_quiet(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'pub fn handler(file_name: String) { db::read_file(file_name); }\n',
+        'pub fn read_file(name: String) { let safe = std::path::Path::new(&name).file_name(); std::fs::read_to_string(safe.unwrap()); }\n',
+    )
+
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/files/{file_name}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_rust_graph_taint_keeps_fixed_outbound_url_quiet(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'pub fn handler(url: String) { db::fetch(url); }\n',
+        'pub async fn fetch(_url: String) { reqwest::get("https://api.example.test/status").await; }\n',
+    )
+
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/proxy/{url}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_rust_graph_taint_keeps_bound_sql_query_quiet(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'pub fn handler(item_id: String) { db::run(item_id); }\n',
+        'pub fn run(value: String) { conn.query("SELECT * FROM items WHERE id = ?").bind(value); }\n',
+    )
+
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/items/{item_id}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_rust_graph_taint_follows_route_parameter_to_cross_file_shell_command(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'pub fn handler(command: String) { db::run(command); }\n',
+        'use std::process::Command;\npub fn run(value: String) { Command::new("sh").arg("-c").arg(value).status(); }\n',
+    )
+
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/run/{command}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "rust-graph-cross-file-command-injection"
+    assert finding["cwe"] == ["CWE-78"]
+    assert finding["path"] == "src/db.rs" and finding["line"] == 2
+
+
+def test_rust_graph_taint_keeps_direct_process_arguments_quiet(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'pub fn handler(command: String) { db::run(command); }\n',
+        'use std::process::Command;\npub fn run(value: String) { Command::new("tool").arg(value).status(); }\n',
+    )
+
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/run/{command}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_rust_native_graph_command_flow_is_mapped_to_cli_dataflow(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'pub fn handler(command: String) { db::run(command); }\n',
+        'use std::process::Command;\npub fn run(value: String) { Command::new("sh").arg("-c").arg(value).status(); }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "src/lib.rs", "handler": "handler", "path": "/run/{command}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["rust"]))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "rust-graph-cross-file-command-injection"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-command-injection"
+
+
+def test_rust_graph_taint_resolves_impl_method_as_route_handler(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'pub struct Controller;\nimpl Controller { pub fn handler(item_id: String) { db::run(item_id); } }\n',
+        'pub fn run(value: String) { conn.query(&format!("SELECT * FROM items WHERE id = {}", value)); }\n',
+    )
+
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "Controller::handler", "path": "/items/{item_id}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["path"] == "src/db.rs"
+
+
+def test_rust_graph_taint_is_integrated_into_route_dataflow(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'pub fn handler(item_id: String) { db::run(item_id); }\n',
+        'pub fn run(value: String) { conn.query(&format!("SELECT * FROM items WHERE id = {}", value)); }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "src/lib.rs", "handler": "handler", "path": "/items/{item_id}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["rust"]))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "rust-graph-cross-file-sql-injection"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-sql"
+
+
+def test_rust_graph_xss_is_integrated_into_route_dataflow(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'pub fn handler(name: String) { db::render(name); }\n',
+        'use axum::response::Html;\npub fn render(value: String) -> Html<String> { Html(format!("<p>{}</p>", value)) }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "src/lib.rs", "handler": "handler", "path": "/hello/{name}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["rust"]))
+
+    assert evidence["findings"][0]["rule_id"] == "rust-graph-cross-file-reflected-xss"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-xss"
+
+
+def test_rust_native_path_flow_is_mapped_into_cli_dataflow(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'pub fn handler(file_name: String) { db::read_file(file_name); }\n',
+        'pub fn read_file(name: String) { std::fs::read_to_string(name); }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "src/lib.rs", "handler": "handler", "path": "/files/{file_name}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["rust"]))
+
+    assert evidence["findings"][0]["rule_id"] == "rust-graph-cross-file-path-traversal"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-path-traversal"
+
+
+def _kotlin_repo(tmp_path: Path, handler: str, helper: str) -> Path:
+    (tmp_path / "Controller.kt").write_text(handler, encoding="utf-8")
+    (tmp_path / "Db.kt").write_text(helper, encoding="utf-8")
+    return tmp_path
+
+
+def test_kotlin_graph_taint_follows_route_parameter_to_cross_file_webview_html(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(value: String) { Db.render(value) } }\n',
+        'object Db { fun render(value: String) { webView.loadData(value, "text/html", "UTF-8") } }\n',
+    )
+
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        repo, build_call_graph(repo, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/render/{value}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "kotlin-graph-cross-file-reflected-xss"
+    assert finding["cwe"] == ["CWE-79"]
+    assert finding["path"] == "Db.kt"
+
+
+def test_kotlin_graph_taint_keeps_jsoup_clean_webview_html_quiet(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(value: String) { Db.render(value) } }\n',
+        'object Db { fun render(value: String) { val safe = Jsoup.clean(value, Safelist.basic()); webView.loadData(safe, "text/html", "UTF-8") } }\n',
+    )
+
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        repo, build_call_graph(repo, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/render/{value}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_kotlin_graph_taint_uses_unique_html_sanitizer_return_summary(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(value: String) { Db.render(Db.safe(value)) } }\n',
+        'object Db { fun safe(value: String): String = Jsoup.clean(value, Safelist.basic())\n'
+        'fun render(value: String) { webView.loadData(value, "text/html", "UTF-8") } }\n',
+    )
+
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        repo, build_call_graph(repo, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/render/{value}"}],
+    )
+
+    assert skipped == []
+    assert findings == []
+
+
+def test_kotlin_graph_taint_keeps_mixed_html_sanitizer_return_tainted(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(value: String) { Db.render(Db.safe(value, true)) } }\n',
+        'object Db { fun safe(value: String, trusted: Boolean): String { '
+        'if (trusted) return Jsoup.clean(value, Safelist.basic()); return value }\n'
+        'fun render(value: String) { webView.loadData(value, "text/html", "UTF-8") } }\n',
+    )
+
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        repo, build_call_graph(repo, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/render/{value}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "kotlin-graph-cross-file-reflected-xss"
+    assert finding["path"] == "Db.kt"
+
+
+def test_kotlin_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(itemId: String) { Db.run(itemId) } }\n',
+        'object Db { fun run(value: String) { database.execSQL("SELECT * FROM items WHERE id=" + value) } }\n',
+    )
+
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        repo, build_call_graph(repo, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/items/{itemId}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "kotlin-graph-cross-file-sql-injection"
+    assert finding["path"] == "Db.kt"
+
+
+def test_kotlin_graph_taint_tracks_object_field_alias_to_sql(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(itemId: String) { Db.run(itemId) } }\n',
+        'object Db { fun run(value: String) { state.query = value; database.execSQL("SELECT * FROM items WHERE id=" + state.query) } }\n',
+    )
+
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        repo, build_call_graph(repo, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/items/{itemId}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "kotlin-graph-cross-file-sql-injection"
+    assert finding["path"] == "Db.kt"
+
+
+def test_kotlin_graph_taint_follows_route_parameter_to_cross_file_ssrf(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(url: String) { Db.fetch(url) } }\n',
+        'object Db { suspend fun fetch(url: String) { client.get(url) } }\n',
+    )
+
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        repo, build_call_graph(repo, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/proxy/{url}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "kotlin-graph-cross-file-ssrf"
+    assert finding["cwe"] == ["CWE-918"]
+    assert finding["path"] == "Db.kt"
+
+
+def test_kotlin_graph_taint_follows_route_parameter_to_cross_file_file_read(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(fileName: String) { Db.read(fileName) } }\n',
+        'object Db { fun read(name: String) { java.io.File(name).readText() } }\n',
+    )
+
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        repo, build_call_graph(repo, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/files/{fileName}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "kotlin-graph-cross-file-path-traversal"
+    assert finding["cwe"] == ["CWE-22"]
+
+
+def test_kotlin_graph_taint_keeps_file_name_control_quiet(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(fileName: String) { Db.read(fileName) } }\n',
+        'object Db { fun read(name: String) { val safe = java.io.File(name).name; java.io.File(safe).readText() } }\n',
+    )
+
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        repo, build_call_graph(repo, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/files/{fileName}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_kotlin_graph_taint_keeps_fixed_outbound_url_quiet(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(url: String) { Db.fetch(url) } }\n',
+        'object Db { suspend fun fetch(_url: String) { client.get("https://api.example.test/status") } }\n',
+    )
+
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        repo, build_call_graph(repo, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/proxy/{url}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_kotlin_graph_taint_keeps_bound_raw_query_quiet(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(itemId: String) { Db.run(itemId) } }\n',
+        'object Db { fun run(value: String) { database.rawQuery("SELECT * FROM items WHERE id = ?", arrayOf(value)) } }\n',
+    )
+
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        repo, build_call_graph(repo, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/items/{itemId}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_kotlin_graph_taint_follows_route_parameter_to_cross_file_shell_command(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(command: String) { Runner.run(command) } }\n',
+        'object Runner { fun run(value: String) { ProcessBuilder("sh", "-c", value).start() } }\n',
+    )
+
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        repo, build_call_graph(repo, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/run/{command}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "kotlin-graph-cross-file-command-injection"
+    assert finding["cwe"] == ["CWE-78"]
+    assert finding["path"] == "Db.kt"
+
+
+def test_kotlin_graph_taint_keeps_direct_process_arguments_quiet(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(command: String) { Runner.run(command) } }\n',
+        'object Runner { fun run(value: String) { ProcessBuilder("tool", value).start() } }\n',
+    )
+
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        repo, build_call_graph(repo, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/run/{command}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_kotlin_native_graph_command_flow_is_mapped_to_cli_dataflow(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(command: String) { Runner.run(command) } }\n',
+        'object Runner { fun run(value: String) { ProcessBuilder("sh", "-c", value).start() } }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/run/{command}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["kotlin"]))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "kotlin-graph-cross-file-command-injection"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-command-injection"
+
+
+def test_kotlin_graph_taint_is_integrated_into_route_dataflow(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(itemId: String) { Db.run(itemId) } }\n',
+        'object Db { fun run(value: String) { database.execSQL("SELECT * FROM items WHERE id=" + value) } }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/items/{itemId}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["kotlin"]))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "kotlin-graph-cross-file-sql-injection"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-sql"
+
+
+def test_kotlin_graph_xss_is_integrated_into_route_dataflow(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(value: String) { Db.render(value) } }\n',
+        'object Db { fun render(value: String) { webView.loadData(value, "text/html", "UTF-8") } }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/render/{value}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["kotlin"]))
+
+    assert evidence["findings"][0]["rule_id"] == "kotlin-graph-cross-file-reflected-xss"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-xss"
+
+
+def test_kotlin_native_path_flow_is_mapped_into_cli_dataflow(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(fileName: String) { Db.read(fileName) } }\n',
+        'object Db { fun read(name: String) { java.io.File(name).readText() } }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/files/{fileName}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["kotlin"]))
+
+    assert evidence["findings"][0]["rule_id"] == "kotlin-graph-cross-file-path-traversal"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-path-traversal"
+
+
+def _swift_repo(tmp_path: Path, handler: str, helper: str) -> Path:
+    (tmp_path / "Controller.swift").write_text(handler, encoding="utf-8")
+    (tmp_path / "Db.swift").write_text(helper, encoding="utf-8")
+    return tmp_path
+
+
+def test_swift_graph_taint_follows_route_parameter_to_cross_file_webkit_html(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(value: String) { Db.render(value: value) } }\n',
+        'class Db { static func render(value: String) { webView.loadHTMLString(value, baseURL: nil) } }\n',
+    )
+
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/render/{value}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "swift-graph-cross-file-reflected-xss"
+    assert finding["cwe"] == ["CWE-79"]
+    assert finding["path"] == "Db.swift"
+
+
+def test_swift_graph_taint_keeps_swiftsoup_clean_webkit_html_quiet(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(value: String) { Db.render(value: value) } }\n',
+        'class Db { static func render(value: String) { let safe = try? SwiftSoup.clean(value); webView.loadHTMLString(safe ?? "", baseURL: nil) } }\n',
+    )
+
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/render/{value}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_swift_graph_taint_uses_unique_html_sanitizer_return_summary(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(value: String) { Db.render(value: Db.safe(value: value)) } }\n',
+        'class Db { static func safe(value: String) -> String { SwiftSoup.clean(value) }\n'
+        'static func render(value: String) { webView.loadHTMLString(value, baseURL: nil) } }\n',
+    )
+
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/render/{value}"}],
+    )
+
+    assert skipped == []
+    assert findings == []
+
+
+def test_swift_graph_taint_keeps_mixed_html_sanitizer_return_tainted(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(value: String) { Db.render(value: Db.safe(value: value, trusted: true)) } }\n',
+        'class Db { static func safe(value: String, trusted: Bool) -> String { '
+        'if trusted { return SwiftSoup.clean(value) }; return value }\n'
+        'static func render(value: String) { webView.loadHTMLString(value, baseURL: nil) } }\n',
+    )
+
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/render/{value}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "swift-graph-cross-file-reflected-xss"
+    assert finding["path"] == "Db.swift"
+
+
+def test_swift_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(itemId: String) { Db.run(value: itemId) } }\n',
+        'struct Db { static func run(value: String) { database.execute(sql: "SELECT * FROM items WHERE id=" + value) } }\n',
+    )
+
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/items/{itemId}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "swift-graph-cross-file-sql-injection"
+    assert finding["path"] == "Db.swift"
+
+
+def test_swift_graph_taint_tracks_object_field_alias_to_sql(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(itemId: String) { Db.run(value: itemId) } }\n',
+        'struct Db { static func run(value: String) { state.query = value; '
+        'database.execute(sql: "SELECT * FROM items WHERE id=" + state.query) } }\n',
+    )
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/items/{itemId}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "swift-graph-cross-file-sql-injection"
+    assert finding["path"] == "Db.swift"
+
+
+def test_swift_graph_taint_does_not_match_field_name_inside_fixed_sql_literal(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(itemId: String) { Db.run(value: itemId) } }\n',
+        'struct Db { static func run(value: String) { state.query = value; '
+        'database.execute(sql: "SELECT * FROM items WHERE id=state.query") } }\n',
+    )
+
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/items/{itemId}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_swift_graph_taint_follows_route_parameter_to_cross_file_ssrf(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(url: String) { Db.fetch(url: url) } }\n',
+        'struct Db { static func fetch(url: String) async { URLSession.shared.data(from: URL(string: url)!) } }\n',
+    )
+
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/proxy/{url}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "swift-graph-cross-file-ssrf"
+    assert finding["cwe"] == ["CWE-918"]
+    assert finding["path"] == "Db.swift"
+
+
+def test_swift_graph_taint_follows_route_parameter_to_cross_file_file_read(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(fileName: String) { Storage.read(name: fileName) } }\n',
+        'struct Storage { static func read(name: String) { FileManager.default.contents(atPath: name) } }\n',
+    )
+
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/files/{fileName}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "swift-graph-cross-file-path-traversal"
+    assert finding["cwe"] == ["CWE-22"]
+
+
+def test_swift_graph_taint_keeps_last_path_component_control_quiet(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(fileName: String) { Storage.read(name: fileName) } }\n',
+        'struct Storage { static func read(name: String) { let safe = URL(fileURLWithPath: name).lastPathComponent; '
+        'FileManager.default.contents(atPath: safe) } }\n',
+    )
+
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/files/{fileName}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_swift_graph_taint_keeps_fixed_outbound_url_quiet(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(url: String) { Db.fetch(url: url) } }\n',
+        'struct Db { static func fetch(url: String) async { URLSession.shared.data(from: URL(string: "https://api.example.test/status")!) } }\n',
+    )
+
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/proxy/{url}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_swift_graph_taint_keeps_bound_query_quiet(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(itemId: String) { Db.run(value: itemId) } }\n',
+        'struct Db { static func run(value: String) { database.query(sql: "SELECT * FROM items WHERE id = ?", arguments: [value]) } }\n',
+    )
+
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/items/{itemId}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_swift_graph_taint_follows_route_parameter_to_cross_file_shell_command(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(command: String) { Runner.run(value: command) } }\n',
+        'struct Runner { static func run(value: String) { system("tool " + value) } }\n',
+    )
+
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/run/{command}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "swift-graph-cross-file-command-injection"
+    assert finding["cwe"] == ["CWE-78"]
+    assert finding["path"] == "Db.swift"
+
+
+def test_swift_graph_taint_keeps_fixed_system_command_quiet(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(command: String) { Runner.run(value: command) } }\n',
+        'struct Runner { static func run(value: String) { system("echo fixed") } }\n',
+    )
+
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/run/{command}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_swift_native_graph_command_flow_is_mapped_to_cli_dataflow(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(command: String) { Runner.run(value: command) } }\n',
+        'struct Runner { static func run(value: String) { system("tool " + value) } }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/run/{command}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["swift"]))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "swift-graph-cross-file-command-injection"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-command-injection"
+
+
+def test_swift_graph_taint_is_integrated_into_route_dataflow(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(itemId: String) { Db.run(value: itemId) } }\n',
+        'struct Db { static func run(value: String) { database.execute(sql: "SELECT * FROM items WHERE id=" + value) } }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/items/{itemId}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["swift"]))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "swift-graph-cross-file-sql-injection"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-sql"
+
+
+def test_swift_graph_xss_is_integrated_into_route_dataflow(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(value: String) { Db.render(value: value) } }\n',
+        'class Db { static func render(value: String) { webView.loadHTMLString(value, baseURL: nil) } }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/render/{value}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["swift"]))
+
+    assert evidence["findings"][0]["rule_id"] == "swift-graph-cross-file-reflected-xss"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-xss"
+
+
+def test_swift_native_path_flow_is_mapped_into_cli_dataflow(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(fileName: String) { Storage.read(name: fileName) } }\n',
+        'struct Storage { static func read(name: String) { FileManager.default.contents(atPath: name) } }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/files/{fileName}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["swift"]))
+
+    assert evidence["findings"][0]["rule_id"] == "swift-graph-cross-file-path-traversal"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-path-traversal"
+
+
+def _c_repo(tmp_path: Path, suffix: str, main: str, helper: str) -> Path:
+    (tmp_path / f"main{suffix}").write_text(main, encoding="utf-8")
+    (tmp_path / f"helper{suffix}").write_text(helper, encoding="utf-8")
+    return tmp_path
+
+
+def test_c_graph_memory_taint_follows_argv_to_cross_file_strcpy(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        'int main(int argc, char **argv) { copy(argv[1]); return 0; }\n',
+        'void copy(const char *value) { char out[8]; strcpy(out, value); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    assert skipped == []
+    finding, = findings
+    assert finding["cwe"] == ["CWE-120"]
+    assert finding["path"] == "helper.c"
+
+
+def test_cpp_graph_memory_taint_follows_getenv_to_cross_file_sprintf(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".cpp",
+        '#include <cstdlib>\nvoid formatValue(const char *); int main() { formatValue(std::getenv("INPUT")); }\n',
+        '#include <cstdio>\nvoid formatValue(const char *value) { char out[8]; sprintf(out, "%s", value); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+
+    assert skipped == []
+    finding, = findings
+    assert finding["path"] == "helper.cpp"
+    assert finding["cwe"] == ["CWE-120"]
+
+
+def test_cpp_graph_memory_taint_keeps_bounded_snprintf_quiet(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".cpp",
+        '#include <cstdlib>\nvoid formatValue(const char *); int main() { formatValue(std::getenv("INPUT")); }\n',
+        '#include <cstdio>\nvoid formatValue(const char *value) { char out[8]; snprintf(out, sizeof(out), "%s", value); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_c_graph_memory_taint_follows_argv_to_printf_format_string(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <stdio.h>\nint main(int argc, char **argv) { if (argc > 1) printf(argv[1]); return 0; }\n',
+        'void safe_format(const char *value) { printf("%s", value); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "c-cpp-graph-untrusted-format-string"
+    assert finding["cwe"] == ["CWE-134"]
+    assert finding["path"] == "main.c"
+
+
+def test_cpp_graph_memory_taint_keeps_fixed_printf_format_quiet(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".cpp",
+        '#include <cstdio>\nint main(int argc, char **argv) { if (argc > 1) std::printf("%s", argv[1]); return 0; }\n',
+        'void safe_format(const char *value) { std::printf("%s", value); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_c_graph_memory_taint_tracks_sscanf_output_into_dynamic_format_string(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <stdio.h>\nint main(int argc, char **argv) { int id; char format[64]; if (argc < 2) return 1; if (sscanf(argv[1], "%9d", &id) != 1) return 1; snprintf(format, sizeof(format), "%%%d$d", id); printf(format, id); return 0; }\n',
+        'void fixed(const char *value) { printf("%s", value); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "c-cpp-graph-untrusted-format-string"
+    assert finding["cwe"] == ["CWE-134"]
+
+
+def test_c_graph_taint_follows_environment_input_to_cross_file_curl_url(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <stdlib.h>\nvoid configure(const char *); int main() { configure(getenv("TARGET_URL")); return 0; }\n',
+        '#include <curl/curl.h>\nvoid configure(const char *url) { CURL *client = curl_easy_init(); curl_easy_setopt(client, CURLOPT_URL, url); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "c-cpp-graph-untrusted-ssrf-url"
+    assert finding["cwe"] == ["CWE-918"]
+    assert finding["path"] == "helper.c"
+
+
+def test_cpp_graph_taint_follows_environment_input_to_cross_file_curl_url(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".cpp",
+        '#include <cstdlib>\nvoid configure(const char *); int main() { configure(std::getenv("TARGET_URL")); return 0; }\n',
+        '#include <curl/curl.h>\nvoid configure(const char *url) { CURL *client = curl_easy_init(); curl_easy_setopt(client, CURLOPT_URL, url); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "c-cpp-graph-untrusted-ssrf-url"
+    assert finding["cwe"] == ["CWE-918"]
+    assert finding["path"] == "helper.cpp"
+
+
+def test_c_cpp_graph_taint_keeps_fixed_curl_url_quiet(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <stdlib.h>\nvoid configure(const char *); int main() { configure(getenv("TARGET_URL")); return 0; }\n',
+        '#include <curl/curl.h>\nvoid configure(const char *_url) { CURL *client = curl_easy_init(); curl_easy_setopt(client, CURLOPT_URL, "https://api.example.test/status"); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_c_graph_taint_follows_environment_input_to_cross_file_shell_command(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <stdlib.h>\nvoid run_command(const char *); int main() { run_command(getenv("COMMAND")); return 0; }\n',
+        '#include <stdlib.h>\nvoid run_command(const char *value) { system(value); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "c-cpp-graph-cross-file-command-injection"
+    assert finding["cwe"] == ["CWE-78"]
+    assert finding["path"] == "helper.c"
+
+
+def test_cpp_graph_taint_follows_environment_input_to_cross_file_shell_command(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".cpp",
+        '#include <cstdlib>\nvoid run_command(const char *); int main() { run_command(std::getenv("COMMAND")); return 0; }\n',
+        '#include <cstdlib>\nvoid run_command(const char *value) { system(value); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "c-cpp-graph-cross-file-command-injection"
+    assert finding["cwe"] == ["CWE-78"]
+    assert finding["path"] == "helper.cpp"
+
+
+def test_c_cpp_graph_taint_keeps_fixed_shell_command_quiet(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <stdlib.h>\nvoid run_command(const char *); int main() { run_command(getenv("COMMAND")); return 0; }\n',
+        '#include <stdlib.h>\nvoid run_command(const char *value) { system("echo fixed"); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_c_cpp_native_graph_command_flow_is_mapped_to_cli_dataflow(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <stdlib.h>\nvoid run_command(const char *); int main() { run_command(getenv("COMMAND")); return 0; }\n',
+        '#include <stdlib.h>\nvoid run_command(const char *value) { system(value); }\n',
+    )
+    result = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(result, [], [], repo, build_call_graph(repo, ["c"]))
+
+    finding, = result["findings"]
+    assert finding["rule_id"] == "c-cpp-graph-cross-file-command-injection"
+    assert result["dataflow_paths"][0]["category"] == "external-input-to-command-injection"
+
+
+def test_c_native_graph_path_flow_is_mapped_to_cli_dataflow(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <stdlib.h>\nvoid read_path(const char *); int main() { read_path(getenv("PATH_INPUT")); return 0; }\n',
+        '#include <stdio.h>\nvoid read_path(const char *path) { fopen(path, "r"); }\n',
+    )
+    result = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(result, [], [], repo, build_call_graph(repo, ["c"]))
+
+    finding, = result["findings"]
+    assert finding["rule_id"] == "c-cpp-graph-external-input-path-traversal"
+    assert finding["cwe"] == ["CWE-22"]
+    assert result["dataflow_paths"][0]["category"] == "external-input-to-path-traversal"
+
+
+def test_cpp_graph_path_flow_follows_external_input_to_open(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".cpp",
+        '#include <cstdlib>\nvoid read_path(const char *); int main() { read_path(std::getenv("PATH_INPUT")); return 0; }\n',
+        '#include <cstdio>\nvoid read_path(const char *path) { std::fopen(path, "r"); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "c-cpp-graph-external-input-path-traversal"
+    assert finding["path"] == "helper.cpp"
+
+
+def test_c_graph_taint_follows_external_input_to_cross_file_sql_text(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <stdlib.h>\nvoid run_query(const char *); int main() { run_query(getenv("QUERY")); return 0; }\n',
+        '#include <sqlite3.h>\nvoid run_query(const char *sql) { sqlite3_exec(db, sql, 0, 0, 0); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "c-cpp-graph-cross-file-sql-injection"
+    assert finding["cwe"] == ["CWE-89"]
+    assert finding["path"] == "helper.c"
+
+
+@pytest.mark.parametrize(
+    ("suffix", "language", "input_expression"),
+    [(".c", "c", 'getenv("QUERY")'), (".cpp", "cpp", 'std::getenv("QUERY")')],
+)
+def test_c_cpp_graph_taint_tracks_object_field_alias_to_sql(tmp_path, suffix, language, input_expression):
+    repo = _c_repo(
+        tmp_path, suffix,
+        '#include <stdlib.h>\nvoid run_query(const char *); '
+        f'int main() {{ run_query({input_expression}); return 0; }}\n',
+        '#include <sqlite3.h>\nvoid run_query(const char *value) { state.query = value; '
+        'sqlite3_exec(db, state.query, 0, 0, 0); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "c-cpp-graph-cross-file-sql-injection"]
+    assert finding["cwe"] == ["CWE-89"]
+    assert finding["path"] == f"helper{suffix}"
+
+
+@pytest.mark.parametrize("read_line", [
+    'std::string input; std::getline(std::cin, input); run_query(input.c_str());',
+    'char input[128]; std::cin.getline(input, sizeof(input)); run_query(input);',
+])
+def test_cpp_graph_taint_follows_stream_input_to_cross_file_sql_text(tmp_path, read_line):
+    repo = _c_repo(
+        tmp_path, ".cpp",
+        '#include <iostream>\n#include <string>\nvoid run_query(const char *); int main() { ' + read_line + ' return 0; }\n',
+        '#include <sqlite3.h>\nvoid run_query(const char *sql) { sqlite3_exec(db, sql, 0, 0, 0); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "c-cpp-graph-cross-file-sql-injection"]
+    assert finding["cwe"] == ["CWE-89"]
+    assert finding["path"] == "helper.cpp"
+
+
+@pytest.mark.parametrize("read_expression", [
+    "std::cin >> input;",
+    "std::cin >> input >> second;",
+])
+def test_cpp_graph_taint_follows_stream_extraction_to_cross_file_sql_text(tmp_path, read_expression):
+    repo = _c_repo(
+        tmp_path, ".cpp",
+        '#include <iostream>\n#include <string>\nvoid run_query(const char *); '
+        'int main() { std::string input, second; ' + read_expression + ' run_query(input.c_str()); return 0; }\n',
+        '#include <sqlite3.h>\nvoid run_query(const char *sql) { sqlite3_exec(db, sql, 0, 0, 0); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "c-cpp-graph-cross-file-sql-injection"]
+    assert finding["cwe"] == ["CWE-89"]
+    assert finding["path"] == "helper.cpp"
+
+
+def test_cpp_graph_taint_keeps_output_stream_and_integer_shift_quiet(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".cpp",
+        '#include <iostream>\nvoid run_query(const char *); int main() { int value = 8; '
+        'std::cout << value; int shifted = value >> 1; run_query("select 1"); return shifted; }\n',
+        '#include <sqlite3.h>\nvoid run_query(const char *sql) { sqlite3_exec(db, sql, 0, 0, 0); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_cpp_graph_taint_keeps_fixed_sql_text_with_bound_value_quiet(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".cpp",
+        '#include <cstdlib>\nvoid bind_filter(const char *); int main() { bind_filter(std::getenv("FILTER")); return 0; }\n',
+        '#include <sqlite3.h>\nvoid bind_filter(const char *value) { sqlite3_stmt *stmt; sqlite3_prepare_v2(db, "select * from items where name = ?", -1, &stmt, nullptr); sqlite3_bind_text(stmt, 1, value, -1, SQLITE_TRANSIENT); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+
+    assert findings == []
+    assert skipped == []
+
+
+@pytest.mark.parametrize("suffix,include", [
+    (".c", "#include <stdlib.h>"),
+    (".cpp", "#include <cstdlib>"),
+])
+def test_c_cpp_graph_sql_taint_flows_through_query_string_builder(tmp_path, suffix, include):
+    getenv = "getenv" if suffix == ".c" else "std::getenv"
+    repo = _c_repo(
+        tmp_path, suffix,
+        f'{include}\nvoid run_query(const char *); int main() {{ run_query({getenv}("FILTER")); return 0; }}\n',
+        '#include <stdio.h>\n#include <sqlite3.h>\nvoid run_query(const char *value) { char query[256]; snprintf(query, sizeof(query), "select * from items where name = \'%s\'", value); sqlite3_exec(db, query, 0, 0, 0); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c" if suffix == ".c" else "cpp"]))
+
+    assert skipped == []
+    sql_findings = [finding for finding in findings if finding["rule_id"] == "c-cpp-graph-cross-file-sql-injection"]
+    assert len(sql_findings) == 1
+    assert sql_findings[0]["cwe"] == ["CWE-89"]
+
+
+def test_c_cpp_graph_sql_builder_overwrite_stops_taint(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <stdlib.h>\nvoid run_query(const char *); int main() { run_query(getenv("FILTER")); return 0; }\n',
+        '#include <stdio.h>\n#include <sqlite3.h>\nvoid run_query(const char *value) { char query[256]; snprintf(query, sizeof(query), "select * from items where name = \'%s\'", value); snprintf(query, sizeof(query), "select * from items"); sqlite3_exec(db, query, 0, 0, 0); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    assert not any(finding["rule_id"] == "c-cpp-graph-cross-file-sql-injection" for finding in findings)
+    assert skipped == []
+
+
+@pytest.mark.parametrize("suffix,language,include", [
+    (".c", "c", "#include <stdlib.h>"),
+    (".cpp", "cpp", "#include <cstdlib>"),
+])
+def test_c_cpp_graph_sql_mysql_escaped_output_is_quiet(tmp_path, suffix, language, include):
+    getenv = "getenv" if language == "c" else "std::getenv"
+    repo = _c_repo(
+        tmp_path, suffix,
+        f'{include}\nvoid run_query(const char *); int main() {{ run_query({getenv}("FILTER")); return 0; }}\n',
+        '#include <mysql/mysql.h>\n#include <string.h>\nvoid run_query(const char *value) { char escaped[512]; unsigned long length = mysql_real_escape_string(connection, escaped, value, strlen(value)); escaped[length] = \'\\0\'; mysql_query(connection, escaped); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert not any(finding["rule_id"] == "c-cpp-graph-cross-file-sql-injection" for finding in findings)
+    assert skipped == []
+
+
+@pytest.mark.parametrize("suffix,language,include", [
+    (".c", "c", "#include <stdlib.h>"),
+    (".cpp", "cpp", "#include <cstdlib>"),
+])
+def test_c_cpp_graph_accepts_proven_digit_validator_guard(tmp_path, suffix, language, include):
+    getenv = "getenv" if language == "c" else "std::getenv"
+    repo = _c_repo(
+        tmp_path, suffix,
+        f'{include}\nvoid run_query(const char *); int main() {{ run_query({getenv}("FILTER")); return 0; }}\n',
+        "int is_digits(const char *id) { for (int i = 0; id[i] != '\\0'; i++) { if (id[i] < '0' || id[i] > '9') return 0; } return 1; }\n"
+        "void run_query(const char *id) { if (!is_digits(id)) { return; } mysql_query(connection, id); }\n",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert not any(finding["rule_id"] == "c-cpp-graph-cross-file-sql-injection" for finding in findings)
+    assert skipped == []
+
+
+def test_c_graph_digit_validator_proof_is_scoped_to_resolved_local_definition(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <stdio.h>\n#include <stdlib.h>\n'
+        'int validate_id(const char *id) { for (int i = 0; id[i] != \'\\0\'; i++) '
+        "{ if (id[i] < '0' || id[i] > '9') return 0; } return 1; }\n"
+        'int main() { char id[32]; '
+        'fgets(id, sizeof(id), stdin); if (!validate_id(id)) return 1; '
+        'mysql_query(connection, id); return 0; }\n',
+        'int validate_id(const char *id) { return 1; }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    assert not any(finding["rule_id"] == "c-cpp-graph-cross-file-sql-injection" for finding in findings)
+    assert skipped == []
+
+
+def test_c_graph_does_not_trust_an_incomplete_digit_validator(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <stdlib.h>\nvoid run_query(const char *); int main() { run_query(getenv("FILTER")); return 0; }\n',
+        "int is_digits(const char *id) { for (int i = 0; id[i] != '\\0'; i++) { if (id[i] < '0') return 0; } return 1; }\n"
+        "void run_query(const char *id) { if (!is_digits(id)) { return; } mysql_query(connection, id); }\n",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    assert any(finding["rule_id"] == "c-cpp-graph-cross-file-sql-injection" for finding in findings)
+    assert skipped == []
+
+
+def test_c_graph_does_not_apply_c_string_validator_to_unterminated_socket_input(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        "char input[128]; void run_query(const char *); int main(int argc, char **argv) { recv(0, input, sizeof(input), 0); run_query(input); return 0; }\n",
+        "int is_digits(const char *id) { for (int i = 0; id[i] != '\\0'; i++) { if (id[i] < '0' || id[i] > '9') return 0; } return 1; }\n"
+        "void run_query(const char *id) { if (!is_digits(id)) { return; } mysql_query(connection, id); }\n",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    assert any(finding["rule_id"] == "c-cpp-graph-cross-file-sql-injection" for finding in findings)
+    assert skipped == []
+
+
+def test_c_cpp_graph_sql_flow_is_mapped_to_cli_dataflow(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <stdlib.h>\nvoid run_query(const char *); int main() { run_query(getenv("QUERY")); return 0; }\n',
+        '#include <sqlite3.h>\nvoid run_query(const char *sql) { sqlite3_exec(db, sql, 0, 0, 0); }\n',
+    )
+    result = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(result, [], [], repo, build_call_graph(repo, ["c"]))
+
+    finding, = result["findings"]
+    assert finding["rule_id"] == "c-cpp-graph-cross-file-sql-injection"
+    assert result["dataflow_paths"][0]["category"] == "external-input-to-sql-injection"
+
+
+@pytest.mark.parametrize("suffix,language,header,handler", [
+    (
+        ".c", "c", "#include <stdlib.h>",
+        'void handler(struct MHD_Connection *connection) { const char *value = MHD_lookup_connection_value(connection, MHD_GET_ARGUMENT_KIND, "q"); run_query(value); }\n',
+    ),
+    (
+        ".cpp", "cpp", "#include <cstdlib>",
+        'void handler(const Request &request) { auto value = request.url_params.get("q"); run_query(value); }\n',
+    ),
+])
+def test_c_cpp_native_graph_tracks_http_request_source_to_sql(tmp_path, suffix, language, header, handler):
+    repo = _c_repo(
+        tmp_path, suffix,
+        f'{header}\nvoid run_query(const char *);\n{handler}',
+        '#include <sqlite3.h>\nvoid run_query(const char *sql) { sqlite3_exec(db, sql, 0, 0, 0); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "c-cpp-graph-cross-file-sql-injection"]
+    assert finding["cwe"] == ["CWE-89"]
+    assert finding["path"] == f"helper{suffix}"
+
+
+def test_c_cpp_memory_candidates_are_emitted_without_route_endpoints(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        'int main(int argc, char **argv) { copy(argv[1]); return 0; }\n',
+        'void copy(const char *value) { char out[8]; strcpy(out, value); }\n',
+    )
+    result = {"findings": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(result, [], [], repo, build_call_graph(repo, ["c"]))
+
+    finding, = result["findings"]
+    assert finding["rule_id"] == "c-cpp-graph-untrusted-buffer-operation"
+    assert result["dataflow_paths"][0]["category"] == "request-input-to-buffer"
+
+
+@pytest.mark.parametrize("reader", [
+    'read(0, input, sizeof input);',
+    'recv(0, input, sizeof input, 0);',
+    'fgets(input, sizeof input, stdin);',
+    'fread(input, 1, sizeof input, stdin);',
+])
+def test_c_graph_memory_taint_follows_stream_input_across_resolved_call(reader, tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        f'#include <stdio.h>\n#include <string.h>\n#include <sys/types.h>\n#include <sys/socket.h>\n#include <unistd.h>\nvoid copy(const char *);\nint main() {{ char input[64]; {reader} copy(input); return 0; }}\n',
+        'void copy(const char *value) { char output[8]; strcpy(output, value); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "c-cpp-graph-untrusted-buffer-operation"]
+    assert finding["cwe"] == ["CWE-120"]
+    assert finding["flow_source"] == {"file": "main.c", "line": 7}
+    assert finding["path"] == "helper.c" and finding["line"] == 1
+
+
+def test_c_graph_memory_taint_keeps_local_constant_buffer_copy_quiet(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <string.h>\nint main() { char output[8]; strcpy(output, "fixed"); return 0; }\n',
+        "void unused(void) {}\n",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    assert findings == []
+    assert skipped == []
+
+
+@pytest.mark.parametrize(
+    ("suffix", "language", "copy_name", "header"),
+    [
+        (".c", "c", "strcpy", "#include <string.h>\n"),
+        (".cpp", "cpp", "std::strcpy", "#include <cstring>\n"),
+    ],
+)
+def test_c_cpp_graph_proves_constant_string_exceeds_fixed_array_capacity(
+    suffix, language, copy_name, header, tmp_path
+):
+    repo = _c_repo(
+        tmp_path,
+        suffix,
+        header
+        + f'''int main() {{
+  char too_small[10];
+  {copy_name}(too_small, "Is_this_too_long_for_this_array_buffer?");
+  char exact[6];
+  {copy_name}(exact, "12345");
+  char roomy[64];
+  {copy_name}(roomy, "Is_this_too_long_for_this_array_buffer?");
+  return 0;
+}}
+void unknown_capacity(char *destination) {{
+  {copy_name}(destination, "Is_this_too_long_for_this_array_buffer?");
+}}
+''',
+        "void unused(void) {}\n",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert skipped == []
+    finding, = [
+        item for item in findings
+        if item["rule_id"] == "c-cpp-graph-constant-buffer-overflow"
+    ]
+    assert finding["path"] == f"main{suffix}"
+    assert finding["line"] == 4
+    assert finding["confidence"] == "HIGH"
+    assert finding["hint"] is False
+    assert finding["proof"] == {
+        "destination": "too_small",
+        "capacity_bytes": 10,
+        "literal_bytes_with_terminator": 40,
+    }
+
+    semgrep_finding = {
+        "tool": "semgrep",
+        "rule_id": "c-memory-unsafe-copy-taint",
+        "severity": "warning",
+        "type": "vulnerability",
+        "category": "security",
+        "cwe": ["CWE-120"],
+        "path": f"main{suffix}",
+        "line": 4,
+        "message": "A copied string may exceed its destination.",
+    }
+    evidence = {"findings": [semgrep_finding], "dataflow_paths": [], "tools_skipped": []}
+    annotate_route_reachable_findings(evidence, [], [], repo, build_call_graph(repo, [language]))
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "c-memory-unsafe-copy-taint"
+    assert finding["also_matched_by"] == ["c-cpp-graph-constant-buffer-overflow"]
+    assert finding["corroborating_evidence"][0]["proof"]["capacity_bytes"] == 10
+    assert finding["confidence"] == "HIGH"
+    assert finding["hint"] is False
+    assert "exceeds the fixed local array capacity" in finding["confidence_basis"]
+    assert evidence["dataflow_paths"][0]["category"] == "constant-to-buffer-copy"
+
+
+def test_c_graph_memory_candidates_detect_use_after_free_string_read(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <stdlib.h>\n#include <stdio.h>\nvoid show(char *value) { free(value); puts(value); }\n',
+        'void safe(char *value) { free(value); value = NULL; }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "c-cpp-graph-use-after-free"
+    assert finding["cwe"] == ["CWE-416"]
+    assert finding["path"] == "main.c"
+
+
+def test_cpp_graph_memory_candidates_detect_use_after_delete_member_access(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".cpp",
+        '#include <string>\nvoid show(std::string *value) { delete value; value->size(); }\n',
+        'void safe(std::string *value) { delete value; value = nullptr; }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "c-cpp-graph-use-after-free"
+    assert finding["cwe"] == ["CWE-416"]
+    assert finding["path"] == "main.cpp"
+
+
+@pytest.mark.parametrize("suffix,language", [(".c", "c"), (".cpp", "cpp")])
+def test_c_cpp_graph_use_after_free_tracks_proven_pointer_swap(tmp_path, suffix, language):
+    repo = _c_repo(
+        tmp_path, suffix,
+        "void swap_ptr(int **left, int **right) { int *temporary = *left; *left = *right; *right = temporary; }\n"
+        "int safe_after_swap(int *a, int *b) { if (!a || !b) { free(a); free(b); return 0; } free(a); swap_ptr(&a, &b); return *a; }\n"
+        "int bad_after_swap(int *a, int *b) { if (!a || !b) { free(a); free(b); return 0; } free(a); swap_ptr(&a, &b); return *b; }\n"
+        "int safe_else_cleanup(int *a, int *b) { if (a && b) {} else { free(a); free(b); return 0; } free(a); swap_ptr(&a, &b); return *a; }\n",
+        "",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert skipped == []
+    uaf = [finding for finding in findings if finding["rule_id"] == "c-cpp-graph-use-after-free"]
+    assert len(uaf) == 1
+    assert uaf[0]["line"] == 3
+
+
+def test_c_cpp_graph_memory_use_after_free_is_mapped_into_cli_dataflow(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <stdlib.h>\n#include <stdio.h>\nvoid show(char *value) { free(value); puts(value); }\n',
+        'void safe(char *value) { free(value); value = NULL; }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(evidence, modules, [], repo, build_call_graph(repo, ["c"]))
+
+    assert evidence["findings"][0]["rule_id"] == "c-cpp-graph-use-after-free"
+    assert evidence["dataflow_paths"][0]["category"] == "use-after-free"

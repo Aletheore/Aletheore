@@ -1,0 +1,804 @@
+"""Bounded Aletheore-native C# cross-file SQL candidates."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from tree_sitter import Parser
+
+from aletheore.call_edges.model import CallEdge, CallGraph
+from aletheore.safe_io import read_bytes_or_none
+from aletheore.scanner.graph import CSHARP_LANGUAGE, _iter_source_files
+from aletheore.static_analysis.graph_taint import (
+    trusted_call_edges,
+    _taint_binding_name,
+    _Function,
+    _MAX_AST_NODES_PER_FILE,
+    _MAX_CALL_EDGES,
+    _MAX_FLOW_STATES,
+    _MAX_PYTHON_FILES,
+    _SQL_LITERAL,
+    _contains_identifier_base,
+    _route_parameter_names,
+    _route_functions,
+    _text,
+    _walk,
+)
+from aletheore.static_analysis.graph_taint_flow import (
+    Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx, constructor_suffix, pick_constructor,
+)
+from aletheore.static_analysis.graph_taint_models import (
+    is_html_sanitizer, is_numeric_sanitizer, is_path_sanitizer, request_source_text,
+)
+
+_contains_identifier = fx_contains(_contains_identifier_base)
+_CSHARP_FUNCTIONS = {"method_declaration", "constructor_declaration"}
+_CSHARP_SQL_SINKS = {"ExecuteSqlRaw", "FromSqlRaw", "ExecuteSqlCommand", "ExecuteSqlCommandAsync", "SqlQueryRaw"}
+_CSHARP_HTTP_SINKS = {"GetAsync", "GetStringAsync", "GetByteArrayAsync", "GetStreamAsync", "PostAsync", "PutAsync", "PatchAsync", "DeleteAsync"}
+
+
+def _csharp_name(node, source: bytes) -> str:
+    name = node.child_by_field_name("name")
+    if name is not None:
+        return _text(source, name)
+    function = node.child_by_field_name("function")
+    if function is not None:
+        candidate = function.child_by_field_name("name")
+        if candidate is not None:
+            return _text(source, candidate)
+        return _text(source, function).rsplit(".", 1)[-1]
+    return ""
+
+
+def _csharp_qualified_name(node, source: bytes) -> str:
+    parts = [_csharp_name(node, source)]
+    current = node.parent
+    while current is not None:
+        if current.type in {"class_declaration", "struct_declaration", "record_declaration", "record_struct_declaration", "interface_declaration"}:
+            name = current.child_by_field_name("name")
+            if name is not None:
+                parts.append(_text(source, name))
+        current = current.parent
+    return ".".join(reversed([part for part in parts if part]))
+
+
+def _csharp_parameters(node, source: bytes) -> tuple[str, ...]:
+    params = node.child_by_field_name("parameters")
+    if params is None:
+        params = next((child for child in node.named_children if child.type == "parameter_list"), None)
+    if params is None:
+        return ()
+    return tuple(
+        _text(source, name)
+        for parameter in params.named_children
+        if parameter.type == "parameter"
+        and (name := parameter.child_by_field_name("name")) is not None
+        and name.type == "identifier"
+    )
+
+
+def _csharp_functions(repo_path: Path):
+    indexed: dict[tuple[str, str], list[_Function]] = {}
+    skipped: list[dict] = []
+    parser = Parser(CSHARP_LANGUAGE)
+    class_index: dict[str, list[str]] = {}
+    files_seen = 0
+    for path in _iter_source_files(repo_path):
+        if path.suffix != ".cs":
+            continue
+        files_seen += 1
+        relative = path.relative_to(repo_path).as_posix()
+        if files_seen > _MAX_PYTHON_FILES:
+            skipped.append({"reason": f"C# graph-taint pass reached its {_MAX_PYTHON_FILES}-file limit"})
+            break
+        source = read_bytes_or_none(path)
+        if source is None:
+            skipped.append({"path": relative, "reason": "C# file was unreadable"})
+            continue
+        tree = parser.parse(source)
+        if tree.root_node.has_error:
+            skipped.append({"path": relative, "reason": "C# file did not parse cleanly for graph-taint analysis"})
+            continue
+        if sum(1 for _ in _walk(tree.root_node)) > _MAX_AST_NODES_PER_FILE:
+            skipped.append({"path": relative, "reason": f"C# AST exceeded its {_MAX_AST_NODES_PER_FILE}-node graph-taint limit"})
+            continue
+        for node in _walk(tree.root_node):
+            if node.type in _CSHARP_TYPE_NODES:
+                _csharp_index_type(node, source, class_index)
+        for node in _walk(tree.root_node):
+            if node.type not in _CSHARP_FUNCTIONS:
+                continue
+            body = node.child_by_field_name("body")
+            scoped = tuple(_walk(body)) if body is not None else ()
+            qualified = _csharp_qualified_name(node, source)
+            if node.type == "constructor_declaration":
+                qualified += constructor_suffix(_csharp_parameter_types(node, source))
+            fn = _Function(
+                relative, qualified, node.start_point[0] + 1,
+                node, source, _csharp_parameters(node, source),
+                tuple(sorted((item for item in scoped if item.type in {"variable_declaration", "assignment_expression"}), key=lambda item: item.start_byte)),
+                tuple(sorted((item for item in scoped if item.type in {"invocation_expression", "object_creation_expression"}), key=lambda item: item.start_byte)),
+            )
+            object.__setattr__(fn, "class_index", class_index)  # shared per-load type table
+            indexed.setdefault(fn.key, []).append(fn)
+    return indexed, skipped
+
+
+def _csharp_is_source(node, source: bytes) -> bool:
+    return request_source_text("csharp", _text(source, node))
+
+
+def _csharp_is_sanitized(node, source: bytes) -> bool:
+    if node.type != "invocation_expression":
+        return False
+    function = node.child_by_field_name("function")
+    name = _csharp_name(node, source)
+    receiver = _text(source, function).split(".", 1)[0]
+    return is_numeric_sanitizer("csharp", name, receiver)
+
+
+def _csharp_is_html_sanitized(node, source: bytes) -> bool:
+    if node.type == "argument" and node.named_children:
+        node = node.named_children[0]
+    if node.type != "invocation_expression":
+        return False
+    return is_html_sanitizer("csharp", _text(source, node.child_by_field_name("function")))
+
+
+def _csharp_arguments(node):
+    arguments = node.child_by_field_name("arguments")
+    if arguments is None:
+        arguments = next((child for child in node.named_children if child.type == "argument_list"), None)
+    return list(arguments.named_children) if arguments is not None else []
+
+
+def _csharp_flows(fx, node, source: bytes, names: set[str]) -> bool:
+    if fx is None:
+        return _csharp_is_source(node, source) or _contains_identifier_base(node, source, names)
+    return fx.flows(node, names)
+
+
+def _csharp_compound(assignment, source: bytes) -> bool:
+    """True for ``x += y`` style updates, which can only add taint to ``x``."""
+    if assignment.type != "assignment_expression":
+        return False
+    left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
+    if left is None or right is None:
+        return False
+    return source[left.end_byte:right.start_byte].decode("utf-8", errors="replace").strip() != "="
+
+
+def _csharp_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None, fx=None) -> set[str]:
+    names = set(seeds)
+    for item in fx_steps(function, fx):
+        if before_byte is not None and item.start_byte >= before_byte:
+            break
+        if fx_event(item, names, fx):
+            continue
+        if item.type == "variable_declaration":
+            declarations = [node for node in _walk(item) if node.type == "variable_declarator"]
+        else:
+            declarations = [item]
+        for assignment in declarations:
+            left = assignment.child_by_field_name("left") or assignment.child_by_field_name("name")
+            right = assignment.child_by_field_name("right") or assignment.child_by_field_name("value")
+            name = _taint_binding_name(left, function.source) if left is not None else None
+            if name is None or right is None:
+                continue
+            name = _text(function.source, left)
+            if _csharp_compound(assignment, function.source):
+                if _csharp_flows(fx, right, function.source, names):
+                    names.add(name)
+                continue
+            if _csharp_is_sanitized(right, function.source):
+                names.discard(name)
+            elif _csharp_flows(fx, right, function.source, names):
+                names.add(name)
+            else:
+                names.discard(name)
+    return names
+
+
+def _csharp_html_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None, fx=None) -> set[str]:
+    names = set(seeds)
+    for item in fx_steps(function, fx):
+        if before_byte is not None and item.start_byte >= before_byte:
+            break
+        if fx_event(item, names, fx):
+            continue
+        declarations = [node for node in _walk(item) if node.type == "variable_declarator"] if item.type == "variable_declaration" else [item]
+        for assignment in declarations:
+            left = assignment.child_by_field_name("left") or assignment.child_by_field_name("name")
+            right = assignment.child_by_field_name("right") or assignment.child_by_field_name("value")
+            name = _taint_binding_name(left, function.source) if left is not None else None
+            if name is None or right is None:
+                continue
+            name = _text(function.source, left)
+            if _csharp_compound(assignment, function.source):
+                if _csharp_flows(fx, right, function.source, names):
+                    names.add(name)
+                continue
+            if _csharp_is_html_sanitized(right, function.source):
+                names.discard(name)
+            elif _csharp_flows(fx, right, function.source, names):
+                names.add(name)
+            else:
+                names.discard(name)
+    return names
+
+
+def _csharp_is_xss_sink(function: _Function, call, tainted: set[str]) -> bool:
+    if call.type == "object_creation_expression":
+        raw_html = _text(function.source, call.child_by_field_name("type")).endswith("HtmlString")
+        response_write = False
+    elif call.type == "invocation_expression":
+        qualified = _text(function.source, call.child_by_field_name("function"))
+        name = _csharp_name(call, function.source)
+        receiver = qualified.rsplit(".", 1)[0]
+        raw_html = qualified.endswith("Html.Raw")
+        response_write = name == "Write" and "response" in receiver.casefold()
+    else:
+        return False
+    if not raw_html and not response_write:
+        return False
+    arguments = _csharp_arguments(call)
+    if not arguments:
+        return False
+    value = arguments[0]
+    return not _csharp_is_html_sanitized(value, function.source) and (
+        _csharp_is_source(value, function.source) or _contains_identifier(value, function.source, tainted)
+    )
+
+
+def _csharp_path_tainted_names_at(function: _Function, seeds: set[str], before_byte: int, fx=None) -> set[str]:
+    names = set(seeds)
+    for item in fx_steps(function, fx):
+        if item.start_byte >= before_byte:
+            break
+        if fx_event(item, names, fx):
+            continue
+        declarations = [node for node in _walk(item) if node.type == "variable_declarator"] if item.type == "variable_declaration" else [item]
+        for assignment in declarations:
+            left = assignment.child_by_field_name("left") or assignment.child_by_field_name("name")
+            right = assignment.child_by_field_name("right") or assignment.child_by_field_name("value")
+            name = _taint_binding_name(left, function.source) if left is not None else None
+            if name is None or right is None:
+                continue
+            name = _text(function.source, left)
+            if _csharp_compound(assignment, function.source):
+                if _csharp_flows(fx, right, function.source, names):
+                    names.add(name)
+                continue
+            if right.type == "invocation_expression" and is_path_sanitizer("csharp", _csharp_name(right, function.source)):
+                names.discard(name)
+            elif _csharp_flows(fx, right, function.source, names):
+                names.add(name)
+            else:
+                names.discard(name)
+    return names
+
+
+def _csharp_is_path_sink(function: _Function, call, tainted: set[str]) -> bool:
+    qualified = _text(function.source, call.child_by_field_name("function")).casefold()
+    name = _csharp_name(call, function.source).casefold()
+    if name not in {
+        "readalltext", "readallbytes", "readalllines", "readlines", "writealltext",
+        "writeallbytes", "writealllines", "appendalltext", "appendalllines", "delete",
+        "exists", "getfiles", "getdirectories", "getcreationtime", "getlastwritetime",
+    }:
+        return False
+    if not (qualified.startswith("file.") or qualified.startswith("directory.") or ".file." in qualified or ".directory." in qualified):
+        return False
+    args = _csharp_arguments(call)
+    if not args:
+        return False
+    path = args[0]
+    if path.type == "invocation_expression" and is_path_sanitizer("csharp", _csharp_name(path, function.source)):
+        return False
+    return _csharp_is_source(path, function.source) or _contains_identifier(path, function.source, tainted)
+
+
+def _csharp_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
+    if _csharp_name(call, function.source) not in _CSHARP_SQL_SINKS:
+        return False
+    args = _csharp_arguments(call)
+    if not args:
+        return False
+    query = args[0]
+    if _csharp_is_sanitized(query, function.source):
+        return False
+    if not (_csharp_is_source(query, function.source) or _contains_identifier(query, function.source, tainted)):
+        return False
+    return any(node.type in {"string_literal", "interpolated_string_expression", "string_content"} and _SQL_LITERAL.search(_text(function.source, node)) for node in _walk(query))
+
+
+def _csharp_is_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
+    if _csharp_name(call, function.source) not in _CSHARP_HTTP_SINKS:
+        return False
+    args = _csharp_arguments(call)
+    return bool(args) and not _csharp_is_sanitized(args[0], function.source) and (
+        _csharp_is_source(args[0], function.source) or _contains_identifier(args[0], function.source, tainted)
+    )
+
+
+def _csharp_is_command_sink(function: _Function, call, tainted: set[str]) -> bool:
+    qualified = _text(function.source, call.child_by_field_name("function"))
+    if not re.search(r"(?:^|\.)Process\.Start$", qualified):
+        return False
+    args = _csharp_arguments(call)
+    if len(args) < 2:
+        return False
+    executable = _text(function.source, args[0]).strip().strip('"').casefold()
+    command = args[1]
+    command_text = _text(function.source, command)
+    return executable in {"cmd", "cmd.exe", "powershell", "powershell.exe"} and bool(
+        re.search(r"(?:/c|-command)\b", command_text, re.IGNORECASE)
+    ) and _contains_identifier(command, function.source, tainted)
+
+
+def _csharp_edge_call(function: _Function, edge: CallEdge):
+    possible = []
+    for call in function.calls:
+        if call.type != "invocation_expression":
+            continue
+        if call.start_point[0] + 1 != edge.line or _csharp_name(call, function.source) != edge.callee.rsplit(".", 1)[-1]:
+            continue
+        function_node = call.child_by_field_name("function")
+        name_node = function_node.child_by_field_name("name") if function_node is not None else None
+        if edge.col and name_node is not None and name_node.start_point[1] != edge.col:
+            continue
+        possible.append(call)
+    return possible[0] if len(possible) == 1 else None
+
+
+# -- return-value and alias flow adapter ---------------------------------------
+
+_CSHARP_SCOPE_BOUNDARIES = {
+    "method_declaration", "constructor_declaration", "lambda_expression", "local_function_statement",
+    "anonymous_method_expression", "class_declaration",
+}
+_CSHARP_MUTATORS = frozenset({
+    "Add", "AddRange", "Append", "AppendLine", "Insert", "Push", "Enqueue", "TryAdd", "Set", "AddFirst",
+    "AddLast", "SetValue",
+})
+_CSHARP_TYPE_NODES = {"class_declaration", "struct_declaration", "record_declaration", "record_struct_declaration"}
+
+
+def _csharp_index_type(node, source: bytes, index: dict[str, list[str]]) -> None:
+    """Record primary-constructor parameters (records and C# 12 classes), in order."""
+    name = node.child_by_field_name("name")
+    params = node.child_by_field_name("parameters") or next(
+        (child for child in node.children if child.type == "parameter_list"), None,
+    )
+    if name is None or params is None:
+        return
+    fields = []
+    for parameter in params.named_children:
+        ident = parameter.child_by_field_name("name")
+        fields.append(_text(source, ident) if ident is not None else "")
+    index[_text(source, name)] = fields
+
+
+def _csharp_implicit_fields(function: _Function) -> frozenset[str]:
+    owner = function.node.parent
+    while owner is not None and owner.type not in _CSHARP_TYPE_NODES:
+        owner = owner.parent
+    body = owner.child_by_field_name("body") if owner is not None else None
+    if body is None or any(
+        child.type == "modifier" and _text(function.source, child) == "static" for child in function.node.children
+    ):
+        return frozenset()
+    fields: set[str] = set()
+    for member in body.named_children:
+        modifiers = {_text(function.source, child) for child in member.children if child.type == "modifier"}
+        if "static" in modifiers or "const" in modifiers:
+            continue
+        if member.type == "field_declaration":
+            for item in _walk(member):
+                if item.type == "variable_declarator":
+                    ident = item.child_by_field_name("name")
+                    if ident is not None:
+                        fields.add(_text(function.source, ident))
+        elif member.type == "property_declaration":
+            ident = member.child_by_field_name("name")
+            if ident is not None:
+                fields.add(_text(function.source, ident))
+    primary = _csharp_class_index(function).get(_text(function.source, owner.child_by_field_name("name"))) if owner is not None else None
+    fields.update(name for name in primary or () if name)
+    shadowed = set(function.parameters)
+    method_body = function.node.child_by_field_name("body")
+    for node in _walk(method_body) if method_body is not None else ():
+        if node.type == "variable_declarator":
+            ident = node.child_by_field_name("name")
+            if ident is not None:
+                shadowed.add(_text(function.source, ident))
+    return frozenset(fields - shadowed)
+
+
+def _csharp_class_index(function) -> dict:
+    return getattr(function, "class_index", {})
+
+
+def _csharp_parameter_types(node, source: bytes) -> list[str | None]:
+    params = node.child_by_field_name("parameters")
+    found = []
+    for parameter in params.named_children if params is not None else ():
+        kind = parameter.child_by_field_name("type")
+        found.append(_text(source, kind) if kind is not None else None)
+    return found
+
+
+def _csharp_declared_types(function: _Function) -> dict[str, str]:
+    source = function.source
+    found: dict[str, str] = {}
+    params = function.node.child_by_field_name("parameters")
+    for parameter in params.named_children if params is not None else ():
+        kind, name = parameter.child_by_field_name("type"), parameter.child_by_field_name("name")
+        if kind is not None and name is not None:
+            found[_text(source, name)] = _text(source, kind)
+    body = function.node.child_by_field_name("body")
+    for node in _walk(body) if body is not None else ():
+        if node.type != "variable_declaration":
+            continue
+        kind = node.child_by_field_name("type")
+        label = _text(source, kind) if kind is not None and kind.type != "implicit_type" else None
+        for declarator in (item for item in node.named_children if item.type == "variable_declarator"):
+            name = declarator.child_by_field_name("name")
+            value = next((item for item in declarator.named_children if item.type == "object_creation_expression"), None)
+            created = value.child_by_field_name("type") if value is not None else None
+            chosen = label or (_text(source, created) if created is not None else None)
+            if name is not None and chosen:
+                found[_text(source, name)] = chosen
+    return found
+
+
+def _csharp_constructor_target(call, function, by_key):
+    if call.type != "object_creation_expression":
+        return None
+    type_node = call.child_by_field_name("type")
+    if type_node is None:
+        return None
+    name = _text(function.source, type_node).split("<", 1)[0].rsplit(".", 1)[-1]
+    arguments = call.child_by_field_name("arguments")
+    return pick_constructor(
+        by_key, name, [argument.named_children[-1] if argument.type == "argument" and argument.named_children else argument
+                       for argument in (arguments.named_children if arguments is not None else [])],
+        function.source, _csharp_declared_types(function),
+    )
+
+
+def _csharp_constructed_variable(call, source: bytes):
+    parent = call.parent
+    if parent is None:
+        return None
+    if parent.type == "variable_declarator":
+        ident = parent.child_by_field_name("name")
+        return _text(source, ident) if ident is not None else None
+    if parent.type == "equals_value_clause" and parent.parent is not None and parent.parent.type == "variable_declarator":
+        ident = parent.parent.child_by_field_name("name")
+        return _text(source, ident) if ident is not None else None
+    if parent.type == "assignment_expression" and parent.child_by_field_name("right") == call:
+        left = parent.child_by_field_name("left")
+        return _csharp_path(left, source) if left is not None else None
+    return None
+
+
+def _csharp_constructor_fields(call, function) -> dict:
+    if call.type != "object_creation_expression":
+        return {}
+    type_node = call.child_by_field_name("type")
+    index = _csharp_class_index(function)
+    if type_node is None or not index:
+        return {}
+    fields = index.get(_text(function.source, type_node).split("<", 1)[0].rsplit(".", 1)[-1])
+    arguments = call.child_by_field_name("arguments")
+    if not fields or arguments is None:
+        return {}
+    found = {}
+    for position, argument in enumerate(arguments.named_children):
+        label = argument.child_by_field_name("name") if argument.type == "argument" else None
+        value = argument.named_children[-1] if argument.named_children else argument
+        field = _text(function.source, label) if label is not None else (fields[position] if position < len(fields) else "")
+        if field:
+            found[field] = value
+    return found
+
+
+_csharp_path = make_path_of({"member_access_expression"}, {"identifier", "this_expression", "this"})
+_csharp_base = make_base_of(
+    {"identifier"},
+    {"member_access_expression": "expression", "element_access_expression": "expression",
+     "invocation_expression": "function", "parenthesized_expression": None, "cast_expression": "value",
+     "declaration_expression": "name", "argument": None, "postfix_unary_expression": None,
+     "conditional_access_expression": "condition", "await_expression": None},
+    path_of=_csharp_path,
+)
+
+
+def _walk_csharp_scope(node):
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        yield current
+        if current is not node and current.type in _CSHARP_SCOPE_BOUNDARIES:
+            continue
+        stack.extend(reversed(current.named_children))
+
+
+def _csharp_call_parts(call, source: bytes):
+    if call.type == "object_creation_expression":
+        return _text(source, call.child_by_field_name("type")), None
+    if call.type != "invocation_expression":
+        return "", None
+    function = call.child_by_field_name("function")
+    if function is not None and function.type == "member_access_expression":
+        return _text(source, function.child_by_field_name("name")), function.child_by_field_name("expression")
+    return _csharp_name(call, source), None
+
+
+def _csharp_adapter_arguments(call):
+    positional = []
+    for argument in _csharp_arguments(call):
+        if argument.type == "argument" and argument.named_children:
+            positional.append(argument.named_children[-1])
+        else:
+            positional.append(argument)
+    return positional, {}
+
+
+def _csharp_returned(node):
+    """The returned expression; ``this`` is an anonymous token in this grammar."""
+    return next((child for child in node.children if child.type not in {"return", "yield", ";", "=>"}), None)
+
+
+def _csharp_return_expressions(function: _Function):
+    body = function.node.child_by_field_name("body")
+    if body is None:
+        return None
+    if body.type == "arrow_expression_clause":
+        value = _csharp_returned(body)
+        return [value] if value is not None else None
+    return [
+        value for node in _walk_csharp_scope(body)
+        if node.type in {"return_statement", "yield_statement"} and (value := _csharp_returned(node)) is not None
+    ]
+
+
+def _csharp_pattern_names(node, source: bytes) -> list[str]:
+    if node is None:
+        return []
+    if node.type == "identifier":
+        return [_text(source, node)]
+    names: list[str] = []
+    if node.type in {"tuple_pattern", "parenthesized_variable_designation", "declaration_pattern", "var_pattern", "tuple_expression", "argument", "declaration_expression"}:
+        for child in node.named_children:
+            names.extend(_csharp_pattern_names(child, source))
+    return names
+
+
+def _csharp_store_targets(left, source: bytes) -> list[tuple[str, bool]]:
+    if left.type == "identifier":
+        return [(_text(source, left), False)]
+    if left.type == "member_access_expression":
+        path = _csharp_path(left, source)
+        if path is not None:
+            return [(path, True)]
+    base = _csharp_base(left, source)
+    if base:
+        return [(base, False)]
+    return [(name, False) for name in _csharp_pattern_names(left, source)]
+
+
+def _csharp_bindings(function: _Function) -> list[Binding]:
+    body = function.node.child_by_field_name("body")
+    if body is None:
+        return []
+    source = function.source
+    found: list[Binding] = []
+    for node in _walk_csharp_scope(body):
+        kind = node.type
+        if kind == "variable_declarator":
+            named = [child for child in node.named_children]
+            if len(named) < 2:
+                continue
+            target, value = named[0], named[-1]
+            names = [_text(source, target)] if target.type == "identifier" else _csharp_pattern_names(target, source)
+            if names and value is not target:
+                found.append(Binding(node.start_byte, tuple(names), (value,), strong=target.type == "identifier"))
+        elif kind == "assignment_expression":
+            left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+            if left is None or right is None:
+                continue
+            compound = _csharp_compound(node, source)
+            if left.type == "identifier" and not compound:
+                continue
+            targets = _csharp_store_targets(left, source)
+            if targets:
+                found.append(Binding(
+                    node.start_byte, tuple(name for name, _ in targets), (right,),
+                    strong=not compound and all(strong for _, strong in targets),
+                ))
+        elif kind == "foreach_statement":
+            left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+            if left is not None and right is not None:
+                names = _csharp_pattern_names(left, source)
+                if names:
+                    found.append(Binding(node.start_byte, tuple(names), (right,)))
+    return found
+
+
+def _csharp_plain_targets(function: _Function) -> frozenset[str]:
+    return frozenset(
+        _text(function.source, left)
+        for item in function.assignments if item.type == "assignment_expression"
+        if (left := item.child_by_field_name("left")) is not None and left.type == "identifier"
+        and not _csharp_compound(item, function.source)
+    )
+
+
+def _csharp_reference_parameters(function: _Function) -> frozenset[str]:
+    params = function.node.child_by_field_name("parameters")
+    if params is None:
+        return frozenset()
+    found = set()
+    for parameter in params.named_children:
+        text = _text(function.source, parameter)
+        name = parameter.child_by_field_name("name")
+        if name is not None and re.match(r"^(?:\[[^\]]*\]\s*)*(?:out|ref)\b", text):
+            found.add(_text(function.source, name))
+    return frozenset(found)
+
+
+_CSHARP_ADAPTER = LanguageAdapter(
+    language="csharp",
+    walk_scope=_walk_csharp_scope,
+    return_expressions=_csharp_return_expressions,
+    arguments=lambda call, source: _csharp_adapter_arguments(call),
+    edge_call=lambda function, edge: _csharp_edge_call(function, edge),
+    bindings=_csharp_bindings,
+    call_parts=_csharp_call_parts,
+    path_types=frozenset({"member_access_expression"}),
+    identifier_types=frozenset({"identifier", "this_expression", "this"}),
+    mutators=_CSHARP_MUTATORS,
+    state_pattern=re.compile(r"\bthis\b"),
+    this_names=frozenset({"this"}),
+    state_reads=True,
+    implicit_fields=_csharp_implicit_fields,
+    constructor_target=_csharp_constructor_target,
+    declared_types=_csharp_declared_types,
+    constructed_variable=_csharp_constructed_variable,
+    constructor_fields=_csharp_constructor_fields,
+    path_of=_csharp_path,
+    base_of=_csharp_base,
+    plain_targets=_csharp_plain_targets,
+    reference_parameters=_csharp_reference_parameters,
+)
+
+
+def _csharp_path_clean(node, source: bytes) -> bool:
+    return node.type == "invocation_expression" and is_path_sanitizer("csharp", _csharp_name(node, source))
+
+
+def _csharp_models() -> dict[str, ClassModel]:
+    return {
+        "general": ClassModel("general", _csharp_tainted_names_at, _csharp_is_source, _contains_identifier_base, _csharp_is_sanitized),
+        "html": ClassModel("html", _csharp_html_tainted_names_at, _csharp_is_source, _contains_identifier_base, _csharp_is_html_sanitized),
+        "path": ClassModel("path", _csharp_path_tainted_names_at, _csharp_is_source, _contains_identifier_base, _csharp_path_clean),
+    }
+
+
+def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, endpoints: list[dict]) -> tuple[list[dict], list[dict]]:
+    if call_graph is None:
+        return [], [{"reason": "Aletheore call graph is unavailable for C# graph-taint analysis"}]
+    if "csharp" in set(getattr(call_graph, "failed_languages", ())):
+        return [], [{"reason": "Aletheore C# call-graph extraction failed"}]
+    edges = trusted_call_edges(call_graph)
+    if len(edges) > _MAX_CALL_EDGES:
+        return [], [{"reason": f"C# graph-taint pass exceeded its {_MAX_CALL_EDGES}-edge limit"}]
+    functions, skipped = _csharp_functions(repo_path)
+    unique = {key: values[0] for key, values in functions.items() if len(values) == 1}
+    outgoing: dict[tuple[str, str], list[CallEdge]] = {}
+    for edge in edges:
+        outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
+    models = _csharp_models()
+    flow = Flow(_CSHARP_ADAPTER, unique, outgoing, models)
+    findings: list[dict] = []
+    seen = set()
+    states_seen = set()
+    for root in _route_functions(functions, endpoints):
+        body = root.node.child_by_field_name("body")
+        sources = [node for node in _walk(body) if node.type in {"invocation_expression", "member_access_expression", "element_access_expression"} and _csharp_is_source(node, root.source)] if body is not None else []
+        route_params = _route_parameter_names(root, endpoints)
+        annotated = set()
+        params = root.node.child_by_field_name("parameters")
+        if params is not None:
+            for parameter in params.named_children:
+                name = parameter.child_by_field_name("name")
+                if name is not None and request_source_text("csharp", _text(root.source, parameter)):
+                    annotated.add(_text(root.source, name))
+        seeds = route_params | annotated
+        returned_sources = flow.returned_sources(root)
+        if not sources and not seeds and not returned_sources:
+            continue
+        source_line = min((node.start_point[0] + 1 for node in sources), default=root.line)
+        flow_source_file = root.path
+        if not sources and not seeds and returned_sources:
+            flow_source_file = returned_sources[0].source_file or root.path
+            source_line = returned_sources[0].source_line or root.line
+        pending: list[tuple[_Function, frozenset[str], frozenset[str], tuple[dict, ...]]] = [
+            (root, frozenset(seeds), frozenset(seeds), ())
+        ]
+        while pending and len(states_seen) < _MAX_FLOW_STATES:
+            current, seed_names, html_seed_names, hops = pending.pop()
+            fx = {name: flow.effects(current, model) for name, model in models.items()}
+            state = (current.key, seed_names, html_seed_names, root.path, source_line)
+            if state in states_seen:
+                continue
+            states_seen.add(state)
+            if current.path != root.path or any(hop["file"] != root.path for hop in hops):
+                for sink in current.calls:
+                    tainted = _csharp_tainted_names_at(current, set(seed_names), sink.start_byte, fx["general"])
+                    html_tainted = _csharp_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"])
+                    with use_fx(fx["general"]):
+                        sql_flow = _csharp_is_sql_sink(current, sink, tainted)
+                        ssrf_flow = _csharp_is_ssrf_sink(current, sink, tainted)
+                        command_flow = _csharp_is_command_sink(current, sink, tainted)
+                    path_tainted = _csharp_path_tainted_names_at(current, set(seed_names), sink.start_byte, fx["path"])
+                    with use_fx(fx["path"]):
+                        path_flow = _csharp_is_path_sink(current, sink, path_tainted)
+                    with use_fx(fx["html"]):
+                        xss_flow = _csharp_is_xss_sink(current, sink, html_tainted)
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow:
+                        continue
+                    line = sink.start_point[0] + 1
+                    rule_id = (
+                        "csharp-graph-cross-file-ssrf" if ssrf_flow else
+                        "csharp-graph-cross-file-command-injection" if command_flow else
+                        "csharp-graph-cross-file-path-traversal" if path_flow else
+                        "csharp-graph-cross-file-reflected-xss" if xss_flow else
+                        "csharp-graph-cross-file-sql-injection"
+                    )
+                    identity = (current.path, line, root.path, source_line, rule_id)
+                    if identity in seen:
+                        continue
+                    seen.add(identity)
+                    findings.append({
+                        "tool": "aletheore_graph", "rule_id": rule_id,
+                        "rule_name": (
+                            "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
+                            if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
+                            if command_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
+                            if path_flow else "Request input may reach raw HTML output through a resolved cross-file call path"
+                            if xss_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                        ),
+                        "severity": "info", "type": "vulnerability", "category": "security",
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-89"],
+                        "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
+                        "request_input_flow": True, "path": current.path, "line": line,
+                        "message": (
+                            "Request-derived C# input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
+                            if ssrf_flow else "Request-derived C# input reaches shell execution through Aletheore's resolved cross-file call graph; avoid shell interpreters or strictly validate command arguments."
+                            if command_flow else "Request-derived C# input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
+                            if path_flow else "Request-derived C# input reaches raw HTML output through Aletheore's resolved cross-file call graph; preserve Razor encoding or encode for HTML before writing."
+                            if xss_flow else "Request-derived C# input reaches dynamic SQL through Aletheore's resolved cross-file call graph; use query parameters."
+                        ),
+                        "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
+                    })
+            for edge in outgoing.get(current.key, ()):
+                target = unique.get((edge.callee_file, edge.callee))
+                if target is None or target.line != edge.callee_line:
+                    continue
+                call = _csharp_edge_call(current, edge)
+                if call is None:
+                    continue
+                tainted = _csharp_tainted_names_at(current, set(seed_names), call.start_byte, fx["general"])
+                html_tainted = _csharp_html_tainted_names_at(current, set(html_seed_names), call.start_byte, fx["html"])
+                transferred = flow.transfer(current, call, target, tainted, models["general"])
+                html_transferred = flow.transfer(current, call, target, html_tainted, models["html"])
+                if transferred:
+                    pending.append((target, frozenset(transferred), frozenset(html_transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
+        if len(states_seen) >= _MAX_FLOW_STATES:
+            skipped.append({"reason": f"C# graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
+            break
+    return findings, skipped

@@ -1798,19 +1798,52 @@ def check_vulnerabilities(
     findings = []
     for (name, version, ecosystem, vuln), detail in zip(vuln_entries, details):
         summary = detail.get("summary") or (detail.get("details") or "")[:200]
-        findings.append(
-            {
-                "ecosystem": ecosystem,
-                "package": name,
-                "installed_version": version,
-                "advisory_id": vuln["id"],
-                "summary": summary,
-                "severity": detail.get("severity", []),
-                "manifests": manifests_by_pin.get((name, version, ecosystem), ["."]),
-            }
-        )
+        finding = {
+            "ecosystem": ecosystem,
+            "package": name,
+            "installed_version": version,
+            "advisory_id": vuln["id"],
+            "summary": summary,
+            "severity": detail.get("severity", []),
+            "manifests": manifests_by_pin.get((name, version, ecosystem), ["."]),
+        }
+        if ecosystem.casefold() == "go":
+            finding["go_affected_imports"] = _go_affected_imports(detail, name)
+        findings.append(finding)
 
     return {"checked": True, "reason": None, "findings": findings, **_pin_info_fields(pin_info)}
+
+
+def _go_affected_imports(detail: dict, package_name: str) -> list[dict]:
+    """Return only Go advisory symbols belonging to this exact affected module."""
+    output = []
+    affected = detail.get("affected", []) if isinstance(detail, dict) else []
+    if not isinstance(affected, list):
+        return output
+    for entry in affected:
+        if not isinstance(entry, dict):
+            continue
+        package = entry.get("package")
+        name = package.get("name") if isinstance(package, dict) else None
+        specific = entry.get("ecosystem_specific")
+        imports = specific.get("imports", []) if isinstance(specific, dict) else []
+        if name != package_name or not isinstance(imports, list):
+            continue
+        for item in imports:
+            if not isinstance(item, dict) or not isinstance(item.get("path"), str):
+                continue
+            symbols = item.get("symbols", [])
+            output.append({
+                "package": name,
+                "path": item["path"],
+                "symbols": [symbol for symbol in symbols if isinstance(symbol, str)]
+                if isinstance(symbols, list) else [],
+                "goos": [value for value in item.get("goos", []) if isinstance(value, str)]
+                if isinstance(item.get("goos", []), list) else [],
+                "goarch": [value for value in item.get("goarch", []) if isinstance(value, str)]
+                if isinstance(item.get("goarch", []), list) else [],
+            })
+    return output
 
 
 # CVSS v3.1 base-score metric weights (NVD/FIRST spec) - see

@@ -36,6 +36,7 @@ AUDITED_SECURITY_RULE_PATTERNS = (
     "regex-catastrophic-backtracking",
     "*toctou-path-hint",
     "c-buffer-overflow-taint",
+    "c-unbounded-scanf-string",
     "c-memory-unsafe-copy-taint",
     "c-format-string-taint",
     "c-unsafe-gets",
@@ -47,6 +48,7 @@ AUDITED_SECURITY_RULE_PATTERNS = (
     "session-cookie-insecure-setting",
     "x-frame-options-protection-disabled",
     "java-saml-signature-validation-disabled",
+    "javascript-saml-inresponse-to-disabled",
     "trojan-source-control-character",
     "world-writable-permissions",
     "bind-all-interfaces",
@@ -68,6 +70,14 @@ AUDITED_SECURITY_RULE_PATTERNS = (
     "python-check-then-use-race",
     "go-check-then-use-race",
     "c-check-then-use-race",
+    "javascript-toctou-path-hint",
+    "java-toctou-path-hint",
+    "php-toctou-path-hint",
+    "ruby-toctou-path-hint",
+    "csharp-toctou-path-hint",
+    "rust-toctou-path-hint",
+    "kotlin-toctou-path-hint",
+    "swift-toctou-path-hint",
     "infrastructure-public-or-unencrypted-resource",
     "c-predictable-temp-file",
     "java-unsafe-deserialization",
@@ -87,6 +97,8 @@ AUDITED_SECURITY_RULE_PATTERNS = (
     "agent-config-hooks",
     "tooling-dotfile-override",
     "git-config-code-execution",
+    "devcontainer-lifecycle-command",
+    "envrc-remote-code-execution",
     "npm-install-time-script",
     "python-setup-install-command",
     "cargo-build-script-command",
@@ -121,6 +133,16 @@ CASES = [
     ("path-traversal-java-hint", "path-traversal/java-servlet-apis.java"),
     ("java-classpath-resource-path-unvalidated-hint", "path-traversal/java-classpath-resource.java"),
     ("path-traversal-kotlin-hint", "path-traversal/kotlin.kt"),
+    ("path-traversal-csharp-hint", "aspnet-handler-sources.cs"),
+    ("command-injection-csharp-hint", "aspnet-handler-sources.cs"),
+    ("ssrf-csharp-hint", "aspnet-handler-sources.cs"),
+    ("sql-injection-csharp-hint", "aspnet-handler-sources.cs"),
+    ("csharp-xss-taint", "aspnet-handler-sources.cs"),
+    ("go-template-html-request", "go-template-html-request-other-package.go"),
+    ("go-template-html-request", "go-template-html-request-alias.go"),
+    ("python-linear-membership-in-loop", "linear-membership-in-loop/python.py"),
+    ("python-quadratic-string-building", "quadratic-string-building/python.py"),
+    ("python-unsynchronized-lazy-init", "lazy-init/python-locked.py"),
     ("path-traversal-ruby-hint", "path-traversal/ruby.rb"),
     ("path-traversal-php-hint", "path-traversal/php.php"),
     ("path-traversal-c-hint", "path-traversal/c.c"),
@@ -610,6 +632,10 @@ CASES = [
     ("npm-install-time-script", "install-time-scripts/package-safe.json"),
     ("python-setup-install-command", "install-time-scripts/setup-safe.py"),
     ("cargo-build-script-command", "install-time-scripts/build-safe.rs"),
+    ("devcontainer-lifecycle-command", "devcontainer/unsafe/.devcontainer/devcontainer.json"),
+    ("devcontainer-lifecycle-command", "devcontainer/safe/.devcontainer/devcontainer.json"),
+    ("envrc-remote-code-execution", "envrc/unsafe/.envrc"),
+    ("envrc-remote-code-execution", "envrc/safe/.envrc"),
     ("dockerfile-secret-layer", "containers/safe-build/Dockerfile"),
     ("dockerfile-no-user", "containers/with-user/Dockerfile"),
     ("dockerfile-remote-code", "containers/safe-build/Dockerfile"),
@@ -1249,10 +1275,14 @@ CASES = [
     ("javascript-xss-taint", "xss/browser-source-safe.js"),
     ("javascript-xss-taint", "xss/browser-source.ts"),
     ("javascript-xss-taint", "xss/browser-source-safe.ts"),
+    ("javascript-xss-taint", "xss/browser-message.js"),
+    ("javascript-xss-taint", "xss/browser-message-safe.js"),
     ("c-memory-unsafe-copy-taint", "c-memory/example.c"),
     ("c-memory-unsafe-copy-taint", "c-memory/example.cpp"),
     ("c-memory-unsafe-copy-taint", "c-memory/safe.c"),
     ("c-memory-unsafe-copy-taint", "c-memory/safe.cpp"),
+    ("c-memory-unsafe-copy-taint", "c-memory/tainted-input-unsafe-copy.c"),
+    ("c-memory-unsafe-copy-taint", "c-memory/tainted-input-unsafe-copy.cpp"),
     ("c-unsafe-gets", "c-memory/unsafe-gets.c"),
     ("c-unsafe-gets", "c-memory/unsafe-gets.cpp"),
     ("c-unsafe-gets", "c-memory/safe-gets.c"),
@@ -1265,6 +1295,9 @@ CASES = [
     ("c-buffer-overflow-taint", "c-memory/safe-format.cpp"),
     ("c-buffer-overflow-taint", "c-memory/tainted-input-overflow.c"),
     ("c-buffer-overflow-taint", "c-memory/tainted-input-bounded.c"),
+    ("c-unbounded-scanf-string", "c-memory/unbounded-scanf.c"),
+    ("c-unbounded-scanf-string", "c-memory/unbounded-scanf.cpp"),
+    ("c-buffer-overflow-taint", "c-memory/unbounded-scanf.cpp"),
     ("python-toctou-path-hint", "toctou/unsafe.py"),
     ("python-toctou-path-hint", "toctou/safe.py"),
     ("python-nosql-injection", "nosql/unsafe.py"),
@@ -1328,6 +1361,8 @@ CASES = [
     ("session-cookie-insecure-setting", "session/safe.py"),
     ("x-frame-options-protection-disabled", "clickjacking/unsafe.yaml"),
     ("x-frame-options-protection-disabled", "clickjacking/unsafe.java"),
+    ("x-frame-options-protection-disabled", "clickjacking/unsafe-spring-lambda.java"),
+    ("x-frame-options-protection-disabled", "clickjacking/safe-spring-lambda.java"),
     ("x-frame-options-protection-disabled", "clickjacking/safe.yaml"),
     ("x-frame-options-protection-disabled", "clickjacking/safe.java"),
     ("python-container-structurally-mutated-during-iteration", "container-mutation/python-positive.py"),
@@ -1335,6 +1370,10 @@ CASES = [
     ("java-saml-signature-validation-disabled", "saml/safe.kt"),
     ("java-saml-signature-validation-disabled", "saml/unsafe.kt"),
     ("java-saml-signature-validation-disabled", "saml/safe.java"),
+    ("javascript-saml-inresponse-to-disabled", "saml/unsafe.js"),
+    ("javascript-saml-inresponse-to-disabled", "saml/safe.js"),
+    ("javascript-saml-inresponse-to-disabled", "saml/unsafe.ts"),
+    ("javascript-saml-inresponse-to-disabled", "saml/safe.ts"),
     ("cpp-use-after-free-hint", "use-after-free/unsafe.cpp"),
     ("cpp-use-after-free-hint", "use-after-free/safe.cpp"),
     ("c-toctou-path-hint", "toctou/unsafe.c"),
@@ -1343,6 +1382,24 @@ CASES = [
     ("c-toctou-path-hint", "toctou/safe.cpp"),
     ("go-toctou-path-hint", "toctou/unsafe.go"),
     ("go-toctou-path-hint", "toctou/safe.go"),
+    ("javascript-toctou-path-hint", "toctou/unsafe.js"),
+    ("javascript-toctou-path-hint", "toctou/safe.js"),
+    ("javascript-toctou-path-hint", "toctou/unsafe.ts"),
+    ("javascript-toctou-path-hint", "toctou/safe.ts"),
+    ("java-toctou-path-hint", "toctou/unsafe.java"),
+    ("java-toctou-path-hint", "toctou/safe.java"),
+    ("php-toctou-path-hint", "toctou/unsafe.php"),
+    ("php-toctou-path-hint", "toctou/safe.php"),
+    ("ruby-toctou-path-hint", "toctou/unsafe.rb"),
+    ("ruby-toctou-path-hint", "toctou/safe.rb"),
+    ("csharp-toctou-path-hint", "toctou/unsafe.cs"),
+    ("csharp-toctou-path-hint", "toctou/safe.cs"),
+    ("rust-toctou-path-hint", "toctou/unsafe.rs"),
+    ("rust-toctou-path-hint", "toctou/safe.rs"),
+    ("kotlin-toctou-path-hint", "toctou/unsafe.kt"),
+    ("kotlin-toctou-path-hint", "toctou/safe.kt"),
+    ("swift-toctou-path-hint", "toctou/unsafe.swift"),
+    ("swift-toctou-path-hint", "toctou/safe.swift"),
     ("c-format-string-taint", "format-string/unsafe.c"),
     ("c-format-string-taint", "format-string/safe.c"),
     ("c-format-string-taint", "format-string/unsafe.cpp"),
@@ -1565,6 +1622,8 @@ def _marker_comment_is_standalone(line):
 
 def _fixture_languages(fixture_name):
     path = Path(fixture_name)
+    if path.name.lower() == ".envrc":
+        return {"generic"}
     if path.name.lower() == "dockerfile" or path.name.lower().startswith("dockerfile."):
         return {"dockerfile"}
     return {
@@ -1941,7 +2000,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 466
+    assert len(rules) == 478
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")
@@ -2028,7 +2087,10 @@ def test_all_deterministic_rules_match_only_their_marked_lines(tmp_path):
     scan_fixtures = tmp_path / "fixtures"
     shutil.copytree(FIXTURES, scan_fixtures)
     compiled_rules = materialize_semgrep_rules(
-        RULES, ROOT / "aletheore" / "static_analysis" / "taint_models.yaml", tmp_path / "compiled-rules"
+        RULES,
+        ROOT / "aletheore" / "static_analysis" / "taint_models.yaml",
+        tmp_path / "compiled-rules",
+        combined_config=True,
     )
     env = dict(os.environ)
     env.pop("SEMGREP_APP_TOKEN", None)
@@ -2049,7 +2111,7 @@ def test_all_deterministic_rules_match_only_their_marked_lines(tmp_path):
             shutil.which("semgrep"),
             "scan",
             "--config",
-            str(compiled_rules),
+            str(compiled_rules.with_suffix(".yaml")),
             "--metrics=off",
             "--disable-version-check",
             "--strict",
@@ -2076,6 +2138,37 @@ def test_all_deterministic_rules_match_only_their_marked_lines(tmp_path):
         f"semgrep exited {result.returncode}; errors={payload.get('errors')}; stderr={result.stderr}"
     )
     assert payload["errors"] == []
+
+    # These are production result filters, not hypothetical sanitizer models:
+    # Semgrep cannot prove the resolved Python path and Java constant-branch
+    # conditions on its own. Apply the same conservative post-filters used by
+    # check_semgrep before comparing effective findings with fixture markers.
+    from aletheore.static_analysis.semgrep_scanner import (
+        _filter_proven_dead_java_sql_findings,
+        _filter_proven_python_path_containment_findings,
+    )
+
+    payload["results"] = _filter_proven_dead_java_sql_findings(payload["results"], scan_fixtures)
+    payload["results"] = _filter_proven_python_path_containment_findings(payload["results"], scan_fixtures)
+
+    safe_controls = set()
+    for rule_id, fixture_name in CASES:
+        fixture = FIXTURES / fixture_name
+        lines = fixture.read_text(encoding="utf-8").splitlines()
+        for index, line in enumerate(lines):
+            if not re.search(rf"\bok:\s*{re.escape(rule_id)}\b", line):
+                continue
+            safe_line = index + (2 if _marker_comment_is_standalone(line) else 1)
+            safe_controls.add((fixture_name, rule_id, safe_line))
+
+    unsafe_controls = set()
+    for item in payload["results"]:
+        rule_id = item["check_id"].rsplit(".", 1)[-1]
+        fixture_name = Path(item["path"]).resolve().relative_to(scan_fixtures.resolve()).as_posix()
+        matched = (fixture_name, rule_id, item["start"]["line"])
+        if matched in safe_controls:
+            unsafe_controls.add(matched)
+    assert not unsafe_controls, f"findings hit explicit safe controls: {sorted(unsafe_controls)}"
 
     sql_dynamic_rule_ids = {
         "sql-injection-dynamic-sql-execute-immediate-hint",

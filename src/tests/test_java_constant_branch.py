@@ -65,6 +65,33 @@ def test_live_input_at_spring_jdbc_sink_remains_a_finding(tmp_path):
     assert not finding_uses_only_proven_dead_java_input(path, 4)
 
 
+def test_constant_dead_input_is_recognized_at_ldap_search_sink(tmp_path):
+    path = tmp_path / "LdapExample.java"
+    path.write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "class LdapExample { void run(HttpServletRequest request, javax.naming.directory.DirContext ctx) throws Exception {\n"
+        'String input = request.getParameter("q");\n'
+        'String filter = (7 * 18) + 106 > 200 ? "fixed" : input;\n'
+        'ctx.search("ou=users", filter, new javax.naming.directory.SearchControls());\n'
+        "} }\n",
+        encoding="utf-8",
+    )
+    assert finding_uses_only_proven_dead_java_input(path, 5)
+
+
+def test_live_input_at_ldap_search_sink_remains_a_finding(tmp_path):
+    path = tmp_path / "LdapExample.java"
+    path.write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "class LdapExample { void run(HttpServletRequest request, javax.naming.directory.DirContext ctx) throws Exception {\n"
+        'String filter = request.getParameter("q");\n'
+        'ctx.search("ou=users", filter, new javax.naming.directory.SearchControls());\n'
+        "} }\n",
+        encoding="utf-8",
+    )
+    assert not finding_uses_only_proven_dead_java_input(path, 4)
+
+
 def test_constant_switch_and_char_at_dead_input_are_recognized(tmp_path):
     assert _check(
         tmp_path,
@@ -398,5 +425,7 @@ def test_scanner_filter_removes_only_proven_dead_java_sql_hit(tmp_path):
         "start": {"line": 6, "col": 1},
     }
     assert _filter_proven_dead_java_sql_findings([item], tmp_path) == []
+    ldap_item = {**item, "check_id": "local.jvm-ldap-injection"}
+    assert _filter_proven_dead_java_sql_findings([ldap_item], tmp_path) == []
     other = {**item, "check_id": "local.some-other-rule"}
     assert _filter_proven_dead_java_sql_findings([other], tmp_path) == [other]

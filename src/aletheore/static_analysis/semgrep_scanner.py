@@ -97,10 +97,10 @@ def _cache_candidate_files(repo_path: Path) -> list[tuple[Path, str]]:
     """List regular files that can be supplied to a targeted Semgrep run.
 
     Unlike secrets.iter_all_files, this deliberately keeps large files in the
-    candidate set: they cannot be cached by file_cache.py's 2 MiB hash limit,
-    so they must be rescanned on every run rather than disappearing on a
-    cache hit. Semgrep still applies its own gitignore/semgrepignore selection
-    when these explicit paths are passed.
+    candidate set. The shared cache hashes files incrementally without a
+    per-file size cap, so large-file results can be reused safely too. Semgrep
+    still applies its own gitignore/semgrepignore selection when these explicit
+    paths are passed.
     """
     from aletheore.repo_config import is_ignored, load_repo_config
 
@@ -500,7 +500,7 @@ def _clean_rule_id(check_id: str, custom_rule_ids: set[str]) -> str:
 
 
 def _filter_proven_dead_java_sql_findings(results: list[dict], repo_path: Path) -> list[dict]:
-    """Drop Java SQL hits whose only local flow assignment is proven dead.
+    """Drop Java SQL/LDAP hits whose only local flow assignment is proven dead.
 
     This is intentionally limited to a structural proof implemented by
     java_constant_branch. Parse failures, unsupported syntax, and ambiguous
@@ -512,7 +512,9 @@ def _filter_proven_dead_java_sql_findings(results: list[dict], repo_path: Path) 
     filtered: list[dict] = []
     removed = 0
     for item in results:
-        if not isinstance(item, dict) or str(item.get("check_id") or "").rsplit(".", 1)[-1] != "sql-injection-java-hint":
+        if not isinstance(item, dict) or str(item.get("check_id") or "").rsplit(".", 1)[-1] not in {
+            "sql-injection-java-hint", "jvm-ldap-injection",
+        }:
             filtered.append(item)
             continue
         raw_path = item.get("path")
@@ -715,7 +717,7 @@ def _run_incremental_semgrep(binary: str, repo_path: Path, timeout: int, plan: d
         targets = [str(path) for path, _relative in local_targets]
         local_payload, error = _run_semgrep_payload(
             binary,
-            [str(plan.get("custom_rules_dir") or _CUSTOM_RULES_DIR)],
+            [str(plan.get("custom_rules_config") or _CUSTOM_RULES_DIR)],
             targets,
             repo_path,
             remaining,
@@ -764,19 +766,22 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
         from aletheore.static_analysis.taint_models import materialize_semgrep_rules
 
         try:
-            custom_rules_dir = materialize_semgrep_rules(_CUSTOM_RULES_DIR, _TAINT_MODELS_PATH)
+            custom_rules_dir = materialize_semgrep_rules(
+                _CUSTOM_RULES_DIR, _TAINT_MODELS_PATH, combined_config=True,
+            )
         except (OSError, ValueError, yaml.YAMLError) as exc:
             return {
                 "checked": False,
                 "reason": f"Semgrep taint model compilation failed: {exc}",
                 "findings": [],
             }
+    custom_rules_config = custom_rules_dir.with_suffix(".yaml") if has_custom_rules else None
     cache_plan = _prepare_semgrep_cache(repo_path, binary) if has_custom_rules else None
     if cache_plan and cache_plan["incremental"]:
-        cache_plan["custom_rules_dir"] = custom_rules_dir
+        cache_plan["custom_rules_config"] = custom_rules_config
         payload, error = _run_incremental_semgrep(binary, repo_path, timeout, cache_plan)
     else:
-        configs = ["auto", str(custom_rules_dir)] if has_custom_rules else ["auto"]
+        configs = ["auto", str(custom_rules_config)] if has_custom_rules else ["auto"]
         payload, error = _run_semgrep_payload(binary, configs, [str(repo_path)], repo_path, timeout)
     if error:
         return {

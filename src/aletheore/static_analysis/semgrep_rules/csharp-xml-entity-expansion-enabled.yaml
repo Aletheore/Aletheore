@@ -15,3 +15,5 @@ rules:
     pattern-either:
       - pattern: $SETTINGS.DtdProcessing = DtdProcessing.Parse
       - pattern: $SETTINGS.DtdProcessing = System.Xml.DtdProcessing.Parse
+      - pattern: $SETTINGS.XmlResolver = new XmlUrlResolver(...)
+      - pattern: $SETTINGS.XmlResolver = new System.Xml.XmlUrlResolver(...)

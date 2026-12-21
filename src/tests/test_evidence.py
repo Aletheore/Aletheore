@@ -195,6 +195,159 @@ def test_scan_repository_produces_full_schema(tmp_path):
     assert evidence["git"]["total_commits"] == 1
 
 
+def test_scan_repository_enriches_go_sca_with_internal_graph_reachability(tmp_path):
+    repo = make_repo(tmp_path)
+    (repo / "main.go").write_text(
+        'package main\nimport "example.com/vuln/parser"\n'
+        "func main() { run() }\nfunc run() { parser.Parse() }\n",
+        encoding="utf-8",
+    )
+    finding = {
+        "ecosystem": "Go",
+        "package": "example.com/vuln",
+        "installed_version": "v1.2.3",
+        "advisory_id": "GO-2026-1234",
+        "go_affected_imports": [{
+            "package": "example.com/vuln",
+            "path": "example.com/vuln/parser",
+            "symbols": ["Parse"],
+        }],
+    }
+    with patch("aletheore.evidence.check_dependency_vulnerabilities") as mock_check:
+        mock_check.return_value = {"checked": True, "reason": None, "findings": [finding]}
+        evidence = scan_repository(
+            repo,
+            check_licenses=False,
+            scan_git_history=False,
+            map_endpoints=False,
+            map_schema=False,
+            check_static_analysis=False,
+            analyze_architecture=False,
+            check_hotspots=False,
+        )
+
+    stored = evidence["security"]["dependency_vulnerabilities"]["findings"][0]
+    assert stored["reachability"]["status"] == "reachable"
+
+
+def test_scan_repository_enriches_npm_sca_with_internal_route_graph(tmp_path):
+    repo = make_repo(tmp_path)
+    (repo / "app.js").write_text(
+        'const vulnerable = require("example-vuln");\n'
+        "function handler(req, res) { vulnerable.parse(req.body); }\n",
+        encoding="utf-8",
+    )
+    finding = {
+        "ecosystem": "npm",
+        "package": "example-vuln",
+        "installed_version": "1.2.3",
+        "advisory_id": "GHSA-test",
+    }
+    with (
+        patch("aletheore.evidence.check_dependency_vulnerabilities") as mock_check,
+        patch("aletheore.evidence.map_api_endpoints") as mock_endpoints,
+    ):
+        mock_check.return_value = {"checked": True, "reason": None, "findings": [finding]}
+        mock_endpoints.return_value = {
+            "checked": True,
+            "reason": None,
+            "endpoints": [{"file": "app.js", "handler": "handler", "path": "/v"}],
+        }
+        evidence = scan_repository(
+            repo,
+            check_licenses=False,
+            scan_git_history=False,
+            map_schema=False,
+            check_static_analysis=False,
+            analyze_architecture=False,
+            check_hotspots=False,
+        )
+
+    stored = evidence["security"]["dependency_vulnerabilities"]["findings"][0]
+    assert stored["reachability"]["status"] == "package_call_reachable"
+    assert stored["reachability"]["calls"] == [{"path": "app.js", "line": 2}]
+
+
+def test_scan_repository_enriches_cargo_sca_with_internal_route_graph(tmp_path):
+    repo = make_repo(tmp_path)
+    (repo / "Cargo.toml").write_text(
+        '[package]\nname = "sample"\nversion = "0.1.0"\n'
+        '[dependencies]\nexample-vuln = "1"\n',
+        encoding="utf-8",
+    )
+    (repo / "src").mkdir()
+    (repo / "src" / "lib.rs").write_text(
+        'use example_vuln::parse;\npub fn handler() { parse(); }\n',
+        encoding="utf-8",
+    )
+    finding = {
+        "ecosystem": "crates.io",
+        "package": "example-vuln",
+        "installed_version": "1.2.3",
+        "advisory_id": "RUSTSEC-2026-1234",
+    }
+    with (
+        patch("aletheore.evidence.check_dependency_vulnerabilities") as mock_check,
+        patch("aletheore.evidence.map_api_endpoints") as mock_endpoints,
+    ):
+        mock_check.return_value = {"checked": True, "reason": None, "findings": [finding]}
+        mock_endpoints.return_value = {
+            "checked": True,
+            "reason": None,
+            "endpoints": [{"file": "src/lib.rs", "handler": "handler", "path": "/v"}],
+        }
+        evidence = scan_repository(
+            repo,
+            check_licenses=False,
+            scan_git_history=False,
+            map_schema=False,
+            check_static_analysis=False,
+            analyze_architecture=False,
+            check_hotspots=False,
+        )
+
+    stored = evidence["security"]["dependency_vulnerabilities"]["findings"][0]
+    assert stored["reachability"]["status"] == "package_call_reachable"
+    assert stored["reachability"]["calls"] == [{"path": "src/lib.rs", "line": 2}]
+
+
+def test_scan_repository_enriches_pypi_sca_with_internal_route_graph(tmp_path):
+    repo = make_repo(tmp_path)
+    (repo / "app.py").write_text(
+        "import sample_lib.api as api\ndef handler(request):\n    return api.parse(request.data)\n",
+        encoding="utf-8",
+    )
+    finding = {
+        "ecosystem": "PyPI",
+        "package": "sample-lib",
+        "installed_version": "1.2.3",
+        "advisory_id": "PYSEC-2026-1234",
+    }
+    with (
+        patch("aletheore.evidence.check_dependency_vulnerabilities") as mock_check,
+        patch("aletheore.evidence.map_api_endpoints") as mock_endpoints,
+    ):
+        mock_check.return_value = {"checked": True, "reason": None, "findings": [finding]}
+        mock_endpoints.return_value = {
+            "checked": True,
+            "reason": None,
+            "endpoints": [{"file": "app.py", "handler": "handler", "path": "/parse"}],
+        }
+        evidence = scan_repository(
+            repo,
+            check_licenses=False,
+            scan_git_history=False,
+            map_schema=False,
+            check_static_analysis=False,
+            analyze_architecture=False,
+            check_hotspots=False,
+        )
+
+    stored = evidence["security"]["dependency_vulnerabilities"]["findings"][0]
+    assert stored["reachability"]["status"] == "package_call_reachable"
+    assert stored["reachability"]["calls"] == [{"path": "app.py", "line": 3}]
+
+
 def test_scan_repository_reports_the_same_file_count_across_repeated_scans(tmp_path):
     # _ensure_aletheore_dir_gitignored used to run only in write_evidence,
     # after the file-counting walk below had already happened - so the
@@ -1607,7 +1760,13 @@ def _scan_with_overlap(repo, monkeypatch, enabled, **kwargs):
         monkeypatch.delenv("ALETHEORE_DISABLE_PARALLEL_PARSE", raising=False)
     else:
         monkeypatch.setenv("ALETHEORE_DISABLE_PARALLEL_PARSE", "1")
-    with patch("aletheore.evidence.check_dependency_vulnerabilities") as mock_check:
+    # This helper checks orchestration determinism, not live registry state.
+    # A PyPI lookup can otherwise make the network audit differ between the
+    # two runs even when their scan evidence is identical.
+    with (
+        patch("aletheore.evidence.check_dependency_vulnerabilities") as mock_check,
+        patch("aletheore.static_analysis.dependency_lifecycle_scanner._package_status", return_value=None),
+    ):
         mock_check.return_value = {"checked": True, "reason": None, "findings": []}
         return scan_repository(repo, check_licenses=False, **kwargs)
 

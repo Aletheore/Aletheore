@@ -23,9 +23,12 @@ def test_high_traffic_security_rules_use_shared_source_sanitizer_models():
         "cpp-ldap-injection": ("cpp.command_line_environment",),
         "csharp-ldap-injection": ("csharp.aspnet_request",),
         "go-ldap-injection": ("go.net_http_request_fields",),
-        "jvm-ldap-injection": ("java.servlet_request_fields",),
+        "jvm-ldap-injection": ("java.servlet_request_fields", "java.ldap_filter_escape"),
         "php-ldap-injection": ("php.web_request_fields",),
-        "python-ldap-injection": ("python.flask_request", "python.django_request"),
+        "python-ldap-injection": (
+            "python.flask_request", "python.django_request", "python.fastapi_request",
+            "python.ldap_filter_escape",
+        ),
         "ruby-ldap-injection": ("ruby.rails_request_params",),
         "java-jndi-injection": ("java.servlet_request_fields",),
         "java-xpath-injection": ("java.servlet_request_fields",),
@@ -51,8 +54,11 @@ def test_high_traffic_security_rules_use_shared_source_sanitizer_models():
         "csharp-process-start-command-injection": (
             "csharp.aspnet_request", "csharp.process_environment",
         ),
-        "sql-injection-c-hint": ("c.command_line_environment", "c.web_request_fields", "c.numeric_scalar"),
-        "sql-injection-cpp-hint": ("cpp.command_line_environment", "cpp.web_request_fields", "cpp.numeric_scalar"),
+        "sql-injection-c-hint": (
+            "c.external_input", "c.command_line_environment", "c.web_request_fields",
+            "c.numeric_scalar", "c.mysql_sql_escape",
+        ),
+        "sql-injection-cpp-hint": ("cpp.external_input", "cpp.web_request_fields", "cpp.numeric_scalar"),
         "path-traversal-c-hint": ("c.command_line_environment", "c.path_containment"),
         "path-traversal-cpp-hint": ("cpp.command_line_environment", "cpp.path_containment"),
         "ssrf-c-hint": ("c.command_line_environment",),
@@ -134,7 +140,8 @@ def test_high_traffic_security_rules_use_shared_source_sanitizer_models():
             sanitizer_suffixes = {
                 "numeric_scalar", "shell_argument", "path_containment", "html_sanitizer",
                 "html_output_sanitizer", "template_html_sanitizer", "html_xml_sanitizer",
-                "html_encoder", "html_encode", "html_escape",
+                    "html_encoder", "html_encode", "html_escape", "ldap_filter_escape",
+                    "mysql_sql_escape",
                 "python_member_basename", "javascript_member_basename", "go_member_basename",
                 "java_member_basename",
             }
@@ -178,14 +185,32 @@ def test_materializes_shared_sources_and_sanitizers_deterministically(tmp_path):
         encoding="utf-8",
     )
 
-    first = materialize_semgrep_rules(rules_dir, models_path, tmp_path / "out")
-    second = materialize_semgrep_rules(rules_dir, models_path, tmp_path / "out")
+    first = materialize_semgrep_rules(rules_dir, models_path, tmp_path / "out", combined_config=True)
+    second = materialize_semgrep_rules(rules_dir, models_path, tmp_path / "out", combined_config=True)
     compiled = yaml.safe_load((first / "example.yaml").read_text(encoding="utf-8"))["rules"][0]
+    combined = yaml.safe_load(first.with_suffix(".yaml").read_text(encoding="utf-8"))["rules"]
 
     assert first == second
+    assert combined == [compiled]
     assert compiled["pattern-sources"] == [{"pattern": "request.args[...]"}]
     assert compiled["pattern-sanitizers"] == [{"pattern": "int($VALUE)"}]
     assert "taint_source_models" not in compiled["metadata"]
+
+
+def test_combined_semgrep_config_preserves_every_materialized_rule(tmp_path):
+    root = Path(__file__).resolve().parents[1] / "aletheore" / "static_analysis"
+    compiled_dir = materialize_semgrep_rules(
+        root / "semgrep_rules", root / "taint_models.yaml", tmp_path, combined_config=True,
+    )
+    shards = [
+        rule
+        for path in sorted(compiled_dir.glob("*.yaml"))
+        for rule in (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("rules", [])
+    ]
+    combined = yaml.safe_load(compiled_dir.with_suffix(".yaml").read_text(encoding="utf-8")) or {}
+
+    assert combined.get("rules") == shards
+    assert len({rule["id"] for rule in combined["rules"]}) == len(combined["rules"])
 
 
 def test_unknown_taint_model_fails_compilation(tmp_path):
@@ -200,3 +225,13 @@ def test_unknown_taint_model_fails_compilation(tmp_path):
 
     with pytest.raises(ValueError, match="unknown taint model"):
         materialize_semgrep_rules(rules_dir, models_path, tmp_path / "out")
+
+
+def test_python_path_model_includes_realpath_containment_checks(tmp_path):
+    root = Path(__file__).resolve().parents[1] / "aletheore" / "static_analysis"
+    compiled_dir = materialize_semgrep_rules(root / "semgrep_rules", root / "taint_models.yaml", tmp_path)
+    document = yaml.safe_load((compiled_dir / "path-traversal.yaml").read_text(encoding="utf-8"))
+    rule = next(item for item in document["rules"] if item["id"] == "path-traversal-python-hint")
+    sanitizers = rule["pattern-sanitizers"]
+    assert any("os.path.commonpath" in str(pattern) for pattern in sanitizers)
+    assert any("is_relative_to" in str(pattern) for pattern in sanitizers)

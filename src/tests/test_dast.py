@@ -127,6 +127,9 @@ def test_run_dast_checks_reflection_and_real_cors_origin_reflection(monkeypatch)
     assert result["results"][0]["status_code"] == 200
     assert "reflected-input" in rule_ids
     assert "cors-reflected-origin-credentials" in rule_ids
+    findings_by_rule = {finding["rule_id"]: finding for finding in result["findings"]}
+    assert findings_by_rule["cors-reflected-origin-credentials"]["cwe"] == ["CWE-942"]
+    assert "cwe" not in findings_by_rule["reflected-input"]
     # JSON APIs do not need browser document policies such as CSP or framing controls.
     assert "missing-csp" not in rule_ids
     assert "missing-frame-protection" not in rule_ids
@@ -873,7 +876,10 @@ def test_dast_to_sarif_maps_severity_and_source_location():
 
     assert sarif["version"] == "2.1.0"
     assert run["tool"]["driver"]["name"] == "Aletheore DAST"
+    sarif_rule = next(rule for rule in run["tool"]["driver"]["rules"] if rule["id"] == "cors-reflected-origin-credentials")
+    assert sarif_rule["properties"]["cwe"] == ["CWE-942"]
     assert run["results"][0]["level"] == "warning"
+    assert run["results"][0]["properties"]["cwe"] == ["CWE-942"]
     assert run["results"][0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"] == "src/routes.py"
     assert run["results"][0]["locations"][0]["physicalLocation"]["region"]["startLine"] == 12
 
@@ -1115,6 +1121,7 @@ def test_access_rules_report_2xx_for_disallowed_role_without_saving_response(mon
     finding = next(item for item in role_result["findings"] if item["rule_id"] == "authorization-boundary-violation")
     assert [entry["status_code"] for entry in role_result["role_statuses"]] == [200, 200]
     assert finding["severity"] == "major"
+    assert finding["cwe"] == ["CWE-862"]
     assert result["routes_considered"] == 1
     assert result["route_results_count"] == 1
     assert result["authorization_rules_checked"] == 1
@@ -1334,6 +1341,7 @@ def test_external_redirect_probe_detects_location_without_following_it(monkeypat
 
     finding = next(item for item in result["findings"] if item["rule_id"] == "external-open-redirect")
     assert finding["parameter"] == "next"
+    assert finding["cwe"] == ["CWE-601"]
     assert "redirect-probe.invalid" not in json.dumps(result)
     assert len(opener.requests) == 5
     assert all(urlsplit(request.full_url).netloc == "example.test" for request in opener.requests)
@@ -1617,3 +1625,32 @@ def test_dast_cli_writes_valid_sarif_output(tmp_path, monkeypatch):
     assert report["version"] == "2.1.0"
     assert report["runs"][0]["results"][0]["ruleId"] == "reflected-input"
     assert report["runs"][0]["properties"]["routesConsidered"] == 1
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["http://localhost:3000", "http://127.0.0.1", "http://127.8.0.2:9", "http://[::1]:8000/app", "http://api.localhost"],
+)
+def test_require_agent_dast_target_allows_loopback(url):
+    from aletheore.dast import require_agent_dast_target
+
+    require_agent_dast_target(url, environ={})
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["http://169.254.169.254/", "http://192.168.1.1", "https://example.com", "http://localhost.evil.com", "http://0.0.0.0:80"],
+)
+def test_require_agent_dast_target_refuses_other_hosts(url):
+    from aletheore.dast import require_agent_dast_target
+
+    with pytest.raises(ValueError, match="ALETHEORE_DAST_ALLOWED_HOSTS"):
+        require_agent_dast_target(url, environ={})
+
+
+def test_require_agent_dast_target_matches_allowed_hosts_case_insensitively():
+    from aletheore.dast import require_agent_dast_target
+
+    require_agent_dast_target("https://Staging.Example.com:8443/x", environ={"ALETHEORE_DAST_ALLOWED_HOSTS": "staging.example.com."})
+    with pytest.raises(ValueError):
+        require_agent_dast_target("https://other.example.com", environ={"ALETHEORE_DAST_ALLOWED_HOSTS": "staging.example.com"})

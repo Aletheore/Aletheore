@@ -7,6 +7,7 @@ it runs over the manifest inventory instead of Semgrep's individual targets.
 from __future__ import annotations
 
 import json
+import os
 import re
 import ssl
 import tomllib
@@ -161,6 +162,38 @@ def _dependency_lock_declarations(directory: Path, filenames: list[str]) -> list
         if re.search(r"(?m)^\s*pod\s+['\"]", text):
             declarations.append(("Podfile", ("Podfile.lock",)))
 
+    if "vcpkg.json" in filenames:
+        text = _read(directory / "vcpkg.json")
+        try:
+            data = json.loads(text) if text is not None else None
+        except (json.JSONDecodeError, RecursionError):
+            data = None
+        dependencies = data.get("dependencies") if isinstance(data, dict) else None
+        if isinstance(dependencies, list) and dependencies:
+            declarations.append(("vcpkg.json", ("vcpkg-lock.json",)))
+
+    for manifest in ("conanfile.txt", "conanfile.py"):
+        if manifest not in filenames:
+            continue
+        text = _read(directory / manifest) or ""
+        if manifest == "conanfile.txt":
+            in_requires = False
+            has_requires = False
+            for line in text.splitlines():
+                stripped = line.strip()
+                if stripped.startswith("[") and stripped.endswith("]"):
+                    in_requires = stripped[1:-1].strip().lower() == "requires"
+                elif in_requires and stripped and not stripped.startswith(("#", ";")):
+                    has_requires = True
+                    break
+        else:
+            has_requires = bool(re.search(
+                r"(?m)^\s*requires\s*=\s*(?:\[\s*[^\]]+\]|\(\s*[^)]+\)|['\"][^'\"]+['\"])",
+                text,
+            )) or _conan_python_requirements_method_has_dependency(text)
+        if has_requires:
+            declarations.append((manifest, ("conan.lock",)))
+
     if "Cargo.toml" in filenames:
         data = _toml_data(directory / "Cargo.toml")
         if _has_dependency_table(data, ("dependencies", "dev-dependencies", "build-dependencies")):
@@ -198,6 +231,26 @@ def _dependency_lock_declarations(directory: Path, filenames: list[str]) -> list
             declarations.append((name, ("gradle.lockfile",)))
 
     return declarations
+
+
+def _conan_python_requirements_method_has_dependency(text: str) -> bool:
+    """Recognize static self.requires calls inside Conan's requirements method."""
+    method_indent: int | None = None
+    for line in text.splitlines():
+        if method_indent is None:
+            match = re.match(r"^(?P<indent>[ \t]*)def\s+requirements\s*\(", line)
+            if match:
+                method_indent = len(match.group("indent").expandtabs(8))
+            continue
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        indent = len(line[: len(line) - len(line.lstrip(" \t"))].expandtabs(8))
+        if indent <= method_indent:
+            method_indent = None
+            continue
+        if re.search(r"\bself\s*\.\s*requires\s*\(", line):
+            return True
+    return False
 
 
 def _finding(path: str, rule_id: str, message: str) -> dict:
@@ -1117,9 +1170,20 @@ def _duplicate_major_findings(rel_dir: str, directory: Path, filenames: list[str
     return findings
 
 
+DEPENDENCY_CONFUSION_ENV = "ALETHEORE_CHECK_DEPENDENCY_CONFUSION"
+
+
+def _dependency_confusion_enabled() -> bool:
+    """The public-registry lookup is opt-in: it sends the names this scan judges private (a scoped npm
+    package served from a private registry, a project-prefixed Python package) to registry.npmjs.org and pypi.org,
+    which tells those registries, and anyone who can read their logs, the internal package names worth squatting."""
+    return os.environ.get(DEPENDENCY_CONFUSION_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 def check_dependency_lockfiles(repo_path: Path) -> dict:
     """Report known dependency manifests with declared dependencies but no lockfile."""
     repo_path = Path(repo_path).resolve()
+    confusion_enabled = _dependency_confusion_enabled()
     discovery = discover_manifests(repo_path)
     findings = []
     registry_unavailable = 0
@@ -1128,10 +1192,13 @@ def check_dependency_lockfiles(repo_path: Path) -> dict:
     for rel_dir, filenames in discovery["files"].items():
         directory = repo_path if rel_dir == "." else repo_path / rel_dir
         findings.extend(_typosquat_findings(directory, rel_dir, filenames))
-        confusion_findings, unavailable, checked, truncated = _dependency_confusion_findings(
-            repo_path, directory, rel_dir, filenames,
-            max(0, _PUBLIC_REGISTRY_MAX_NAMES - registry_names_checked),
-        )
+        if confusion_enabled:
+            confusion_findings, unavailable, checked, truncated = _dependency_confusion_findings(
+                repo_path, directory, rel_dir, filenames,
+                max(0, _PUBLIC_REGISTRY_MAX_NAMES - registry_names_checked),
+            )
+        else:
+            confusion_findings, unavailable, checked, truncated = [], 0, 0, False
         findings.extend(confusion_findings)
         registry_unavailable += unavailable
         registry_names_checked += checked
@@ -1155,6 +1222,11 @@ def check_dependency_lockfiles(repo_path: Path) -> dict:
                 }
             )
     result = {"checked": True, "reason": None, "findings": findings}
+    if not confusion_enabled:
+        result["tools_skipped"] = [
+            f"dependency-confusion public-registry lookups (opt-in - set {DEPENDENCY_CONFUSION_ENV}=1; "
+            "it sends names that look private to npm and PyPI)"
+        ]
     notes = []
     if registry_unavailable:
         notes.append(

@@ -15,14 +15,14 @@ import shutil
 import subprocess  # nosec B404 - only invokes explicitly located language checkers with shell=False
 import tempfile
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION
 from aletheore.static_analysis._exclusions import excluded_dir_names
 from aletheore.subprocess_utils import command_argv
 
 _MAX_FILES = 500
-_MAX_SOURCE_BYTES = 512_000
 _MAX_TOTAL_SOURCE_BYTES = 8 * 1024 * 1024
 _MAX_OUTPUT_CHARS = 2_000_000
 _TIMEOUT_SECONDS = 60
@@ -114,33 +114,60 @@ def _drop_hazardous_sources(inventory: dict[str, list[Path]], repo: Path) -> lis
     return findings
 
 
-def _source_inventory(repo: Path) -> dict[str, list[Path]]:
+def _source_inventory(repo: Path) -> tuple[dict[str, list[Path]], list[str]]:
+
     excluded = excluded_dir_names(repo)
     result: dict[str, list[Path]] = {language: [] for language in _SOURCE_LANGUAGES}
+    skipped: list[str] = []
+    omitted_skips = 0
     total_bytes = 0
     total_files = 0
+
+    def record_skip(message: str) -> None:
+        nonlocal omitted_skips
+        if len(skipped) < 100:
+            skipped.append(message)
+        else:
+            omitted_skips += 1
+
     for current, dirs, files in os.walk(repo, followlinks=False):
+        dirs.sort()
+        files.sort()
         dirs[:] = [name for name in dirs if name not in excluded and not (Path(current) / name).is_symlink()]
         for name in files:
             path = Path(current) / name
-            if path.is_symlink():
-                continue
             extension = path.suffix.lower()
             language_info = LANGUAGE_BY_EXTENSION.get(extension)
             if language_info is None or language_info[0] not in _SOURCE_LANGUAGES:
                 continue
+            if path.is_symlink():
+                record_skip(f"{path.relative_to(repo).as_posix()}: symlinked source is not passed to language checkers")
+                continue
             try:
                 size = path.stat().st_size
             except OSError:
+                record_skip(f"{path.relative_to(repo).as_posix()}: source size could not be read")
                 continue
-            if size > _MAX_SOURCE_BYTES:
+            if total_files >= _MAX_FILES:
+                record_skip(f"{path.relative_to(repo).as_posix()}: language checker inventory limit of {_MAX_FILES} source files reached")
                 continue
-            if total_files >= _MAX_FILES or total_bytes + size > _MAX_TOTAL_SOURCE_BYTES:
-                return result
+            if total_bytes + size > _MAX_TOTAL_SOURCE_BYTES:
+                record_skip(f"{path.relative_to(repo).as_posix()}: language checker inventory byte budget of {_MAX_TOTAL_SOURCE_BYTES} exceeded")
+                continue
             result[language_info[0]].append(path)
             total_files += 1
             total_bytes += size
-    return result
+    if omitted_skips:
+        skipped.append(f"{omitted_skips} additional language checker inventory skips omitted")
+    return result, skipped
+
+
+def _bounded_skips(skipped: list[str]) -> list[str]:
+    visible = skipped[:100]
+    omitted = len(skipped) - len(visible)
+    if omitted:
+        visible.append(f"{omitted} additional language checker skips omitted")
+    return visible
 
 
 def _numeric_version(path: Path) -> tuple[int, ...]:
@@ -387,7 +414,9 @@ def _parse_diagnostics(text: str, repo: Path, command_name: str, base_dir: Path 
             if kotlin_match:
                 raw_path = kotlin_match.group("path")
                 if raw_path.startswith("file:"):
-                    raw_path = unquote(urlsplit(raw_path).path)
+                    # url2pathname, not the bare URL path: on Windows file:///C:/x/Main.kt has the path
+                    # /C:/x/Main.kt, which is not a usable Windows path; url2pathname also unquotes.
+                    raw_path = url2pathname(urlsplit(raw_path).path)
                 finding = _finding(
                     repo, raw_path, int(kotlin_match.group("line")),
                     kotlin_match.group("severity"), kotlin_match.group("message"),
@@ -425,21 +454,21 @@ def _parse_diagnostics(text: str, repo: Path, command_name: str, base_dir: Path 
 
 def check_language_tools(repo_path: Path) -> dict:
     repo = Path(repo_path).resolve()
-    inventory = _source_inventory(repo)
+    inventory, inventory_skips = _source_inventory(repo)
     guard_findings = _drop_hazardous_sources(inventory, repo)
     if not any(inventory.values()) and not guard_findings:
+        if inventory_skips:
+            return {
+                "checked": False,
+                "reason": "; ".join(inventory_skips[:12]),
+                "findings": [],
+                "tools_skipped": _bounded_skips(inventory_skips),
+            }
         return {"checked": True, "reason": None, "findings": [], "not_applicable": "no supported source files"}
 
     findings: list[dict] = list(guard_findings)
     commands_run: list[str] = []
-    skipped: list[str] = []
-    isolated_env = {
-        "PYTHONDONTWRITEBYTECODE": "1",
-        "GOTOOLCHAIN": "local",
-        "GOPROXY": "off",
-        "GOSUMDB": "off",
-        "CGO_ENABLED": "0",
-    }
+    skipped: list[str] = list(inventory_skips)
     with tempfile.TemporaryDirectory(prefix="aletheore-language-tools-") as scratch_dir:
         scratch = Path(scratch_dir)
         for language, files in inventory.items():
@@ -501,11 +530,12 @@ def check_language_tools(repo_path: Path) -> dict:
             "checked": False,
             "reason": "; ".join(skipped[:12]) or "no compatible language checker installed",
             "findings": [],
+            "tools_skipped": _bounded_skips(skipped),
         }
     return {
         "checked": True,
         "reason": None,
         "findings": findings,
         "tools_run": commands_run,
-        "tools_skipped": skipped[:100],
+        "tools_skipped": _bounded_skips(skipped),
     }

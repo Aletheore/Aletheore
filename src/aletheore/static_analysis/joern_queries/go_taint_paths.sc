@@ -34,5 +34,20 @@ def nodeJson(node: StoredNode): String = node match {
       }
     }
   }
+  // URL arguments are always the first explicit parameter for net/http
+  // Get, Head, Post and PostForm, including (*Client) methods. Restrict by
+  // resolved package full name so unrelated methods named Get stay quiet.
+  val urlSinks = cpg.call.name("(?i)(Get|Head|Post|PostForm)")
+    .methodFullName("(?i).*net/http.*")
+    .l
+  urlSinks.foreach { sink =>
+    sink.argument(1).reachableByFlows(sources).l.take(500 - paths.size).foreach { flow =>
+      val nodes = flow.elements
+      if (nodes.size >= 2 && paths.size < 500) {
+        val serialized = nodes.map(nodeJson).mkString(",")
+        paths += s"{\"category\":\"go-http-input-to-ssrf-url\",\"source\":${nodeJson(nodes.head)},\"sink\":${nodeJson(nodes.last)},\"nodes\":[$serialized]}"
+      }
+    }
+  }
   better.files.File(outputPath).writeText("[" + paths.mkString(",") + "]")
 }

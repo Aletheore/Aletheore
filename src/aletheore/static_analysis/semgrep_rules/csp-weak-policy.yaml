@@ -14,4 +14,4 @@ rules:
     message: Content Security Policy contains a broad or unsafe source expression; review whether it defeats script restrictions.
     paths:
       include: ["**/*.html", "**/*.htm", "**/*.js", "**/*.jsx", "**/*.ts", "**/*.tsx", "**/*.py", "**/*.java", "**/*.yaml", "**/*.yml", "**/*.json", "**/*.conf"]
-    pattern-regex: '(?i)(?:content-security-policy|script-src|frame-ancestors)[^\n]*(?:\*|unsafe-inline|unsafe-eval)'
+    pattern-regex: '(?i)(?:(?:content-security-policy|script-src|frame-ancestors)[^\n]*(?:\*|unsafe-inline|unsafe-eval)|frame-ancestors[^\n]*\bhttps?:)'

@@ -1,3 +1,4 @@
+from copy import deepcopy
 from unittest.mock import patch
 
 import aletheore.static_analysis as static_analysis_module
@@ -9,6 +10,7 @@ from aletheore.static_analysis import (
     downrank_findings_in_unreachable_modules,
     refresh_finding_summary,
 )
+from aletheore.static_analysis import _deduplicate_graph_candidates
 
 
 def _checked(findings):
@@ -17,6 +19,127 @@ def _checked(findings):
 
 def _skipped(reason):
     return {"checked": False, "reason": reason, "findings": []}
+
+
+def test_cross_engine_same_sink_cwe_merges_graph_path_without_losing_evidence():
+    semgrep = {
+        "tool": "semgrep", "rule_id": "sql-injection-python", "path": "app.py", "line": 18,
+        "category": "security", "cwe": ["CWE-89"], "confidence": "MEDIUM",
+    }
+    joern = {
+        "tool": "joern", "rule_id": "python-cross-file-sql-injection", "path": "app.py", "line": 18,
+        "category": "security", "cwe": ["CWE-89"], "confidence": "LOW",
+        "evidence_type": "cross_file_candidate", "flow_source": {"file": "route.py", "line": 9},
+        "flow_hops": [{"file": "db.py", "line": 4}],
+    }
+
+    findings = _deduplicate_graph_candidates([semgrep, joern])
+
+    assert findings == [{
+        **semgrep,
+        "also_matched_by": ["python-cross-file-sql-injection"],
+        "corroborating_evidence": [{
+            "tool": "joern", "rule_id": "python-cross-file-sql-injection",
+            "evidence_type": "cross_file_candidate", "confidence": "LOW",
+            "flow_source": {"file": "route.py", "line": 9},
+            "flow_hops": [{"file": "db.py", "line": 4}],
+        }],
+    }]
+
+
+def test_internal_graph_candidate_merges_with_semgrep_in_either_order():
+    semgrep = {
+        "tool": "semgrep", "rule_id": "python-nosql-injection", "path": "app.py", "line": 24,
+        "category": "security", "cwe": ["CWE-943"], "confidence": "MEDIUM",
+    }
+    graph = {
+        "tool": "aletheore_graph", "rule_id": "python-graph-cross-file-nosql-injection",
+        "path": "app.py", "line": 24, "category": "security", "cwe": ["CWE-943"],
+        "confidence": "LOW", "evidence_type": "internal_graph_taint_candidate",
+        "request_input_flow": True, "flow_source": {"file": "routes.py", "line": 8},
+        "flow_hops": [{"file": "db.py", "line": 12, "callee": "query"}],
+    }
+
+    for inputs in ([deepcopy(semgrep), deepcopy(graph)], [deepcopy(graph), deepcopy(semgrep)]):
+        findings = _deduplicate_graph_candidates(inputs)
+        finding, = findings
+        assert finding["tool"] == "semgrep"
+        assert finding["also_matched_by"] == [graph["rule_id"]]
+        assert finding["corroborating_evidence"] == [{
+            "tool": "aletheore_graph", "rule_id": graph["rule_id"],
+            "evidence_type": "internal_graph_taint_candidate", "confidence": "LOW",
+            "request_input_flow": True, "flow_source": graph["flow_source"],
+            "flow_hops": graph["flow_hops"],
+        }]
+
+
+def test_joern_and_internal_graph_candidates_on_one_sink_become_one_finding():
+    joern = {
+        "tool": "joern", "rule_id": "python-cross-file-sql-injection", "path": "app.py", "line": 18,
+        "category": "security", "cwe": ["CWE-89"], "confidence": "LOW",
+        "evidence_type": "cross_file_candidate", "flow_source": {"file": "route.py", "line": 9},
+    }
+    graph = {
+        "tool": "aletheore_graph", "rule_id": "python-graph-cross-file-sql-injection", "path": "app.py",
+        "line": 18, "category": "security", "cwe": ["CWE-89"], "confidence": "LOW",
+        "evidence_type": "internal_graph_taint_candidate", "flow_source": {"file": "route.py", "line": 9},
+    }
+    for first, second in ((joern, graph), (graph, joern)):
+        finding, = _deduplicate_graph_candidates([deepcopy(first), deepcopy(second)])
+        assert finding["tool"] == first["tool"]
+        assert finding["also_matched_by"] == [second["rule_id"]]
+        assert [item["tool"] for item in finding["corroborating_evidence"]] == [second["tool"]]
+
+
+def test_two_candidates_from_one_graph_engine_on_one_sink_stay_separate():
+    graph = {
+        "tool": "aletheore_graph", "rule_id": "python-graph-cross-file-sql-injection", "path": "app.py",
+        "line": 18, "category": "security", "cwe": ["CWE-89"], "evidence_type": "internal_graph_taint_candidate",
+    }
+    other = {**graph, "rule_id": "python-graph-cross-file-sql-injection-2"}
+    assert len(_deduplicate_graph_candidates([graph, other])) == 2
+
+
+def test_cross_engine_dedup_keeps_distinct_locations_and_cwes():
+    base = {
+        "tool": "semgrep", "rule_id": "sql-rule", "path": "app.py", "line": 18,
+        "category": "security", "cwe": ["CWE-89"],
+    }
+    candidates = [
+        {**base, "tool": "joern", "rule_id": "joern-sql", "evidence_type": "cross_file_candidate"},
+        {**base, "line": 19, "rule_id": "other-line"},
+        {**base, "cwe": ["CWE-78"], "rule_id": "other-cwe"},
+    ]
+
+    assert len(_deduplicate_graph_candidates(candidates)) == 3
+
+
+def test_check_static_analysis_merges_same_sink_joern_candidate_into_primary_finding(tmp_path, monkeypatch):
+    semgrep = {
+        "tool": "semgrep", "rule_id": "sql-injection-python", "severity": "major",
+        "type": "vulnerability", "category": "security", "cwe": ["CWE-89"],
+        "path": "app.py", "line": 18, "message": "SQL input reaches execute",
+    }
+    joern = {
+        "tool": "joern", "rule_id": "python-cross-file-sql-injection", "severity": "minor",
+        "type": "vulnerability", "category": "security", "cwe": ["CWE-89"],
+        "path": "app.py", "line": 18, "message": "Cross-file flow reaches SQL",
+        "evidence_type": "cross_file_candidate", "flow_source": {"file": "route.py", "line": 9},
+        "flow_hops": [{"file": "db.py", "line": 4}],
+    }
+    _patch_required_scanners(monkeypatch, semgrep=lambda repo_path: _checked([semgrep]))
+    _patch_optional_scanners(monkeypatch, joern=lambda repo_path: {
+        "checked": True, "reason": None, "findings": [joern],
+        "dataflow_paths": [{"rule_id": joern["rule_id"]}],
+    })
+
+    result = check_static_analysis(tmp_path, run_joern=True)
+
+    finding, = result["findings"]
+    assert finding["tool"] == "semgrep"
+    assert finding["also_matched_by"] == [joern["rule_id"]]
+    assert finding["corroborating_evidence"][0]["flow_source"] == joern["flow_source"]
+    assert result["dataflow_paths"] == [{"rule_id": joern["rule_id"]}]
 
 
 def test_dead_module_findings_remain_visible_as_hints_and_tier_counts_refresh():
@@ -193,6 +316,31 @@ def test_route_reachable_confirmed_request_flow_is_promoted_and_summary_refreshe
     assert result["tier_counts"] == {"HIGH": 0, "MEDIUM": 0, "INFO": 5}
 
 
+def test_route_reachable_native_graph_taint_promotes_to_medium(tmp_path):
+    result = {"findings": [{
+        "tool": "aletheore_graph", "path": "src/routes.py", "line": 5,
+        "rule_id": "python-graph-cross-file-ssrf", "confidence": "LOW", "hint": True,
+        "evidence_type": "internal_graph_taint_candidate", "request_input_flow": True,
+        "flow_source": {"file": "src/routes.py", "line": 3},
+        "flow_hops": [{"file": "src/routes.py", "line": 4, "callee": "fetch"}],
+        "category": "security", "cwe": ["CWE-918"],
+    }]}
+    modules = [{
+        "path": "src/routes.py", "imports": [],
+        "symbols": {"functions": [{"name": "handler", "start_line": 2, "end_line": 8}]},
+    }]
+    endpoints = [{"file": "src/routes.py", "handler": "handler", "method": "GET", "path": "/proxy", "unresolved": False}]
+
+    annotate_route_reachable_findings(result, modules, endpoints)
+
+    finding, = result["findings"]
+    assert finding["confidence"] == "MEDIUM"
+    assert finding["hint"] is False
+    assert finding["route_taint_candidate"] is True
+    assert finding["route_context_basis"] == "finding line is inside a uniquely mapped HTTP handler"
+    assert result["tier_counts"] == {"HIGH": 0, "MEDIUM": 1, "INFO": 0}
+
+
 def test_route_handler_context_uses_real_endpoint_and_import_graph(tmp_path):
     routes = tmp_path / "routes.js"
     routes.write_text(
@@ -221,6 +369,9 @@ def test_route_handler_context_uses_real_endpoint_and_import_graph(tmp_path):
     )
     modules, _graph, _unparseable = build_module_graph(tmp_path)
     endpoints = map_api_endpoints(tmp_path)["endpoints"]
+    from aletheore.call_edges import build_call_graph
+
+    resolved_calls = build_call_graph(tmp_path, ["typescript"])
     result = {
         "findings": [
             {
@@ -233,7 +384,7 @@ def test_route_handler_context_uses_real_endpoint_and_import_graph(tmp_path):
     }
 
     assert any(endpoint.get("handler") == "search" for endpoint in endpoints)
-    annotate_route_reachable_findings(result, modules, endpoints, tmp_path)
+    annotate_route_reachable_findings(result, modules, endpoints, tmp_path, call_graph=resolved_calls)
 
     assert result["findings"][0]["route_call_context"] is True
     assert result["findings"][0]["routes"][0]["path"] == "/search"
@@ -241,6 +392,34 @@ def test_route_handler_context_uses_real_endpoint_and_import_graph(tmp_path):
     assert result["findings"][0]["route_confirmed_flow"] is True
     assert result["findings"][0]["confidence"] == "HIGH"
     assert "route_call_context" not in result["findings"][1]
+
+
+def test_route_reachability_uses_internal_graph_for_typed_receiver_calls(tmp_path):
+    from aletheore.call_edges import CallEdge, CallGraph
+
+    (tmp_path / "routes.py").write_text(
+        "def handler(request):\n    service.run(request.args['q'])\n", encoding="utf-8"
+    )
+    (tmp_path / "sink.py").write_text("def run(value):\n    execute(value)\n", encoding="utf-8")
+    modules, _graph, _unparseable = build_module_graph(tmp_path)
+    call_graph = CallGraph(edges={CallEdge(
+        caller_file="routes.py", caller="web.handler", line=2,
+        callee_file="sink.py", callee="pkg::run", confidence="inferred", callee_line=1,
+    )})
+    result = {"findings": [{"path": "sink.py", "line": 2, "rule_id": "sql-injection-python-hint"}]}
+
+    annotate_route_reachable_findings(
+        result,
+        modules,
+        [{"file": "routes.py", "handler": "handler", "method": "GET", "path": "/search"}],
+        tmp_path,
+        call_graph=call_graph,
+    )
+
+    finding = result["findings"][0]
+    assert finding["route_call_context"] is True
+    assert finding["routes"][0]["call_path"] == ["handler", "run"]
+    assert "route_confirmed_flow" not in finding
 
 
 def test_route_call_context_resolves_self_calls_within_class_scope(tmp_path):
@@ -480,6 +659,26 @@ def test_check_static_analysis_runs_language_tools_only_when_opted_in(tmp_path, 
     assert "language_tools" in result["tools_run"]
     assert finding in result["findings"]
     assert {"tool": "language_tools", "reason": "go: staticcheck not installed"} in result["tools_skipped"]
+
+
+def test_check_static_analysis_preserves_language_inventory_skips_when_no_checker_runs(tmp_path, monkeypatch):
+    _patch_required_scanners(monkeypatch)
+    _patch_optional_scanners(monkeypatch)
+    inventory_skip = "large.py: language checker inventory byte budget exceeded"
+    monkeypatch.setattr(
+        static_analysis_module,
+        "check_language_tools",
+        lambda _repo_path: {
+            "checked": False,
+            "reason": inventory_skip,
+            "findings": [],
+            "tools_skipped": [inventory_skip],
+        },
+    )
+    with patch("aletheore.static_analysis.check_sonarqube", return_value=_checked([])):
+        result = check_static_analysis(tmp_path, run_language_tools=True)
+
+    assert {"tool": "language_tools", "reason": inventory_skip} in result["tools_skipped"]
 
 
 def test_check_static_analysis_preserves_partial_cli_docs_coverage(tmp_path, monkeypatch):

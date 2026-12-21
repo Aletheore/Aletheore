@@ -17,6 +17,8 @@ def materialize_semgrep_rules(
     rules_dir: Path,
     models_path: Path,
     output_parent: Path | None = None,
+    *,
+    combined_config: bool = False,
 ) -> Path:
     """Expand shared rule metadata into a deterministic, Semgrep-ready directory.
 
@@ -74,7 +76,9 @@ def materialize_semgrep_rules(
 
     output = output_parent / f"aletheore-semgrep-rules-{digest.hexdigest()}"
     output.mkdir(mode=0o700, parents=True, exist_ok=True)
+    compiled_rules: list[dict] = []
     for source_path, document in documents:
+        compiled_rules.extend(document.get("rules", []))
         destination = output / source_path.name
         content = yaml.safe_dump(document, sort_keys=False, allow_unicode=True)
         if destination.exists() and destination.read_text(encoding="utf-8") == content:
@@ -85,4 +89,20 @@ def materialize_semgrep_rules(
             temporary = Path(handle.name)
             handle.write(content)
         os.replace(temporary, destination)
+
+    if combined_config:
+        # Loading hundreds of small config files is measurably slower than
+        # loading the same rules from one config. Keep the per-file documents
+        # above for fixture inspection, and give repository scans a single
+        # deterministic config so all rules still run in one Semgrep process.
+        combined = output.with_suffix(".yaml")
+        combined_content = yaml.safe_dump({"rules": compiled_rules}, sort_keys=False, allow_unicode=True)
+        if not combined.exists() or combined.read_text(encoding="utf-8") != combined_content:
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=output_parent,
+                prefix=f".{combined.name}.", suffix=".tmp", delete=False,
+            ) as handle:
+                temporary = Path(handle.name)
+                handle.write(combined_content)
+            os.replace(temporary, combined)
     return output

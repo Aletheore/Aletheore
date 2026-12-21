@@ -151,6 +151,39 @@ def test_check_joern_parses_real_finding_shape(tmp_path):
     assert result["findings"] == findings_payload
 
 
+def test_check_joern_preserves_go_cross_file_ssrf_metadata(tmp_path):
+    (tmp_path / "go.mod").write_text("module example\n\ngo 1.21\n")
+    (tmp_path / "main.go").write_text("package main\n")
+
+    def fake_run(cmd, **kwargs):
+        if "gosrc2cpg" in cmd[0]:
+            Path(cmd[cmd.index("-o") + 1]).write_text("fake cpg")
+            return _mock_run()
+        output_arg = next(arg for arg in cmd if arg.startswith("outputPath="))
+        output_path = Path(output_arg.split("=", 1)[1])
+        if Path(cmd[cmd.index("--script") + 1]).name == "go_taint_paths.sc":
+            payload = [{
+                "category": "go-http-input-to-ssrf-url",
+                "nodes": [
+                    {"file": "main.go", "line": 3, "code": "r.URL.Query().Get(\"url\")"},
+                    {"file": "main.go", "line": 8, "code": "http.Get(url)"},
+                ],
+            }]
+        else:
+            payload = []
+        output_path.write_text(json.dumps(payload))
+        return _mock_run()
+
+    with patch("aletheore.static_analysis.joern_scanner.shutil.which", side_effect=lambda name: f"/usr/local/bin/{name}"), \
+         patch("aletheore.static_analysis.joern_scanner.subprocess.run", side_effect=fake_run):
+        result = check_joern(tmp_path)
+
+    path, = result["dataflow_paths"]
+    assert path["rule_id"] == "go-http-input-to-ssrf-url"
+    assert path["cwe"] == "CWE-918"
+    assert path["sink"]["line"] == 8
+
+
 def test_check_joern_resolves_which_to_absolute_paths(tmp_path):
     # Real gap found via audit: this scanner was missed by the sibling fix
     # (bandit/semgrep/gosec/pmd/bearer/sonarqube/trivy) for the same class

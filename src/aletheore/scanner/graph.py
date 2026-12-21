@@ -5922,7 +5922,7 @@ def _csharp_blank_header_directives(source: bytes) -> bytes:
 
 def _read_and_parse(path: Path, parser: Parser, ts_language: Language) -> tuple[bytes, Tree]:
     parser.language = ts_language
-    source = path.read_bytes()
+    source = _read_bytes_bounded(path, MAX_SOURCE_FILE_BYTES)
 
     if path.suffix == ".cs":
         source = _csharp_blank_header_directives(source)

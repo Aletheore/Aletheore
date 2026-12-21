@@ -42,8 +42,8 @@ def _property_name(name: str) -> str:
     return re.sub(r":(?:string|int|boolean)$", "", name)
 
 
-def extract_python_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dict]:
-    """Return source-to-SQL-argument paths proved by Joern's CPG edges.
+def extract_python_request_flows(export_dir: Path, repo_path: Path) -> list[dict]:
+    """Return request-to-SQL, command, HTTP-client, and file-path CPG paths.
 
     Intraprocedural REACHING_DEF edges are combined with argument-to-formal
     parameter edges only for a uniquely resolved internal method and matching
@@ -253,10 +253,27 @@ def extract_python_request_sql_flows(export_dir: Path, repo_path: Path) -> list[
                 "command", "python-cross-file-command-injection",
                 "Request input reaches an OS command across files", "CWE-78",
             )
+        elif name in {"get", "post", "put", "patch", "delete", "request", "urlopen"} and (
+            full_name.startswith(("requests.", "httpx.", "aiohttp."))
+            or full_name in {"urllib.request.urlopen", "urllib.urlopen"}
+        ):
+            sink_type, rule_id, rule_name, cwe = (
+                "ssrf", "python-cross-file-ssrf",
+                "Request input reaches an HTTP client URL across files", "CWE-918",
+            )
+        elif name in {"open", "os.open"} and full_name in {"open", "builtins.open", "io.open", "os.open"}:
+            sink_type, rule_id, rule_name, cwe = (
+                "path", "python-cross-file-path-traversal",
+                "Request input reaches a filesystem path across files", "CWE-22",
+            )
         else:
             continue
         for argument_id in set(arguments.get(call_id, ())):
-            if nodes.get(argument_id, {}).get("ARGUMENT_INDEX") == "1":
+            argument_index = nodes.get(argument_id, {}).get("ARGUMENT_INDEX")
+            allowed_indexes = {"1"}
+            if name == "request" and sink_type == "ssrf":
+                allowed_indexes = {"2"}
+            if argument_index in allowed_indexes:
                 sinks.append((call_id, argument_id, sink_type, rule_id, rule_name, cwe))
 
     path_file: dict[str, str] = {}
@@ -340,6 +357,10 @@ def extract_python_request_sql_flows(export_dir: Path, repo_path: Path) -> list[
                 "message": (
                     "Request input reaches an OS command through a resolved cross-file call path."
                     if sink_type == "command"
+                    else "Request input reaches an HTTP client URL through a resolved cross-file call path."
+                    if sink_type == "ssrf"
+                    else "Request input reaches a filesystem path through a resolved cross-file call path."
+                    if sink_type == "path"
                     else "Request input reaches the SQL text argument through a resolved cross-file call path."
                 ),
                 "source": locations[0],
@@ -354,6 +375,11 @@ def extract_python_request_sql_flows(export_dir: Path, repo_path: Path) -> list[
         if len(output) >= _MAX_FLOW_PATHS:
             break
     return output
+
+
+# Preserve the original internal entry point for integrations that imported
+# the SQL-named function before the CPG adapter gained additional sink classes.
+extract_python_request_sql_flows = extract_python_request_flows
 
 
 def extract_java_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dict]:
@@ -443,12 +469,34 @@ def extract_java_request_sql_flows(export_dir: Path, repo_path: Path) -> list[di
             full_name.startswith(("java.lang.Runtime.exec", "java.lang.ProcessBuilder.<init>", "java.lang.ProcessBuilder.command"))
             and call_name in {"exec", "<init>", "command"}
         )
+        is_http_url_api = (
+            (full_name.startswith("java.net.URL.<init>") and call_name == "<init>")
+            or (
+                full_name.startswith("org.springframework.web.client.RestTemplate.")
+                and call_name in {"getForObject", "getForEntity", "postForObject", "postForEntity", "put", "delete", "exchange"}
+            )
+        )
+        is_file_path_api = (
+            (
+                full_name.startswith((
+                    "java.nio.file.Files.readString", "java.nio.file.Files.readAllBytes",
+                    "java.nio.file.Files.newInputStream", "java.nio.file.Files.newBufferedReader",
+                    "java.nio.file.Paths.get", "java.nio.file.Path.of",
+                    "java.io.FileInputStream.<init>", "java.io.FileReader.<init>",
+                ))
+                and call_name in {"readString", "readAllBytes", "newInputStream", "newBufferedReader", "get", "of", "<init>"}
+            )
+        )
         if call.get(":LABEL") != "CALL":
             continue
         if call_name in sink_names and is_sql_api:
             sink_kind, rule_id, rule_name, cwe = "sql", "java-cross-file-sql-injection", "Servlet request input reaches SQL text across files", "CWE-89"
         elif is_process_api:
             sink_kind, rule_id, rule_name, cwe = "command", "java-cross-file-command-injection", "Servlet request input reaches process execution across files", "CWE-78"
+        elif is_http_url_api:
+            sink_kind, rule_id, rule_name, cwe = "ssrf", "java-cross-file-ssrf", "Servlet request input reaches an HTTP client URL across files", "CWE-918"
+        elif is_file_path_api:
+            sink_kind, rule_id, rule_name, cwe = "path", "java-cross-file-path-traversal", "Servlet request input reaches a filesystem path across files", "CWE-22"
         else:
             continue
         for argument_id in set(arguments.get(call_id, ())):
@@ -530,6 +578,10 @@ def extract_java_request_sql_flows(export_dir: Path, repo_path: Path) -> list[di
                 "message": (
                     "Servlet request input reaches process execution through a resolved cross-file call path."
                     if sink_kind == "command"
+                    else "Servlet request input reaches an HTTP client URL through a resolved cross-file call path."
+                    if sink_kind == "ssrf"
+                    else "Servlet request input reaches a filesystem path through a resolved cross-file call path."
+                    if sink_kind == "path"
                     else "Servlet request input reaches SQL text through a resolved cross-file call path."
                 ),
                 "source": locations[0], "hops": locations[1:-1], "sink": locations[-1],
@@ -544,7 +596,7 @@ def extract_java_request_sql_flows(export_dir: Path, repo_path: Path) -> list[di
 
 
 def extract_javascript_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dict]:
-    """Extract request-to-SQL and request-to-shell paths for JS/TS."""
+    """Extract JS/TS request paths to SQL, shell, HTTP, and filesystem sinks."""
     return _extract_request_sql_flows(
         export_dir,
         repo_path,
@@ -553,7 +605,11 @@ def extract_javascript_request_sql_flows(export_dir: Path, repo_path: Path) -> l
             r"|ctx\s*\.\s*(?:query|params|cookies)"
             r"|ctx\s*\.\s*request\s*\.\s*(?:query|params|body|headers|cookies))\b"
         ),
-        sink_names={"query", "execute", "raw", "all", "run", "exec", "prepare", "execsync"},
+        sink_names={
+            "query", "execute", "raw", "all", "run", "exec", "prepare", "execsync",
+            "get", "post", "put", "patch", "delete", "request", "fetch", "axios",
+            "readfile", "readfilesync", "writefile", "writefilesync", "createreadstream", "createwritestream", "open", "opensync",
+        },
         rule_id="javascript-cross-file-sql-injection",
         rule_name="Request input may reach dynamic SQL across files",
         sink_kinds={
@@ -565,6 +621,35 @@ def extract_javascript_request_sql_flows(export_dir: Path, repo_path: Path) -> l
             "prepare": ("sql", "javascript-cross-file-sql-injection", "Request input may reach dynamic SQL across files", "CWE-89"),
             "exec": ("command", "javascript-cross-file-command-injection", "Request input may reach a shell command across files", "CWE-78"),
             "execsync": ("command", "javascript-cross-file-command-injection", "Request input may reach a shell command across files", "CWE-78"),
+            **{
+                name: ("ssrf", "javascript-cross-file-ssrf", "Request input may reach an HTTP client URL across files", "CWE-918")
+                for name in ("get", "post", "put", "patch", "delete", "request", "fetch", "axios")
+            },
+            **{
+                name: ("path", "javascript-cross-file-path-traversal", "Request input may reach a filesystem path across files", "CWE-22")
+                for name in ("readfile", "readfilesync", "writefile", "writefilesync", "createreadstream", "createwritestream", "open", "opensync")
+            },
+        },
+        sink_full_name_patterns={
+            name: re.compile(pattern, re.IGNORECASE)
+            for name, pattern in {
+                "get": r"^(?:axios|axios\.default|axios\.AxiosInstance|(?:node:)?https?|node-fetch|fetch)(?:\.|$|:)",
+                "post": r"^(?:axios|axios\.default|axios\.AxiosInstance|(?:node:)?https?|node-fetch)(?:\.|$|:)",
+                "put": r"^(?:axios|axios\.default|axios\.AxiosInstance|(?:node:)?https?)(?:\.|$|:)",
+                "patch": r"^(?:axios|axios\.default|axios\.AxiosInstance)(?:\.|$|:)",
+                "delete": r"^(?:axios|axios\.default|axios\.AxiosInstance|(?:node:)?https?)(?:\.|$|:)",
+                "request": r"^(?:axios|axios\.default|axios\.AxiosInstance|(?:node:)?https?)(?:\.|$|:)",
+                "fetch": r"^(?:fetch|global\.fetch|window\.fetch|node-fetch|node_fetch)(?:$|:)",
+                "axios": r"^(?:axios|axios\.default)(?:$|:)",
+                "readfile": r"^(?:fs|node:fs|fs\.promises|node:fs\.promises|node:fs/promises)\.readFile(?:$|:)",
+                "readfilesync": r"^(?:fs|node:fs)\.readFileSync(?:$|:)",
+                "writefile": r"^(?:fs|node:fs|fs\.promises|node:fs\.promises|node:fs/promises)\.writeFile(?:$|:)",
+                "writefilesync": r"^(?:fs|node:fs)\.writeFileSync(?:$|:)",
+                "createreadstream": r"^(?:fs|node:fs)\.createReadStream(?:$|:)",
+                "createwritestream": r"^(?:fs|node:fs)\.createWriteStream(?:$|:)",
+                "open": r"^(?:fs|node:fs|fs\.promises|node:fs\.promises|node:fs/promises)\.open(?:$|:)",
+                "opensync": r"^(?:fs|node:fs)\.openSync(?:$|:)",
+            }.items()
         },
     )
 
@@ -580,7 +665,7 @@ def extract_ruby_request_sql_flows(export_dir: Path, repo_path: Path) -> list[di
         ),
         sink_names={
             "find_by_sql", "exec_query", "execute", "select_all", "query", "raw",
-            "system", "exec", "spawn", "popen",
+            "system", "exec", "spawn", "popen", "get", "get_response", "open",
         },
         rule_id="ruby-cross-file-sql-injection",
         rule_name="Request input may reach dynamic SQL across files",
@@ -593,6 +678,19 @@ def extract_ruby_request_sql_flows(export_dir: Path, repo_path: Path) -> list[di
                 "CWE-78",
             )
             for name in ("system", "exec", "spawn", "popen")
+        } | {
+            name: (
+                "ssrf",
+                "ruby-cross-file-ssrf",
+                "Ruby request input may reach an HTTP client URL across files",
+                "CWE-918",
+            )
+            for name in ("get", "get_response", "open")
+        },
+        sink_full_name_patterns={
+            "get": re.compile(r"^Net::HTTP\.(?:get|get_response)(?:$|:)", re.IGNORECASE),
+            "get_response": re.compile(r"^Net::HTTP\.get_response(?:$|:)", re.IGNORECASE),
+            "open": re.compile(r"^(?:URI|OpenURI)\.open(?:$|:)", re.IGNORECASE),
         },
         bound_argument=re.compile(
             r"^\s*\[\s*(?:\"[^\"]*\?[^\"]*\"|'[^']*\?[^']*')\s*,",
@@ -610,7 +708,7 @@ def extract_kotlin_request_sql_flows(export_dir: Path, repo_path: Path) -> list[
             r"^\s*(?:call\s*\.\s*request\s*\.\s*(?:queryParameters|headers|cookies)"
             r"|call\s*\.\s*(?:parameters|request\.receive))\b"
         ),
-        sink_names={"query", "execute", "executeQuery", "executeUpdate", "raw", "prepareStatement", "update", "exec", "command", "<init>"},
+        sink_names={"query", "execute", "executeQuery", "executeUpdate", "raw", "prepareStatement", "update", "exec", "command", "<init>", "get", "post", "put", "delete", "request"},
         rule_id="kotlin-cross-file-sql-injection",
         rule_name="Ktor request input may reach dynamic SQL across files",
         sink_argument_indexes={"exec": {"1"}, "command": {"1"}, "<init>": {"1"}},
@@ -622,6 +720,21 @@ def extract_kotlin_request_sql_flows(export_dir: Path, repo_path: Path) -> list[
                 "CWE-78",
             )
             for name in ("exec", "command", "<init>")
+        } | {
+            name: (
+                "ssrf",
+                "kotlin-cross-file-ssrf",
+                "Ktor request input may reach an HTTP client URL across files",
+                "CWE-918",
+            )
+            for name in ("get", "post", "put", "delete", "request")
+        },
+        sink_full_name_patterns={
+            name: re.compile(
+                r"^io\.ktor\.client\.(?:HttpClient\.|request(?:\.(?:HttpRequestBuilder|HttpRequestPipeline))?\.)" + name + r"(?:$|:)",
+                re.IGNORECASE,
+            )
+            for name in ("get", "post", "put", "delete", "request")
         },
     )
 
@@ -640,14 +753,11 @@ def extract_php_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dic
         sink_names={
             "query", "exec", "execute", "prepare", "raw", "mysqli_query", "pg_query",
             "system", "shell_exec", "passthru", "popen", "proc_open",
+            "curl_init", "get", "post", "request",
         },
         rule_id="php-cross-file-sql-injection",
         rule_name="Request input may reach dynamic SQL across files",
         sql_argument_indexes={"1", "2"},
-        sink_argument_indexes={
-            name: {"1"}
-            for name in ("exec", "system", "shell_exec", "passthru", "popen", "proc_open")
-        },
         sink_kinds={
             name: (
                 "command",
@@ -656,36 +766,68 @@ def extract_php_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dic
                 "CWE-78",
             )
             for name in ("exec", "system", "shell_exec", "passthru", "popen", "proc_open")
+        } | {
+            name: (
+                "ssrf",
+                "php-cross-file-ssrf",
+                "PHP request input may reach an HTTP client URL across files",
+                "CWE-918",
+            )
+            for name in ("curl_init", "get", "post", "request")
+        },
+        sink_argument_indexes={
+            "exec": {"1"}, "system": {"1"}, "shell_exec": {"1"}, "passthru": {"1"},
+            "popen": {"1"}, "proc_open": {"1"}, "curl_init": {"1"},
+            "get": {"1"}, "post": {"1"}, "request": {"2"},
+        },
+        sink_full_name_patterns={
+            "curl_init": re.compile(r"^(?:php::)?curl_init(?:$|:)", re.IGNORECASE),
+            "get": re.compile(r"^GuzzleHttp\\Client(?:\.|::)get(?:$|:)", re.IGNORECASE),
+            "post": re.compile(r"^GuzzleHttp\\Client(?:\.|::)post(?:$|:)", re.IGNORECASE),
+            "request": re.compile(r"^GuzzleHttp\\Client(?:\.|::)request(?:$|:)", re.IGNORECASE),
         },
     )
 
 
 def extract_c_cpp_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dict]:
-    """Extract selected C/C++ HTTP input paths into SQL and shell sinks."""
+    """Extract selected C/C++ external input paths into SQL, shell, and URL sinks."""
     return _extract_request_sql_flows(
         export_dir,
         repo_path,
         request_source=re.compile(
             r"^\s*(?:MHD_lookup_connection_value|mg_http_get_var)\s*\(|"
-            r"(?:req|request)\s*\.\s*(?:url_params|body|headers)\b",
+            r"(?:req|request)\s*\.\s*(?:url_params|body|headers)\b|"
+            r"^\s*(?:recv|read|fgets|fread)\s*\(",
             re.IGNORECASE,
         ),
         sink_names={
             "sqlite3_exec", "sqlite3_prepare", "sqlite3_prepare_v2", "mysql_query",
-            "pqexec", "pqexecparams", "query", "execute", "raw", "system", "popen",
+            "pqexec", "pqexecparams", "query", "execute", "raw", "system", "popen", "curl_easy_setopt",
         },
         rule_id="c-cpp-cross-file-sql-injection",
         rule_name="HTTP request input may reach raw SQL across files",
         sql_argument_indexes={"1", "2"},
-        sink_argument_indexes={"system": {"1"}, "popen": {"1"}},
+        sink_argument_indexes={"system": {"1"}, "popen": {"1"}, "curl_easy_setopt": {"3"}},
+        source_argument_indexes={"recv": {"2"}, "read": {"2"}, "fgets": {"1"}, "fread": {"1"}},
         sink_kinds={
             name: (
                 "command",
                 "c-cpp-cross-file-command-injection",
-                "C/C++ HTTP request input may reach shell execution across files",
+                "C/C++ external input may reach shell execution across files",
                 "CWE-78",
             )
             for name in ("system", "popen")
+        } | {
+            "curl_easy_setopt": (
+                "ssrf",
+                "c-cpp-cross-file-ssrf",
+                "C/C++ request input may reach a libcurl URL across files",
+                "CWE-918",
+            ),
+        },
+        sink_call_code_patterns={"curl_easy_setopt": re.compile(r"\bCURLOPT_URL\b")},
+        sink_full_name_patterns={
+            "curl_easy_setopt": re.compile(r"^(?:curl_easy_setopt|.*::curl_easy_setopt)(?:$|:)", re.IGNORECASE),
         },
         require_sql_keyword=False,
     )
@@ -703,6 +845,7 @@ def extract_csharp_request_sql_flows(export_dir: Path, repo_path: Path) -> list[
         sink_names={
             "executesqlraw", "executesqlinterpolated", "fromsqlraw", "fromsqlinterpolated",
             "sqlqueryraw", "execute", "executereader", "executenonquery", "query", "raw", "start",
+            "getasync", "getstringasync", "getbytearrayasync", "getstreamasync",
         },
         rule_id="csharp-cross-file-sql-injection",
         rule_name="ASP.NET request input may reach dynamic SQL across files",
@@ -714,12 +857,25 @@ def extract_csharp_request_sql_flows(export_dir: Path, repo_path: Path) -> list[
                 "ASP.NET request input may reach process arguments across files",
                 "CWE-78",
             ),
+            **{
+                name: (
+                    "ssrf",
+                    "csharp-cross-file-ssrf",
+                    "ASP.NET request input may reach an HttpClient URL across files",
+                    "CWE-918",
+                )
+                for name in ("getasync", "getstringasync", "getbytearrayasync", "getstreamasync")
+            },
+        },
+        sink_full_name_patterns={
+            name: re.compile(r"^System\.Net\.Http\.HttpClient\." + name + r"(?:$|:)", re.IGNORECASE)
+            for name in ("getasync", "getstringasync", "getbytearrayasync", "getstreamasync")
         },
     )
 
 
 def extract_rust_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dict]:
-    """Extract Axum/Actix request values into SQL and process sinks."""
+    """Extract Rust web request values into SQL, process, and HTTP URL sinks."""
     return _extract_request_sql_flows(
         export_dir,
         repo_path,
@@ -727,10 +883,9 @@ def extract_rust_request_sql_flows(export_dir: Path, repo_path: Path) -> list[di
             r"\b(?:Query|Path|Json|Form|web::Query|web::Path|web::Json|web::Form)\s*(?:<[^>]+>)?\s*\("
             r"|\b(?:query|query_as|query_scalar|sql_query)\s*\(\s*format!\s*\(",
         ),
-        sink_names={"query", "query_as", "query_scalar", "sql_query", "execute", "load", "get_result", "first", "batch_execute", "new"},
+        sink_names={"query", "query_as", "query_scalar", "sql_query", "execute", "load", "get_result", "first", "batch_execute", "new", "get", "post", "put", "delete", "request"},
         rule_id="rust-cross-file-sql-injection",
         rule_name="Rust web request input may reach dynamic SQL across files",
-        sink_argument_indexes={"new": {"1"}},
         sink_kinds={
             "new": (
                 "command",
@@ -738,13 +893,29 @@ def extract_rust_request_sql_flows(export_dir: Path, repo_path: Path) -> list[di
                 "Rust web request input may select a process executable across files",
                 "CWE-78",
             ),
+        } | {
+            name: (
+                "ssrf",
+                "rust-cross-file-ssrf",
+                "Rust web request input may reach a reqwest URL across files",
+                "CWE-918",
+            )
+            for name in ("get", "post", "put", "delete", "request")
+        },
+        sink_argument_indexes={"new": {"1"}, "request": {"2"}},
+        sink_full_name_patterns={
+            name: re.compile(
+                r"^reqwest::(?:(?:blocking::)?Client\.|(?:blocking::)?)" + name + r"(?:$|:)",
+                re.IGNORECASE,
+            )
+            for name in ("get", "post", "put", "delete", "request")
         },
         require_sql_keyword=False,
     )
 
 
 def extract_swift_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dict]:
-    """Extract Vapor request values into SQL and POSIX shell sinks."""
+    """Extract Vapor request values into SQL, POSIX shell, and URLSession sinks."""
     return _extract_request_sql_flows(
         export_dir,
         repo_path,
@@ -754,10 +925,9 @@ def extract_swift_request_sql_flows(export_dir: Path, repo_path: Path) -> list[d
             r"|\breq\s*\.\s*content\s*\.\s*decode\s*\(",
             re.IGNORECASE,
         ),
-        sink_names={"raw", "query", "all", "run", "execute", "sql", "system", "popen"},
+        sink_names={"raw", "query", "all", "run", "execute", "sql", "system", "popen", "data"},
         rule_id="swift-cross-file-sql-injection",
         rule_name="Swift Vapor request input may reach raw SQL across files",
-        sink_argument_indexes={"system": {"1"}, "popen": {"1"}},
         sink_kinds={
             name: (
                 "command",
@@ -766,6 +936,17 @@ def extract_swift_request_sql_flows(export_dir: Path, repo_path: Path) -> list[d
                 "CWE-78",
             )
             for name in ("system", "popen")
+        } | {
+            "data": (
+                "ssrf",
+                "swift-cross-file-ssrf",
+                "Vapor request input may reach a URLSession URL across files",
+                "CWE-918",
+            ),
+        },
+        sink_argument_indexes={"system": {"1"}, "popen": {"1"}, "data": {"1"}},
+        sink_full_name_patterns={
+            "data": re.compile(r"^(?:(?:Foundation|FoundationNetworking)\.)?URLSession\.data(?:\(|$|:)", re.IGNORECASE),
         },
         require_sql_keyword=False,
     )
@@ -784,6 +965,9 @@ def _extract_request_sql_flows(
     require_sql_keyword: bool = True,
     sink_kinds: dict[str, tuple[str, str, str, str]] | None = None,
     sink_argument_indexes: dict[str, set[str]] | None = None,
+    source_argument_indexes: dict[str, set[str]] | None = None,
+    sink_full_name_patterns: dict[str, re.Pattern[str]] | None = None,
+    sink_call_code_patterns: dict[str, re.Pattern[str]] | None = None,
 ) -> list[dict]:
     nodes: dict[str, dict] = {}
     edges: dict[str, list[tuple[str, str]]] = defaultdict(list)
@@ -860,11 +1044,22 @@ def _extract_request_sql_flows(
             if len(matches) == 1:
                 flow_edges.append((argument_id, next(iter(matches))))
 
-    sources = {
-        node_id for node_id, node in nodes.items()
-        if node.get(":LABEL") in {"CALL", "METHOD_PARAMETER_IN"}
-        and request_source.search(node.get("CODE", ""))
-    }
+    sources: set[str] = set()
+    for node_id, node in nodes.items():
+        if node.get(":LABEL") not in {"CALL", "METHOD_PARAMETER_IN"}:
+            continue
+        if not request_source.search(node.get("CODE", "")):
+            continue
+        call_name = node.get("NAME", "").casefold() if node.get(":LABEL") == "CALL" else ""
+        argument_indexes = (source_argument_indexes or {}).get(call_name)
+        if argument_indexes:
+            sources.update(
+                argument_id
+                for argument_id in arguments.get(node_id, ())
+                if nodes.get(argument_id, {}).get("ARGUMENT_INDEX") in argument_indexes
+            )
+        else:
+            sources.add(node_id)
     sql_operation = re.compile(r"\b(?:SELECT|INSERT|UPDATE|DELETE|REPLACE|ALTER|DROP|CREATE)\b", re.IGNORECASE)
     sinks: list[tuple[str, str, str, str, str, str]] = []
     for call_id, call in nodes.items():
@@ -875,6 +1070,9 @@ def _extract_request_sql_flows(
             call_name,
             ("sql", rule_id, rule_name, "CWE-89"),
         )
+        call_code_pattern = (sink_call_code_patterns or {}).get(call_name)
+        if call_code_pattern is not None and not call_code_pattern.search(call.get("CODE", "")):
+            continue
         command_api = bool(re.search(
             r"(?:^|[.:/])(?:child_process|node:child_process)\.exec(?:sync)?$|"
             r"(?:^|[.:/])(?:System\.Diagnostics\.)?Process\.Start(?:$|[:(])|"
@@ -903,6 +1101,12 @@ def _extract_request_sql_flows(
                 selected_kind, selected_id, selected_name, selected_cwe = (
                     "sql", rule_id, rule_name, "CWE-89"
                 )
+            if selected_kind in {"ssrf", "path"}:
+                full_name_pattern = (sink_full_name_patterns or {}).get(call_name)
+                if full_name_pattern is None or not full_name_pattern.search(
+                    call.get("METHOD_FULL_NAME", "")
+                ):
+                    continue
             allowed_indexes = (sink_argument_indexes or {}).get(
                 call_name, sql_argument_indexes or {"1"}
             )
@@ -993,6 +1197,10 @@ def _extract_request_sql_flows(
                 "message": (
                     "A request-derived value reaches a shell-execution argument through a resolved local helper."
                     if sink_kind == "command"
+                    else "A request-derived value reaches an HTTP client URL through a resolved local helper."
+                    if sink_kind == "ssrf"
+                    else "A request-derived value reaches a filesystem path through a resolved local helper."
+                    if sink_kind == "path"
                     else "A request-derived value reaches a SQL-like database call through a resolved local helper."
                 ),
                 "source": locations[0], "hops": locations[1:-1], "sink": locations[-1],
