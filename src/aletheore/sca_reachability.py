@@ -26,7 +26,6 @@ from aletheore.scanner.graph import _iter_source_files
 from aletheore.call_edges.kotlin import _parse_kotlin
 
 _MAX_SOURCE_FILES = 20_000
-_MAX_SOURCE_FILE_BYTES = 2 * 1024 * 1024
 _MAX_GRAPH_NODES = 100_000
 _JS_EXTENSIONS = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"}
 _JAVA_SOURCE_EXTENSIONS = {".java"}
@@ -57,9 +56,9 @@ def _js_imported_packages(repo_path: Path) -> tuple[list[dict], list[dict], set[
         if files_seen > _MAX_SOURCE_FILES:
             skips.append({"reason": f"JavaScript/TypeScript source scan reached its {_MAX_SOURCE_FILES}-file limit"})
             break
-        source = read_bytes_or_none(path, max_bytes=_MAX_SOURCE_FILE_BYTES)
+        source = read_bytes_or_none(path)
         if source is None:
-            skips.append({"path": relative, "reason": "JavaScript/TypeScript source was unreadable or exceeded the analysis size limit"})
+            skips.append({"path": relative, "reason": "JavaScript/TypeScript source was unreadable"})
             continue
         language = graph_scanner.TSX_LANGUAGE if path.suffix == ".tsx" else (
             graph_scanner.TS_LANGUAGE if path.suffix in {".ts", ".mts", ".cts"} else
@@ -272,9 +271,9 @@ def _rust_imported_packages(repo_path: Path, package_names: set[str]) -> tuple[l
     if manifest_path.is_symlink():
         skips.append({"path": "Cargo.toml", "reason": "Cargo root manifest symlinks are not followed"})
     elif manifest_path.is_file():
-        manifest = read_bytes_or_none(manifest_path, max_bytes=_MAX_SOURCE_FILE_BYTES)
+        manifest = read_bytes_or_none(manifest_path)
         if manifest is None:
-            skips.append({"path": "Cargo.toml", "reason": "Cargo manifest was unreadable or exceeded the analysis size limit"})
+            skips.append({"path": "Cargo.toml", "reason": "Cargo manifest was unreadable"})
         else:
             try:
                 root_document = tomllib.loads(manifest.decode("utf-8"))
@@ -310,9 +309,9 @@ def _rust_imported_packages(repo_path: Path, package_names: set[str]) -> tuple[l
                             skips.append({"path": member, "reason": "Cargo workspace member path could not be resolved"})
                     for candidate in sorted(manifest_paths):
                         rel = candidate.relative_to(repo_path).as_posix()
-                        raw = read_bytes_or_none(candidate, max_bytes=_MAX_SOURCE_FILE_BYTES)
+                        raw = read_bytes_or_none(candidate)
                         if raw is None:
-                            skips.append({"path": rel, "reason": "Cargo workspace manifest was unreadable or exceeded the analysis size limit"})
+                            skips.append({"path": rel, "reason": "Cargo workspace manifest was unreadable"})
                             continue
                         try:
                             documents.append((rel, tomllib.loads(raw.decode("utf-8"))))
@@ -351,9 +350,9 @@ def _rust_imported_packages(repo_path: Path, package_names: set[str]) -> tuple[l
         if files_seen > _MAX_SOURCE_FILES:
             skips.append({"reason": f"Rust source scan reached its {_MAX_SOURCE_FILES}-file limit"})
             break
-        source = read_bytes_or_none(path, max_bytes=_MAX_SOURCE_FILE_BYTES)
+        source = read_bytes_or_none(path)
         if source is None:
-            skips.append({"path": relative, "reason": "Rust source was unreadable or exceeded the analysis size limit"})
+            skips.append({"path": relative, "reason": "Rust source was unreadable"})
             continue
         tree = parser.parse(source)
         if tree.root_node.has_error:
@@ -530,9 +529,9 @@ def _python_imported_packages(
         if files_seen > _MAX_SOURCE_FILES:
             skips.append({"reason": f"Python source scan reached its {_MAX_SOURCE_FILES}-file limit"})
             break
-        source = read_bytes_or_none(path, max_bytes=_MAX_SOURCE_FILE_BYTES)
+        source = read_bytes_or_none(path)
         if source is None:
-            skips.append({"path": relative, "reason": "Python source was unreadable or exceeded the analysis size limit"})
+            skips.append({"path": relative, "reason": "Python source was unreadable"})
             continue
         tree = parser.parse(source)
         if tree.root_node.has_error:
@@ -688,9 +687,9 @@ def _java_imported_packages(
         if files_seen > _MAX_SOURCE_FILES:
             skips.append({"reason": f"Java source scan reached its {_MAX_SOURCE_FILES}-file limit"})
             break
-        source = read_bytes_or_none(path, max_bytes=_MAX_SOURCE_FILE_BYTES)
+        source = read_bytes_or_none(path)
         if source is None:
-            skips.append({"path": relative, "reason": "Java source was unreadable or exceeded the analysis size limit"})
+            skips.append({"path": relative, "reason": "Java source was unreadable"})
             continue
         tree = parser.parse(source)
         if tree.root_node.has_error:
@@ -871,9 +870,9 @@ def _kotlin_imported_packages(
         if files_seen > _MAX_SOURCE_FILES:
             skips.append({"reason": f"Kotlin source scan reached its {_MAX_SOURCE_FILES}-file limit"})
             break
-        source = read_bytes_or_none(path, max_bytes=_MAX_SOURCE_FILE_BYTES)
+        source = read_bytes_or_none(path)
         if source is None:
-            skips.append({"path": relative, "reason": "Kotlin source was unreadable or exceeded the analysis size limit"})
+            skips.append({"path": relative, "reason": "Kotlin source was unreadable"})
             continue
         source, root = _parse_kotlin(source)
         if root.has_error:
@@ -1010,9 +1009,9 @@ def _go_external_calls(repo_path: Path) -> tuple[list[dict], list[dict], list[di
             scan_skips.append({"reason": f"Go source scan reached its {_MAX_SOURCE_FILES}-file limit"})
             return calls, scan_skips, functions, unresolved_imports
         relative = path.relative_to(repo_path).as_posix()
-        source = read_bytes_or_none(path, max_bytes=_MAX_SOURCE_FILE_BYTES)
+        source = read_bytes_or_none(path)
         if source is None:
-            scan_skips.append({"path": relative, "reason": "Go source was unreadable or exceeded the analysis size limit"})
+            scan_skips.append({"path": relative, "reason": "Go source was unreadable"})
             continue
         tree = parser.parse(source)
         if tree.root_node.has_error:

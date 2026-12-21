@@ -2,6 +2,7 @@ import pytest
 
 from aletheore.call_edges import CallEdge, CallGraph, build_call_graph
 from aletheore.sca_reachability import (
+    _go_external_calls,
     _kotlin_imported_packages,
     annotate_sca_reachability,
     _reachable_functions,
@@ -117,14 +118,20 @@ def test_go_symbol_absence_is_unknown_for_dot_imported_affected_package(tmp_path
     assert "inferred or dot-imported" in reachability["basis"]
 
 
-def test_go_symbol_absence_is_unknown_when_source_was_skipped(tmp_path):
-    (tmp_path / "main.go").write_bytes(b"package main\n" + b" " * (2 * 1024 * 1024 + 10))
-    result = {"findings": [_finding()]}
+def test_go_reachability_reads_source_larger_than_previous_two_mib_cap(tmp_path):
+    source = (
+        'package main\nimport "example.com/vuln/parser"\n'
+        "func main() { helper() }\n"
+        + " " * (2 * 1024 * 1024 + 10)
+        + "\nfunc helper() { parser.Parse() }\n"
+    )
+    (tmp_path / "main.go").write_text(source, encoding="utf-8")
 
-    annotate_sca_reachability(result, tmp_path, CallGraph())
+    calls, skips, functions, _ = _go_external_calls(tmp_path)
 
-    assert result["findings"][0]["reachability"]["status"] == "unknown"
-    assert result["findings"][0]["reachability_scan_skips"][0]["path"] == "main.go"
+    assert not skips
+    assert {function["name"] for function in functions} == {"main", "helper"}
+    assert any(call["symbol"] == "Parse" for call in calls)
 
 
 def test_sca_reachability_stays_unknown_without_symbol_metadata(tmp_path):

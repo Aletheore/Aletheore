@@ -3120,3 +3120,16 @@ Maven inventory, including nonvulnerable siblings, to avoid falsely crediting
 one artifact for calls through another. Java SCA and CLI reachability tests
 pass (**75 passed**). This evidence does not identify the advisory-vulnerable
 symbol or prove that a reachable package call triggers it.
+
+### Uncapped source reads in native SCA reachability (2026-12-21)
+
+- Removed the 2 MiB per-file read ceiling from native package reachability for
+  JavaScript/TypeScript, Rust, Python, Java, Kotlin, and Go, including Cargo
+  manifests. The source-file count and call-graph node budgets remain visible
+  safeguards; files are no longer silently skipped solely for size.
+- Replaced the old Go oversized-file skip test with a 2 MiB+ source fixture
+  that contains a real imported package call after the large region, checking
+  that native parsing still extracts the function and call evidence.
+- This keeps Aletheore's graph pass useful as an additive SCA signal alongside
+  Semgrep and other scanner evidence. The size regression plus the SCA and CLI
+  integration selection passed (**75 passed**).
