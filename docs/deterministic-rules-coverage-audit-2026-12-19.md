@@ -3100,7 +3100,8 @@ control.
 ### Uncapped structured document size (2026-12-21)
 
 GraphQL and Terraform syntax validation no longer skips individual documents
-because they exceed 1 MiB. A valid Terraform JSON document above that size is
-parsed and counted in the scan summary. The existing total-byte and document
-count budgets remain in force. The focused structured-syntax suite passes
-(**7 passed**).
+because they exceed 1 MiB, and it no longer stops after a fixed aggregate byte
+budget. A valid Terraform JSON document above the previous 16 MiB aggregate
+budget is parsed and counted in the scan summary. The document-count and
+GraphQL token budgets remain in force. The focused structured-syntax suite
+passes (**7 passed**).

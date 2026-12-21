@@ -83,16 +83,12 @@ def test_structured_syntax_file_count_cap_applies_to_every_document(tmp_path: Pa
     ]
 
 
-def test_structured_syntax_stops_when_total_byte_budget_is_exhausted(tmp_path: Path, monkeypatch):
-    import aletheore.static_analysis.structured_syntax_scanner as scanner
+def test_structured_syntax_analyzes_document_over_previous_total_byte_budget(tmp_path: Path):
+    content = '{"resource": {}, "padding": "' + ("x" * (16 * 1024 * 1024 + 10)) + '"}'
+    (tmp_path / "large.tf.json").write_text(content)
 
-    monkeypatch.setattr(scanner, "_MAX_TOTAL_BYTES", 6)
-    (tmp_path / "a.tf").write_text("x=1\n")
-    (tmp_path / "b.tf").write_text("y=2\n")
-
-    result = scanner.check_structured_syntax(tmp_path)
+    result = check_structured_syntax(tmp_path)
 
     assert result["files_scanned"] == 1
-    assert result["tools_skipped"] == [
-        "b.tf: structured document scan reached its 6-byte limit"
-    ]
+    assert result["bytes_scanned"] > 16 * 1024 * 1024
+    assert result["tools_skipped"] == []
