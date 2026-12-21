@@ -116,6 +116,8 @@ class ReturnSummary:
     reads: frozenset[str] = frozenset()
     # targets (rooted at a parameter or the receiver) an unconditional clean store always overwrites
     clears: tuple[str, ...] = ()
+    # the function returns a new object literal: (field, parameters feeding it, fed by a request source)
+    fields: tuple[tuple[str, frozenset[str], bool], ...] = ()
     # True when ``reads`` was computed, so a tainted receiver no longer taints the result by itself
     state_aware: bool = False
 
@@ -126,6 +128,10 @@ class ReturnSummary:
             "source": {"file": self.source_file, "line": self.source_line} if self.returns_source else None,
             "read_fields": sorted(self.reads) if self.state_aware else None,
             "clears": list(self.clears),
+            "returned_object_fields": [
+                {"field": field, "from_parameters": sorted(sources), "from_source": from_source}
+                for field, sources, from_source in self.fields
+            ],
             "writes": [
                 {"target": target, "from_parameters": sorted(sources), "from_source": from_source}
                 for target, sources, from_source in self.writes
@@ -204,6 +210,8 @@ class LanguageAdapter:
     constructor_target: Callable[[Node, object, dict], object | None] = lambda call, function, by_key: None
     # constructor call node -> the variable path that receives the new object (``b`` in ``Box b = new Box(x)``)
     constructed_variable: Callable[[Node, bytes], str | None] = lambda call, source: None
+    # object literal expression (``Box { q: v }``, ``&Box{q: v}``) -> {field: value node}, else None
+    object_fields: Callable[[Node, bytes], dict[str, Node] | None] = lambda node, source: None
     # call -> {field: argument node} for constructors with no body to summarize (Kotlin ``class Box(val q: String)``)
     constructor_fields: Callable[[Node, object], dict[str, Node]] = lambda call, function: {}
     # sigil in front of implicit field names (Ruby ``@q`` is field ``q``)
@@ -374,7 +382,23 @@ class Flow:
         source_line: int | None = None
         flowing: set[str] = set()
         sourced_returns: set[int] = set()
+        object_fields: dict[str, tuple[set[str], bool]] = {}
+        literal_returns: set[int] = set()
         for index, (expression, at) in enumerate(returns):
+            literal = adapter.object_fields(expression, source)
+            if literal is None:
+                continue
+            literal_returns.add(index)
+            for field, value in literal.items():
+                sources_, from_source_ = object_fields.setdefault(field, (set(), False))
+                if self._returns_value(fx, model, value, model.names_at(function, set(), value.start_byte, fx)):
+                    object_fields[field] = (sources_, True)
+                for parameter in parameters:
+                    if self._returns_value(fx, model, value, model.names_at(function, {parameter}, value.start_byte, fx)):
+                        object_fields[field][0].add(parameter)
+        for index, (expression, at) in enumerate(returns):
+            if index in literal_returns:
+                continue
             names = model.names_at(function, set(), at, fx)
             if self._returns_value(fx, model, expression, names):
                 sourced_returns.add(index)
@@ -382,7 +406,7 @@ class Flow:
                 source_line = source_line or expression.start_point[0] + 1
         for parameter in parameters:
             for index, (expression, at) in enumerate(returns):
-                if index in sourced_returns:
+                if index in sourced_returns or index in literal_returns:
                     continue
                 names = model.names_at(function, {parameter}, at, fx)
                 if self._returns_value(fx, model, expression, names):
@@ -395,6 +419,9 @@ class Flow:
             source_line = source_line or function.line
         return ReturnSummary(
             reads=reads, state_aware=adapter.state_reads, clears=clears,
+            fields=tuple(sorted(
+                (field, frozenset(sources_), from_source_) for field, (sources_, from_source_) in object_fields.items()
+            )),
             returns_source=returns_source,
             params=frozenset(flowing),
             source_file=function.path if returns_source else None,
@@ -529,6 +556,10 @@ class Flow:
             (name, frozenset(sources), from_source)
             for name, (sources, from_source) in collected.items()
         ))
+
+
+def adapter_variable(effects: "CallEffects", entry: "_Entry") -> bool:
+    return bool(effects.flow.adapter.constructed_variable(entry.call, effects.source))
 
 
 class _UnconditionalView:
@@ -688,6 +719,8 @@ class CallEffects:
                 ):
                     return True
                 continue
+            if summary.fields and not summary.params and not summary.returns_source and adapter_variable(self, entry):
+                continue  # the returned object's fields are tracked on the receiving variable
             if summary.returns_source:
                 return True
             receiver = self.flow.adapter.call_parts(entry.call, self.source)[1]
@@ -873,6 +906,17 @@ class CallEffects:
                 path = flow._path(receiver, self.source)
                 events.append(Step(call.start_byte, binding=Binding(
                     call.start_byte, (path or base,), values,
+                )))
+        for entry in self.entries().values():
+            if not entry.summary.fields or entry.constructor:
+                continue
+            variable = adapter.constructed_variable(entry.call, self.source)
+            if not variable:
+                continue
+            for field, sources, from_source in entry.summary.fields:
+                values = tuple(entry.bindings[name] for name in sources if name in entry.bindings)
+                events.append(Step(entry.call.start_byte, binding=Binding(
+                    entry.call.start_byte, (f"{variable}.{field}",), values, always=from_source, strong=True,
                 )))
         for call in function.calls:
             fields = adapter.constructor_fields(call, function)

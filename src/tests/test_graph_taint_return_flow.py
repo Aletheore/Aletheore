@@ -1703,3 +1703,47 @@ def test_ruby_initialize_and_attribute_accessors(tmp_path):
     assert _ruby_box(tmp_path / "a", "b = Box.new(item_id)\n    Db.run(b.get)") == {RB_SQL}
     assert _ruby_box(tmp_path / "b", "b = Box.new(item_id)\n    Db.run(b.table)") == set()
     assert _ruby_box(tmp_path / "c", "b = Box.new\n    b.a = item_id\n    Db.run(b.a)") == {RB_SQL}
+
+
+RS_BOX = (
+    "pub struct Boxed { q: String, t: String }\nimpl Boxed {\n"
+    "  pub fn new(v: String) -> Self { Self { q: v, t: String::from(\"items\") } }\n"
+    "  pub fn empty() -> Self { Self { q: String::new(), t: String::from(\"items\") } }\n"
+    "  pub fn set(&mut self, v: String) { self.q = v; }\n  pub fn get(&self) -> String { self.q.clone() }\n"
+    "  pub fn table(&self) -> String { self.t.clone() }\n"
+    "  pub fn with(mut self, v: String) -> Self { self.q = v; self }\n"
+    "  pub fn reset(&mut self) { self.q = String::from(\"x\"); } }\n"
+)
+
+
+def _rust_box(tmp_path: Path, body: str) -> set[str]:
+    repo = _write(tmp_path, {
+        "Cargo.toml": '[package]\nname = "sample"\nversion = "0.1.0"\nedition = "2021"\n',
+        "src/lib.rs": f"pub mod boxed;\npub mod db;\nuse boxed::Boxed;\npub fn handler(item_id: String) {{ {body} }}\n",
+        "src/boxed.rs": RS_BOX,
+        "src/db.rs": RS_DB,
+    })
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/items/{item_id}"}],
+    )
+    assert skipped == []
+    return {finding["rule_id"] for finding in findings}
+
+
+def test_rust_setter_getter_other_field_overwrite_and_by_value_builder(tmp_path):
+    assert _rust_box(tmp_path / "a", "let mut b = Boxed::empty(); b.set(item_id); db::run(b.get());") == {RS_SQL}
+    assert _rust_box(tmp_path / "b", "let mut b = Boxed::empty(); b.set(item_id); db::run(b.table());") == set()
+    assert _rust_box(tmp_path / "c", "let mut b = Boxed::empty(); b.set(item_id); b.reset(); db::run(b.get());") == set()
+    assert _rust_box(tmp_path / "d", "let b = Boxed::empty().with(item_id); db::run(b.get());") == {RS_SQL}
+
+
+def test_rust_factory_function_and_struct_literals_carry_fields(tmp_path):
+    assert _rust_box(tmp_path / "a", "let b = Boxed::new(item_id); db::run(b.get());") == {RS_SQL}
+    assert _rust_box(tmp_path / "b", "let b = Boxed::new(item_id); db::run(b.table());") == set()
+    assert _rust_box(
+        tmp_path / "c", "let b = Boxed { q: item_id, t: String::new() }; db::run(b.q);",
+    ) == {RS_SQL}
+    assert _rust_box(
+        tmp_path / "d", "let b = Boxed { q: item_id, t: String::new() }; db::run(b.t);",
+    ) == set()

@@ -424,6 +424,13 @@ def _rust_bindings(function: _Function) -> list[Binding]:
     found: list[Binding] = []
     for node in _walk_rust_scope(body):
         kind = node.type
+        if kind == "struct_expression":
+            fields = _rust_object_fields(node, source)
+            variable = _rust_constructed_variable(node, source)
+            if fields and variable:
+                for field, value in fields.items():
+                    found.append(Binding(node.start_byte, (f"{variable}.{field}",), (value,), strong=True))
+            continue
         if kind == "let_declaration":
             pattern, value = node.child_by_field_name("pattern"), node.child_by_field_name("value")
             if pattern is not None and value is not None and pattern.type != "identifier":
@@ -500,6 +507,52 @@ def _rust_resolve(edge: CallEdge, by_key: dict):
     return target
 
 
+def _rust_literal(node):
+    """Strip ``&``/parentheses around a struct literal; None when the node is not one."""
+    while node is not None and node.type in {"reference_expression", "parenthesized_expression"} and node.named_children:
+        node = node.named_children[-1]
+    return node if node is not None and node.type == "struct_expression" else None
+
+
+def _rust_object_fields(node, source: bytes):
+    literal = _rust_literal(node)
+    body = literal.child_by_field_name("body") if literal is not None else None
+    if body is None:
+        return None
+    fields = {}
+    for item in body.named_children:
+        if item.type == "field_initializer":
+            name, value = item.child_by_field_name("field"), item.child_by_field_name("value")
+            if name is not None and value is not None:
+                fields[_text(source, name)] = value
+        elif item.type == "shorthand_field_initializer" and item.named_children:
+            fields[_text(source, item.named_children[0])] = item.named_children[0]
+    return fields
+
+
+def _rust_constructed_variable(call, source: bytes):
+    parent = call.parent
+    while parent is not None and parent.type in {"reference_expression", "parenthesized_expression", "try_expression"}:
+        call, parent = parent, parent.parent
+    if parent is None:
+        return None
+    if parent.type == "let_declaration" and parent.child_by_field_name("value") == call:
+        pattern = parent.child_by_field_name("pattern")
+        if pattern is not None and pattern.type == "mut_pattern" and pattern.named_children:
+            pattern = pattern.named_children[0]
+        return _text(source, pattern) if pattern is not None and pattern.type == "identifier" else None
+    if parent.type == "assignment_expression" and parent.child_by_field_name("right") == call:
+        left = parent.child_by_field_name("left")
+        return _rust_path(left, source) if left is not None else None
+    return None
+
+
+def _rust_literal_bound(node, source: bytes) -> bool:
+    """A struct literal stored straight into a variable: its fields are tracked on that variable."""
+    literal = _rust_literal(node)
+    return literal is not None and _rust_constructed_variable(literal, source) is not None
+
+
 _RUST_ADAPTER = LanguageAdapter(
     language="rust",
     walk_scope=_walk_rust_scope,
@@ -513,6 +566,9 @@ _RUST_ADAPTER = LanguageAdapter(
     mutators=_RUST_MUTATORS,
     state_pattern=re.compile(r"\bself\b"),
     this_names=frozenset({"self"}),
+    state_reads=True,
+    constructed_variable=_rust_constructed_variable,
+    object_fields=_rust_object_fields,
     receiver_parameters=_rust_receiver_parameters,
     path_of=_rust_path,
     base_of=_rust_base,
@@ -528,9 +584,15 @@ def _rust_path_clean(node, source: bytes) -> bool:
 
 def _rust_models() -> dict[str, ClassModel]:
     return {
-        "general": ClassModel("general", _rust_tainted_names_at, _rust_is_source, _contains_identifier_base, lambda node, source: False),
-        "html": ClassModel("html", _rust_html_tainted_names_at, _rust_is_source, _contains_identifier_base, _rust_is_html_sanitized),
-        "path": ClassModel("path", _rust_path_tainted_names_at, _rust_is_source, _contains_identifier_base, _rust_path_clean),
+        "general": ClassModel("general", _rust_tainted_names_at, _rust_is_source, _contains_identifier_base, _rust_literal_bound),
+        "html": ClassModel(
+            "html", _rust_html_tainted_names_at, _rust_is_source, _contains_identifier_base,
+            lambda node, source: _rust_is_html_sanitized(node, source) or _rust_literal_bound(node, source),
+        ),
+        "path": ClassModel(
+            "path", _rust_path_tainted_names_at, _rust_is_source, _contains_identifier_base,
+            lambda node, source: _rust_path_clean(node, source) or _rust_literal_bound(node, source),
+        ),
     }
 
 
