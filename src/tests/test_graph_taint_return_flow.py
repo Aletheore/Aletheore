@@ -1368,17 +1368,18 @@ def test_export_reports_returned_parameters_sources_and_writes(tmp_path):
     }
 
 
-def test_export_marks_instance_state_returns_as_conservative_fallback(tmp_path):
+def test_export_reports_the_receiver_fields_a_method_returns(tmp_path):
     from aletheore.static_analysis.graph_taint_return_export import export_return_flow
 
     repo = _write(tmp_path, {
         "app.py": "class Box:\n    def get(self):\n        return self.q\n"
+                  "    def me(self):\n        return self\n    def table(self):\n        return 'items'\n"
                   "def handler(box):\n    return box.get()\n",
     })
     report = export_return_flow(repo, build_call_graph(repo), "python")
-    assert _summary(report, "Box.get") is None
-    handler, = [item for item in report["functions"] if item["name"] == "handler"]
-    assert all(call["effect"] == "conservative-fallback" for call in handler["calls"])
+    assert _summary(report, "Box.get")["read_fields"] == [".q"]
+    assert _summary(report, "Box.me")["read_fields"] == [""]
+    assert _summary(report, "Box.table")["read_fields"] == []
 
 
 def test_export_covers_every_supported_language_and_rejects_unknown_ones(tmp_path):
@@ -1409,3 +1410,68 @@ def test_export_rust_and_c_summaries(tmp_path):
     c = _write(tmp_path / "c", {"a.c": "#include <stdlib.h>\nconst char *env(void) { return getenv(\"X\"); }\n"})
     report = export_return_flow(c, build_call_graph(c, ["c"]), "c_cpp")
     assert _summary(report, "env")["returns_source"] is True
+
+
+def _java_box(tmp_path: Path, body: str, box: str) -> set[str]:
+    repo = _write(tmp_path, {
+        "Controller.java": f"class Controller {{ void handler({JAVA_REQ}, {JAVA_RESP}) throws Exception {{ {body} }} }}\n",
+        "Box.java": box,
+        "Db.java": JAVA_DB,
+    })
+    findings, skipped = find_java_graph_sql_candidates(
+        repo, build_call_graph(repo, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/items"}],
+    )
+    assert skipped == []
+    return {finding["rule_id"] for finding in findings}
+
+
+JAVA_BOX = (
+    "class Box { private String q; private String t = \"items\";\n"
+    "  void set(String v) { this.q = v; }\n  void setBare(String v) { q = v; }\n"
+    "  String get() { return q; }\n  String table() { return t; }\n"
+    "  Box with(String v) { this.q = v; return this; }\n  void reset() { this.q = \"x\"; } }\n"
+)
+
+
+def test_java_setter_then_getter_through_this_and_bare_field_names(tmp_path):
+    for setter in ("set", "setBare"):
+        rules = _java_box(
+            tmp_path / setter, f'Box b = new Box(); b.{setter}(request.getParameter("id")); Db.run(b.get());', JAVA_BOX,
+        )
+        assert rules == {JAVA_SQL}, setter
+
+
+def test_java_other_field_and_overwritten_field_stay_clean(tmp_path):
+    assert _java_box(tmp_path / "a", 'Box b = new Box(); b.set(request.getParameter("id")); Db.run(b.table());', JAVA_BOX) == set()
+    assert _java_box(
+        tmp_path / "b", 'Box b = new Box(); b.set(request.getParameter("id")); b.reset(); Db.run(b.get());', JAVA_BOX,
+    ) == set()
+
+
+def test_java_fluent_builder_returning_this_keeps_taint(tmp_path):
+    rules = _java_box(tmp_path, 'Box b = new Box().with(request.getParameter("id")); Db.run(b.get());', JAVA_BOX)
+    assert rules == {JAVA_SQL}
+
+
+def test_java_conditional_overwrite_does_not_clear_the_field(tmp_path):
+    box = JAVA_BOX.replace("void reset()", "void maybe(boolean c) { if (c) { this.q = \"x\"; } }\n  void reset()")
+    rules = _java_box(
+        tmp_path, 'Box b = new Box(); b.set(request.getParameter("id")); b.maybe(true); Db.run(b.get());', box,
+    )
+    assert rules == {JAVA_SQL}
+
+
+def test_java_constructor_stores_its_argument_in_the_object(tmp_path):
+    box = JAVA_BOX.replace("  void set(", "  Box(String v) { this.q = v; }\n  void set(", 1)
+    rules = _java_box(tmp_path, 'Box b = new Box(request.getParameter("id")); Db.run(b.get());', box)
+    assert rules == {JAVA_SQL}
+    assert _java_box(tmp_path / "t", 'Box b = new Box(request.getParameter("id")); Db.run(b.table());', box) == set()
+
+
+def test_java_unqualified_call_inside_the_class_uses_its_own_fields(tmp_path):
+    box = JAVA_BOX.replace(
+        "  String get()", "  String viaSelf(String v) { set(v); return get(); }\n  String get()", 1,
+    )
+    rules = _java_box(tmp_path, 'Box b = new Box(); Db.run(b.viaSelf(request.getParameter("id")));', box)
+    assert rules == {JAVA_SQL}

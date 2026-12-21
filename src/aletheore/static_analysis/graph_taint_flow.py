@@ -112,12 +112,20 @@ class ReturnSummary:
     source_line: int | None = None
     # (target access path rooted at a parameter, source parameters, from_source)
     writes: tuple[tuple[str, frozenset[str], bool], ...] = ()
+    # receiver-relative field keys (``.q``; ``""`` for the whole object) that reach the return value
+    reads: frozenset[str] = frozenset()
+    # targets (rooted at a parameter or the receiver) an unconditional clean store always overwrites
+    clears: tuple[str, ...] = ()
+    # True when ``reads`` was computed, so a tainted receiver no longer taints the result by itself
+    state_aware: bool = False
 
     def to_dict(self) -> dict:
         return {
             "returns_source": self.returns_source,
             "returned_parameters": sorted(self.params),
             "source": {"file": self.source_file, "line": self.source_line} if self.returns_source else None,
+            "read_fields": sorted(self.reads) if self.state_aware else None,
+            "clears": list(self.clears),
             "writes": [
                 {"target": target, "from_parameters": sorted(sources), "from_source": from_source}
                 for target, sources, from_source in self.writes
@@ -187,6 +195,15 @@ class LanguageAdapter:
     reference_parameters: Callable[[object], frozenset[str]] = lambda function: frozenset()
     # wrappers that do not change which location an expression names (``&x``, ``(x)``, ``x!``)
     transparent_types: frozenset[str] = frozenset()
+    # opt in to object-level tracking: methods summarize which receiver fields they read and write
+    state_reads: bool = False
+    # unqualified names that denote fields of the receiver inside this method (Java ``q`` for ``this.q``)
+    implicit_fields: Callable[[object], frozenset[str]] = lambda function: frozenset()
+    # call node -> True when it constructs a new object (its writes describe the result, not a receiver)
+    # (call, caller function, functions by key) -> the constructor it runs, for calls the call graph does not resolve
+    constructor_target: Callable[[Node, object, dict], object | None] = lambda call, function, by_key: None
+    # constructor call node -> the variable path that receives the new object (``b`` in ``Box b = new Box(x)``)
+    constructed_variable: Callable[[Node, bytes], str | None] = lambda call, source: None
 
 
 def _text(source: bytes, node: Node | None) -> str:
@@ -201,6 +218,8 @@ class _Entry:
     target: object
     summary: ReturnSummary
     bindings: dict[str, Node]
+    constructor: bool = False
+    constructed: str | None = None
 
 
 @dataclass(frozen=True)
@@ -229,6 +248,7 @@ class Flow:
         self._summaries: dict[tuple[tuple[str, str], str], ReturnSummary | None] = {}
         self._active: set[tuple[tuple[str, str], str]] = set()
         self._effects: dict[tuple[tuple[str, str], str], "CallEffects"] = {}
+        self._implicit: dict[tuple[str, str], frozenset[str]] = {}
 
     # -- public -----------------------------------------------------------------
 
@@ -302,7 +322,7 @@ class Flow:
             adapter.bind_extra(function, call, target, bound)
         receiver = adapter.call_parts(call, function.source)[1]
         if receiver is not None:
-            for name in skip:
+            for name in skip | adapter.this_names:
                 bound.setdefault(name, receiver)
         return bound
 
@@ -336,10 +356,11 @@ class Flow:
         # an entry is a node, or ``(node, byte)`` when the value is read at a later position
         # than where the node sits (a Go bare return reads its named results at the return)
         returns = [item if isinstance(item, tuple) else (item, item.start_byte) for item in returns]
-        for expression, _at in returns:
-            text = _text(source, expression)
-            if adapter.state_pattern.search(text) or (receiver_pattern is not None and receiver_pattern.search(text)):
-                return None
+        if not adapter.state_reads:
+            for expression, _at in returns:
+                text = _text(source, expression)
+                if adapter.state_pattern.search(text) or (receiver_pattern is not None and receiver_pattern.search(text)):
+                    return None
         fx = self.effects(function, model)
         parameters = [
             name for name in function.parameters
@@ -364,9 +385,12 @@ class Flow:
                     flowing.add(parameter)
                     break
         writes = self._writes(function, model, fx, parameters)
+        reads = self._reads(function, model, fx, returns) if adapter.state_reads else frozenset()
+        clears = self._clears(function, model, fx, writes) if adapter.state_reads else ()
         if returns_source:
             source_line = source_line or function.line
         return ReturnSummary(
+            reads=reads, state_aware=adapter.state_reads, clears=clears,
             returns_source=returns_source,
             params=frozenset(flowing),
             source_file=function.path if returns_source else None,
@@ -380,8 +404,102 @@ class Flow:
             return False
         return fx.flows(expression, names)
 
+    def implicit(self, function) -> frozenset[str]:
+        key = function.key
+        cached = self._implicit.get(key)
+        if cached is None:
+            cached = self._implicit[key] = frozenset(self.adapter.implicit_fields(function))
+        return cached
+
+    _BRANCHING = (
+        "if", "else", "elif", "for", "while", "do_", "switch", "case", "try", "catch", "except", "finally",
+        "match", "when", "guard", "ternary", "conditional", "loop", "lambda", "closure", "rescue", "ensure",
+        "unless", "until", "foreach", "defer", "go_statement", "select", "arrow",
+    )
+
+    def _unconditional(self, function, start_byte: int) -> bool:
+        node = function.node.descendant_for_byte_range(start_byte, start_byte + 1)
+        while node is not None and node != function.node:
+            kind = node.type
+            if any(kind == word or kind.startswith(word + "_") or kind.endswith("_" + word) or ("_" + word + "_") in kind
+                   for word in self._BRANCHING):
+                return False
+            node = node.parent
+        return True
+
+    def _clears(self, function, model: ClassModel, fx: "CallEffects", writes) -> tuple[str, ...]:
+        """State a method always overwrites with a clean value, so a caller can drop that taint."""
+        adapter = self.adapter
+        roots = set(function.parameters) | self._receiver_roots(function)
+        implicit = self.implicit(function)
+        candidates = {
+            target for binding in adapter.bindings(function) if binding.strong for target in binding.targets
+            if path_root(target) in roots
+        } | set(implicit)
+        if not candidates:
+            return ()
+        view = _UnconditionalView(fx, self, function)
+        remaining = model.names_at(function, set(candidates), function.node.end_byte + 1, view)
+        written = {target for target, _sources, _source in writes}
+        state_root = self._state_root(function)
+        cleared = []
+        for name in sorted(candidates - remaining):
+            target = f"{state_root}.{name}" if name in implicit and state_root else name
+            if target not in written and not any(w.startswith(target + ".") for w in written):
+                cleared.append(target)
+        return tuple(cleared)
+
+    def _receiver_roots(self, function) -> set[str]:
+        adapter = self.adapter
+        return set(adapter.this_names) | set(adapter.receiver_parameters(function))
+
+    def _state_root(self, function) -> str | None:
+        adapter = self.adapter
+        explicit = sorted(adapter.receiver_parameters(function))
+        if explicit:
+            return explicit[0]
+        implicit = sorted(adapter.this_names)
+        return implicit[0] if implicit else None
+
+    def _reads(self, function, model: ClassModel, fx: "CallEffects", returns: list) -> frozenset[str]:
+        """Receiver fields (as ``.field`` keys, ``""`` for the object itself) the return value can carry."""
+        adapter = self.adapter
+        roots = self._receiver_roots(function)
+        implicit = self.implicit(function)
+        if not roots and not implicit:
+            return frozenset()
+        source = function.source
+        found: set[str] = set()
+        for expression, at in returns:
+            candidates: dict[str, str] = {}  # key -> seed name inside the callee
+            stack = [expression]
+            while stack:
+                node = stack.pop()
+                if node.type in adapter.path_types or node.type in adapter.identifier_types:
+                    path = self._path(node, source)
+                    if path:
+                        root = path_root(path)
+                        if root in roots:
+                            candidates[path[len(root):]] = path
+                            if node.type in adapter.path_types:
+                                continue
+                        elif root in implicit:
+                            candidates["." + path] = path
+                            if node.type in adapter.path_types:
+                                continue
+                stack.extend(node.named_children)
+            for key, seed in candidates.items():
+                if key in found:
+                    continue
+                names = model.names_at(function, {seed}, at, fx)
+                if self._returns_value(fx, model, expression, names):
+                    found.add(key)
+        return frozenset(found)
+
     def _writes(self, function, model: ClassModel, fx: "CallEffects", parameters: list[str]):
         adapter = self.adapter
+        implicit = self.implicit(function) if adapter.state_reads else frozenset()
+        state_root = self._state_root(function) if implicit else None
         roots = set(function.parameters) | set(adapter.this_names) | set(adapter.receiver_parameters(function))
         collected: dict[str, tuple[set[str], bool]] = {}
         end = function.node.end_byte + 1
@@ -390,6 +508,8 @@ class Flow:
         for name in sourced:
             if path_root(name) in roots and name not in rebound:
                 collected.setdefault(name, (set(), True))
+            elif state_root is not None and path_root(name) in implicit and path_root(name) not in function.parameters:
+                collected.setdefault(f"{state_root}.{name}", (set(), True))
         for parameter in parameters:
             names = model.names_at(function, {parameter}, end, fx)
             for name in names:
@@ -397,10 +517,28 @@ class Flow:
                 if root in roots and root != parameter and name != parameter and name not in rebound:
                     sources, from_source = collected.get(name, (set(), False))
                     collected[name] = (sources | {parameter}, from_source)
+                elif state_root is not None and root in implicit and root not in function.parameters:
+                    target = f"{state_root}.{name}"
+                    sources, from_source = collected.get(target, (set(), False))
+                    collected[target] = (sources | {parameter}, from_source)
         return tuple(sorted(
             (name, frozenset(sources), from_source)
             for name, (sources, from_source) in collected.items()
         ))
+
+
+class _UnconditionalView:
+    """Effects restricted to steps that run on every path through the function."""
+
+    def __init__(self, fx: "CallEffects", flow: "Flow", function) -> None:
+        self._fx = fx
+        self._steps = [step for step in fx.steps() if flow._unconditional(function, step.start_byte)]
+
+    def steps(self) -> list:
+        return self._steps
+
+    def __getattr__(self, name: str):
+        return getattr(self._fx, name)
 
 
 class CallEffects:
@@ -440,6 +578,21 @@ class CallEffects:
                 self._entries[key] = None  # type: ignore[assignment]
                 continue
             self._entries[key] = _Entry(call, target, summary, flow.bind(self.function, call, target))
+        adapter = flow.adapter
+        for call in self.function.calls:
+            key = (call.start_byte, call.end_byte)
+            if key in self._entries:
+                continue
+            target = adapter.constructor_target(call, self.function, flow.by_key)
+            if target is None:
+                continue
+            summary = flow.summary(target, self.model)
+            if summary is None:
+                continue
+            self._entries[key] = _Entry(
+                call, target, summary, flow.bind(self.function, call, target),
+                constructor=True, constructed=adapter.constructed_variable(call, self.source),
+            )
         self._entries = {key: value for key, value in self._entries.items() if value is not None}
         return self._entries
 
@@ -471,17 +624,99 @@ class CallEffects:
             return True
         for entry in called:
             summary = entry.summary
+            if entry.constructor:
+                if entry.constructed is not None:
+                    continue  # the object's fields are tracked on the receiving variable
+                if any(
+                    from_source or any(
+                        (argument := entry.bindings.get(parameter)) is not None and self.flows(argument, names)
+                        for parameter in sources
+                    )
+                    for _target, sources, from_source in summary.writes
+                ):
+                    return True
+                continue
             if summary.returns_source:
                 return True
             receiver = self.flow.adapter.call_parts(entry.call, self.source)[1]
-            # a tainted receiver object may hand back state the summary cannot see
-            if receiver is not None and self.flows(receiver, names):
+            if receiver is not None and self._receiver_flows(receiver, summary, names):
+                return True
+            if receiver is None and summary.state_aware and summary.reads and self._own_state_flows(summary, names):
                 return True
             for parameter in summary.params:
                 argument = entry.bindings.get(parameter)
                 if argument is not None and self.flows(argument, names):
                     return True
         return False
+
+    def _caller_targets(self, entry: _Entry, target: str) -> list[tuple[str, None]]:
+        """Caller-side names for a callee path rooted at a parameter or the receiver."""
+        flow = self.flow
+        adapter = flow.adapter
+        root = path_root(target)
+        suffix = target[len(root):]
+        state_roots = set(adapter.this_names) | set(adapter.receiver_parameters(entry.target))
+        if root in state_roots and entry.constructed is not None:
+            return [(entry.constructed + suffix, None)]
+        argument = entry.bindings.get(root)
+        if argument is not None:
+            path = flow._path(argument, self.source)
+            if path is not None:
+                return [(path + suffix, None)]
+            base = flow.base(argument, self.source)
+            return [(base, None)] if base else []
+        if root in state_roots and adapter.call_parts(entry.call, self.source)[1] is None:
+            # an unqualified call inside the class acts on the caller's own object
+            caller_root = flow._state_root(self.function)
+            if caller_root is None:
+                return []
+            found = [(caller_root + suffix, None)]
+            head = suffix[1:].split(".", 1)[0] if suffix.startswith(".") else ""
+            if head and head in flow.implicit(self.function):
+                found.append((suffix[1:], None))
+            return found
+        return []
+
+    def _receiver_flows(self, receiver: Node, summary: ReturnSummary, names: set[str]) -> bool:
+        """Whether a tainted receiver can hand taint back through this call."""
+        if not summary.state_aware or "" in summary.reads:
+            # without field summaries a tainted receiver object may hand back state the summary cannot see
+            return self.flows(receiver, names)
+        if not summary.reads:
+            return False
+        model = self.model
+        if model.is_source(receiver, self.source) or model.contains(receiver, self.source, names):
+            return True  # the whole object is tainted
+        path = self.flow._path(receiver, self.source)
+        if path is None:
+            return self.flows(receiver, names)
+        return self._reads_hit(path, summary.reads, names)
+
+    @staticmethod
+    def _reads_hit(path: str, reads: frozenset[str], names: set[str]) -> bool:
+        for key in reads:
+            target = path + key
+            for name in names:
+                if name == target or name.startswith(target + ".") or target.startswith(name + "."):
+                    return True
+        return False
+
+    def _own_state_flows(self, summary: ReturnSummary, names: set[str]) -> bool:
+        """An unqualified call reads the caller's own fields (``this.q`` or bare ``q``)."""
+        flow = self.flow
+        root = flow._state_root(self.function)
+        if root is None:
+            return False
+        if "" in summary.reads and (root in names or any(name.startswith(root + ".") for name in names)):
+            return True
+        if self._reads_hit(root, summary.reads, names):
+            return True
+        implicit = flow.implicit(self.function)
+        return any(
+            key.startswith(".") and key[1:].split(".", 1)[0] in implicit
+            and any(name == key[1:] or name.startswith(key[1:] + ".") for name in names)
+            for key in summary.reads
+        )
 
     def _mask(self, ranges: list[tuple[int, int]]) -> bytes:
         key = tuple(sorted(set(ranges)))
@@ -529,10 +764,13 @@ class CallEffects:
         function, flow = self.function, self.flow
         adapter = flow.adapter
         events: list[Step] = [Step(binding.start_byte, binding=binding) for binding in adapter.bindings(function)]
+        resolved_calls = self.entries()
         for call in function.calls:
             name, receiver = adapter.call_parts(call, self.source)
             if receiver is None or name not in adapter.mutators:
                 continue
+            if (call.start_byte, call.end_byte) in resolved_calls:
+                continue  # a resolved user method is described by its own summary
             base = flow.base(receiver, self.source)
             if not base:
                 continue
@@ -544,21 +782,16 @@ class CallEffects:
                     call.start_byte, (path or base,), values,
                 )))
         for entry in self.entries().values():
+            for target in entry.summary.clears:
+                for caller_target, _value_nodes in self._caller_targets(entry, target):
+                    events.append(Step(entry.call.start_byte, binding=Binding(
+                        entry.call.start_byte, (caller_target,), (), strong=True,
+                    )))
             for target, sources, from_source in entry.summary.writes:
-                root = path_root(target)
-                argument = entry.bindings.get(root)
-                if argument is None:
-                    continue
-                path = flow._path(argument, self.source)
-                if path is not None:
-                    caller_target = path + target[len(root):]
-                else:
-                    base = flow.base(argument, self.source)
-                    if not base:
-                        continue
-                    caller_target = base
                 values = tuple(entry.bindings[name] for name in sources if name in entry.bindings)
-                if values or from_source:
+                if not (values or from_source):
+                    continue
+                for caller_target, _value_nodes in self._caller_targets(entry, target):
                     events.append(Step(entry.call.start_byte, binding=Binding(
                         entry.call.start_byte, (caller_target,), values, always=from_source,
                     )))

@@ -866,6 +866,7 @@ _PYTHON_ADAPTER = LanguageAdapter(
     state_pattern=re.compile(r"\b(?:self|cls)\b"),
     this_names=frozenset({"self", "cls"}),
     receiver_parameters=_py_receiver_parameters,
+    state_reads=True,
     path_of=_py_path,
     base_of=_py_base,
     plain_targets=lambda function: frozenset(

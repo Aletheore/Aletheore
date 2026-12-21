@@ -496,6 +496,67 @@ def _java_bindings(function: _Function) -> list[Binding]:
     return found
 
 
+_JAVA_CLASS_TYPES = {"class_declaration", "enum_declaration", "record_declaration", "interface_declaration"}
+
+
+def _java_implicit_fields(function: _Function) -> frozenset[str]:
+    """Instance fields of the enclosing class that bare names refer to inside this method."""
+    owner = function.node.parent
+    while owner is not None and owner.type not in _JAVA_CLASS_TYPES:
+        owner = owner.parent
+    body = owner.child_by_field_name("body") if owner is not None else None
+    if body is None or any(child.type == "modifiers" and "static" in _text(function.source, child).split() for child in function.node.children):
+        return frozenset()
+    fields: set[str] = set()
+    for member in body.named_children:
+        if member.type != "field_declaration":
+            continue
+        modifiers = next((child for child in member.named_children if child.type == "modifiers"), None)
+        if modifiers is not None and "static" in _text(function.source, modifiers).split():
+            continue
+        for declarator in member.children_by_field_name("declarator"):
+            name = declarator.child_by_field_name("name")
+            if name is not None:
+                fields.add(_text(function.source, name))
+    method_body = function.node.child_by_field_name("body")
+    shadowed = set(function.parameters)
+    for node in _walk(method_body) if method_body is not None else ():
+        if node.type in {"variable_declarator", "formal_parameter", "catch_formal_parameter", "inferred_parameters"}:
+            name = node.child_by_field_name("name")
+            if name is not None:
+                shadowed.add(_text(function.source, name))
+    return frozenset(fields - shadowed)
+
+
+def _java_constructor_target(call, function, by_key):
+    if call.type != "object_creation_expression":
+        return None
+    type_node = call.child_by_field_name("type")
+    if type_node is None:
+        return None
+    name = _text(function.source, type_node).split("<", 1)[0].rsplit(".", 1)[-1]
+    arguments = call.child_by_field_name("arguments")
+    count = len(arguments.named_children) if arguments is not None else 0
+    matches = [
+        item for (_path, key), item in by_key.items()
+        if key.rsplit(".", 2)[-2:] == [name, name] and len(item.parameters) == count
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _java_constructed_variable(call, source: bytes):
+    parent = call.parent
+    if parent is None:
+        return None
+    if parent.type == "variable_declarator" and parent.child_by_field_name("value") == call:
+        name = parent.child_by_field_name("name")
+        return _text(source, name) if name is not None else None
+    if parent.type == "assignment_expression" and parent.child_by_field_name("right") == call:
+        left = parent.child_by_field_name("left")
+        return _java_path(left, source) if left is not None else None
+    return None
+
+
 _JAVA_ADAPTER = LanguageAdapter(
     language="java",
     walk_scope=_walk_java_scope,
@@ -509,6 +570,10 @@ _JAVA_ADAPTER = LanguageAdapter(
     mutators=_JAVA_MUTATORS,
     state_pattern=re.compile(r"\bthis\b"),
     this_names=frozenset({"this"}),
+    state_reads=True,
+    implicit_fields=_java_implicit_fields,
+    constructor_target=_java_constructor_target,
+    constructed_variable=_java_constructed_variable,
     path_of=_java_path,
     base_of=_java_base,
     plain_targets=lambda function: frozenset(
