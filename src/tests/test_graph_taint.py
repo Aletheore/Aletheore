@@ -5477,6 +5477,8 @@ def test_c_cpp_graph_use_after_free_composes_resolved_helper_summaries(tmp_path,
     "condition && (free(value), 1);",
     "return; release_value(value);",
     "return; free(value);",
+    "if (condition) { return; } release_value(value);",
+    "if (condition) { return; } free(value);",
 ])
 def test_c_cpp_graph_free_summary_ignores_conditional_or_unreachable_helper_calls(
     tmp_path, suffix, language, wrapper_body

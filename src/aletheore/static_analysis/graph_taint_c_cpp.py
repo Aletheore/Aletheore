@@ -572,9 +572,9 @@ def _unconditional_top_level_calls(function: dict) -> tuple:
     if body is None:
         return ()
     calls = []
-    terminal = {
-        "return_statement", "co_return_statement", "throw_statement",
-        "goto_statement", "break_statement", "continue_statement",
+    terminal = {"return_statement", "co_return_statement", "goto_statement"}
+    nested_scopes = {
+        "function_definition", "lambda_expression", "lambda", "class_specifier", "struct_specifier",
     }
     for statement in body.named_children:
         if statement.type == "expression_statement":
@@ -585,7 +585,17 @@ def _unconditional_top_level_calls(function: dict) -> tuple:
                 expression = children[0] if len(children) == 1 else None
             if expression is not None and expression.type == "call_expression":
                 calls.append(expression)
-        if statement.type in terminal:
+        pending = [statement]
+        has_terminal = False
+        while pending:
+            item = pending.pop()
+            if item is not statement and item.type in nested_scopes:
+                continue
+            if item.type in terminal:
+                has_terminal = True
+                break
+            pending.extend(item.named_children)
+        if has_terminal:
             break
     return tuple(calls)
 
