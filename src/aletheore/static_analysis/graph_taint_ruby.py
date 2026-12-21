@@ -17,14 +17,18 @@ from aletheore.static_analysis.graph_taint import (
     _MAX_FLOW_STATES,
     _MAX_PYTHON_FILES,
     _SQL_LITERAL,
-    _contains_identifier,
+    _contains_identifier_base,
     _route_parameter_names,
     _route_functions,
     _text,
     _walk,
 )
+from aletheore.static_analysis.graph_taint_flow import (
+    Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx,
+)
 from aletheore.static_analysis.graph_taint_models import is_html_sanitizer, is_path_sanitizer, request_source_text
 
+_contains_identifier = fx_contains(_contains_identifier_base)
 _RUBY_FUNCTIONS = {"method", "singleton_method"}
 _RUBY_SQL_SINKS = {"execute", "exec_query", "exec_insert", "exec_update", "exec_delete", "select_all", "find_by_sql"}
 _RUBY_HTTP_METHODS = {"get", "post", "get_response"}
@@ -175,16 +179,28 @@ def _ruby_is_template_sink(function: _Function, call, tainted: set[str]) -> bool
     )
 
 
-def _ruby_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None) -> set[str]:
+def _ruby_flows(fx, node, source: bytes, names: set[str]) -> bool:
+    if fx is None:
+        return _ruby_is_source(node, source) or _contains_identifier_base(node, source, names)
+    return fx.flows(node, names)
+
+
+def _ruby_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None, fx=None) -> set[str]:
     names = set(seeds)
-    for assignment in function.assignments:
+    for assignment in fx_steps(function, fx):
         if before_byte is not None and assignment.start_byte >= before_byte:
             break
+        if fx_event(assignment, names, fx):
+            continue
         left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
         if left is None or right is None or left.type != "identifier":
             continue
         name = _text(function.source, left)
-        if _ruby_is_source(right, function.source) or _contains_identifier(right, function.source, names):
+        if assignment.type == "operator_assignment":
+            if _ruby_flows(fx, right, function.source, names):
+                names.add(name)
+            continue
+        if _ruby_flows(fx, right, function.source, names):
             names.add(name)
         else:
             names.discard(name)
@@ -199,18 +215,24 @@ def _ruby_is_html_sanitized(node, source: bytes) -> bool:
     return is_html_sanitizer("ruby", qualified + _ruby_call_name(node, source))
 
 
-def _ruby_html_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None) -> set[str]:
+def _ruby_html_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None, fx=None) -> set[str]:
     names = set(seeds)
-    for assignment in function.assignments:
+    for assignment in fx_steps(function, fx):
         if before_byte is not None and assignment.start_byte >= before_byte:
             break
+        if fx_event(assignment, names, fx):
+            continue
         left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
         if left is None or right is None or left.type != "identifier":
             continue
         name = _text(function.source, left)
+        if assignment.type == "operator_assignment":
+            if _ruby_flows(fx, right, function.source, names):
+                names.add(name)
+            continue
         if _ruby_is_html_sanitized(right, function.source):
             names.discard(name)
-        elif _ruby_is_source(right, function.source) or _contains_identifier(right, function.source, names):
+        elif _ruby_flows(fx, right, function.source, names):
             names.add(name)
         else:
             names.discard(name)
@@ -233,18 +255,24 @@ def _ruby_is_xss_sink(function: _Function, call, tainted: set[str]) -> bool:
     return False
 
 
-def _ruby_path_tainted_names_at(function: _Function, seeds: set[str], before_byte: int) -> set[str]:
+def _ruby_path_tainted_names_at(function: _Function, seeds: set[str], before_byte: int, fx=None) -> set[str]:
     names = set(seeds)
-    for assignment in function.assignments:
+    for assignment in fx_steps(function, fx):
         if assignment.start_byte >= before_byte:
             break
+        if fx_event(assignment, names, fx):
+            continue
         left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
         if left is None or right is None or left.type != "identifier":
             continue
         name = _text(function.source, left)
+        if assignment.type == "operator_assignment":
+            if _ruby_flows(fx, right, function.source, names):
+                names.add(name)
+            continue
         if right.type == "call" and is_path_sanitizer("ruby", _ruby_call_name(right, function.source)):
             names.discard(name)
-        elif _ruby_is_source(right, function.source) or _contains_identifier(right, function.source, names):
+        elif _ruby_flows(fx, right, function.source, names):
             names.add(name)
         else:
             names.discard(name)
@@ -288,6 +316,189 @@ def _ruby_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
     return any(node.type in {"string", "string_content", "interpolation"} and _SQL_LITERAL.search(_text(function.source, node)) for node in _walk(args[0]))
 
 
+# -- return-value and alias flow adapter ---------------------------------------
+
+_RUBY_SCOPE_BOUNDARIES = {"method", "singleton_method", "class", "module", "lambda"}
+_RUBY_MUTATORS = frozenset({
+    "push", "append", "add", "concat", "merge!", "update", "store", "insert", "unshift", "prepend", "set",
+    "replace", "<<",
+})
+_ruby_path = make_path_of({"instance_variable"}, {"identifier", "instance_variable", "self"})
+_ruby_base = make_base_of(
+    {"identifier", "instance_variable", "self"},
+    {"element_reference": "object", "call": "receiver", "parenthesized_statements": None, "argument_list": None},
+    path_of=_ruby_path,
+)
+
+
+def _walk_ruby_scope(node):
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        yield current
+        if current is not node and current.type in _RUBY_SCOPE_BOUNDARIES:
+            continue
+        stack.extend(reversed(current.named_children))
+
+
+def _ruby_call_parts(call, source: bytes):
+    if call.type != "call":
+        return "", None
+    return _ruby_call_name(call, source), call.child_by_field_name("receiver")
+
+
+def _ruby_adapter_arguments(call):
+    positional, keywords = [], {}
+    for argument in _ruby_arguments(call):
+        if argument.type == "pair":
+            key, value = argument.child_by_field_name("key"), argument.child_by_field_name("value")
+            if key is not None and value is not None:
+                keywords[key.text.decode("utf-8", errors="replace").strip(":\"' ")] = value
+        else:
+            positional.append(argument)
+    return positional, keywords
+
+
+def _ruby_return_expressions(function: _Function):
+    body = function.node.child_by_field_name("body")
+    if body is None:
+        return None
+    expressions = []
+    statements = [body]
+    if body.type == "body_statement":
+        if any(child.type in {"rescue", "ensure", "else"} for child in body.named_children):
+            return None
+        statements = [child for child in body.named_children if child.type != "comment"]
+    for node in _walk_ruby_scope(body):
+        if node.type == "return":
+            argument = next(iter(node.named_children), None)
+            if argument is not None:
+                expressions.append(argument.named_children[0] if argument.type == "argument_list" and argument.named_children else argument)
+    if statements:
+        last = statements[-1]
+        if last.type != "return":
+            expressions.append(last)
+    return expressions
+
+
+def _ruby_pattern_names(node, source: bytes) -> list[str]:
+    if node is None:
+        return []
+    if node.type == "identifier":
+        return [_text(source, node)]
+    if node.type in {"left_assignment_list", "destructured_left_assignment", "mlhs", "splat_parameter", "block_parameters", "destructured_parameter"}:
+        names: list[str] = []
+        for child in node.named_children:
+            names.extend(_ruby_pattern_names(child, source))
+        return names
+    return []
+
+
+def _ruby_store_targets(left, source: bytes) -> list[tuple[str, bool]]:
+    if left.type == "identifier":
+        return [(_text(source, left), False)]
+    if left.type == "instance_variable":
+        return [(_text(source, left), True)]
+    base = _ruby_base(left, source)
+    if base and left.type in {"element_reference", "call"}:
+        return [(base, False)]
+    return [(name, False) for name in _ruby_pattern_names(left, source)]
+
+
+def _ruby_bindings(function: _Function) -> list[Binding]:
+    body = function.node.child_by_field_name("body")
+    if body is None:
+        return []
+    source = function.source
+    found: list[Binding] = []
+    for node in _walk_ruby_scope(body):
+        kind = node.type
+        if kind in {"assignment", "operator_assignment"}:
+            left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+            if left is None or right is None:
+                continue
+            if left.type == "identifier":
+                continue
+            targets = _ruby_store_targets(left, source)
+            if targets:
+                found.append(Binding(
+                    node.start_byte, tuple(name for name, _ in targets), (right,),
+                    strong=kind == "assignment" and len(targets) == 1 and targets[0][1],
+                ))
+        elif kind == "binary":
+            operator = node.child_by_field_name("operator")
+            left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+            if operator is not None and _text(source, operator) == "<<" and left is not None and right is not None:
+                base = _ruby_base(left, source)
+                if base:
+                    found.append(Binding(node.start_byte, (base,), (right,)))
+        elif kind == "for":
+            pattern, value = node.child_by_field_name("pattern"), node.child_by_field_name("value")
+            if pattern is not None and value is not None:
+                names = _ruby_pattern_names(pattern, source)
+                iterable = value.named_children[0] if value.type == "in" and value.named_children else value
+                if names:
+                    found.append(Binding(node.start_byte, tuple(names), (iterable,)))
+        elif kind == "call":
+            block = node.child_by_field_name("block")
+            parameters = block.child_by_field_name("parameters") if block is not None else None
+            if parameters is not None:
+                names = _ruby_pattern_names(parameters, source)
+                receiver = node.child_by_field_name("receiver")
+                values = (receiver,) if receiver is not None else tuple(_ruby_arguments(node))
+                if names and values:
+                    found.append(Binding(block.start_byte, tuple(names), values))
+    return found
+
+
+def _ruby_plain_targets(function: _Function) -> frozenset[str]:
+    return frozenset(
+        _text(function.source, left)
+        for item in function.assignments
+        if item.type == "assignment" and (left := item.child_by_field_name("left")) is not None and left.type == "identifier"
+    )
+
+
+def _ruby_resolve(edge: CallEdge, by_key: dict):
+    target = by_key.get((edge.callee_file, edge.callee))
+    if target is None:
+        matches = [item for (path, name), item in by_key.items() if path == edge.callee_file and name.rsplit(".", 1)[-1] == edge.callee.rsplit(".", 1)[-1]]
+        target = matches[0] if len(matches) == 1 else None
+    return target
+
+
+_RUBY_ADAPTER = LanguageAdapter(
+    language="ruby",
+    walk_scope=_walk_ruby_scope,
+    return_expressions=_ruby_return_expressions,
+    arguments=lambda call, source: _ruby_adapter_arguments(call),
+    edge_call=lambda function, edge: _ruby_edge_call(function, edge),
+    bindings=_ruby_bindings,
+    call_parts=_ruby_call_parts,
+    path_types=frozenset({"instance_variable"}),
+    identifier_types=frozenset({"identifier", "instance_variable"}),
+    mutators=_RUBY_MUTATORS,
+    state_pattern=re.compile(r"@\w+|\bself\b"),
+    this_names=frozenset({"self"}),
+    path_of=_ruby_path,
+    base_of=_ruby_base,
+    resolve_target=_ruby_resolve,
+    plain_targets=_ruby_plain_targets,
+)
+
+
+def _ruby_path_clean(node, source: bytes) -> bool:
+    return node.type == "call" and is_path_sanitizer("ruby", _ruby_call_name(node, source))
+
+
+def _ruby_models() -> dict[str, ClassModel]:
+    return {
+        "general": ClassModel("general", _ruby_tainted_names_at, _ruby_is_source, _contains_identifier_base, lambda node, source: False),
+        "html": ClassModel("html", _ruby_html_tainted_names_at, _ruby_is_source, _contains_identifier_base, _ruby_is_html_sanitized),
+        "path": ClassModel("path", _ruby_path_tainted_names_at, _ruby_is_source, _contains_identifier_base, _ruby_path_clean),
+    }
+
+
 def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, endpoints: list[dict]) -> tuple[list[dict], list[dict]]:
     if call_graph is None:
         return [], [{"reason": "Aletheore call graph is unavailable for Ruby graph-taint analysis"}]
@@ -301,6 +512,8 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
     outgoing: dict[tuple[str, str], list[CallEdge]] = {}
     for edge in edges:
         outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
+    models = _ruby_models()
+    flow = Flow(_RUBY_ADAPTER, unique, outgoing, models)
     findings: list[dict] = []
     seen = set()
     states_seen = set()
@@ -308,30 +521,39 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
         body = root.node.child_by_field_name("body")
         sources = [node for node in _walk(body) if node.type in {"call", "element_reference", "identifier", "call_with_block"} and _ruby_is_source(node, root.source)] if body is not None else []
         route_params = _route_parameter_names(root, endpoints)
-        if not sources and not route_params:
+        returned_sources = flow.returned_sources(root)
+        if not sources and not route_params and not returned_sources:
             continue
         source_line = min((node.start_point[0] + 1 for node in sources), default=root.line)
+        flow_source_file = root.path
+        if not sources and not route_params and returned_sources:
+            flow_source_file = returned_sources[0].source_file or root.path
+            source_line = returned_sources[0].source_line or root.line
         pending: list[tuple[_Function, frozenset[str], frozenset[str], tuple[dict, ...]]] = [
             (root, frozenset(route_params), frozenset(route_params), ())
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
             current, seed_names, html_seed_names, hops = pending.pop()
+            fx = {name: flow.effects(current, model) for name, model in models.items()}
             state = (current.key, seed_names, html_seed_names, root.path, source_line)
             if state in states_seen:
                 continue
             states_seen.add(state)
             if current.path != root.path or any(hop["file"] != root.path for hop in hops):
                 for sink in current.calls:
-                    tainted = _ruby_tainted_names_at(current, set(seed_names), sink.start_byte)
-                    html_tainted = _ruby_html_tainted_names_at(current, set(html_seed_names), sink.start_byte)
-                    sql_flow = _ruby_is_sql_sink(current, sink, tainted)
-                    ssrf_flow = _ruby_is_ssrf_sink(current, sink, tainted)
-                    command_flow = _ruby_is_command_sink(current, sink, tainted)
-                    path_tainted = _ruby_path_tainted_names_at(current, set(seed_names), sink.start_byte)
-                    path_flow = _ruby_is_path_sink(current, sink, path_tainted)
-                    xss_flow = _ruby_is_xss_sink(current, sink, html_tainted)
-                    redirect_flow = _ruby_is_open_redirect_sink(current, sink, tainted)
-                    template_flow = _ruby_is_template_sink(current, sink, tainted)
+                    tainted = _ruby_tainted_names_at(current, set(seed_names), sink.start_byte, fx["general"])
+                    html_tainted = _ruby_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"])
+                    with use_fx(fx["general"]):
+                        sql_flow = _ruby_is_sql_sink(current, sink, tainted)
+                        ssrf_flow = _ruby_is_ssrf_sink(current, sink, tainted)
+                        command_flow = _ruby_is_command_sink(current, sink, tainted)
+                        redirect_flow = _ruby_is_open_redirect_sink(current, sink, tainted)
+                        template_flow = _ruby_is_template_sink(current, sink, tainted)
+                    path_tainted = _ruby_path_tainted_names_at(current, set(seed_names), sink.start_byte, fx["path"])
+                    with use_fx(fx["path"]):
+                        path_flow = _ruby_is_path_sink(current, sink, path_tainted)
+                    with use_fx(fx["html"]):
+                        xss_flow = _ruby_is_xss_sink(current, sink, html_tainted)
                     if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow:
                         continue
                     line = sink.start_point[0] + 1
@@ -372,30 +594,19 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                             if redirect_flow else "Request-derived Ruby input reaches dynamic template source through Aletheore's resolved cross-file call graph; keep template source static and pass untrusted values as context data."
                             if template_flow else "Request-derived Ruby input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
                         ),
-                        "flow_source": {"file": root.path, "line": source_line}, "flow_hops": list(hops),
+                        "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
                     })
             for edge in outgoing.get(current.key, ()):
-                target = unique.get((edge.callee_file, edge.callee))
-                if target is None:
-                    matches = [item for (path, name), item in unique.items() if path == edge.callee_file and name.rsplit(".", 1)[-1] == edge.callee.rsplit(".", 1)[-1]]
-                    target = matches[0] if len(matches) == 1 else None
+                target = _ruby_resolve(edge, unique)
                 if target is None or target.line != edge.callee_line:
                     continue
                 call = _ruby_edge_call(current, edge)
                 if call is None:
                     continue
-                args = _ruby_arguments(call)
-                tainted = _ruby_tainted_names_at(current, set(seed_names), call.start_byte)
-                html_tainted = _ruby_html_tainted_names_at(current, set(html_seed_names), call.start_byte)
-                transferred = {
-                    parameter for index, parameter in enumerate(target.parameters)
-                    if index < len(args) and (_ruby_is_source(args[index], current.source) or _contains_identifier(args[index], current.source, tainted))
-                }
-                html_transferred = {
-                    parameter for index, parameter in enumerate(target.parameters)
-                    if index < len(args) and not _ruby_is_html_sanitized(args[index], current.source)
-                    and (_ruby_is_source(args[index], current.source) or _contains_identifier(args[index], current.source, html_tainted))
-                }
+                tainted = _ruby_tainted_names_at(current, set(seed_names), call.start_byte, fx["general"])
+                html_tainted = _ruby_html_tainted_names_at(current, set(html_seed_names), call.start_byte, fx["html"])
+                transferred = flow.transfer(current, call, target, tainted, models["general"])
+                html_transferred = flow.transfer(current, call, target, html_tainted, models["html"])
                 if transferred:
                     pending.append((target, frozenset(transferred), frozenset(html_transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
         if len(states_seen) >= _MAX_FLOW_STATES:

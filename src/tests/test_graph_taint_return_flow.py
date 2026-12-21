@@ -17,6 +17,7 @@ from aletheore.static_analysis.graph_taint_java import find_java_graph_sql_candi
 from aletheore.static_analysis.graph_taint_javascript import find_javascript_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_kotlin import find_kotlin_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_php import find_php_graph_sql_candidates
+from aletheore.static_analysis.graph_taint_ruby import find_ruby_graph_sql_candidates
 
 
 def _write(root: Path, files: dict[str, str]) -> Path:
@@ -860,3 +861,91 @@ def test_php_this_property_store_alias(tmp_path):
     )
     assert skipped == []
     assert {finding["rule_id"] for finding in findings} == {PHP_SQL}
+
+
+# =============================== Ruby ==========================================
+
+RB_SQL = "ruby-graph-cross-file-sql-injection"
+RB_DB = (
+    "class Db\n  def self.run(value)\n"
+    '    conn.execute("SELECT * FROM items WHERE id=" + value)\n  end\nend\n'
+)
+
+
+def _ruby(tmp_path: Path, body: str, util: str, params: str = "item_id") -> set[str]:
+    repo = _write(tmp_path, {
+        "controller.rb": f"class Controller\n  def handler({params})\n    {body}\n  end\nend\n",
+        "util.rb": util,
+        "db.rb": RB_DB,
+    })
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/items/{item_id}"}],
+    )
+    assert skipped == []
+    return {finding["rule_id"] for finding in findings}
+
+
+def test_ruby_implicit_return_helper_reading_request_params_taints_the_caller(tmp_path):
+    rules = _ruby(
+        tmp_path, "id = Util.read_id\n    Db.run(id)",
+        "class Util\n  def self.read_id\n    params[:id]\n  end\nend\n",
+        params="",
+    )
+    assert rules == {RB_SQL}
+
+
+def test_ruby_implicit_return_passthrough_chain(tmp_path):
+    rules = _ruby(
+        tmp_path, "Db.run(Util.outer(item_id))",
+        "class Util\n  def self.inner(v)\n    v.strip\n  end\n  def self.outer(v)\n    inner(v)\n  end\nend\n",
+    )
+    assert rules == {RB_SQL}
+
+
+def test_ruby_helper_that_ignores_its_argument_stays_clean(tmp_path):
+    rules = _ruby(
+        tmp_path, "Db.run(Util.table(item_id))",
+        "class Util\n  def self.table(v)\n    'items'\n  end\nend\n",
+    )
+    assert rules == set()
+
+
+def test_ruby_explicit_return_in_a_branch_is_summarized(tmp_path):
+    rules = _ruby(
+        tmp_path, "Db.run(Util.pick(item_id, true))",
+        "class Util\n  def self.pick(v, flag)\n    return v if flag\n    'items'\n  end\nend\n",
+    )
+    assert rules == {RB_SQL}
+
+
+def test_ruby_shovel_push_and_block_parameter_aliases(tmp_path):
+    rules = _ruby(
+        tmp_path, "ids = []\n    ids << item_id\n    ids.each { |id| Db.run(id) }",
+        "class Util\nend\n",
+    )
+    assert rules == {RB_SQL}
+
+
+def test_ruby_instance_variable_alias(tmp_path):
+    rules = _ruby(
+        tmp_path, "@q = item_id\n    Db.run(@q)",
+        "class Util\nend\n",
+    )
+    assert rules == {RB_SQL}
+
+
+def test_ruby_helper_mutating_a_collection_argument_taints_it(tmp_path):
+    rules = _ruby(
+        tmp_path, "out = []\n    Util.fill(out, item_id)\n    Db.run(out.first)",
+        "class Util\n  def self.fill(out, v)\n    out << v\n  end\nend\n",
+    )
+    assert rules == {RB_SQL}
+
+
+def test_ruby_operator_assignment_keeps_taint(tmp_path):
+    rules = _ruby(
+        tmp_path, "q = item_id\n    q += 'x'\n    Db.run(q)",
+        "class Util\nend\n",
+    )
+    assert rules == {RB_SQL}

@@ -493,7 +493,7 @@ class CallEffects:
         return cached
 
     def _path_hit(self, node: Node, source: bytes, names: set[str]) -> bool:
-        paths = [name for name in names if "." in name]
+        paths = [name for name in names if "." in name or name.startswith("@")]
         bases = {path_root(name) for name in paths}
         if not paths:
             return False
