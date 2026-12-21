@@ -1352,12 +1352,54 @@ def _parse_julia_manifest_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
+def _parse_renv_lock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+    """Read CRAN package pins from an R project's ``renv.lock``.
+
+    OSV.dev's ecosystem name for R packages from CRAN is ``"CRAN"``. Only
+    packages installed from the CRAN repository are returned: GitHub, local
+    and other remote sources have no CRAN version to look up, and
+    Bioconductor is a separate OSV ecosystem, so those are skipped for now.
+    """
+    lock_file = repo_path / "renv.lock"
+    if not lock_file.exists():
+        return []
+    try:
+        data = json.loads(lock_file.read_text(encoding="utf-8", errors="ignore"))
+    except json.JSONDecodeError:
+        return []
+    packages = data.get("Packages") if isinstance(data, dict) else None
+    if not isinstance(packages, dict):
+        return []
+    pins: list[tuple[str, str, str]] = []
+    seen: set[tuple[str, str, str]] = set()
+    for package in packages.values():
+        if not isinstance(package, dict):
+            continue
+        name = package.get("Package")
+        version = package.get("Version")
+        if (
+            package.get("Source") != "Repository"
+            or package.get("Repository") != "CRAN"
+            or not isinstance(name, str)
+            or not name
+            or not isinstance(version, str)
+            or not version
+        ):
+            continue
+        pin = (name, version, "CRAN")
+        if pin not in seen:
+            seen.add(pin)
+            pins.append(pin)
+    return pins
+
+
 def _pin_parsers():
     return (
         _parse_python_pins, _parse_npm_pins, _parse_go_pins, _parse_cargo_pins, _parse_maven_pins,
         _parse_gemfile_lock_pins, _parse_composer_pins, _parse_nuget_pins, _parse_gradle_pins,
         _parse_swift_package_resolved_pins, _parse_mix_lock_pins, _parse_pubspec_lock_pins,
         _parse_julia_manifest_pins,
+        _parse_renv_lock_pins,
     )
 
 

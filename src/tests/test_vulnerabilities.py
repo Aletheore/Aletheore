@@ -1997,7 +1997,7 @@ def test_parse_npm_pins_falls_back_to_package_json_when_the_lockfile_has_no_pins
 
 
 @pytest.mark.parametrize(
-    "lockfile", ["pnpm-lock.yaml", "yarn.lock", "bun.lock", "pubspec.lock", "Manifest.toml"]
+    "lockfile", ["pnpm-lock.yaml", "yarn.lock", "bun.lock", "pubspec.lock", "Manifest.toml", "renv.lock"]
 )
 def test_a_directory_with_only_a_lockfile_is_a_manifest_directory(tmp_path, lockfile):
     from aletheore.manifests import (
@@ -2242,6 +2242,44 @@ def test_parse_julia_manifest_pins_malformed_returns_empty(tmp_path):
     (tmp_path / "Project.toml").write_text('name = "Example"\n')
     (tmp_path / "Manifest.toml").write_text('manifest_format = "2.0"\n[[deps.Example]\nversion = ')
     assert _parse_julia_manifest_pins(tmp_path) == []
+
+
+def test_parse_renv_lock_pins_reads_cran_and_skips_other_sources(tmp_path):
+    from aletheore.vulnerabilities import collect_pins
+
+    (tmp_path / "renv.lock").write_text(
+        json.dumps(
+            {
+                "R": {
+                    "Version": "4.4.1",
+                    "Repositories": [{"Name": "CRAN", "URL": "https://cloud.r-project.org"}],
+                },
+                "Packages": {
+                    "R6": {"Package": "R6", "Version": "2.5.1", "Source": "Repository", "Repository": "CRAN"},
+                    "jsonlite": {
+                        "Package": "jsonlite", "Version": "1.8.8", "Source": "Repository", "Repository": "CRAN",
+                    },
+                    "mypkg": {"Package": "mypkg", "Version": "0.1.0", "Source": "GitHub", "RemoteUsername": "me"},
+                    "localpkg": {"Package": "localpkg", "Version": "0.0.1", "Source": "Local"},
+                    "BiocGenerics": {"Package": "BiocGenerics", "Version": "0.50.0", "Source": "Bioconductor"},
+                    "internal": {"Package": "internal", "Version": "1.0.0", "Source": "Repository", "Repository": "MyRepo"},
+                },
+            }
+        )
+    )
+
+    pins, _, _ = collect_pins(tmp_path)
+    assert pins == [("R6", "2.5.1", "CRAN"), ("jsonlite", "1.8.8", "CRAN")]
+
+
+@pytest.mark.parametrize(
+    "content", ["not json {", "[]", '{"Packages": []}', '{"Packages": {"R6": "2.5.1"}}']
+)
+def test_parse_renv_lock_pins_malformed_returns_empty(tmp_path, content):
+    from aletheore.vulnerabilities import _parse_renv_lock_pins
+
+    (tmp_path / "renv.lock").write_text(content)
+    assert _parse_renv_lock_pins(tmp_path) == []
 
 
 def test_a_package_json_with_malformed_dependency_sections_does_not_abort(tmp_path):
