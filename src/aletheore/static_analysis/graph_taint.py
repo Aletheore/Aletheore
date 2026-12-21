@@ -164,6 +164,21 @@ def _is_request_source(node: Node, source: bytes) -> bool:
     return request_source_text("python", _text(source, node))
 
 
+def _taint_binding_name(node: Node, source: bytes) -> str | None:
+    """Return a stable local or explicit field name across supported tree-sitter grammars."""
+    if node.type in {
+        "identifier", "simple_identifier", "attribute", "member_expression", "field_access",
+        "member_access_expression", "selector_expression", "field_expression",
+        "nullsafe_member_access_expression", "navigation_expression",
+        "directly_assignable_expression", "instance_variable", "variable_name",
+    }:
+        name = _text(source, node)
+        return name.lstrip("$") if node.type in {
+            "variable_name", "member_access_expression", "nullsafe_member_access_expression",
+        } else name
+    return None
+
+
 def _contains_identifier_base(node: Node, source: bytes, names: set[str]) -> bool:
     return any(current.type == "identifier" and _text(source, current) in names for current in _walk(node))
 

@@ -12,6 +12,7 @@ from aletheore.safe_io import read_bytes_or_none
 from aletheore.scanner.graph import GO_LANGUAGE, _iter_source_files
 from aletheore.static_analysis.graph_taint import (
     trusted_call_edges,
+    _taint_binding_name,
     _Function,
     _MAX_AST_NODES_PER_FILE,
     _MAX_CALL_EDGES,

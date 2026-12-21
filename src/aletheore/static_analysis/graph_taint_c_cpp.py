@@ -967,6 +967,36 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
     repo_by_key = {key: value["fn"] for key, value in unique.items()}
     for value in unique.values():
         value["repo_by_key"] = repo_by_key
+    numeric_validators_by_caller: dict[tuple[str, str], set[tuple[str, int, int]]] = {}
+    local_definitions_by_name: dict[tuple[str, str], list[dict]] = {}
+    for (file_path, name), definitions in functions.items():
+        local_definitions_by_name.setdefault((file_path, name.rsplit(".", 1)[-1]), []).extend(definitions)
+    for caller in unique.values():
+        caller_key = (caller["path"], caller["name"])
+        for call in caller["calls"]:
+            callee_name = _call_name(call, caller["source"])
+            local_definitions = local_definitions_by_name.get((caller["path"], callee_name), [])
+            if len(local_definitions) == 1 and _proven_digit_validator(local_definitions[0]):
+                function_node = call.child_by_field_name("function")
+                callee_column = function_node.start_point[1] if function_node is not None else call.start_point[1]
+                numeric_validators_by_caller.setdefault(caller_key, set()).add(
+                    (callee_name, call.start_point[0] + 1, callee_column)
+                )
+    for edge in edges:
+        definitions = functions.get((edge.callee_file, edge.callee), ())
+        target_definitions = [item for item in definitions if item["line"] == edge.callee_line]
+        if len(target_definitions) != 1 or not _proven_digit_validator(target_definitions[0]):
+            continue
+        caller_key = (edge.caller_file, edge.caller)
+        caller = unique.get(caller_key)
+        call = _edge_call(caller, edge) if caller is not None else None
+        if call is None:
+            continue
+        function_node = call.child_by_field_name("function")
+        callee_column = function_node.start_point[1] if function_node is not None else call.start_point[1]
+        numeric_validators_by_caller.setdefault(caller_key, set()).add(
+            (edge.callee.rsplit(".", 1)[-1], call.start_point[0] + 1, callee_column)
+        )
     models = {"general": _c_model(unique)}
     model = models["general"]
     by_fn = {value["fn"].key: value["fn"] for value in unique.values()}
@@ -981,7 +1011,7 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
     for (path, _name), roots in unique.items():
         root = roots
         seeds, source_line = _source_buffers(root)
-        root_numeric_validators = numeric_validators if _source_is_nul_terminated(root) else set()
+        root_has_nul_terminated_source = _source_is_nul_terminated(root)
         returned_sources = flow.returned_sources(root["fn"])
         flow_source_file = root["path"]
         if not seeds and source_line is None:
@@ -999,9 +1029,10 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
             states_seen.add(state)
             if current is root or current["path"] != root["path"] or hops:
                 for sink in current["calls"]:
-                    tainted = _tainted_names(
-                        current, set(tainted_names), sink.start_byte, root_numeric_validators, fx
-                    )
+                    numeric_validators = numeric_validators_by_caller.get(
+                        (current["path"], current["name"]), set()
+                    ) if root_has_nul_terminated_source else set()
+                    tainted = _tainted_names(current, set(tainted_names), sink.start_byte, numeric_validators, fx)
                     with use_fx(fx):
                         vulnerable, cwe = _sink_tainted(current, sink, tainted)
                         ssrf = _ssrf_sink_tainted(current, sink, tainted)

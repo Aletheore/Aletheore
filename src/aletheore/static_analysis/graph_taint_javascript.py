@@ -638,7 +638,8 @@ _JAVASCRIPT_ADAPTER = LanguageAdapter(
     path_of=_js_path,
     base_of=_js_base,
     plain_targets=lambda function: frozenset(
-        _text(function.source, left) for _item, left, _right in _js_assignments(function) if left is not None
+        _text(function.source, left) for _item, left, _right in _js_assignments(function)
+        if left is not None and left.type == "identifier"
     ),
 )
 
@@ -705,11 +706,14 @@ def find_javascript_graph_sql_candidates(
         seeds = route_parameters | framework_parameters
         sources = [node for node in _walk_js_scope(root_body) if node.type in {"call_expression", "member_expression", "subscript_expression"} and _js_is_source(node, root.source)] if root_body is not None else []
         returned_sources = flow.returned_sources(root)
-        if not sources and not route_parameters and not returned_sources:
+        if not sources and not route_parameters and not framework_parameters and not returned_sources:
             continue
-        source_line = min((node.start_point[0] + 1 for node in sources), default=root.line)
+        source_line = min(
+            (node.start_point[0] + 1 for node in sources),
+            default=min(framework_source_lines, default=root.line),
+        )
         flow_source_file = root.path
-        if not sources and not route_parameters and returned_sources:
+        if not sources and not route_parameters and not framework_parameters and returned_sources:
             flow_source_file = returned_sources[0].source_file or root.path
             source_line = returned_sources[0].source_line or root.line
         pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [

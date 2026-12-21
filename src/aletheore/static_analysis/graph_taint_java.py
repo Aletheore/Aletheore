@@ -12,6 +12,7 @@ from aletheore.safe_io import read_bytes_or_none
 from aletheore.scanner.graph import JAVA_LANGUAGE, _iter_source_files
 from aletheore.static_analysis.graph_taint import (
     trusted_call_edges,
+    _taint_binding_name,
     _Function,
     _MAX_AST_NODES_PER_FILE,
     _MAX_CALL_EDGES,
@@ -25,7 +26,7 @@ from aletheore.static_analysis.graph_taint import (
     _walk,
 )
 from aletheore.static_analysis.graph_taint_flow import (
-    Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx, type_name, constructor_suffix, pick_constructor,
+    Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_flows, fx_steps, make_base_of, make_path_of, use_fx, type_name, constructor_suffix, pick_constructor,
 )
 from aletheore.static_analysis.graph_taint_models import (
     is_html_sanitizer, is_ldap_filter_sanitizer, is_numeric_sanitizer, is_path_sanitizer, request_source_text,
@@ -627,11 +628,60 @@ def _java_path_clean(node, source: bytes) -> bool:
     return node.type == "method_invocation" and is_path_sanitizer("java", _java_call_name(node, source))
 
 
+def _java_ldap_is_sanitized(node, source: bytes) -> bool:
+    if node is None or node.type != "method_invocation":
+        return False
+    receiver = _text(source, node.child_by_field_name("object"))
+    name = _java_call_name(node, source)
+    return is_ldap_filter_sanitizer("java", f"{receiver}.{name}" if receiver else name)
+
+
+def _java_ldap_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None, fx=None) -> set[str]:
+    names = set(seeds)
+    for assignment in fx_steps(function, fx):
+        if before_byte is not None and assignment.start_byte >= before_byte:
+            break
+        if fx_event(assignment, names, fx):
+            continue
+        items = [assignment] if assignment.type == "assignment_expression" else [
+            item for item in _walk(assignment) if item.type == "variable_declarator"
+        ]
+        for item in items:
+            left = item.child_by_field_name("left") if item.type == "assignment_expression" else item.child_by_field_name("name")
+            right = item.child_by_field_name("right") if item.type == "assignment_expression" else item.child_by_field_name("value")
+            name = _taint_binding_name(left, function.source) if left is not None else None
+            if name is None or right is None:
+                continue
+            if _java_ldap_is_sanitized(right, function.source):
+                names.discard(name)
+            elif fx_flows(fx, right, function.source, names, _java_is_source, _contains_identifier):
+                names.add(name)
+            else:
+                names.discard(name)
+    return names
+
+
+def _java_ldap_sink(function: _Function, call, tainted: set[str]) -> bool:
+    if call.type != "method_invocation" or _java_call_name(call, function.source).casefold() != "search":
+        return False
+    receiver = _text(function.source, call.child_by_field_name("object")).casefold()
+    if not any(name in receiver for name in ("context", "dircontext", "ldaptemplate")):
+        return False
+    arguments = _java_arguments(call, function.source)
+    if len(arguments) < 2:
+        return False
+    expression = arguments[1]
+    return not _java_ldap_is_sanitized(expression, function.source) and (
+        _java_is_source(expression, function.source) or _contains_identifier(expression, function.source, tainted)
+    )
+
+
 def _java_models() -> dict[str, ClassModel]:
     return {
         "general": ClassModel("general", _java_tainted_names_at, _java_is_source, _contains_identifier_base, _java_is_sanitized),
         "html": ClassModel("html", _java_html_tainted_names_at, _java_is_source, _contains_identifier_base, _java_is_html_sanitized),
         "path": ClassModel("path", _java_path_tainted_names_at, _java_is_source, _contains_identifier_base, _java_path_clean),
+        "ldap": ClassModel("ldap", _java_ldap_tainted_names_at, _java_is_source, _contains_identifier_base, _java_ldap_is_sanitized),
     }
 
 
@@ -694,12 +744,15 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         redirect_flow = _java_open_redirect_sink(current, sink, names)
                         template_flow = _java_template_sink(current, sink, names)
                         jndi_flow = _java_jndi_sink(current, sink, names)
+                    ldap_names = _java_ldap_tainted_names_at(current, set(seed_names), sink.start_byte, fx["ldap"])
+                    with use_fx(fx["ldap"]):
+                        ldap_flow = _java_ldap_sink(current, sink, ldap_names)
                     path_names = _java_path_tainted_names_at(current, set(seed_names), sink.start_byte, fx["path"])
                     with use_fx(fx["path"]):
                         path_flow = _java_path_traversal_sink(current, sink, path_names)
                     with use_fx(fx["html"]):
                         xss_flow = _java_is_xss_sink(current, sink, html_names)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow and not jndi_flow:
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow and not jndi_flow and not ldap_flow:
                         continue
                     line = sink.start_point[0] + 1
                     rule_id = (

@@ -686,7 +686,10 @@ class Flow:
             names = model.names_at(function, {parameter}, end, fx)
             for name in names:
                 root = path_root(name)
-                if root in roots and root != parameter and name != parameter and name not in rebound:
+                # A callee may write through a parameter (``target.value = v``).
+                # Only a rebinding of the parameter itself is local; a nested
+                # access path rooted at that parameter is caller-visible state.
+                if root in roots and name != parameter and name not in rebound:
                     sources, from_source = collected.get(name, (set(), False))
                     collected[name] = (sources | {parameter}, from_source)
                 elif state_root is not None and root in implicit and root not in function.parameters:
