@@ -899,6 +899,43 @@ def test_pypi_import_inside_route_handler_is_reachability_evidence(tmp_path):
     assert reachability["calls"] == [{"path": "app.py", "line": 3}]
 
 
+@pytest.mark.parametrize("guard", [
+    'if __name__ == "__main__":\n    main()\n',
+    "if '__main__' == __name__:\n    main()\n",
+    'if __name__ == "__main__":\n    raise SystemExit(main())\n',
+    'if __name__ == "__main__":\n    asyncio.run(main())\n',
+])
+def test_pypi_package_calls_follow_python_main_guard_cli_entrypoint(tmp_path, guard):
+    (tmp_path / "app.py").write_text(
+        "import sample_lib.api as api\n"
+        "def main():\n    helper()\n"
+        "def helper():\n    api.parse()\n"
+        + guard,
+        encoding="utf-8",
+    )
+    result = {"findings": [_pypi_finding()]}
+
+    annotate_sca_reachability(result, tmp_path, build_call_graph(tmp_path, ["python"]))
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "package_call_reachable", reachability
+    assert reachability["calls"] == [{"path": "app.py", "line": 5}]
+
+
+def test_pypi_cli_function_without_main_guard_is_not_promoted(tmp_path):
+    (tmp_path / "app.py").write_text(
+        "import sample_lib.api as api\n"
+        "def main():\n    helper()\n"
+        "def helper():\n    api.parse()\n",
+        encoding="utf-8",
+    )
+    result = {"findings": [_pypi_finding()]}
+
+    annotate_sca_reachability(result, tmp_path, build_call_graph(tmp_path, ["python"]))
+
+    assert result["findings"][0]["reachability"]["status"] == "unknown"
+
+
 def test_pypi_function_local_import_reassigned_before_call_stays_unknown(tmp_path):
     (tmp_path / "app.py").write_text(
         "def handler(request):\n    import sample_lib.api as api\n"

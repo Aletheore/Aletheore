@@ -3959,3 +3959,15 @@ symbol or prove that a reachable package call triggers it.
   regex-constructor regressions). Ruff F checks and `git diff --check` pass. The PR's
   hosted matrix was queued at this revision, so hosted cross-platform results
   were not yet available when this entry was written.
+
+### Python CLI entry points in native PyPI reachability (2026-12-21)
+
+- Native PyPI package-call reachability now recognizes functions invoked under
+  an exact module `__main__` guard as CLI roots, including direct `main()`,
+  `SystemExit(main())`, and `asyncio.run(main())`. Root detection reuses the
+  existing Python source parse pass. Calls to an ordinary `main` function with
+  no guarded entrypoint stay unknown when there are no route roots.
+- The SCA advisory remains present in every status; this only adds
+  route-or-CLI call-path evidence and does not prove the advisory-listed
+  vulnerable symbol was called. The SCA reachability and CLI summary suites
+  pass (**102 passed**), with Ruff F checks and `git diff --check` clean.

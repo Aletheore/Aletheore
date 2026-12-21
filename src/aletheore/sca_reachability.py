@@ -221,6 +221,7 @@ def _reachable_import_callers(
     languages: set[str],
     label: str,
     callee_names: dict[tuple[str, int], str] | None = None,
+    cli_entrypoints: set[tuple[str, str]] | None = None,
 ) -> tuple[set[tuple[str, str]], str | None]:
     if graph is None:
         return set(), "Aletheore call graph is unavailable"
@@ -251,8 +252,15 @@ def _reachable_import_callers(
         }
         if len(matches) == 1:
             roots.update(matches)
+    for file_path, function_name in cli_entrypoints or ():
+        matches = {
+            node for node in graph_nodes
+            if node[0] == file_path and re.split(r"[.:]", node[1])[-1] == function_name
+        }
+        if len(matches) == 1:
+            roots.update(matches)
     if not roots:
-        return set(), "No uniquely mapped route handler was found as a graph root"
+        return set(), "No uniquely mapped route handler or CLI entry point was found as a graph root"
     reached = set(roots)
     pending = deque(roots)
     while pending and len(reached) <= _MAX_GRAPH_NODES:
@@ -498,9 +506,35 @@ def _rust_imported_packages(repo_path: Path, package_names: set[str]) -> tuple[l
     return calls, skips, uncertain_packages
 
 
+def _python_cli_roots(root: Node, source: bytes, relative: str) -> set[tuple[str, str]]:
+    """Return module functions called under an exact Python ``__main__`` guard."""
+    guard_pattern = re.compile(
+        r"\s*(?:__name__\s*==\s*['\"]__main__['\"]|['\"]__main__['\"]\s*==\s*__name__)\s*"
+    )
+    roots: set[tuple[str, str]] = set()
+    for statement in root.named_children:
+        if statement.type != "if_statement":
+            continue
+        condition = statement.child_by_field_name("condition")
+        consequence = statement.child_by_field_name("consequence")
+        if condition is None or consequence is None or not guard_pattern.fullmatch(_text(source, condition)):
+            continue
+        pending = [consequence]
+        while pending:
+            item = pending.pop()
+            if item.type in {"function_definition", "async_function_definition", "class_definition", "lambda"}:
+                continue
+            if item.type == "call":
+                function = item.child_by_field_name("function")
+                if function is not None and function.type == "identifier":
+                    roots.add((relative, _text(source, function)))
+            pending.extend(reversed(item.named_children))
+    return roots
+
+
 def _python_imported_packages(
     repo_path: Path, package_names: set[str]
-) -> tuple[list[dict], list[dict], set[str], set[str]]:
+) -> tuple[list[dict], list[dict], set[str], set[str], set[tuple[str, str]]]:
     """Collect direct PyPI package calls only where dist and import roots normalize exactly."""
     from .call_edges.python import _own_names
 
@@ -513,6 +547,7 @@ def _python_imported_packages(
     skips: list[dict] = []
     uncertain_packages: set[str] = set()
     recognized_packages: set[str] = set()
+    cli_entrypoints: set[tuple[str, str]] = set()
     # This iterator is one-shot; the local-module inventory and parse pass both
     # need to see the same repository files.
     source_paths = list(_iter_source_files(repo_path))
@@ -544,6 +579,7 @@ def _python_imported_packages(
         if tree.root_node.has_error:
             skips.append({"path": relative, "reason": "Python source did not parse cleanly"})
             continue
+        cli_entrypoints.update(_python_cli_roots(tree.root_node, source, relative))
 
         bindings: dict[str, str] = {}
         local_names_by_function: dict[int, set[str]] = {}
@@ -721,7 +757,7 @@ def _python_imported_packages(
                 if not under_import:
                     uncertain_packages.add(bindings[_text(source, node)])
             stack.extend(reversed(node.named_children))
-    return calls, skips, uncertain_packages, recognized_packages
+    return calls, skips, uncertain_packages, recognized_packages, cli_entrypoints
 
 
 def _java_imported_packages(
@@ -1948,14 +1984,17 @@ def annotate_sca_reachability(
             finding["package"] for finding in pypi_findings
             if isinstance(finding.get("package"), str)
         }
-        pypi_calls, pypi_skips, pypi_uncertain_packages, pypi_recognized_packages = _python_imported_packages(
+        (pypi_calls, pypi_skips, pypi_uncertain_packages,
+         pypi_recognized_packages, pypi_cli_entrypoints) = _python_imported_packages(
             repo_path, pypi_names
         )
         pypi_reachable, pypi_graph_reason = _reachable_import_callers(
-            call_graph, pypi_calls, endpoints or [], {"python"}, "Python"
+            call_graph, pypi_calls, endpoints or [], {"python"}, "Python",
+            cli_entrypoints=pypi_cli_entrypoints,
         )
     else:
-        pypi_calls, pypi_skips, pypi_uncertain_packages, pypi_recognized_packages = [], [], set(), set()
+        (pypi_calls, pypi_skips, pypi_uncertain_packages,
+         pypi_recognized_packages, pypi_cli_entrypoints) = [], [], set(), set(), set()
         pypi_reachable, pypi_graph_reason = set(), None
 
     maven_findings = [
@@ -2187,13 +2226,13 @@ def annotate_sca_reachability(
                 if reached_calls:
                     finding["reachability"] = {
                         "status": "package_call_reachable",
-                        "basis": "a direct call through an exactly normalized PyPI import root is on an Aletheore route-reachable call path; this does not identify an advisory-vulnerable symbol",
+                        "basis": "a direct call through an exactly normalized PyPI import root is on an Aletheore route- or verified CLI-entrypoint-reachable call path; this does not identify an advisory-vulnerable symbol",
                         "calls": [{"path": call["file"], "line": call["line"]} for call in reached_calls[:10]],
                     }
                 else:
                     finding["reachability"] = {
                         "status": "package_call_unresolved",
-                        "basis": "a direct call through an exactly normalized PyPI import root was found, but no route-reachable graph path was resolved",
+                        "basis": "a direct call through an exactly normalized PyPI import root was found, but no route or verified CLI-entrypoint graph path was resolved",
                         "calls": [{"path": call["file"], "line": call["line"]} for call in matches[:10]],
                     }
             elif matches:
