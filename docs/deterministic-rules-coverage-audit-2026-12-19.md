@@ -3481,3 +3481,18 @@ symbol or prove that a reachable package call triggers it.
 - Equivalent return-value summaries remain to be added to the other native
   language passes, and return/alias propagation beyond direct HTML sanitizer
   wrappers is still incomplete.
+
+### Python and Go graph sanitizer-return summaries (2026-12-21)
+
+- Extended the strict direct-return proof to Python helpers using the shared
+  HTML sanitizer registry and Go helpers using `html.EscapeString` or
+  `template.HTMLEscapeString`. Resolved calls that return an encoded parameter
+  no longer carry XSS taint into a later helper; mixed encoded/raw returns
+  remain tainted.
+- Cross-file positive and mixed-return regressions pass for both languages.
+  The full graph-taint suite passed (**271 passed**); Ruff and `git diff
+  --check` passed.
+- Native HTML sanitizer-return summaries now cover Python, JavaScript/
+  TypeScript, Go, and Java. Equivalent proofs remain for C#, PHP, Ruby, Rust,
+  Kotlin, and Swift; generic return-value and alias propagation are still
+  incomplete.

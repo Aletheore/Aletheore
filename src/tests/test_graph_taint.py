@@ -1138,6 +1138,42 @@ def test_python_graph_keeps_html_escaped_value_quiet_at_unsafe_html_marker(tmp_p
     assert skipped == []
 
 
+def test_python_graph_taint_uses_unique_html_sanitizer_return_summary(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'from db import render\nfrom sanitizer import safe\ndef handler(request):\n    render(safe(request.args.get("name")))\n',
+        'from markupsafe import Markup\ndef render(value):\n    return Markup("<p>" + value + "</p>")\n',
+    )
+    (repo / "sanitizer.py").write_text(
+        'import html\ndef safe(value):\n    return html.escape(value)\n', encoding="utf-8",
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert skipped == []
+    assert findings == []
+
+
+def test_python_graph_taint_keeps_mixed_html_sanitizer_return_tainted(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'from db import render\nfrom sanitizer import safe\ndef handler(request):\n    render(safe(request.args.get("name"), True))\n',
+        'from markupsafe import Markup\ndef render(value):\n    return Markup("<p>" + value + "</p>")\n',
+    )
+    (repo / "sanitizer.py").write_text(
+        'import html\ndef safe(value, trusted):\n'
+        '    if trusted:\n        return html.escape(value)\n'
+        '    return value\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "python-graph-cross-file-reflected-xss"
+
+
 def test_python_graph_xss_is_integrated_into_cli_dataflow_paths(tmp_path):
     repo = _repo(
         tmp_path,
@@ -2199,6 +2235,40 @@ def test_go_graph_taint_keeps_escaped_cross_file_raw_html_quiet(tmp_path, value)
 
     assert skipped == []
     assert findings == []
+
+
+def test_go_graph_taint_uses_unique_html_sanitizer_return_summary(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import ("net/http"; "example.test/app/db")\nfunc Handler(w http.ResponseWriter, r *http.Request) { db.Render(db.Safe(r.URL.Query().Get("name"))) }\n',
+        'import ("html/template"; "html")\nfunc Safe(value string) string { return html.EscapeString(value) }\nfunc Render(name string) template.HTML { return template.HTML("<b>" + name + "</b>") }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/hello"}],
+    )
+
+    assert skipped == []
+    assert findings == []
+
+
+def test_go_graph_taint_keeps_mixed_html_sanitizer_return_tainted(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import ("net/http"; "example.test/app/db")\nfunc Handler(w http.ResponseWriter, r *http.Request) { db.Render(db.Safe(r.URL.Query().Get("name"), true)) }\n',
+        'import ("html/template"; "html")\nfunc Safe(value string, trusted bool) string { if trusted { return html.EscapeString(value) }; return value }\nfunc Render(name string) template.HTML { return template.HTML("<b>" + name + "</b>") }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/hello"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "go-graph-cross-file-reflected-xss"
+    assert finding["path"] == "db/db.go"
 
 
 def test_go_html_escaping_does_not_hide_separate_cross_file_sql_taint(tmp_path):

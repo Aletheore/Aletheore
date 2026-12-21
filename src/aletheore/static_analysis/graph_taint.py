@@ -197,7 +197,12 @@ def _tainted_names_at(function: _Function, seeds: set[str], before_byte: int | N
     return names
 
 
-def _html_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None) -> set[str]:
+def _html_tainted_names_at(
+    function: _Function,
+    seeds: set[str],
+    before_byte: int | None = None,
+    sanitized_call_bytes: frozenset[int] = frozenset(),
+) -> set[str]:
     names = set(seeds)
     for assignment in function.assignments:
         if before_byte is not None and assignment.start_byte >= before_byte:
@@ -206,13 +211,38 @@ def _html_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
         if left is None or right is None or left.type != "identifier":
             continue
         name = _text(function.source, left)
-        if _is_html_sanitized(right, function.source):
+        if _is_html_sanitized(right, function.source) or (
+            right.type == "call" and right.start_byte in sanitized_call_bytes
+        ):
             names.discard(name)
         elif _is_request_source(right, function.source) or _contains_identifier(right, function.source, names):
             names.add(name)
         else:
             names.discard(name)
     return names
+
+
+def _html_sanitized_return_parameters(function: _Function) -> frozenset[str]:
+    """Prove a Python helper always returns a modeled encoder of one parameter."""
+    body = function.node.child_by_field_name("body")
+    if body is None:
+        return frozenset()
+    returns = [node for node in _walk_scope(body) if node.type == "return_statement"]
+    if not returns or any(len(node.named_children) != 1 for node in returns):
+        return frozenset()
+    parameters: set[str] = set()
+    for statement in returns:
+        value = statement.named_children[0]
+        if not _is_html_sanitized(value, function.source):
+            return frozenset()
+        positional, keywords = _call_arguments(value, function.source)
+        if len(positional) != 1 or keywords or positional[0].type != "identifier":
+            return frozenset()
+        parameter = _text(function.source, positional[0])
+        if parameter not in function.parameters:
+            return frozenset()
+        parameters.add(parameter)
+    return frozenset(parameters) if len(parameters) == 1 else frozenset()
 
 
 def _call_nodes(function: _Function) -> list[Node]:
@@ -489,6 +519,32 @@ def _edge_call(function: _Function, edge: CallEdge) -> Node | None:
     return possible[0] if len(possible) == 1 else None
 
 
+def _sanitized_html_calls(
+    function: _Function,
+    outgoing: dict[tuple[str, str], list[CallEdge]],
+    by_key: dict[tuple[str, str], _Function],
+    summaries: dict[tuple[str, str], frozenset[str]],
+) -> frozenset[int]:
+    sanitized: set[int] = set()
+    for edge in outgoing.get(function.key, ()):
+        target_key = (edge.callee_file, edge.callee)
+        target = by_key.get(target_key)
+        returned = summaries.get(target_key, frozenset())
+        if target is None or not returned or target.line != edge.callee_line:
+            continue
+        call = _edge_call(function, edge)
+        if call is None:
+            continue
+        positional, keywords = _call_arguments(call, function.source)
+        if any(
+            parameter in keywords or index < len(positional)
+            for index, parameter in enumerate(target.parameters)
+            if parameter in returned
+        ):
+            sanitized.add(call.start_byte)
+    return frozenset(sanitized)
+
+
 def _route_functions(
     functions: dict[tuple[str, str], list[_Function]], endpoints: list[dict]
 ) -> list[_Function]:
@@ -725,6 +781,11 @@ def find_python_graph_sql_candidates(
     if not functions:
         return [], skips
     by_key = {key: values[0] for key, values in functions.items() if len(values) == 1}
+    html_return_summaries = {
+        key: summary
+        for key, function in by_key.items()
+        if (summary := _html_sanitized_return_parameters(function))
+    }
     outgoing: dict[tuple[str, str], list[CallEdge]] = {}
     for edge in edges:
         outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
@@ -752,6 +813,9 @@ def find_python_graph_sql_candidates(
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
             current, current_names_frozen, html_names_frozen, structured_names_frozen, path = pending.pop()
+            html_sanitized_calls = _sanitized_html_calls(
+                current, outgoing, by_key, html_return_summaries,
+            )
             state = (current.key, current_names_frozen, html_names_frozen, structured_names_frozen, root.path, source_line)
             if state in states_seen:
                 continue
@@ -760,7 +824,9 @@ def find_python_graph_sql_candidates(
             if cross_file:
                 for sink in _call_nodes(current):
                     sink_names = _tainted_names_at(current, set(current_names_frozen), sink.start_byte)
-                    html_names = _html_tainted_names_at(current, set(html_names_frozen), sink.start_byte)
+                    html_names = _html_tainted_names_at(
+                        current, set(html_names_frozen), sink.start_byte, html_sanitized_calls,
+                    )
                     sql_flow = _sql_sink(current, sink, sink_names)
                     ssrf_flow = _ssrf_sink(current, sink, sink_names)
                     command_flow = _command_injection_sink(current, sink, sink_names)
@@ -864,7 +930,9 @@ def find_python_graph_sql_candidates(
                     continue
                 positional, keywords = _call_arguments(call, current.source)
                 call_names = _tainted_names_at(current, set(current_names_frozen), call.start_byte)
-                html_names = _html_tainted_names_at(current, set(html_names_frozen), call.start_byte)
+                html_names = _html_tainted_names_at(
+                    current, set(html_names_frozen), call.start_byte, html_sanitized_calls,
+                )
                 structured_names = _structured_json_names_at(current, set(structured_names_frozen), call.start_byte)
                 transferred = set()
                 html_transferred = set()
@@ -877,7 +945,9 @@ def find_python_graph_sql_candidates(
                         continue
                     if _is_request_source(argument, current.source) or _contains_identifier(argument, current.source, call_names):
                         transferred.add(parameter)
-                    if not _is_html_sanitized(argument, current.source) and (
+                    if not _is_html_sanitized(argument, current.source) and not (
+                        argument.type == "call" and argument.start_byte in html_sanitized_calls
+                    ) and (
                         _is_request_source(argument, current.source) or _contains_identifier(argument, current.source, html_names)
                     ):
                         html_transferred.add(parameter)
