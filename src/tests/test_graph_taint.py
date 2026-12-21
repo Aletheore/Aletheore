@@ -4789,6 +4789,40 @@ def test_cpp_graph_taint_follows_stream_input_to_cross_file_sql_text(tmp_path, r
     assert finding["path"] == "helper.cpp"
 
 
+@pytest.mark.parametrize("read_expression", [
+    "std::cin >> input;",
+    "std::cin >> input >> second;",
+])
+def test_cpp_graph_taint_follows_stream_extraction_to_cross_file_sql_text(tmp_path, read_expression):
+    repo = _c_repo(
+        tmp_path, ".cpp",
+        '#include <iostream>\n#include <string>\nvoid run_query(const char *); '
+        'int main() { std::string input, second; ' + read_expression + ' run_query(input.c_str()); return 0; }\n',
+        '#include <sqlite3.h>\nvoid run_query(const char *sql) { sqlite3_exec(db, sql, 0, 0, 0); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "c-cpp-graph-cross-file-sql-injection"]
+    assert finding["cwe"] == ["CWE-89"]
+    assert finding["path"] == "helper.cpp"
+
+
+def test_cpp_graph_taint_keeps_output_stream_and_integer_shift_quiet(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".cpp",
+        '#include <iostream>\nvoid run_query(const char *); int main() { int value = 8; '
+        'std::cout << value; int shifted = value >> 1; run_query("select 1"); return shifted; }\n',
+        '#include <sqlite3.h>\nvoid run_query(const char *sql) { sqlite3_exec(db, sql, 0, 0, 0); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+
+    assert findings == []
+    assert skipped == []
+
+
 def test_cpp_graph_taint_keeps_fixed_sql_text_with_bound_value_quiet(tmp_path):
     repo = _c_repo(
         tmp_path, ".cpp",

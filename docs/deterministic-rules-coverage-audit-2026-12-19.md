@@ -3637,3 +3637,13 @@ symbol or prove that a reachable package call triggers it.
   The full graph-taint suite passes (**304 passed**); Ruff and
   `git diff --check` pass. This small development corpus is not held-out
   precision evidence.
+
+### Track C++ standard input extraction in native graph taint (2026-12-21)
+
+- C++ `std::cin >> value` and chained extraction previously did not seed the
+  native graph flow, even though `std::getline` and `std::cin.getline` did.
+  The pass now follows extraction from the standard input stream into the
+  extracted variable, including chained `>>` operations.
+- Added cross-file SQL positive cases for single and chained extraction, plus
+  quiet controls for `std::cout` and integer right shift. The focused cases
+  pass; the full graph-taint suite passes (**307 passed**) and Ruff passes.

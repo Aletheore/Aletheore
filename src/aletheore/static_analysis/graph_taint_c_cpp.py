@@ -293,6 +293,23 @@ def _source_buffers(function: dict) -> tuple[set[str], int | None]:
                 output_index = 2
         if output_index < len(args):
             names.update(_text(function["source"], item) for item in _walk(args[output_index]) if item.type == "identifier")
+    for expression in _walk(function["node"].child_by_field_name("body")):
+        if expression.type != "binary_expression" or _text(function["source"], expression.child_by_field_name("operator")) != ">>":
+            continue
+        left = expression.child_by_field_name("left")
+        right = expression.child_by_field_name("right")
+        if left is None or right is None:
+            continue
+        left_text = _text(function["source"], left).strip()
+        input_stream = bool(re.fullmatch(r"(?:std\s*::\s*)?cin", left_text))
+        if left.type == "binary_expression":
+            input_stream = (
+                _text(function["source"], left.child_by_field_name("operator")) == ">>"
+                and bool(re.match(r"^\s*(?:std\s*::\s*)?cin\b", _text(function["source"], left)))
+            )
+        if input_stream:
+            names.update(_text(function["source"], item) for item in _walk(right) if item.type == "identifier")
+            first_line = min(first_line or expression.start_point[0] + 1, expression.start_point[0] + 1)
     for assignment in function["assignments"]:
         right = assignment.child_by_field_name("right") or assignment.child_by_field_name("value")
         if right is None or not _is_external_source(_text(function["source"], right)):
