@@ -1943,7 +1943,7 @@ def _register_dast_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
         max_depth: int = 2,
         headers: dict[str, str] | None = None,
     ) -> str:
-        """Run low-impact DAST checks against an authorized running app using mapped routes."""
+        """Low-impact DAST of a running app, using mapped routes."""
         evidence = read_evidence(repo_path)
         endpoints = evidence["repository"].get("api_endpoints", {}).get("endpoints", [])
         try:

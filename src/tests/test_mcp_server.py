@@ -2803,6 +2803,7 @@ EXEMPT_TOOLS: dict[str, str] = {
     "aletheore_error_handling": "repo-wide error handling summary without a target parameter",
     "aletheore_find_external_skills": "network skill search tool",
     "aletheore_find_skill": "task-description matcher, not a repo target lookup",
+    "aletheore_dast": "live DAST against a base_url (network)",
     "aletheore_healthcheck": "live HTTP healthcheck against a base_url (network)",
     "aletheore_hotspots": "repo-wide hotspots summary without a target parameter",
     "aletheore_index": "builds semantic search index for the repo",
