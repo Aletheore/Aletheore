@@ -4139,11 +4139,11 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   to a `SqlCommand` constructor and later executed through the same local
   command object or an inline `new SqlCommand(...).ExecuteReader()` call.
   Receiver types must resolve to `SqlCommand`, including a bounded local
-  variable alias to that type.
+  variable alias or a declared class field/property of that type.
 - Cross-file route-handler coverage includes unsafe property and constructor
   forms, direct constructor execution, an aliased receiver, a separately bound
   parameter control, a command reassigned to a fixed query before execution,
-  and a custom class with the same method/property names.
+  a typed class field, and a custom class with the same method/property names.
   The adapter keeps those distinctions in its LOW-confidence candidate model;
   custom wrappers, non-local aliases, and held-out precision remain open. The
   complete native graph-taint suite passes (**364 tests**), along with Ruff and

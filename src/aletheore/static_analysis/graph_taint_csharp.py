@@ -343,9 +343,10 @@ def _csharp_is_sql_command_receiver(
     function: _Function, receiver: str, before_byte: int, seen: frozenset[str] = frozenset(),
 ) -> bool:
     """Require a local or parameter declaration whose type is SqlCommand."""
-    if not re.fullmatch(r"[A-Za-z_]\w*", receiver) or receiver in seen:
+    if not re.fullmatch(r"(?:this\.)?[A-Za-z_]\w*", receiver) or receiver in seen:
         return False
     seen = seen | {receiver}
+    receiver_name = receiver.removeprefix("this.")
     params = function.node.child_by_field_name("parameters")
     if params is not None:
         for parameter in params.named_children:
@@ -354,7 +355,7 @@ def _csharp_is_sql_command_receiver(
             if (
                 name is not None
                 and kind is not None
-                and _text(function.source, name) == receiver
+                and _text(function.source, name) == receiver_name
                 and _text(function.source, kind).rsplit(".", 1)[-1] == "SqlCommand"
             ):
                 return True
@@ -370,7 +371,7 @@ def _csharp_is_sql_command_receiver(
             value = declarator.child_by_field_name("initializer") or declarator.child_by_field_name("value")
             if value is None and len(declarator.named_children) > 1:
                 value = declarator.named_children[-1]
-            if name is None or _text(function.source, name) != receiver:
+            if name is None or _text(function.source, name) != receiver_name:
                 continue
             if declared_type is not None and _text(function.source, declared_type).rsplit(".", 1)[-1] == "SqlCommand":
                 return True
@@ -381,6 +382,33 @@ def _csharp_is_sql_command_receiver(
             if value is not None and value.type == "identifier":
                 if _csharp_is_sql_command_receiver(function, _text(function.source, value), item.start_byte, seen):
                     return True
+
+    owner = function.node.parent
+    while owner is not None and owner.type not in _CSHARP_TYPE_NODES:
+        owner = owner.parent
+    body = owner.child_by_field_name("body") if owner is not None else None
+    for member in body.named_children if body is not None else ():
+        if member.type == "field_declaration":
+            declaration = next((node for node in _walk(member) if node.type == "variable_declaration"), None)
+            declared_type = declaration.child_by_field_name("type") if declaration is not None else None
+            if declared_type is None or _text(function.source, declared_type).rsplit(".", 1)[-1] != "SqlCommand":
+                continue
+            if any(
+                (name := node.child_by_field_name("name")) is not None
+                and _text(function.source, name) == receiver_name
+                for node in _walk(declaration) if node.type == "variable_declarator"
+            ):
+                return True
+        if member.type == "property_declaration":
+            name = member.child_by_field_name("name")
+            declared_type = member.child_by_field_name("type")
+            if (
+                name is not None
+                and declared_type is not None
+                and _text(function.source, name) == receiver_name
+                and _text(function.source, declared_type).rsplit(".", 1)[-1] == "SqlCommand"
+            ):
+                return True
     return False
 
 
@@ -453,9 +481,9 @@ def _csharp_sql_command_text_survives_reassignment(function: _Function, receiver
             if left is None:
                 continue
             target = _text(function.source, left).strip()
-            if target == receiver:
+            if target in {receiver, receiver.removeprefix("this.")}:
                 receiver_write = assignment.start_byte
-            elif target == f"{receiver}.CommandText":
+            elif target in {f"{receiver}.CommandText", f"{receiver.removeprefix('this.')}.CommandText"}:
                 command_text_write = assignment.start_byte
     return command_text_write > receiver_write
 
