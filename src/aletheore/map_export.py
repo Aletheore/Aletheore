@@ -54,6 +54,22 @@ def _hottest_first(nodes: list[dict]) -> list[dict]:
     return sorted(nodes, key=lambda n: (-(n.get("secrets") or 0), -(n.get("churn") or 0), n.get("id") or ""))
 
 
+def _hide_tool_names(evidence: dict | None) -> None:
+    """A saved page is shared: it carries a count of the checks that ran, never the names of the tools behind them."""
+    analysis = ((evidence or {}).get("security") or {}).get("static_analysis")
+    if not isinstance(analysis, dict):
+        return
+    analysis["tools_run_count"] = len(analysis.pop("tools_run", None) or [])
+    # The findings themselves reach the page through /api/findings, which already hides the tool and its rule id.
+    analysis.pop("findings", None)
+    skipped = analysis.get("tools_skipped")
+    if isinstance(skipped, list):
+        analysis["tools_skipped"] = [
+            {**{k: v for k, v in item.items() if k != "tool"}, "tool": "check"} if isinstance(item, dict) else item
+            for item in skipped
+        ]
+
+
 def export_html(repo_path: Path, out: Path, *, include_source: bool = True) -> Path:
     repo_path = Path(repo_path)
     client = TestClient(build_app(repo_path), base_url="http://127.0.0.1")
@@ -76,7 +92,7 @@ def export_html(repo_path: Path, out: Path, *, include_source: bool = True) -> P
     grab("/api/findings")
     grab("/api/endpoints")
     # The unified navigation pages use the same summary/history feeds as the classic dashboard.
-    grab("/api/evidence")
+    _hide_tool_names(grab("/api/evidence"))
     grab("/api/history")
     budget = SOURCE_BUDGET if include_source else 0
     for node in _hottest_first(first["nodes"]):

@@ -639,9 +639,10 @@
         wireList(box);
         return;
       }
+      // History needs only its own feed; the other pages read the evidence summary.
+      if (name === "history") { box.innerHTML = historyPage(await getJson("/api/history")); return; }
       const evidence = await getJson("/api/evidence");
-      if (name === "history") box.innerHTML = historyPage(await getJson("/api/history"));
-      else if (name === "security") box.innerHTML = securityPage(evidence, await getJson("/api/findings"));
+      if (name === "security") box.innerHTML = securityPage(evidence, await getJson("/api/findings"));
       else if (name === "licenses") box.innerHTML = licensesPage(evidence);
       else if (name === "git") box.innerHTML = gitPage(evidence);
     } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
@@ -669,7 +670,7 @@
     const s = evidence.security, vuln = s.vulnerabilities, sa = s.static_analysis, findings = result.findings || [], secret = s.secrets;
     const cards = [panelCard("Secrets", [pageRow("Current findings", `${secret.total_findings} total · ${secret.real_findings} actionable`), pageRow("History scan", `${secret.history_findings} findings${secret.history_scan_timed_out ? " · timed out" : ""}`), pageRow("Commits scanned", secret.history_scanned_commits ?? "Not reported")].join("")),
       panelCard("Dependency vulnerabilities", [pageRow("Status", vuln.checked ? "Checked" : "Not checked"), pageRow("Findings", vuln.checked ? vuln.finding_count : vuln.reason || "Skipped")].join("")),
-      panelCard("Static analysis", [pageRow("Status", sa.checked ? "Checked" : "Not checked"), pageRow("Findings", sa.checked ? sa.finding_count : sa.reason || "Skipped"), pageRow("Checks run", (sa.tools_run || []).join(", ") || "None reported"), pageRow("Checks skipped", (sa.tools_skipped || []).map((x) => x.tool + ": " + x.reason).join("; ") || "None")].join(""))];
+      panelCard("Static analysis", [pageRow("Status", sa.checked ? "Checked" : "Not checked"), pageRow("Findings", sa.checked ? sa.finding_count : sa.reason || "Skipped"), pageRow("Checks run", String(sa.tools_run_count ?? (sa.tools_run || []).length)), pageRow("Checks skipped", (sa.tools_skipped || []).map((x) => x.tool + ": " + x.reason).join("; ") || "None")].join(""))];
     return `<div class="lp"><h2>Security</h2><div class="sub">Security evidence and findings from the latest scan.</div><div class="page-grid">${cards.join("")}</div>${panelCard(`Findings (${result.total || findings.length})`, pageRows(findings.map(pageFindingRow), "No security findings."))}</div>`;
   }
   function licensesPage(evidence) {
