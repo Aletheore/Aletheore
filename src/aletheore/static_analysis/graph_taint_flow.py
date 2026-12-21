@@ -732,7 +732,14 @@ class CallEffects:
             if path is not None:
                 return [(path + suffix, None)]
             base = flow.base(argument, self.source)
-            return [(base, None)] if base else []
+            if base:
+                return [(base, None)]
+            if root in state_roots and "" in entry.summary.reads:
+                # a fluent call on a temporary hands the object back: it lives in the variable receiving the result
+                variable = adapter.constructed_variable(entry.call, self.source)
+                if variable:
+                    return [(variable + suffix, None)]
+            return []
         if root in state_roots and adapter.call_parts(entry.call, self.source)[1] is None:
             # an unqualified call inside the class acts on the caller's own object
             caller_root = flow._state_root(self.function)

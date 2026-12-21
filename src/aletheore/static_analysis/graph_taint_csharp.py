@@ -81,6 +81,7 @@ def _csharp_functions(repo_path: Path):
     indexed: dict[tuple[str, str], list[_Function]] = {}
     skipped: list[dict] = []
     parser = Parser(CSHARP_LANGUAGE)
+    class_index: dict[str, list[str]] = {}
     files_seen = 0
     for path in _iter_source_files(repo_path):
         if path.suffix != ".cs":
@@ -102,6 +103,9 @@ def _csharp_functions(repo_path: Path):
             skipped.append({"path": relative, "reason": f"C# AST exceeded its {_MAX_AST_NODES_PER_FILE}-node graph-taint limit"})
             continue
         for node in _walk(tree.root_node):
+            if node.type in _CSHARP_TYPE_NODES:
+                _csharp_index_type(node, source, class_index)
+        for node in _walk(tree.root_node):
             if node.type not in _CSHARP_FUNCTIONS:
                 continue
             body = node.child_by_field_name("body")
@@ -112,6 +116,7 @@ def _csharp_functions(repo_path: Path):
                 tuple(sorted((item for item in scoped if item.type in {"variable_declaration", "assignment_expression"}), key=lambda item: item.start_byte)),
                 tuple(sorted((item for item in scoped if item.type in {"invocation_expression", "object_creation_expression"}), key=lambda item: item.start_byte)),
             )
+            object.__setattr__(fn, "class_index", class_index)  # shared per-load type table
             indexed.setdefault(fn.key, []).append(fn)
     return indexed, skipped
 
@@ -350,7 +355,118 @@ _CSHARP_MUTATORS = frozenset({
     "Add", "AddRange", "Append", "AppendLine", "Insert", "Push", "Enqueue", "TryAdd", "Set", "AddFirst",
     "AddLast", "SetValue",
 })
-_csharp_path = make_path_of({"member_access_expression"}, {"identifier", "this_expression"})
+_CSHARP_TYPE_NODES = {"class_declaration", "struct_declaration", "record_declaration", "record_struct_declaration"}
+
+
+def _csharp_index_type(node, source: bytes, index: dict[str, list[str]]) -> None:
+    """Record primary-constructor parameters (records and C# 12 classes), in order."""
+    name = node.child_by_field_name("name")
+    params = node.child_by_field_name("parameters") or next(
+        (child for child in node.children if child.type == "parameter_list"), None,
+    )
+    if name is None or params is None:
+        return
+    fields = []
+    for parameter in params.named_children:
+        ident = parameter.child_by_field_name("name")
+        fields.append(_text(source, ident) if ident is not None else "")
+    index[_text(source, name)] = fields
+
+
+def _csharp_implicit_fields(function: _Function) -> frozenset[str]:
+    owner = function.node.parent
+    while owner is not None and owner.type not in _CSHARP_TYPE_NODES:
+        owner = owner.parent
+    body = owner.child_by_field_name("body") if owner is not None else None
+    if body is None or any(
+        child.type == "modifier" and _text(function.source, child) == "static" for child in function.node.children
+    ):
+        return frozenset()
+    fields: set[str] = set()
+    for member in body.named_children:
+        modifiers = {_text(function.source, child) for child in member.children if child.type == "modifier"}
+        if "static" in modifiers or "const" in modifiers:
+            continue
+        if member.type == "field_declaration":
+            for item in _walk(member):
+                if item.type == "variable_declarator":
+                    ident = item.child_by_field_name("name")
+                    if ident is not None:
+                        fields.add(_text(function.source, ident))
+        elif member.type == "property_declaration":
+            ident = member.child_by_field_name("name")
+            if ident is not None:
+                fields.add(_text(function.source, ident))
+    primary = _csharp_class_index(function).get(_text(function.source, owner.child_by_field_name("name"))) if owner is not None else None
+    fields.update(name for name in primary or () if name)
+    shadowed = set(function.parameters)
+    method_body = function.node.child_by_field_name("body")
+    for node in _walk(method_body) if method_body is not None else ():
+        if node.type == "variable_declarator":
+            ident = node.child_by_field_name("name")
+            if ident is not None:
+                shadowed.add(_text(function.source, ident))
+    return frozenset(fields - shadowed)
+
+
+def _csharp_class_index(function) -> dict:
+    return getattr(function, "class_index", {})
+
+
+def _csharp_constructor_target(call, function, by_key):
+    if call.type != "object_creation_expression":
+        return None
+    type_node = call.child_by_field_name("type")
+    if type_node is None:
+        return None
+    name = _text(function.source, type_node).split("<", 1)[0].rsplit(".", 1)[-1]
+    arguments = call.child_by_field_name("arguments")
+    count = len(arguments.named_children) if arguments is not None else 0
+    matches = [
+        item for (_path, key), item in by_key.items()
+        if key.rsplit(".", 2)[-2:] == [name, name] and len(item.parameters) == count
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _csharp_constructed_variable(call, source: bytes):
+    parent = call.parent
+    if parent is None:
+        return None
+    if parent.type == "variable_declarator":
+        ident = parent.child_by_field_name("name")
+        return _text(source, ident) if ident is not None else None
+    if parent.type == "equals_value_clause" and parent.parent is not None and parent.parent.type == "variable_declarator":
+        ident = parent.parent.child_by_field_name("name")
+        return _text(source, ident) if ident is not None else None
+    if parent.type == "assignment_expression" and parent.child_by_field_name("right") == call:
+        left = parent.child_by_field_name("left")
+        return _csharp_path(left, source) if left is not None else None
+    return None
+
+
+def _csharp_constructor_fields(call, function) -> dict:
+    if call.type != "object_creation_expression":
+        return {}
+    type_node = call.child_by_field_name("type")
+    index = _csharp_class_index(function)
+    if type_node is None or not index:
+        return {}
+    fields = index.get(_text(function.source, type_node).split("<", 1)[0].rsplit(".", 1)[-1])
+    arguments = call.child_by_field_name("arguments")
+    if not fields or arguments is None:
+        return {}
+    found = {}
+    for position, argument in enumerate(arguments.named_children):
+        label = argument.child_by_field_name("name") if argument.type == "argument" else None
+        value = argument.named_children[-1] if argument.named_children else argument
+        field = _text(function.source, label) if label is not None else (fields[position] if position < len(fields) else "")
+        if field:
+            found[field] = value
+    return found
+
+
+_csharp_path = make_path_of({"member_access_expression"}, {"identifier", "this_expression", "this"})
 _csharp_base = make_base_of(
     {"identifier"},
     {"member_access_expression": "expression", "element_access_expression": "expression",
@@ -392,15 +508,21 @@ def _csharp_adapter_arguments(call):
     return positional, {}
 
 
+def _csharp_returned(node):
+    """The returned expression; ``this`` is an anonymous token in this grammar."""
+    return next((child for child in node.children if child.type not in {"return", "yield", ";", "=>"}), None)
+
+
 def _csharp_return_expressions(function: _Function):
     body = function.node.child_by_field_name("body")
     if body is None:
         return None
     if body.type == "arrow_expression_clause":
-        return [body.named_children[0]] if body.named_children else None
+        value = _csharp_returned(body)
+        return [value] if value is not None else None
     return [
-        node.named_children[0] for node in _walk_csharp_scope(body)
-        if node.type in {"return_statement", "yield_statement"} and node.named_children
+        value for node in _walk_csharp_scope(body)
+        if node.type in {"return_statement", "yield_statement"} and (value := _csharp_returned(node)) is not None
     ]
 
 
@@ -498,10 +620,15 @@ _CSHARP_ADAPTER = LanguageAdapter(
     bindings=_csharp_bindings,
     call_parts=_csharp_call_parts,
     path_types=frozenset({"member_access_expression"}),
-    identifier_types=frozenset({"identifier", "this_expression"}),
+    identifier_types=frozenset({"identifier", "this_expression", "this"}),
     mutators=_CSHARP_MUTATORS,
     state_pattern=re.compile(r"\bthis\b"),
     this_names=frozenset({"this"}),
+    state_reads=True,
+    implicit_fields=_csharp_implicit_fields,
+    constructor_target=_csharp_constructor_target,
+    constructed_variable=_csharp_constructed_variable,
+    constructor_fields=_csharp_constructor_fields,
     path_of=_csharp_path,
     base_of=_csharp_base,
     plain_targets=_csharp_plain_targets,

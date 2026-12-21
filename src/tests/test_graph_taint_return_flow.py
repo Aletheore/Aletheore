@@ -1537,3 +1537,47 @@ def test_kotlin_other_field_overwrite_and_builder(tmp_path):
 def test_kotlin_primary_constructor_properties_carry_the_argument(tmp_path):
     assert _kotlin_box(tmp_path / "a", 'val b = Box(itemId, "x"); Db.run(b.primary())', KT_BOX) == {KT_SQL}
     assert _kotlin_box(tmp_path / "b", 'val b = Box("a", itemId); Db.run(b.primary())', KT_BOX) == set()
+
+
+def _csharp_box(tmp_path: Path, body: str, box: str) -> set[str]:
+    repo = _write(tmp_path, {
+        "Controller.cs": f"class Controller {{ public void Handler([FromRoute] string itemId) {{ {body} }} }}\n",
+        "Box.cs": box,
+        "Db.cs": CS_DB,
+    })
+    findings, skipped = find_csharp_graph_sql_candidates(
+        repo, build_call_graph(repo, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/items/{itemId}"}],
+    )
+    assert skipped == []
+    return {finding["rule_id"] for finding in findings}
+
+
+CS_BOX = (
+    "class Box { private string q; private string t = \"items\"; public string P { get; set; }\n"
+    "  public Box() {}\n  public void Set(string v) { this.q = v; }\n  public void SetBare(string v) { q = v; }\n"
+    "  public string Get() { return q; }\n  public string Table() { return t; }\n"
+    "  public Box With(string v) { this.q = v; return this; }\n  public void Reset() { q = \"x\"; } }\n"
+    "class Pair { private string a; public Pair(string x) { a = x; } public string A() { return a; } public string T() { return \"t\"; } }\n"
+    "record Rec(string Name, string Other);\n"
+)
+
+
+def test_csharp_setter_getter_bare_names_and_this(tmp_path):
+    for setter in ("Set", "SetBare"):
+        rules = _csharp_box(tmp_path / setter, f"var b = new Box(); b.{setter}(itemId); Db.Run(b.Get());", CS_BOX)
+        assert rules == {CS_SQL}, setter
+
+
+def test_csharp_other_field_overwrite_builder_and_property(tmp_path):
+    assert _csharp_box(tmp_path / "a", "var b = new Box(); b.Set(itemId); Db.Run(b.Table());", CS_BOX) == set()
+    assert _csharp_box(tmp_path / "b", "var b = new Box(); b.Set(itemId); b.Reset(); Db.Run(b.Get());", CS_BOX) == set()
+    assert _csharp_box(tmp_path / "c", "var b = new Box().With(itemId); Db.Run(b.Get());", CS_BOX) == {CS_SQL}
+    assert _csharp_box(tmp_path / "d", "var b = new Box(); b.P = itemId; Db.Run(b.P);", CS_BOX) == {CS_SQL}
+
+
+def test_csharp_constructor_and_record_fields(tmp_path):
+    assert _csharp_box(tmp_path / "a", "var p = new Pair(itemId); Db.Run(p.A());", CS_BOX) == {CS_SQL}
+    assert _csharp_box(tmp_path / "b", "var p = new Pair(itemId); Db.Run(p.T());", CS_BOX) == set()
+    assert _csharp_box(tmp_path / "c", "var r = new Rec(itemId, \"x\"); Db.Run(r.Name);", CS_BOX) == {CS_SQL}
+    assert _csharp_box(tmp_path / "d", "var r = new Rec(itemId, \"x\"); Db.Run(r.Other);", CS_BOX) == set()
