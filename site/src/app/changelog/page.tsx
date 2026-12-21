@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
-import { PageHead } from "@/components/site/page-head";
+import { Cta } from "@/components/site/cta";
 import { ChangelogList } from "@/components/site/changelog-list";
+import { Chip, PageHero } from "@/components/site/kit";
+import { changelogEntries } from "@/data/changelog";
 
 export const metadata: Metadata = {
   title: "Changelog",
@@ -10,18 +12,14 @@ export const metadata: Metadata = {
 };
 
 export default function ChangelogPage() {
+  const security = changelogEntries.filter((e) => e.tags.includes("security")).length;
   return (
     <>
-      <PageHead eyebrow="Dated, not curated" title="What changed, including what went wrong.">
-        <p>
-          Customer-facing changes only - not a raw commit log. A security issue is only listed here once the fix is
-          already live, never while it is still open. The &ldquo;Security&rdquo; tab is the same list filtered to
-          those entries - nothing here is written only for that tab and left out of the full list.
-        </p>
-      </PageHead>
-      <section className="mx-auto max-w-[1080px] px-8 pb-24">
-        <ChangelogList />
-      </section>
+      <PageHero eyebrow="Dated, not curated" title={<>What changed, including <span className="serif">what went wrong</span>.</>}
+        intro="Customer-facing changes only, not a raw commit log. A security issue is only listed here once the fix is already live, never while it is still open."
+        meta={<><Chip>{changelogEntries.length} entries</Chip><Chip tone="stamp">{security} security</Chip></>} />
+      <ChangelogList />
+      <Cta />
     </>
   );
 }

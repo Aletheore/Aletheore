@@ -1,11 +1,9 @@
 import type { Metadata } from "next";
-import { BarList } from "@/components/site/bar-list";
-import { PageHead } from "@/components/site/page-head";
+import { Cta } from "@/components/site/cta";
+import { Bars, Chip, PageHero, Section, Shead, Small } from "@/components/site/kit";
 import { PlanCards } from "@/components/site/plan-cards";
-import { Section } from "@/components/site/section";
-import { Button } from "@/components/ui/button";
 import ld from "@/data/jsonld.json";
-import { credit, enterprise, footnotes, installHref, installNote, pricingHead, proofChips } from "@/data/pricing";
+import { credit, enterprise, footnotes, installNote, pricingHead, proofChips } from "@/data/pricing";
 
 export const metadata: Metadata = {
   title: "Pricing",
@@ -15,49 +13,36 @@ export const metadata: Metadata = {
 };
 
 export default function PricingPage() {
+  const max = Math.max(...credit.meters.map((m) => m.value));
   return (
     <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(ld) }} />
-      <PageHead eyebrow={pricingHead.eyebrow} title={pricingHead.title} centered>
-        <p>{pricingHead.intro}</p>
-      </PageHead>
-      <div className="mx-auto max-w-[1080px] px-8">
+      <PageHero eyebrow={pricingHead.eyebrow} title={<>Free where it can be.<br />Paid where <span className="serif">AI</span> actually runs.</>} intro={pricingHead.intro}
+        meta={proofChips.map((c) => <Chip key={c}>{c}</Chip>)} />
+      <section className="section section--flush">
         <PlanCards />
-        <div className="mt-8 flex justify-center">
-          <Button asChild variant="secondary"><a href={installHref} rel="noopener">Install the GitHub App</a></Button>
-        </div>
-        <p className="mx-auto mt-3 max-w-[60ch] text-center text-[12.5px] text-faint">{installNote}</p>
-      </div>
+        <Small>{installNote}</Small>
+      </section>
 
-      <Section id="credit" eyebrow={credit.eyebrow} title={credit.title} intro={credit.intro}>
-        <BarList
-          caption="Monthly AI credit included, in dollars"
-          max={18}
-          rows={credit.meters.map((m, i) => ({ label: m.label, value: m.value, display: m.display, note: m.note, ours: i === 1 }))}
-        />
-        <p className="mt-4 max-w-[68ch] text-[12.5px] leading-[1.6] text-faint">{credit.note}</p>
+      <Section id="credit">
+        <Shead eyebrow={credit.eyebrow} title={credit.title} intro={credit.intro} />
+        <Bars title="Monthly AI credit included, in dollars" max={max} rows={credit.meters.map((m, i, a) => ({ label: m.label, note: m.note, v: m.value, display: m.display, ours: i === a.length - 1 }))} />
+        <Small>{credit.note}</Small>
       </Section>
 
-      <div className="mx-auto max-w-[1080px] px-8">
-        <div className="rule-dashed flex flex-col gap-4 pt-8">
-          {footnotes.map((f) => (
-            <p key={f.mark} className="max-w-[86ch] text-[12.5px] leading-[1.65] text-muted">
-              <sup className="mr-1 text-stamp">{f.mark}</sup>
-              <strong className="text-ink">{f.title}</strong> {f.body}
-            </p>
-          ))}
-          <p className="flex flex-wrap gap-x-6 gap-y-1 font-display text-[12px] text-faint">
-            {proofChips.map((c) => <span key={c}>{c}</span>)}
-          </p>
+      <section className="section">
+        <div className="fnotes">
+          {footnotes.map((f) => <p key={f.mark} data-reveal><sup>{f.mark}</sup><strong>{f.title}</strong> {f.body}</p>)}
         </div>
-      </div>
+      </section>
 
-      <Section id="enterprise" eyebrow={enterprise.eyebrow} title={enterprise.title} className="pb-20">
-        <div className="crop-marks flex flex-col gap-6 border border-line bg-raised p-8 md:flex-row md:items-center md:justify-between">
-          <p className="max-w-[58ch] text-[14.5px] leading-[1.7] text-muted">{enterprise.body}</p>
-          <Button asChild><a href={enterprise.cta.href}>{enterprise.cta.label}</a></Button>
+      <Section id="enterprise">
+        <div className="ent" data-reveal>
+          <div><span className="eyebrow">{enterprise.eyebrow}</span><div className="shead" style={{ margin: 0 }}><h2>{enterprise.title}</h2></div><p style={{ marginTop: "1rem" }}>{enterprise.body}</p></div>
+          <a className="pill pill--solid" href={enterprise.cta.href}>{enterprise.cta.label}</a>
         </div>
       </Section>
+      <Cta />
     </>
   );
 }
