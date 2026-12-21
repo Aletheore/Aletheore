@@ -674,6 +674,31 @@ def _direct_free_parameter_summary(
     return tuple(freed), tuple(used_before_free)
 
 
+def _unique_ptr_names(function: dict) -> set[str]:
+    """Find parameters and locals explicitly declared as ``std::unique_ptr``."""
+    source = function["source"]
+    fn_decl = _function_declarator(function["node"])
+    params = fn_decl.child_by_field_name("parameters") if fn_decl is not None else None
+    body = function["node"].child_by_field_name("body")
+    nodes = [*(params.named_children if params is not None else ())]
+    nodes.extend(
+        node for node in (_walk_c_scope(body) if body is not None else ())
+        if node.type in {"parameter_declaration", "declaration"}
+    )
+    names = set()
+    for node in nodes:
+        kind = node.child_by_field_name("type")
+        if kind is None or not re.search(r"\bstd\s*::\s*unique_ptr\s*<", _text(source, kind)):
+            continue
+        for declarator in node.children_by_field_name("declarator"):
+            if declarator.type == "init_declarator":
+                declarator = declarator.child_by_field_name("declarator")
+            name = _decl_identifier(declarator)
+            if name is not None:
+                names.add(_text(source, name))
+    return names
+
+
 def _use_after_free_candidate(
     function: dict,
     local_definitions_by_name: dict | None = None,
@@ -684,6 +709,7 @@ def _use_after_free_candidate(
     if body is None:
         return None
     events = []
+    unique_ptr_names = _unique_ptr_names(function)
     exiting_scopes: dict[tuple[int, str], tuple[object, tuple[dict, dict]]] = {}
     for scope_id, statement in enumerate(_walk(body)):
         if statement.type != "if_statement":
@@ -706,6 +732,11 @@ def _use_after_free_candidate(
     for call in function["calls"]:
         name = _call_name(call, function["source"])
         args = _arguments(call)
+        reset_name, reset_receiver = _c_call_parts(call, function["source"])
+        if reset_name == "reset" and not args and reset_receiver is not None:
+            receiver = _decl_identifier(reset_receiver)
+            if receiver is not None and _text(function["source"], receiver) in unique_ptr_names:
+                events.append((call.end_byte, "free", _text(function["source"], receiver), call))
         target = (resolved_callees_by_call or {}).get(call.start_byte)
         if target is None:
             definitions = (local_definitions_by_name or {}).get((function["path"], name), ())
@@ -782,6 +813,11 @@ def _use_after_free_candidate(
             right = assignment.child_by_field_name("right") or assignment.child_by_field_name("value")
             if right is not None and right.type == "identifier":
                 events.append((assignment.start_byte, "alias", target_name, _text(function["source"], right)))
+            elif right is not None and right.type == "call_expression" and _call_name(right, function["source"]) == "get":
+                _method, receiver = _c_call_parts(right, function["source"])
+                owner = _decl_identifier(receiver) if receiver is not None else None
+                if owner is not None and _text(function["source"], owner) in unique_ptr_names:
+                    events.append((assignment.start_byte, "alias", target_name, _text(function["source"], owner)))
     freed: dict[tuple[str, int], tuple[int, object]] = {}
     aliases: dict[str, tuple[str, int]] = {}
     generation = 0

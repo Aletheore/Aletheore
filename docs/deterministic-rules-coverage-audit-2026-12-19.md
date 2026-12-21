@@ -4160,3 +4160,16 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   `m` is an end-of-input assertion, so ordinary `/^[0-9]+$/` proofs remain
   eligible. A safe `i`-flagged digit control also remains proven. The graph
   guard suite passes (**201 passed**); Ruff and `git diff --check` pass.
+
+### C++ unique_ptr reset use-after-free candidates (2026-12-21)
+
+- The native C/C++ memory pass now treats zero-argument `reset()` on an
+  explicitly declared `std::unique_ptr` as releasing its owned object. It
+  tracks direct dereferences after reset and raw aliases captured by `.get()`
+  before reset. A unique_ptr assigned a fresh allocation before use stays
+  quiet.
+- Cross-function source coverage and call-graph-based reset summaries are not
+  added here. Shared-pointer ownership remains ambiguous and is not inferred.
+  Tests cover direct reset dereference, a stale `.get()` alias, local and
+  parameter declarations, and reassignment to a fresh allocation. The complete
+  graph-taint suite passes (**366 passed**); Ruff and `git diff --check` pass.

@@ -5571,6 +5571,42 @@ def test_cpp_graph_memory_candidates_detect_use_after_delete_member_access(tmp_p
     assert finding["path"] == "main.cpp"
 
 
+def test_cpp_graph_memory_candidates_detect_use_after_unique_ptr_reset(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".cpp",
+        "#include <memory>\n"
+        "int unsafe(std::unique_ptr<int> value) { value.reset(); return *value; }\n"
+        "int unsafe_alias(std::unique_ptr<int> value) { int *raw = value.get(); value.reset(); return *raw; }\n"
+        "int safe(std::unique_ptr<int> value) { value.reset(); value = std::make_unique<int>(1); return *value; }\n"
+        "int unsafe_local() { std::unique_ptr<int> value = std::make_unique<int>(1); int *raw = value.get(); value.reset(); return *raw; }\n",
+        "",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+
+    assert skipped == []
+    uaf = [finding for finding in findings if finding["rule_id"] == "c-cpp-graph-use-after-free"]
+    assert [(finding["path"], finding["line"]) for finding in uaf] == [
+        ("main.cpp", 2), ("main.cpp", 3), ("main.cpp", 5),
+    ]
+
+
+def test_cpp_unique_ptr_reset_candidate_is_mapped_into_cli_dataflow(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".cpp",
+        "#include <memory>\n"
+        "int read_after_reset(std::unique_ptr<int> value) { value.reset(); return *value; }\n",
+        "",
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(evidence, modules, [], repo, build_call_graph(repo, ["cpp"]))
+
+    assert evidence["findings"][0]["rule_id"] == "c-cpp-graph-use-after-free"
+    assert evidence["dataflow_paths"][0]["category"] == "use-after-free"
+
+
 @pytest.mark.parametrize("suffix,language", [(".c", "c"), (".cpp", "cpp")])
 def test_c_cpp_graph_use_after_free_follows_resolved_helper_and_pointer_alias(tmp_path, suffix, language):
     repo = _c_repo(
