@@ -1,3 +1,4 @@
+from copy import deepcopy
 from unittest.mock import patch
 
 import aletheore.static_analysis as static_analysis_module
@@ -44,6 +45,32 @@ def test_cross_engine_same_sink_cwe_merges_graph_path_without_losing_evidence():
             "flow_hops": [{"file": "db.py", "line": 4}],
         }],
     }]
+
+
+def test_internal_graph_candidate_merges_with_semgrep_in_either_order():
+    semgrep = {
+        "tool": "semgrep", "rule_id": "python-nosql-injection", "path": "app.py", "line": 24,
+        "category": "security", "cwe": ["CWE-943"], "confidence": "MEDIUM",
+    }
+    graph = {
+        "tool": "aletheore_graph", "rule_id": "python-graph-cross-file-nosql-injection",
+        "path": "app.py", "line": 24, "category": "security", "cwe": ["CWE-943"],
+        "confidence": "LOW", "evidence_type": "internal_graph_taint_candidate",
+        "request_input_flow": True, "flow_source": {"file": "routes.py", "line": 8},
+        "flow_hops": [{"file": "db.py", "line": 12, "callee": "query"}],
+    }
+
+    for inputs in ([deepcopy(semgrep), deepcopy(graph)], [deepcopy(graph), deepcopy(semgrep)]):
+        findings = _deduplicate_graph_candidates(inputs)
+        finding, = findings
+        assert finding["tool"] == "semgrep"
+        assert finding["also_matched_by"] == [graph["rule_id"]]
+        assert finding["corroborating_evidence"] == [{
+            "tool": "aletheore_graph", "rule_id": graph["rule_id"],
+            "evidence_type": "internal_graph_taint_candidate", "confidence": "LOW",
+            "request_input_flow": True, "flow_source": graph["flow_source"],
+            "flow_hops": graph["flow_hops"],
+        }]
 
 
 def test_cross_engine_dedup_keeps_distinct_locations_and_cwes():

@@ -3413,3 +3413,17 @@ symbol or prove that a reachable package call triggers it.
   ordinary query field stays quiet. Cross-file positives and safe scalar
   controls are covered in both languages. The combined graph/model suite
   passed (**313 passed**); Ruff and `git diff --check` passed.
+
+### Native graph and Semgrep same-sink corroboration (2026-12-21)
+
+- Confirmed the orchestrator merges a native Aletheore graph candidate with a
+  Semgrep finding only when path, line, security category, and CWE agree. The
+  Semgrep row stays primary and retains the graph source and call hops as
+  corroborating evidence.
+- Added regression coverage for both result orderings using the cross-file
+  NoSQL flow shape. This extends the existing Joern-specific merge test and
+  guards against duplicate author-facing findings when the engines corroborate
+  one sink. The regression exposed and fixed an order-dependent case where a
+  native graph finding arrived before its Semgrep counterpart; the old
+  classifier recognized only Joern in the existing-row path.
+- Both ordering cases passed, along with Ruff and `git diff --check`.

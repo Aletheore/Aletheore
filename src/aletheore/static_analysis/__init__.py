@@ -197,11 +197,12 @@ def _add_content_fingerprints(findings: list[dict], repo_path: Path) -> list[dic
 
 
 def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
-    """Merge a Joern candidate into a same-sink, same-CWE finding from another scanner.
+    """Merge graph candidates into same-sink, same-CWE scanner findings.
 
-    The exact sink line and a shared CWE are required. Keep the non-Joern
-    finding as the primary row and retain the graph path as corroborating
-    evidence; other cross-tool or same-line findings remain independent.
+    The exact sink line and a shared CWE are required. Keep the rule-engine
+    finding as the primary row and retain Joern or Aletheore graph paths as
+    corroborating evidence; other cross-tool or same-line findings remain
+    independent.
     """
     merged: list[dict] = []
     index_by_sink: dict[tuple[str, int, str], list[int]] = {}
@@ -211,25 +212,23 @@ def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
         values = value if isinstance(value, list) else [value]
         return {str(item).casefold() for item in values if isinstance(item, (str, int)) and str(item)}
 
+    def is_graph_candidate(finding: dict) -> bool:
+        return (
+            finding.get("tool") == "joern"
+            and finding.get("evidence_type") == "cross_file_candidate"
+        ) or (
+            finding.get("tool") == "aletheore_graph"
+            and finding.get("evidence_type") in {
+                "internal_graph_taint_candidate", "internal_graph_memory_candidate",
+            }
+        )
+
     for finding in findings:
         if not isinstance(finding, dict):
             continue
         path, line = finding.get("path"), finding.get("line")
         cwes = cwe_values(finding)
-        is_graph_candidate = (
-            (
-                finding.get("tool") == "joern"
-                and finding.get("evidence_type") == "cross_file_candidate"
-            )
-            or (
-                finding.get("tool") == "aletheore_graph"
-                and finding.get("evidence_type") == "internal_graph_taint_candidate"
-            )
-            or (
-                finding.get("tool") == "aletheore_graph"
-                and finding.get("evidence_type") == "internal_graph_memory_candidate"
-            )
-        )
+        graph_candidate = is_graph_candidate(finding)
         duplicate_index = None
         if (
             finding.get("category") == "security"
@@ -241,7 +240,7 @@ def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
                 key = (path, line, cwe)
                 for previous_index in index_by_sink.get(key, ()):
                     previous = merged[previous_index]
-                    if (previous.get("tool") == "joern") != is_graph_candidate:
+                    if is_graph_candidate(previous) != graph_candidate:
                         duplicate_index = previous_index
                         break
                 if duplicate_index is not None:
@@ -258,9 +257,9 @@ def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
             continue
 
         existing = merged[duplicate_index]
-        candidate = finding if is_graph_candidate else existing
-        primary = existing if is_graph_candidate else finding
-        if not is_graph_candidate:
+        candidate = finding if graph_candidate else existing
+        primary = existing if graph_candidate else finding
+        if not graph_candidate:
             merged[duplicate_index] = primary
         rule_ids = {str(primary.get("rule_id"))} if primary.get("rule_id") else set()
         previous_rule_ids = primary.get("also_matched_by", [])
