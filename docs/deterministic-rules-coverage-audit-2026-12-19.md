@@ -3449,3 +3449,18 @@ symbol or prove that a reachable package call triggers it.
   (**74 passed**) with the local system CA bundle set; Ruff and `git diff
   --check` passed. The full deterministic fixture/catalog suite passed earlier
   on this head (**13 passed**).
+
+### Java legacy HTML sanitizer and benchmark follow-up (2026-12-21)
+
+- Added the exact Apache Commons Lang `StringEscapeUtils.escapeHtml` call to
+  the shared Java sanitizer registry used by Semgrep materialization and the
+  native runtime model. The Java safe fixture exercises it, and the runtime
+  sanitizer regression confirms its language-scoped lookup.
+- On the same pinned OWASP development benchmark, the updated catalog kept all
+  207 vulnerable CWE-79 cases while safe-case alerts fell from 119 to 115.
+  Raw CWE-79 precision rose from 63.5% to 64.3%, with 84.1% recall unchanged.
+  Rules remain hints; this corpus has already informed rule development.
+- The deterministic catalog, graph taint-model, and shared Semgrep taint-model
+  suites passed (**65 passed**); Ruff and `git diff --check` passed.
+- Interprocedural sanitizer verification remains open: the remaining benchmark
+  XSS alerts include sanitization performed inside a separate helper method.

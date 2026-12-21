@@ -492,6 +492,28 @@ The filtered scan JSON SHA-256 is `3b4c3f02daafa01cb0fccd735c57483eb131f00b5de9e
 
 This scan uses the same planted benchmark that informed previous rule work, so it is development evidence only. Its overall score aggregates ten catalog-supported CWEs and cannot establish customer-repository precision. All rules remain hints unless independently reviewed on held-out repositories.
 
+### Shared Java HTML-sanitizer model follow-up — PR head `9da034319` (2026-12-21)
+
+Added the exact fully qualified `org.apache.commons.lang.StringEscapeUtils.escapeHtml(...)` form to the shared Java HTML-encoder model consumed by Semgrep rule materialization and Aletheore's native runtime sanitizer lookup. The safe Java fixture now covers this legacy API alongside `Encode.forHtml`. The model/materializer fixture suites passed 65 tests.
+
+The same pinned benchmark replay kept Semgrep 1.177.0, 477 custom rules, 80 applicable rules, four jobs, a 10-second per-rule timeout, a three-timeout threshold, and uncapped target size. It scanned 2,740 Java files, emitted 2,803 findings, and reported zero errors and zero skipped rules. The updated compiled configuration digest is `ba17ad20026c769fb8cb9d2be4b35496ff590fa4e1ed4e39affb9ef063870b6b`.
+
+| Case-level outcome | Raw custom rules | After production Java constant-branch filter |
+| --- | ---: | ---: |
+| True positives | 630 | 630 |
+| False positives | 403 | 266 |
+| False negatives | 702 | 702 |
+| True negatives | 879 | 1,016 |
+| Precision | 61.0% | 70.3% |
+| Recall | 47.3% | 47.3% |
+| Specificity | 68.6% | 79.3% |
+
+The CWE-79 slice improved from 207 TP / 119 FP / 39 FN / 90 TN to 207 / 115 / 39 / 94: precision rose from 63.5% to 64.3%, with 84.1% recall unchanged. Four safe-case labels no longer alert after adding the direct sanitizer model. The CWE-89 result is unchanged by this sanitizer addition; the production constant-branch filter still changes it from 227 TP / 137 FP / 45 FN / 95 TN to 227 / 0 / 45 / 232.
+
+Updated raw scan JSON SHA-256: `7b6f19487c299325b9073b7dfb3c42fa983f9bba9712492389f33843f8259898`. Filtered scan JSON SHA-256: `2f6686b18c6c79e03639202d2bcc8f20b68cf83b68ff4b67cf0abbf29b9e3e9f`. Raw and filtered score JSON SHA-256 values: `76f98a69675c89ae215958e080ab4e57e026a4c1586f1936f22aa82855d3f3a3` and `2c9a4dcdd06eb52b956bfb83b831432c1d86f0183a54f4e3889fab4b08219b3f`.
+
+Other Java XSS safe cases remain because their sanitizer executes in a separate helper method. This single-function model does not claim interprocedural sanitizer verification. The replay is development evidence on the same inspected planted benchmark, not held-out precision evidence.
+
 ## Limits
 
 This is a controlled, planted benchmark, not a representative production-repository precision score. Its labels are per test case and CWE; a case-level label cannot establish that every individual alert on a vulnerable file is exploitable. Results for other CWEs, rules without CWE metadata, and non-security checks were excluded rather than guessed. The revised cookie rule was changed after inspecting this benchmark's safe cases, so the revised score is development evidence, not a held-out result. The precision target in the backlog still requires manually reviewed hits from public repositories; this score does not meet or claim that target.
