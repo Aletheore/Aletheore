@@ -1281,6 +1281,68 @@ def test_mcp_install_claude_desktop_keys_by_full_path_not_just_basename(tmp_path
     assert servers[key_b]["args"] == ["mcp", str(client_b.resolve())]
 
 
+def test_mcp_install_dry_run_all_targets_writes_nothing(tmp_path, monkeypatch):
+    fake_home = tmp_path / "fake-home"
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    monkeypatch.setattr("aletheore.cli.sys.platform", "darwin")
+    monkeypatch.setattr("aletheore.cli.Path.home", lambda: fake_home)
+    _no_command_resolvable(monkeypatch, tmp_path)
+
+    result = runner.invoke(app, ["mcp-install", str(repo), "--dry-run"])
+
+    assert result.exit_code == 0, result.output
+    assert "Dry run (no files written)" in result.output
+    assert "claude-code" in result.output
+    assert "cursor" in result.output
+    assert "codex-cli" in result.output
+    assert "claude-desktop" in result.output
+    assert "create " in result.output
+    assert list(repo.iterdir()) == []
+    assert not fake_home.exists()
+
+
+def test_mcp_install_dry_run_reports_create_merge_and_leave_alone(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _no_command_resolvable(monkeypatch, tmp_path)
+
+    # 1. File does not exist yet -> create
+    r1 = runner.invoke(app, ["mcp-install", str(repo), "--target", "claude-code", "--dry-run"])
+    assert r1.exit_code == 0, r1.output
+    assert "create " in r1.output
+    assert '"aletheore"' in r1.output
+    assert not (repo / ".mcp.json").exists()
+
+    # 2. File exists with another server -> merge into
+    (repo / ".mcp.json").write_text(json.dumps({"mcpServers": {"other": {"command": "other"}}}), encoding="utf-8")
+    r2 = runner.invoke(app, ["mcp-install", str(repo), "--target", "claude-code", "--dry-run"])
+    assert r2.exit_code == 0, r2.output
+    assert "merge into " in r2.output
+    assert '"aletheore"' in r2.output
+    assert "aletheore" not in json.loads((repo / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]
+
+    # 3. After real install, entry is already identical -> leave alone
+    install_res = runner.invoke(app, ["mcp-install", str(repo), "--target", "claude-code"])
+    assert install_res.exit_code == 0, install_res.output
+    r3 = runner.invoke(app, ["mcp-install", str(repo), "--target", "claude-code", "--dry-run"])
+    assert r3.exit_code == 0, r3.output
+    assert "leave alone (entry already present)" in r3.output
+
+
+def test_mcp_install_dry_run_codex_cli_does_not_create_directory(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _no_command_resolvable(monkeypatch, tmp_path)
+
+    result = runner.invoke(app, ["mcp-install", str(repo), "--target", "codex-cli", "--dry-run"])
+
+    assert result.exit_code == 0, result.output
+    assert "create " in result.output
+    assert "[mcp_servers.aletheore]" in result.output
+    assert not (repo / ".codex").exists()
+
+
 def test_claude_desktop_server_name_is_stable_for_the_same_path():
     path = Path("/some/repo")
     assert _claude_desktop_server_name(path) == _claude_desktop_server_name(path)

@@ -1391,11 +1391,13 @@ every scriptable target: Claude Code (`.mcp.json`), Cursor (`.cursor/mcp.json`),
 (`.vscode/mcp.json`), Kiro (`.kiro/settings/mcp.json`), Opencode (`opencode.json`), Antigravity
 (`.agents/mcp_config.json`), Roo Code (`.roo/mcp.json`), Gemini CLI (`.gemini/settings.json`), and OpenAI
 Codex CLI (`.codex/config.toml`). Use `--target` to restrict to one or more
-(e.g. `--target cursor --target vscode`). Safe to re-run - it merges into any existing config
+(e.g. `--target cursor --target vscode`), or `--dry-run` to preview which files would be created,
+merged into, or left alone along with the entry to add without writing anything. Safe to re-run - it merges into any existing config
 file rather than overwriting it, so other MCP servers you've already configured are left alone.
 
 ```bash
 aletheore mcp-install .
+aletheore mcp-install . --dry-run
 ```
 
 **PyCharm / other JetBrains IDEs:** not auto-configured. There's no single stable, publicly
