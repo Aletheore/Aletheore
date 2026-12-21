@@ -3874,3 +3874,19 @@ symbol or prove that a reachable package call triggers it.
   development and is not held-out; this narrow score is not broad C/C++ memory-safety
   recall. Checksums and reproduction details are in
   `benchmarks/deterministic-sast-corpora/CASTLE_CWE787_2026-12-21.md`.
+
+### Exact path-containment evidence in graph guard facts (2026-12-21)
+
+- A bare `Path.is_relative_to(base)` call is not enough to prove safety: the
+  candidate may be unresolved and the base may be attacker controlled. Graph
+  guard facts now keep that shape weak and only promote a path sink when the
+  exact sink value is canonicalized, the root is trusted and resolved, and the
+  containment check dominates the sink. The proof reuses the native Python
+  path-containment logic and covers `is_relative_to`, `commonpath`, and early
+  rejection. Untrusted roots, candidate overwrites, and checks of another path
+  remain unproven.
+- Added positive proof cases for both APIs and negative cases for unresolved
+  candidates and caller-controlled roots. The affected guard, helper,
+  graph-taint, and Python containment suites passed (**672 tests**); Ruff and
+  `git diff --check` passed. These tests establish the modeled proof cases, not
+  held-out path-traversal precision.
