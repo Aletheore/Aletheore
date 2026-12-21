@@ -3812,7 +3812,10 @@ symbol or prove that a reachable package call triggers it.
   matched.
 - The first run surfaced an ambiguous PHP fixture marker placed between an
   unused cURL handle and a separate positive case. Moving the safe marker onto
-  the actual unused-handle line fixed the fixture annotation. The combined
-  477-rule replay, positive markers, and safe controls pass (**1 passed in
-  90.88 seconds**); Ruff and `git diff --check` pass. These fixture controls
-  improve regression coverage but do not measure real-repository precision.
+  the actual unused-handle line fixed the fixture annotation. Added the
+  remaining safe-only ASP.NET, Go template, and Python performance fixture
+  cases; a catalog-ID inventory confirms all **1,300** rule-tagged `ok:`
+  controls are represented. The combined 477-rule replay, positive markers,
+  and safe controls pass (**1 passed in 65.99 seconds**); Ruff and
+  `git diff --check` pass. These fixture controls improve regression coverage
+  but do not measure real-repository precision.
