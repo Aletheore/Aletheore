@@ -1123,6 +1123,94 @@ def test_java_graph_taint_is_integrated_into_route_dataflow(tmp_path):
     assert evidence["dataflow_paths"][0]["sink"] == {"file": "Db.java", "line": 1}
 
 
+@pytest.mark.parametrize("sink,parameters", [
+    ('writer.write("<p>" + value + "</p>")', 'String value, java.io.PrintWriter writer'),
+    ('response.getWriter().write("<p>" + value + "</p>")', 'String value, javax.servlet.http.HttpServletResponse response'),
+    ('writer.printf("<p>%s</p>", value)', 'String value, java.io.PrintWriter writer'),
+])
+def test_java_graph_taint_follows_request_input_to_cross_file_html_writer(tmp_path, sink, parameters):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(javax.servlet.http.HttpServletRequest request, javax.servlet.http.HttpServletResponse response) { View.write(request.getParameter("name"), response); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "View.java").write_text(
+        f'class View {{ static void write({parameters}) {{ {sink}; }} }}\n', encoding="utf-8"
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/hello"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "java-graph-cross-file-reflected-xss"
+    assert finding["cwe"] == ["CWE-79"]
+    assert finding["path"] == "View.java"
+
+
+def test_java_graph_taint_keeps_html_encoded_cross_file_writer_quiet(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(javax.servlet.http.HttpServletRequest request, javax.servlet.http.HttpServletResponse response) { View.write(org.owasp.encoder.Encode.forHtml(request.getParameter("name")), response); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "View.java").write_text(
+        'class View { static void write(String value, javax.servlet.http.HttpServletResponse response) throws Exception { response.getWriter().write("<p>" + value + "</p>"); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/hello"}],
+    )
+
+    assert skipped == []
+    assert findings == []
+
+
+def test_java_html_encoding_does_not_hide_separate_cross_file_sql_taint(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(javax.servlet.http.HttpServletRequest request) { Db.run(org.owasp.encoder.Encode.forHtml(request.getParameter("name"))); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static void run(String value) { stmt.executeQuery("SELECT * FROM users WHERE name = \'" + value + "\'"); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/search"}],
+    )
+
+    assert skipped == []
+    assert [finding["rule_id"] for finding in findings] == ["java-graph-cross-file-sql-injection"]
+
+
+def test_java_graph_xss_is_integrated_into_cli_dataflow(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(javax.servlet.http.HttpServletRequest request, javax.servlet.http.HttpServletResponse response) { View.write(request.getParameter("name"), response); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "View.java").write_text(
+        'class View { static void write(String value, javax.servlet.http.HttpServletResponse response) throws Exception { response.getWriter().write("<p>" + value + "</p>"); } }\n',
+        encoding="utf-8",
+    )
+    modules, _graph, _warnings = build_module_graph(tmp_path)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules,
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/hello"}],
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+    )
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "java-graph-cross-file-reflected-xss"
+    path, = evidence["dataflow_paths"]
+    assert path["category"] == "request-input-to-xss"
+
+
 def test_csharp_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     (tmp_path / "Controller.cs").write_text(
         'class Controller { public void Handler([FromRoute] string itemId) { Db.Run(itemId); } }\n', encoding="utf-8"

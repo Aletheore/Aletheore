@@ -24,7 +24,9 @@ from aletheore.static_analysis.graph_taint import (
     _text,
     _walk,
 )
-from aletheore.static_analysis.graph_taint_models import is_numeric_sanitizer, is_path_sanitizer, request_source_text
+from aletheore.static_analysis.graph_taint_models import (
+    is_html_sanitizer, is_numeric_sanitizer, is_path_sanitizer, request_source_text,
+)
 
 _JAVA_FUNCTIONS = {"method_declaration", "constructor_declaration"}
 _JAVA_SCOPE_BOUNDARIES = _JAVA_FUNCTIONS | {"lambda_expression", "class_body"}
@@ -122,6 +124,14 @@ def _java_is_sanitized(node, source: bytes) -> bool:
     return is_numeric_sanitizer("java", name, owner)
 
 
+def _java_is_html_sanitized(node, source: bytes) -> bool:
+    if node.type != "method_invocation":
+        return False
+    name = _java_name(node, source)
+    owner = _text(source, node.child_by_field_name("object"))
+    return is_html_sanitizer("java", f"{owner}.{name}" if owner else name)
+
+
 def _java_arguments(node, source: bytes) -> list:
     arguments = node.child_by_field_name("arguments")
     return list(arguments.named_children) if arguments is not None else []
@@ -150,6 +160,71 @@ def _java_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
             else:
                 tainted.discard(name)
     return tainted
+
+
+def _java_html_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None) -> set[str]:
+    tainted = set(seeds)
+    for declaration in function.assignments:
+        if before_byte is not None and declaration.start_byte >= before_byte:
+            break
+        declarators = [declaration] if declaration.type == "assignment_expression" else [
+            item for item in _walk(declaration) if item.type == "variable_declarator"
+        ]
+        for assignment in declarators:
+            left = assignment.child_by_field_name("left") if assignment.type == "assignment_expression" else assignment.child_by_field_name("name")
+            right = assignment.child_by_field_name("right") if assignment.type == "assignment_expression" else assignment.child_by_field_name("value")
+            if left is None or right is None or left.type != "identifier":
+                continue
+            name = _text(function.source, left)
+            if _java_is_html_sanitized(right, function.source):
+                tainted.discard(name)
+            elif _java_is_source(right, function.source) or _contains_identifier(right, function.source, tainted):
+                tainted.add(name)
+            else:
+                tainted.discard(name)
+    return tainted
+
+
+def _java_is_xss_sink(function: _Function, call, tainted: set[str]) -> bool:
+    name = _java_call_name(call, function.source).casefold()
+    if name not in {"write", "print", "println", "append", "printf", "format"}:
+        return False
+    receiver = _text(function.source, call.child_by_field_name("object"))
+    if ".getWriter()" not in receiver and not _java_writer_parameter(function, receiver):
+        return False
+    arguments = _java_arguments(call, function.source)
+    if not arguments:
+        return False
+    if name in {"printf", "format"}:
+        has_html_literal = any(
+            item.type == "string_literal" and "<" in _text(function.source, item)
+            for item in _walk(arguments[0])
+        )
+        values = arguments[1:]
+        return has_html_literal and any(
+            _java_is_source(value, function.source) or _contains_identifier(value, function.source, tainted)
+            for value in values
+        )
+    value = arguments[0]
+    return not _java_is_html_sanitized(value, function.source) and (
+        _java_is_source(value, function.source) or _contains_identifier(value, function.source, tainted)
+    )
+
+
+def _java_writer_parameter(function: _Function, receiver: str) -> bool:
+    if not receiver.isidentifier():
+        return False
+    parameters = function.node.child_by_field_name("parameters")
+    if parameters is None:
+        return False
+    for parameter in parameters.named_children:
+        name = parameter.child_by_field_name("name")
+        type_node = parameter.child_by_field_name("type")
+        if name is None or type_node is None or _text(function.source, name) != receiver:
+            continue
+        type_name = _text(function.source, type_node).rsplit(".", 1)[-1]
+        return type_name in {"PrintWriter", "Writer"}
+    return False
 
 
 def _java_path_tainted_names_at(function: _Function, seeds: set[str], before_byte: int) -> set[str]:
@@ -294,28 +369,33 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
         if not sources and not seeds:
             continue
         source_line = min((node.start_point[0] + 1 for node in sources), default=root.line)
-        pending: list[tuple[_Function, frozenset[str], tuple[dict, ...]]] = [(root, frozenset(seeds), ())]
+        pending: list[tuple[_Function, frozenset[str], frozenset[str], tuple[dict, ...]]] = [
+            (root, frozenset(seeds), frozenset(seeds), ())
+        ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
-            current, seed_names, hops = pending.pop()
-            state = (current.key, seed_names, root.path, source_line)
+            current, seed_names, html_seed_names, hops = pending.pop()
+            state = (current.key, seed_names, html_seed_names, root.path, source_line)
             if state in states_seen:
                 continue
             states_seen.add(state)
             if current.path != root.path or any(hop["file"] != root.path for hop in hops):
                 for sink in current.calls:
                     names = _java_tainted_names_at(current, set(seed_names), sink.start_byte)
+                    html_names = _java_html_tainted_names_at(current, set(html_seed_names), sink.start_byte)
                     sql_flow = _java_is_sql_sink(current, sink, names)
                     ssrf_flow = _java_ssrf_sink(current, sink, names)
                     command_flow = _java_command_sink(current, sink, names)
                     path_names = _java_path_tainted_names_at(current, set(seed_names), sink.start_byte)
                     path_flow = _java_path_traversal_sink(current, sink, path_names)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow:
+                    xss_flow = _java_is_xss_sink(current, sink, html_names)
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow:
                         continue
                     line = sink.start_point[0] + 1
                     rule_id = (
                         "java-graph-cross-file-ssrf" if ssrf_flow else
                         "java-graph-cross-file-command-injection" if command_flow else
                         "java-graph-cross-file-path-traversal" if path_flow else
+                        "java-graph-cross-file-reflected-xss" if xss_flow else
                         "java-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, line, root.path, source_line, rule_id)
@@ -327,18 +407,20 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         "rule_name": (
                             "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
                             if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
-                            if command_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
-                            if not path_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
+                            if command_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
+                            if path_flow else "Request input may reach a raw servlet response writer through a resolved cross-file call path"
+                            if xss_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-89"],
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "message": (
                             "Request-derived Java input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
                             if ssrf_flow else "Request-derived Java input reaches shell execution through Aletheore's resolved cross-file call graph; avoid shell interpreters or use a strict allowlist."
-                            if command_flow else "Request-derived Java input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters."
-                            if not path_flow else "Request-derived Java input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
+                            if command_flow else "Request-derived Java input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
+                            if path_flow else "Request-derived Java input reaches a raw response writer through Aletheore's resolved cross-file call graph; HTML-encode values before writing into an HTML response."
+                            if xss_flow else "Request-derived Java input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters."
                         ),
                         "flow_source": {"file": root.path, "line": source_line}, "flow_hops": list(hops),
                     })
@@ -351,14 +433,21 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     continue
                 args = _java_arguments(call, current.source)
                 tainted = _java_tainted_names_at(current, set(seed_names), call.start_byte)
+                html_tainted = _java_html_tainted_names_at(current, set(html_seed_names), call.start_byte)
                 transferred = set()
                 for index, parameter in enumerate(target.parameters):
                     if index < len(args) and not _java_is_sanitized(args[index], current.source) and (
                         _java_is_source(args[index], current.source) or _contains_identifier(args[index], current.source, tainted)
                     ):
                         transferred.add(parameter)
+                html_transferred = set()
+                for index, parameter in enumerate(target.parameters):
+                    if index < len(args) and not _java_is_html_sanitized(args[index], current.source) and (
+                        _java_is_source(args[index], current.source) or _contains_identifier(args[index], current.source, html_tainted)
+                    ):
+                        html_transferred.add(parameter)
                 if transferred:
-                    pending.append((target, frozenset(transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
+                    pending.append((target, frozenset(transferred), frozenset(html_transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
         if len(states_seen) >= _MAX_FLOW_STATES:
             skipped.append({"reason": f"Java graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
             break

@@ -71,7 +71,11 @@ def is_path_sanitizer(language: str, name: str) -> bool:
 def is_html_sanitizer(language: str, name: str) -> bool:
     """Return whether a fully qualified call is a modeled HTML sanitizer."""
     models = _runtime_models().get(_language_key(language), {})
-    return name.casefold() in {item.casefold() for item in models.get("html-sanitizers", [])}
+    normalized = name.casefold()
+    return any(
+        normalized == item.casefold() or normalized.endswith("." + item.casefold())
+        for item in models.get("html-sanitizers", [])
+    )
 
 
 def is_path_containment_guard(language: str, name: str) -> bool:

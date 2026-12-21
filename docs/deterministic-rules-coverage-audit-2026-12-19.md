@@ -3021,3 +3021,17 @@ dataflow checks passed with the complete deterministic Semgrep fixture,
 shared-model, and graph suites (**218 passed**). Ruff and `git diff --check`
 passed. Import aliases and other Go HTML output APIs remain outside this
 model.
+
+### Aletheore-native Java cross-file servlet XSS (2026-12-21)
+
+The Java route graph now follows request-derived values across resolved helper
+calls into raw servlet `PrintWriter` sinks (`write`, `print`, `append`,
+`printf`, and `format` where an HTML format literal is present). It emits
+CWE-79 and maps to CLI `request-input-to-xss`. The shared Java HTML encoder
+registry recognizes OWASP Encoder, Spring `HtmlUtils`, Apache Commons Text,
+and ESAPI encoders. Sanitizer state is HTML-specific, so encoded output does
+not erase SQL taint. Positive writer and format cases, encoder controls,
+cross-class taint, CLI mapping, and the complete deterministic Semgrep,
+shared-model, and graph suites passed (**224 passed**). Ruff and
+`git diff --check` passed. This models servlet response writers; template
+engines and frameworks with implicit response encoding need separate models.

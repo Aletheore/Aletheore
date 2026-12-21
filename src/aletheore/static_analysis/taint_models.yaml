@@ -1151,6 +1151,7 @@ runtime_models:
     spring: ['@(?:RequestParam|PathVariable|RequestBody|RequestHeader)\b', '\b(?:request|req)\s*\.\s*(?:getParameter|getHeader)\s*\(']
     numeric-sanitizers: [parseInt, parseLong, parseShort, parseByte, parseDouble, parseFloat, valueOf]
     path-sanitizers: [getFileName]
+    html-sanitizers: [Encode.forHtml, HtmlUtils.htmlEscape, StringEscapeUtils.escapeHtml4, ESAPI.encoder().encodeForHTML]
     sanitizer-receivers:
       parseInt: [Integer, java.lang.Integer]
       parseLong: [Long, java.lang.Long]
