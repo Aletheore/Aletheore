@@ -115,11 +115,9 @@ def _go_functions(repo_path: Path):
                     package_names.add(_text(source, declared))
             elif declaration.type in {"var_declaration", "const_declaration", "type_declaration"}:
                 for spec in declaration.named_children:
-                    declared = spec.child_by_field_name("name")
-                    if declared is not None:
-                        package_names.update(
-                            _text(source, item) for item in _walk(declared) if item.type == "identifier"
-                        )
+                    package_names.update(
+                        _text(source, declared) for declared in spec.children_by_field_name("name")
+                    )
             elif declaration.type == "import_declaration":
                 for spec in declaration.named_children:
                     if spec.type != "import_spec":

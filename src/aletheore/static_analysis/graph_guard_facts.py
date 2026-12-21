@@ -277,6 +277,7 @@ class GuardAnalysis:
         self._java_system_shadowed = language == "java" and self._declared_binding_is_shadowed("System")
         self._csharp_environment_shadowed = language == "csharp" and self._declared_binding_is_shadowed("Environment")
         self._python_shadowed_names = self._python_declared_bindings() if language == "python" else set()
+        self._python_imported_exit_aliases = self._python_exit_import_aliases() if language == "python" else {}
         self._ruby_shadowed_exit_names = self._ruby_declared_exit_methods() if language == "ruby" else set()
 
     # -- ids -------------------------------------------------------------------
@@ -450,12 +451,16 @@ class GuardAnalysis:
             if self.language == "csharp" and qualified == "Environment.Exit" and self._csharp_environment_shadowed:
                 return False
             if self.language == "python":
-                if name in {"exit", "quit"} and name in self._python_shadowed_names:
+                if qualified == name and name in {"exit", "quit"} and name in self._python_shadowed_names:
                     return False
                 if qualified in {"sys.exit", "os._exit", "os.abort"} and qualified.split(".", 1)[0] in self._python_shadowed_names:
                     return False
-            if self.language == "ruby" and receiver is None and name in self._ruby_shadowed_exit_names:
-                return False
+                if qualified == name and name in self._python_imported_exit_aliases:
+                    return name not in self._python_shadowed_names and self._python_imported_exit_aliases[name] in self._exit_calls
+            if self.language == "ruby" and name in self._ruby_shadowed_exit_names:
+                receiver_text = _text(self.source, receiver).strip() if receiver is not None else ""
+                if receiver is None or receiver_text == "self":
+                    return False
             return name in self._exit_calls or qualified in self._exit_calls
         if call.type in {"exit_statement", "die_statement"}:
             return True
@@ -1119,14 +1124,17 @@ class GuardAnalysis:
             root = root.parent
         for candidate in _walk(root):
             if candidate.type in {"parameter_declaration", "function_declaration", "method_declaration"}:
-                declared = candidate.child_by_field_name("name")
-                if declared is not None and _text(self.source, declared) == name:
+                declared_names = candidate.children_by_field_name("name")
+                if any(_text(self.source, declared) == name for declared in declared_names):
                     return True
-            elif candidate.type in {"short_var_declaration", "var_spec", "const_spec"}:
-                declared = candidate.child_by_field_name("left") or candidate.child_by_field_name("name")
-                if declared is not None and any(
-                    child.type == "identifier" and _text(self.source, child) == name
-                    for child in _walk(declared)
+            elif candidate.type in {"var_spec", "const_spec", "type_spec"}:
+                if any(_text(self.source, declared) == name for declared in candidate.children_by_field_name("name")):
+                    return True
+            elif candidate.type == "short_var_declaration":
+                left = candidate.child_by_field_name("left")
+                if left is not None and any(
+                    child.type in {"identifier", "type_identifier"} and _text(self.source, child) == name
+                    for child in (left.named_children if left.type == "expression_list" else (left,))
                 ):
                     return True
             elif candidate.type == "import_spec":
@@ -1192,17 +1200,30 @@ class GuardAnalysis:
         while root.parent is not None:
             root = root.parent
         names: set[str] = set()
+
+        def add_binding_target(target: Node) -> None:
+            if target.type == "identifier":
+                names.add(_text(self.source, target))
+            elif target.type in {"pattern_list", "tuple_pattern", "list_pattern", "list_splat_pattern", "dictionary_splat_pattern", "as_pattern"}:
+                for child in target.named_children:
+                    add_binding_target(child)
+
         for candidate in _walk(root):
             if candidate.type in {"function_definition", "class_definition"}:
                 declared = candidate.child_by_field_name("name")
                 if declared is not None:
                     names.add(_text(self.source, declared))
             elif candidate.type == "parameters":
-                names.update(_text(self.source, item) for item in _walk(candidate) if item.type == "identifier")
+                for parameter in candidate.named_children:
+                    bound = parameter.child_by_field_name("name")
+                    if bound is not None:
+                        add_binding_target(bound)
+                    else:
+                        add_binding_target(parameter)
             elif candidate.type in {"assignment", "augmented_assignment", "named_expression", "for_statement"}:
                 target = candidate.child_by_field_name("left") or candidate.child_by_field_name("target")
                 if target is not None:
-                    names.update(_text(self.source, item) for item in _walk(target) if item.type == "identifier")
+                    add_binding_target(target)
             elif candidate.type in {"with_item", "except_clause"}:
                 pattern = next((item for item in candidate.named_children if item.type == "as_pattern"), None)
                 if pattern is not None and pattern.named_children:
@@ -1232,6 +1253,30 @@ class GuardAnalysis:
                     if not actual_terminator:
                         names.add(bound)
         return names
+
+    def _python_exit_import_aliases(self) -> dict[str, str]:
+        """Map explicit ``from os/sys import`` exit aliases to their terminator."""
+        root = self.function.node
+        while root.parent is not None:
+            root = root.parent
+        aliases: dict[str, str] = {}
+        for candidate in _walk(root):
+            if candidate.type != "import_from_statement":
+                continue
+            module_node = candidate.child_by_field_name("module_name")
+            module = _text(self.source, module_node).lstrip(".")
+            for spec in candidate.named_children:
+                if spec.id == getattr(module_node, "id", None):
+                    continue
+                imported = spec.child_by_field_name("name") if spec.type == "aliased_import" else spec
+                alias = spec.child_by_field_name("alias") if spec.type == "aliased_import" else None
+                imported_name = _text(self.source, imported).rsplit(".", 1)[-1]
+                bound = _text(self.source, alias) if alias is not None else imported_name
+                if module == "sys" and imported_name == "exit":
+                    aliases[bound] = "sys.exit"
+                elif module == "os" and imported_name in {"_exit", "abort"}:
+                    aliases[bound] = f"os.{imported_name}"
+        return aliases
 
     def _ruby_declared_exit_methods(self) -> set[str]:
         """Find local method definitions that can override Ruby's Kernel exits."""

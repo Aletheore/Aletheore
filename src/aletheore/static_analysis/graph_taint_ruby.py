@@ -45,25 +45,55 @@ def _ruby_name(node, source: bytes) -> str:
 
 def _ruby_qualified_name(node, source: bytes) -> str:
     method = _ruby_name(node, source)
-    current = node.parent
-    while current is not None:
-        if current.type in {"class", "module"}:
-            name = current.child_by_field_name("name")
-            if name is not None:
-                return f"{_text(source, name).replace('::', '.')}.{method}"
-        current = current.parent
-    return method
+    owner = _ruby_owner(node, source)
+    return f"{owner}.{method}" if owner else method
 
 
 def _ruby_owner(node, source: bytes) -> str:
+    scopes = []
     current = node.parent
     while current is not None:
         if current.type in {"class", "module"}:
             name = current.child_by_field_name("name")
             if name is not None:
-                return _text(source, name).replace("::", ".")
+                scopes.append(_text(source, name).replace("::", "."))
         current = current.parent
-    return ""
+    return _ruby_scope_path(reversed(scopes))
+
+
+def _ruby_declaration_owner(node, source: bytes) -> str:
+    name = node.child_by_field_name("name")
+    if name is None:
+        return _ruby_owner(node, source)
+    scopes = list(reversed([
+        _text(source, ancestor.child_by_field_name("name")).replace("::", ".")
+        for ancestor in _walk_ancestors(node)
+        if ancestor.type in {"class", "module"} and ancestor.child_by_field_name("name") is not None
+    ]))
+    scopes.append(_text(source, name).replace("::", "."))
+    return _ruby_scope_path(scopes)
+
+
+def _walk_ancestors(node):
+    current = node.parent
+    while current is not None:
+        yield current
+        current = current.parent
+
+
+def _ruby_scope_path(scopes) -> str:
+    parts: list[str] = []
+    for scope in scopes:
+        normalized = [part for part in scope.split(".") if part]
+        if not normalized:
+            continue
+        prefix = ".".join(parts)
+        joined = ".".join(normalized)
+        if prefix and (joined == prefix or joined.startswith(prefix + ".")):
+            parts = normalized
+        else:
+            parts.extend(normalized)
+    return ".".join(parts)
 
 
 def _ruby_parameters(node, source: bytes) -> tuple[str, ...]:
@@ -83,6 +113,7 @@ def _ruby_functions(repo_path: Path):
     skipped: list[dict] = []
     exit_overrides: dict[str, set[str]] = {}
     included_modules: dict[str, set[str]] = {}
+    superclasses: dict[str, set[str]] = {}
     defined_owners: set[str] = set()
     parser = Parser(RUBY_LANGUAGE)
     files_seen = 0
@@ -107,10 +138,14 @@ def _ruby_functions(repo_path: Path):
             continue
         for node in _walk(tree.root_node):
             if node.type in {"class", "module"}:
-                declared = node.child_by_field_name("name")
-                owner = _text(source, declared).replace("::", ".") if declared is not None else ""
+                owner = _ruby_declaration_owner(node, source)
                 if owner:
                     defined_owners.add(owner)
+                    superclass = node.child_by_field_name("superclass")
+                    if node.type == "class" and superclass is not None:
+                        parent = _text(source, superclass).lstrip("<").strip().replace("::", ".")
+                        if parent:
+                            superclasses.setdefault(owner, set()).add(parent)
             if node.type in _RUBY_FUNCTIONS:
                 method_name = _ruby_name(node, source)
                 if method_name in {"exit", "abort", "raise", "fail"}:
@@ -120,9 +155,9 @@ def _ruby_functions(repo_path: Path):
                 arguments = node.child_by_field_name("arguments")
                 if method is not None and _text(source, method) in {"include", "prepend"} and arguments is not None:
                     owner = _ruby_owner(node, source)
-                    module = _text(source, arguments.named_children[0]).replace("::", ".") if arguments.named_children else ""
-                    if owner and module:
-                        included_modules.setdefault(owner, set()).add(module)
+                    modules = {_text(source, item).replace("::", ".") for item in arguments.named_children}
+                    if owner:
+                        included_modules.setdefault(owner, set()).update(modules)
                 if method is not None and _text(source, method) in {"define_method", "alias_method"} and arguments is not None:
                     for item in arguments.named_children[:1]:
                         value = _text(source, item).strip(":'\" ")
@@ -161,13 +196,31 @@ def _ruby_functions(repo_path: Path):
     for owner, modules in included_modules.items():
         for module in modules:
             exit_overrides.setdefault(owner, set()).update(module_exit_overrides(module, set()))
+    for _ in range(len(defined_owners)):
+        changed = False
+        for owner, parents in superclasses.items():
+            inherited = exit_overrides.setdefault(owner, set())
+            before = len(inherited)
+            for parent in parents:
+                candidates = {
+                    candidate for candidate in defined_owners
+                    if candidate == parent or candidate.endswith("." + parent)
+                }
+                if not candidates and parent not in {"Object", "BasicObject"}:
+                    inherited.update({"exit", "abort", "raise", "fail"})
+                for candidate in candidates:
+                    inherited.update(exit_overrides.get(candidate, set()))
+                    inherited.update(superclass_ancestors(candidate, superclasses, exit_overrides, defined_owners))
+            changed = changed or len(inherited) != before
+        if not changed:
+            break
     global_overrides = exit_overrides.get("", set())
     indexed = {
         key: [
             replace(
                 fn,
                 ruby_exit_overrides=frozenset(
-                    global_overrides | exit_overrides.get(fn.name.rpartition(".")[0], set())
+                    global_overrides | exit_overrides.get(_ruby_owner(fn.node, fn.source), set())
                 ),
             )
             for fn in values
@@ -175,6 +228,22 @@ def _ruby_functions(repo_path: Path):
         for key, values in indexed.items()
     }
     return indexed, skipped
+
+
+def superclass_ancestors(owner, superclasses, exit_overrides, defined_owners, seen=None):
+    seen = set() if seen is None else seen
+    if owner in seen:
+        return set()
+    seen.add(owner)
+    result = set()
+    for parent in superclasses.get(owner, ()):
+        candidates = {candidate for candidate in defined_owners if candidate == parent or candidate.endswith("." + parent)}
+        if not candidates and parent not in {"Object", "BasicObject"}:
+            result.update({"exit", "abort", "raise", "fail"})
+        for candidate in candidates:
+            result.update(exit_overrides.get(candidate, set()))
+            result.update(superclass_ancestors(candidate, superclasses, exit_overrides, defined_owners, seen))
+    return result
 
 
 def _ruby_is_source(node, source: bytes) -> bool:

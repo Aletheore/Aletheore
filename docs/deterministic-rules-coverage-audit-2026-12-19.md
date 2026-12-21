@@ -4274,3 +4274,22 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   qualified macros, `macro_use`, grouped imports, package isolation, skipped
   siblings, and the unshadowed builtin. The combined guard, graph-taint, and
   helper suites pass (**790 passed**); Ruff and `git diff --check` pass.
+
+### Follow-up review: shadowed exit bindings across Go, Python, and Ruby (2026-12-22)
+
+- Go guard analysis now collects every name in grouped parameter, variable,
+  constant, and type declarations, including `type_identifier` names and
+  sibling-file package declarations. Regressions cover a multi-name function
+  parameter, package type conversion named `panic`, and grouped package vars.
+- Python exit checks now distinguish qualified `sys.exit`/`os.abort` calls
+  from unrelated local names, recognize direct and aliased `from os import
+  abort`, and collect parameter/assignment bindings without mistaking
+  attribute names or parameter default expressions for bindings. Tests keep
+  fake imports and actual shadows non-terminating; relative `from` imports
+  also remain parse-safe.
+- Ruby guard facts now honor explicit `self.exit` overrides, every module in a
+  multi-module `include`/`prepend`, fully qualified nested class owners, and
+  locally resolved superclass exit overrides across files. A locally resolved
+  superclass with no override retains the builtin exit proof; unknown external
+  superclasses remain conservative. The combined guard, graph-taint, and
+  helper suites pass (**806 passed**); Ruff and `git diff --check` pass.

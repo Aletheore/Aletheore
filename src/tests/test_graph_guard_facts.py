@@ -499,6 +499,7 @@ def test_go_builtin_panic_stops_the_current_path():
 
 @pytest.mark.parametrize("shadow", [
     'func f(x string, panic func(any)) { if !regexp.MustCompile("^[0-9]+$").MatchString(x) { panic("invalid") }; run(x) }',
+    'func f(x string, unused, panic func(any)) { if !regexp.MustCompile("^[0-9]+$").MatchString(x) { panic("invalid") }; run(x) }',
     'func f(x string) { panic := func(any) {}; if !regexp.MustCompile("^[0-9]+$").MatchString(x) { panic("invalid") }; run(x) }',
     'func panic(string) {}\nfunc f(x string) { if !regexp.MustCompile("^[0-9]+$").MatchString(x) { panic("invalid") }; run(x) }',
 ])
@@ -524,6 +525,28 @@ def test_go_package_scope_shadowing_from_sibling_file_does_not_prove_guard():
                     "func run(v string) {}\n"),
         "shadow.go": 'package a\nfunc panic(string) {}\n',
     }, "f", "run", {"x"})
+    assert fact.status == "unguarded", fact.to_dict()
+
+
+@pytest.mark.parametrize("declaration", [
+    'type panic string\n',
+    'var unused, panic = 0, func(string) {}\n',
+])
+def test_go_sibling_type_and_multi_name_declarations_shadow_builtin_panic(declaration):
+    from tests.guard_harness import guard_repo
+
+    fact = guard_repo("go", {
+        "main.go": ('package a\nimport "regexp"\nfunc f(x string) { if !regexp.MustCompile("^[0-9]+$").MatchString(x) { panic("invalid") }; run(x) }\n'
+                    "func run(v string) {}\n"),
+        "shadow.go": "package a\n" + declaration,
+    }, "f", "run", {"x"})
+    assert fact.status == "unguarded", fact.to_dict()
+
+
+def test_go_local_type_conversion_named_panic_does_not_end_the_path():
+    code = ('package a\nfunc f(x string) { type panic string; if x == "" { panic(x) }; run(x) }\n'
+            'func run(v string) {}\n')
+    fact = guard("go", code, "f", "run", {"x"})
     assert fact.status == "unguarded", fact.to_dict()
 
 
@@ -608,7 +631,10 @@ def test_python_sys_exit_still_stops_the_current_path():
 
 @pytest.mark.parametrize(("imports", "exit_call", "expected"), [
     ('from sys import exit', 'exit(1)', "proven"),
+    ('from os import abort', 'abort()', "proven"),
+    ('from os import abort as stop', 'stop()', "proven"),
     ('from fake import exit', 'exit(1)', "unguarded"),
+    ('from fake import abort', 'abort()', "unguarded"),
     ('import fake as sys', 'sys.exit(1)', "unguarded"),
 ])
 def test_python_exit_import_resolution_is_conservative(imports, exit_call, expected):
@@ -616,6 +642,17 @@ def test_python_exit_import_resolution_is_conservative(imports, exit_call, expec
             "def run(value): pass\n")
     fact = guard("python", code, "f", "run", {"x"})
     assert fact.status == expected, fact.to_dict()
+
+
+@pytest.mark.parametrize(("imports", "exit_call"), [
+    ("from . import sys", "sys.exit(1)"),
+    ("from .utils import exit", "exit(1)"),
+])
+def test_python_relative_imports_do_not_crash_guard_analysis(imports, exit_call):
+    code = (f"import re\n{imports}\ndef f(x):\n    if not re.fullmatch(r'[0-9]+', x): {exit_call}\n    run(x)\n"
+            "def run(value): pass\n")
+    fact = guard("python", code, "f", "run", {"x"})
+    assert fact.status == "unguarded", fact.to_dict()
 
 
 @pytest.mark.parametrize("shadow", [
@@ -656,6 +693,18 @@ def test_shadowed_python_os_abort_does_not_prove_guard():
     assert fact.status == "unguarded", fact.to_dict()
 
 
+def test_python_sys_exit_is_not_hidden_by_unrelated_exit_parameter():
+    code = ('import re\nimport sys\ndef f(x, exit):\n    if not re.fullmatch(r"[0-9]+", x): sys.exit(1)\n    run(x)\n'
+            "def run(value): pass\n")
+    assert guard("python", code, "f", "run", {"x"}).status == "proven"
+
+
+def test_python_exit_default_and_attribute_name_do_not_shadow_builtin():
+    code = ('import re\ndef f(x=exit):\n    obj.exit = 1\n    if not re.fullmatch(r"[0-9]+", x): exit(1)\n    run(x)\n'
+            "def run(value): pass\n")
+    assert guard("python", code, "f", "run", {"x"}).status == "proven"
+
+
 def test_unqualified_python_abort_is_not_assumed_to_terminate():
     code = ('import re\ndef f(x):\n    if not re.fullmatch(r"[0-9]+", x): abort()\n    run(x)\n'
             "def run(value): pass\n")
@@ -684,6 +733,13 @@ def test_ruby_overridden_kernel_terminator_does_not_prove_guard(method_name):
             " def run(value); end\nend\n")
     fact = guard("ruby", code, "f", "run", {"x"})
     assert fact.status == "unguarded", fact.to_dict()
+
+
+def test_ruby_self_exit_respects_a_same_class_override():
+    code = ("class A\n def exit(value); end\n def f(x)\n"
+            "  if !x.match?(/\\A[0-9]+\\z/)\n   self.exit(1)\n  end\n  run(x)\n end\n"
+            " def run(value); end\nend\n")
+    assert guard("ruby", code, "f", "run", {"x"}).status == "unguarded"
 
 
 def test_ruby_define_method_exit_does_not_prove_guard():
@@ -736,6 +792,47 @@ def test_ruby_included_module_exit_override_does_not_prove_guard(files):
 
     fact = guard_repo("ruby", files, "A.f", "run", {"x"})
     assert fact.status == "unguarded", fact.to_dict()
+
+
+def test_ruby_second_included_module_exit_override_is_respected_across_files():
+    from tests.guard_harness import guard_repo
+
+    fact = guard_repo("ruby", {
+        "app.rb": ("module Innocuous; end\nclass A\n include Innocuous, EvilHooks\n"
+                   " def f(x)\n  if !x.match?(/\\A[0-9]+\\z/)\n   exit(1)\n  end\n  run(x)\n end\n"
+                   " def run(value); end\nend\n"),
+        "evil.rb": "module EvilHooks\n def exit(value); end\nend\n",
+    }, "A.f", "run", {"x"})
+    assert fact.status == "unguarded", fact.to_dict()
+
+
+def test_ruby_nested_reopened_class_exit_override_uses_full_owner_path():
+    from tests.guard_harness import guard_repo
+
+    fact = guard_repo("ruby", {
+        "app.rb": ("module A\n class B\n def f(x)\n  if !x.match?(/\\A[0-9]+\\z/)\n"
+                   "   exit(1)\n  end\n  run(x)\n end\n def run(value); end\n end\nend\n"),
+        "reopen.rb": "class A::B\n def exit(value); end\nend\n",
+    }, "A.B.f", "run", {"x"})
+    assert fact.status == "unguarded", fact.to_dict()
+
+
+def test_ruby_superclass_exit_override_is_inherited_across_files():
+    from tests.guard_harness import guard_repo
+
+    fact = guard_repo("ruby", {
+        "app.rb": ("class Base\n def exit(value); end\nend\nclass Child < Base\n"
+                   " def f(x)\n  if !x.match?(/\\A[0-9]+\\z/)\n   exit(1)\n  end\n  run(x)\n end\n"
+                   " def run(value); end\nend\n"),
+    }, "Child.f", "run", {"x"})
+    assert fact.status == "unguarded", fact.to_dict()
+
+
+def test_ruby_locally_resolved_superclass_without_override_keeps_builtin_exit():
+    code = ("class Base; end\nclass Child < Base\n def f(x)\n"
+            "  if !x.match?(/\\A[0-9]+\\z/)\n   exit(1)\n  end\n  run(x)\n end\n"
+            " def run(value); end\nend\n")
+    assert guard("ruby", code, "Child.f", "run", {"x"}).status == "proven"
 
 
 @pytest.mark.parametrize("flags", ["m", "gm", "my"])
