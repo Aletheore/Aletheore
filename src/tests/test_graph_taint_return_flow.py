@@ -1860,3 +1860,35 @@ JAVA_OVER = (
     "  Over(String v) { this.q = v; }\n  Over(int v) { this.t = \"n\"; }\n"
     "  String get() { return q; }\n  String table() { return t; } }\n"
 )
+
+
+def test_python_recursion_is_solved_to_a_fixpoint(tmp_path):
+    # self-recursion that returns its argument still carries the source ...
+    assert _python(tmp_path / "a", {
+        "app.py": "from util import walk\nfrom db import run_query\n\n"
+                  "def handler(request):\n    run_query(walk(request.args.get('id'), 3))\n",
+        "util.py": "def walk(v, n):\n    if n:\n        return walk(v, n - 1)\n    return v\n",
+        "db.py": DB,
+    }) == {SQL}
+    # ... one that only ever returns a constant stays clean ...
+    assert _python(tmp_path / "b", {
+        "app.py": "from util import walk\nfrom db import run_query\n\n"
+                  "def handler(request):\n    run_query(walk(request.args.get('id'), 3))\n",
+        "util.py": "def walk(v, n):\n    if n:\n        return walk(v, n - 1)\n    return 'items'\n",
+        "db.py": DB,
+    }) == set()
+    # ... and so does mutual recursion through two helpers
+    assert _python(tmp_path / "c", {
+        "app.py": "from util import ping\nfrom db import run_query\n\n"
+                  "def handler(request):\n    run_query(ping(request.args.get('id'), 3))\n",
+        "util.py": "def ping(v, n):\n    if n:\n        return pong(v, n - 1)\n    return 'x'\n"
+                   "def pong(v, n):\n    if n:\n        return ping(v, n - 1)\n    return v\n",
+        "db.py": DB,
+    }) == {SQL}
+    assert _python(tmp_path / "d", {
+        "app.py": "from util import ping\nfrom db import run_query\n\n"
+                  "def handler(request):\n    run_query(ping(request.args.get('id'), 3))\n",
+        "util.py": "def ping(v, n):\n    if n:\n        return pong(v, n - 1)\n    return 'x'\n"
+                   "def pong(v, n):\n    if n:\n        return ping(v, n - 1)\n    return 'y'\n",
+        "db.py": DB,
+    }) == set()

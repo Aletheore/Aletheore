@@ -35,6 +35,7 @@ from aletheore.call_edges.model import CallEdge
 
 MAX_RETURN_EXPRESSIONS = 64
 MAX_SUMMARY_DEPTH = 24
+MAX_FIXPOINT_ROUNDS = 6
 
 _PATH_RE = re.compile(r"^[$@]{0,2}[A-Za-z_][\w$]*(?:\.[A-Za-z_$][\w$]*)*$")
 
@@ -276,6 +277,10 @@ class Flow:
         self.models = models
         self._summaries: dict[tuple[tuple[str, str], str], ReturnSummary | None] = {}
         self._active: set[tuple[tuple[str, str], str]] = set()
+        self._provisional: dict[tuple[tuple[str, str], str], ReturnSummary | None] = {}
+        self._hit: set[tuple[tuple[str, str], str]] = set()
+        self._diverged: set[tuple[tuple[str, str], str]] = set()
+        self._volatile = False
         self._effects: dict[tuple[tuple[str, str], str], "CallEffects"] = {}
         self._implicit: dict[tuple[str, str], frozenset[str]] = {}
 
@@ -290,19 +295,63 @@ class Flow:
         return cached
 
     def summary(self, function, model: ClassModel) -> ReturnSummary | None:
+        """Summary of one function. Recursion cycles are solved by iterating to a fixpoint.
+
+        A call back into a function still being summarized sees its provisional summary
+        (nothing flows at first). The cycle head recomputes until its summary stops changing;
+        results computed against a provisional value are not cached. A cycle that does not
+        converge, or exceeds the depth budget, keeps the conservative rule (``None``).
+        """
         key = (function.key, model.name)
         if key in self._summaries:
             return self._summaries[key]
-        if key in self._active or len(self._active) >= MAX_SUMMARY_DEPTH:
+        if key in self._active:
+            if key in self._diverged:
+                return None
+            self._volatile = True
+            self._hit.add(key)
+            return self._provisional.get(key) or self._bottom(function)
+        if len(self._active) >= MAX_SUMMARY_DEPTH:
             return None
         self._active.add(key)
+        saved, self._volatile = self._volatile, False
         try:
             with use_fx(None):
                 result = self._compute(function, model)
+                if key in self._hit:
+                    self._hit.discard(key)
+                    result = self._settle(function, model, key, result)
         finally:
             self._active.discard(key)
-        self._summaries[key] = result
+        self._effects.pop(key, None)
+        if key in self._diverged:
+            self._diverged.discard(key)
+            result = None
+            self._volatile = bool(self._hit)
+        elif self._volatile and not self._hit:
+            self._volatile = False
+        if not self._volatile:
+            self._summaries[key] = result
+        self._provisional.pop(key, None)
+        self._volatile = self._volatile or saved
         return result
+
+    def _settle(self, function, model: ClassModel, key, result):
+        for _ in range(MAX_FIXPOINT_ROUNDS):
+            if result is None:
+                return None
+            self._provisional[key] = result
+            self._effects.pop(key, None)
+            self._hit.discard(key)
+            again = self._compute(function, model)
+            if again == result:
+                return result
+            result = again
+        self._diverged.add(key)
+        return None
+
+    def _bottom(self, function) -> ReturnSummary:
+        return ReturnSummary(False, frozenset(), state_aware=self.adapter.state_reads)
 
     def describe(self, function) -> dict:
         """JSON-friendly summaries for every taint class (validation and fixtures)."""
