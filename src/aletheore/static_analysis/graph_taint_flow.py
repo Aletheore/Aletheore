@@ -98,6 +98,16 @@ def make_base_of(
     return base_of
 
 
+_TYPE_WORDS = {"var", "val", "let", "auto", "dynamic", "const", "mut", "readonly", "final", "ref", "out", "in", "static"}
+
+
+def type_name(text: str) -> str | None:
+    """``Box`` out of ``Box``, ``Box<T>``, ``a.b.Box``, ``&mut Box``, ``Box?``, ``*Box``, ``const Box &``."""
+    text = re.sub(r"<[^<>]*(?:<[^<>]*>[^<>]*)*>", "", text)
+    words = [word for word in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", text) if word not in _TYPE_WORDS]
+    return words[-1] if words and "[" not in text and "(" not in text else None
+
+
 def path_root(name: str) -> str:
     return name.split(".", 1)[0]
 

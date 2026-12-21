@@ -25,7 +25,7 @@ from aletheore.static_analysis.graph_taint import (
     _walk,
 )
 from aletheore.static_analysis.graph_taint_flow import (
-    Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx,
+    Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx, type_name,
 )
 from aletheore.static_analysis.graph_taint_models import (
     is_html_sanitizer, is_numeric_sanitizer, is_path_sanitizer, request_source_text,
@@ -557,6 +557,31 @@ def _java_constructed_variable(call, source: bytes):
     return None
 
 
+def _java_declared_types(function: _Function) -> dict[str, str]:
+    source = function.source
+    found: dict[str, str] = {}
+    params = function.node.child_by_field_name("parameters")
+    body = function.node.child_by_field_name("body")
+    nodes = [*(params.named_children if params is not None else ()), *(_walk(body) if body is not None else ())]
+    for node in nodes:
+        if node.type == "formal_parameter":
+            kind, name = node.child_by_field_name("type"), node.child_by_field_name("name")
+            if kind is not None and name is not None and (label := type_name(_text(source, kind))):
+                found[_text(source, name)] = label
+        elif node.type == "local_variable_declaration":
+            kind = node.child_by_field_name("type")
+            label = type_name(_text(source, kind)) if kind is not None else None
+            for declarator in node.children_by_field_name("declarator"):
+                name, value = declarator.child_by_field_name("name"), declarator.child_by_field_name("value")
+                if label and name is not None:
+                    found[_text(source, name)] = label
+                elif name is not None and value is not None and value.type == "object_creation_expression":
+                    created = value.child_by_field_name("type")
+                    if created is not None and (label := type_name(_text(source, created))):
+                        found[_text(source, name)] = label
+    return found
+
+
 _JAVA_ADAPTER = LanguageAdapter(
     language="java",
     walk_scope=_walk_java_scope,
@@ -572,6 +597,7 @@ _JAVA_ADAPTER = LanguageAdapter(
     this_names=frozenset({"this"}),
     state_reads=True,
     implicit_fields=_java_implicit_fields,
+    declared_types=_java_declared_types,
     constructor_target=_java_constructor_target,
     constructed_variable=_java_constructed_variable,
     path_of=_java_path,
