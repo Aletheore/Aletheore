@@ -238,6 +238,14 @@ def _identity_key(finding: dict, fields: tuple[str, ...]) -> tuple:
     return tuple(finding.get(field) for field in fields)
 
 
+def _endpoint_identity(endpoint: dict) -> tuple:
+    """HTTP routes are identified by method and path. GraphQL fields have neither (method None, path ""), so their
+    identity is the operation and field; without this every GraphQL field collapses into one key."""
+    if endpoint.get("protocol") == "graphql":
+        return ("graphql", endpoint.get("operation"), endpoint.get("field"))
+    return (endpoint.get("method"), endpoint.get("path"))
+
+
 def _new_and_resolved(
     old_findings: list[dict],
     new_findings: list[dict],
@@ -522,9 +530,9 @@ def _compute_curated_diff(old: dict, new: dict, renamed_paths: dict[str, str] | 
     result["layer_violations"] = {"new": new_violations, "resolved": resolved_violations}
 
     new_endpoints, resolved_endpoints = _new_and_resolved(
-        old_api_endpoints["endpoints"],
-        new_api_endpoints["endpoints"],
-        ("method", "path"),
+        [e for e in old_api_endpoints["endpoints"] if not e.get("is_test")],
+        [e for e in new_api_endpoints["endpoints"] if not e.get("is_test")],
+        key_fn=_endpoint_identity,
     )
     result["endpoints"] = {"new": new_endpoints, "resolved": resolved_endpoints}
 

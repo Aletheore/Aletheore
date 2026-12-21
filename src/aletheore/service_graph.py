@@ -141,8 +141,8 @@ def build_service_graph(repositories, current_states=None):
                     if endpoint.get('protocol') != 'graphql' or endpoint.get('framework') != 'graphql_schema':
                         continue
                     handler = endpoint.get('handler') or ''
-                    endpoint_field = handler.rsplit('.', 1)[-1]
-                    endpoint_operation = (endpoint.get('method') or 'QUERY').upper()
+                    endpoint_field = endpoint.get('field') or handler.rsplit('.', 1)[-1]
+                    endpoint_operation = (endpoint.get('operation') or endpoint.get('method') or 'QUERY').upper()
                     if endpoint_operation == operation and endpoint_field == field:
                         found.append((target_index, endpoint))
             for target_index, endpoint in found:

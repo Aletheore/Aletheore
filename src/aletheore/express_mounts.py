@@ -134,6 +134,7 @@ def collect_file_facts(root: Node, source: bytes, rel_path: str, resolve_module:
     reexports: dict[str, tuple[str, str]] = {}  # exported name -> (file, name there) for `export { a as b } from './x'`
     star_reexports: list[str] = []  # files named by `export * from './x'`
     mounts: list[dict] = []
+    router_uses: dict[str, list[tuple[int, str]]] = {}
 
     for n in _walk(root):
         if n.type == "variable_declarator":
@@ -360,15 +361,24 @@ def collect_file_facts(root: Node, source: bytes, rel_path: str, resolve_module:
             continue
         target_index, target = next(((i, r) for i, a in enumerate(args) for r in [ref(a)] if r is not None), (None, None))
         if target is None:
+            if receiver_name in routers and args and _string(source, args[0]) is None:
+                for argument in args:
+                    params = argument.child_by_field_name("parameters") if argument.type in ("arrow_function", "function_expression", "function") else None
+                    if params is not None and len(params.named_children) >= 4:
+                        continue  # Express error middleware only runs after next(err).
+                    router_uses.setdefault(receiver_name, []).append((n.start_byte, _text(source, argument)))
             continue
         prefix: str | None = ""
         if target_index and target_index >= 1:
             literal = _string(source, args[0])
             prefix = literal if literal is not None else UNKNOWN
-        mounts.append({"recv": receiver_name, "target": target, "prefix": prefix, "site": (rel_path, n.start_byte)})
+        prefix_index = 0 if target_index > 0 and _string(source, args[0]) is not None else None
+        middleware_nodes = [a for i, a in enumerate(args) if i != target_index and i != prefix_index]
+        mounts.append({"recv": receiver_name, "target": target, "prefix": prefix, "site": (rel_path, n.start_byte),
+                       "middleware": [_text(source, a) for a in middleware_nodes]})
     return {
         "file": rel_path, "routers": routers, "functions": functions, "exports": exports, "imports": imports, "mounts": mounts,
-        "reexports": reexports, "star_reexports": star_reexports,
+        "reexports": reexports, "star_reexports": star_reexports, "router_uses": router_uses,
     }
 
 
@@ -420,7 +430,7 @@ def resolve(all_facts: list[dict]):
             return node_of(file, ("import", *facts["imports"][name]))
         return None
 
-    edges: list[tuple[tuple[str, str], tuple[str, str], str | None]] = []
+    edges: list[tuple[tuple[str, str], tuple[str, str], str | None, list[str], int]] = []
     resolved_sites: set[tuple[str, int]] = set()
     for facts in all_facts:
         for m in facts["mounts"]:
@@ -428,10 +438,10 @@ def resolve(all_facts: list[dict]):
             recv = receiver_node(facts["file"], m["recv"])
             if target is None or recv is None:
                 continue
-            edges.append((recv, target, m["prefix"]))
+            edges.append((recv, target, m["prefix"], m["middleware"], m["site"]))
             resolved_sites.add(m["site"])
     by_target: dict[tuple[str, str], list] = {}
-    for recv, target, prefix in edges:
+    for recv, target, prefix, middleware, _site in edges:
         by_target.setdefault(target, []).append((recv, prefix))
     memo: dict[tuple[str, str], list[str]] = {}
     unresolved: set[tuple[str, str]] = set()
@@ -462,8 +472,35 @@ def resolve(all_facts: list[dict]):
         return out
 
     final: dict[tuple[str, str], list[str]] = {}
-    for node in sorted({t for _r, t, _p in edges}):
+    for node in sorted({t for _r, t, _p, _m, _site in edges}):
         final[node] = memo[node] if node in memo else eff(node)
+    incoming_middleware: dict[tuple[str, str], list[tuple[tuple[str, str], int, list[str]]]] = {}
+    # Byte offsets are only comparable within one file, so each `use` keeps the file it appears in.
+    own_middleware: dict[tuple[str, str], list[tuple[str, int, str]]] = {}
+    for facts in all_facts:
+        for name, middleware in facts.get("router_uses", {}).items():
+            node = receiver_node(facts["file"], name)
+            if node is not None:
+                own_middleware.setdefault(node, []).extend((facts["file"], offset, text) for offset, text in middleware)
+    for recv, target, _prefix, middleware, site in edges:
+        incoming_middleware.setdefault(target, []).append((recv, site, middleware))
+
+    def inherited_for(node, before=None, seen=()):
+        """`before` is the (file, byte offset) of the route or mount using `node`: a `use` in that same file counts
+        only when it comes earlier; a `use` in another file has no order against it and always counts."""
+        if node in seen:
+            return []
+        values = [name for file, offset, name in own_middleware.get(node, [])
+                  if before is None or file != before[0] or offset < before[1]]
+        for recv, mount_site, middleware in incoming_middleware.get(node, []):
+            values.extend(inherited_for(recv, mount_site, (*seen, node)))
+            values.extend(middleware)
+        return list(dict.fromkeys(values))
+
+    receiver_node.middleware_for = inherited_for
+    receiver_node.middleware = {
+        key: inherited_for(key) for key in (set(incoming_middleware) | set(own_middleware))
+    }
     return final, unresolved, resolved_sites, receiver_node
 
 
@@ -925,14 +962,18 @@ def extract_routes(
 ) -> list[dict]:
     """Route entries of one file with mounted prefixes applied, `route()` chains expanded and resolved `use` mounts
     left out. `helpers` = (looks_like_express_path, express_handler_label, js_string_literal_text)."""
-    looks_like_path, handler_label, string_text = helpers
+    looks_like_path, handler_label, string_text, metadata_for_handler = helpers
     http_clients = _collect_http_clients(root, source)
     plugins = _fastify_plugins(root, source, string_text)
     adonis = _adonis_receivers(root, source)
     entries: list[dict] = []
 
-    def emit(method, path, handler_node, line, receiver_name, at=None):
+    def emit(method, path, handler_node, line, receiver_name, at=None, middleware_nodes=None):
         node = receiver_node(rel_path, receiver_name) if receiver_name else None
+        inherited_for = getattr(receiver_node, "middleware_for", None)
+        inherited = inherited_for(node, (rel_path, at.start_byte)) if node is not None and at is not None and inherited_for else (
+            getattr(receiver_node, "middleware", {}).get(node, []) if node is not None else []
+        )
         bases = prefixes.get(node, [""]) if node is not None else [""]
         plugin_base = _plugin_prefix(at, receiver_name, plugins) if plugins and at is not None else ""
         if adonis and at is not None and receiver_name in adonis:
@@ -947,6 +988,7 @@ def extract_routes(
             entries.append({
                 "method": method, "path": join_path(base, path) if base else path, "framework": "express",
                 "file": rel_path, "line": line, "handler": handler_label(handler_node, source),
+                **metadata_for_handler(root, source, handler_node, at, [*(middleware_nodes or []), *inherited]),
                 "unresolved": is_unresolved,
                 "note": "router is mounted under a prefix that is not a string literal" if is_unresolved else None,
             })
@@ -1027,7 +1069,8 @@ def extract_routes(
                 is_known_router = client_receiver is not None and (receiver_node(rel_path, client_receiver) is not None or client_receiver in adonis)
                 if not is_known_router and (not _is_handler(handler_node) or _is_http_client_receiver(obj, source, http_clients)):
                     continue
-                emit(_verb(method_name), path, handler_node, line, receiver_name, n)
+                middleware_nodes = named[1:-1] if len(named) > 2 else []
+                emit(_verb(method_name), path, handler_node, line, receiver_name, n, middleware_nodes)
             elif method_name == "use":
                 if (rel_path, n.start_byte) in resolved_sites:
                     continue

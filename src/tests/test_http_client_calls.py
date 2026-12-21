@@ -1303,6 +1303,85 @@ def ep(method, path, file, line):
     return {'method': method, 'path': path, 'file': file, 'line': line}
 
 
+def test_http_query_names_are_preserved_values_are_redacted_and_routes_ignore_query(tmp_path):
+    (tmp_path / 'client.ts').write_text('''fetch('/api/articles?author=alice');
+fetch('/api/articles?tag=secret-tag');
+fetch('/api/articles?favorited=true');
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/api/articles', 'api.py', 1)]})
+
+    assert {call['path'] for call in result['calls']} == {
+        '/api/articles?author={value}', '/api/articles?tag={value}', '/api/articles?favorited={value}'
+    }
+    assert len(result['matches']) == 3
+    assert {match['endpoint_path'] for match in result['matches']} == {'/api/articles'}
+    assert 'alice' not in str(result) and 'secret-tag' not in str(result)
+
+
+def test_query_values_are_redacted_when_url_base_is_unresolved():
+    from aletheore.http_client_calls import _normalise_url
+
+    result = _normalise_url('{base}/api/articles?token=private-value', inferred=True)
+
+    assert result['path'] == '/api/articles?token={value}'
+    assert 'private-value' not in str(result)
+
+
+def test_literal_and_parameter_routes_are_both_retained_as_ambiguous(tmp_path):
+    (tmp_path / 'client.ts').write_text("fetch('/api/articles/feed');\n")
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/articles/:slug', 'api.py', 1),
+        ep('GET', '/api/articles/feed', 'api.py', 2),
+    ]})
+
+    # Declaration order and framework dispatch decide which route runs, so both stay as ambiguous candidates.
+    assert {m['endpoint_path'] for m in result['matches']} == {'/api/articles/feed', '/api/articles/:slug'}
+    assert all(m['ambiguous'] for m in result['matches'])
+
+
+def test_missing_client_symbol_is_recovered_from_unique_call_site(tmp_path):
+    from aletheore.http_client_calls import _attach_missing_call_symbols
+
+    (tmp_path / 'client.ts').write_text("function favoriteAction() {\n  fetch('/api/articles/feed');\n}\n")
+    call = {'file': 'client.ts', 'line': 2, 'column': 3, 'symbol': None}
+
+    _attach_missing_call_symbols(tmp_path, [call], [tmp_path / 'client.ts'])
+
+    assert call['symbol'] == 'favoriteAction'
+
+
+def test_multi_repo_scan_matches_frontend_call_to_backend_route(tmp_path):
+    from aletheore.http_client_calls import map_http_clients_multi_repo
+
+    backend, frontend = tmp_path / 'backend', tmp_path / 'frontend'
+    backend.mkdir()
+    frontend.mkdir()
+    (backend / 'app.py').write_text('''from fastapi import FastAPI
+app = FastAPI()
+@app.get('/api/articles/feed')
+def article_feed():
+    return []
+''')
+    (frontend / 'client.ts').write_text("export function loadFeed() { return fetch('/api/articles/feed'); }\n")
+
+    result = map_http_clients_multi_repo([backend, frontend])
+
+    assert len(result['matches']) == 1
+    assert result['matches'][0]['call_repository'] == 'frontend'
+    assert result['matches'][0]['endpoint_repository'] == 'backend'
+    assert result['matches'][0]['call_symbol'] == 'loadFeed'
+    assert result['local_matches'] == []
+    assert len(result['coverage']) == 2
+
+
+def test_client_calls_in_e2e_test_files_are_marked(tmp_path):
+    (tmp_path / 'client.e2e.tsx').write_text("fetch('/api/articles/feed');\n")
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': []})
+
+    assert len(result['calls']) == 1
+    assert result['calls'][0]['is_test'] is True
+
+
 def test_static_calls_join_by_method_and_route_shape_without_values(tmp_path):
     (tmp_path / 'web.ts').write_text('''function load(id: string) {
   fetch(`/api/users/${id}`);
@@ -1373,7 +1452,7 @@ def test_middle_wildcard_requires_matching_suffix(tmp_path):
     assert all(m['confidence']=='inferred' for m in result['matches'])
 
 
-def test_specific_routes_win_and_bad_methods_do_not_match(tmp_path):
+def test_specific_and_parameter_routes_both_match_and_bad_methods_do_not(tmp_path):
     (tmp_path / 'client.js').write_text('fetch("/users/me"); fetch("/users/xyz", {method:"POST"});')
     result = map_http_clients(tmp_path, {'checked':True,'endpoints':[
         ep('GET','/users/:id','api.js',1), ep('GET','/users/me','api.js',2), ep('GET','/users/{id:int}','api.js',3)]})
@@ -1493,7 +1572,7 @@ def test_static_html_forms_join_without_recording_query_values(tmp_path):
     result = map_http_clients(tmp_path, {'checked':True,'endpoints':[ep('POST','/profile','api.js',1)]})
     assert len(result['matches']) == 1
     assert result['matches'][0]['source'] == 'html.parser'
-    assert result['matches'][0]['literal_path'] == '/profile'
+    assert result['matches'][0]['literal_path'] == '/profile?token={value}'
     assert 'secret' not in str(result)
 
 
@@ -1549,7 +1628,7 @@ def test_angular_field_prefix_and_absolute_urls_are_inferred_candidates(tmp_path
 ''')
     result = map_http_clients(tmp_path, {'checked': True, 'endpoints':[ep('GET','/api/users/{id}','api.py',1)]})
     assert len(result['matches']) == 1
-    assert result['matches'][0]['literal_path'] == '/api/users/2'
+    assert result['matches'][0]['literal_path'] == '/api/users/2?token={value}'
     assert result['matches'][0]['confidence'] == 'inferred'
     assert any(item['file'] == 'client.ts' and item['line'] == 4
                and item['reason'] == 'dynamic or unsupported URL'
@@ -2833,12 +2912,12 @@ def test_fastapi_settings_prefix_is_inferred_and_conflicts_are_not_guessed(tmp_p
     matches = map_http_clients(tmp_path, endpoints)['matches']
     assert len(matches) == 1 and matches[0]['confidence'] == 'inferred'
     assert 'settings default' in matches[0]['endpoint_note']
-    partial = next(e for e in endpoints['endpoints'] if e['path'] == '/users')
-    assert partial['confidence'] == 'inferred' and 'may be incomplete' in partial['note']
+    full = next(e for e in endpoints['endpoints'] if e['path'] == '/api/users')
+    assert full['confidence'] == 'inferred' and 'settings default' in full['note']
     (tmp_path/'other.py').write_text('class OtherSettings(BaseSettings):\n api_prefix: str = "/v2"\n')
-    endpoints = map_api_endpoints(tmp_path, unchanged_endpoints={'routes.py': [partial]})
+    endpoints = map_api_endpoints(tmp_path, unchanged_endpoints={'routes.py': [full]})
     assert not map_http_clients(tmp_path, endpoints)['matches']
-    assert next(e for e in endpoints['endpoints'] if e['path'] == '/users')['confidence'] == 'inferred'
+    assert next(e for e in endpoints['endpoints'] if e['file'] == 'routes.py')['confidence'] == 'inferred'
 
 
 def test_fastapi_unknown_outer_prefix_marks_nested_routes_inferred(tmp_path):
@@ -4499,3 +4578,31 @@ class Client {
 ''')
     result = map_http_clients(tmp_path, {'checked': True, 'endpoints': []})
     assert result['calls'] == []
+
+
+def test_query_string_after_a_whole_param_segment_keeps_matched_confidence(tmp_path):
+    (tmp_path / 'client.js').write_text('function f(id) { return fetch(`/users/${id}?active=1`); }')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/users/:id', 'api.js', 1)]})
+    assert len(result['matches']) == 1
+    assert result['matches'][0]['confidence'] == 'matched'
+    assert not any('partially interpolated' in (m.get('call_note') or '') for m in result['matches'])
+
+
+def test_multi_repo_scan_ignores_routes_that_live_only_in_test_files(tmp_path):
+    from aletheore.http_client_calls import map_http_clients_multi_repo
+
+    backend, frontend = tmp_path / 'backend', tmp_path / 'frontend'
+    (backend / 'tests').mkdir(parents=True)
+    frontend.mkdir()
+    (backend / 'tests' / 'fixture_app.py').write_text('''from fastapi import FastAPI
+app = FastAPI()
+@app.get('/api/fixture')
+def fixture():
+    return []
+''')
+    (frontend / 'client.ts').write_text("export function load() { return fetch('/api/fixture'); }\n")
+
+    result = map_http_clients_multi_repo([backend, frontend])
+
+    assert result['matches'] == [] and result['local_matches'] == []
+    assert next(r for r in result['repositories'] if r['name'] == 'backend')['endpoints'] == 0

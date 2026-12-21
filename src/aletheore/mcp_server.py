@@ -1903,7 +1903,7 @@ def _register_healthcheck_tool(mcp_instance: MCPServer, repo_path: Path) -> None
     def aletheore_healthcheck(base_url: str) -> str:
         """GET-only live health check of mapped API endpoints against a running instance."""
         evidence = read_evidence(repo_path)
-        endpoints = evidence["repository"].get("api_endpoints", {}).get("endpoints", [])
+        endpoints = [e for e in evidence["repository"].get("api_endpoints", {}).get("endpoints", []) if not e.get("is_test")]
         try:
             result = run_healthcheck(endpoints, base_url)
         except ValueError as exc:

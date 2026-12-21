@@ -22,8 +22,8 @@ from tests.air_fixtures import minimal_air_evidence
 # stays "compatible" by version check while actually having a different
 # shape - which is exactly the silent drift the version field exists to
 # prevent. See docs/AIR-SCHEMA.md for the migration rules.
-EXPECTED_SCHEMA_FINGERPRINT = "551383784a40328c"
-EXPECTED_EVIDENCE_VERSION = "0.23.0"
+EXPECTED_SCHEMA_FINGERPRINT = "4eb585d68015f808"
+EXPECTED_EVIDENCE_VERSION = "0.25.0"
 
 
 def test_schema_changes_require_an_evidence_version_bump():
@@ -181,6 +181,19 @@ def test_validate_reports_a_missing_section_by_path():
 
     assert any("evidence.repository: required key missing" in p for p in problems)
     assert any("evidence.security: required key missing" in p for p in problems)
+
+
+def test_old_air_endpoint_without_new_metadata_validates_and_loads(tmp_path):
+    evidence = _valid_evidence()
+    evidence["aletheore_version"] = "0.24.0"
+    evidence["repository"]["api_endpoints"]["endpoints"] = [
+        {"file": "api.py", "line": 3, "method": "GET", "path": "/users"}
+    ]
+    assert validate_evidence(evidence, deep=True) == []
+
+    path = tmp_path / "air.json"
+    path.write_text(json.dumps(evidence), encoding="utf-8")
+    assert load_evidence_file(path)["repository"]["api_endpoints"]["endpoints"][0]["path"] == "/users"
 
 
 def test_validate_reports_a_wrong_container_type():

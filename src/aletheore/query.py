@@ -274,7 +274,8 @@ def find_coverage_for_file(evidence: dict, target: str | None) -> dict:
 
 
 def find_endpoints(evidence: dict, target: str | None) -> dict:
-    return evidence["repository"]["api_endpoints"]
+    block = evidence["repository"]["api_endpoints"]
+    return {**block, "endpoints": [route for route in block.get("endpoints", []) if not route.get("is_test")]}
 
 
 def find_code_evidence_for_endpoint(
@@ -300,7 +301,7 @@ def find_code_evidence_for_endpoint(
 
 
 def _endpoint_list(evidence: dict) -> list[dict]:
-    return evidence.get("repository", {}).get("api_endpoints", {}).get("endpoints", [])
+    return [e for e in evidence.get("repository", {}).get("api_endpoints", {}).get("endpoints", []) if not e.get("is_test")]
 
 
 def _endpoint_path(endpoint: dict) -> str:

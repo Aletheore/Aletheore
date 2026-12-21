@@ -489,6 +489,7 @@ _PICKER_ONLY_SUMMARIES = [
     ("intent", "show blame-linked commit and ADR context for current symbols"),
     ("messaging", "show statically matched message producer and consumer destinations"),
     ("service-graph", "map dependencies between already-scanned repositories"),
+    ("map-http-clients", "scan repository roots and map client calls to endpoint routes"),
 ]
 _COMMAND_DESCRIPTIONS = dict(_COMMAND_SUMMARIES + _PICKER_ONLY_SUMMARIES)
 # The picker groups every command above by task, each exactly once.
@@ -497,7 +498,7 @@ _COMMAND_GROUPS = [
         "Scan and explore",
         ["scan", "demo", "index", "query", "locate", "usages", "explain", "path", "neighbors", "dependents", "tests-for", "cycles", "diff", "verify", "healthcheck", "ingest-traces", "runtime-error", "impact"],
     ),
-    ("Dataflow, intent and services", ["ingest-sarif", "query-dataflow", "intent", "messaging", "service-graph"]),
+    ("Dataflow, intent and services", ["ingest-sarif", "query-dataflow", "intent", "messaging", "service-graph", "map-http-clients"]),
     ("Agents and skills", ["mcp", "mcp-install", "audit", "hallbook", "skill-hub", "hook", "tokens", "shield", "council"]),
     ("Dashboard and watch", ["dashboard", "watch", "init"]),
     ("Account", ["login", "logout", "status", "doctor", "config"]),
@@ -1649,7 +1650,7 @@ def _healthcheck(repo_path: str, base_url: str, as_json: bool = False) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
-    endpoints = evidence["repository"].get("api_endpoints", {}).get("endpoints", [])
+    endpoints = [e for e in evidence["repository"].get("api_endpoints", {}).get("endpoints", []) if not e.get("is_test")]
     try:
         result = run_healthcheck(endpoints, base_url)
     except ValueError as exc:
@@ -2601,6 +2602,7 @@ _COMMAND_RUNS = {
     "index": ["index", "."], "watch": ["watch", "."],
 }
 _COMMAND_PROMPTS = {
+    "map-http-clients": ["First repository root", "Second repository root"],
     "diff": ["Baseline evidence file (old air.json)", "Evidence file to compare (new air.json)"],
     "verify": ["Report to check (path to a markdown file)"],
     "healthcheck": ["Base URL of the running server (for example http://localhost:8000)"],
@@ -3762,6 +3764,36 @@ def service_graph_command(
         print(f"  {len(result['unmatched_websocket_calls'])} WebSocket call sites without cross-repository candidates (see --json for details)")
     for limit in result['limitations']:
         print(f"  note: {limit}")
+
+
+@app.command(name="map-http-clients", help="Scan two or more repository roots together and match HTTP clients to routes across them.")
+def map_http_clients_command(
+    repositories: list[str] = typer.Argument(..., help="Paths to two or more client/server repository roots"),
+    as_json: bool = typer.Option(False, "--json", help="Print machine-readable JSON"),
+) -> None:
+    if len(repositories) < 2:
+        raise typer.BadParameter("provide at least two repository roots")
+    roots = [Path(_resolve_path(path, None)).resolve() for path in repositories]
+    for root in roots:
+        _checked_dir(root)
+    from aletheore.http_client_calls import map_http_clients_multi_repo
+
+    result = map_http_clients_multi_repo(roots)
+    if as_json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return
+    print(f"{len(result['repositories'])} repositories, {len(result['calls'])} HTTP calls, {len(result['matches'])} cross-repository route candidates:")
+    for link in result['matches']:
+        ambiguous = " [ambiguous]" if link.get('ambiguous') else ""
+        print(f"  {link['call_repository']}/{link['call_file']}:{link['call_line']} -> "
+              f"{link['endpoint_repository']}/{link['endpoint_file']}:{link['endpoint_line']} "
+              f"{link['method']} {link['literal_path']} [{link['confidence']}]{ambiguous}")
+    matched_sites = {(link.get('call_repository'), link['call_file'], link['call_line'], link.get('call_column'))
+                     for link in result['matches']}
+    unmatched = sum((call.get('repository'), call['file'], call['line'], call.get('column')) not in matched_sites
+                    for call in result['calls'])
+    if unmatched:
+        print(f"  {unmatched} call sites without cross-repository route candidates")
 
 
 @app.command(

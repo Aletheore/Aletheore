@@ -27,6 +27,44 @@ def test_router_mounted_with_a_prefix_across_files_commonjs(tmp_path):
     assert ("GET", "/:id") not in got
 
 
+def test_app_use_mount_middleware_is_inherited_by_router_routes(tmp_path):
+    routes = _entries(tmp_path, {
+        "app.js": "const express = require('express');\nconst users = require('./routes/users');\n"
+                  "const app = express();\napp.use('/api', requireLogin, users);\n",
+        "routes/users.js": "const express = require('express');\nconst router = express.Router();\n"
+                          "router.get('/me', (req, res) => { res.status(200).json({}); });\nmodule.exports = router;\n",
+    })
+    endpoint = next(e for e in routes if e.get("path") == "/api/me")
+    assert "requireLogin" in endpoint["middleware"]
+    assert endpoint["auth"]["evidence"] == ["requireLogin"]
+    assert endpoint["status_codes"] == [200]
+
+
+def test_router_use_middleware_is_inherited_by_its_routes(tmp_path):
+    routes = _entries(tmp_path, {
+        "app.js": "const express = require('express');\nconst users = require('./routes/users');\n"
+                  "const app = express();\napp.use('/api', users);\n",
+        "routes/users.js": "const express = require('express');\nconst router = express.Router();\n"
+                          "router.use(requireLogin);\nrouter.get('/me', (req, res) => res.send('ok'));\nmodule.exports = router;\n",
+    })
+    endpoint = next(e for e in routes if e.get("path") == "/api/me")
+    assert endpoint["middleware"] == ["requireLogin"]
+    assert endpoint["auth"]["evidence"] == ["requireLogin"]
+
+
+def test_global_app_use_middleware_applies_to_direct_and_mounted_routes(tmp_path):
+    routes = _entries(tmp_path, {
+        "app.js": "const express = require('express');\nconst users = require('./routes/users');\n"
+                  "const app = express();\napp.use(express.json());\napp.use('/api', users);\n"
+                  "app.get('/health', (req, res) => res.send('ok'));\n",
+        "routes/users.js": "const express = require('express');\nconst router = express.Router();\n"
+                          "router.get('/me', (req, res) => res.send('ok'));\nmodule.exports = router;\n",
+    })
+    by_path = {e["path"]: e for e in routes if e.get("method")}
+    assert "express.json()" in by_path["/health"]["middleware"]
+    assert "express.json()" in by_path["/api/me"]["middleware"]
+
+
 def test_router_mounted_with_es_modules(tmp_path):
     got = _routes(tmp_path, {
         "app.js": "import express from 'express';\nimport users from './routes/users.js';\nconst app = express();\napp.use('/users', users);\n",
@@ -417,3 +455,16 @@ def test_fastify_plugin_with_a_computed_prefix_is_unresolved_not_unprefixed(tmp_
     assert by_path["/a"]["unresolved"] and by_path["/b"]["unresolved"]
     assert not by_path["/c"]["unresolved"]
     assert "/v1/d" in by_path and not by_path["/v1/d"]["unresolved"]
+
+
+def test_router_use_in_another_file_is_not_ordered_by_byte_offset(tmp_path):
+    # `use` sits far into base.js; the route is near the top of users.js. Byte offsets from two files are not
+    # comparable, so the middleware must still reach the route.
+    routes = _entries(tmp_path, {
+        "base.js": "const express = require('express');\nconst router = express.Router();\n" + "// padding\n" * 80
+                   + "router.use(requireLogin);\nmodule.exports = { router };\n",
+        "users.js": "const express = require('express');\nconst { router } = require('./base');\n"
+                    "router.get('/me', (req, res) => res.send('ok'));\n",
+    })
+    endpoint = next(e for e in routes if e.get("path") == "/me")
+    assert endpoint["middleware"] == ["requireLogin"]
