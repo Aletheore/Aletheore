@@ -4238,7 +4238,7 @@ def ingest_sarif(
 ) -> None:
     from aletheore.dataflow_evidence import DataflowError, import_sarif
 
-    repo = Path(path).resolve()
+    repo = Path(_checked_dir(path)).resolve()
     try:
         result = import_sarif(report, repo)
     except DataflowError as exc:
@@ -4256,8 +4256,9 @@ def query_dataflow(
 ) -> None:
     from aletheore.dataflow_evidence import DataflowError, query_dataflow
 
+    repo = Path(_checked_dir(path)).resolve()
     try:
-        result = query_dataflow(Path(path).resolve(), target)
+        result = query_dataflow(repo, target)
     except DataflowError as exc:
         print(f"error: {exc}", file=sys.stderr)
         raise typer.Exit(code=1)
