@@ -20,6 +20,7 @@ from aletheore.static_analysis.graph_taint_php import find_php_graph_sql_candida
 from aletheore.static_analysis.graph_taint_ruby import find_ruby_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_rust import find_rust_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_swift import find_swift_graph_sql_candidates
+from aletheore.static_analysis.graph_taint_c_cpp import find_c_cpp_memory_candidates
 
 
 def _write(root: Path, files: dict[str, str]) -> Path:
@@ -1135,3 +1136,129 @@ def test_swift_overwriting_with_a_constant_clears_taint(tmp_path):
         "class Util {}\n",
     )
     assert rules == set()
+
+
+# =============================== C / C++ =======================================
+
+C_CMD = "c-cpp-graph-cross-file-command-injection"
+
+
+def _c(tmp_path: Path, main: str, helper: str, suffix: str = ".c") -> set[str]:
+    repo = _write(tmp_path, {
+        f"main{suffix}": "#include <stdlib.h>\n" + main,
+        f"helper{suffix}": "#include <stdlib.h>\n" + helper,
+    })
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c" if suffix == ".c" else "cpp"]))
+    assert skipped == []
+    return {finding["rule_id"] for finding in findings}
+
+
+def test_c_helper_returning_the_environment_taints_the_caller(tmp_path):
+    rules = _c(
+        tmp_path,
+        "const char *read_env(void); void run(const char *); int main() { const char *v = read_env(); run(v); return 0; }\n",
+        'const char *read_env(void) { return getenv("X"); }\nvoid run(const char *c) { system(c); }\n',
+    )
+    assert C_CMD in rules
+
+
+def test_c_passthrough_chain_to_a_shell_sink(tmp_path):
+    rules = _c(
+        tmp_path,
+        'const char *pick(const char *); void run(const char *); int main() { run(pick(getenv("X"))); return 0; }\n',
+        "const char *inner(const char *v) { return v; }\nconst char *pick(const char *v) { return inner(v); }\n"
+        "void run(const char *c) { system(c); }\n",
+    )
+    assert C_CMD in rules
+
+
+def test_c_helper_that_ignores_its_argument_stays_clean(tmp_path):
+    rules = _c(
+        tmp_path,
+        'const char *table(const char *); void run(const char *); int main() { run(table(getenv("X"))); return 0; }\n',
+        'const char *table(const char *v) { return "items"; }\nvoid run(const char *c) { system(c); }\n',
+    )
+    assert C_CMD not in rules
+
+
+def test_c_out_parameter_write_through_strcpy_taints_the_caller(tmp_path):
+    rules = _c(
+        tmp_path,
+        '#include <string.h>\nvoid fill(char *, const char *); void run(const char *);\n'
+        'int main() { char buf[64]; fill(buf, getenv("X")); run(buf); return 0; }\n',
+        '#include <string.h>\nvoid fill(char *out, const char *v) { strcpy(out, v); }\nvoid run(const char *c) { system(c); }\n',
+    )
+    assert C_CMD in rules
+
+
+def test_c_pointer_store_out_parameter(tmp_path):
+    rules = _c(
+        tmp_path,
+        'void fill(const char **, const char *); void run(const char *);\n'
+        'int main() { const char *p = 0; fill(&p, getenv("X")); run(p); return 0; }\n',
+        'void fill(const char **out, const char *v) { *out = v; }\nvoid run(const char *c) { system(c); }\n',
+    )
+    assert C_CMD in rules
+
+
+def test_c_struct_field_alias_and_other_field_stays_clean(tmp_path):
+    rules = _c(
+        tmp_path,
+        'struct S { const char *a; const char *b; }; void run(const char *);\n'
+        'int main() { struct S s; s.a = getenv("X"); s.b = "ok"; run(s.b); return 0; }\n',
+        "void run(const char *c) { system(c); }\n",
+    )
+    assert C_CMD not in rules
+    rules = _c(
+        tmp_path / "again",
+        'struct S { const char *a; const char *b; }; void run(const char *);\n'
+        'int main() { struct S s; s.a = getenv("X"); run(s.a); return 0; }\n',
+        "void run(const char *c) { system(c); }\n",
+    )
+    assert C_CMD in rules
+
+
+def test_c_array_element_alias(tmp_path):
+    rules = _c(
+        tmp_path,
+        'void run(const char *); int main() { const char *arr[2]; arr[0] = getenv("X"); run(arr[0]); return 0; }\n',
+        "void run(const char *c) { system(c); }\n",
+    )
+    assert C_CMD in rules
+
+
+def test_cpp_reference_out_parameter_and_container_aliases(tmp_path):
+    rules = _c(
+        tmp_path,
+        '#include <string>\n#include <vector>\nvoid fill(std::string &, const std::string &); void run(const std::string &);\n'
+        'int main() { std::string out; fill(out, std::getenv("X")); std::vector<std::string> v; v.push_back(out);'
+        ' for (auto item : v) { run(item); } return 0; }\n',
+        '#include <string>\nvoid fill(std::string &out, const std::string &v) { out = v; }\n'
+        "void run(const std::string &c) { system(c.c_str()); }\n",
+        suffix=".cpp",
+    )
+    assert C_CMD in rules
+
+
+def test_cpp_compound_assignment_keeps_taint(tmp_path):
+    rules = _c(
+        tmp_path,
+        '#include <string>\nvoid run(const std::string &);\n'
+        'int main() { std::string q = std::getenv("X"); q += "x"; run(q); return 0; }\n',
+        "#include <string>\nvoid run(const std::string &c) { system(c.c_str()); }\n",
+        suffix=".cpp",
+    )
+    assert C_CMD in rules
+
+
+def test_cpp_method_returning_instance_state_gets_no_summary(tmp_path):
+    from aletheore.static_analysis import graph_taint_c_cpp as module
+
+    repo = _write(tmp_path, {
+        "s.cpp": "#include <string>\nstruct S { std::string q; std::string get() { return q; } std::string id(std::string v) { return v; } };\n",
+    })
+    functions, _ = module._functions(repo)
+    getter = functions[("s.cpp", "S.get")][0]["fn"]
+    identity = functions[("s.cpp", "S.id")][0]["fn"]
+    assert module._c_return_expressions(getter) is None
+    assert module._c_return_expressions(identity) is not None
