@@ -5259,7 +5259,8 @@ def test_c_cpp_graph_use_after_free_tracks_proven_pointer_swap(tmp_path, suffix,
         tmp_path, suffix,
         "void swap_ptr(int **left, int **right) { int *temporary = *left; *left = *right; *right = temporary; }\n"
         "int safe_after_swap(int *a, int *b) { if (!a || !b) { free(a); free(b); return 0; } free(a); swap_ptr(&a, &b); return *a; }\n"
-        "int bad_after_swap(int *a, int *b) { if (!a || !b) { free(a); free(b); return 0; } free(a); swap_ptr(&a, &b); return *b; }\n",
+        "int bad_after_swap(int *a, int *b) { if (!a || !b) { free(a); free(b); return 0; } free(a); swap_ptr(&a, &b); return *b; }\n"
+        "int safe_else_cleanup(int *a, int *b) { if (a && b) {} else { free(a); free(b); return 0; } free(a); swap_ptr(&a, &b); return *a; }\n",
         "",
     )
 
