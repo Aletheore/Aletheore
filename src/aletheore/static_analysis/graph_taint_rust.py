@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from pathlib import Path
 
 from tree_sitter import Parser
@@ -94,6 +95,19 @@ def _rust_parameters(node, source: bytes) -> tuple[str, ...]:
     return tuple(names)
 
 
+def _rust_scope_key(repo_path: Path, path: Path) -> str:
+    """Use the nearest Cargo package root as the conservative macro scope."""
+    current = path.parent
+    while True:
+        if (current / "Cargo.toml").is_file():
+            return current.relative_to(repo_path).as_posix() or "."
+        if current == repo_path:
+            return "."
+        if repo_path not in current.parents:
+            return "."
+        current = current.parent
+
+
 def _rust_request_parameter_sources(function: _Function) -> tuple[set[str], list[int]]:
     params = function.node.child_by_field_name("parameters")
     if params is None:
@@ -116,6 +130,9 @@ def _rust_request_parameter_sources(function: _Function) -> tuple[set[str], list
 def _rust_functions(repo_path: Path):
     indexed: dict[tuple[str, str], list[_Function]] = {}
     skipped: list[dict] = []
+    macro_uncertain_scopes: set[str] = set()
+    scope_by_path: dict[str, str] = {}
+    all_macro_scopes_uncertain = False
     parser = Parser(RUST_LANGUAGE)
     files_seen = 0
     for path in _iter_source_files(repo_path):
@@ -125,19 +142,33 @@ def _rust_functions(repo_path: Path):
         relative = path.relative_to(repo_path).as_posix()
         if files_seen > _MAX_PYTHON_FILES:
             skipped.append({"reason": f"Rust graph-taint pass reached its {_MAX_PYTHON_FILES}-file limit"})
+            all_macro_scopes_uncertain = True
             break
+        scope_key = _rust_scope_key(repo_path, path)
+        scope_by_path[relative] = scope_key
         source = read_bytes_or_none(path)
         if source is None:
             skipped.append({"path": relative, "reason": "Rust file was unreadable"})
+            macro_uncertain_scopes.add(scope_key)
             continue
         tree = parser.parse(source)
         if tree.root_node.has_error:
             skipped.append({"path": relative, "reason": "Rust file did not parse cleanly for graph-taint analysis"})
+            macro_uncertain_scopes.add(scope_key)
             continue
         if sum(1 for _ in _walk(tree.root_node)) > _MAX_AST_NODES_PER_FILE:
             skipped.append({"path": relative, "reason": f"Rust AST exceeded its {_MAX_AST_NODES_PER_FILE}-node graph-taint limit"})
+            macro_uncertain_scopes.add(scope_key)
             continue
-        for node in _walk(tree.root_node):
+        nodes = tuple(_walk(tree.root_node))
+        if re.search(rb"#\s*\[\s*macro_use(?:\s*\([^]]*\))?\s*\]", source) or any(
+            (node.type == "macro_definition" and any(
+                _text(source, child) in {"panic", "unreachable"} for child in node.named_children[:1]
+            )) or (node.type == "use_declaration" and re.search(r"\b(?:panic|unreachable)\b", _text(source, node)))
+            for node in nodes
+        ):
+            macro_uncertain_scopes.add(scope_key)
+        for node in nodes:
             if node.type not in _RUST_FUNCTIONS:
                 continue
             body = node.child_by_field_name("body")
@@ -149,6 +180,13 @@ def _rust_functions(repo_path: Path):
                 tuple(sorted((item for item in scoped if item.type == "call_expression"), key=lambda item: item.start_byte)),
             )
             indexed.setdefault(fn.key, []).append(fn)
+    if all_macro_scopes_uncertain or macro_uncertain_scopes:
+        indexed = {
+            key: [replace(fn, rust_exit_macro_scope_uncertain=(
+                all_macro_scopes_uncertain or scope_by_path.get(fn.path, ".") in macro_uncertain_scopes
+            )) for fn in values]
+            for key, values in indexed.items()
+        }
     return indexed, skipped
 
 

@@ -1137,6 +1137,8 @@ class GuardAnalysis:
 
     def _rust_exit_macro_binding_is_shadowed(self) -> bool:
         """Fail closed when Rust's terminating macros may be locally replaced/imported."""
+        if getattr(self.function, "rust_exit_macro_scope_uncertain", False):
+            return True
         # `#[macro_use] mod macros;` injects exported macros into the lexical
         # scope without a `use panic` item in this file. We do not resolve
         # macro namespaces here, so any such import makes the builtin model

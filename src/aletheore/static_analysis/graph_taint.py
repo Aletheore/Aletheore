@@ -67,6 +67,8 @@ class _Function:
     package_scope_names: frozenset[str] = frozenset()
     # Ruby attaches same-class exit overrides across reopened classes/files.
     ruby_exit_overrides: frozenset[str] = frozenset()
+    # Rust macro resolution is lexical and can be affected by sibling modules.
+    rust_exit_macro_scope_uncertain: bool = False
 
     @property
     def key(self) -> tuple[str, str]:

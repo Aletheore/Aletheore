@@ -4267,9 +4267,10 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 
 - Rust guard proofs now refuse to assume `panic!` and `unreachable!` are the
   standard terminating macros when `#[macro_use]` can import a replacement
-  from another module. This closes a cross-module macro namespace case that
-  cannot be resolved from the function's source file alone. The Rust guard
-  regressions cover local macro definitions, custom qualified macros,
-  `macro_use`, grouped imports, and the unshadowed builtin. The combined guard,
-  graph-taint, and helper suites pass (**787 passed**); Ruff and
-  `git diff --check` pass.
+  from another module. Rust function metadata now carries uncertainty across
+  files in the nearest Cargo package; unreadable, malformed, or over-budget
+  sibling files also disable the proof because they could define a macro.
+  Regressions cover local and sibling-module macro definitions, custom
+  qualified macros, `macro_use`, grouped imports, and the unshadowed builtin.
+  The combined guard, graph-taint, and helper suites pass (**787 passed**);
+  Ruff and `git diff --check` pass.

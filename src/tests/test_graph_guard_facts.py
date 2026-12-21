@@ -856,6 +856,18 @@ def test_rust_grouped_exit_macro_import_cannot_prove_builtin_panic_terminates():
     assert fact.status != "proven", fact.to_dict()
 
 
+def test_rust_sibling_module_macro_use_cannot_prove_builtin_panic_terminates():
+    from tests.guard_harness import guard_repo
+
+    fact = guard_repo("rust", {
+        "main.rs": "#[macro_use]\nmod macros;\nmod handler;\n",
+        "macros.rs": "macro_rules! panic { () => {{ () }} }\n",
+        "handler.rs": ("fn f(x: String) { if !x.is_ascii_digit() { panic!(); } run(&x); }\n"
+                       "fn run(v: &String) {}\n"),
+    }, "f", "run", {"x"})
+    assert fact.status != "proven", fact.to_dict()
+
+
 def test_rust_builtin_exit_macro_still_proves_a_guard_without_shadowing():
     code = ("fn f(x: String) { if !x.is_ascii_digit() { panic!(); } run(&x); }\n"
             "fn run(v: &String) {}\n")
