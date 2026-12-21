@@ -1811,6 +1811,10 @@ _MCP_CLIENT_CONFIGS: dict[str, tuple[str, str, Callable[[Path], dict]]] = {
     # shaped {"command", "args"} with no "type" field. The same file holds Gemini
     # CLI's other settings, which the merge in _write_json_mcp_client_config keeps.
     "gemini-cli": (".gemini/settings.json", "mcpServers", lambda p: _stdio_entry(p, include_type=False)),
+    # Verified against Qwen Code's docs (qwenlm.github.io/qwen-code-docs/en/users/features/mcp/):
+    # project settings live at .qwen/settings.json under "mcpServers" with stdio
+    # entries shaped {"command", "args"} (no "type" field), matching Gemini CLI.
+    "qwen-code": (".qwen/settings.json", "mcpServers", lambda p: _stdio_entry(p, include_type=False)),
 }
 
 

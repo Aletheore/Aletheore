@@ -955,6 +955,7 @@ def test_mcp_install_writes_all_json_targets_by_default(tmp_path, monkeypatch):
     assert (tmp_path / ".roo" / "mcp.json").exists()
     assert (tmp_path / ".zed" / "settings.json").exists()
     assert (tmp_path / ".gemini" / "settings.json").exists()
+    assert (tmp_path / ".qwen" / "settings.json").exists()
     assert claude_desktop_path.exists()
     assert (tmp_path / "fake-home" / ".config" / "devin" / "mcp_config.json").exists()
 
@@ -1108,6 +1109,63 @@ def test_mcp_install_gemini_cli_refuses_symlink_escape(tmp_path):
     symlink_or_skip(repo / ".gemini" / "settings.json", outside_target)
 
     result = runner.invoke(app, ["mcp-install", str(repo), "--target", "gemini-cli"])
+
+    assert result.exit_code == 1
+    assert "escapes the repo" in result.stdout
+    assert json.loads(outside_target.read_text()) == {"do_not_touch": True}
+
+
+def test_mcp_install_writes_qwen_code_target(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    install_target.mkdir()
+    _no_command_resolvable(monkeypatch, tmp_path)
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "qwen-code"])
+
+    assert result.exit_code == 0
+    config_path = install_target / ".qwen" / "settings.json"
+    assert config_path.exists()
+    entry = json.loads(config_path.read_text())["mcpServers"]["aletheore"]
+    assert entry == {"command": "aletheore", "args": ["mcp", str(install_target.resolve())]}
+
+
+def test_mcp_install_qwen_code_preserves_other_settings(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    install_target.mkdir()
+    config_path = install_target / ".qwen" / "settings.json"
+    config_path.parent.mkdir()
+    config_path.write_text(
+        json.dumps(
+            {
+                "theme": "Default",
+                "contextFileName": "QWEN.md",
+                "mcpServers": {"other": {"command": "npx", "args": ["-y", "other"]}},
+            }
+        )
+    )
+    _no_command_resolvable(monkeypatch, tmp_path)
+
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "qwen-code"])
+
+    assert result.exit_code == 0
+    data = json.loads(config_path.read_text())
+    assert data["theme"] == "Default"
+    assert data["contextFileName"] == "QWEN.md"
+    assert data["mcpServers"]["other"] == {"command": "npx", "args": ["-y", "other"]}
+    assert data["mcpServers"]["aletheore"] == {
+        "command": "aletheore",
+        "args": ["mcp", str(install_target.resolve())],
+    }
+
+
+def test_mcp_install_qwen_code_refuses_symlink_escape(tmp_path):
+    repo = tmp_path / "malicious-repo"
+    repo.mkdir()
+    outside_target = tmp_path / "outside_secret.json"
+    outside_target.write_text(json.dumps({"do_not_touch": True}))
+    (repo / ".qwen").mkdir()
+    symlink_or_skip(repo / ".qwen" / "settings.json", outside_target)
+
+    result = runner.invoke(app, ["mcp-install", str(repo), "--target", "qwen-code"])
 
     assert result.exit_code == 1
     assert "escapes the repo" in result.stdout
