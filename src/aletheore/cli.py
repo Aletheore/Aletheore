@@ -826,14 +826,15 @@ def _sca_reachability_summary(evidence: dict) -> str | None:
     )
     if not isinstance(findings, list):
         return None
+    supported_order = ("go", "npm", "crates.io", "pypi", "maven", "nuget", "packagist")
+    supported_ecosystems = set(supported_order)
     groups: dict[str, list[str]] = {}
     for item in findings:
         if not isinstance(item, dict) or not isinstance(item.get("reachability"), dict):
             continue
         ecosystem = str(item.get("ecosystem") or "unknown").casefold()
         status = str(item["reachability"].get("status") or "unknown")
-        if ecosystem in {"go", "npm", "crates.io", "pypi", "maven", "nuget", "packagist"}:
-            groups.setdefault(ecosystem, []).append(status)
+        groups.setdefault(ecosystem, []).append(status)
     if not groups:
         return None
     labels_by_ecosystem = {
@@ -882,7 +883,7 @@ def _sca_reachability_summary(evidence: dict) -> str | None:
         ),
     }
     parts = []
-    for ecosystem in ("go", "npm", "crates.io", "pypi", "maven", "nuget", "packagist"):
+    for ecosystem in supported_order:
         statuses = groups.get(ecosystem, [])
         if not statuses:
             continue
@@ -891,6 +892,10 @@ def _sca_reachability_summary(evidence: dict) -> str | None:
             f"{counts[key]} {label}" for key, label in labels_by_ecosystem[ecosystem] if counts[key]
         )
         parts.append(f"{ecosystem} {summary}")
+    for ecosystem in sorted(set(groups) - supported_ecosystems):
+        unknown = groups[ecosystem].count("unknown")
+        if unknown:
+            parts.append(f"{ecosystem} {unknown} unknown (no reachability adapter)")
     return f"SCA reachability: {'; '.join(parts)} (advisory findings retained)"
 
 
@@ -3364,7 +3369,7 @@ def audit(
         None,
         "--check-vulnerabilities/--no-check-vulnerabilities",
         help="Dependency-vulnerability check (on by default, or set by "
-        ".aletheore.json's disabled_checks); Go symbol and npm/Cargo/PyPI/Maven/NuGet/Packagist package-call reachability are added when supported",
+        ".aletheore.json's disabled_checks); Go symbol and npm/Cargo/PyPI/Maven/NuGet/Packagist package-call reachability are added when supported; other ecosystems show unknown reachability",
     ),
     scan_git_history: Optional[bool] = typer.Option(
         None,
@@ -3474,7 +3479,7 @@ def scan(
         None,
         "--check-vulnerabilities/--no-check-vulnerabilities",
         help="Dependency-vulnerability check (on by default, or set by "
-        ".aletheore.json's disabled_checks); Go symbol and npm/Cargo/PyPI/Maven/NuGet/Packagist package-call reachability are added when supported",
+        ".aletheore.json's disabled_checks); Go symbol and npm/Cargo/PyPI/Maven/NuGet/Packagist package-call reachability are added when supported; other ecosystems show unknown reachability",
     ),
     scan_git_history: Optional[bool] = typer.Option(
         None,

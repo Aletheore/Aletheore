@@ -3208,3 +3208,12 @@ symbol or prove that a reachable package call triggers it.
   model suite passed (**262 passed**). Ruff and
   `git diff --check` pass. CASTLE remains development evidence, not held-out
   repository precision.
+
+### CLI reporting for unsupported SCA reachability (2026-12-21)
+
+- The regular scan summary now includes `unknown (no reachability adapter)`
+  counts for ecosystems whose dependency advisories are retained but lack a
+  static call-reachability model. The scan and audit option help states this
+  limit, so an absent summary is no longer confused with no vulnerable package.
+- The CLI summary regression includes Hex alongside supported ecosystems and
+  verifies its finding appears in the unknown count.

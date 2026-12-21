@@ -36,6 +36,7 @@ def test_scan_summary_surfaces_graph_backed_sca_reachability_counts():
             {"ecosystem": "Maven", "reachability": {"status": "package_call_reachable"}},
             {"ecosystem": "NuGet", "reachability": {"status": "package_call_reachable"}},
             {"ecosystem": "Packagist", "reachability": {"status": "package_call_reachable"}},
+            {"ecosystem": "Hex", "reachability": {"status": "unknown"}},
         ]}}
     })
     assert summary == (
@@ -45,7 +46,8 @@ def test_scan_summary_surfaces_graph_backed_sca_reachability_counts():
         "pypi 1 route-reachable package calls; "
         "maven 1 route-reachable package calls; "
         "nuget 1 route-reachable package calls; "
-        "packagist 1 route-reachable package calls "
+        "packagist 1 route-reachable package calls; "
+        "hex 1 unknown (no reachability adapter) "
         "(advisory findings retained)"
     )
 
