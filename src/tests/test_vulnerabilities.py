@@ -2161,3 +2161,48 @@ def test_a_package_json_with_malformed_dependency_sections_does_not_abort(tmp_pa
     assert sorted(name for name, _, _ in _parse_npm_direct_pins(tmp_path)) == ["left-pad", "ok"]
     (tmp_path / "package.json").write_text("[1, 2]")
     assert _parse_npm_direct_pins(tmp_path) == []
+
+
+def test_parse_pip_pins_follows_requirements_includes(tmp_path):
+    from aletheore.vulnerabilities import _parse_pip_pins
+
+    req_dir = tmp_path / "requirements"
+    req_dir.mkdir()
+    (req_dir / "base.txt").write_text("requests==2.19.0\n")
+    (req_dir / "extra.txt").write_text("urllib3==1.26.0\n")
+    (req_dir / "more.txt").write_text("certifi==2024.1.1\n")
+    (req_dir / "constraints.txt").write_text("ignored-pkg==1.0.0\n")
+    (tmp_path / "requirements.txt").write_text(
+        "-r requirements/base.txt\n"
+        "--requirement requirements/extra.txt\n"
+        "--requirement=requirements/more.txt\n"
+        "-c requirements/constraints.txt\n"
+        "--constraint requirements/constraints.txt\n"
+        "flask==2.0.0\n"
+    )
+
+    pins = _parse_pip_pins(tmp_path)
+    names = {p[0] for p in pins}
+    assert {"flask", "requests", "urllib3", "certifi"} <= names
+    assert "ignored-pkg" not in names
+
+
+def test_parse_pip_pins_handles_include_cycles_and_outside_repo(tmp_path):
+    from aletheore.vulnerabilities import _parse_pip_pins
+
+    outside = tmp_path / "outside.txt"
+    outside.write_text("evil-pkg==1.0.0\n")
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "a.txt").write_text("-r b.txt\npkg-a==1.0.0\n")
+    (repo / "b.txt").write_text("-r a.txt\npkg-b==2.0.0\n")
+    (repo / "requirements.txt").write_text(
+        "-r a.txt\n"
+        "-r ../outside.txt\n"
+        f"-r {outside}\n"
+    )
+
+    pins = _parse_pip_pins(repo)
+    names = {p[0] for p in pins}
+    assert names == {"pkg-a", "pkg-b"}
