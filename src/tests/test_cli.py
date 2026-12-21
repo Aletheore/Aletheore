@@ -1607,6 +1607,54 @@ def test_mcp_install_codex_only_target_still_prints_its_own_guidance(tmp_path):
     assert "PyCharm" not in result.stdout
 
 
+def test_mcp_install_dry_run_all_targets_writes_nothing(tmp_path, monkeypatch):
+    _isolate_claude_desktop_home(monkeypatch, tmp_path)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    result = runner.invoke(app, ["mcp-install", str(repo), "--dry-run"])
+
+    assert result.exit_code == 0, result.output
+    normalized = result.stdout.replace("\\", "/")
+    assert "would create" in normalized
+    assert ".mcp.json" in normalized
+    assert ".cursor/mcp.json" in normalized
+    assert ".codex/config.toml" in normalized
+    assert list(repo.iterdir()) == []
+    assert not (tmp_path / "fake-home").exists()
+
+
+def test_mcp_install_dry_run_reports_create_merge_and_unchanged_without_writing(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    # 1) Create case: no .cursor directory yet; dry-run must not create it.
+    create_out = runner.invoke(app, ["mcp-install", str(repo), "--target", "cursor", "--dry-run"])
+    assert create_out.exit_code == 0, create_out.output
+    assert "would create" in create_out.stdout
+    assert "aletheore" in create_out.stdout
+    assert not (repo / ".cursor").exists()
+
+    # 2) Merge case: existing config with another server; dry-run must leave file untouched.
+    cursor_dir = repo / ".cursor"
+    cursor_dir.mkdir()
+    cursor_file = cursor_dir / "mcp.json"
+    original = json.dumps({"mcpServers": {"other-tool": {"command": "npx", "args": []}}})
+    cursor_file.write_text(original)
+    merge_out = runner.invoke(app, ["mcp-install", str(repo), "--target", "cursor", "--dry-run"])
+    assert merge_out.exit_code == 0, merge_out.output
+    assert "would merge" in merge_out.stdout
+    assert cursor_file.read_text() == original
+
+    # 3) Already-present case: install once, then dry-run reports unchanged / already present.
+    assert runner.invoke(app, ["mcp-install", str(repo), "--target", "cursor"]).exit_code == 0
+    installed = cursor_file.read_text()
+    same_out = runner.invoke(app, ["mcp-install", str(repo), "--target", "cursor", "--dry-run"])
+    assert same_out.exit_code == 0, same_out.output
+    assert "already" in same_out.stdout.lower()
+    assert cursor_file.read_text() == installed
+
+
 def test_progress_printer_prints_each_distinct_phase_on_its_own_line(capsys):
     report = _make_progress_printer(is_tty=False)
     report("Detecting languages, frameworks, and build tools")

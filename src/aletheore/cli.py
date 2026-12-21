@@ -2202,7 +2202,80 @@ def _mcp_target_path(target: str, repo_path: Path) -> Path | None:
     return repo_path / _MCP_CLIENT_CONFIGS[target][0]
 
 
-def _mcp_install(path: str, targets: list[str], yes: bool = False) -> int:
+def _format_mcp_target_line(target: str, target_path: Path) -> str:
+    suffix = "   (machine-global: shared by every project)" if target in _GLOBAL_MCP_CLIENTS else ""
+    return f"  {target_path}{suffix}"
+
+
+def _plan_mcp_target(target: str, repo_path: Path) -> tuple[Path | None, str, str | None]:
+    """Return (config_path, action_summary, entry_preview) without writing anything."""
+    if target == "codex-cli":
+        config_path = repo_path / ".codex" / "config.toml"
+        entry = {"command": _aletheore_command(), "args": ["mcp", str(repo_path)]}
+        preview = tomli_w.dumps({"mcp_servers": {"aletheore": entry}}).strip()
+        if _config_path_escapes_repo(config_path, repo_path):
+            return config_path, "would skip (path escapes the repo via a symlink)", None
+        if not config_path.exists():
+            return config_path, "would create", preview
+        try:
+            toml_text, _, _ = _read_config_text(config_path)
+            data = tomllib.loads(toml_text)
+        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+            return config_path, "would skip (existing file is not valid TOML)", None
+        if not isinstance(data, dict):
+            return config_path, "would skip (existing file's top level is not a TOML table)", None
+        servers = data.get("mcp_servers", {})
+        if not isinstance(servers, dict):
+            return config_path, "would skip (existing 'mcp_servers' is not a TOML table)", None
+        if servers.get("aletheore") == entry:
+            return config_path, "unchanged (entry already present)", None
+        if "aletheore" in servers:
+            return config_path, "would merge (update existing entry)", preview
+        return config_path, "would merge into existing file", preview
+
+    if target in _GLOBAL_MCP_CLIENTS:
+        _, path_getter, unsupported_reason = _GLOBAL_MCP_CLIENTS[target]
+        config_path = path_getter()
+        if config_path is None:
+            return None, f"would skip ({unsupported_reason})", None
+        top_level_key = "mcpServers"
+        server_name = _global_mcp_server_name(repo_path)
+        entry = _stdio_entry(repo_path, include_type=False)
+        boundary = None
+    else:
+        relative_path, top_level_key, entry_builder = _MCP_CLIENT_CONFIGS[target]
+        config_path = repo_path / relative_path
+        server_name = "aletheore"
+        entry = entry_builder(repo_path)
+        boundary = repo_path
+
+    preview = json.dumps({top_level_key: {server_name: entry}}, indent=2)
+    if boundary is not None and _config_path_escapes_repo(config_path, boundary):
+        return config_path, "would skip (path escapes the repo via a symlink)", None
+    if not config_path.exists():
+        return config_path, "would create", preview
+    try:
+        existing_text, _, _ = _read_config_text(config_path)
+        data = _loads_jsonc(existing_text)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+        return config_path, "would skip (existing file is not valid JSON)", None
+    if not isinstance(data, dict):
+        return config_path, "would skip (existing file's top level is not a JSON object)", None
+    try:
+        json.loads(existing_text)
+    except json.JSONDecodeError:
+        return config_path, "would skip (existing file has comments or trailing commas)", preview
+    servers = data.get(top_level_key, {})
+    if not isinstance(servers, dict):
+        return config_path, f"would skip (existing '{top_level_key}' is not a JSON object)", None
+    if servers.get(server_name) == entry:
+        return config_path, "unchanged (entry already present)", None
+    if server_name in servers:
+        return config_path, "would merge (update existing entry)", preview
+    return config_path, "would merge into existing file", preview
+
+
+def _mcp_install(path: str, targets: list[str], yes: bool = False, dry_run: bool = False) -> int:
     from aletheore import ui
 
     repo_path = Path(path).resolve()
@@ -2215,14 +2288,27 @@ def _mcp_install(path: str, targets: list[str], yes: bool = False) -> int:
         )
         return 1
 
+    if dry_run:
+        console.print("Dry run (no files written):", markup=False)
+        for target in selected:
+            target_path, action, preview = _plan_mcp_target(target, repo_path)
+            if target_path is None:
+                console.print(f"  {target}: {action}", markup=False, soft_wrap=True)
+            else:
+                suffix = "   (machine-global: shared by every project)" if target in _GLOBAL_MCP_CLIENTS else ""
+                console.print(f"  {target}: {action} {target_path}{suffix}", markup=False, soft_wrap=True)
+            if preview is not None:
+                for line in preview.splitlines():
+                    console.print(f"    {line}", markup=False, soft_wrap=True)
+        return 0
+
     if not targets and not yes and ui.is_interactive():
         console.print("This will write MCP client config to:", markup=False)
         for target in selected:
             target_path = _mcp_target_path(target, repo_path)
             if target_path is None:
                 continue
-            suffix = "   (machine-global: shared by every project)" if target in _GLOBAL_MCP_CLIENTS else ""
-            console.print(f"  {target_path}{suffix}", markup=False, soft_wrap=True)
+            console.print(_format_mcp_target_line(target, target_path), markup=False, soft_wrap=True)
         try:
             answer = input("Write these? [y/N] ").strip().lower()
         except EOFError:
@@ -4533,11 +4619,17 @@ def mcp_install(
             f"{', '.join([*_MCP_CLIENT_CONFIGS.keys(), 'codex-cli', *_GLOBAL_MCP_CLIENTS.keys()])}"
         ),
     ),
+    dry_run: bool = typer.Option(
+        False,
+        "--dry-run",
+        help="show which config files would be created, merged into, or left unchanged without writing anything",
+    ),
 ) -> None:
     path = _resolve_path(path, path_option)
     _checked_dir(path)
-    _workspace_guard(path, yes)
-    raise typer.Exit(code=_mcp_install(path, target, yes))
+    if not dry_run:
+        _workspace_guard(path, yes)
+    raise typer.Exit(code=_mcp_install(path, target, yes, dry_run=dry_run))
 
 
 @app.command(help="run a live local dashboard scoped to a repository")

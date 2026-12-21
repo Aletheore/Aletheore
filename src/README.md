@@ -1479,7 +1479,7 @@ recurring cost:
 
 `lean`, `router` and `nav` do not watch for file changes; re-run the scan yourself after edits.
 
-### `aletheore mcp-install [path]`
+### `aletheore mcp-install [path] [--target <client>] [--dry-run]`
 
 Writes the MCP server registration into your coding tool's own config, so it launches
 `aletheore mcp` for you automatically instead of you running it by hand. By default writes for
@@ -1487,11 +1487,14 @@ every scriptable target: Claude Code (`.mcp.json`), Cursor (`.cursor/mcp.json`),
 (`.vscode/mcp.json`), Kiro (`.kiro/settings/mcp.json`), Opencode (`opencode.json`), Antigravity
 (`.agents/mcp_config.json`), Roo Code (`.roo/mcp.json`), Gemini CLI (`.gemini/settings.json`), and OpenAI
 Codex CLI (`.codex/config.toml`). Use `--target` to restrict to one or more
-(e.g. `--target cursor --target vscode`). Safe to re-run - it merges into any existing config
-file rather than overwriting it, so other MCP servers you've already configured are left alone.
+(e.g. `--target cursor --target vscode`), or pass `--dry-run` to preview which files would be
+created, merged into, or left unchanged without writing anything. Safe to re-run - it merges into
+any existing config file rather than overwriting it, so other MCP servers you've already configured
+are left alone.
 
 ```bash
 aletheore mcp-install .
+aletheore mcp-install . --dry-run
 ```
 
 **PyCharm / other JetBrains IDEs:** not auto-configured. There's no single stable, publicly
