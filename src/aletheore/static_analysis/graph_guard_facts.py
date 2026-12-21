@@ -88,7 +88,9 @@ _THROWING_CONVERSIONS = {
     "csharp": {"Parse", "ToInt32", "ToInt64", "ToDecimal", "ToDouble", "ToSingle"},
     "ruby": {"Integer", "Float"},
 }
-_MUTATING_PREFIXES = {"ref", "out", "in", "inout", "&", "&mut"}
+# calls that hand back the same string value they were given
+_IDENTITY_METHODS = {"as_str", "as_ref", "clone", "to_string", "to_owned", "borrow", "as_deref", "toString", "to_s", "string", "String"}
+_IDENTITY_FUNCTIONS = {"python": {"str"}, "php": {"strval"}, "ruby": {"String"}, "kotlin": {"String"}, "swift": {"String"}}
 _UPPER = re.compile(r"^[A-Z][A-Z0-9_]*$")
 _ALLOWISH = re.compile(r"(?:allow|white|valid|permitted|known|choices|options|enum|whitelist)", re.I)
 
@@ -283,6 +285,14 @@ class GuardAnalysis:
             return base_of(node, self.source)
         if node.type in self.adapter.identifier_types:
             return _text(self.source, node)
+        if "call" in node.type or node.type in {"method_invocation", "invocation_expression", "function_call_expression"}:
+            name, receiver = self.adapter.call_parts(node, self.source)
+            positional, keywords = self.adapter.arguments(node, self.source)
+            if receiver is not None and name in _IDENTITY_METHODS and not positional and not keywords:
+                return self._path(receiver)
+            if receiver is None and name in _IDENTITY_FUNCTIONS.get(self.language, ()) and len(positional) == 1 and not keywords:
+                return self._path(positional[0])
+            return None
         # transparent wrappers: (x), &x, x!, *x, ref x -- but never through a negation
         if node.type in {"parenthesized_expression", "parenthesized_statements", "reference_expression",
                          "pointer_expression", "unary_expression", "prefix_expression", "non_null_expression",
@@ -572,6 +582,19 @@ class GuardAnalysis:
         left, right = self._operands(node)
         if left is None or right is None:
             return None
+        # Swift's grammar reads `a == nil || c` as `a == (nil || c)`: re-associate to `(a == nil) || c`
+        if right.type in {"disjunction_expression", "conjunction_expression"} and op in {"==", "!=", "===", "!=="}:
+            inner_left, inner_right = self._operands(right)
+            if inner_left is not None and inner_right is not None:
+                head = self._compare(op, left, inner_left, node, state)
+                tail_true, tail_false = self._facts(inner_right, state)
+                head_true, head_false = head if head is not None else ([], [])
+                if right.type == "disjunction_expression":
+                    return self._common(head_true, tail_true), head_false + tail_false
+                return head_true + tail_true, self._common(head_false, tail_false)
+        return self._compare(op, left, right, node, state)
+
+    def _compare(self, op: str, left: Node, right: Node, node: Node, state: _State):
         if op in {"in", "not in", "!in"} or (op == "is" and False):
             path = self._path(left)
             if path is None:
@@ -627,6 +650,16 @@ class GuardAnalysis:
 
     def _call_predicate(self, node: Node, null_test: bool = False):
         name, receiver = self.adapter.call_parts(node, self.source)
+        callee = node.named_children[0] if node.named_children else None
+        if callee is not None and callee.type in {"prefix_expression", "unary_expression", "prefix_unary_expression"} \
+                and self._is_not(callee) and callee.named_children:
+            # Swift's grammar reads `!a.b(x)` as `(!a.b)(x)`: recover the callee and negate the call
+            inner = callee.named_children[-1]
+            parts = [child for child in inner.named_children if child.type != "navigation_suffix"] if inner.named_children else []
+            suffix = next((child for child in inner.named_children if child.type == "navigation_suffix"), None)
+            if parts and suffix is not None:
+                found = self._call_predicate_with(node, _text(self.source, suffix.named_children[-1]), parts[0], null_test)
+                return None if found is None else (found[1], found[0])
         if not name:
             return None
         if receiver is not None and self._is_not(receiver) and receiver.named_children:
@@ -754,13 +787,21 @@ class GuardAnalysis:
         previous: _State | None = None
         loop_ctx = {"breaks": []}
         self._loops.append(loop_ctx)
+        falls_through = self.language in {"java", "javascript", "php", "c_cpp"}
         for section in sections:
             if self._is_default(section):
                 has_default = True
             start = self._join(state.copy(), previous) if previous is not None else state.copy()
-            previous = self._block(self._section_body(section), start)
+            ended = self._block(self._section_body(section), start)
+            if falls_through:
+                previous = ended
+            else:
+                out = self._join(out, ended) if (out is not None or ended is not None) else None
+                previous = None
         self._loops.pop()
-        out = previous
+        out = self._join(out, previous) if falls_through else out
+        if falls_through:
+            out = previous
         for broken in loop_ctx["breaks"]:
             out = self._join(out, broken)
         if not has_default:
@@ -783,7 +824,9 @@ class GuardAnalysis:
 
     def _is_default(self, section: Node) -> bool:
         text = _text(self.source, section).lstrip()
-        return section.type in {"default_case", "switch_default", "else", "else_clause"} or text.startswith(("default", "else", "_ =>"))
+        return section.type in {"default_case", "switch_default", "else", "else_clause"} or bool(
+            re.match(r"(?:default\b|else\b|case\s+_\s*:|_\s*(?:=>|:)|when\s+else\b)", text)
+        )
 
     def _section_body(self, section: Node) -> list[Node]:
         out: list[Node] = []
@@ -942,6 +985,8 @@ class GuardAnalysis:
         left = node.child_by_field_name("left")
         if left is None or left.type != "expression_list" or len(left.named_children) < 2:
             return
+        if value.type == "expression_list" and len(value.named_children) == 1:
+            value = value.named_children[0]
         call = self._unwrap(value)
         if call is None or call.type != "call_expression":
             return
@@ -990,12 +1035,32 @@ class GuardAnalysis:
         }.get(self.language, ())
         for argument in positional + list(keywords.values()):
             wrapper = argument
-            by_ref = bool(prefixes) and _text(self.source, wrapper).lstrip().startswith(prefixes)
+            by_ref = bool(prefixes) and self._passed_by_reference(wrapper, prefixes)
             if by_ref and effect is None:
-                path = self._path(wrapper)
+                path = self._ref_path(wrapper)
                 if path:
                     self.escaped[path] = call.start_point[0] + 1
                     self._rewrite(state, path, call)
+
+    def _passed_by_reference(self, argument: Node, prefixes: tuple[str, ...]) -> bool:
+        """``&mut x`` / ``ref x`` / ``out x`` / ``inout &x``: the callee may rewrite the argument."""
+        for node in (argument, argument.parent):
+            if node is None:
+                continue
+            if node is argument.parent and node.type not in {"argument", "value_argument", "argument_list"} \
+                    or (node is argument.parent and node.end_byte != argument.end_byte):
+                continue
+            if _text(self.source, node).lstrip().startswith(prefixes):
+                return True
+        return False
+
+    def _ref_path(self, node: Node) -> str | None:
+        while node.named_children and node.type in {
+            "reference_expression", "address_of_expression", "pointer_expression", "unary_expression", "prefix_expression",
+            "argument", "value_argument",
+        }:
+            node = node.named_children[-1]
+        return self._path(node)
 
     def _escape_calls(self, item: Node, state: _State) -> None:
         pass
@@ -1033,7 +1098,7 @@ class GuardAnalysis:
             kinds = state.kinds.get(ident, frozenset())
             lineage = self._ancestors(ident)
             strong = [kind for kind, assurance in kinds if assurance == "strong" and self.sink_class in PROTECTS.get(kind, frozenset())]
-            weak = [kind for kind, assurance in kinds if assurance != "strong" or self.sink_class not in PROTECTS.get(kind, frozenset())]
+            weak = [kind for kind, assurance in kinds if assurance != "strong" and (kind != "regex" or True)]
             related = [
                 (index, occ) for index, occ in enumerate(self.occurrences)
                 if occ.value_id in lineage or occ.path == path

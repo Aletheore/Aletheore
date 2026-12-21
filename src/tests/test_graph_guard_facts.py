@@ -211,3 +211,179 @@ def test_weak_check_is_unknown_not_proven(language):
 def test_check_inside_a_loop_body_does_not_guard_the_code_after_the_loop(language):
     fact = _run(language, "loop")
     assert fact.status == "unguarded", fact.to_dict()
+
+
+# ---------------------------------------------------------------------------- boolean logic
+
+def _wrap(language: str, body: str) -> str:
+    return PIECES[language]["wrap"](body)
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_or_of_failing_checks_still_dominates_when_every_operand_exits(language):
+    p = PIECES[language]
+    other = {"python": "c", "php": "$c", "ruby": "c"}.get(language, "c")
+    # `if (!valid(x) || c) return;` -- the rest of the function only runs when valid(x) held
+    cond = p["neg"] + {"python": " or ", "ruby": " || "}.get(language, " || ") + other
+    fact = guard(language, _wrap(language, f"{p['if'](cond, p['exit'])}\n{p['sink']}"), "f", "run", {"x"})
+    assert fact.status == "proven", fact.to_dict()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_and_with_another_condition_does_not_prove_the_negative_branch(language):
+    p = PIECES[language]
+    # `if (!valid(x) && c) return;` -- when c is false execution continues with x unchecked
+    joiner = {"python": " and "}.get(language, " && ")
+    cond = p["neg"] + joiner + "c"
+    fact = guard(language, _wrap(language, f"{p['if'](cond, p['exit'])}\n{p['sink']}"), "f", "run", {"x"})
+    assert fact.status == "unguarded", fact.to_dict()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_check_before_a_branch_survives_a_join_but_an_overwrite_in_one_arm_does_not(language):
+    p = PIECES[language]
+    guard_exit = p["if"](p["neg"], p["exit"])
+    kept = p["if"]("c", "x = x" if False else p["sink"])
+    # a branch arm that rewrites x makes the value at the join unvalidated
+    rewrite = p["if"]("c", p["over"])
+    fact = guard(language, _wrap(language, f"{guard_exit}\n{rewrite}\n{p['sink']}"), "f", "run", {"x"})
+    assert fact.status == "unguarded", fact.to_dict()
+    assert fact.checks and fact.checks[0].dominates == "no"
+    safe = guard(language, _wrap(language, f"{guard_exit}\n{p['if']('c', p['sink'])}\n{p['sink']}"), "f", "run", {"x"})
+    assert safe.status == "proven", safe.to_dict()
+
+
+# ---------------------------------------------------------------------------- native predicates
+
+NATIVE = {
+    "python": ("def f(x):\n    if not x.isdigit():\n        return\n    run(x)\ndef run(v):\n    pass\n", {}),
+    "javascript": ("function f(x) { if (!validator.isInt(x)) { return; } run(x); }\nfunction run(v) {}\n", {}),
+    "java": ("class A { static void f(String x) { if (!StringUtils.isNumeric(x)) { return; } run(x); } static void run(String v) {} }\n", {}),
+    "csharp": ("class A { static void f(string x) { if (!int.TryParse(x, out var n)) { return; } run(x); } static void run(string v) {} }\n", {}),
+    "php": ("<?php\nfunction f($x) { if (!ctype_digit($x)) { return; } run($x); }\nfunction run($v) {}\n", {}),
+    "go": ("package a\nimport \"slices\"\nvar ALLOWED = []string{\"1\", \"2\"}\nfunc f(x string) { if !slices.Contains(ALLOWED, x) { return }; run(x) }\nfunc run(v string) {}\n", {}),
+    "ruby": ("ALLOWED = %w[1 2]\ndef f(x)\n  return unless ALLOWED.include?(x)\n  run(x)\nend\ndef run(v)\nend\n", {}),
+    "rust": ("const ALLOWED: [&str; 2] = [\"1\", \"2\"];\nfn f(x: String) { if !ALLOWED.contains(&x.as_str()) { return; } run(&x); }\nfn run(v: &String) {}\n", {}),
+    "kotlin": ("val ALLOWED = setOf(\"1\", \"2\")\nfun f(x: String) { if (x !in ALLOWED) { return }; run(x) }\nfun run(v: String) {}\n", {}),
+    "swift": ("let ALLOWED = [\"1\", \"2\"]\nfunc f(x: String) { if !ALLOWED.contains(x) { return }; run(x) }\nfunc run(_ v: String) {}\n", {}),
+    "c_cpp": ("#include <string>\nvoid run(std::string v) {}\nvoid f(std::string x) { if (x != \"1\") { return; } run(x); }\n", {}),
+}
+
+
+@pytest.mark.parametrize("language", sorted(NATIVE))
+def test_native_predicate_forms_prove_the_sink(language):
+    code, _ = NATIVE[language]
+    fact = guard(language, code, "f", "run", {"x"})
+    assert fact.status == "proven", fact.to_dict()
+    assert fact.checks and fact.checks[0].dominates == "yes"
+
+
+def test_allowlist_membership_against_a_non_constant_container_is_weak():
+    code = "def f(x, items):\n    if x not in items:\n        return\n    run(x)\ndef run(v):\n    pass\n"
+    fact = guard("python", code, "f", "run", {"x"})
+    assert fact.status == "unknown" and fact.checks[0].assurance == "weak"
+
+
+def test_python_membership_against_a_constant_set_is_an_allowlist():
+    code = "ALLOWED = {'a', 'b'}\ndef f(x):\n    if x not in ALLOWED:\n        return\n    run(x)\ndef run(v):\n    pass\n"
+    fact = guard("python", code, "f", "run", {"x"})
+    assert fact.status == "proven" and fact.checks[0].kind == "allowlist"
+
+
+def test_path_containment_protects_only_path_sinks():
+    code = "def f(p, base):\n    if not p.is_relative_to(base):\n        return\n    run(p)\ndef run(v):\n    pass\n"
+    assert guard("python", code, "f", "run", {"p"}, "path").status == "proven"
+    other = guard("python", code, "f", "run", {"p"}, "sql")
+    assert other.status == "unguarded", other.to_dict()  # contains the value, does not stop injection
+
+
+def test_isnan_negation_semantics():
+    code = "function f(x) { if (isNaN(x)) { return; } run(x); }\nfunction run(v) {}\n"
+    assert guard("javascript", code, "f", "run", {"x"}).status == "proven"
+    wrong = "function f(x) { if (!isNaN(x)) { return; } run(x); }\nfunction run(v) {}\n"
+    assert guard("javascript", wrong, "f", "run", {"x"}).status == "unguarded"
+
+
+# ---------------------------------------------------------------------------- conversions, try, switch
+
+def test_python_try_conversion_with_exiting_handler_validates_the_value():
+    code = "def f(x):\n    try:\n        int(x)\n    except ValueError:\n        return\n    run(x)\ndef run(v):\n    pass\n"
+    assert guard("python", code, "f", "run", {"x"}).status == "proven"
+
+
+def test_python_try_conversion_with_falling_through_handler_does_not():
+    code = "def f(x):\n    try:\n        int(x)\n    except ValueError:\n        pass\n    run(x)\ndef run(v):\n    pass\n"
+    assert guard("python", code, "f", "run", {"x"}).status == "unguarded"
+
+
+def test_java_parse_int_before_the_sink_validates_the_string():
+    code = "class A { static void f(String x) { Integer.parseInt(x); run(x); } static void run(String v) {} }\n"
+    assert guard("java", code, "f", "run", {"x"}).status == "proven"
+
+
+def test_go_error_variable_from_atoi_links_the_check_to_the_string():
+    code = ("package a\nimport \"strconv\"\nfunc f(x string) { n, err := strconv.Atoi(x); _ = n\n"
+            "\tif err != nil { return }\n\trun(x) }\nfunc run(v string) {}\n")
+    fact = guard("go", code, "f", "run", {"x"})
+    assert fact.status == "proven", fact.to_dict()
+    unchecked = code.replace("\tif err != nil { return }\n", "")
+    assert guard("go", unchecked, "f", "run", {"x"}).status == "unguarded"
+
+
+def test_switch_with_a_default_that_exits_guards_the_code_after_it():
+    code = ("def f(x, c):\n    match c:\n        case 1:\n            pass\n        case _:\n            return\n    run(x)\ndef run(v):\n    pass\n")
+    fact = guard("python", code, "f", "run", {"x"})
+    assert fact.status == "unguarded"  # no check on x anywhere: still reached, still unguarded
+    checked = ("import re\ndef f(x, c):\n    match c:\n        case 1:\n            if not re.fullmatch(r'[0-9]+', x):\n                return\n"
+               "        case _:\n            if not re.fullmatch(r'[0-9]+', x):\n                return\n    run(x)\ndef run(v):\n    pass\n")
+    assert guard("python", checked, "f", "run", {"x"}).status == "proven"
+    one_arm = checked.replace("        case _:\n            if not re.fullmatch(r'[0-9]+', x):\n                return\n", "        case _:\n            pass\n")
+    assert guard("python", one_arm, "f", "run", {"x"}).status == "unguarded"
+
+
+def test_check_inside_try_whose_handler_falls_through_is_not_a_guard():
+    code = ("import re\ndef f(x):\n    try:\n        if not re.fullmatch(r'[0-9]+', x):\n            raise ValueError()\n"
+            "    except ValueError:\n        pass\n    run(x)\ndef run(v):\n    pass\n")
+    assert guard("python", code, "f", "run", {"x"}).status == "unguarded"
+
+
+# ---------------------------------------------------------------------------- unknown states
+
+def test_value_captured_and_rewritten_by_a_closure_is_unknown():
+    code = ("import re\ndef f(x):\n    if not re.fullmatch(r'[0-9]+', x):\n        return\n"
+            "    def later():\n        nonlocal x\n        x = 'a; drop'\n    later()\n    run(x)\ndef run(v):\n    pass\n")
+    fact = guard("python", code, "f", "run", {"x"})
+    assert fact.status == "unknown", fact.to_dict()
+
+
+def test_rust_mutable_borrow_after_the_check_is_unknown():
+    code = ("use regex::Regex;\nfn f(mut x: String) { if !Regex::new(\"^[0-9]+$\").unwrap().is_match(&x) { return; }\n"
+            "    mutate(&mut x);\n    run(&x); }\nfn run(v: &String) {}\nfn mutate(v: &mut String) {}\n")
+    fact = guard("rust", code, "f", "run", {"x"})
+    assert fact.status in {"unknown", "unguarded"} and fact.status != "proven", fact.to_dict()
+
+
+def test_csharp_ref_argument_after_the_check_voids_it():
+    code = ("using System.Text.RegularExpressions;\nclass A { static void f(string x) { if (!Regex.IsMatch(x, @\"^[0-9]+$\")) { return; }\n"
+            "    Mutate(ref x); run(x); } static void Mutate(ref string v) {} static void run(string v) {} }\n")
+    assert guard("csharp", code, "f", "run", {"x"}).status != "proven"
+
+
+def test_sink_inside_a_loop_after_an_in_loop_rewrite_is_not_guarded():
+    code = ("import re\ndef f(x, items):\n    if not re.fullmatch(r'[0-9]+', x):\n        return\n"
+            "    for i in items:\n        run(x)\n        x = x + i\ndef run(v):\n    pass\n")
+    fact = guard("python", code, "f", "run", {"x"})
+    assert fact.status != "proven", fact.to_dict()
+
+
+def test_a_sink_that_references_no_tainted_value_is_unknown():
+    fact = guard("python", "def f(x):\n    run('constant')\ndef run(v):\n    pass\n", "f", "run", {"x"})
+    assert fact.status == "unknown"
+
+
+def test_both_branches_validating_the_same_value_guard_the_join():
+    code = ("import re\ndef f(x, c):\n    if c:\n        if not re.fullmatch(r'[0-9]+', x):\n            return\n"
+            "    else:\n        if not re.fullmatch(r'[0-9]+', x):\n            return\n    run(x)\ndef run(v):\n    pass\n")
+    fact = guard("python", code, "f", "run", {"x"})
+    assert fact.status == "proven", fact.to_dict()
+    assert {check.dominates for check in fact.checks} == {"yes"}

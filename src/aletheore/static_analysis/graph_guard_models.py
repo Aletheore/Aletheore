@@ -36,7 +36,7 @@ _PY = [
     ("isdecimal", "numeric", "recv", "strong", None),
     ("isnumeric", "numeric", "recv", "strong", None),
     ("isalnum", "charset", "recv", "strong", None),
-    ("is_relative_to", "path-containment", "arg0", "strong", None),
+    ("is_relative_to", "path-containment", "recv", "strong", None),
     ("fullmatch", "regex", "arg1", "strong", {"re"}),
     ("match", "regex", "arg1", "weak", {"re"}),
     ("search", "regex", "arg1", "weak", {"re"}),
