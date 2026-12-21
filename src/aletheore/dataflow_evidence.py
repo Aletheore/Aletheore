@@ -90,8 +90,19 @@ def import_sarif(path: str | Path, repo: str | Path) -> dict:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except DataflowError:
         raise
-    except (OSError, UnicodeError, ValueError, RecursionError) as exc:
-        raise DataflowError(f"cannot read SARIF: {exc.__class__.__name__}") from exc
+    except FileNotFoundError as exc:
+        raise DataflowError(f"cannot read SARIF {path}: file not found") from exc
+    except IsADirectoryError as exc:
+        raise DataflowError(f"cannot read SARIF {path}: is a directory") from exc
+    except PermissionError as exc:
+        raise DataflowError(f"cannot read SARIF {path}: permission denied") from exc
+    except OSError as exc:
+        reason = exc.strerror or exc.__class__.__name__
+        raise DataflowError(f"cannot read SARIF {path}: {reason}") from exc
+    except UnicodeError as exc:
+        raise DataflowError(f"cannot read SARIF {path}: invalid UTF-8") from exc
+    except (ValueError, RecursionError) as exc:
+        raise DataflowError(f"cannot read SARIF {path}: invalid JSON ({exc.__class__.__name__})") from exc
     try:
         return _import_parsed(raw, repo)
     except DataflowError:
