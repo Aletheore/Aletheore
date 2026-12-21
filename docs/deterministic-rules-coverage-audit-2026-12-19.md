@@ -3338,3 +3338,14 @@ symbol or prove that a reachable package call triggers it.
   CWE metadata check, and audited safe-control check passed (**3 passed**).
   Catalog positive-language and safe-control invariants passed (**2 passed**);
   Ruff and `git diff --check` passed.
+
+### `.envrc` remote code sourcing hint (2026-12-21)
+
+- Added `envrc-remote-code-execution` for `source_url` and download-to-shell
+  pipelines in `.envrc`, which can run when a developer trusts the directory.
+  It is an INFO/LOW hint; it does not flag ordinary local environment setup.
+- Fixtures cover a remote bootstrap with checksum syntax and a local `PATH_add`
+  setup control. The full Semgrep fixture replay, security metadata and audited
+  safe-control checks validate the new rule and its marked lines; five catalog
+  tests passed (**5 passed in 33.77 seconds**), with Ruff and
+  `git diff --check` clean.

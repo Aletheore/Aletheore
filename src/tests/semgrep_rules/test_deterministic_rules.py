@@ -97,6 +97,7 @@ AUDITED_SECURITY_RULE_PATTERNS = (
     "tooling-dotfile-override",
     "git-config-code-execution",
     "devcontainer-lifecycle-command",
+    "envrc-remote-code-execution",
     "npm-install-time-script",
     "python-setup-install-command",
     "cargo-build-script-command",
@@ -622,6 +623,8 @@ CASES = [
     ("cargo-build-script-command", "install-time-scripts/build-safe.rs"),
     ("devcontainer-lifecycle-command", "devcontainer/unsafe/.devcontainer/devcontainer.json"),
     ("devcontainer-lifecycle-command", "devcontainer/safe/.devcontainer/devcontainer.json"),
+    ("envrc-remote-code-execution", "envrc/unsafe/.envrc"),
+    ("envrc-remote-code-execution", "envrc/safe/.envrc"),
     ("dockerfile-secret-layer", "containers/safe-build/Dockerfile"),
     ("dockerfile-no-user", "containers/with-user/Dockerfile"),
     ("dockerfile-remote-code", "containers/safe-build/Dockerfile"),
@@ -1601,6 +1604,8 @@ def _marker_comment_is_standalone(line):
 
 def _fixture_languages(fixture_name):
     path = Path(fixture_name)
+    if path.name.lower() == ".envrc":
+        return {"generic"}
     if path.name.lower() == "dockerfile" or path.name.lower().startswith("dockerfile."):
         return {"dockerfile"}
     return {
