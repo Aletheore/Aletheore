@@ -24,10 +24,16 @@ from aletheore.static_analysis.graph_taint import (
     _text,
     _walk,
 )
+from aletheore.static_analysis.graph_taint_flow import (
+    Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx,
+)
 from aletheore.static_analysis.graph_taint_models import is_html_sanitizer, is_path_sanitizer, request_source_text
 
 _PHP_FUNCTIONS = {"function_definition", "method_declaration"}
-_PHP_CALLS = {"function_call_expression", "member_call_expression", "nullsafe_member_call_expression", "scoped_call_expression"}
+_PHP_CALLS = {
+    "function_call_expression", "member_call_expression", "nullsafe_member_call_expression", "scoped_call_expression",
+    "object_creation_expression",
+}
 _PHP_SQL_SINKS = {"query", "exec", "prepare", "mysqli_query", "pg_query", "sqlite_query", "select"}
 _PHP_HTTP_SINKS = {"file_get_contents", "fopen", "readfile", "curl_init"}
 
@@ -112,7 +118,7 @@ def _php_is_source(node, source: bytes) -> bool:
     return request_source_text("php", _text(source, node))
 
 
-def _php_contains(node, source: bytes, names: set[str]) -> bool:
+def _php_contains_base(node, source: bytes, names: set[str]) -> bool:
     for current in _walk(node):
         if current.type in {"variable_name", "member_access_expression", "nullsafe_member_access_expression"}:
             current_name = _text(source, current).lstrip("$")
@@ -121,93 +127,73 @@ def _php_contains(node, source: bytes, names: set[str]) -> bool:
     return False
 
 
-def _php_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None) -> set[str]:
+_php_contains = fx_contains(_php_contains_base)
+
+
+def _php_flows(fx, node, source: bytes, names: set[str]) -> bool:
+    if fx is None:
+        return _php_is_source(node, source) or _php_contains_base(node, source, names)
+    return fx.flows(node, names)
+
+
+def _php_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None, fx=None) -> set[str]:
     names = set(seeds)
-    for assignment in function.assignments:
+    for assignment in fx_steps(function, fx):
         if before_byte is not None and assignment.start_byte >= before_byte:
             break
+        if fx_event(assignment, names, fx):
+            continue
         left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
         name = _taint_binding_name(left, function.source) if left is not None else None
         if name is None or right is None:
             continue
-        if _php_is_source(right, function.source) or _php_contains(right, function.source, names):
+        name = _text(function.source, left).lstrip("$")
+        if _php_flows(fx, right, function.source, names):
             names.add(name)
         else:
             names.discard(name)
     return names
-
-
-def _php_argument_expression(argument):
-    return argument.named_children[-1] if argument.type == "argument" and argument.named_children else argument
 
 
 def _php_is_html_sanitized(node, source: bytes) -> bool:
-    node = _php_argument_expression(node)
     return node.type in _PHP_CALLS and is_html_sanitizer("php", _php_call_name(node, source))
 
 
-def _php_html_tainted_names_at(
-    function: _Function,
-    seeds: set[str],
-    before_byte: int | None = None,
-    sanitized_call_bytes: frozenset[int] = frozenset(),
-) -> set[str]:
+def _php_html_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None, fx=None) -> set[str]:
     names = set(seeds)
-    for assignment in function.assignments:
+    for assignment in fx_steps(function, fx):
         if before_byte is not None and assignment.start_byte >= before_byte:
             break
+        if fx_event(assignment, names, fx):
+            continue
         left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
         name = _taint_binding_name(left, function.source) if left is not None else None
         if name is None or right is None:
             continue
-        if _php_is_html_sanitized(right, function.source) or (
-            right.type in _PHP_CALLS and right.start_byte in sanitized_call_bytes
-        ):
+        name = _text(function.source, left).lstrip("$")
+        if _php_is_html_sanitized(right, function.source):
             names.discard(name)
-        elif _php_is_source(right, function.source) or _php_contains(right, function.source, names):
+        elif _php_flows(fx, right, function.source, names):
             names.add(name)
         else:
             names.discard(name)
     return names
 
 
-def _php_html_sanitized_return_parameters(function: _Function) -> frozenset[str]:
-    body = function.node.child_by_field_name("body")
-    if body is None:
-        return frozenset()
-    returns = [node for node in _walk(body) if node.type == "return_statement"]
-    if not returns or any(len(node.named_children) != 1 for node in returns):
-        return frozenset()
-    parameters = set()
-    for statement in returns:
-        value = statement.named_children[0]
-        if not _php_is_html_sanitized(value, function.source):
-            return frozenset()
-        arguments = _php_arguments(value)
-        if not arguments:
-            return frozenset()
-        input_value = _php_argument_expression(arguments[0])
-        if input_value.type != "variable_name":
-            return frozenset()
-        parameter = _text(function.source, input_value).lstrip("$")
-        if parameter not in function.parameters:
-            return frozenset()
-        parameters.add(parameter)
-    return frozenset(parameters) if len(parameters) == 1 else frozenset()
-
-
-def _php_path_tainted_names_at(function: _Function, seeds: set[str], before_byte: int) -> set[str]:
+def _php_path_tainted_names_at(function: _Function, seeds: set[str], before_byte: int, fx=None) -> set[str]:
     names = set(seeds)
-    for assignment in function.assignments:
+    for assignment in fx_steps(function, fx):
         if assignment.start_byte >= before_byte:
             break
+        if fx_event(assignment, names, fx):
+            continue
         left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
         name = _taint_binding_name(left, function.source) if left is not None else None
         if name is None or right is None:
             continue
         if right.type in _PHP_CALLS and is_path_sanitizer("php", _php_call_name(right, function.source)):
             names.discard(name)
-        elif _php_is_source(right, function.source) or _php_contains(right, function.source, names):
+        elif _php_flows(fx, right, function.source, names):
             names.add(name)
         else:
             names.discard(name)
@@ -233,7 +219,9 @@ def _php_is_path_sink(function: _Function, call, tainted: set[str]) -> bool:
 
 
 def _php_arguments(call):
-    args = call.child_by_field_name("arguments")
+    args = call.child_by_field_name("arguments") or next(
+        (child for child in call.named_children if child.type == "arguments"), None,
+    )
     return list(args.named_children) if args is not None else []
 
 
@@ -310,32 +298,6 @@ def _php_edge_call(function: _Function, edge: CallEdge):
     return possible[0] if len(possible) == 1 else None
 
 
-def _php_sanitized_html_calls(
-    function: _Function,
-    outgoing: dict[tuple[str, str], list[CallEdge]],
-    unique: dict[tuple[str, str], _Function],
-    summaries: dict[tuple[str, str], frozenset[str]],
-) -> frozenset[int]:
-    sanitized: set[int] = set()
-    for edge in outgoing.get(function.key, ()):
-        target = unique.get((edge.callee_file, edge.callee))
-        if target is None:
-            candidates = [
-                item for (file_path, name), item in unique.items()
-                if file_path == edge.callee_file and name.rsplit(".", 1)[-1].lower() == edge.callee.rsplit(".", 1)[-1].lower()
-            ]
-            target = candidates[0] if len(candidates) == 1 else None
-        if target is None or target.line != edge.callee_line or not summaries.get(target.key):
-            continue
-        call = _php_edge_call(function, edge)
-        if call is None:
-            continue
-        arguments = _php_arguments(call)
-        if any(index < len(arguments) for index, parameter in enumerate(target.parameters) if parameter in summaries[target.key]):
-            sanitized.add(call.start_byte)
-    return frozenset(sanitized)
-
-
 def _php_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
     if _php_call_name(call, function.source).lower() not in _PHP_SQL_SINKS:
         return False
@@ -348,6 +310,232 @@ def _php_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
     return any(node.type in {"string", "encapsed_string", "string_content"} and _SQL_LITERAL.search(_text(function.source, node)) for node in _walk(query))
 
 
+# -- return-value and alias flow adapter ---------------------------------------
+
+_PHP_SCOPE_BOUNDARIES = {
+    "function_definition", "method_declaration", "anonymous_function", "arrow_function", "class_declaration",
+}
+_PHP_MUTATORS = frozenset({"add", "push", "append", "set", "put", "addItem", "offsetSet", "insert"})
+def _php_constructor_target(call, function, by_key):
+    if call.type != "object_creation_expression":
+        return None
+    name_node = next((child for child in call.named_children if child.type in {"name", "qualified_name"}), None)
+    if name_node is None:
+        return None
+    name = _text(function.source, name_node).rsplit("\\", 1)[-1]
+    arguments = next((child for child in call.named_children if child.type == "arguments"), None)
+    count = len(arguments.named_children) if arguments is not None else 0
+    matches = [
+        item for (_path, key), item in by_key.items()
+        if re.split(r"\.|::", key)[-2:] == [name, "__construct"] and len(item.parameters) >= count
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _php_constructed_variable(call, source: bytes):
+    parent = call.parent
+    if parent is not None and parent.type == "assignment_expression" and parent.child_by_field_name("right") == call:
+        left = parent.child_by_field_name("left")
+        return _php_path(left, source) if left is not None else None
+    return None
+
+
+_php_path = make_path_of({"member_access_expression", "nullsafe_member_access_expression"}, {"variable_name"}, strip="$")
+_php_base = make_base_of(
+    {"variable_name"},
+    {"member_access_expression": "object", "nullsafe_member_access_expression": "object",
+     "subscript_expression": None, "parenthesized_expression": None, "member_call_expression": "object",
+     "function_call_expression": "function", "reference_assignment_expression": None},
+    path_of=_php_path,
+)
+
+
+def _walk_php_scope(node):
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        yield current
+        if current is not node and current.type in _PHP_SCOPE_BOUNDARIES:
+            continue
+        stack.extend(reversed(current.named_children))
+
+
+def _php_call_parts(call, source: bytes):
+    if call.type not in _PHP_CALLS:
+        return "", None
+    name = _php_call_name(call, source)
+    if call.type in {"member_call_expression", "nullsafe_member_call_expression"}:
+        return name, call.child_by_field_name("object")
+    return name, None
+
+
+def _php_adapter_arguments(call):
+    positional = []
+    for argument in _php_arguments(call):
+        if argument.type == "argument" and argument.named_children:
+            positional.append(argument.named_children[-1])
+        else:
+            positional.append(argument)
+    return positional, {}
+
+
+def _php_return_expressions(function: _Function):
+    body = function.node.child_by_field_name("body")
+    if body is None:
+        return None
+    return [
+        node.named_children[0] for node in _walk_php_scope(body)
+        if node.type == "return_statement" and node.named_children
+    ]
+
+
+def _php_variable_names(node, source: bytes) -> list[str]:
+    if node is None:
+        return []
+    if node.type == "variable_name":
+        return [_text(source, node).lstrip("$")]
+    if node.type in {"list_literal", "array_creation_expression", "array_element_initializer", "by_ref", "pair"}:
+        names: list[str] = []
+        for child in node.named_children:
+            names.extend(_php_variable_names(child, source))
+        return names
+    return []
+
+
+def _php_store_targets(left, source: bytes) -> list[tuple[str, bool]]:
+    if left.type == "variable_name":
+        return [(_text(source, left).lstrip("$"), False)]
+    if left.type == "member_access_expression":
+        path = _php_path(left, source)
+        if path is not None:
+            return [(path, True)]
+    base = _php_base(left, source)
+    if base:
+        return [(base, False)]
+    return [(name, False) for name in _php_variable_names(left, source)]
+
+
+def _php_bindings(function: _Function) -> list[Binding]:
+    body = function.node.child_by_field_name("body")
+    if body is None:
+        return []
+    source = function.source
+    found: list[Binding] = []
+    params = function.node.child_by_field_name("parameters")
+    for parameter in params.named_children if params is not None else ():
+        if parameter.type == "property_promotion_parameter":  # ``__construct(private $p)`` stores $p in $this->p
+            name = parameter.child_by_field_name("name")
+            if name is not None:
+                found.append(Binding(
+                    parameter.start_byte, (f"this.{_text(source, name).lstrip('$')}",), (name,), strong=True,
+                ))
+    for node in _walk_php_scope(body):
+        kind = node.type
+        if kind in {"assignment_expression", "augmented_assignment_expression", "reference_assignment_expression"}:
+            left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+            if left is None or right is None:
+                continue
+            compound = kind == "augmented_assignment_expression"
+            if left.type == "variable_name" and not compound:
+                continue
+            targets = _php_store_targets(left, source)
+            if targets:
+                found.append(Binding(
+                    node.start_byte, tuple(name for name, _ in targets), (right,),
+                    strong=not compound and len(targets) == 1 and targets[0][1],
+                ))
+        elif kind == "foreach_statement":
+            children = [child for child in node.named_children if child.type != "compound_statement" and child.type != "colon_block"]
+            if len(children) >= 2:
+                iterable, loop_vars = children[0], children[1:]
+                names = [name for var in loop_vars for name in _php_variable_names(var, source)]
+                if names:
+                    found.append(Binding(node.start_byte, tuple(names), (iterable,)))
+        elif kind == "function_call_expression":
+            name = _php_call_name(node, source).lower()
+            arguments = _php_adapter_arguments(node)[0]
+            if name in {"array_push", "array_unshift"} and len(arguments) >= 2:
+                base = _php_base(arguments[0], source)
+                if base:
+                    found.append(Binding(node.start_byte, (base,), tuple(arguments[1:])))
+            elif name in {"preg_match", "preg_match_all"} and len(arguments) >= 3:
+                base = _php_base(arguments[2], source)
+                if base:
+                    found.append(Binding(node.start_byte, (base,), (arguments[1],)))
+            elif name == "parse_str" and len(arguments) >= 2:
+                base = _php_base(arguments[1], source)
+                if base:
+                    found.append(Binding(node.start_byte, (base,), (arguments[0],)))
+    return found
+
+
+def _php_plain_targets(function: _Function) -> frozenset[str]:
+    return frozenset(
+        _text(function.source, left).lstrip("$")
+        for item in function.assignments
+        if (left := item.child_by_field_name("left")) is not None and left.type == "variable_name"
+    )
+
+
+def _php_reference_parameters(function: _Function) -> frozenset[str]:
+    params = function.node.child_by_field_name("parameters")
+    if params is None:
+        return frozenset()
+    found = set()
+    for parameter in params.named_children:
+        name = parameter.child_by_field_name("name")
+        if name is not None and any(child.type == "reference_modifier" for child in parameter.children):
+            found.add(_text(function.source, name).lstrip("$"))
+    return frozenset(found)
+
+
+def _php_resolve(edge: CallEdge, by_key: dict):
+    target = by_key.get((edge.callee_file, edge.callee))
+    if target is None:
+        candidates = [
+            item for (file_path, name), item in by_key.items()
+            if file_path == edge.callee_file and name.rsplit(".", 1)[-1].lower() == edge.callee.rsplit(".", 1)[-1].lower()
+        ]
+        target = candidates[0] if len(candidates) == 1 else None
+    return target
+
+
+_PHP_ADAPTER = LanguageAdapter(
+    language="php",
+    walk_scope=_walk_php_scope,
+    return_expressions=_php_return_expressions,
+    arguments=lambda call, source: _php_adapter_arguments(call),
+    edge_call=lambda function, edge: _php_edge_call(function, edge),
+    bindings=_php_bindings,
+    call_parts=_php_call_parts,
+    path_types=frozenset({"member_access_expression", "nullsafe_member_access_expression"}),
+    identifier_types=frozenset({"variable_name"}),
+    mutators=_PHP_MUTATORS,
+    state_pattern=re.compile(r"\$this\b"),
+    this_names=frozenset({"this"}),
+    state_reads=True,
+    constructor_target=_php_constructor_target,
+    constructed_variable=_php_constructed_variable,
+    path_of=_php_path,
+    base_of=_php_base,
+    resolve_target=_php_resolve,
+    plain_targets=_php_plain_targets,
+    reference_parameters=_php_reference_parameters,
+)
+
+
+def _php_path_clean(node, source: bytes) -> bool:
+    return node.type in _PHP_CALLS and is_path_sanitizer("php", _php_call_name(node, source))
+
+
+def _php_models() -> dict[str, ClassModel]:
+    return {
+        "general": ClassModel("general", _php_tainted_names_at, _php_is_source, _php_contains_base, lambda node, source: False),
+        "html": ClassModel("html", _php_html_tainted_names_at, _php_is_source, _php_contains_base, _php_is_html_sanitized),
+        "path": ClassModel("path", _php_path_tainted_names_at, _php_is_source, _php_contains_base, _php_path_clean),
+    }
+
+
 def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, endpoints: list[dict]) -> tuple[list[dict], list[dict]]:
     if call_graph is None:
         return [], [{"reason": "Aletheore call graph is unavailable for PHP graph-taint analysis"}]
@@ -358,14 +546,11 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
         return [], [{"reason": f"PHP graph-taint pass exceeded its {_MAX_CALL_EDGES}-edge limit"}]
     functions, skipped = _php_functions(repo_path)
     unique = {key: values[0] for key, values in functions.items() if len(values) == 1}
-    html_return_summaries = {
-        key: summary
-        for key, function in unique.items()
-        if (summary := _php_html_sanitized_return_parameters(function))
-    }
     outgoing: dict[tuple[str, str], list[CallEdge]] = {}
     for edge in edges:
         outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
+    models = _php_models()
+    flow = Flow(_PHP_ADAPTER, unique, outgoing, models)
     findings: list[dict] = []
     seen = set()
     states_seen = set()
@@ -373,34 +558,38 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
         body = root.node.child_by_field_name("body")
         sources = [node for node in _walk(body) if node.type in _PHP_CALLS | {"variable_name", "member_access_expression"} and _php_is_source(node, root.source)] if body is not None else []
         route_params = _route_parameter_names(root, endpoints)
-        if not sources and not route_params:
+        returned_sources = flow.returned_sources(root)
+        if not sources and not route_params and not returned_sources:
             continue
         source_line = min((node.start_point[0] + 1 for node in sources), default=root.line)
+        flow_source_file = root.path
+        if not sources and not route_params and returned_sources:
+            flow_source_file = returned_sources[0].source_file or root.path
+            source_line = returned_sources[0].source_line or root.line
         pending: list[tuple[_Function, frozenset[str], frozenset[str], tuple[dict, ...]]] = [
             (root, frozenset(route_params), frozenset(route_params), ())
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
             current, seed_names, html_seed_names, hops = pending.pop()
-            html_sanitized_calls = _php_sanitized_html_calls(
-                current, outgoing, unique, html_return_summaries,
-            )
+            fx = {name: flow.effects(current, model) for name, model in models.items()}
             state = (current.key, seed_names, html_seed_names, root.path, source_line)
             if state in states_seen:
                 continue
             states_seen.add(state)
             if current.path != root.path or any(hop["file"] != root.path for hop in hops):
                 for sink in current.calls:
-                    tainted = _php_tainted_names_at(current, set(seed_names), sink.start_byte)
-                    html_tainted = _php_html_tainted_names_at(
-                        current, set(html_seed_names), sink.start_byte, html_sanitized_calls,
-                    )
-                    sql_flow = _php_is_sql_sink(current, sink, tainted)
-                    ssrf_flow = _php_is_ssrf_sink(current, sink, tainted)
-                    command_flow = _php_is_command_sink(current, sink, tainted)
-                    path_tainted = _php_path_tainted_names_at(current, set(seed_names), sink.start_byte)
-                    path_flow = _php_is_path_sink(current, sink, path_tainted)
-                    xss_flow = _php_is_xss_sink(current, sink, html_tainted)
-                    redirect_flow = _php_is_open_redirect_sink(current, sink, tainted)
+                    tainted = _php_tainted_names_at(current, set(seed_names), sink.start_byte, fx["general"])
+                    html_tainted = _php_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"])
+                    with use_fx(fx["general"]):
+                        sql_flow = _php_is_sql_sink(current, sink, tainted)
+                        ssrf_flow = _php_is_ssrf_sink(current, sink, tainted)
+                        command_flow = _php_is_command_sink(current, sink, tainted)
+                        redirect_flow = _php_is_open_redirect_sink(current, sink, tainted)
+                    path_tainted = _php_path_tainted_names_at(current, set(seed_names), sink.start_byte, fx["path"])
+                    with use_fx(fx["path"]):
+                        path_flow = _php_is_path_sink(current, sink, path_tainted)
+                    with use_fx(fx["html"]):
+                        xss_flow = _php_is_xss_sink(current, sink, html_tainted)
                     if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow:
                         continue
                     line = sink.start_point[0] + 1
@@ -438,39 +627,19 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
                             if xss_flow else "Request-derived PHP input reaches an HTTP redirect destination through Aletheore's resolved cross-file call graph; accept only local paths or validate against an explicit origin allowlist."
                             if redirect_flow else "Request-derived PHP input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
                         ),
-                        "flow_source": {"file": root.path, "line": source_line}, "flow_hops": list(hops),
+                        "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
                     })
             for edge in outgoing.get(current.key, ()):
-                target = unique.get((edge.callee_file, edge.callee))
-                if target is None:
-                    candidates = [
-                        item for (file_path, name), item in unique.items()
-                        if file_path == edge.callee_file and name.rsplit(".", 1)[-1].lower() == edge.callee.rsplit(".", 1)[-1].lower()
-                    ]
-                    target = candidates[0] if len(candidates) == 1 else None
+                target = _php_resolve(edge, unique)
                 if target is None or target.line != edge.callee_line:
                     continue
                 call = _php_edge_call(current, edge)
                 if call is None:
                     continue
-                args = _php_arguments(call)
-                tainted = _php_tainted_names_at(current, set(seed_names), call.start_byte)
-                html_tainted = _php_html_tainted_names_at(
-                    current, set(html_seed_names), call.start_byte, html_sanitized_calls,
-                )
-                transferred = {
-                    parameter for index, parameter in enumerate(target.parameters)
-                    if index < len(args) and (_php_is_source(args[index], current.source) or _php_contains(args[index], current.source, tainted))
-                }
-                html_transferred = {
-                    parameter for index, parameter in enumerate(target.parameters)
-                    if index < len(args) and not _php_is_html_sanitized(args[index], current.source)
-                    and not (
-                        _php_argument_expression(args[index]).type in _PHP_CALLS
-                        and _php_argument_expression(args[index]).start_byte in html_sanitized_calls
-                    )
-                    and (_php_is_source(args[index], current.source) or _php_contains(args[index], current.source, html_tainted))
-                }
+                tainted = _php_tainted_names_at(current, set(seed_names), call.start_byte, fx["general"])
+                html_tainted = _php_html_tainted_names_at(current, set(html_seed_names), call.start_byte, fx["html"])
+                transferred = flow.transfer(current, call, target, tainted, models["general"])
+                html_transferred = flow.transfer(current, call, target, html_tainted, models["html"])
                 if transferred:
                     pending.append((target, frozenset(transferred), frozenset(html_transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
         if len(states_seen) >= _MAX_FLOW_STATES:

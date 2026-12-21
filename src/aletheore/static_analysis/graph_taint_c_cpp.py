@@ -19,6 +19,10 @@ from aletheore.static_analysis.graph_taint import (
     _text,
     _walk,
 )
+from aletheore.static_analysis.graph_taint import _Function
+from aletheore.static_analysis.graph_taint_flow import (
+    Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx, constructor_suffix, pick_constructor,
+)
 from aletheore.static_analysis.graph_taint_models import is_sql_output_sanitizer, request_source_text
 
 _C_EXTENSIONS = {".c", ".h"}
@@ -116,12 +120,20 @@ def _functions(repo_path: Path):
             if not name:
                 continue
             body = node.child_by_field_name("body")
+            parts = name.split(".")
+            if len(parts) >= 2 and parts[-1] == parts[-2]:
+                name += constructor_suffix(_c_parameter_types(node, source))  # overloads differ by arity and types
             functions = {
                 "path": relative, "name": name, "line": node.start_point[0] + 1,
                 "node": node, "source": source, "parameters": _function_parameters(node, source),
                 "calls": tuple(item for item in _walk(body) if item.type == "call_expression") if body is not None else (),
                 "assignments": tuple(item for item in _walk(body) if item.type in {"assignment_expression", "init_declarator"}) if body is not None else (),
             }
+            functions["fn"] = _Function(
+                relative, name, functions["line"], node, source, functions["parameters"],
+                tuple(sorted(functions["assignments"], key=lambda item: item.start_byte)),
+                tuple(sorted(functions["calls"], key=lambda item: item.start_byte)),
+            )
             indexed.setdefault((relative, name), []).append(functions)
     return indexed, skipped
 
@@ -261,11 +273,25 @@ def _source_is_nul_terminated(function: dict) -> bool:
     return (bool(sources) or argv_source) and all(name in nul_terminated for name in sources)
 
 
-def _contains(node, source: bytes, names: set[str]) -> bool:
+def _contains_base(node, source: bytes, names: set[str]) -> bool:
     return any(
-        item.type in {"identifier", "field_expression"} and _text(source, item) in names
+        (item.type == "identifier" or (item.type == "type_identifier" and _is_vexing_argument(item)))
+        and _text(source, item) in names
         for item in _walk(node)
     )
+
+
+def _is_vexing_argument(node) -> bool:
+    parent = node.parent
+    return parent is not None and parent.type == "parameter_declaration" and parent.child_by_field_name("declarator") is None \
+        and parent.parent is not None and parent.parent.parent is not None and _c_vexing(parent.parent.parent)
+
+
+_contains = fx_contains(_contains_base)
+
+
+def _node_is_source(node, source: bytes) -> bool:
+    return _is_external_source(_text(source, node))
 
 
 def _source_buffers(function: dict) -> tuple[set[str], int | None]:
@@ -317,9 +343,26 @@ def _source_buffers(function: dict) -> tuple[set[str], int | None]:
         left = assignment.child_by_field_name("left") or assignment.child_by_field_name("declarator")
         ident = _decl_identifier(left)
         if ident is not None:
-            names.add(_text(function["source"], ident))
             first_line = min(first_line or assignment.start_point[0] + 1, assignment.start_point[0] + 1)
+            if assignment.type == "init_declarator" and assignment in _c_constructor_nodes_of(function):
+                continue  # `Box b(getenv(..))`: the constructor summary decides which fields carry it
+            names.add(_text(function["source"], ident))
     return names, first_line
+
+
+def _c_constructor_nodes_of(function: dict):
+    by_key = function.get("repo_by_key")
+    if not by_key:
+        return ()
+    return tuple(
+        node for node in _c_constructor_nodes(function["fn"])
+        if _c_constructor_target(node, function["fn"], by_key) is not None
+    )
+
+
+def _is_constructor_entry(fx, node) -> bool:
+    entry = fx.entries().get((node.start_byte, node.end_byte))
+    return entry is not None and entry.constructor and entry.constructed is not None
 
 
 def _tainted_names(
@@ -327,9 +370,10 @@ def _tainted_names(
     seeds: set[str],
     before: int | None = None,
     numeric_validators: set[str] | None = None,
+    fx=None,
 ) -> set[str]:
     names = set(seeds)
-    events = [(item.start_byte, "assignment", item) for item in function["assignments"]]
+    events = [(item.start_byte, "assignment", item) for item in fx_steps(function["fn"], fx)]
     events.extend((item.start_byte, "call", item) for item in function["calls"])
     events.extend(
         (position, "numeric_guard", name)
@@ -339,18 +383,27 @@ def _tainted_names(
         if before is not None and position >= before:
             break
         if kind == "assignment":
+            if fx_event(item, names, fx):
+                continue
+            if fx is not None and item.type == "init_declarator" and _is_constructor_entry(fx, item):
+                continue  # `Box b(x)`: the constructor summary decides which fields carry x
             left = item.child_by_field_name("left") or item.child_by_field_name("declarator")
             right = item.child_by_field_name("right") or item.child_by_field_name("value")
-            ident = _decl_identifier(left) if item.type == "init_declarator" else None
-            if right is None:
+            if left is not None and left.type == "structured_binding_declarator":
                 continue
-            if ident is not None:
-                name = _text(function["source"], ident)
-            elif left is not None and left.type in {"identifier", "field_expression"}:
-                name = _text(function["source"], left)
-            else:
+            ident = _decl_identifier(left)
+            if ident is None or right is None:
                 continue
-            if _is_external_source(_text(function["source"], right)) or _contains(right, function["source"], names):
+            name = _text(function["source"], ident)
+            if left.type != "identifier" and item.type == "assignment_expression":
+                continue  # member, element and pointer stores are alias bindings
+            flowing = fx.flows(right, names) if fx is not None else (
+                _is_external_source(_text(function["source"], right)) or _contains_base(right, function["source"], names)
+            )
+            if _is_compound(item, function["source"]):
+                if flowing:
+                    names.add(name)
+            elif flowing:
                 names.add(name)
             else:
                 names.discard(name)
@@ -523,6 +576,383 @@ def _use_after_free_candidate(function: dict) -> dict | None:
     return None
 
 
+# -- return-value and alias flow adapter ---------------------------------------
+
+_C_SCOPE_BOUNDARIES = {"function_definition", "lambda_expression", "class_specifier", "struct_specifier"}
+_C_MUTATORS = frozenset({
+    "push_back", "push_front", "append", "insert", "emplace_back", "emplace", "emplace_front", "assign", "push",
+    "replace", "add", "put", "write", "concat",
+})
+# (destination argument index, first value argument index) for functions that copy into a buffer
+_C_COPY_CALLS = {
+    "strcpy": (0, 1), "strncpy": (0, 1), "stpcpy": (0, 1), "strcat": (0, 1), "strncat": (0, 1),
+    "memcpy": (0, 1), "memmove": (0, 1), "wcscpy": (0, 1), "wcsncpy": (0, 1), "bcopy": (1, 0),
+    "sprintf": (0, 1), "snprintf": (0, 2), "vsprintf": (0, 1), "vsnprintf": (0, 2),
+    "strlcpy": (0, 1), "strlcat": (0, 1),
+}
+_c_path = make_path_of({"field_expression"}, {"identifier", "this"})
+_c_base = make_base_of(
+    {"identifier", "this"},
+    {"field_expression": "argument", "subscript_expression": "argument", "pointer_expression": "argument",
+     "parenthesized_expression": None, "cast_expression": "value", "call_expression": None,
+     "qualified_identifier": None, "unary_expression": "argument", "binary_expression": "left"},
+    path_of=_c_path,
+)
+
+
+def _walk_c_scope(node):
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        yield current
+        if current is not node and current.type in _C_SCOPE_BOUNDARIES:
+            continue
+        stack.extend(reversed(current.named_children))
+
+
+def _is_compound(node, source: bytes) -> bool:
+    if node.type != "assignment_expression":
+        return False
+    operator = node.child_by_field_name("operator")
+    return operator is not None and _text(source, operator) != "="
+
+
+def _c_arguments(call, source: bytes):
+    if call.type == "init_declarator":
+        value = call.child_by_field_name("value")
+        return (list(value.named_children) if value is not None else []), {}
+    if call.type == "identifier":
+        return [], {}
+    if call.type == "function_declarator":
+        return [item.child_by_field_name("type") for item in call.child_by_field_name("parameters").named_children], {}
+    return _arguments(call), {}
+
+
+def _c_call_parts(call, source: bytes):
+    if call.type in {"init_declarator", "identifier", "function_declarator"}:
+        return "", None
+    if call.type != "call_expression":
+        return "", None
+    function = call.child_by_field_name("function")
+    if function is not None and function.type == "field_expression":
+        return _call_name(call, source), function.child_by_field_name("argument")
+    return _call_name(call, source), None
+
+
+def _c_declared_names(function: _Function) -> set[str]:
+    names = set(function.parameters)
+    body = function.node.child_by_field_name("body")
+    for node in _walk_c_scope(body) if body is not None else ():
+        if node.type in {"init_declarator", "for_range_loop", "declaration", "parameter_declaration"}:
+            for field in ("declarator",):
+                target = node.child_by_field_name(field)
+                if target is None:
+                    continue
+                for item in _walk(target):
+                    if item.type == "identifier":
+                        names.add(_text(function.source, item))
+    return names
+
+
+def _c_return_expressions(function: _Function):
+    body = function.node.child_by_field_name("body")
+    if body is None:
+        return None
+    expressions = [
+        node.named_children[0] for node in _walk_c_scope(body)
+        if node.type == "return_statement" and node.named_children
+    ]
+    if "." in function.name:
+        known = _c_declared_names(function) | _c_implicit_fields(function)
+        call_names = {
+            id(item) for expression in expressions for call in _walk(expression) if call.type == "call_expression"
+            for item in _walk(call.child_by_field_name("function") or call)
+        }
+        for expression in expressions:
+            for item in _walk(expression):
+                if item.type == "identifier" and id(item) not in call_names and _text(function.source, item) not in known:
+                    return None  # an unqualified member of the instance: stay on the conservative rule
+    return expressions
+
+
+def _c_pattern_names(node, source: bytes) -> list[str]:
+    if node is None:
+        return []
+    if node.type == "structured_binding_declarator":
+        return [_text(source, item) for item in node.named_children if item.type == "identifier"]
+    ident = _decl_identifier(node)
+    return [_text(source, ident)] if ident is not None else []
+
+
+def _c_input_targets(call, source: bytes) -> list:
+    name = _call_name(call, source)
+    args = _arguments(call)
+    if name not in _INPUT_CALLS or not args:
+        return []
+    qualified_name = _text(source, call.child_by_field_name("function"))
+    output_index = {"read": 1, "pread": 1, "recv": 1, "recvfrom": 1, "fgets": 0, "fread": 0, "gets": 0}.get(name)
+    if name == "getline":
+        output_index = 1 if qualified_name.endswith("std::getline") else 0
+    elif name == "sscanf":
+        output_index = 2
+    elif name == "fscanf":
+        output_index = 2
+    elif output_index is None:
+        output_index = 1
+    return [args[output_index]] if output_index < len(args) else []
+
+
+def _c_bindings(function: _Function) -> list[Binding]:
+    body = function.node.child_by_field_name("body")
+    if body is None:
+        return []
+    source = function.source
+    found: list[Binding] = []
+    for initializers in (item for item in function.node.children if item.type == "field_initializer_list"):
+        for item in initializers.named_children:
+            if item.type == "field_initializer" and len(item.named_children) >= 2:
+                values = tuple(item.named_children[1].named_children)
+                found.append(Binding(item.start_byte, (_text(source, item.named_children[0]),), values, strong=True))
+    for node in _walk_c_scope(body):
+        kind = node.type
+        if kind == "assignment_expression":
+            left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+            if left is None or right is None or left.type == "identifier":
+                continue
+            compound = _is_compound(node, source)
+            path = _c_path(left, source)
+            base = path or _c_base(left, source)
+            if base:
+                found.append(Binding(node.start_byte, (base,), (right,), strong=bool(path) and not compound))
+        elif kind == "init_declarator":
+            declarator, value = node.child_by_field_name("declarator"), node.child_by_field_name("value")
+            if declarator is not None and value is not None and declarator.type == "structured_binding_declarator":
+                names = _c_pattern_names(declarator, source)
+                if names:
+                    found.append(Binding(node.start_byte, tuple(names), (value,)))
+        elif kind == "for_range_loop":
+            declarator, right = node.child_by_field_name("declarator"), node.child_by_field_name("right")
+            if declarator is not None and right is not None:
+                names = _c_pattern_names(declarator, source)
+                if names:
+                    found.append(Binding(node.start_byte, tuple(names), (right,)))
+        elif kind == "call_expression":
+            name = _call_name(node, source)
+            args = _arguments(node)
+            copy = _C_COPY_CALLS.get(name)
+            if copy is not None and len(args) > copy[0]:
+                destination = _c_path(args[copy[0]], source) or _c_base(args[copy[0]], source)
+                values = tuple(args[copy[1]:]) if copy[1] > copy[0] else tuple(args[:copy[0]])
+                if destination and values:
+                    found.append(Binding(node.start_byte, (destination,), values))
+            for output in _c_input_targets(node, source):
+                destination = _c_path(output, source) or _c_base(output, source)
+                if destination:
+                    found.append(Binding(node.start_byte, (destination,), (), always=True))
+    return found
+
+
+def _c_plain_targets(function: _Function) -> frozenset[str]:
+    return frozenset(
+        _text(function.source, left)
+        for item in function.assignments
+        if item.type == "assignment_expression" and not _is_compound(item, function.source)
+        and (left := item.child_by_field_name("left")) is not None and left.type == "identifier"
+    )
+
+
+def _c_reference_parameters(function: _Function) -> frozenset[str]:
+    fn_decl = _function_declarator(function.node)
+    params = fn_decl.child_by_field_name("parameters") if fn_decl is not None else None
+    found = set()
+    for param in params.named_children if params is not None else ():
+        declarator = param.child_by_field_name("declarator")
+        if declarator is not None and declarator.type == "reference_declarator":
+            ident = _decl_identifier(declarator)
+            if ident is not None:
+                found.add(_text(function.source, ident))
+    return frozenset(found)
+
+
+def _c_receiver_parameters(function: _Function) -> frozenset[str]:
+    return frozenset({"this"}) if "." in function.name else frozenset()
+
+
+def _c_edge_call(function: _Function, edge: CallEdge):
+    return _edge_call({"calls": function.calls, "source": function.source}, edge)
+
+
+def _c_parameter_types(node, source: bytes) -> list[str | None]:
+    declarator = _function_declarator(node)
+    params = declarator.child_by_field_name("parameters") if declarator is not None else None
+    found = []
+    for parameter in params.named_children if params is not None else ():
+        kind = parameter.child_by_field_name("type")
+        label = _text(source, kind) if kind is not None else None
+        inner = parameter.child_by_field_name("declarator")
+        if label and inner is not None and inner.type == "pointer_declarator":
+            label += "*"
+        found.append(label)
+    return found
+
+
+def _c_declaration_type(node):
+    declaration = node.parent if node.type != "declaration" else node
+    while declaration is not None and declaration.type != "declaration":
+        declaration = declaration.parent
+    kind = declaration.child_by_field_name("type") if declaration is not None else None
+    return kind if kind is not None and kind.type == "type_identifier" else None
+
+
+def _c_vexing(node) -> bool:
+    """``Box b(x);`` where tree-sitter reads ``b`` as a function and ``x`` as a parameter type."""
+    if node.type != "function_declarator" or (name := node.child_by_field_name("declarator")) is None or name.type != "identifier":
+        return False
+    params = node.child_by_field_name("parameters")
+    return params is not None and params.named_children and all(
+        item.type == "parameter_declaration" and item.child_by_field_name("declarator") is None
+        and (kind := item.child_by_field_name("type")) is not None and kind.type == "type_identifier"
+        and len(item.named_children) == 1
+        for item in params.named_children
+    )
+
+
+def _c_constructor_nodes(function: _Function) -> tuple:
+    """``Box b(x);``, ``Box b{x};`` and ``Box b;`` declarations stand in for a constructor call."""
+    body = function.node.child_by_field_name("body")
+    found = []
+    for node in _walk_c_scope(body) if body is not None else ():
+        if node.type == "init_declarator":
+            value, declarator = node.child_by_field_name("value"), node.child_by_field_name("declarator")
+            if value is not None and value.type in {"argument_list", "initializer_list"} \
+                    and declarator is not None and declarator.type == "identifier" and _c_declaration_type(node) is not None:
+                found.append(node)
+        elif node.type == "declaration":
+            declarator = node.child_by_field_name("declarator")
+            if declarator is not None and declarator.type == "identifier" and _c_declaration_type(node) is not None:
+                found.append(declarator)
+            elif declarator is not None and _c_vexing(declarator) and _c_declaration_type(node) is not None:
+                found.append(declarator)
+    return tuple(found)
+
+
+def _c_constructor_target(call, function, by_key):
+    if call.type == "call_expression":
+        fn = call.child_by_field_name("function")
+        if fn is None or fn.type != "identifier":
+            return None
+        name, arguments = _text(function.source, fn), _arguments(call)
+    elif call.type in {"init_declarator", "identifier", "function_declarator"}:
+        kind = _c_declaration_type(call)
+        if kind is None:
+            return None
+        name = _text(function.source, kind)
+        value = call.child_by_field_name("value") if call.type == "init_declarator" else None
+        arguments = list(value.named_children) if value is not None else []
+        if call.type == "function_declarator":
+            arguments = [item.child_by_field_name("type") for item in call.child_by_field_name("parameters").named_children]
+    else:
+        return None
+    return pick_constructor(by_key, name, arguments, function.source, _c_declared_types(function))
+
+
+def _c_constructed_variable(call, source: bytes):
+    if call.type == "init_declarator":
+        declarator = call.child_by_field_name("declarator")
+        return _text(source, declarator) if declarator is not None and declarator.type == "identifier" else None
+    if call.type == "identifier":
+        return _text(source, call)
+    if call.type == "function_declarator":
+        return _text(source, call.child_by_field_name("declarator"))
+    parent = call.parent
+    if parent is not None and parent.type == "init_declarator" and parent.child_by_field_name("value") == call:
+        declarator = parent.child_by_field_name("declarator")
+        return _text(source, declarator) if declarator is not None and declarator.type == "identifier" else None
+    return None
+
+
+def _c_class_node(function: _Function):
+    if "." not in function.name:
+        return None
+    owner = function.node.parent
+    while owner is not None and owner.type not in {"class_specifier", "struct_specifier"}:
+        owner = owner.parent
+    return owner
+
+
+def _c_implicit_fields(function: _Function) -> frozenset[str]:
+    owner = _c_class_node(function)
+    body = owner.child_by_field_name("body") if owner is not None else None
+    found = set()
+    for item in body.named_children if body is not None else ():
+        if item.type != "field_declaration":
+            continue
+        for declarator in item.children_by_field_name("declarator"):
+            ident = _decl_identifier(declarator)
+            if ident is not None:
+                found.add(_text(function.source, ident))
+    return frozenset(found - _c_declared_names(function))
+
+
+def _c_declared_types(function: _Function) -> dict[str, str]:
+    source = function.source
+    found: dict[str, str] = {}
+    fn_decl = _function_declarator(function.node)
+    params = fn_decl.child_by_field_name("parameters") if fn_decl is not None else None
+    body = function.node.child_by_field_name("body")
+    nodes = [*(params.named_children if params is not None else ()), *(_walk_c_scope(body) if body is not None else ())]
+    for node in nodes:
+        if node.type not in {"parameter_declaration", "declaration"}:
+            continue
+        kind = node.child_by_field_name("type")
+        label = _text(source, kind) if kind is not None else None
+        if not label:
+            continue
+        for declarator in node.children_by_field_name("declarator"):
+            if declarator.type == "init_declarator" and declarator.child_by_field_name("declarator") is not None:
+                declarator = declarator.child_by_field_name("declarator")
+            ident = _decl_identifier(declarator)
+            if ident is not None:
+                found[_text(source, ident)] = label + ("*" if declarator.type == "pointer_declarator" else "")
+    return found
+
+
+_C_ADAPTER = LanguageAdapter(
+    language="c_cpp",
+    walk_scope=_walk_c_scope,
+    return_expressions=_c_return_expressions,
+    arguments=_c_arguments,
+    edge_call=_c_edge_call,
+    bindings=_c_bindings,
+    call_parts=_c_call_parts,
+    path_types=frozenset({"field_expression"}),
+    identifier_types=frozenset({"identifier", "this", "type_identifier"}),
+    mutators=_C_MUTATORS,
+    state_pattern=re.compile(r"\bthis\b"),
+    this_names=frozenset({"this"}),
+    receiver_parameters=_c_receiver_parameters,
+    state_reads=True,
+    implicit_fields=_c_implicit_fields,
+    declared_types=_c_declared_types,
+    constructor_nodes=_c_constructor_nodes,
+    resolve_target=lambda edge, by_key: by_key.get((edge.callee_file, edge.callee.replace("::", "."))),
+    constructor_target=_c_constructor_target,
+    constructed_variable=_c_constructed_variable,
+    path_of=_c_path,
+    base_of=_c_base,
+    plain_targets=_c_plain_targets,
+    reference_parameters=_c_reference_parameters,
+    transparent_types=frozenset({"pointer_expression", "parenthesized_expression", "cast_expression"}),
+)
+
+
+def _c_model(index: dict[tuple[str, str], dict]) -> ClassModel:
+    def names_at(function, seeds, before_byte=None, fx=None):
+        return _tainted_names(index[function.key], seeds, before_byte, None, fx)
+
+    return ClassModel("general", names_at, _node_is_source, _contains_base, lambda node, source: False)
+
+
 def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) -> tuple[list[dict], list[dict]]:
     if call_graph is None:
         return [], [{"reason": "Aletheore call graph is unavailable for C/C++ graph-memory analysis"}]
@@ -534,36 +964,13 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
     outgoing: dict[tuple[str, str], list[CallEdge]] = {}
     for edge in edges:
         outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
-    numeric_validators_by_caller: dict[tuple[str, str], set[tuple[str, int, int]]] = {}
-    local_definitions_by_name: dict[tuple[str, str], list[dict]] = {}
-    for (file_path, name), definitions in functions.items():
-        local_definitions_by_name.setdefault((file_path, name.rsplit(".", 1)[-1]), []).extend(definitions)
-    for caller in unique.values():
-        caller_key = (caller["path"], caller["name"])
-        for call in caller["calls"]:
-            callee_name = _call_name(call, caller["source"])
-            local_definitions = local_definitions_by_name.get((caller["path"], callee_name), [])
-            if len(local_definitions) == 1 and _proven_digit_validator(local_definitions[0]):
-                function_node = call.child_by_field_name("function")
-                callee_column = function_node.start_point[1] if function_node is not None else call.start_point[1]
-                numeric_validators_by_caller.setdefault(caller_key, set()).add(
-                    (callee_name, call.start_point[0] + 1, callee_column)
-                )
-    for edge in edges:
-        definitions = functions.get((edge.callee_file, edge.callee), ())
-        target_definitions = [item for item in definitions if item["line"] == edge.callee_line]
-        if len(target_definitions) != 1 or not _proven_digit_validator(target_definitions[0]):
-            continue
-        caller = (edge.caller_file, edge.caller)
-        caller_function = unique.get(caller)
-        call = _edge_call(caller_function, edge) if caller_function is not None else None
-        if call is None:
-            continue
-        function_node = call.child_by_field_name("function")
-        callee_column = function_node.start_point[1] if function_node is not None else call.start_point[1]
-        numeric_validators_by_caller.setdefault(caller, set()).add(
-            (edge.callee.rsplit(".", 1)[-1], call.start_point[0] + 1, callee_column)
-        )
+    repo_by_key = {key: value["fn"] for key, value in unique.items()}
+    for value in unique.values():
+        value["repo_by_key"] = repo_by_key
+    models = {"general": _c_model(unique)}
+    model = models["general"]
+    by_fn = {value["fn"].key: value["fn"] for value in unique.values()}
+    flow = Flow(_C_ADAPTER, by_fn, outgoing, models)
     findings: list[dict] = []
     seen = set()
     states_seen = set()
@@ -574,12 +981,18 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
     for (path, _name), roots in unique.items():
         root = roots
         seeds, source_line = _source_buffers(root)
-        root_has_nul_terminated_source = _source_is_nul_terminated(root)
+        root_numeric_validators = numeric_validators if _source_is_nul_terminated(root) else set()
+        returned_sources = flow.returned_sources(root["fn"])
+        flow_source_file = root["path"]
         if not seeds and source_line is None:
-            continue
+            if not returned_sources:
+                continue
+            flow_source_file = returned_sources[0].source_file or root["path"]
+            source_line = returned_sources[0].source_line
         pending: list[tuple[dict, frozenset[str], tuple[dict, ...]]] = [(root, frozenset(seeds), ())]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
             current, tainted_names, hops = pending.pop()
+            fx = flow.effects(current["fn"], model)
             state = (current["path"], current["name"], tainted_names, root["path"], source_line)
             if state in states_seen:
                 continue
@@ -587,17 +1000,14 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
             if current is root or current["path"] != root["path"] or hops:
                 for sink in current["calls"]:
                     tainted = _tainted_names(
-                        current,
-                        set(tainted_names),
-                        sink.start_byte,
-                        numeric_validators_by_caller.get((current["path"], current["name"]), set())
-                        if root_has_nul_terminated_source else set(),
+                        current, set(tainted_names), sink.start_byte, root_numeric_validators, fx
                     )
-                    vulnerable, cwe = _sink_tainted(current, sink, tainted)
-                    ssrf = _ssrf_sink_tainted(current, sink, tainted)
-                    command = _command_sink_tainted(current, sink, tainted)
-                    path_flow = _path_sink_tainted(current, sink, tainted)
-                    sql = _sql_sink_tainted(current, sink, tainted)
+                    with use_fx(fx):
+                        vulnerable, cwe = _sink_tainted(current, sink, tainted)
+                        ssrf = _ssrf_sink_tainted(current, sink, tainted)
+                        command = _command_sink_tainted(current, sink, tainted)
+                        path_flow = _path_sink_tainted(current, sink, tainted)
+                        sql = _sql_sink_tainted(current, sink, tainted)
                     if not vulnerable and not ssrf and not command and not path_flow and not sql:
                         continue
                     line = sink.start_point[0] + 1
@@ -636,7 +1046,7 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                             if sql else "External C/C++ input may reach an unbounded buffer operation through Aletheore's resolved call graph; validate lengths and use bounded APIs."
                             if cwe != "CWE-134" else "External C/C++ input may control a printf-family format string through Aletheore's resolved call graph; use a fixed format such as %s."
                         ),
-                        "flow_source": {"file": root["path"], "line": source_line or root["line"]}, "flow_hops": list(hops),
+                        "flow_source": {"file": flow_source_file, "line": source_line or root["line"]}, "flow_hops": list(hops),
                     })
             for edge in outgoing.get((current["path"], current["name"]), ()):
                 target = unique.get((edge.callee_file, edge.callee))
@@ -645,15 +1055,8 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                 call = _edge_call(current, edge)
                 if call is None:
                     continue
-                args = _arguments(call)
-                tainted = _tainted_names(current, set(tainted_names), call.start_byte)
-                transferred = {
-                    parameter for index, parameter in enumerate(target["parameters"])
-                    if index < len(args) and (
-                        _contains(args[index], current["source"], tainted)
-                        or _is_external_source(_text(current["source"], args[index]))
-                    )
-                }
+                tainted = _tainted_names(current, set(tainted_names), call.start_byte, None, fx)
+                transferred = flow.transfer(current["fn"], call, target["fn"], tainted, model)
                 if transferred:
                     pending.append((target, frozenset(transferred), (*hops, {"file": current["path"], "line": edge.line, "callee": edge.callee})))
         if len(states_seen) >= _MAX_FLOW_STATES:
