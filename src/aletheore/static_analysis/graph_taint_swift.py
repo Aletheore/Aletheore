@@ -28,7 +28,7 @@ from aletheore.static_analysis.graph_taint_flow import (
 )
 from aletheore.static_analysis.graph_taint_models import is_html_sanitizer, is_path_sanitizer, request_source_text
 
-_SWIFT_FUNCTIONS = {"function_declaration"}
+_SWIFT_FUNCTIONS = {"function_declaration", "init_declaration"}
 _SWIFT_SQL_SINKS = {"execute", "query", "executeQuery", "executeUpdate", "prepare", "executeUpdate"}
 _SWIFT_HTTP_SINKS = {"data", "download", "upload", "bytes"}
 
@@ -37,6 +37,7 @@ def _swift_functions(repo_path: Path):
     indexed: dict[tuple[str, str], list[_Function]] = {}
     skipped: list[dict] = []
     parser = Parser(SWIFT_LANGUAGE)
+    class_index: dict[str, list[str]] = {}
     files_seen = 0
     for path in _iter_source_files(repo_path):
         if path.suffix != ".swift":
@@ -58,15 +59,18 @@ def _swift_functions(repo_path: Path):
             skipped.append({"path": relative, "reason": f"Swift AST exceeded its {_MAX_AST_NODES_PER_FILE}-node graph-taint limit"})
             continue
         for node in _walk(tree.root_node):
+            if node.type in _SWIFT_TYPE_NODES:
+                _swift_index_type(node, source, class_index)
+        for node in _walk(tree.root_node):
             if node.type not in _SWIFT_FUNCTIONS:
                 continue
             name = node.child_by_field_name("name")
-            if name is None:
+            if name is None and node.type != "init_declaration":
                 continue
             owner = node.parent
             while owner is not None and owner.type not in {"class_declaration", "struct_declaration", "enum_declaration", "protocol_declaration", "actor_declaration", "source_file"}:
                 owner = owner.parent
-            function_name = _text(source, name)
+            function_name = _text(source, name) if name is not None else "init"
             if owner is not None and owner.type != "source_file":
                 owner_name = owner.child_by_field_name("name")
                 if owner_name is not None:
@@ -83,6 +87,7 @@ def _swift_functions(repo_path: Path):
                 tuple(sorted((item for item in scoped if item.type in {"property_declaration", "assignment"}), key=lambda item: item.start_byte)),
                 tuple(sorted((item for item in scoped if item.type == "call_expression"), key=lambda item: item.start_byte)),
             )
+            object.__setattr__(fn, "class_index", class_index)  # shared per-load type table
             indexed.setdefault(fn.key, []).append(fn)
     return indexed, skipped
 
@@ -92,7 +97,7 @@ def _swift_is_source(node, source: bytes) -> bool:
 
 
 def _swift_contains_base(node, source: bytes, names: set[str]) -> bool:
-    return any(item.type in {"simple_identifier", "identifier"} and _text(source, item) in names for item in _walk(node))
+    return any(item.type in {"simple_identifier", "identifier", "self_expression"} and _text(source, item) in names for item in _walk(node))
 
 
 _swift_contains = fx_contains(_swift_contains_base)
@@ -297,6 +302,110 @@ _SWIFT_MUTATORS = frozenset({
     "append", "insert", "add", "push", "formUnion", "updateValue", "set", "extend", "appendString",
     "replaceSubrange", "setValue", "addEntries",
 })
+_SWIFT_TYPE_NODES = {"class_declaration", "struct_declaration", "actor_declaration"}
+
+
+def _swift_stored_properties(owner, source: bytes) -> list[tuple[str, bool]]:
+    """(name, has default value) for each stored instance property of a type, in order."""
+    body = owner.child_by_field_name("body")
+    found = []
+    for member in body.named_children if body is not None else ():
+        if member.type != "property_declaration" or "static" in _text(source, member).split("var")[0].split("let")[0]:
+            continue
+        if any(child.type == "computed_property" for child in member.named_children):
+            continue
+        pattern = member.child_by_field_name("name")
+        names = _swift_pattern_names(pattern, source)
+        value = member.child_by_field_name("value")
+        found.extend((name, value is not None and _text(source, member).lstrip().startswith("let")) for name in names)
+    return found
+
+
+def _swift_index_type(node, source: bytes, index: dict[str, list[str]]) -> None:
+    """Memberwise-initializer fields of a struct that declares no ``init``."""
+    name = node.child_by_field_name("name")
+    body = node.child_by_field_name("body")
+    is_struct = node.type == "struct_declaration" or any(
+        child.type == "struct" or _text(source, child) == "struct" for child in node.children if not child.is_named
+    )
+    if name is None or body is None or not is_struct:
+        return
+    if any(child.type == "init_declaration" for child in body.named_children):
+        return
+    index[_text(source, name)] = [field for field, fixed in _swift_stored_properties(node, source) if not fixed]
+
+
+def _swift_owner(function: _Function):
+    owner = function.node.parent
+    while owner is not None and owner.type not in _SWIFT_TYPE_NODES:
+        owner = owner.parent
+    return owner
+
+
+def _swift_implicit_fields(function: _Function) -> frozenset[str]:
+    owner = _swift_owner(function)
+    if owner is None or any(
+        child.type == "modifiers" and "static" in _text(function.source, child) for child in function.node.children
+    ):
+        return frozenset()
+    fields = {name for name, _ in _swift_stored_properties(owner, function.source)}
+    shadowed = set(function.parameters)
+    body = function.node.child_by_field_name("body")
+    for node in _walk(body) if body is not None else ():
+        if node.type == "property_declaration":
+            shadowed.update(_swift_pattern_names(node.child_by_field_name("name"), function.source))
+    return frozenset(fields - shadowed)
+
+
+def _swift_constructor_target(call, function, by_key):
+    if call.type != "call_expression":
+        return None
+    callee = _swift_called_expression(call)
+    if callee is None or callee.type != "simple_identifier":
+        return None
+    name = _text(function.source, callee)
+    count = len(_swift_arguments(call))
+    matches = [
+        item for (_path, key), item in by_key.items()
+        if key.rsplit(".", 2)[-2:] == [name, "init"] and len(item.parameters) == count
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _swift_constructed_variable(call, source: bytes):
+    parent = call.parent
+    if parent is None:
+        return None
+    if parent.type == "property_declaration":
+        names = _swift_pattern_names(parent.child_by_field_name("name"), source)
+        return names[0] if len(names) == 1 else None
+    if parent.type == "assignment" and parent.child_by_field_name("result") == call:
+        target = parent.child_by_field_name("target")
+        inner = target.named_children[0] if target is not None and target.type == "directly_assignable_expression" and target.named_children else target
+        return _swift_path(inner, source) if inner is not None else None
+    return None
+
+
+def _swift_constructor_fields(call, function) -> dict:
+    if call.type != "call_expression":
+        return {}
+    callee = _swift_called_expression(call)
+    index = getattr(function, "class_index", None)
+    if callee is None or callee.type != "simple_identifier" or not index:
+        return {}
+    fields = index.get(_text(function.source, callee))
+    if not fields:
+        return {}
+    found = {}
+    for position, argument in enumerate(_swift_arguments(call)):
+        label = argument.child_by_field_name("name")
+        value = argument.child_by_field_name("value") or (argument.named_children[-1] if argument.named_children else argument)
+        field = _text(function.source, label).rstrip(":") if label is not None else (fields[position] if position < len(fields) else "")
+        if field in fields:
+            found[field] = value
+    return found
+
+
 _swift_path = make_path_of({"navigation_expression"}, {"simple_identifier", "self_expression"})
 _swift_base = make_base_of(
     {"simple_identifier", "self_expression"},
@@ -484,6 +593,11 @@ _SWIFT_ADAPTER = LanguageAdapter(
     mutators=_SWIFT_MUTATORS,
     state_pattern=re.compile(r"\bself\b"),
     this_names=frozenset({"self"}),
+    state_reads=True,
+    implicit_fields=_swift_implicit_fields,
+    constructor_target=_swift_constructor_target,
+    constructed_variable=_swift_constructed_variable,
+    constructor_fields=_swift_constructor_fields,
     path_of=_swift_path,
     base_of=_swift_base,
     resolve_target=_swift_resolve,

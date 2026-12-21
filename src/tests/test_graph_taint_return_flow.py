@@ -1603,3 +1603,41 @@ def test_php_constructor_promotion_and_assignment(tmp_path):
     assert _php(tmp_path / "a", "$b = new Box($itemId); Db::run($b->primary());", PHP_BOX) == {PHP_SQL}
     assert _php(tmp_path / "b", "$b = new Box('x', $itemId); Db::run($b->primary());", PHP_BOX) == set()
     assert _php(tmp_path / "c", "$b = new Box('x', $itemId); Db::run($b->get());", PHP_BOX) == {PHP_SQL}
+
+
+def _swift_box(tmp_path: Path, body: str, box: str) -> set[str]:
+    repo = _write(tmp_path, {
+        "Controller.swift": f"struct Controller {{ func handler(itemId: String) {{ {body} }} }}\n",
+        "Box.swift": box,
+        "Db.swift": SW_DB,
+    })
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/items/{itemId}"}],
+    )
+    assert skipped == []
+    return {finding["rule_id"] for finding in findings}
+
+
+SW_BOX = (
+    "class Box { var q: String = \"\"; var t: String = \"items\"\n"
+    "  init(v: String) { self.q = v }\n  init() {}\n"
+    "  func set(_ v: String) { self.q = v }\n  func setBare(_ v: String) { q = v }\n"
+    "  func get() -> String { return q }\n  func table() -> String { return t }\n"
+    "  func with(_ v: String) -> Box { q = v; return self }\n  func reset() { q = \"x\" } }\n"
+    "struct Pair { var a: String; var b: String }\n"
+)
+
+
+def test_swift_setter_getter_other_field_overwrite_and_builder(tmp_path):
+    for setter in ("set", "setBare"):
+        assert _swift_box(tmp_path / setter, f"let b = Box(); b.{setter}(itemId); Db.run(value: b.get())", SW_BOX) == {SW_SQL}
+    assert _swift_box(tmp_path / "b", "let b = Box(); b.set(itemId); Db.run(value: b.table())", SW_BOX) == set()
+    assert _swift_box(tmp_path / "c", "let b = Box(); b.set(itemId); b.reset(); Db.run(value: b.get())", SW_BOX) == set()
+    assert _swift_box(tmp_path / "d", "let b = Box().with(itemId); Db.run(value: b.get())", SW_BOX) == {SW_SQL}
+
+
+def test_swift_init_and_memberwise_struct_fields(tmp_path):
+    assert _swift_box(tmp_path / "a", "let b = Box(v: itemId); Db.run(value: b.get())", SW_BOX) == {SW_SQL}
+    assert _swift_box(tmp_path / "b", "let p = Pair(a: itemId, b: \"x\"); Db.run(value: p.a)", SW_BOX) == {SW_SQL}
+    assert _swift_box(tmp_path / "c", "let p = Pair(a: itemId, b: \"x\"); Db.run(value: p.b)", SW_BOX) == set()

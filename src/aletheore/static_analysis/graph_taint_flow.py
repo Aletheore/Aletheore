@@ -738,7 +738,11 @@ class CallEffects:
             path = flow._path(argument, self.source)
             if path is not None:
                 return [(path + suffix, None)]
-            base = flow.base(argument, self.source)
+            temporary = any(
+                call.start_byte == argument.start_byte and call.end_byte == argument.end_byte
+                for call in self.function.calls
+            )
+            base = None if temporary else flow.base(argument, self.source)
             if base:
                 return [(base, None)]
             if root in state_roots and "" in entry.summary.reads:
