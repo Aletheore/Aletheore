@@ -506,7 +506,39 @@ def _sql_sink_tainted(function: dict, call, tainted: set[str]) -> bool:
     return index is not None and index < len(args) and _contains(args[index], function["source"], tainted)
 
 
-def _use_after_free_candidate(function: dict) -> dict | None:
+def _pointer_swap_summary(function: dict) -> tuple[str, str] | None:
+    """Return the two output parameters for a proven, straight-line pointer swap."""
+    source = function["source"]
+    fn_decl = _function_declarator(function["node"])
+    params = fn_decl.child_by_field_name("parameters") if fn_decl is not None else None
+    pointer_to_pointer = []
+    for param in params.named_children if params is not None else ():
+        if param.type != "parameter_declaration" or "**" not in _text(source, param):
+            continue
+        ident = _decl_identifier(param.child_by_field_name("declarator"))
+        if ident is not None:
+            pointer_to_pointer.append(_text(source, ident))
+    if len(pointer_to_pointer) != 2:
+        return None
+    left, right = pointer_to_pointer
+    body = function["node"].child_by_field_name("body")
+    text = _text(source, body) if body is not None else ""
+    # Deliberately accept only the canonical temp-based swap. Other helpers remain unknown.
+    pattern = (
+        rf"\b(?:char|void|int|unsigned|long|struct\s+\w+)\s*\*\s*\w+\s*=\s*\*\s*{re.escape(left)}\s*;"
+        rf"\s*\*\s*{re.escape(left)}\s*=\s*\*\s*{re.escape(right)}\s*;"
+        rf"\s*\*\s*{re.escape(right)}\s*=\s*\w+\s*;"
+    )
+    return (left, right) if re.fullmatch(rf"\{{\s*{pattern}\s*\}}", text, re.S) else None
+
+
+def _addressed_identifier(node, source: bytes) -> str | None:
+    text = _text(source, node).strip()
+    match = re.fullmatch(r"&\s*([A-Za-z_]\w*)", text)
+    return match.group(1) if match else None
+
+
+def _use_after_free_candidate(function: dict, local_definitions_by_name: dict | None = None) -> dict | None:
     body = function["node"].child_by_field_name("body")
     if body is None:
         return None
@@ -519,6 +551,15 @@ def _use_after_free_candidate(function: dict) -> dict | None:
             if pointer is not None:
                 events.append((call.start_byte, "free", _text(function["source"], pointer), call))
             continue
+        definitions = (local_definitions_by_name or {}).get((function["path"], name), ())
+        if len(definitions) == 1:
+            summary = _pointer_swap_summary(definitions[0])
+            if summary is not None and len(args) >= 2:
+                first = _addressed_identifier(args[0], function["source"])
+                second = _addressed_identifier(args[1], function["source"])
+                if first is not None and second is not None:
+                    events.append((call.start_byte, "swap", first, (second, call)))
+                    continue
         if name in {"strlen", "strnlen", "puts", "fputs", "strcmp", "strncmp", "strstr", "memchr", "memcpy", "memmove", "printf", "fprintf", "sprintf", "snprintf"}:
             for index, argument in enumerate(args):
                 if name in {"printf", "sprintf"} and index == 0:
@@ -545,7 +586,10 @@ def _use_after_free_candidate(function: dict) -> dict | None:
                 events.append((node.start_byte, "free", _text(function["source"], identifiers[-1]), node))
         elif node.type in {"pointer_expression", "subscript_expression", "field_expression"}:
             text = _text(function["source"], node)
-            is_deref = node.type in {"pointer_expression", "subscript_expression"} or "->" in text
+            is_deref = (
+                (node.type == "pointer_expression" and not text.lstrip().startswith("&"))
+                or node.type == "subscript_expression" or "->" in text
+            )
             if is_deref:
                 identifiers = [item for item in _walk(node) if item.type == "identifier"]
                 if identifiers:
@@ -561,6 +605,13 @@ def _use_after_free_candidate(function: dict) -> dict | None:
             freed[name] = (node.start_point[0] + 1, node)
         elif kind == "assign":
             freed.pop(name, None)
+        elif kind == "swap":
+            other, _call = node
+            left_state, right_state = freed.pop(name, None), freed.pop(other, None)
+            if left_state is not None:
+                freed[other] = left_state
+            if right_state is not None:
+                freed[name] = right_state
         elif name in freed:
             free_line, _free_node = freed[name]
             return {
@@ -1087,7 +1138,7 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
     seen = set()
     states_seen = set()
     for function in unique.values():
-        candidate = _use_after_free_candidate(function)
+        candidate = _use_after_free_candidate(function, local_definitions_by_name)
         if candidate is not None:
             findings.append(candidate)
         findings.extend(_constant_string_copy_overflows(function))

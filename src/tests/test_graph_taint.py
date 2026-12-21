@@ -5253,6 +5253,24 @@ def test_cpp_graph_memory_candidates_detect_use_after_delete_member_access(tmp_p
     assert finding["path"] == "main.cpp"
 
 
+@pytest.mark.parametrize("suffix,language", [(".c", "c"), (".cpp", "cpp")])
+def test_c_cpp_graph_use_after_free_tracks_proven_pointer_swap(tmp_path, suffix, language):
+    repo = _c_repo(
+        tmp_path, suffix,
+        "void swap_ptr(int **left, int **right) { int *temporary = *left; *left = *right; *right = temporary; }\n"
+        "int safe_after_swap(int *a, int *b) { free(a); swap_ptr(&a, &b); return *a; }\n"
+        "int bad_after_swap(int *a, int *b) { free(a); swap_ptr(&a, &b); return *b; }\n",
+        "",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert skipped == []
+    uaf = [finding for finding in findings if finding["rule_id"] == "c-cpp-graph-use-after-free"]
+    assert len(uaf) == 1
+    assert uaf[0]["line"] == 3
+
+
 def test_c_cpp_graph_memory_use_after_free_is_mapped_into_cli_dataflow(tmp_path):
     repo = _c_repo(
         tmp_path, ".c",
