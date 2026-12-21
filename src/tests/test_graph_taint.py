@@ -1575,6 +1575,29 @@ def test_java_graph_taint_follows_spring_path_parameter_to_cross_file_sql(tmp_pa
     assert finding["path"] == "Db.java" and finding["line"] == 3
 
 
+def test_java_graph_taint_follows_route_input_into_jdbc_prepare_call(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(String itemId) { Db.run(itemId); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static java.sql.Connection connection; '
+        'static void run(String value) throws Exception { '
+        'connection.prepareCall("{call find_items(\'" + value + "\')}"); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/items/{itemId}"}],
+    )
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "java-graph-cross-file-sql-injection"]
+    assert finding["flow_source"] == {"file": "Controller.java", "line": 1}
+    assert finding["path"] == "Db.java"
+    assert finding["line"] == 1
+
+
 def test_java_graph_taint_tracks_object_field_alias_to_sql(tmp_path):
     (tmp_path / "Controller.java").write_text(
         'class Controller { void handler(String itemId) { Db.run(itemId); } }\n', encoding="utf-8"

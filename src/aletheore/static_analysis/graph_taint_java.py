@@ -36,7 +36,10 @@ from aletheore.static_analysis.graph_taint_models import (
 _contains_identifier = fx_contains(_contains_identifier_base)
 _JAVA_FUNCTIONS = {"method_declaration", "constructor_declaration"}
 _JAVA_SCOPE_BOUNDARIES = _JAVA_FUNCTIONS | {"lambda_expression", "class_body"}
-_JAVA_SQL_SINKS = {"execute", "executeQuery", "executeUpdate", "executeLargeUpdate", "addBatch", "prepareStatement", "createQuery", "createNativeQuery"}
+_JAVA_SQL_SINKS = {
+    "execute", "executeQuery", "executeUpdate", "executeLargeUpdate", "addBatch", "prepareStatement",
+    "prepareCall", "createQuery", "createNativeQuery",
+}
 
 
 def _walk_java_scope(node):
