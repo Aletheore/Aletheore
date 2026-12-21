@@ -55,7 +55,15 @@ def _hottest_first(nodes: list[dict]) -> list[dict]:
 
 
 def _hide_tool_names(evidence: dict | None) -> None:
-    """A saved page is shared: it carries a count of the checks that ran, never the names of the tools behind them."""
+    """A saved page is shared: it carries a count of the checks that ran, never the names of the tools behind them,
+    and no contributor's email address."""
+    git = (evidence or {}).get("git_activity")
+    if isinstance(git, dict) and isinstance(git.get("ownership"), list):
+        # Repository-level ownership carries each contributor's email; a page someone forwards should not.
+        git["ownership"] = [
+            {k: v for k, v in owner.items() if k != "email"} if isinstance(owner, dict) else owner
+            for owner in git["ownership"]
+        ]
     analysis = ((evidence or {}).get("security") or {}).get("static_analysis")
     if not isinstance(analysis, dict):
         return
@@ -64,10 +72,13 @@ def _hide_tool_names(evidence: dict | None) -> None:
     analysis.pop("findings", None)
     skipped = analysis.get("tools_skipped")
     if isinstance(skipped, list):
+        # The reason text names the tool too ("semgrep disabled (ALETHEORE_DISABLE_SEMGREP is set)").
         analysis["tools_skipped"] = [
-            {**{k: v for k, v in item.items() if k != "tool"}, "tool": "check"} if isinstance(item, dict) else item
+            {"tool": "check", "reason": "did not run"} if isinstance(item, dict) else "did not run"
             for item in skipped
         ]
+    if analysis.get("reason"):
+        analysis["reason"] = "not run"
 
 
 def export_html(repo_path: Path, out: Path, *, include_source: bool = True) -> Path:

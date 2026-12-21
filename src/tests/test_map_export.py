@@ -103,3 +103,22 @@ def test_cli_no_source_flag(tmp_path):
     result = CliRunner().invoke(app, ["dashboard", str(repo), "--export", str(out), "--no-source"])
     assert result.exit_code == 0, result.output
     assert not any(k.startswith("/api/source?") for k in snapshot_of(out.read_text(encoding="utf-8")))
+
+
+def test_export_carries_no_contributor_email_or_tool_name_in_skip_reasons(tmp_path):
+    repo = make_repo_with_evidence(tmp_path)
+    air = repo / ".aletheore" / "air.json"
+    evidence = json.loads(air.read_text())
+    evidence.setdefault("git", {})["ownership"] = [
+        {"email": "dev@example.org", "names": ["Dev One"], "commit_count": 3, "percent": 1.0},
+    ]
+    evidence["git"].setdefault("available", True)
+    evidence["git"].setdefault("total_commits", 3)
+    analysis = evidence["security"]["static_analysis"]
+    analysis["tools_skipped"] = [{"tool": "semgrep", "reason": "semgrep disabled (ALETHEORE_DISABLE_SEMGREP is set)"}]
+    air.write_text(json.dumps(evidence))
+    html = export_html(repo, tmp_path / "shared.html").read_text(encoding="utf-8")
+    assert "dev@example.org" not in html
+    assert "semgrep" not in html.lower()
+    owners = snapshot_of(html)["/api/evidence"]["git_activity"]["ownership"]
+    assert owners == [{"names": ["Dev One"], "commit_count": 3, "percent": 1.0}]

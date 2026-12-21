@@ -621,10 +621,14 @@
 
   // ---------------------------------------------------------------- list pages (Findings, Endpoints)
   const lp = { page: "map", filter: "all" };
+  let pageRequest = 0;
   async function showPage(name) {
     const pages = ["map", "findings", "endpoints", "history", "security", "licenses", "git"];
     if (!pages.includes(name)) return;
     lp.page = name;
+    // A slow response for a page the user has already left must not overwrite the page they are on.
+    const request = ++pageRequest;
+    const current = () => request === pageRequest && lp.page === name;
     const label = { map: "Map", findings: "Findings", endpoints: "Endpoints", history: "History", security: "Security", licenses: "Licenses", git: "Git activity" }[name];
     $("#crumbs").innerHTML = `<b>${esc(label)}</b>`;
     document.body.classList.toggle("listing", name !== "map");
@@ -635,17 +639,20 @@
     try {
       if (name === "findings" || name === "endpoints") {
         const body = await getJson(name === "findings" ? "/api/findings" : "/api/endpoints");
+        if (!current()) return;
         box.innerHTML = name === "findings" ? findingsPage(body.findings, body.total) : endpointsPage(body);
         wireList(box);
         return;
       }
       // History needs only its own feed; the other pages read the evidence summary.
-      if (name === "history") { box.innerHTML = historyPage(await getJson("/api/history")); return; }
+      if (name === "history") { const history = await getJson("/api/history"); if (current()) box.innerHTML = historyPage(history); return; }
       const evidence = await getJson("/api/evidence");
-      if (name === "security") box.innerHTML = securityPage(evidence, await getJson("/api/findings"));
+      const findings = name === "security" ? await getJson("/api/findings") : null;
+      if (!current()) return;
+      if (name === "security") box.innerHTML = securityPage(evidence, findings);
       else if (name === "licenses") box.innerHTML = licensesPage(evidence);
       else if (name === "git") box.innerHTML = gitPage(evidence);
-    } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+    } catch (e) { if (current()) box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
   }
   const panelCard = (title, body) => `<section class="page-card"><h3>${esc(title)}</h3>${body}</section>`;
   const pageRows = (rows, empty) => rows.length ? `<div class="page-rows">${rows.join("")}</div>` : `<div class="empty">${esc(empty)}</div>`;
@@ -667,24 +674,25 @@
     svg.innerHTML = `<polyline points="${points}" fill="none" stroke="#2f5cff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>` + values.map((v, i) => `<circle cx="${20 + i * step}" cy="${320 - (v / max) * 260}" r="4" fill="#2f5cff"><title>${esc(v)}</title></circle>`).join("");
   }
   function securityPage(evidence, result) {
-    const s = evidence.security, vuln = s.vulnerabilities, sa = s.static_analysis, findings = result.findings || [], secret = s.secrets;
+    const s = evidence.security || {}, vuln = s.vulnerabilities || {}, sa = s.static_analysis || {}, findings = result.findings || [], secret = s.secrets || {};
     const cards = [panelCard("Secrets", [pageRow("Current findings", `${secret.total_findings} total · ${secret.real_findings} actionable`), pageRow("History scan", `${secret.history_findings} findings${secret.history_scan_timed_out ? " · timed out" : ""}`), pageRow("Commits scanned", secret.history_scanned_commits ?? "Not reported")].join("")),
       panelCard("Dependency vulnerabilities", [pageRow("Status", vuln.checked ? "Checked" : "Not checked"), pageRow("Findings", vuln.checked ? vuln.finding_count : vuln.reason || "Skipped")].join("")),
       panelCard("Static analysis", [pageRow("Status", sa.checked ? "Checked" : "Not checked"), pageRow("Findings", sa.checked ? sa.finding_count : sa.reason || "Skipped"), pageRow("Checks run", String(sa.tools_run_count ?? (sa.tools_run || []).length)), pageRow("Checks skipped", (sa.tools_skipped || []).map((x) => x.tool + ": " + x.reason).join("; ") || "None")].join(""))];
     return `<div class="lp"><h2>Security</h2><div class="sub">Security evidence and findings from the latest scan.</div><div class="page-grid">${cards.join("")}</div>${panelCard(`Findings (${result.total || findings.length})`, pageRows(findings.map(pageFindingRow), "No security findings."))}</div>`;
   }
   function licensesPage(evidence) {
-    const licenses = evidence.security.licenses, repo = licenses.repo_license || {};
+    const licenses = (evidence.security || {}).licenses || {}, repo = licenses.repo_license || {};
     const rows = (licenses.findings || []).map((f) => `<div class="page-row finding-row"><span class="tag">${esc(f.category || f.status || "review")}</span><span class="finding-title">${esc(f.package || f.name || "Dependency")}${f.version ? "@" + esc(f.version) : ""}</span><span class="page-mono">${esc(f.license || f.declared_license || f.reason || "Unknown license")}</span></div>`);
     return `<div class="lp"><h2>Licenses</h2><div class="sub">Repository license and dependency license review from the latest scan.</div><div class="page-grid">${panelCard("Repository license", [pageRow("Status", repo.category || repo.status || "Unknown"), pageRow("Detected from", repo.detected_from || "Not detected")].join(""))}${panelCard("Dependency check", [pageRow("Status", licenses.checked ? "Checked" : "Not checked"), pageRow("Packages to review", licenses.checked ? licenses.finding_count : licenses.reason || "Skipped"), pageRow("Scan note", licenses.note || "—"), pageRow("Unreadable manifest directories", (licenses.unreadable_manifest_dirs || []).join(", ") || "None")].join(""))}</div>${panelCard(`Dependencies to review (${licenses.finding_count || 0})`, pageRows(rows, licenses.checked ? "No license concerns were reported." : "License check was skipped."))}</div>`;
   }
   function gitPage(evidence) {
-    const git = evidence.git_activity, cadence = git.commit_cadence || {}, branches = git.branches || [], owners = git.ownership || [];
+    const git = evidence.git_activity || {}, cadence = git.commit_cadence || {}, branches = git.branches || [], owners = git.ownership || [];
     const branchRows = branches.map((b) => `<div class="page-row"><span class="finding-title">${esc(b.name)}</span><span>${esc(b.ahead_of_main ?? "—")} ahead of main</span><span>${esc(b.last_commit || b.last_commit_at || "")}</span></div>`);
-    const ownerRows = owners.map((o) => `<div class="page-row"><span class="page-mono">${esc(o.path)}</span><span>${esc(o.top_author || o.author || "Unknown")}</span><span>${esc(o.commit_count ?? "")}</span></div>`);
+    // Repository-level ownership: one row per contributor ({names, commit_count, percent}; the email is not shown).
+    const ownerRows = owners.map((o) => `<div class="page-row"><span>${esc((o.names || []).join(", ") || "Unknown")}</span><span>${esc(o.commit_count ?? "")} commits</span><span>${o.percent == null ? "" : esc(Math.round(o.percent * 100)) + "%"}</span></div>`);
     const trend = (cadence.weekly_counts || []).map((n) => Number(n) || 0);
     const chartRows = trend.length ? trend.map((n) => `<span class="bar-item" title="${esc(n)} commits"><i style="height:${Math.max(4, Math.round(72 * n / Math.max(1, ...trend)))}px"></i></span>`).join("") : '<span class="empty">No cadence history.</span>';
-    return `<div class="lp"><h2>Git activity</h2><div class="sub">Repository history, branch position, and file ownership.</div><div class="page-grid">${panelCard("Activity", [pageRow("Status", git.available ? "Available" : "No Git history"), pageRow("Commits", git.total_commits), pageRow("Cadence", cadence.trend || "Not available")].join(""))}${panelCard("Commits per week", `<div class="bar-chart">${chartRows}</div>`)}</div>${panelCard(`Branches (${branches.length})`, pageRows(branchRows, git.available ? "No branch details were recorded." : "Git history is unavailable."))}${panelCard(`Top file owners (${owners.length})`, pageRows(ownerRows, "No ownership data was recorded."))}</div>`;
+    return `<div class="lp"><h2>Git activity</h2><div class="sub">Repository history, branch position, and file ownership.</div><div class="page-grid">${panelCard("Activity", [pageRow("Status", git.available ? "Available" : "No Git history"), pageRow("Commits", git.total_commits), pageRow("Cadence", cadence.trend || "Not available")].join(""))}${panelCard("Commits per week", `<div class="bar-chart">${chartRows}</div>`)}</div>${panelCard(`Branches (${branches.length})`, pageRows(branchRows, git.available ? "No branch details were recorded." : "Git history is unavailable."))}${panelCard(`Top contributors (${owners.length})`, pageRows(ownerRows, "No ownership data was recorded."))}</div>`;
   }
   const sevTag = (s) => `<span class="tag ${s === "critical" ? "r" : s === "major" ? "a" : ""}">${esc(s || "—")}</span>`;
   function findingsPage(items, total) {
