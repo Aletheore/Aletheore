@@ -1,0 +1,196 @@
+"""Validation predicates the guard-fact engine recognises, per language.
+
+A predicate is a call (or operator) whose truth tells us something about one value:
+``x.isdigit()`` is true only for digit strings, so a branch that requires it (or an early
+exit that rejects its negation) leaves ``x`` safe for every sink class. Each entry says
+which argument carries the checked value, what kind of guarantee the predicate gives, and
+how much to trust it:
+
+* ``strong``  – the predicate alone proves the guarantee.
+* ``weak``    – the predicate usually helps but does not prove it (an unanchored regex,
+                a bare ``startswith`` containment test); a flow guarded only by weak
+                checks stays *unknown*, never *proven*.
+
+Kinds map to the sink classes they protect (``PROTECTS``).
+"""
+
+from __future__ import annotations
+
+import re
+
+SINK_CLASSES = frozenset({"sql", "command", "path", "html", "ssrf", "redirect", "ldap", "generic"})
+
+# kind -> sink classes the guarantee covers
+PROTECTS: dict[str, frozenset[str]] = {
+    "numeric": SINK_CLASSES,        # digits only
+    "charset": SINK_CLASSES,        # a fixed safe alphabet (alphanumeric, uuid)
+    "allowlist": SINK_CLASSES,      # one of a fixed set of constants
+    "path-containment": frozenset({"path"}),
+    "regex": frozenset(),           # protects nothing until it proves a safe charset
+}
+
+# value spec: "recv" (the receiver), "argN" (positional argument N)
+# (name, kind, value spec, assurance, receivers or None)
+_PY = [
+    ("isdigit", "numeric", "recv", "strong", None),
+    ("isdecimal", "numeric", "recv", "strong", None),
+    ("isnumeric", "numeric", "recv", "strong", None),
+    ("isalnum", "charset", "recv", "strong", None),
+    ("is_relative_to", "path-containment", "arg0", "strong", None),
+    ("fullmatch", "regex", "arg1", "strong", {"re"}),
+    ("match", "regex", "arg1", "weak", {"re"}),
+    ("search", "regex", "arg1", "weak", {"re"}),
+]
+_JS = [
+    ("isInteger", "numeric", "arg0", "strong", {"Number", "_", "lodash"}),
+    ("isSafeInteger", "numeric", "arg0", "strong", {"Number"}),
+    ("isNaN", "numeric", "arg0", "strong", {None, "Number", "window", "globalThis"}),
+    ("isInt", "numeric", "arg0", "strong", {"validator"}),
+    ("isNumeric", "numeric", "arg0", "strong", {"validator"}),
+    ("isAlphanumeric", "charset", "arg0", "strong", {"validator"}),
+    ("isUUID", "charset", "arg0", "strong", {"validator"}),
+    ("test", "regex", "arg0", "strong", None),
+    ("isRelative", "path-containment", "arg0", "weak", None),
+]
+_JAVA = [
+    ("isNumeric", "numeric", "arg0", "strong", {"StringUtils", "NumberUtils"}),
+    ("isDigits", "numeric", "arg0", "strong", {"NumberUtils", "StringUtils"}),
+    ("isParsable", "numeric", "arg0", "strong", {"NumberUtils"}),
+    ("isAlphanumeric", "charset", "arg0", "strong", {"StringUtils"}),
+    ("matches", "regex", "recv", "strong", None),  # String.matches is a full match
+    ("matches", "regex", "arg1", "strong", {"Pattern"}),
+    ("startsWith", "path-containment", "recv", "weak", None),
+]
+_CS = [
+    ("TryParse", "numeric", "arg0", "strong", {"int", "Int32", "long", "Int64", "decimal", "Decimal", "double", "Double", "uint", "UInt32"}),
+    ("IsMatch", "regex", "arg0", "weak", None),
+    ("StartsWith", "path-containment", "recv", "weak", None),
+]
+_GO = [
+    ("MatchString", "regex", "arg1", "strong", {"regexp"}),
+    ("HasPrefix", "path-containment", "arg0", "weak", {"strings"}),
+    ("Contains", "allowlist", "arg1", "strong", {"slices"}),
+]
+_PHP = [
+    ("ctype_digit", "numeric", "arg0", "strong", None),
+    ("ctype_alnum", "charset", "arg0", "strong", None),
+    ("is_numeric", "numeric", "arg0", "strong", None),
+    ("in_array", "allowlist", "arg0", "strong", None),
+    ("preg_match", "regex", "arg1", "weak", None),
+    ("str_starts_with", "path-containment", "arg0", "weak", None),
+]
+_RB = [
+    ("match?", "regex", "recv", "weak", None),
+    ("include?", "allowlist", "arg0", "strong", None),
+    ("start_with?", "path-containment", "recv", "weak", None),
+    ("Integer", "numeric", "arg0", "strong", None),
+]
+_RS = [
+    ("is_ascii_digit", "numeric", "recv", "strong", None),
+    ("is_match", "regex", "arg0", "weak", None),
+    ("contains", "allowlist", "arg0", "strong", None),
+    ("starts_with", "path-containment", "arg0", "weak", None),
+]
+_KT = [
+    ("isDigitsOnly", "numeric", "recv", "strong", None),
+    ("toIntOrNull", "numeric", "recv", "strong", None),
+    ("toLongOrNull", "numeric", "recv", "strong", None),
+    ("matches", "regex", "arg0", "strong", None),
+    ("contains", "allowlist", "arg0", "strong", None),
+    ("startsWith", "path-containment", "recv", "weak", None),
+]
+_SW = [
+    ("contains", "allowlist", "arg0", "strong", None),
+    ("hasPrefix", "path-containment", "arg0", "weak", None),
+    ("Int", "numeric", "arg0", "strong", None),
+    ("range", "regex", "recv", "strong", None),
+]
+_C = [
+    ("isdigit", "numeric", "arg0", "weak", None),
+    ("regex_match", "regex", "arg0", "strong", {"std", None}),
+    ("regex_search", "regex", "arg0", "strong", {"std", None}),
+    ("strncmp", "path-containment", "arg0", "weak", None),
+]
+
+PREDICATES: dict[str, list] = {
+    "python": _PY, "javascript": _JS, "java": _JAVA, "csharp": _CS, "go": _GO, "php": _PHP,
+    "ruby": _RB, "rust": _RS, "kotlin": _KT, "swift": _SW, "c_cpp": _C,
+}
+
+# Calls that end the current path (their normal return never happens).
+EXIT_CALLS: dict[str, frozenset[str]] = {
+    "python": frozenset({"exit", "abort", "sys.exit", "os._exit", "quit"}),
+    "javascript": frozenset({"process.exit", "res.sendStatus", "next"}),
+    "java": frozenset({"System.exit"}),
+    "csharp": frozenset({"Environment.Exit"}),
+    "go": frozenset({"os.Exit", "panic", "log.Fatal", "log.Fatalf", "log.Panic"}),
+    "php": frozenset({"exit", "die"}),
+    "ruby": frozenset({"exit", "abort", "raise", "fail"}),
+    "rust": frozenset({"panic", "unreachable", "std::process::exit", "process::exit"}),
+    "kotlin": frozenset({"exitProcess", "error", "TODO"}),
+    "swift": frozenset({"fatalError", "exit", "preconditionFailure"}),
+    "c_cpp": frozenset({"exit", "abort", "_exit", "quick_exit"}),
+}
+
+# Anchored pattern bodies made only of these tokens accept a safe alphabet.
+_SAFE_TOKENS = re.compile(r"^(?:\\d|\\w|\[(?:[A-Za-z0-9_\-]|\\d|\\w|[a-z]-[a-z]|[A-Z]-[A-Z]|[0-9]-[0-9])+\]|[0-9]|[A-Za-z0-9_\-])(?:[+*]|\{\d+(?:,\d*)?\})?$")
+_START = ("^", "\\A")
+_END_STRICT = ("\\z", "\\Z")
+_DOLLAR_RELAXED = {"python", "php", "ruby"}  # `$` also matches before a trailing newline
+
+
+def regex_guarantee(pattern: str, language: str, full_match: bool) -> str | None:
+    """``numeric``/``charset`` when ``pattern`` provably accepts only a safe alphabet, else ``None``.
+
+    ``full_match`` is true for APIs that already require the whole string to match
+    (``fullmatch``, Java ``matches``); otherwise the pattern must be anchored on both sides.
+    """
+    body = pattern
+    if not full_match:
+        if not body.startswith(_START):
+            return None
+        body = body[2:] if body.startswith("\\A") else body[1:]
+        if body.endswith(_END_STRICT):
+            body = body[:-2]
+        elif body.endswith("$") and language not in _DOLLAR_RELAXED:
+            body = body[:-1]
+        else:
+            return None
+    else:
+        body = body.removeprefix("\\A").removeprefix("^")
+        body = body.removesuffix("\\z").removesuffix("\\Z")
+        if body.endswith("$") and not body.endswith("\\$"):
+            body = body[:-1]
+    if not body:
+        return None
+    tokens = re.findall(r"\\[dw]|\[(?:[^\]\\]|\\.)+\]|\\.|[^\\]", body)
+    quantified: list[str] = []
+    index = 0
+    parts = list(tokens)
+    while index < len(parts):
+        token = parts[index]
+        if token in {"+", "*", "?"} or re.fullmatch(r"\{\d+(?:,\d*)?\}", token):
+            index += 1
+            continue
+        quantified.append(token)
+        index += 1
+    # reject alternation, groups, wildcards, and negated classes
+    if any(token in {".", "|", "(", ")"} or token.startswith("[^") for token in quantified):
+        return None
+    digits = all(_is_digit_token(token) for token in quantified)
+    if digits:
+        return "numeric"
+    return "charset" if all(_is_safe_token(token) for token in quantified) else None
+
+
+def _is_digit_token(token: str) -> bool:
+    return token in {"\\d", "[0-9]"} or (token.startswith("[") and re.fullmatch(r"\[(?:0-9|\\d)+\]", token) is not None)
+
+
+def _is_safe_token(token: str) -> bool:
+    if token in {"\\d", "\\w"}:
+        return True
+    if token.startswith("["):
+        inner = token[1:-1]
+        return re.fullmatch(r"(?:\\d|\\w|[A-Za-z0-9_\-]|[a-zA-Z0-9]-[a-zA-Z0-9])+", inner) is not None
+    return re.fullmatch(r"[A-Za-z0-9_\-]", token) is not None

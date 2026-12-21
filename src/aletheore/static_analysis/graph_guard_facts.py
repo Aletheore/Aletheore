@@ -1,0 +1,1237 @@
+"""Path-sensitive guard facts: does a validation check provably protect a sink?
+
+For one sink call inside one function the engine answers, per tainted value reaching it:
+
+* which checks validate that exact value (or an alias that shares its value),
+* whether each check dominates the sink (holds on every path that reaches it),
+* how branches and overwrites change that guarantee,
+* and an overall ``status``:
+
+  ``proven``    every tainted value at the sink carries a strong check of a kind that protects
+                the sink class, established on all paths;
+  ``unguarded`` a path reaches the sink with a tainted value no check protects (no check,
+                a check on another branch, a check overwritten before the sink, ...);
+  ``unknown``   the graph cannot decide (weak checks, escaping values, constructs the engine
+                does not model, a sink it cannot reach).
+
+Only ``proven`` flows may be promoted to "guarded"; ``unguarded`` and ``unknown`` stay candidates.
+
+The engine is a structured abstract interpretation over the tree-sitter AST. State maps each
+access path to a *value id*; a copy (``y = x``) shares the id, any other write mints a new id,
+and a check adds a (kind, assurance) fact to the id it validates. Branches are joined by
+intersecting facts (a path that was rewritten differently on two branches gets a fresh id),
+early exits make a branch unreachable, loops and ``try`` blocks are handled conservatively.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Callable
+
+from tree_sitter import Node
+
+from aletheore.static_analysis.graph_guard_models import (
+    EXIT_CALLS,
+    PREDICATES,
+    PROTECTS,
+    regex_guarantee,
+)
+
+SCHEMA = "aletheore.graph-guard-facts/1"
+
+_IF = {"if_statement", "if_expression", "if", "unless", "if_modifier", "unless_modifier", "guard_statement", "elsif", "elif_clause", "else_if_clause"}
+_LOOP = {
+    "while_statement", "while", "until", "for_statement", "for_in_statement", "enhanced_for_statement",
+    "foreach_statement", "for_expression", "while_expression", "loop_expression", "for_range_loop", "for",
+    "repeat_while_statement", "while_modifier", "until_modifier", "do_statement_loop",
+}
+_SWITCH = {
+    "switch_statement", "switch_expression", "match_statement", "match_expression", "when_expression", "case",
+    "expression_switch_statement", "type_switch_statement", "select_statement",
+}
+_TRY = {"try_statement", "begin", "rescue_modifier"}
+_EXIT_TYPES = {
+    "return_statement", "return_expression", "return", "throw_statement", "throw_expression", "raise_statement",
+    "throw", "raise",
+}
+_BREAK = {"break_statement", "break_expression", "break"}
+_CONTINUE = {"continue_statement", "continue_expression", "continue", "next"}
+_BLOCK = {
+    "block", "statement_block", "compound_statement", "statements", "statement_list", "then", "else", "do",
+    "body_statement", "function_body", "control_structure_body", "else_clause", "declaration_list", "switch_block",
+    "switch_body", "match_block", "switch_section", "block_statement",
+}
+_WRAPPER = {"expression_statement", "parenthesized_expression", "parenthesized_statements", "unary_op_parenthesized", "condition_clause"}
+_LAMBDA = {
+    "lambda", "lambda_expression", "lambda_literal", "arrow_function", "anonymous_function", "function_expression",
+    "closure_expression", "block_argument", "anonymous_function_creation_expression", "arrow_function_expression",
+    "function_literal", "func_literal",
+}
+_NESTED_FUNCTION = {
+    "function_definition", "function_declaration", "method_declaration", "function_item", "class_declaration",
+    "method", "singleton_method", "local_function_statement", "class_definition",
+}
+_OPERATOR_AND = {"&&", "and"}
+_OPERATOR_OR = {"||", "or"}
+_NOT_TYPES = {
+    "not_operator", "unary_expression", "prefix_unary_expression", "unary_op_expression", "unary", "prefix_expression",
+    "not", "logical_not",
+}
+_BOOL_BINARY = {
+    "binary_expression", "boolean_operator", "binary", "conjunction_expression", "disjunction_expression",
+    "logical_expression", "infix_expression", "logical_and_expression", "logical_or_expression", "binary_operator",
+}
+_THROWING_CONVERSIONS = {
+    "python": {"int", "float", "Decimal", "decimal"},
+    "java": {"parseInt", "parseLong", "parseShort", "parseByte", "parseDouble", "parseFloat"},
+    "csharp": {"Parse", "ToInt32", "ToInt64", "ToDecimal", "ToDouble", "ToSingle"},
+    "ruby": {"Integer", "Float"},
+}
+_MUTATING_PREFIXES = {"ref", "out", "in", "inout", "&", "&mut"}
+_UPPER = re.compile(r"^[A-Z][A-Z0-9_]*$")
+_ALLOWISH = re.compile(r"(?:allow|white|valid|permitted|known|choices|options|enum|whitelist)", re.I)
+
+
+def _text(source: bytes, node: Node | None) -> str:
+    return "" if node is None else source[node.start_byte:node.end_byte].decode("utf-8", errors="replace")
+
+
+# --------------------------------------------------------------------------- state
+
+@dataclass
+class _State:
+    bind: dict[str, int] = field(default_factory=dict)
+    kinds: dict[int, frozenset] = field(default_factory=dict)
+    conv: dict[str, tuple[str, str]] = field(default_factory=dict)  # error var -> (path, kind)
+
+    def copy(self) -> "_State":
+        return _State(dict(self.bind), dict(self.kinds), dict(self.conv))
+
+
+@dataclass
+class CheckOccurrence:
+    """One recognised validation predicate evaluated at ``node``."""
+
+    path: str
+    kind: str
+    assurance: str
+    node: Node
+    value_id: int = -1
+    aliases: tuple[str, ...] = ()
+    branch: str = ""  # "pass-on-true", "pass-on-false"
+
+
+@dataclass
+class GuardCheck:
+    """A check linked to the value it validates, and what it does for the sink."""
+
+    line: int
+    expression: str
+    kind: str
+    assurance: str
+    validates: str          # the checked path
+    aliases: list[str]      # other paths sharing that value when the check ran
+    branch: str             # which outcome passes the check
+    dominates: str          # "yes" | "no" | "unknown"
+    reason: str
+
+    def to_dict(self) -> dict:
+        return {
+            "line": self.line, "expression": self.expression, "kind": self.kind, "assurance": self.assurance,
+            "validates": self.validates, "aliases": self.aliases, "passes_when": self.branch,
+            "dominates_sink": self.dominates, "reason": self.reason,
+        }
+
+
+@dataclass
+class GuardFact:
+    """Result for one sink: the graph fact the scanner consumes."""
+
+    status: str                      # "proven" | "unguarded" | "unknown"
+    sink_line: int
+    sink_class: str
+    values: list[dict]               # per tainted value at the sink
+    checks: list[GuardCheck]
+    reasons: list[str]
+
+    def to_dict(self) -> dict:
+        return {
+            "status": self.status, "sink_line": self.sink_line, "sink_class": self.sink_class,
+            "values": self.values, "checks": [check.to_dict() for check in self.checks], "reasons": self.reasons,
+        }
+
+    @property
+    def proven(self) -> bool:
+        return self.status == "proven"
+
+
+class _Unreachable(Exception):
+    pass
+
+
+# --------------------------------------------------------------------------- engine
+
+class GuardAnalysis:
+    """Walks one function and answers guard questions about one sink."""
+
+    def __init__(
+        self,
+        language: str,
+        adapter,
+        function,
+        sink: Node,
+        tainted: set[str],
+        sink_class: str,
+        call_effect: Callable[[Node], "CallGuardEffect | None"] | None = None,
+    ) -> None:
+        self.language = language
+        self.adapter = adapter
+        self.function = function
+        self.source: bytes = function.source
+        self.sink = sink
+        self.tainted = set(tainted)
+        self.sink_class = sink_class
+        self.call_effect = call_effect
+        self._next = 0
+        self.parents: dict[int, set[int]] = {}
+        self.birth: dict[int, tuple[str, int]] = {}  # id -> (path, line) of the write that made it
+        self.occurrences: list[CheckOccurrence] = []
+        self.sink_state: _State | None = None
+        self.flags: list[str] = []
+        self.escaped: dict[str, int] = {}
+        self._loops: list[dict] = []
+        self._predicates = PREDICATES.get(language, [])
+        self._exit_calls = EXIT_CALLS.get(language, frozenset())
+
+    # -- ids -------------------------------------------------------------------
+
+    def _fresh(self, path: str = "", node: Node | None = None, parents: tuple[int, ...] = ()) -> int:
+        self._next += 1
+        ident = self._next
+        self.parents[ident] = set(parents)
+        if path and node is not None:
+            self.birth[ident] = (path, node.start_point[0] + 1)
+        return ident
+
+    def _id(self, state: _State, path: str) -> int:
+        ident = state.bind.get(path)
+        if ident is None:
+            ident = self._fresh()
+            state.bind[path] = ident
+            state.kinds[ident] = frozenset()
+        return ident
+
+    def _rewrite(self, state: _State, path: str, node: Node) -> int:
+        """Any write to ``path`` mints a new value; sub-paths (``path.field``) are forgotten."""
+        for other in [name for name in state.bind if name == path or name.startswith(path + ".")]:
+            if other != path:
+                del state.bind[other]
+        ident = self._fresh(path, node)
+        state.bind[path] = ident
+        state.kinds[ident] = frozenset()
+        return ident
+
+    def _ancestors(self, ident: int) -> set[int]:
+        seen: set[int] = set()
+        stack = [ident]
+        while stack:
+            current = stack.pop()
+            if current in seen:
+                continue
+            seen.add(current)
+            stack.extend(self.parents.get(current, ()))
+        return seen
+
+    def _join(self, left: _State | None, right: _State | None) -> _State | None:
+        if left is None:
+            return right
+        if right is None:
+            return left
+        out = _State()
+        memo: dict[tuple[int | None, int | None], int] = {}
+        for path in set(left.bind) | set(right.bind):
+            a, b = left.bind.get(path), right.bind.get(path)
+            if a is not None and a == b:
+                ident = a
+                out.kinds[ident] = left.kinds.get(a, frozenset()) & right.kinds.get(b, frozenset())
+            else:
+                key = (a, b)
+                ident = memo.get(key)
+                if ident is None:
+                    ident = self._fresh(parents=tuple(item for item in (a, b) if item is not None))
+                    memo[key] = ident
+                    ka = left.kinds.get(a, frozenset()) if a is not None else frozenset()
+                    kb = right.kinds.get(b, frozenset()) if b is not None else frozenset()
+                    out.kinds[ident] = ka & kb if a is not None and b is not None else frozenset()
+            out.bind[path] = ident
+        out.conv = {name: value for name, value in left.conv.items() if right.conv.get(name) == value}
+        return out
+
+    # -- syntax helpers --------------------------------------------------------
+
+    def _path(self, node: Node | None) -> str | None:
+        if node is None:
+            return None
+        path_of = self.adapter.path_of
+        if path_of is not None:
+            found = path_of(node, self.source)
+            if found:
+                return found
+        base_of = self.adapter.base_of
+        if base_of is not None and node.type in self.adapter.identifier_types:
+            return base_of(node, self.source)
+        if node.type in self.adapter.identifier_types:
+            return _text(self.source, node)
+        # transparent wrappers: (x), &x, x!, *x, ref x -- but never through a negation
+        if node.type in {"parenthesized_expression", "parenthesized_statements", "reference_expression",
+                         "pointer_expression", "unary_expression", "prefix_expression", "non_null_expression",
+                         "postfix_expression", "as_expression", "cast_expression", "argument", "value_argument",
+                         "expression_list", "equals_value_clause", "address_of_expression"} \
+                and len(node.named_children) == 1 and not self._is_not(node):
+            return self._path(node.named_children[0])
+        return None
+
+    def _unwrap(self, node: Node | None) -> Node | None:
+        while node is not None and node.type in _WRAPPER and len(node.named_children) == 1:
+            node = node.named_children[0]
+        return node
+
+    def _statements(self, node: Node | None) -> list[Node]:
+        if node is None:
+            return []
+        node = self._unwrap(node) if node.type in _WRAPPER else node
+        if node is None:
+            return []
+        if node.type in _BLOCK:
+            out: list[Node] = []
+            for child in node.named_children:
+                if child.type == "comment":
+                    continue
+                if child.type in _BLOCK and child.type not in {"switch_section"}:
+                    out.extend(self._statements(child))
+                else:
+                    out.append(child)
+            return out
+        return [node]
+
+    def _operator(self, node: Node) -> str:
+        op = node.child_by_field_name("operator") or node.child_by_field_name("op")
+        if op is not None:
+            return _text(self.source, op)
+        named = node.named_children
+        if len(named) >= 2:
+            for child in node.children:
+                if not child.is_named and child.start_byte >= named[0].end_byte and child.end_byte <= named[-1].start_byte:
+                    return _text(self.source, child)
+        return ""
+
+    def _operands(self, node: Node) -> tuple[Node | None, Node | None]:
+        left = node.child_by_field_name("left") or node.child_by_field_name("lhs")
+        right = node.child_by_field_name("right") or node.child_by_field_name("rhs")
+        if left is None or right is None:
+            named = node.named_children
+            if len(named) >= 2:
+                left, right = named[0], named[-1]
+        return left, right
+
+    def _is_exit_call(self, node: Node) -> bool:
+        call = self._unwrap(node)
+        if call is None:
+            return False
+        if call.type in {"call", "call_expression", "method_invocation", "invocation_expression", "function_call_expression",
+                         "macro_invocation"} or "call" in call.type:
+            name, receiver = self.adapter.call_parts(call, self.source)
+            qualified = (_text(self.source, receiver) + "." + name) if receiver is not None else name
+            return name in self._exit_calls or qualified in self._exit_calls
+        if call.type in {"exit_statement", "die_statement"}:
+            return True
+        return False
+
+    # -- statements ------------------------------------------------------------
+
+    def run(self) -> None:
+        function = self.function
+        state = _State()
+        for parameter in function.parameters:
+            ident = self._fresh()
+            state.bind[parameter] = ident
+            state.kinds[ident] = frozenset()
+        body = function.node.child_by_field_name("body") or next(
+            (child for child in function.node.children if child.type in _BLOCK), None
+        )
+        if body is None:
+            self.flags.append("function has no analysable body")
+            return
+        self._block(self._statements(body), state)
+
+    def _block(self, statements: list[Node], state: _State | None) -> _State | None:
+        for statement in statements:
+            if state is None:
+                return None
+            state = self._stmt(statement, state)
+        return state
+
+    def _contains_sink(self, node: Node) -> bool:
+        return node.start_byte <= self.sink.start_byte and self.sink.end_byte <= node.end_byte
+
+    def _stmt(self, node: Node, state: _State) -> _State | None:
+        node = self._unwrap(node) or node
+        kind = node.type
+        if kind == "comment":
+            return state
+        if kind in _LAMBDA or kind in {"class_declaration", "class_definition"}:
+            if self._contains_sink(node):
+                self.flags.append("sink is inside a nested closure or class body")
+            self._escape_names_in(node, state)
+            return state
+        if kind in _NESTED_FUNCTION and node is not self.function.node:
+            if self._contains_sink(node):
+                self.flags.append("sink is inside a nested function")
+            self._escape_names_in(node, state)
+            return state
+        if kind in _BREAK or (kind == "control_transfer_statement" and _text(self.source, node).startswith("break")):
+            if self._loops:
+                self._loops[-1]["breaks"].append(state.copy())
+            return None
+        if kind in _CONTINUE or (kind == "control_transfer_statement" and _text(self.source, node).startswith("continue")):
+            return None
+        if kind in _EXIT_TYPES or kind == "control_transfer_statement":
+            self._capture_sink(node, state)
+            self._apply_expression_effects(node, state)
+            return None
+        if kind in _IF and not self._is_expression_if(node):
+            return self._if(node, state)
+        if kind in _LOOP or (kind == "do_statement" and self.language in {"java", "csharp", "c_cpp", "javascript", "php"}):
+            return self._loop(node, state)
+        if kind in _SWITCH:
+            return self._switch(node, state)
+        if kind in _TRY or (kind == "do_statement" and self.language == "swift") or (
+            kind == "try_expression" and self.language == "kotlin"
+        ):
+            return self._try(node, state)
+        if kind in _BLOCK:
+            return self._block(self._statements(node), state)
+        # simple statement
+        self._capture_sink(node, state)
+        if self._is_exit_call(node):
+            self._apply_expression_effects(node, state)
+            return None
+        self._apply_expression_effects(node, state)
+        return state
+
+    def _is_expression_if(self, node: Node) -> bool:
+        """``x = a if c else b`` style expressions are not statements."""
+        parent = node.parent
+        return parent is not None and parent.type in {"assignment", "assignment_expression", "variable_declarator"} \
+            and node.type != "if"
+
+    def _capture_sink(self, node: Node, state: _State) -> None:
+        if self.sink_state is None and self._contains_sink(node):
+            self.sink_state = state.copy()
+
+    # -- conditions ------------------------------------------------------------
+
+    def _if(self, node: Node, state: _State) -> _State | None:
+        kind = node.type
+        init = node.child_by_field_name("initializer")
+        if init is not None:
+            state = self._stmt(init, state)
+            if state is None:
+                return None
+        cond = node.child_by_field_name("condition")
+        if cond is None:
+            named = [child for child in node.named_children if child.type not in _BLOCK]
+            cond = named[0] if named else None
+        if cond is None:
+            self.flags.append("conditional with no recognisable condition")
+            return state
+        negate = kind in {"unless", "unless_modifier"}
+        branches = self._branches(node, cond)
+        if kind in {"if_modifier", "unless_modifier"}:
+            body = node.child_by_field_name("body") or node.named_children[0]
+            cond = node.child_by_field_name("condition") or node.named_children[-1]
+            branches = ([body], [])
+        elif kind == "guard_statement":
+            # guard cond else { exit }: the else block runs when the condition fails
+            then_nodes: list[Node] = []
+            else_nodes = [child for child in node.named_children if child is not cond and child.type in _BLOCK]
+            branches = (then_nodes, else_nodes)
+        then_nodes, else_nodes = branches
+        if self._contains_sink(cond):
+            self.flags.append("sink is inside a branch condition")
+            self.sink_state = self.sink_state or state.copy()
+        true_facts, false_facts = self._facts(cond, state)
+        if negate:
+            true_facts, false_facts = false_facts, true_facts
+        self._effects_of_condition(cond, state)
+        then_state = self._assume(state, true_facts, "pass-on-true")
+        else_state = self._assume(state, false_facts, "pass-on-false")
+        then_out = self._block(then_nodes, then_state)
+        else_out = self._block(else_nodes, else_state) if else_nodes else else_state
+        return self._join(then_out, else_out)
+
+    def _branches(self, node: Node, cond: Node) -> tuple[list[Node], list[Node]]:
+        then = node.child_by_field_name("consequence") or node.child_by_field_name("body")
+        alternatives = [child for index, child in enumerate(node.children)
+                        if node.field_name_for_child(index) == "alternative"]
+        if then is None:
+            rest = [
+                child for child in node.named_children
+                if child.start_byte >= cond.end_byte and not (child.type == "else" and not child.named_children)
+            ]
+            then = rest[0] if rest else None
+            if not alternatives and len(rest) > 1:
+                alternatives = [rest[1]]
+        then_nodes = self._statements(then)
+        else_nodes = self._else_chain(alternatives)
+        return then_nodes, else_nodes
+
+    def _else_chain(self, alternatives: list[Node]) -> list[Node]:
+        """Alternatives (``elif``/``else`` clauses or a nested ``if``) as a statement list."""
+        if not alternatives:
+            return []
+        first, rest = alternatives[0], alternatives[1:]
+        if first.type in {"elif_clause", "else_if_clause", "elsif"}:
+            # an elif is an if whose else is the remaining chain
+            return [_SyntheticIf(first, rest)]  # type: ignore[list-item]
+        if first.type in {"else_clause", "else"}:
+            inner = [child for child in first.named_children if child.type != "comment"]
+            if len(inner) == 1 and inner[0].type in _IF:
+                return [inner[0]]
+            body = first.child_by_field_name("body")
+            return self._statements(body) if body is not None else [
+                item for child in inner for item in self._statements(child)
+            ]
+        return self._statements(first)
+
+    def _assume(self, state: _State, facts: list[CheckOccurrence], branch: str) -> _State | None:
+        out = state.copy()
+        for fact in facts:
+            ident = self._id(out, fact.path)
+            fact.value_id = ident
+            fact.branch = branch
+            fact.aliases = tuple(sorted(path for path, other in out.bind.items() if other == ident and path != fact.path))
+            out.kinds[ident] = out.kinds.get(ident, frozenset()) | {(fact.kind, fact.assurance)}
+            self.occurrences.append(fact)
+        return out
+
+    def _facts(self, node: Node | None, state: _State) -> tuple[list[CheckOccurrence], list[CheckOccurrence]]:
+        """(facts when the condition is true, facts when it is false)."""
+        if node is None:
+            return [], []
+        node = self._unwrap(node) or node
+        kind = node.type
+        if kind in {"parenthesized_expression", "parenthesized_statements"} and len(node.named_children) == 1:
+            return self._facts(node.named_children[0], state)
+        if kind in _NOT_TYPES and self._is_not(node):
+            operand = node.named_children[-1] if node.named_children else None
+            true_f, false_f = self._facts(operand, state)
+            return false_f, true_f
+        if kind in _BOOL_BINARY:
+            op = self._operator(node)
+            if op in _OPERATOR_AND or op in _OPERATOR_OR:
+                left, right = self._operands(node)
+                lt, lf = self._facts(left, state)
+                rt, rf = self._facts(right, state)
+                if op in _OPERATOR_AND:
+                    return lt + rt, self._common(lf, rf)
+                return self._common(lt, rt), lf + rf
+        return self._leaf(node, state)
+
+    def _is_not(self, node: Node) -> bool:
+        if node.type == "not_operator":
+            return True
+        if node.type not in _NOT_TYPES:
+            return False
+        text = _text(self.source, node).lstrip()
+        return text.startswith("!") or text.startswith("not ") or node.type in {"not", "logical_not"}
+
+    @staticmethod
+    def _common(left: list[CheckOccurrence], right: list[CheckOccurrence]) -> list[CheckOccurrence]:
+        keys = {(item.path, item.kind, item.assurance) for item in right}
+        return [item for item in left if (item.path, item.kind, item.assurance) in keys]
+
+    def _leaf(self, node: Node, state: _State) -> tuple[list[CheckOccurrence], list[CheckOccurrence]]:
+        kind = node.type
+        # equality with a literal, error-variable tests, membership
+        if kind in _BOOL_BINARY or kind in {"comparison_operator", "equality_expression", "binary_expression", "in_expression"}:
+            found = self._comparison(node, state)
+            if found is not None:
+                return found
+        # calls
+        if "call" in kind or kind in {"method_invocation", "invocation_expression", "function_call_expression"}:
+            found = self._call_predicate(node)
+            if found is not None:
+                return found
+        # `.test(x)` style: handled in the call path; member truthiness carries no fact
+        return [], []
+
+    def _comparison(self, node: Node, state: _State):
+        op = self._operator(node)
+        left, right = self._operands(node)
+        if left is None or right is None:
+            return None
+        if op in {"in", "not in", "!in"} or (op == "is" and False):
+            path = self._path(left)
+            if path is None:
+                return None
+            assurance = "strong" if self._allow_container(right) else "weak"
+            fact = CheckOccurrence(path, "allowlist", assurance, node)
+            return ([fact], []) if op == "in" else ([], [fact])
+        if op in {"==", "===", "!=", "!==", "equals"}:
+            positive = op in {"==", "==="}
+            lit, other = (right, left) if self._is_literal(right) else (left, right) if self._is_literal(left) else (None, None)
+            if lit is not None and not self._is_null(lit):
+                path = self._path(other)
+                if path:
+                    fact = CheckOccurrence(path, "allowlist", "strong", node)
+                    return ([fact], []) if positive else ([], [fact])
+            # err == nil / err != nil after a conversion that returns an error
+            if lit is not None and self._is_null(lit):
+                name = self._path(other)
+                if name and name in state.conv:
+                    path, conv_kind = state.conv[name]
+                    fact = CheckOccurrence(path, conv_kind, "strong", node)
+                    return ([fact], []) if positive else ([], [fact])
+            if self._is_null(left) or self._is_null(right):
+                call = right if self._is_null(left) else left
+                found = self._call_predicate(self._unwrap(call) or call, null_test=True)
+                if found is not None:
+                    true_f, false_f = found
+                    positive_null = op in {"==", "===", "equals"}
+                    # `conv(x) != null` means the conversion succeeded
+                    return (false_f, true_f) if positive_null else (true_f, false_f)
+        return None
+
+    def _is_null(self, node: Node) -> bool:
+        return node.type in {"null", "null_literal", "nil", "nil_literal", "none", "None", "null_expression"} or _text(
+            self.source, node) in {"null", "nil", "None", "NULL", "nullptr", "undefined"}
+
+    def _is_literal(self, node: Node) -> bool:
+        kind = node.type
+        return ("string" in kind and "interpol" not in kind and "template" not in kind) or any(
+            word in kind for word in ("integer", "number", "decimal", "float")
+        ) or self._is_null(node)
+
+    def _allow_container(self, node: Node) -> bool:
+        kind = node.type
+        text = _text(self.source, node)
+        if any(word in kind for word in ("list", "array", "set", "tuple", "dictionary", "hash", "collection", "slice_expression")):
+            return all(self._is_literal(child) or child.type in {"pair"} for child in node.named_children)
+        if kind in {"identifier", "constant", "name", "simple_identifier", "member_expression", "attribute", "field_expression",
+                    "scoped_identifier", "navigation_expression", "member_access_expression", "selector_expression"}:
+            leaf = re.split(r"[.:>\-]+", text)[-1]
+            return bool(_UPPER.match(leaf) or _ALLOWISH.search(leaf))
+        return False
+
+    def _call_predicate(self, node: Node, null_test: bool = False):
+        name, receiver = self.adapter.call_parts(node, self.source)
+        if not name:
+            return None
+        if receiver is not None and self._is_not(receiver) and receiver.named_children:
+            # Kotlin's grammar reads `!x.matches(..)` as `(!x).matches(..)`: the negation covers the whole call
+            inner = self._call_predicate_with(node, name, receiver.named_children[-1], null_test)
+            return None if inner is None else (inner[1], inner[0])
+        return self._call_predicate_with(node, name, receiver, null_test)
+
+    def _call_predicate_with(self, node: Node, name: str, receiver: Node | None, null_test: bool):
+        positional, _keywords = self.adapter.arguments(node, self.source)
+        receiver_text = _text(self.source, receiver) if receiver is not None else ""
+        receiver_head = re.split(r"[.:>\-]+", receiver_text)[-1] if receiver_text else None
+        for entry in self._predicates:
+            entry_name, kind, spec, assurance, receivers = entry
+            if name != entry_name:
+                continue
+            regex_receiver = kind == "regex" and bool(receiver_text) and _literal_pattern(receiver_text) is not None
+            if receivers is not None and not regex_receiver and receiver_head not in receivers and (None not in receivers or receiver_text):
+                continue
+            if kind == "regex":
+                fact = self._regex_fact(node, receiver, positional, _keywords, receivers is not None and not regex_receiver, spec)
+                if fact is None:
+                    continue
+                return [fact], []
+            target = receiver if spec == "recv" else (positional[int(spec[3:])] if int(spec[3:]) < len(positional) else None)
+            path = self._path(target)
+            if not path:
+                continue
+            if kind == "allowlist":
+                container = receiver if spec != "recv" and receiver is not None and not receivers else None
+                if container is None:
+                    index = 1 if spec == "arg0" else 0
+                    container = positional[index] if index < len(positional) else None
+                assurance = "strong" if container is not None and self._allow_container(container) else "weak"
+            fact = CheckOccurrence(path, kind, assurance, node)
+            if entry_name == "isNaN":
+                return [], [fact]
+            return [fact], []
+        return None
+
+    def _regex_fact(self, call: Node, receiver: Node | None, positional: list[Node], keywords: dict, receiver_is_library: bool, spec: str = ""):
+        operands = list(positional) + list(keywords.values()) + ([] if receiver is None or receiver_is_library else [receiver])
+        pattern = None
+        value = None
+        if spec == "recv" and receiver is not None and not receiver_is_library and self._path(receiver):
+            value = self._path(receiver)
+            operands = [item for item in operands if item.id != receiver.id]
+        for operand in operands:
+            text = _text(self.source, operand)
+            literal = _literal_pattern(text, self.language)
+            if literal is not None and pattern is None:
+                pattern = literal
+            elif value is None and self._path(operand) and not text.lstrip().startswith("."):
+                value = self._path(operand)
+        if value is None:
+            return None
+        if pattern is None:
+            return CheckOccurrence(value, "regex", "weak", call)
+        name, _recv = self.adapter.call_parts(call, self.source)
+        full = name in {"fullmatch", "matches", "regex_match", "MatchString"} and name != "MatchString" or name in {
+            "fullmatch", "matches", "regex_match"}
+        guarantee = regex_guarantee(pattern, self.language, full)
+        if guarantee is None:
+            return CheckOccurrence(value, "regex", "weak", call)
+        return CheckOccurrence(value, guarantee, "strong", call)
+
+    # -- loops, switch, try ------------------------------------------------------
+
+    def _assigned_in(self, node: Node) -> set[str]:
+        names: set[str] = set()
+        for item in _walk(node):
+            for target in self._targets_of(item):
+                names.add(target)
+        return names
+
+    def _loop(self, node: Node, state: _State) -> _State | None:
+        assigned = self._assigned_in(node)
+        head = state.copy()
+        for path in assigned:
+            for other in [name for name in head.bind if name == path or name.startswith(path + ".")]:
+                ident = self._fresh(other, node)
+                head.bind[other] = ident
+                head.kinds[ident] = frozenset()
+        for item in _walk(node):
+            self._escape_calls(item, head)
+        cond = node.child_by_field_name("condition")
+        body = node.child_by_field_name("body")
+        for init_field in ("initializer", "left", "pattern"):
+            pass
+        initializer = node.child_by_field_name("initializer")
+        if initializer is not None:
+            head = self._stmt(initializer, head) or head
+        loop_ctx = {"breaks": []}
+        self._loops.append(loop_ctx)
+        true_facts, false_facts = ([], [])
+        if cond is not None:
+            if self._contains_sink(cond):
+                self.flags.append("sink is inside a loop condition")
+                self.sink_state = self.sink_state or head.copy()
+            true_facts, false_facts = self._facts(cond, head)
+            self._effects_of_condition(cond, head)
+        if body is None:
+            body = next((child for child in reversed(node.named_children) if child.type in _BLOCK), None)
+        body_state = self._assume(head, true_facts, "pass-on-true") if cond is not None else head.copy()
+        self._block(self._statements(body), body_state)
+        self._loops.pop()
+        exit_state: _State | None
+        if loop_ctx["breaks"]:
+            exit_state = head
+            for broken in loop_ctx["breaks"]:
+                exit_state = self._join(exit_state, broken)
+            return exit_state
+        if cond is not None and node.type in {"while_statement", "while", "until", "for_statement", "while_expression"}:
+            return self._assume(head, false_facts, "pass-on-false")
+        return head
+
+    def _switch(self, node: Node, state: _State) -> _State | None:
+        subject = node.child_by_field_name("value") or node.child_by_field_name("condition") or node.child_by_field_name("expr")
+        if subject is not None and self._contains_sink(subject):
+            self.flags.append("sink is inside a switch subject")
+            self.sink_state = self.sink_state or state.copy()
+        sections = self._switch_sections(node)
+        out: _State | None = None
+        has_default = False
+        previous: _State | None = None
+        loop_ctx = {"breaks": []}
+        self._loops.append(loop_ctx)
+        for section in sections:
+            if self._is_default(section):
+                has_default = True
+            start = self._join(state.copy(), previous) if previous is not None else state.copy()
+            previous = self._block(self._section_body(section), start)
+        self._loops.pop()
+        out = previous
+        for broken in loop_ctx["breaks"]:
+            out = self._join(out, broken)
+        if not has_default:
+            out = self._join(out, state)
+        return out
+
+    def _switch_sections(self, node: Node) -> list[Node]:
+        body = node.child_by_field_name("body")
+        container = body if body is not None else node
+        sections = [
+            child for child in container.named_children
+            if "case" in child.type or "entry" in child.type or child.type in {"when", "else", "match_arm", "default_case",
+                                                                              "switch_default", "switch_section", "switch_block_statement_group",
+                                                                              "expression_case", "communication_case"}
+        ]
+        if not sections and container is not node:
+            sections = [child for child in container.named_children if child.type in {"switch_block", "match_block"}]
+            sections = [c for s in sections for c in s.named_children]
+        return sections
+
+    def _is_default(self, section: Node) -> bool:
+        text = _text(self.source, section).lstrip()
+        return section.type in {"default_case", "switch_default", "else", "else_clause"} or text.startswith(("default", "else", "_ =>"))
+
+    def _section_body(self, section: Node) -> list[Node]:
+        out: list[Node] = []
+        for child in section.named_children:
+            if child.type in {"switch_label", "case_pattern", "switch_pattern", "match_pattern", "pattern", "expression_list", "when_subject",
+                              "when_condition", "type_list"} or child.start_byte < 0:
+                continue
+            if section.child_by_field_name("value") is not None and child.id == section.child_by_field_name("value").id:
+                continue
+            if section.child_by_field_name("pattern") is not None and child.id == section.child_by_field_name("pattern").id:
+                continue
+            out.extend(self._statements(child))
+        return out
+
+    def _try(self, node: Node, state: _State) -> _State | None:
+        body = node.child_by_field_name("body")
+        handlers = [child for child in node.named_children
+                    if child.type in {"except_clause", "catch_clause", "catch_block", "rescue", "rescue_clause"}]
+        finalizers = [child for child in node.named_children if child.type in {"finally_clause", "finally_block", "ensure"}]
+        body_nodes = self._statements(body) if body is not None else [
+            child for child in node.named_children
+            if child not in handlers and child not in finalizers and child.type not in {"catch_clause"}
+        ]
+        assigned = set()
+        for statement in body_nodes:
+            assigned |= self._assigned_in(statement)
+        handler_entry = state.copy()
+        for path in assigned:
+            for other in [name for name in handler_entry.bind if name == path or name.startswith(path + ".")]:
+                ident = self._fresh(other, node)
+                handler_entry.bind[other] = ident
+                handler_entry.kinds[ident] = frozenset()
+        body_out = self._block(body_nodes, state.copy())
+        outs = [body_out]
+        for handler in handlers:
+            handler_body = handler.child_by_field_name("body") or next(
+                (child for child in reversed(handler.named_children) if child.type in _BLOCK), None
+            )
+            statements = self._statements(handler_body) if handler_body is not None else [
+                child for child in handler.named_children if child.type not in {"identifier", "type_identifier", "catch_declaration"}
+            ]
+            outs.append(self._block(statements, handler_entry.copy()))
+        merged: _State | None = None
+        for item in outs:
+            merged = self._join(merged, item) if merged is not None or item is not None else None
+        for final in finalizers:
+            statements = self._statements(final.child_by_field_name("body") or next(iter(final.named_children), None))
+            if merged is not None:
+                merged = self._block(statements, merged)
+        return merged
+
+    # -- expression effects ------------------------------------------------------
+
+    def _targets_of(self, node: Node) -> list[str]:
+        """Access paths a single node writes (assignment, declaration, update)."""
+        kind = node.type
+        out: list[str] = []
+        if kind in {"assignment", "assignment_expression", "augmented_assignment", "assignment_statement", "short_var_declaration",
+                    "compound_assignment_expr", "operator_assignment", "update_expression", "inc_dec_statement"}:
+            left = node.child_by_field_name("left") or (node.named_children[0] if node.named_children else None)
+            out.extend(self._lvalues(left))
+        elif kind in {"variable_declarator", "let_declaration", "init_declarator", "var_spec", "const_spec"}:
+            target = (node.child_by_field_name("name") or node.child_by_field_name("pattern")
+                      or node.child_by_field_name("declarator"))
+            out.extend(self._lvalues(target))
+        elif kind in {"property_declaration"}:
+            for child in node.named_children:
+                if child.type in {"pattern", "variable_declaration"}:
+                    out.extend(self._lvalues(child))
+                    break
+        return out
+
+    def _lvalues(self, node: Node | None) -> list[str]:
+        if node is None:
+            return []
+        if node.type in {"expression_list", "tuple_pattern", "pattern_list", "list_splat_pattern", "left_assignment_list",
+                         "tuple_expression", "array_pattern", "list_pattern", "destructuring_pattern", "pattern"}:
+            found: list[str] = []
+            for child in node.named_children:
+                found.extend(self._lvalues(child))
+            return found
+        for name in ("pattern", "bound_identifier", "declarator", "name"):
+            inner = node.child_by_field_name(name)
+            if inner is not None and node.type in {"pointer_declarator", "reference_declarator", "variable_declaration", "pattern", "mut_pattern"}:
+                return self._lvalues(inner)
+        if node.type in {"pointer_declarator", "reference_declarator", "variable_declaration", "mut_pattern"} and node.named_children:
+            return self._lvalues(node.named_children[-1] if node.type != "variable_declaration" else node.named_children[0])
+        path = self._path(node)
+        if path:
+            return [path]
+        base = self.adapter.base_of(node, self.source) if self.adapter.base_of is not None else None
+        return [base] if base else []
+
+    def _apply_expression_effects(self, node: Node, state: _State) -> None:
+        """Assignments, conversions and by-reference escapes inside one simple statement."""
+        for item in _walk_scope(node):
+            if item.type in _LAMBDA:
+                self._escape_names_in(item, state)
+                continue
+            targets = self._targets_of(item)
+            if targets:
+                value = self._value_of(item)
+                for target in targets:
+                    self._assign(state, target, value, item)
+        for item in _walk_scope(node):
+            if "call" in item.type or item.type in {"method_invocation", "invocation_expression", "function_call_expression"}:
+                self._call_effects(item, state)
+
+    def _effects_of_condition(self, cond: Node, state: _State) -> None:
+        for item in _walk_scope(cond):
+            if "call" in item.type or item.type in {"method_invocation", "invocation_expression", "function_call_expression"}:
+                self._call_effects(item, state)
+
+    def _value_of(self, node: Node) -> Node | None:
+        value = node.child_by_field_name("right") or node.child_by_field_name("value") or node.child_by_field_name("initializer")
+        if value is not None:
+            return value
+        if node.type in {"variable_declarator", "init_declarator", "property_declaration"} and len(node.named_children) >= 2:
+            last = node.named_children[-1]
+            if last.type not in {"variable_declaration", "type_annotation", "pattern", "user_type", "modifiers", "binding_pattern_kind"}:
+                return last
+        return None
+
+    def _assign(self, state: _State, target: str, value: Node | None, node: Node) -> None:
+        compound = node.type in {"augmented_assignment", "update_expression", "inc_dec_statement", "operator_assignment",
+                                 "compound_assignment_expr"} or (
+            node.type in {"assignment_expression", "assignment_statement"} and self._operator(node) not in {"=", ":=", ""}
+        )
+        source_path = self._path(self._unwrap(value)) if value is not None and not compound else None
+        if source_path and source_path != target and node.type != "update_expression":
+            ident = self._id(state, source_path)
+            for other in [name for name in state.bind if name == target or name.startswith(target + ".")]:
+                del state.bind[other]
+            state.bind[target] = ident
+            return
+        new_id = self._rewrite(state, target, node)
+        if value is not None and not compound:
+            conv = self._conversion(value, state)
+            if conv is not None:
+                _path, kind = conv
+                state.kinds[new_id] = frozenset({(kind, "strong")})
+            self._record_conv_error(node, value, state)
+
+    def _conversion(self, value: Node, state: _State):
+        call = self._unwrap(value)
+        if call is None or not ("call" in call.type or call.type in {"method_invocation", "invocation_expression", "function_call_expression"}):
+            return None
+        from aletheore.static_analysis.graph_taint_models import is_numeric_sanitizer
+        name, receiver = self.adapter.call_parts(call, self.source)
+        if name and is_numeric_sanitizer(self.language, name, _text(self.source, receiver) if receiver is not None else ""):
+            return None, "numeric"
+        return None
+
+    def _record_conv_error(self, node: Node, value: Node, state: _State) -> None:
+        """``n, err := strconv.Atoi(x)``: remember that ``err == nil`` proves ``x`` numeric."""
+        left = node.child_by_field_name("left")
+        if left is None or left.type != "expression_list" or len(left.named_children) < 2:
+            return
+        call = self._unwrap(value)
+        if call is None or call.type != "call_expression":
+            return
+        name, receiver = self.adapter.call_parts(call, self.source)
+        from aletheore.static_analysis.graph_taint_models import is_numeric_sanitizer
+        if not name or not is_numeric_sanitizer(self.language, name, _text(self.source, receiver) if receiver is not None else ""):
+            return
+        positional, _ = self.adapter.arguments(call, self.source)
+        argument = self._path(positional[0]) if positional else None
+        error = self._path(left.named_children[-1])
+        if argument and error:
+            state.conv[error] = (argument, "numeric")
+
+    def _call_effects(self, call: Node, state: _State) -> None:
+        name, receiver = self.adapter.call_parts(call, self.source)
+        positional, keywords = self.adapter.arguments(call, self.source)
+        # a throwing numeric conversion validates its argument when the call returns normally
+        if name in _THROWING_CONVERSIONS.get(self.language, ()):
+            subject = positional[0] if positional else receiver
+            path = self._path(subject)
+            if path and (receiver is None or self.language != "java" or _text(self.source, receiver).split(".")[-1] in {
+                "Integer", "Long", "Short", "Byte", "Double", "Float"}):
+                ident = self._id(state, path)
+                state.kinds[ident] = state.kinds.get(ident, frozenset()) | {("numeric", "strong")}
+        effect = self.call_effect(call) if self.call_effect is not None else None
+        if effect is not None:
+            for path, kind, assurance in effect.validates_on_return:
+                ident = self._id(state, path)
+                state.kinds[ident] = state.kinds.get(ident, frozenset()) | {(kind, assurance)}
+                self.occurrences.append(CheckOccurrence(path, kind, assurance, call, ident, branch="pass-on-return"))
+            for path in effect.rewrites:
+                self._rewrite(state, path, call)
+            if effect.exits:
+                return
+        mutators = self.adapter.mutators
+        if receiver is not None and name in mutators:
+            path = self._path(receiver)
+            if path:
+                self._rewrite(state, path, call)
+        # arguments handed over by reference may be rewritten by the callee
+        if call.start_byte == self.sink.start_byte and call.end_byte == self.sink.end_byte:
+            return
+        prefixes = {
+            "rust": ("&mut ",), "csharp": ("ref ", "out "), "swift": ("&",), "go": ("&",), "c_cpp": ("&",),
+            "php": (), "kotlin": (), "java": (), "javascript": (), "python": (), "ruby": (),
+        }.get(self.language, ())
+        for argument in positional + list(keywords.values()):
+            wrapper = argument
+            by_ref = bool(prefixes) and _text(self.source, wrapper).lstrip().startswith(prefixes)
+            if by_ref and effect is None:
+                path = self._path(wrapper)
+                if path:
+                    self.escaped[path] = call.start_point[0] + 1
+                    self._rewrite(state, path, call)
+
+    def _escape_calls(self, item: Node, state: _State) -> None:
+        pass
+
+    def _escape_names_in(self, node: Node, state: _State) -> None:
+        """A closure or nested function that mentions a value may rewrite it later."""
+        for item in _walk(node):
+            if item.type in self.adapter.identifier_types:
+                name = _text(self.source, item)
+                if name in state.bind and self._assigned_names_in(node, name):
+                    self._rewrite(state, name, item)
+                    self.escaped[name] = node.start_point[0] + 1
+
+    def _assigned_names_in(self, node: Node, name: str) -> bool:
+        return name in self._assigned_in(node)
+
+    # -- results -----------------------------------------------------------------
+
+    def result(self) -> GuardFact:
+        sink_line = self.sink.start_point[0] + 1
+        reasons = list(dict.fromkeys(self.flags))
+        state = self.sink_state
+        if state is None:
+            reasons.append("the sink is not reachable from the function entry in the modelled control flow")
+            return GuardFact("unknown", sink_line, self.sink_class, [], [], reasons)
+        referenced = self._sink_paths()
+        values: list[dict] = []
+        checks: list[GuardCheck] = []
+        statuses: list[str] = []
+        used_occurrences: set[int] = set()
+        for path in referenced:
+            ident = state.bind.get(path)
+            if ident is None:
+                ident = self._id(state, path)
+            kinds = state.kinds.get(ident, frozenset())
+            lineage = self._ancestors(ident)
+            strong = [kind for kind, assurance in kinds if assurance == "strong" and self.sink_class in PROTECTS.get(kind, frozenset())]
+            weak = [kind for kind, assurance in kinds if assurance != "strong" or self.sink_class not in PROTECTS.get(kind, frozenset())]
+            related = [
+                (index, occ) for index, occ in enumerate(self.occurrences)
+                if occ.value_id in lineage or occ.path == path
+                or (occ.path.split(".")[0] == path.split(".")[0] and occ.value_id in lineage)
+            ]
+            if strong:
+                status = "proven"
+                note = f"checked by {', '.join(sorted(set(strong)))} on every path to the sink"
+            elif path in self.escaped:
+                status = "unknown"
+                note = f"the value is passed by reference or captured by a closure (line {self.escaped[path]}), so a check cannot be proven to still hold"
+            elif weak:
+                status = "unknown"
+                note = "only weak checks (" + ", ".join(sorted(set(weak))) + ") guard it; they do not prove safety"
+            elif reasons:
+                status = "unknown"
+                note = reasons[0]
+            else:
+                status = "unguarded"
+                note = "a path reaches the sink with no protecting check on this value"
+            statuses.append(status)
+            value_checks = []
+            for index, occ in related:
+                used_occurrences.add(index)
+                value_checks.append(self._describe(occ, path, ident, lineage, state, status))
+            checks.extend(value_checks)
+            values.append({
+                "value": path, "status": status, "note": note,
+                "aliases": sorted(other for other, bound in state.bind.items() if bound == ident and other != path),
+                "protected_by": sorted(set(strong)),
+            })
+        if not referenced:
+            reasons.append("no tainted value reaches the sink arguments in the modelled function")
+            return GuardFact("unknown", sink_line, self.sink_class, values, checks, reasons)
+        if reasons and "proven" in statuses and any(item != "proven" for item in statuses):
+            overall = "unknown" if "unknown" in statuses else "unguarded"
+        elif all(item == "proven" for item in statuses):
+            overall = "unknown" if reasons and any("closure" in item or "nested" in item or "condition" in item for item in reasons) else "proven"
+        elif "unknown" in statuses:
+            overall = "unknown"
+        else:
+            overall = "unguarded"
+        # the same check can relate to several values; keep one entry per occurrence
+        unique: dict[tuple, GuardCheck] = {}
+        for check in checks:
+            unique.setdefault((check.line, check.expression, check.validates, check.branch), check)
+        return GuardFact(overall, sink_line, self.sink_class, values, list(unique.values()), reasons)
+
+    def _describe(self, occ: CheckOccurrence, path: str, ident: int, lineage: set[int], state: _State, status: str) -> GuardCheck:
+        kinds = state.kinds.get(ident, frozenset())
+        carried = (occ.kind, occ.assurance) in kinds
+        if occ.value_id in lineage and carried:
+            dominates, reason = "yes", "holds on every path that reaches the sink"
+        elif occ.value_id in lineage:
+            dominates, reason = "no", "validated on only some paths to the sink (another branch skips the check)"
+        else:
+            rewrites = [line for born, (written, line) in self.birth.items()
+                        if written.split(".")[0] == occ.path.split(".")[0] and born in lineage and line > occ.node.start_point[0]]
+            if rewrites or any(written == path for written, _line in self.birth.values()):
+                line = min(rewrites) if rewrites else max(line for written, line in self.birth.values() if written == path)
+                dominates, reason = "no", f"the value was rewritten at line {line} after the check, so the check no longer applies"
+            else:
+                dominates, reason = "no", "the check validates a different value than the one reaching the sink"
+        if occ.assurance != "strong" and dominates == "yes":
+            dominates, reason = "unknown", "the check holds on every path but is too weak to prove safety (" + occ.kind + ")"
+        return GuardCheck(
+            occ.node.start_point[0] + 1, _text(self.source, occ.node).strip().splitlines()[0][:120], occ.kind, occ.assurance,
+            occ.path, list(occ.aliases), occ.branch, dominates, reason,
+        )
+
+    def _sink_paths(self) -> list[str]:
+        found: list[str] = []
+        positional, keywords = self.adapter.arguments(self.sink, self.source) if (
+            "call" in self.sink.type or self.sink.type in {"method_invocation", "invocation_expression", "function_call_expression"}
+        ) else ([], {})
+        roots = positional + list(keywords.values())
+        _name, receiver = self.adapter.call_parts(self.sink, self.source) if roots or "call" in self.sink.type else ("", None)
+        if receiver is not None:
+            roots.append(receiver)
+        if not roots:
+            roots = [self.sink]
+        for root in roots:
+            for path in self._paths_in(root):
+                if self._is_tainted(path) and path not in found:
+                    found.append(path)
+        return found
+
+    def _paths_in(self, node: Node) -> list[str]:
+        out: list[str] = []
+        stack = [node]
+        while stack:
+            current = stack.pop()
+            if current.type in self.adapter.identifier_types or (
+                self.adapter.path_types and current.type in self.adapter.path_types
+            ):
+                path = self._path(current)
+                if path:
+                    out.append(path)
+                    continue
+            stack.extend(reversed(current.named_children))
+        return out
+
+    def _is_tainted(self, path: str) -> bool:
+        return any(path == name or path.startswith(name + ".") or name.startswith(path + ".") for name in self.tainted)
+
+
+@dataclass
+class CallGuardEffect:
+    """What one resolved call does to the checks the caller already knows."""
+
+    validates_on_return: tuple[tuple[str, str, str], ...] = ()  # (path, kind, assurance)
+    rewrites: tuple[str, ...] = ()
+    exits: bool = False
+
+
+class _SyntheticIf:
+    """An ``elif`` clause presented as the ``if`` it is."""
+
+    def __init__(self, clause: Node, rest: list[Node]) -> None:
+        self.clause = clause
+        self.rest = rest
+        self.type = "if_statement"
+        self.start_byte = clause.start_byte
+        self.end_byte = clause.end_byte
+        self.start_point = clause.start_point
+        self.parent = clause.parent
+        self.children = clause.children
+        self.named_children = clause.named_children
+
+    def child_by_field_name(self, name: str):
+        if name == "consequence":
+            return self.clause.child_by_field_name("consequence") or self.clause.child_by_field_name("body")
+        return self.clause.child_by_field_name(name)
+
+    def field_name_for_child(self, index: int):
+        return self.clause.field_name_for_child(index)
+
+    def __getattr__(self, name: str):
+        return getattr(self.clause, name)
+
+
+def _walk(node: Node):
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        yield current
+        stack.extend(reversed(current.children))
+
+
+def _walk_scope(node: Node):
+    """Walk ``node`` without descending into closures or nested functions."""
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        yield current
+        if current is not node and (current.type in _LAMBDA or current.type in _NESTED_FUNCTION):
+            continue
+        stack.extend(reversed(current.children))
+
+
+def _literal_pattern(text: str, language: str = "") -> str | None:
+    """The pattern of a regex literal, a regex constructor, or a plain string literal."""
+    text = text.strip()
+    constructor = re.match(
+        r"(?:Regex\(|Pattern\.compile\(|re\.compile\(|new RegExp\(|regexp\.MustCompile\(|Regex::new\(|std::regex\(|regex\()\s*"
+        r"(?:@|r#?|R)?(?:\"\"\"|'''|\"|'|`)(.*?)(?:\"\"\"|'''|\"|'|`)#?\s*\)", text, re.S)
+    if constructor:
+        return constructor.group(1)
+    match = re.fullmatch(r"(?:@|r|R)?(?:\"\"\"|'''|\"|'|`)(.*?)(?:\"\"\"|'''|\"|'|`)", text, re.S)
+    if match:
+        inner = match.group(1)
+        if language == "php":
+            delimited = re.fullmatch(r"([/#~@!%])(.*)\1[a-zA-Z]*", inner, re.S)
+            if delimited:
+                return delimited.group(2)
+        return inner
+    match = re.fullmatch(r"/(.+)/[a-z]*", text, re.S)
+    if match:
+        return match.group(1)
+    match = re.fullmatch(r"%r\{(.+)\}[a-z]*", text, re.S)
+    return match.group(1) if match else None
+
+
+def analyze_sink(
+    language: str,
+    adapter,
+    function,
+    sink: Node,
+    tainted: set[str],
+    sink_class: str = "generic",
+    call_effect: Callable[[Node], CallGuardEffect | None] | None = None,
+) -> GuardFact:
+    """Guard fact for ``sink`` (a call node) in ``function``; ``tainted`` are the paths carrying request data."""
+    if sink_class not in {"sql", "command", "path", "html", "ssrf", "redirect", "ldap", "generic"}:
+        raise ValueError(f"unknown sink class {sink_class!r}")
+    analysis = GuardAnalysis(language, adapter, function, sink, tainted, sink_class, call_effect)
+    try:
+        analysis.run()
+    except RecursionError:
+        analysis.flags.append("function nesting exceeded the analysis depth")
+    return analysis.result()
