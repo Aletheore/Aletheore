@@ -358,6 +358,19 @@ def _java_template_sink(function: _Function, node, tainted: set[str]) -> bool:
     return _java_is_source(arguments[1], function.source) or _contains_identifier(arguments[1], function.source, tainted)
 
 
+def _java_jndi_sink(function: _Function, call, tainted: set[str]) -> bool:
+    if call.type != "method_invocation" or _java_call_name(call, function.source).casefold() != "lookup":
+        return False
+    receiver = _text(function.source, call.child_by_field_name("object")).casefold()
+    if not any(name in receiver for name in ("context", "initialcontext", "dircontext")):
+        return False
+    arguments = _java_arguments(call, function.source)
+    return bool(arguments) and (
+        _java_is_source(arguments[0], function.source)
+        or _contains_identifier(arguments[0], function.source, tainted)
+    )
+
+
 def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, endpoints: list[dict]) -> tuple[list[dict], list[dict]]:
     if call_graph is None:
         return [], [{"reason": "Aletheore call graph is unavailable for Java graph-taint analysis"}]
@@ -410,7 +423,8 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     xss_flow = _java_is_xss_sink(current, sink, html_names)
                     redirect_flow = _java_open_redirect_sink(current, sink, names)
                     template_flow = _java_template_sink(current, sink, names)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow:
+                    jndi_flow = _java_jndi_sink(current, sink, names)
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow and not jndi_flow:
                         continue
                     line = sink.start_point[0] + 1
                     rule_id = (
@@ -420,6 +434,7 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         "java-graph-cross-file-reflected-xss" if xss_flow else
                         "java-graph-cross-file-open-redirect" if redirect_flow else
                         "java-graph-cross-file-template-injection" if template_flow else
+                        "java-graph-cross-file-jndi-injection" if jndi_flow else
                         "java-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, line, root.path, source_line, rule_id)
@@ -435,10 +450,11 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                             if path_flow else "Request input may reach a raw servlet response writer through a resolved cross-file call path"
                             if xss_flow else "Request input may reach an HTTP redirect destination through a resolved cross-file call path"
                             if redirect_flow else "Request input may reach dynamic template source through a resolved cross-file call path"
-                            if template_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                            if template_flow else "Request input may reach a JNDI lookup name through a resolved cross-file call path"
+                            if jndi_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-89"],
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-90" if jndi_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "message": (
@@ -448,7 +464,8 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                             if path_flow else "Request-derived Java input reaches a raw response writer through Aletheore's resolved cross-file call graph; HTML-encode values before writing into an HTML response."
                             if xss_flow else "Request-derived Java input reaches an HTTP redirect destination through Aletheore's resolved cross-file call graph; accept only local paths or validate against an explicit origin allowlist."
                             if redirect_flow else "Request-derived Java input reaches dynamic template source through Aletheore's resolved cross-file call graph; keep template source static and pass untrusted values as context data."
-                            if template_flow else "Request-derived Java input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters."
+                            if template_flow else "Request-derived Java input reaches a JNDI lookup name through Aletheore's resolved cross-file call graph; resolve only server-owned names or allowlisted identifiers."
+                            if jndi_flow else "Request-derived Java input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters."
                         ),
                         "flow_source": {"file": root.path, "line": source_line}, "flow_hops": list(hops),
                     })

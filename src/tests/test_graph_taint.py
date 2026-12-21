@@ -1239,6 +1239,45 @@ def test_java_graph_follows_route_input_to_cross_file_template_source_and_cli_fl
     assert path["category"] == "request-input-to-template-injection"
 
 
+def test_java_graph_follows_route_input_to_cross_file_jndi_lookup_and_cli_flow(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(String name) { Registry.resolve(name); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Registry.java").write_text(
+        'class Registry { static Object context; static Object resolve(String name) throws Exception { '
+        'return context.lookup(name); } }\n', encoding="utf-8"
+    )
+    modules, _graph, _warnings = build_module_graph(tmp_path)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.java", "handler": "Controller.handler", "path": "/lookup/{name}"}]
+
+    annotate_route_reachable_findings(
+        evidence, modules, endpoints, tmp_path, build_call_graph(tmp_path, ["java"]),
+    )
+
+    finding, = [item for item in evidence["findings"] if item["cwe"] == ["CWE-90"]]
+    assert finding["rule_id"] == "java-graph-cross-file-jndi-injection"
+    path, = [item for item in evidence["dataflow_paths"] if item["sink"]["file"] == "Registry.java"]
+    assert path["category"] == "request-input-to-jndi-injection"
+
+
+def test_java_graph_keeps_server_owned_jndi_name_quiet(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(String ignored) { Registry.resolve(); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Registry.java").write_text(
+        'class Registry { static Object context; static Object resolve() throws Exception { '
+        'return context.lookup("java:comp/env/service"); } }\n', encoding="utf-8"
+    )
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/lookup/{ignored}"}],
+    )
+
+    assert skipped == []
+    assert not any(finding["cwe"] == ["CWE-90"] for finding in findings)
+
+
 def test_java_graph_keeps_static_template_source_with_user_context_quiet(tmp_path):
     (tmp_path / "Controller.java").write_text(
         'class Controller { void handler(String name) { Renderer.render(name); } }\n', encoding="utf-8"

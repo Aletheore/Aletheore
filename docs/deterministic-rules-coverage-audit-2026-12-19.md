@@ -3375,3 +3375,15 @@ symbol or prove that a reachable package call triggers it.
   is quiet for all four. The full graph-taint suite passed (**253 passed**),
   Ruff passed, and `git diff --check` passed. Framework aliases, other Java
   template engines, and dynamic render APIs remain outside this bounded model.
+
+### Aletheore-native Java JNDI lookup flow (2026-12-21)
+
+- The Java graph-taint pass now follows route parameters through resolved
+  cross-file calls into `Context.lookup(...)` and `InitialContext.lookup(...)`
+  style receivers, emitting CWE-90 and CLI
+  `request-input-to-jndi-injection` dataflow paths. The model only covers
+  common context receiver names and direct lookup arguments.
+- A route-to-helper lookup is detected, while a fixed server-owned JNDI name
+  stays quiet. The full graph-taint suite passed (**255 passed**), Ruff passed,
+  and `git diff --check` passed. This is candidate evidence, not proof of
+  complete JNDI alias, wrapper, or sanitizer coverage.
