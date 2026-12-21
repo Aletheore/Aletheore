@@ -3138,6 +3138,21 @@ symbol or prove that a reachable package call triggers it.
   CLI summary/help output. The SCA reachability and CLI selection passed
   (**81 passed**); Ruff and `git diff --check` passed.
 
+### Packagist package-call route reachability (2026-12-21)
+
+- Added an Aletheore-native PHP pass that reads dependency namespace prefixes
+  from Composer lockfile `autoload.psr-4` and `autoload.psr-0` metadata, follows
+  explicit `use` aliases and fully qualified class construction/static calls,
+  and attaches those calls to PHP function or method nodes in the route graph.
+- Composer package IDs without autoload metadata, overlapping prefixes,
+  top-level/lambda uses, and calls outside the supported direct class model
+  remain `unknown`. Package advisory findings are retained. CLI summaries and
+  both scan/audit help expose Packagist reachability.
+- Regression coverage includes PSR-4 aliases, fully qualified names, PSR-0
+  prefixes, overlapping namespace ownership, route reachability, advisory
+  retention, and CLI output. The combined SCA/CLI test selection passed
+  (**87 passed**); Ruff and `git diff --check` passed.
+
 ### Uncapped source reads in native SCA reachability (2026-12-21)
 
 - Removed the 2 MiB per-file read ceiling from native package reachability for

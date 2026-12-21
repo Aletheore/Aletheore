@@ -3,12 +3,14 @@
 OSV's Go database can name affected package symbols. For those advisories,
 this module matches direct imported calls and uses Aletheore's own call graph
 to check whether the caller is reachable from a Go main or a mapped route.
-For npm, Cargo, Maven, and NuGet, it matches direct package calls against the route graph.
+For npm, Cargo, Maven, NuGet, and Packagist, it matches direct package calls
+against the route graph.
 Reachability never suppresses the package advisory finding.
 """
 
 from __future__ import annotations
 
+import json
 import re
 import tomllib
 from collections import deque
@@ -31,6 +33,7 @@ _JS_EXTENSIONS = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"}
 _JAVA_SOURCE_EXTENSIONS = {".java"}
 _KOTLIN_SOURCE_EXTENSIONS = {".kt"}
 _CSHARP_SOURCE_EXTENSIONS = {".cs"}
+_PHP_SOURCE_EXTENSIONS = {".php"}
 
 
 def _ecosystem(finding: dict) -> str:
@@ -1105,6 +1108,179 @@ def _nuget_imported_packages(
     return calls, skips, uncertain_packages, recognized_packages
 
 
+def _packagist_imported_packages(
+    repo_path: Path, package_names: set[str]
+) -> tuple[list[dict], list[dict], set[str], set[str]]:
+    """Collect PHP package calls through Composer's declared autoload maps."""
+    from .scanner import graph as graph_scanner
+
+    lock_path = repo_path / "composer.lock"
+    package_names_folded = {name.casefold(): name for name in package_names}
+    namespace_owners: dict[str, set[str]] = {}
+    skips: list[dict] = []
+    if lock_path.is_file():
+        raw_lock = read_bytes_or_none(lock_path)
+        if raw_lock is None:
+            skips.append({"path": "composer.lock", "reason": "Composer lockfile was unreadable"})
+        else:
+            try:
+                lock = json.loads(raw_lock)
+            except json.JSONDecodeError:
+                skips.append({"path": "composer.lock", "reason": "Composer lockfile did not parse"})
+            else:
+                packages = [*lock.get("packages", []), *lock.get("packages-dev", [])]
+                for package in packages:
+                    if not isinstance(package, dict) or not isinstance(package.get("name"), str):
+                        continue
+                    package_name = package_names_folded.get(package["name"].casefold())
+                    autoload = package.get("autoload")
+                    if package_name is None or not isinstance(autoload, dict):
+                        continue
+                    for kind in ("psr-4", "psr-0"):
+                        prefixes = autoload.get(kind, {})
+                        if not isinstance(prefixes, dict):
+                            continue
+                        for prefix in prefixes:
+                            if isinstance(prefix, str) and prefix.strip("\\"):
+                                namespace_owners.setdefault(prefix.strip("\\").casefold(), set()).add(package_name)
+
+    calls: list[dict] = []
+    uncertain_packages: set[str] = set()
+    recognized_packages: set[str] = set()
+    files_seen = 0
+
+    def packages_for_namespace(namespace: str) -> set[str]:
+        normalized = namespace.lstrip("\\").replace("/", "\\").casefold().rstrip("\\")
+        matches = {
+            package
+            for prefix, owners in namespace_owners.items()
+            if (
+                normalized == prefix
+                or normalized.startswith(prefix + "\\")
+                or (prefix.endswith("_") and normalized.startswith(prefix))
+            )
+            for package in owners
+        }
+        return matches
+
+    for path in _iter_source_files(repo_path):
+        if path.suffix.casefold() not in _PHP_SOURCE_EXTENSIONS:
+            continue
+        files_seen += 1
+        relative = path.relative_to(repo_path).as_posix()
+        if files_seen > _MAX_SOURCE_FILES:
+            skips.append({"reason": f"PHP source scan reached its {_MAX_SOURCE_FILES}-file limit"})
+            break
+        source = read_bytes_or_none(path)
+        if source is None:
+            skips.append({"path": relative, "reason": "PHP source was unreadable"})
+            continue
+        tree = Parser(graph_scanner.PHP_LANGUAGE).parse(source)
+        if tree.root_node.has_error:
+            skips.append({"path": relative, "reason": "PHP source did not parse cleanly"})
+            continue
+
+        aliases: dict[str, set[str]] = {}
+
+        def add_import(local: str, target: str) -> None:
+            matches = packages_for_namespace(target)
+            if len(matches) == 1:
+                aliases.setdefault(local.lstrip("\\").casefold(), set()).update(matches)
+                recognized_packages.update(matches)
+            elif len(matches) > 1:
+                aliases.setdefault(local.lstrip("\\").casefold(), set()).update(matches)
+                uncertain_packages.update(matches)
+
+        for declaration in _walk_nodes(tree.root_node):
+            if declaration.type != "namespace_use_declaration":
+                continue
+            group_base = next((child for child in declaration.named_children if child.type == "namespace_name"), None)
+            group = next((child for child in declaration.named_children if child.type == "namespace_use_group"), None)
+            if group is not None and group_base is not None:
+                base = _text(source, group_base).rstrip("\\")
+                for clause in group.named_children:
+                    if clause.type != "namespace_use_clause":
+                        continue
+                    target_node = next((child for child in clause.named_children if child.type in {"name", "qualified_name"}), None)
+                    if target_node is None:
+                        continue
+                    target = base + "\\" + _text(source, target_node).lstrip("\\")
+                    alias_node = clause.child_by_field_name("alias")
+                    local = _text(source, alias_node) if alias_node is not None else target.rsplit("\\", 1)[-1]
+                    add_import(local, target)
+                continue
+            for clause in declaration.named_children:
+                if clause.type != "namespace_use_clause":
+                    continue
+                target_node = next((child for child in clause.named_children if child.type in {"name", "qualified_name"}), None)
+                if target_node is None:
+                    continue
+                target = _text(source, target_node)
+                alias_node = clause.child_by_field_name("alias")
+                local = _text(source, alias_node) if alias_node is not None else target.rsplit("\\", 1)[-1]
+                add_import(local, target)
+
+        def caller_for(node: Node) -> str | None:
+            current = node.parent
+            while current is not None and current.type not in {
+                "function_definition", "method_declaration", "anonymous_function", "arrow_function",
+            }:
+                current = current.parent
+            if current is None:
+                return None
+            name = current.child_by_field_name("name")
+            if name is None:
+                return None
+            function_name = _text(source, name)
+            if current.type != "method_declaration":
+                return function_name
+            owner = current.parent
+            while owner is not None and owner.type not in {
+                "class_declaration", "interface_declaration", "trait_declaration", "enum_declaration",
+            }:
+                owner = owner.parent
+            owner_name = owner.child_by_field_name("name") if owner is not None else None
+            return f"{_text(source, owner_name)}.{function_name}" if owner_name is not None else function_name
+
+        for node in _walk_nodes(tree.root_node):
+            target_node = None
+            local_target = None
+            if node.type == "object_creation_expression":
+                target_node = next((child for child in node.named_children if child.type in {"name", "qualified_name"}), None)
+            elif node.type == "scoped_call_expression":
+                target_node = node.child_by_field_name("scope")
+            elif node.type == "function_call_expression":
+                target_node = node.child_by_field_name("function")
+            if target_node is None:
+                continue
+            target = _text(source, target_node).lstrip("\\")
+            if "\\" in target:
+                matched_packages = packages_for_namespace(target)
+            else:
+                matched_packages = aliases.get(target.casefold(), set())
+                if not matched_packages:
+                    matched_packages = packages_for_namespace(target)
+                local_target = target
+            if len(matched_packages) == 1:
+                recognized_packages.update(matched_packages)
+                package = next(iter(matched_packages))
+                caller = caller_for(node)
+                if caller is None:
+                    uncertain_packages.add(package)
+                    continue
+                calls.append({
+                    "file": relative,
+                    "caller": caller,
+                    "line": node.start_point[0] + 1,
+                    "package": package,
+                })
+            elif len(matched_packages) > 1:
+                uncertain_packages.update(matched_packages)
+            elif local_target and local_target in aliases:
+                uncertain_packages.update(aliases[local_target])
+    return calls, skips, uncertain_packages, recognized_packages
+
+
 def _walk_nodes(root: Node):
     stack = [root]
     while stack:
@@ -1401,6 +1577,30 @@ def annotate_sca_reachability(
         nuget_calls, nuget_skips, nuget_uncertain_packages, nuget_recognized_packages = [], [], set(), set()
         nuget_reachable, nuget_graph_reason = set(), None
 
+    packagist_findings = [
+        finding for finding in findings
+        if isinstance(finding, dict) and _ecosystem(finding) == "packagist"
+    ]
+    if packagist_findings:
+        from .vulnerabilities import _parse_composer_pins
+
+        packagist_names = {
+            finding["package"] for finding in packagist_findings
+            if isinstance(finding.get("package"), str)
+        }
+        packagist_names.update(
+            name for name, _version, _ecosystem_name in _parse_composer_pins(repo_path)
+        )
+        packagist_calls, packagist_skips, packagist_uncertain_packages, packagist_recognized_packages = (
+            _packagist_imported_packages(repo_path, packagist_names)
+        )
+        packagist_reachable, packagist_graph_reason = _reachable_import_callers(
+            call_graph, packagist_calls, endpoints or [], {"php"}, "PHP"
+        )
+    else:
+        packagist_calls, packagist_skips, packagist_uncertain_packages, packagist_recognized_packages = [], [], set(), set()
+        packagist_reachable, packagist_graph_reason = set(), None
+
     for finding in findings:
         if not isinstance(finding, dict):
             continue
@@ -1416,6 +1616,8 @@ def annotate_sca_reachability(
             finding.setdefault("reachability_scan_skips", maven_skips[:20])
         if nuget_skips and _ecosystem(finding) == "nuget":
             finding.setdefault("reachability_scan_skips", nuget_skips[:20])
+        if packagist_skips and _ecosystem(finding) == "packagist":
+            finding.setdefault("reachability_scan_skips", packagist_skips[:20])
         affected = finding.get("go_affected_imports")
         if _ecosystem(finding) == "npm":
             package_name = finding.get("package")
@@ -1613,6 +1815,48 @@ def annotate_sca_reachability(
                 finding["reachability"] = {
                     "status": "unknown",
                     "basis": "NuGet package IDs do not generally identify CLR namespaces, so no exact C# namespace mapping was found",
+                }
+            continue
+        if _ecosystem(finding) == "packagist":
+            package_name = finding.get("package")
+            matches = [call for call in packagist_calls if call.get("package") == package_name]
+            if matches and packagist_graph_reason is None:
+                reached_calls = [call for call in matches if (call["file"], call["caller"]) in packagist_reachable]
+                if reached_calls:
+                    finding["reachability"] = {
+                        "status": "package_call_reachable",
+                        "basis": "a PHP call resolved through Composer's exact PSR-4/PSR-0 autoload mapping is on an Aletheore route-reachable call path; this does not identify an advisory-vulnerable symbol",
+                        "calls": [{"path": call["file"], "line": call["line"]} for call in reached_calls[:10]],
+                    }
+                else:
+                    finding["reachability"] = {
+                        "status": "package_call_unresolved",
+                        "basis": "a Composer-mapped PHP package call was found, but no route-reachable graph path was resolved",
+                        "calls": [{"path": call["file"], "line": call["line"]} for call in matches[:10]],
+                    }
+            elif matches:
+                finding["reachability"] = {"status": "unknown", "basis": packagist_graph_reason}
+            elif packagist_skips:
+                finding["reachability"] = {
+                    "status": "unknown",
+                    "basis": "the bounded PHP source or Composer lock pass skipped files, so absence of a package call is inconclusive",
+                }
+            elif package_name in packagist_uncertain_packages:
+                finding["reachability"] = {
+                    "status": "unknown",
+                    "basis": "Composer autoload prefixes overlap or the PHP call is outside the resolved direct-call model",
+                }
+            elif packagist_graph_reason is not None:
+                finding["reachability"] = {"status": "unknown", "basis": packagist_graph_reason}
+            elif package_name in packagist_recognized_packages:
+                finding["reachability"] = {
+                    "status": "no_static_package_call",
+                    "basis": "Composer declared a unique PSR-4/PSR-0 prefix for this package, but no supported direct call through an imported class or fully qualified name was identified",
+                }
+            else:
+                finding["reachability"] = {
+                    "status": "unknown",
+                    "basis": "no exact Composer PSR-4/PSR-0 namespace mapping was available for this package",
                 }
             continue
         if _ecosystem(finding) != "go" or not isinstance(affected, list):

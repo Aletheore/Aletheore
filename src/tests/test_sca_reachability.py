@@ -5,6 +5,7 @@ from aletheore.sca_reachability import (
     _go_external_calls,
     _kotlin_imported_packages,
     _nuget_imported_packages,
+    _packagist_imported_packages,
     annotate_sca_reachability,
     _reachable_functions,
 )
@@ -207,6 +208,128 @@ def test_nuget_top_level_call_stays_unknown_without_graph_method_node(tmp_path):
     assert calls == []
     assert recognized == {"Newtonsoft.Json"}
     assert uncertain == {"Newtonsoft.Json"}
+
+
+def _composer_repo(tmp_path, source):
+    (tmp_path / "composer.lock").write_text(
+        '{"packages":[{"name":"guzzlehttp/guzzle","version":"7.9.0",'
+        '"autoload":{"psr-4":{"GuzzleHttp\\\\":"src/"}}}]}',
+        encoding="utf-8",
+    )
+    (tmp_path / "Handler.php").write_text(source, encoding="utf-8")
+    return tmp_path
+
+
+@pytest.mark.parametrize("source", [
+    "<?php\nnamespace App;\nuse GuzzleHttp\\Client as HttpClient;\n"
+    "function handler() { new HttpClient(); }\n",
+    "<?php\nnamespace App;\nfunction handler() { new \\GuzzleHttp\\Client(); }\n",
+])
+def test_packagist_calls_follow_composer_psr4_and_import_aliases(tmp_path, source):
+    repo = _composer_repo(tmp_path, source)
+
+    calls, skips, uncertain, recognized = _packagist_imported_packages(
+        repo, {"guzzlehttp/guzzle"}
+    )
+
+    assert not skips
+    assert not uncertain
+    assert recognized == {"guzzlehttp/guzzle"}
+    assert calls == [{
+        "file": "Handler.php", "caller": "handler", "line": 4 if "use " in source else 3,
+        "package": "guzzlehttp/guzzle",
+    }]
+
+
+def test_packagist_overlapping_composer_autoload_prefixes_stay_unknown(tmp_path):
+    (tmp_path / "composer.lock").write_text(
+        '{"packages":['
+        '{"name":"vendor/one","version":"1.0.0","autoload":{"psr-4":{"Vendor\\\\":"src/"}}},'
+        '{"name":"vendor/two","version":"1.0.0","autoload":{"psr-4":{"Vendor\\\\":"src/"}}}'
+        ']}',
+        encoding="utf-8",
+    )
+    (tmp_path / "Handler.php").write_text(
+        "<?php\nnamespace App;\nuse Vendor\\Client;\nfunction handler() { new Client(); }\n",
+        encoding="utf-8",
+    )
+
+    calls, skips, uncertain, recognized = _packagist_imported_packages(
+        tmp_path, {"vendor/one", "vendor/two"}
+    )
+
+    assert not skips
+    assert calls == []
+    assert recognized == set()
+    assert uncertain == {"vendor/one", "vendor/two"}
+
+
+def test_packagist_psr0_class_prefix_is_followed(tmp_path):
+    (tmp_path / "composer.lock").write_text(
+        '{"packages":[{"name":"legacy/pkg","version":"1.0.0",'
+        '"autoload":{"psr-0":{"Legacy_":"src/"}}}]}',
+        encoding="utf-8",
+    )
+    (tmp_path / "Handler.php").write_text(
+        "<?php\nfunction handler() { new Legacy_Client(); }\n",
+        encoding="utf-8",
+    )
+
+    calls, skips, uncertain, recognized = _packagist_imported_packages(
+        tmp_path, {"legacy/pkg"}
+    )
+
+    assert not skips
+    assert not uncertain
+    assert recognized == {"legacy/pkg"}
+    assert calls == [{
+        "file": "Handler.php", "caller": "handler", "line": 2,
+        "package": "legacy/pkg",
+    }]
+
+
+def test_packagist_same_alias_in_multiple_php_namespaces_stays_unknown(tmp_path):
+    (tmp_path / "composer.lock").write_text(
+        '{"packages":['
+        '{"name":"guzzlehttp/guzzle","version":"7.9.0",'
+        '"autoload":{"psr-4":{"GuzzleHttp\\\\":"src/"}}},'
+        '{"name":"symfony/http-foundation","version":"7.0.0",'
+        '"autoload":{"psr-4":{"Symfony\\\\Component\\\\HttpFoundation\\\\":"src/"}}}'
+        ']}',
+        encoding="utf-8",
+    )
+    (tmp_path / "Handler.php").write_text(
+        "<?php\nnamespace First { use GuzzleHttp\\Client; function handler() { new Client(); } }\n"
+        "namespace Second { use Symfony\\Component\\HttpFoundation\\Client; function other() { new Client(); } }\n",
+        encoding="utf-8",
+    )
+
+    calls, skips, uncertain, recognized = _packagist_imported_packages(
+        tmp_path, {"guzzlehttp/guzzle", "symfony/http-foundation"}
+    )
+
+    assert not skips
+    assert calls == []
+    assert recognized == {"guzzlehttp/guzzle", "symfony/http-foundation"}
+    assert uncertain == {"guzzlehttp/guzzle", "symfony/http-foundation"}
+
+
+def test_packagist_route_reachability_retains_advisory_finding(tmp_path):
+    repo = _composer_repo(
+        tmp_path,
+        "<?php\nnamespace App;\nuse GuzzleHttp\\Client;\n"
+        "function handler() { new Client(); }\n",
+    )
+    result = {"findings": [{"ecosystem": "Packagist", "package": "guzzlehttp/guzzle", "advisory_id": "GHSA-test"}]}
+
+    annotate_sca_reachability(
+        result, repo, CallGraph(),
+        [{"file": "Handler.php", "handler": "handler", "path": "/items"}],
+    )
+
+    assert len(result["findings"]) == 1
+    assert result["findings"][0]["reachability"]["status"] == "package_call_reachable"
+    assert result["findings"][0]["reachability"]["calls"] == [{"path": "Handler.php", "line": 4}]
 
 
 def test_nuget_advisory_gets_native_route_reachability_without_suppression(tmp_path):
