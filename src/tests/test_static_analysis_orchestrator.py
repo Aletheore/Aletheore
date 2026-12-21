@@ -73,6 +73,7 @@ def test_internal_graph_candidate_merges_with_semgrep_in_either_order():
             "flow_hops": graph["flow_hops"],
             "guard": graph["guard"],
         }]
+        assert finding["guard"] == graph["guard"]
 
 
 def test_cross_engine_dedup_keeps_distinct_locations_and_cwes():

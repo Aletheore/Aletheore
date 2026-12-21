@@ -94,7 +94,8 @@ def test_static_analysis_shows_tier_counts_and_folds_hints():
     diff["static_analysis"] = {
         "new": [
             {"confidence": "HIGH", "path": "app.py", "line": 12,
-             "rule_id": "python.sql-injection", "message": "Request data reaches SQL execution."},
+             "rule_id": "python.sql-injection", "message": "Request data reaches SQL execution.",
+             "guard": {"status": "unguarded"}},
             {"severity": "critical", "path": "auth.py", "line": 7,
              "rule_id": "auth.signature-check", "message": "Signature validation is disabled."},
             {"hint": True, "confidence": "LOW", "path": "tests/test_app.py", "line": 4,
@@ -108,6 +109,7 @@ def test_static_analysis_shows_tier_counts_and_folds_hints():
 
     assert "New findings: HIGH 2 · MEDIUM 0 · INFO 1" in body
     assert "`app.py:12`" in body
+    assert "Guard: unguarded" in body
     assert "**HIGH** `auth.py:7`" in body
     assert '<details><summary>1 INFO hint(s) (collapsed)</summary>' in body
     assert "`tests/test_app.py:4`" in body
