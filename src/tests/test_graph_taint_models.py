@@ -87,6 +87,7 @@ def test_html_sanitizer_model_is_exact_and_language_scoped():
     assert is_html_sanitizer("rust", "html_escape::encode_text")
     assert is_html_sanitizer("rust", "ammonia::clean")
     assert is_html_sanitizer("kotlin", "Jsoup.clean")
+    assert is_html_sanitizer("swift", "SwiftSoup.clean")
 
 
 @pytest.mark.parametrize("name", ["is_relative_to", "commonpath"])

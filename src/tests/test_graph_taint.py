@@ -2912,6 +2912,41 @@ def _swift_repo(tmp_path: Path, handler: str, helper: str) -> Path:
     return tmp_path
 
 
+def test_swift_graph_taint_follows_route_parameter_to_cross_file_webkit_html(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(value: String) { Db.render(value: value) } }\n',
+        'class Db { static func render(value: String) { webView.loadHTMLString(value, baseURL: nil) } }\n',
+    )
+
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/render/{value}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "swift-graph-cross-file-reflected-xss"
+    assert finding["cwe"] == ["CWE-79"]
+    assert finding["path"] == "Db.swift"
+
+
+def test_swift_graph_taint_keeps_swiftsoup_clean_webkit_html_quiet(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(value: String) { Db.render(value: value) } }\n',
+        'class Db { static func render(value: String) { let safe = try? SwiftSoup.clean(value); webView.loadHTMLString(safe ?? "", baseURL: nil) } }\n',
+    )
+
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/render/{value}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
 def test_swift_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     repo = _swift_repo(
         tmp_path,
@@ -3083,6 +3118,22 @@ def test_swift_graph_taint_is_integrated_into_route_dataflow(tmp_path):
     finding, = evidence["findings"]
     assert finding["rule_id"] == "swift-graph-cross-file-sql-injection"
     assert evidence["dataflow_paths"][0]["category"] == "request-input-to-sql"
+
+
+def test_swift_graph_xss_is_integrated_into_route_dataflow(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(value: String) { Db.render(value: value) } }\n',
+        'class Db { static func render(value: String) { webView.loadHTMLString(value, baseURL: nil) } }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/render/{value}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["swift"]))
+
+    assert evidence["findings"][0]["rule_id"] == "swift-graph-cross-file-reflected-xss"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-xss"
 
 
 def test_swift_native_path_flow_is_mapped_into_cli_dataflow(tmp_path):

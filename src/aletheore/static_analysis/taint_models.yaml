@@ -1213,6 +1213,7 @@ runtime_models:
     kitura: ['\brequest\s*\.\s*(?:queryParameters|urlParameters|body)\b']
     vapor: ['\b(?:req|request)\s*\.\s*(?:query|parameters|content)\b']
     path-sanitizers: [lastPathComponent]
+    html-sanitizers: [SwiftSoup.clean]
   c_cpp:
     common:
       - '\b(?:getenv|secure_getenv|read|pread|recv|recvfrom|fgets|fread|gets|scanf|fscanf)\s*\('
