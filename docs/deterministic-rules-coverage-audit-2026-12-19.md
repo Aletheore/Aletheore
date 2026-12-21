@@ -3683,3 +3683,12 @@ symbol or prove that a reachable package call triggers it.
   shared graph/Semgrep taint-model tests pass (**53 passed**); and the live
   deterministic fixture test passes (**1 passed**). Broader held-out LDAP
   precision remains unmeasured.
+
+### Detect explicit C# XML resolver enablement (2026-12-21)
+
+- The C# XML entity rule now also detects assigning an `XmlUrlResolver` to
+  parser settings, in addition to enabling DTD parsing. A null resolver and
+  prohibited DTD controls remain quiet in the fixture.
+- The live Semgrep deterministic fixture run passes (**1 passed**). This is
+  configuration-pattern coverage; XML parser wrappers and held-out XXE
+  precision remain open.
