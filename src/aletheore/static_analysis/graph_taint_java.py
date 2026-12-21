@@ -26,7 +26,7 @@ from aletheore.static_analysis.graph_taint import (
     _walk,
 )
 from aletheore.static_analysis.graph_taint_models import (
-    is_html_sanitizer, is_numeric_sanitizer, is_path_sanitizer, request_source_text,
+    is_html_sanitizer, is_ldap_filter_sanitizer, is_numeric_sanitizer, is_path_sanitizer, request_source_text,
 )
 
 _JAVA_FUNCTIONS = {"method_declaration", "constructor_declaration"}
@@ -431,6 +431,55 @@ def _java_jndi_sink(function: _Function, call, tainted: set[str]) -> bool:
     )
 
 
+def _java_ldap_is_sanitized(node, source: bytes) -> bool:
+    if node is None or node.type != "method_invocation":
+        return False
+    receiver = _text(source, node.child_by_field_name("object"))
+    name = _text(source, node.child_by_field_name("name"))
+    return is_ldap_filter_sanitizer(
+        "java", f"{receiver}.{name}" if receiver else name,
+    )
+
+
+def _java_ldap_tainted_names_at(function: _Function, seeds: set[str], before_byte: int) -> set[str]:
+    names = set(seeds)
+    for assignment in function.assignments:
+        if assignment.start_byte >= before_byte:
+            break
+        declarators = [assignment] if assignment.type == "assignment_expression" else [
+            item for item in _walk(assignment) if item.type == "variable_declarator"
+        ]
+        for item in declarators:
+            left = item.child_by_field_name("left") if item.type == "assignment_expression" else item.child_by_field_name("name")
+            right = item.child_by_field_name("right") if item.type == "assignment_expression" else item.child_by_field_name("value")
+            name = _taint_binding_name(left, function.source) if left is not None else None
+            if name is None or right is None:
+                continue
+            if _java_ldap_is_sanitized(right, function.source):
+                names.discard(name)
+            elif _java_is_source(right, function.source) or _contains_identifier(right, function.source, names):
+                names.add(name)
+            else:
+                names.discard(name)
+    return names
+
+
+def _java_ldap_sink(function: _Function, call, tainted: set[str]) -> bool:
+    if call.type != "method_invocation" or _java_call_name(call, function.source).casefold() != "search":
+        return False
+    receiver = _text(function.source, call.child_by_field_name("object")).casefold()
+    if not any(name in receiver for name in ("context", "dircontext", "ldaptemplate")):
+        return False
+    arguments = _java_arguments(call, function.source)
+    if len(arguments) < 2:
+        return False
+    filter_expression = arguments[1]
+    return not _java_ldap_is_sanitized(filter_expression, function.source) and (
+        _java_is_source(filter_expression, function.source)
+        or _contains_identifier(filter_expression, function.source, tainted)
+    )
+
+
 def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, endpoints: list[dict]) -> tuple[list[dict], list[dict]]:
     if call_graph is None:
         return [], [{"reason": "Aletheore call graph is unavailable for Java graph-taint analysis"}]
@@ -494,7 +543,9 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     redirect_flow = _java_open_redirect_sink(current, sink, names)
                     template_flow = _java_template_sink(current, sink, names)
                     jndi_flow = _java_jndi_sink(current, sink, names)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow and not jndi_flow:
+                    ldap_names = _java_ldap_tainted_names_at(current, set(seed_names), sink.start_byte)
+                    ldap_flow = _java_ldap_sink(current, sink, ldap_names)
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow and not jndi_flow and not ldap_flow:
                         continue
                     line = sink.start_point[0] + 1
                     rule_id = (
@@ -505,6 +556,7 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         "java-graph-cross-file-open-redirect" if redirect_flow else
                         "java-graph-cross-file-template-injection" if template_flow else
                         "java-graph-cross-file-jndi-injection" if jndi_flow else
+                        "java-graph-cross-file-ldap-injection" if ldap_flow else
                         "java-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, line, root.path, source_line, rule_id)
@@ -521,10 +573,11 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                             if xss_flow else "Request input may reach an HTTP redirect destination through a resolved cross-file call path"
                             if redirect_flow else "Request input may reach dynamic template source through a resolved cross-file call path"
                             if template_flow else "Request input may reach a JNDI lookup name through a resolved cross-file call path"
-                            if jndi_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                            if jndi_flow else "Request input may reach an LDAP search filter through a resolved cross-file call path"
+                            if ldap_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-90" if jndi_flow else "CWE-89"],
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-90" if jndi_flow or ldap_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "message": (
@@ -535,7 +588,8 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                             if xss_flow else "Request-derived Java input reaches an HTTP redirect destination through Aletheore's resolved cross-file call graph; accept only local paths or validate against an explicit origin allowlist."
                             if redirect_flow else "Request-derived Java input reaches dynamic template source through Aletheore's resolved cross-file call graph; keep template source static and pass untrusted values as context data."
                             if template_flow else "Request-derived Java input reaches a JNDI lookup name through Aletheore's resolved cross-file call graph; resolve only server-owned names or allowlisted identifiers."
-                            if jndi_flow else "Request-derived Java input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters."
+                            if jndi_flow else "Request-derived Java input reaches an LDAP search filter through Aletheore's resolved cross-file call graph; escape assertion values and keep filter structure server-controlled."
+                            if ldap_flow else "Request-derived Java input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters."
                         ),
                         "flow_source": {"file": root.path, "line": source_line}, "flow_hops": list(hops),
                     })

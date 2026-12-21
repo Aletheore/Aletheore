@@ -23,7 +23,7 @@ def test_high_traffic_security_rules_use_shared_source_sanitizer_models():
         "cpp-ldap-injection": ("cpp.command_line_environment",),
         "csharp-ldap-injection": ("csharp.aspnet_request",),
         "go-ldap-injection": ("go.net_http_request_fields",),
-        "jvm-ldap-injection": ("java.servlet_request_fields",),
+        "jvm-ldap-injection": ("java.servlet_request_fields", "java.ldap_filter_escape"),
         "php-ldap-injection": ("php.web_request_fields",),
         "python-ldap-injection": (
             "python.flask_request", "python.django_request", "python.fastapi_request",

@@ -1607,6 +1607,72 @@ def test_java_graph_follows_route_input_to_cross_file_jndi_lookup_and_cli_flow(t
     assert path["category"] == "request-input-to-jndi-injection"
 
 
+def test_java_graph_follows_route_input_to_cross_file_ldap_filter(tmp_path):
+    (tmp_path / "Handler.java").write_text(
+        "class Handler { SearchService service; void handle(HttpServletRequest request) { "
+        'service.search(request.getParameter("uid")); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "SearchService.java").write_text(
+        "class SearchService { DirContext context; void search(String filter) { "
+        'context.search("dc=example", filter, new SearchControls()); } }\n',
+        encoding="utf-8",
+    )
+    endpoint = [{"file": "Handler.java", "handler": "Handler.handle", "path": "/users"}]
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]), endpoint
+    )
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "java-graph-cross-file-ldap-injection"]
+    assert finding["cwe"] == ["CWE-90"]
+    assert finding["path"] == "SearchService.java"
+
+
+def test_java_graph_keeps_parameterized_ldap_filter_quiet(tmp_path):
+    (tmp_path / "Handler.java").write_text(
+        "class Handler { SearchService service; void handle(HttpServletRequest request) { "
+        'service.search(request.getParameter("uid")); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "SearchService.java").write_text(
+        "class SearchService { DirContext context; void search(String uid) { "
+        'context.search("dc=example", "(uid={0})", new Object[] { uid }, new SearchControls()); } }\n',
+        encoding="utf-8",
+    )
+    endpoint = [{"file": "Handler.java", "handler": "Handler.handle", "path": "/users"}]
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]), endpoint
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_java_graph_keeps_ldap_filter_encoder_assignment_quiet(tmp_path):
+    (tmp_path / "Handler.java").write_text(
+        "class Handler { SearchService service; void handle(HttpServletRequest request) { "
+        'service.search(request.getParameter("uid")); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "SearchService.java").write_text(
+        "class SearchService { DirContext context; void search(String uid) { "
+        "String safe = LdapEncoder.filterEncode(uid); "
+        'context.search("dc=example", "(uid=" + safe + ")", new SearchControls()); } }\n',
+        encoding="utf-8",
+    )
+    endpoint = [{"file": "Handler.java", "handler": "Handler.handle", "path": "/users"}]
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]), endpoint
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
 def test_java_graph_keeps_server_owned_jndi_name_quiet(tmp_path):
     (tmp_path / "Controller.java").write_text(
         'class Controller { void handler(String ignored) { Registry.resolve(); } }\n', encoding="utf-8"

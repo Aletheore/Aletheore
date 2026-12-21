@@ -3670,3 +3670,16 @@ symbol or prove that a reachable package call triggers it.
   suite passes (**60 passed**), and Ruff passes. Conditional imports, indirect
   dispatch, and advisory-vulnerable-symbol proof remain outside this direct
   package-call model.
+
+### Add Java graph LDAP filter flows and sanitizer semantics (2026-12-21)
+
+- Java native graph taint now follows request-derived filter text across a
+  resolved call into `DirContext.search`. It keeps the common parameterized
+  `search(base, "(uid={0})", values, controls)` overload quiet and recognizes
+  Spring LDAP `LdapEncoder.filterEncode` for local sanitizer assignments.
+- The same sanitizer is registered in the shared Semgrep taint model and used
+  by the JVM LDAP rule. A Semgrep fixture covers both a tainted filter and an
+  encoded assertion value. The Java graph-taint suite passes (**314 passed**);
+  shared graph/Semgrep taint-model tests pass (**53 passed**); and the live
+  deterministic fixture test passes (**1 passed**). Broader held-out LDAP
+  precision remains unmeasured.
