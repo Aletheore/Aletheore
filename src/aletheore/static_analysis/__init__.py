@@ -278,6 +278,10 @@ def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
                 "Aletheore proved that the copied ASCII string literal exceeds the fixed local array capacity"
             )
         evidence = primary.setdefault("corroborating_evidence", [])
+        if isinstance(candidate.get("guard"), dict):
+            # Keep the summary available to normalized finding consumers
+            # (dashboard, JSON and PR comments) as well as detailed evidence.
+            primary.setdefault("guard", candidate["guard"])
         if isinstance(evidence, list):
             evidence.append({
                 "tool": candidate.get("tool"),
@@ -287,6 +291,7 @@ def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
                 **({"request_input_flow": True} if candidate.get("request_input_flow") is True else {}),
                 "flow_source": candidate.get("flow_source"),
                 "flow_hops": candidate.get("flow_hops", []),
+                **({"guard": candidate["guard"]} if isinstance(candidate.get("guard"), dict) else {}),
                 **({"proof": candidate["proof"]} if isinstance(candidate.get("proof"), dict) else {}),
             })
     return merged

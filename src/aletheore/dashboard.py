@@ -1748,9 +1748,10 @@ function renderStaticAnalysis(data) {
   );
   el.innerHTML = notice + sorted.map(f => {
     const highSeverity = f.severity === 'blocker' || f.severity === 'critical';
+    const guard = f.guard && typeof f.guard.status === 'string' ? ' · Guard: ' + escapeHtml(f.guard.status) : '';
     return '<div class="tool-row' + (highSeverity && f.hint !== true ? ' sa-severity-high' : '') + '"><span class="tool-name">' +
       escapeHtml(f.path) + ':' + f.line + '</span> - ' + escapeHtml(f.message) +
-      '<div class="tool-detail">' + (f.hint === true ? 'Review hint' : escapeHtml(f.type) + ', ' + escapeHtml(f.severity)) + '</div></div>';
+      '<div class="tool-detail">' + (f.hint === true ? 'Review hint' : escapeHtml(f.type) + ', ' + escapeHtml(f.severity)) + guard + '</div></div>';
   }).join('');
 }
 

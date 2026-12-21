@@ -14,12 +14,12 @@
 `guard.status`:
 
 | status | meaning |
-|---|---|
+| --- | --- |
 | `proven` | every tainted value at the sink has a strong protecting check on all paths |
 | `unguarded` | a path reaches the sink with no check, a non-dominating check, or an overwritten value |
 | `unknown` | the graph cannot prove safety: weak checks only, by-reference/closure escapes, unmodelled constructs, unreachable sink, unresolved call on the path |
 
-Each entry in `guard.checks` has `line`, `expression`, `kind`, `assurance`, `validates`, `aliases`, `passes_when`, `dominates_sink` (`yes`/`no`/`unknown`), `reason`, and `file`/`function` when the check is in a caller.
+Each entry in `guard.checks` has `line`, `expression`, `kind`, `assurance`, `validates`, `aliases`, `passes_when`, `dominates_sink` (`yes`/`no`/`unknown`), `reason`, and `file`/`function` when the check is in a caller. Numeric and character-set checks do not prove SSRF safety: a digits-only or alphanumeric host can still resolve to a sensitive address. Unknown (`generic`) sink classes also stay unproven because no sanitizer-to-sink relationship is known.
 
 ## Using it
 

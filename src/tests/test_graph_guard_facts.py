@@ -303,6 +303,36 @@ def test_isnan_negation_semantics():
     assert guard("javascript", wrong, "f", "run", {"x"}).status == "unguarded"
 
 
+def test_number_isnan_does_not_prove_numeric_input():
+    code = "function f(x) { if (Number.isNaN(x)) { return; } run(x); }\nfunction run(v) {}\n"
+    assert guard("javascript", code, "f", "run", {"x"}).status == "unguarded"
+
+
+def test_shadowed_global_isnan_does_not_prove_numeric_input():
+    cases = [
+        "function isNaN(value) { return false; }\n",
+        "const {isNaN} = {isNaN: () => false};\n",
+        "globalThis.isNaN = () => false;\n",
+    ]
+    for declaration in cases:
+        code = declaration + "function f(x) { if (isNaN(x)) return; run(x); }\nfunction run(v) {}\n"
+        assert guard("javascript", code, "f", "run", {"x"}).status == "unguarded", declaration
+
+
+@pytest.mark.parametrize("check", [
+    "if (!Number.isInteger(x)) return;",
+    "if (!validator.isAlphanumeric(x)) return;",
+])
+def test_numeric_and_charset_guards_do_not_prove_ssrf_safe(check):
+    code = f"function f(x) {{ {check} run(x); }}\nfunction run(v) {{}}\n"
+    assert guard("javascript", code, "f", "run", {"x"}, "ssrf").status == "unguarded"
+
+
+def test_validators_do_not_prove_unknown_generic_sink_safe():
+    code = "function f(x) { if (!Number.isInteger(x)) return; run(x); }\nfunction run(v) {}\n"
+    assert guard("javascript", code, "f", "run", {"x"}, "generic").status == "unguarded"
+
+
 # ---------------------------------------------------------------------------- conversions, try, switch
 
 def test_python_try_conversion_with_exiting_handler_validates_the_value():
