@@ -272,6 +272,7 @@ class GuardAnalysis:
         self._js_process_shadowed = (
             language == "javascript" and self._js_global_binding_is_shadowed("process")
         )
+        self._go_panic_shadowed = language == "go" and self._go_builtin_binding_is_shadowed("panic")
 
     # -- ids -------------------------------------------------------------------
 
@@ -430,6 +431,8 @@ class GuardAnalysis:
                 name, receiver = self.adapter.call_parts(call, self.source)
             qualified = (_text(self.source, receiver) + "." + name) if receiver is not None else name
             if self.language == "javascript" and qualified == "process.exit" and self._js_process_shadowed:
+                return False
+            if self.language == "go" and name == "panic" and self._go_panic_shadowed:
                 return False
             return name in self._exit_calls or qualified in self._exit_calls
         if call.type in {"exit_statement", "die_statement"}:
@@ -1082,6 +1085,29 @@ class GuardAnalysis:
                     return True
             elif candidate.type in {"import_specifier", "import_clause"}:
                 if any(_text(self.source, child) == name for child in _walk(candidate)):
+                    return True
+        return False
+
+    def _go_builtin_binding_is_shadowed(self, name: str) -> bool:
+        """Refuse Go builtin models when the file declares the same identifier."""
+        root = self.function.node
+        while root.parent is not None:
+            root = root.parent
+        for candidate in _walk(root):
+            if candidate.type in {"parameter_declaration", "function_declaration", "method_declaration"}:
+                declared = candidate.child_by_field_name("name")
+                if declared is not None and _text(self.source, declared) == name:
+                    return True
+            elif candidate.type in {"short_var_declaration", "var_spec", "const_spec"}:
+                declared = candidate.child_by_field_name("left") or candidate.child_by_field_name("name")
+                if declared is not None and any(
+                    child.type == "identifier" and _text(self.source, child) == name
+                    for child in _walk(declared)
+                ):
+                    return True
+            elif candidate.type == "import_spec":
+                alias = candidate.child_by_field_name("name")
+                if alias is not None and _text(self.source, alias) == name:
                     return True
         return False
 

@@ -490,6 +490,24 @@ def test_javascript_shadowed_process_exit_does_not_stop_the_current_path(shadow)
     assert fact.status == "unguarded", fact.to_dict()
 
 
+def test_go_builtin_panic_stops_the_current_path():
+    code = ('package a\nimport "regexp"\nfunc f(x string) { if !regexp.MustCompile("^[0-9]+$").MatchString(x) { panic("invalid") }; run(x) }\n'
+            "func run(v string) {}\n")
+    fact = guard("go", code, "f", "run", {"x"})
+    assert fact.status == "proven", fact.to_dict()
+
+
+@pytest.mark.parametrize("shadow", [
+    'func f(x string, panic func(any)) { if !regexp.MustCompile("^[0-9]+$").MatchString(x) { panic("invalid") }; run(x) }',
+    'func f(x string) { panic := func(any) {}; if !regexp.MustCompile("^[0-9]+$").MatchString(x) { panic("invalid") }; run(x) }',
+    'func panic(string) {}\nfunc f(x string) { if !regexp.MustCompile("^[0-9]+$").MatchString(x) { panic("invalid") }; run(x) }',
+])
+def test_shadowed_go_panic_does_not_stop_the_current_path(shadow):
+    code = 'package a\nimport "regexp"\n' + shadow + "\nfunc run(v string) {}\n"
+    fact = guard("go", code, "f", "run", {"x"})
+    assert fact.status == "unguarded", fact.to_dict()
+
+
 @pytest.mark.parametrize("flags", ["m", "gm", "my"])
 def test_javascript_multiline_or_stateful_regex_flags_are_not_strong_guards(flags):
     code = (f"function f(x) {{ if (!/^[0-9]+$/{flags}.test(x)) {{ return; }} run(x); }}\n"

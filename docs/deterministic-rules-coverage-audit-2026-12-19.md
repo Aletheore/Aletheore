@@ -4218,3 +4218,12 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   parameter/object-method forms, alongside the existing `sendStatus`, `.next()`
   and JavaScript regex-flag guard cases. The guard-fact suite passes
   (**204 passed**); Ruff and `git diff --check` pass.
+
+### Go guard proofs with a shadowed panic binding (2026-12-21)
+
+- Go's built-in `panic` still ends a path, but a same-file parameter, local,
+  package function, or import binding named `panic` is treated as an ordinary
+  call. Positive and negative cases cover the built-in, a function parameter,
+  local function value, and same-package function declaration. The guard-fact
+  suite passes (**208 passed**);
+  Ruff and `git diff --check` pass.
