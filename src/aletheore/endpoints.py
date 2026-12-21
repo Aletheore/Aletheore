@@ -2,7 +2,7 @@ import ast
 import json
 import re
 from .auth_resolver import AuthResolver
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from tree_sitter import Node, Parser
 
@@ -8207,7 +8207,7 @@ def _spring_security_rules(text: str) -> list[tuple[set[str] | None, list[re.Pat
         if ignoring_args is not None:
             required = False
         elif verdict == "denyAll":
-            continue
+            required = None   # nobody gets in: not an authentication requirement, but it still ends the first-match search
         else:
             required = verdict in _SPRING_REQUIRES
         rules.append((methods, patterns, required, " ".join(match.group(0).split())[:120], ignoring_args is not None))
@@ -8240,6 +8240,8 @@ def _enrich_spring_security_config(endpoints: list[dict], repo_path: Path, sourc
                 continue
             if patterns is not None and not any(p.match(route) for p in patterns):
                 continue
+            if required is None:
+                break   # a denyAll rule matched first: a later permitAll for the same path never applies
             endpoint["auth"] = {"evidence": [source], "source": "Spring Security request rule", "required": required}
             break
 
@@ -9148,7 +9150,13 @@ def _add_extra_framework_routes(endpoints: list[dict], repo_path: Path, source_p
     routers), added unless another extractor already listed the same method, path and file."""
     seen = {(e.get("method"), str(e.get("path", "")).rstrip("/"), e.get("file")) for e in endpoints}
     # the default `controller/action` route of a Yii2 action is only the answer when the application lists no URL rules of its own
-    yii_rules = any(str(e.get("framework", "")).startswith("yii") for e in endpoints)
+    # (per application: a repository can hold several, and only the one that lists rules loses its default routes)
+    def yii_app(rel: str) -> str:
+        parts = PurePosixPath(str(rel)).parts
+        cut = next((i for i, part in enumerate(parts) if part in ("controllers", "config", "modules", "commands")), max(len(parts) - 1, 0))
+        return "/".join(parts[:cut])
+
+    yii_rule_apps = {yii_app(e.get("file", "")) for e in endpoints if str(e.get("framework", "")).startswith("yii")}
     # `server/api/x.get.ts` is a route only in a Nitro (or h3) project; Nuxt projects are listed by their own rule
     nitro_repo = any(
         p.name.startswith("nitro.config") or (p.name == "package.json" and re.search(rb'"(?:nitropack|nitro|h3)"', read_bytes_or_none(p) or b""))
@@ -9168,7 +9176,7 @@ def _add_extra_framework_routes(endpoints: list[dict], repo_path: Path, source_p
         rel = _rel(repo_path, path)
         for entry in extract_extra_routes(data.decode(errors="replace"), rel, path.suffix):
             key = (entry["method"], entry["path"].rstrip("/"), entry["file"])
-            if key in seen or (yii_rules and entry["framework"] == "yii2") or (entry["framework"] == "nitro" and not nitro_repo):
+            if key in seen or (entry["framework"] == "yii2" and yii_app(entry["file"]) in yii_rule_apps) or (entry["framework"] == "nitro" and not nitro_repo):
                 continue
             seen.add(key)
             endpoints.append(entry)
@@ -9219,8 +9227,11 @@ def _refine_extra_framework_routes(endpoints: list[dict], repo_path: Path, sourc
             decl = re.search(r"\bclass\s+" + re.escape(str(endpoint["handler"])) + r"\b", text)
             guard = re.search(r"@AuthorizeInstantiation\(([^)]*)\)\s*(?:@\w+(?:\([^)]*\))?\s*)*(?:public\s+|final\s+|abstract\s+)*$", text[max(0, decl.start() - 400): decl.start()].rstrip() + "") if decl else None
             if not guard and decl:
-                head = text[max(0, decl.start() - 400): decl.start()]
-                guard = re.search(r"@AuthorizeInstantiation\(([^)]*)\)", head)
+                # Only the unbroken run of annotations written directly above this class: one on an earlier class, or on an
+                # unrelated statement, is separated from it by that class's body or a semicolon and is not ours.
+                tail = text[max(0, decl.start() - 600): decl.start()].rstrip()
+                run = re.search(r"(?:@\w+(?:\((?:[^()]|\([^()]*\))*\))?\s*)+(?:(?:public|final|abstract)\s*)*$", tail)
+                guard = re.search(r"@AuthorizeInstantiation\(([^)]*)\)", run.group(0)) if run else None
             if guard:
                 endpoint["auth"] = {"evidence": [f"{endpoint['handler']}: @AuthorizeInstantiation({guard.group(1).strip()[:40]})"], "source": "Wicket authorization annotation", "required": True}
     # Hertz serves the Gin-shaped `h.GET("/x", handler)`; label the routes from files that import it

@@ -17,15 +17,21 @@ from aletheore.endpoints import map_api_endpoints  # noqa: E402
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--repos", default=str(Path.home() / "dev" / "endpoint-audit-repos"))
+    ap.add_argument("--max-missed", type=int, default=0, help="routes the scanner may abstain on before the run fails (default 0)")
     args = ap.parse_args()
     labels = json.loads((HERE / "labels.json").read_text())["labels"]
+    absent_repos = sorted({label["repo"] for label in labels if not (Path(args.repos) / label["repo"]).exists()})
+    if absent_repos:
+        # A repository that is not cloned would score every one of its routes "absent" and hide a broken reader behind a clean exit.
+        print(f"cannot score: {len(absent_repos)} labelled repositories are not under {args.repos}: {', '.join(absent_repos)}", file=sys.stderr)
+        return 2
     scans: dict[str, list[dict]] = {}
     tally = {"correct": 0, "wrong": 0, "missed": 0, "absent": 0}
     for label in labels:
         repo = label["repo"]
         if repo not in scans:
             path = Path(args.repos) / repo
-            scans[repo] = map_api_endpoints(path)["endpoints"] if path.exists() else []
+            scans[repo] = map_api_endpoints(path)["endpoints"]
         hits = [e for e in scans[repo] if e["framework"] == label["framework"] and e["method"] == label["method"]
                 and e["path"].rstrip("/") == (label["path"].rstrip("/") or "") and (not label.get("file") or label["file"] in e["file"])]
         if not hits:
@@ -41,7 +47,8 @@ def main() -> int:
     stated = tally["correct"] + tally["wrong"]
     print(f"\n{n} labelled routes: {tally['correct']} correct, {tally['wrong']} wrong, {tally['missed']} missed, {tally['absent']} absent")
     print(f"verdict accuracy {tally['correct'] / n:.3f}; wrong claims {tally['wrong']}")
-    return 1 if tally["wrong"] else 0
+    # A wrong claim, a route that is no longer found, or more abstentions than allowed all mean the reader got worse.
+    return 1 if tally["wrong"] or tally["absent"] or tally["missed"] > args.max_missed else 0
 
 
 if __name__ == "__main__":

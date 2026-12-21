@@ -76,9 +76,9 @@ def _ruby_blocks(text: str) -> list[tuple[int, int, int]]:
             if raw.strip() == heredoc:
                 heredoc = None
             continue
+        doc = re.search(r"<<[~-]?(['\"]?)([A-Z_][A-Z0-9_]*)\1", raw)
         code = re.sub(r"\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'", '""', raw)
         code = re.sub(r"#.*$", "", code)
-        doc = re.search(r"<<[~-]?(['\"]?)([A-Z_][A-Z0-9_]*)\1", code)
         if doc:
             heredoc = doc.group(2)
         if re.match(r"^\s*end\b", code):
@@ -343,14 +343,24 @@ def armeria(text: str, rel: str) -> list[dict]:
     if "com.linecorp.armeria" not in text:
         return []
     out = []
-    prefix = re.search(r"@PathPrefix\(\s*\"([^\"]*)\"", text)
+    class_starts = [c.start() for c in re.finditer(r"^[ \t]*(?:(?:public|final|abstract|open|internal|data)\s+)*(?:class|object)\s+\w+", text, re.M)]
+
+    def prefix_at(offset: int) -> str:
+        """The @PathPrefix written above the class that holds this route: not the first one in the file."""
+        holder = max((c for c in class_starts if c <= offset), default=None)
+        if holder is None:
+            found = list(re.finditer(r"@PathPrefix\(\s*\"([^\"]*)\"", text[:offset]))
+            return found[-1].group(1) if found else ""
+        before = max((c for c in class_starts if c < holder), default=0)
+        found = list(re.finditer(r"@PathPrefix\(\s*\"([^\"]*)\"", text[before:holder]))
+        return found[-1].group(1) if found else ""
     class_decorators = re.findall(r"@Decorator\(\s*(\w+)(?:\.class|::class)", text[: text.find("class ")] if "class " in text else "")
     for m in re.finditer(r"@(Get|Post|Put|Delete|Patch|Head|Options)\(\s*(?:value\s*=\s*)?\"([^\"]*)\"", text):
         signature_end = re.search(r"\b(?:public|fun|private|protected)\b", text[m.end():])
         below = text[m.end(): m.end() + signature_end.start()] if signature_end else ""
         deco = re.findall(r"@Decorator\(\s*(\w+)(?:\.class|::class)", _above(text, m.start()) + text[m.start(): text.find("\n", m.start())] + below)
         names = list(dict.fromkeys([*class_decorators, *deco]))
-        out.append(_e("armeria", m.group(1).upper(), _join(prefix.group(1) if prefix else "", m.group(2)), rel, text, m.start(), middleware=names or None))
+        out.append(_e("armeria", m.group(1).upper(), _join(prefix_at(m.start()), m.group(2)), rel, text, m.start(), middleware=names or None))
     for m in re.finditer(r"\.service\(\s*\"(/[^\"]*)\"", text):
         tail = text[m.end(): text.find(";", m.end()) if text.find(";", m.end()) != -1 else m.end() + 300]
         guarded = re.search(r"AuthService\.(?:newDecorator|builder)|\.decorate\(\s*(?:AuthService|\w*Auth\w*)", tail)
@@ -446,7 +456,7 @@ def tapir(text: str, rel: str) -> list[dict]:
     if "sttp.tapir" not in text:
         return []
     out = []
-    secured_bases = {m.group(1) for m in re.finditer(r"\b(?:val|def|lazy val)\s+(\w+)\s*(?::[^=\n]+)?=\s*(?:\w+\s*\.\s*)*endpoint\b[^\n]*?\.(?:securityIn\((?=\s*(?:auth\.|[^)]{0,80}?(?i:bearer|basic|apikey|oauth2|authorization|x-api-key)))|auth\b)|\b(?:val|def)\s+(\w+)\s*=\s*endpoint[\s\S]{0,200}?\.securityIn\((?=\s*(?:auth\.|[^)]{0,80}?(?i:bearer|basic|apikey|oauth2|authorization|x-api-key)))", text)}
+    secured_bases = {m.group(1) or m.group(2) for m in re.finditer(r"\b(?:val|def|lazy val)\s+(\w+)\s*(?::[^=\n]+)?=\s*(?:\w+\s*\.\s*)*endpoint\b[^\n]*?\.(?:securityIn\((?=\s*(?:auth\.|[^)]{0,80}?(?i:bearer|basic|apikey|oauth2|authorization|x-api-key)))|auth\b)|\b(?:val|def)\s+(\w+)\s*=\s*endpoint[\s\S]{0,200}?\.securityIn\((?=\s*(?:auth\.|[^)]{0,80}?(?i:bearer|basic|apikey|oauth2|authorization|x-api-key)))", text)}
     secured_bases |= {m.group(1) for m in re.finditer(r"\b(?:val|def)\s+(\w+)\s*=\s*endpoint(?:\s*\.[^\n]*)*\n?(?:\s*\.[^\n]*\n?)*?\s*\.securityIn\((?=\s*(?:auth\.|[^)]{0,80}?(?i:bearer|basic|apikey|oauth2|authorization|x-api-key)))", text)}
     for m in re.finditer(r"\b(endpoint|\w+)((?:\s*\.\s*\w+(?:\[[^\]]*\])?(?:\([^()]*(?:\([^()]*\)[^()]*)*\))?)+)", text):
         base, chain = m.group(1), m.group(2)
@@ -563,7 +573,8 @@ def servicestack(text: str, rel: str) -> list[dict]:
     # a route written on a service class method also appears as a bare [Route] with no class right after
     seen = {(e["method"], e["path"]) for e in out}
     for m in re.finditer(r"\[Route\(\s*\"([^\"]+)\"(?:\s*,\s*\"([^\"]*)\")?([^\]]*)\)\]", text):
-        verbs = m.group(2) or ""
+        named = re.search(r"Verbs\s*=\s*\"([^\"]*)\"", m.group(3))
+        verbs = m.group(2) or (named.group(1) if named else "")
         for verb in (re.split(r"[,\s]+", verbs.strip()) if verbs.strip() else ["ANY"]):
             if (verb.upper(), m.group(1)) not in seen:
                 out.append(_e("servicestack", verb.upper(), m.group(1), rel, text, m.start()))
@@ -625,8 +636,13 @@ def fsharp_web(text: str, rel: str) -> list[dict]:
             out.append(_e(fw, verb, path, rel, text, pos, note=None if verb != "ANY" else "no verb filter on this route; it answers every verb",
                           auth=_auth(True, guard_name, "F# web combinator") if guard_name else None))
     if saturn:
-        guarded = re.search(r"\bpipe_through\s+\w*(?:auth|protected|secure)\w*|\brequiresAuthentication\b|\bplug\s+\w*[Aa]uth\w*", text)
+        router_starts = [r.start() for r in re.finditer(r"\brouter\s*\{", text)]
+        guard_re = re.compile(r"\bpipe_through\s+\w*(?:auth|protected|secure)\w*|\brequiresAuthentication\b|\bplug\s+\w*[Aa]uth\w*")
         for m in re.finditer(r"^[ \t]+(get|post|put|delete|patch)f?\s+\"(/[^\"]*)\"", text, re.M):
+            begin = max((x for x in router_starts if x <= m.start()), default=None)
+            end = min((x for x in router_starts if x > m.start()), default=len(text))
+            # Only the router block holding this route counts; a protected pipeline elsewhere in the file does not guard it.
+            guarded = guard_re.search(text[begin:end]) if begin is not None else guard_re.search(text)
             out.append(_e("saturn", m.group(1).upper(), re.sub(r"%[sdiucbOxXfFeEgG]", "{}", m.group(2)), rel, text, m.start(),
                           unresolved="forward" in text, note="a forward in this router adds a prefix elsewhere" if "forward" in text else None,
                           auth=_auth(True, guarded.group(0), "Saturn pipeline") if guarded else None))
@@ -638,13 +654,21 @@ def goa(text: str, rel: str) -> list[dict]:
     if "goa.design" not in text:
         return []
     out = []
-    first_method = text.find("Method(")
-    head = text[: first_method if first_method != -1 else len(text)]
-    prefix = re.findall(r"\bPath\(\s*\"([^\"]*)\"\s*\)", head)
-    service_secured = bool(re.search(r"\bSecurity\(", head)) and not re.search(r"\bNoSecurity\(", head)
+    service_starts = [m.start() for m in re.finditer(r"\bService\(", text)] or [0]
+
+    def service_head(offset: int) -> str:
+        """The part of the service holding this method that comes before its first Method(): its Path and Security."""
+        begin = max((x for x in service_starts if x <= offset), default=service_starts[0])
+        first = text.find("Method(", begin)
+        return text[begin: first if first != -1 else len(text)]
     starts = [m.start() for m in re.finditer(r"\bMethod\(", text)] + [len(text)]
     for i in range(len(starts) - 1):
-        block = text[starts[i]: starts[i + 1]]
+        # A method ends where the next method or the next service begins: a later service's Security() is not this method's.
+        block_end = min([starts[i + 1], *(x for x in service_starts if x > starts[i])])
+        block = text[starts[i]: block_end]
+        head = service_head(starts[i])
+        prefix = re.findall(r"\bPath\(\s*\"([^\"]*)\"\s*\)", head)
+        service_secured = bool(re.search(r"\bSecurity\(", head)) and not re.search(r"\bNoSecurity\(", head)
         method_secured = re.search(r"\bSecurity\(", block)
         none_sec = re.search(r"\bNoSecurity\(", block)
         secured = False if none_sec else True if (method_secured or service_secured) else None
@@ -728,7 +752,7 @@ def rust_verbs(text: str, rel: str) -> list[dict]:
                     mounts.append((u.group(1), u.start(), u.group(2)))
                     continue
                 body = _rust_guard_names(text, u.group(2))
-                if body and (classify_body(u.group(2), body) or re.search(r"\.redirect\(\s*\"/?(?:login|signin|sign-in|auth)", body)):
+                if body and (classify_body(u.group(2), body) or re.search(r"\.redirect\(\s*\"/?(?:login|signin|sign-in|auth)(?![\w])", body)):
                     guards.append((u.group(1), u.start(), u.group(2)))
             else:
                 body = text[u.end(): u.end() + 800]
@@ -788,6 +812,18 @@ def _ruby_guard(lines: list[str], blocks: list[tuple[int, int, int]], line_no: i
     return None
 
 
+def _brace_block_end(lines: list[str], start: int) -> int:
+    """The line where a `{ ... }` block opened at the end of `lines[start]` closes (the start line when it never does)."""
+    depth = 0
+    for n in range(start, len(lines)):
+        code = re.sub(r"\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'", '""', lines[n])
+        code = re.sub(r"#.*$", "", code)
+        depth += code.count("{") - code.count("}")
+        if depth <= 0:
+            return n
+    return start
+
+
 def roda(text: str, rel: str) -> list[dict]:
     if "Roda" not in text:
         return []
@@ -815,7 +851,10 @@ def roda(text: str, rel: str) -> list[dict]:
         prefix = [x for f in frames for x in f[2]]
         block = by_start.get(n)
         if call in ("on", "is"):
-            frames.append((n, block[1] if block else n, segs))
+            end = block[1] if block else n
+            if not block and re.search(r"\{\s*(?:\|[^|]*\|)?\s*$", raw):
+                end = _brace_block_end(lines, n)   # `r.on "admin" {` ... `}` is a block too
+            frames.append((n, end, segs))
             continue
         guard = _ruby_guard(lines, blocks, n)
         authz = _auth(True, guard, "Roda authentication call before the route") if guard else None
@@ -974,11 +1013,15 @@ def laminas_config(text: str, rel: str) -> list[dict]:
             r = re.search(r"'route'\s*=>\s*'([^']*)'", f_text)
             path += r.group(1) if r else ""
             names.append(f["key"])
-        path = re.sub(r"\[:(\w+)", r"{\1}", path)   # `[:controller[/:action]]` — an optional segment with no slash before the name
+        path = re.sub(r"\[:(\w+)", r"{\1}", path)  # the stray `]` is removed below   # `[:controller[/:action]]` — an optional segment with no slash before the name
         path = re.sub(r"/:(\w+)", r"/{\1}", path)
         if "(" not in path and "\\" not in path:  # `/app[/:controller[/:action]]`: the brackets only mark optional segments
             path = path.replace("[", "").replace("]", "")
         verb = re.search(r"'verb'\s*=>\s*'([^']+)'", own)
+        if verb is None and child != -1:
+            # `'child_routes' => ['m' => ['type' => Method::class, 'options' => ['verb' => 'get']]]` limits the parent to that verb.
+            method_child = re.search(r"'type'\s*=>\s*(?:Method::class|'(?:Laminas\\\\Router\\\\Http\\\\)?Method')[^\]]*?'verb'\s*=>\s*'([^']+)'", text[child:body_end])
+            verb = method_child
         verbs = [v.strip().upper() for v in verb.group(1).split(",")] if verb else ["ANY"]
         for v in verbs:
             entry = _e("laminas", v, path or "/", rel, text, frame["start"], note=None if verb else "a Zend/Laminas route answers every verb unless a Method child route limits it")
@@ -1174,7 +1217,9 @@ def strip_comments(text: str, suffix: str) -> str:
 
 def extract_extra_routes(text: str, rel_path: str, suffix: str) -> list[dict]:
     found: list[dict] = []
-    text = strip_comments(text, suffix)
+    # The readers' patterns end lines with `\n`; a Windows checkout (CRLF) must read the same as a Unix one. Line numbers are counted
+    # from `\n`, so dropping the `\r` moves nothing.
+    text = strip_comments(text.replace("\r\n", "\n"), suffix)
     for reader in _READERS.get(suffix.lower(), ()):
         try:
             found.extend(reader(text, rel_path))
