@@ -3577,3 +3577,17 @@ symbol or prove that a reachable package call triggers it.
   parameter and no in-body request accessor; the source exists only in the
   handler's extractor argument. The focused regression and full graph-taint suite passed (**286 passed**);
   Ruff and `git diff --check` passed.
+
+### Native TypeScript NestJS parameter sources (2026-12-21)
+
+- The native TypeScript graph now seeds request values from NestJS `@Query`,
+  `@Param`, `@Body`, and `@Headers` method parameters when the route graph marks
+  the handler as NestJS. Added cross-file SQL coverage for a decorated handler,
+  plus a safe literal-argument route control.
+- The graph and shared runtime-model tests pass as part of the **340-test**
+  graph/model suite. The full real-Semgrep marked-fixture replay also passes
+  (**1 passed**, 12 deselected) after removing invalid decorator patterns.
+- Semgrep's current JS/TS parser rejects parameter-decorator patterns in the
+  shared taint registry, so this NestJS parameter flow is currently supplied by
+  Aletheore's native graph engine; direct Semgrep-only scans do not gain this
+  source model yet.

@@ -543,6 +543,34 @@ def _js_repo(tmp_path: Path, extension: str, route: str, helper: str) -> Path:
     return tmp_path
 
 
+def test_javascript_graph_taint_seeds_nest_query_parameter_to_cross_file_sql(tmp_path):
+    repo = _js_repo(
+        tmp_path,
+        ".ts",
+        "import { Controller, Get, Query } from '@nestjs/common';\n"
+        "import { run } from './db';\n"
+        "@Controller('items') class ItemsController {\n"
+        "  @Get() handler(@Query('name') name: string) { run(name); }\n"
+        "  @Get('safe') safe(@Query('name') name: string) { run('fixed'); }\n"
+        "}\n",
+        'export function run(value: string) { db.query("SELECT * FROM items WHERE name = " + value); }\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["typescript"]),
+        [
+            {"file": "app.ts", "handler": "ItemsController.handler", "path": "/items", "framework": "nestjs"},
+            {"file": "app.ts", "handler": "ItemsController.safe", "path": "/items/safe", "framework": "nestjs"},
+        ],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "javascript-graph-cross-file-sql-injection"
+    assert finding["flow_source"]["file"] == "app.ts"
+    assert finding["path"] == "db.ts"
+
+
 def test_javascript_graph_taint_follows_request_input_to_cross_file_dynamic_sql(tmp_path):
     repo = _js_repo(
         tmp_path, ".js",

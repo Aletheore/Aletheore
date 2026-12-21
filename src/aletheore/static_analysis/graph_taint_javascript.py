@@ -100,6 +100,33 @@ def _js_parameters(node, source: bytes) -> tuple[str, ...]:
     return tuple(names)
 
 
+def _js_framework_parameter_sources(function: _Function, endpoints: list[dict]) -> tuple[set[str], list[int]]:
+    parameters = function.node.child_by_field_name("parameters")
+    if parameters is None:
+        return set(), []
+    sources: set[str] = set()
+    lines: list[int] = []
+    for endpoint in endpoints:
+        if not isinstance(endpoint, dict) or endpoint.get("file") != function.path:
+            continue
+        handler = endpoint.get("handler")
+        framework = endpoint.get("framework")
+        if not isinstance(handler, str) or not isinstance(framework, str):
+            continue
+        if handler.rsplit(".", 1)[-1] != function.name.rsplit(".", 1)[-1]:
+            continue
+        for parameter in parameters.named_children:
+            name = parameter.child_by_field_name("pattern") or parameter.child_by_field_name("name")
+            if name is None and parameter.named_children:
+                name = parameter.named_children[0]
+            if name is None or name.type != "identifier":
+                continue
+            if request_source_text("javascript", _text(function.source, parameter), framework):
+                sources.add(_text(function.source, name))
+                lines.append(parameter.start_point[0] + 1)
+    return sources, lines
+
+
 def _js_functions(repo_path: Path):
     indexed: dict[tuple[str, str], list[_Function]] = {}
     skipped: list[dict] = []
@@ -505,12 +532,17 @@ def find_javascript_graph_sql_candidates(
     for root in roots:
         root_body = root.node.child_by_field_name("body")
         route_parameters = _route_parameter_names(root, endpoints)
+        framework_parameters, framework_source_lines = _js_framework_parameter_sources(root, endpoints)
+        seeds = route_parameters | framework_parameters
         sources = [node for node in _walk_js_scope(root_body) if node.type in {"call_expression", "member_expression", "subscript_expression"} and _js_is_source(node, root.source)] if root_body is not None else []
-        if not sources and not route_parameters:
+        if not sources and not seeds:
             continue
-        source_line = min((node.start_point[0] + 1 for node in sources), default=root.line)
+        source_line = min(
+            [node.start_point[0] + 1 for node in sources] + framework_source_lines,
+            default=root.line,
+        )
         pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
-            (root, frozenset(route_parameters), frozenset(route_parameters), frozenset(), ())
+            (root, frozenset(seeds), frozenset(seeds), frozenset(), ())
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
             current, seeds, html_seeds, structured_seeds, path = pending.pop()
