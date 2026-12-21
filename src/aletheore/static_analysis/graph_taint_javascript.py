@@ -141,7 +141,7 @@ def _js_functions(repo_path: Path):
                 relative, name, node.start_point[0] + 1, node, source,
                 _js_parameters(node, source),
                 tuple(sorted((item for item in scoped_nodes if item.type in {"variable_declarator", "assignment_expression"}), key=lambda item: item.start_byte)),
-                tuple(sorted((item for item in scoped_nodes if item.type == "call_expression"), key=lambda item: item.start_byte)),
+                tuple(sorted((item for item in scoped_nodes if item.type in {"call_expression", "new_expression"}), key=lambda item: item.start_byte)),
             )
             indexed.setdefault(function.key, []).append(function)
     return indexed, skipped
@@ -563,6 +563,35 @@ def _js_bindings(function: _Function) -> list[Binding]:
     return found
 
 
+def _js_constructor_target(call, function, by_key):
+    if call.type != "new_expression":
+        return None
+    callee = call.child_by_field_name("constructor")
+    if callee is None:
+        return None
+    name = _text(function.source, callee).rsplit(".", 1)[-1]
+    arguments = call.child_by_field_name("arguments")
+    count = len(arguments.named_children) if arguments is not None else 0
+    matches = [
+        item for (_path, key), item in by_key.items()
+        if key.rsplit(".", 2)[-2:] == [name, "constructor"] and len(item.parameters) >= count
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _js_constructed_variable(call, source: bytes):
+    parent = call.parent
+    if parent is None:
+        return None
+    if parent.type == "variable_declarator" and parent.child_by_field_name("value") == call:
+        name = parent.child_by_field_name("name")
+        return _text(source, name) if name is not None and name.type == "identifier" else None
+    if parent.type == "assignment_expression" and parent.child_by_field_name("right") == call:
+        left = parent.child_by_field_name("left")
+        return _js_path(left, source) if left is not None else None
+    return None
+
+
 _JAVASCRIPT_ADAPTER = LanguageAdapter(
     language="javascript",
     walk_scope=_walk_js_scope,
@@ -576,6 +605,9 @@ _JAVASCRIPT_ADAPTER = LanguageAdapter(
     mutators=_JS_MUTATORS,
     state_pattern=re.compile(r"\bthis\b"),
     this_names=frozenset({"this"}),
+    state_reads=True,
+    constructor_target=_js_constructor_target,
+    constructed_variable=_js_constructed_variable,
     path_of=_js_path,
     base_of=_js_base,
     plain_targets=lambda function: frozenset(

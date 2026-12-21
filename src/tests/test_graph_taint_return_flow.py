@@ -1641,3 +1641,31 @@ def test_swift_init_and_memberwise_struct_fields(tmp_path):
     assert _swift_box(tmp_path / "a", "let b = Box(v: itemId); Db.run(value: b.get())", SW_BOX) == {SW_SQL}
     assert _swift_box(tmp_path / "b", "let p = Pair(a: itemId, b: \"x\"); Db.run(value: p.a)", SW_BOX) == {SW_SQL}
     assert _swift_box(tmp_path / "c", "let p = Pair(a: itemId, b: \"x\"); Db.run(value: p.b)", SW_BOX) == set()
+
+
+JS_BOX = (
+    "class Box { constructor(v) { this.q = v; this.t = 'items'; }\n"
+    "  set(v) { this.q = v; }\n  get() { return this.q; }\n  table() { return this.t; }\n"
+    "  with(v) { this.q = v; return this; }\n  reset() { this.q = 'x'; } }\nmodule.exports = { Box };\n"
+)
+
+
+def _js_box(tmp_path: Path, body: str) -> set[str]:
+    return _js(tmp_path, {
+        "app.js": 'const { Box } = require("./box");\nconst { runQuery } = require("./db");\n'
+                  f"function handler(req) {{ {body} }}\n",
+        "box.js": JS_BOX,
+        "db.js": JS_DB,
+    })
+
+
+def test_js_class_setter_getter_other_field_overwrite_and_builder(tmp_path):
+    assert _js_box(tmp_path / "a", "const b = new Box(); b.set(req.query.id); runQuery(b.get());") == {JS_SQL}
+    assert _js_box(tmp_path / "b", "const b = new Box(); b.set(req.query.id); runQuery(b.table());") == set()
+    assert _js_box(tmp_path / "c", "const b = new Box(); b.set(req.query.id); b.reset(); runQuery(b.get());") == set()
+    assert _js_box(tmp_path / "d", "const b = new Box().with(req.query.id); runQuery(b.get());") == {JS_SQL}
+
+
+def test_js_constructor_stores_its_argument_in_the_object(tmp_path):
+    assert _js_box(tmp_path / "a", "const b = new Box(req.query.id); runQuery(b.get());") == {JS_SQL}
+    assert _js_box(tmp_path / "b", "const b = new Box(req.query.id); runQuery(b.table());") == set()
