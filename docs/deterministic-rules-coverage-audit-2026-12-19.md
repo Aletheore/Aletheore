@@ -3496,3 +3496,14 @@ symbol or prove that a reachable package call triggers it.
   TypeScript, Go, and Java. Equivalent proofs remain for C#, PHP, Ruby, Rust,
   Kotlin, and Swift; generic return-value and alias propagation are still
   incomplete.
+
+### Rust graph sanitizer-return summary (2026-12-21)
+
+- The Rust graph now proves a return value safe when every explicit return and
+  the function's tail expression directly applies a shared HTML sanitizer to
+  the same parameter. It handles borrowed parameter expressions used by
+  `html_escape::encode_text`; conditional mixed raw/encoded returns stay
+  tainted.
+- Positive wrapper and mixed-return controls pass. The full graph-taint suite
+  passed (**273 passed**); Ruff and `git diff --check` passed. Native
+  sanitizer-return summaries now cover five of the 13 supported languages.

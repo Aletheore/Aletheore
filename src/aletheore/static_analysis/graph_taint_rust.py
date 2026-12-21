@@ -146,7 +146,12 @@ def _rust_is_html_sanitized(node, source: bytes) -> bool:
     return is_html_sanitizer("rust", _text(source, node.child_by_field_name("function")))
 
 
-def _rust_html_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None) -> set[str]:
+def _rust_html_tainted_names_at(
+    function: _Function,
+    seeds: set[str],
+    before_byte: int | None = None,
+    sanitized_call_bytes: frozenset[int] = frozenset(),
+) -> set[str]:
     names = set(seeds)
     for assignment in function.assignments:
         if before_byte is not None and assignment.start_byte >= before_byte:
@@ -158,13 +163,53 @@ def _rust_html_tainted_names_at(function: _Function, seeds: set[str], before_byt
         if left is None or right is None or left.type != "identifier":
             continue
         name = _text(function.source, left)
-        if _rust_is_html_sanitized(right, function.source):
+        if _rust_is_html_sanitized(right, function.source) or (
+            right.type == "call_expression" and right.start_byte in sanitized_call_bytes
+        ):
             names.discard(name)
         elif _rust_is_source(right, function.source) or _contains_identifier(right, function.source, names):
             names.add(name)
         else:
             names.discard(name)
     return names
+
+
+def _rust_html_sanitized_return_parameters(function: _Function) -> frozenset[str]:
+    body = function.node.child_by_field_name("body")
+    if body is None:
+        return frozenset()
+    values = []
+    returns = [node for node in _walk_rust_scope(body) if node.type == "return_expression"]
+    for statement in returns:
+        expressions = list(statement.named_children)
+        if len(expressions) != 1:
+            return frozenset()
+        values.append(expressions[0])
+    if body.named_children:
+        last = body.named_children[-1]
+        if last.type not in {"return_expression", "let_declaration", "expression_statement"}:
+            values.append(last)
+        elif last.type == "expression_statement" and last.named_children:
+            values.append(last.named_children[-1])
+    if not values:
+        return frozenset()
+    parameters = set()
+    for value in values:
+        if not _rust_is_html_sanitized(value, function.source):
+            return frozenset()
+        arguments = _rust_arguments(value)
+        if len(arguments) != 1:
+            return frozenset()
+        argument = arguments[0]
+        if argument.type == "reference_expression" and len(argument.named_children) == 1:
+            argument = argument.named_children[0]
+        if argument.type != "identifier":
+            return frozenset()
+        parameter = _text(function.source, argument)
+        if parameter not in function.parameters:
+            return frozenset()
+        parameters.add(parameter)
+    return frozenset(parameters) if len(parameters) == 1 else frozenset()
 
 
 def _rust_is_xss_sink(function: _Function, call, tainted: set[str]) -> bool:
@@ -235,6 +280,32 @@ def _rust_edge_call(function: _Function, edge: CallEdge):
     return possible[0] if len(possible) == 1 else None
 
 
+def _rust_sanitized_html_calls(
+    function: _Function,
+    outgoing: dict[tuple[str, str], list[CallEdge]],
+    unique: dict[tuple[str, str], _Function],
+    summaries: dict[tuple[str, str], frozenset[str]],
+) -> frozenset[int]:
+    sanitized: set[int] = set()
+    for edge in outgoing.get(function.key, ()):
+        target = unique.get((edge.callee_file, edge.callee))
+        if target is None:
+            matches = [
+                candidate for (path, name), candidate in unique.items()
+                if path == edge.callee_file and name.rsplit("::", 1)[-1] == edge.callee.rsplit("::", 1)[-1]
+            ]
+            target = matches[0] if len(matches) == 1 else None
+        if target is None or target.line != edge.callee_line or not summaries.get(target.key):
+            continue
+        call = _rust_edge_call(function, edge)
+        if call is None:
+            continue
+        arguments = _rust_arguments(call)
+        if any(index < len(arguments) for index, parameter in enumerate(target.parameters) if parameter in summaries[target.key]):
+            sanitized.add(call.start_byte)
+    return frozenset(sanitized)
+
+
 def _rust_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
     if _rust_call_name(call, function.source) not in _RUST_SQL_SINKS:
         return False
@@ -285,6 +356,11 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
         return [], [{"reason": f"Rust graph-taint pass exceeded its {_MAX_CALL_EDGES}-edge limit"}]
     functions, skipped = _rust_functions(repo_path)
     unique = {key: values[0] for key, values in functions.items() if len(values) == 1}
+    html_return_summaries = {
+        key: summary
+        for key, function in unique.items()
+        if (summary := _rust_html_sanitized_return_parameters(function))
+    }
     outgoing: dict[tuple[str, str], list[CallEdge]] = {}
     for edge in edges:
         outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
@@ -303,6 +379,9 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
             current, seed_names, html_seed_names, hops = pending.pop()
+            html_sanitized_calls = _rust_sanitized_html_calls(
+                current, outgoing, unique, html_return_summaries,
+            )
             state = (current.key, seed_names, html_seed_names, root.path, source_line)
             if state in states_seen:
                 continue
@@ -310,7 +389,9 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
             if current.path != root.path or any(hop["file"] != root.path for hop in hops):
                 for sink in current.calls:
                     tainted = _rust_tainted_names_at(current, set(seed_names), sink.start_byte)
-                    html_tainted = _rust_html_tainted_names_at(current, set(html_seed_names), sink.start_byte)
+                    html_tainted = _rust_html_tainted_names_at(
+                        current, set(html_seed_names), sink.start_byte, html_sanitized_calls,
+                    )
                     sql_flow = _rust_is_sql_sink(current, sink, tainted)
                     ssrf_flow = _rust_is_ssrf_sink(current, sink, tainted)
                     command_flow = _rust_is_command_sink(current, sink, tainted)
@@ -365,7 +446,9 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     continue
                 args = _rust_arguments(call)
                 tainted = _rust_tainted_names_at(current, set(seed_names), call.start_byte)
-                html_tainted = _rust_html_tainted_names_at(current, set(html_seed_names), call.start_byte)
+                html_tainted = _rust_html_tainted_names_at(
+                    current, set(html_seed_names), call.start_byte, html_sanitized_calls,
+                )
                 transferred = {
                     parameter for index, parameter in enumerate(target.parameters)
                     if index < len(args) and (_rust_is_source(args[index], current.source) or _contains_identifier(args[index], current.source, tainted))
@@ -373,6 +456,7 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                 html_transferred = {
                     parameter for index, parameter in enumerate(target.parameters)
                     if index < len(args) and not _rust_is_html_sanitized(args[index], current.source)
+                    and not (args[index].type == "call_expression" and args[index].start_byte in html_sanitized_calls)
                     and (_rust_is_source(args[index], current.source) or _contains_identifier(args[index], current.source, html_tainted))
                 }
                 if transferred:

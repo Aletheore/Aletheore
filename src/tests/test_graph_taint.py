@@ -3202,6 +3202,43 @@ def test_rust_graph_taint_keeps_escaped_html_response_wrapper_quiet(tmp_path):
     assert skipped == []
 
 
+def test_rust_graph_taint_uses_unique_html_sanitizer_return_summary(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'pub fn handler(name: &str) { db::render(db::safe(name)); }\n',
+        'use axum::response::Html;\npub fn safe(value: &str) -> String { html_escape::encode_text(value) }\n'
+        'pub fn render(value: String) -> Html<String> { Html(format!("<p>{}</p>", value)) }\n',
+    )
+
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/hello/{name}"}],
+    )
+
+    assert skipped == []
+    assert findings == []
+
+
+def test_rust_graph_taint_keeps_mixed_html_sanitizer_return_tainted(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'pub fn handler(name: &str) { db::render(db::safe(name, true)); }\n',
+        'use axum::response::Html;\npub fn safe(value: &str, trusted: bool) -> String { '
+        'if trusted { return html_escape::encode_text(value); } value.to_string() }\n'
+        'pub fn render(value: String) -> Html<String> { Html(format!("<p>{}</p>", value)) }\n',
+    )
+
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/hello/{name}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "rust-graph-cross-file-reflected-xss"
+    assert finding["path"] == "src/db.rs"
+
+
 def test_rust_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     repo = _rust_repo(
         tmp_path,
