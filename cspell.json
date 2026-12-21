@@ -484,6 +484,21 @@
     "superglobal",
     "tomllib",
     "ruamel",
-    "PyYAML"
+    "PyYAML",
+    "Haml",
+    "Kitura",
+    "SAMEORIGIN",
+    "envrc",
+    "envp",
+    "etree",
+    "fprintf",
+    "getline",
+    "lxml",
+    "materializer",
+    "noncanonical",
+    "nonvulnerable",
+    "shellescape",
+    "shellword",
+    "sscanf"
   ]
 }
