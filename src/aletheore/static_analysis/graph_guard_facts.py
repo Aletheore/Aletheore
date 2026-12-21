@@ -938,6 +938,11 @@ class GuardAnalysis:
             regex_receiver = kind == "regex" and bool(receiver_text) and _literal_pattern(receiver_text) is not None
             if receivers is not None and not regex_receiver and receiver_head not in receivers and (None not in receivers or receiver_text):
                 continue
+            if (
+                self.language == "javascript" and entry_name == "isNaN" and receiver is None
+                and self._js_global_binding_is_shadowed("isNaN")
+            ):
+                continue
             if kind == "regex":
                 fact = self._regex_fact(node, receiver, positional, _keywords, receivers is not None and not regex_receiver, spec)
                 if fact is None:
@@ -958,6 +963,45 @@ class GuardAnalysis:
                 return [], [fact]
             return [fact], []
         return None
+
+    def _js_global_binding_is_shadowed(self, name: str) -> bool:
+        """Refuse global built-in models when source declares the same JS binding.
+
+        A false proof from a locally defined `isNaN` is worse than leaving a
+        real built-in check unknown. Scan the whole file conservatively; a
+        declaration in another scope may cost precision but cannot add trust.
+        """
+        root = self.function.node
+        while root.parent is not None:
+            root = root.parent
+        if name in self.function.parameters:
+            return True
+        declaration_types = {"function_declaration", "generator_function_declaration", "class_declaration"}
+        for candidate in _walk(root):
+            if candidate.type in declaration_types:
+                declared = candidate.child_by_field_name("name")
+                if declared is not None and _text(self.source, declared) == name:
+                    return True
+            elif candidate.type == "variable_declarator":
+                declared = candidate.child_by_field_name("name")
+                if declared is not None and (
+                    _text(self.source, declared) == name
+                    or any(_text(self.source, child) == name for child in _walk(declared))
+                ):
+                    return True
+            elif candidate.type == "assignment_expression":
+                left = candidate.child_by_field_name("left")
+                if left is not None and (
+                    _text(self.source, left) == name or _text(self.source, left).endswith("." + name)
+                ):
+                    return True
+            elif candidate.type in {"formal_parameters", "parameters"}:
+                if any(_text(self.source, child) == name for child in _walk(candidate)):
+                    return True
+            elif candidate.type in {"import_specifier", "import_clause"}:
+                if any(_text(self.source, child) == name for child in _walk(candidate)):
+                    return True
+        return False
 
     def _regex_fact(self, call: Node, receiver: Node | None, positional: list[Node], keywords: dict, receiver_is_library: bool, spec: str = ""):
         operands = list(positional) + list(keywords.values()) + ([] if receiver is None or receiver_is_library else [receiver])

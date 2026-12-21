@@ -308,6 +308,17 @@ def test_number_isnan_does_not_prove_numeric_input():
     assert guard("javascript", code, "f", "run", {"x"}).status == "unguarded"
 
 
+def test_shadowed_global_isnan_does_not_prove_numeric_input():
+    cases = [
+        "function isNaN(value) { return false; }\n",
+        "const {isNaN} = {isNaN: () => false};\n",
+        "globalThis.isNaN = () => false;\n",
+    ]
+    for declaration in cases:
+        code = declaration + "function f(x) { if (isNaN(x)) return; run(x); }\nfunction run(v) {}\n"
+        assert guard("javascript", code, "f", "run", {"x"}).status == "unguarded", declaration
+
+
 # ---------------------------------------------------------------------------- conversions, try, switch
 
 def test_python_try_conversion_with_exiting_handler_validates_the_value():
