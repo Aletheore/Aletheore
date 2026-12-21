@@ -5695,6 +5695,28 @@ def test_cpp_graph_keeps_explicitly_qualified_read_with_local_read_definition(tm
     assert finding["proof"]["write_api"] == "read"
 
 
+def test_cpp_graph_keeps_global_qualified_memcpy_with_same_named_project_helper(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".cpp",
+        "#include <cstring>\n"
+        "namespace project { void memcpy(char *, const char *, int) {} }\n"
+        "int main() { char input[8]; char source[64]; ::memcpy(input, source, 32); "
+        "project::memcpy(input, source, 32); return 0; }\n",
+        "void unused() {}\n",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+
+    assert skipped == []
+    overflows = [
+        item for item in findings
+        if item["rule_id"] == "c-cpp-graph-constant-write-buffer-overflow"
+    ]
+    assert len(overflows) == 1
+    assert overflows[0]["proof"]["write_api"] == "memcpy"
+    assert overflows[0]["proof"]["write_limit_bytes"] == 32
+
+
 @pytest.mark.parametrize(("suffix", "language"), [(".c", "c"), (".cpp", "cpp")])
 def test_c_cpp_graph_does_not_assume_cross_file_custom_read_is_posix(tmp_path, suffix, language):
     repo = _c_repo(

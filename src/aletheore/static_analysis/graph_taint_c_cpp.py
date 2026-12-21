@@ -1025,13 +1025,13 @@ def _c_visible_binding(function: dict, call, name: str, bindings: list[dict] | N
     return None
 
 
-def _constant_string_copy_overflows(function: dict) -> list[dict]:
+def _constant_string_copy_overflows(function: dict, bindings: list[dict] | None = None) -> list[dict]:
     """Prove a literal strcpy/memcpy/memmove exceeds a local char array."""
     body = function["node"].child_by_field_name("body")
     if body is None:
         return []
 
-    bindings = _c_scope_bindings(function)
+    bindings = _c_scope_bindings(function) if bindings is None else bindings
 
     findings = []
     for call in function["calls"]:
@@ -1111,12 +1111,13 @@ def _constant_write_buffer_overflows(
     function: dict,
     local_api_names: set[str] | None = None,
     resolved_call_starts: set[int] | None = None,
+    bindings: list[dict] | None = None,
 ) -> list[dict]:
     """Find bounded write calls whose literal byte cap exceeds a local char array."""
     body = function["node"].child_by_field_name("body")
     if body is None:
         return []
-    bindings = _c_scope_bindings(function)
+    bindings = _c_scope_bindings(function) if bindings is None else bindings
 
     findings = []
     for call in function["calls"]:
@@ -1221,7 +1222,9 @@ def _constant_c_integer(text: str) -> int | None:
     return None
 
 
-def _sizeof_element_count_mismatch(caller: dict, call, callee: dict) -> dict | None:
+def _sizeof_element_count_mismatch(
+    caller: dict, call, callee: dict, bindings: list[dict] | None = None,
+) -> dict | None:
     """Flag a helper count derived from the wrong floating element type.
 
     This is deliberately a hint: C implementations may give ``float`` and
@@ -1302,7 +1305,7 @@ def _sizeof_element_count_mismatch(caller: dict, call, callee: dict) -> dict | N
         return None
 
     destination_name = _text(caller["source"], args[0]).strip()
-    binding = _c_visible_binding(caller, call, destination_name)
+    binding = _c_visible_binding(caller, call, destination_name, bindings)
     if binding is None or not binding.get("array") or binding.get("element_type") != destination_type:
         return None
 
@@ -1878,10 +1881,11 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
     states_seen = set()
     for function in unique.values():
         resolved = resolved_callees_by_call.get((function["path"], function["name"]), {})
+        bindings = _c_scope_bindings(function)
         candidate = _use_after_free_candidate(function, local_definitions_by_name, resolved, free_summaries)
         if candidate is not None:
             findings.append(candidate)
-        constant_copy_findings = _constant_string_copy_overflows(function)
+        constant_copy_findings = _constant_string_copy_overflows(function, bindings)
         findings.extend(constant_copy_findings)
         literal_copy_lines = {item["line"] for item in constant_copy_findings}
         local_api_names = {
@@ -1889,14 +1893,14 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
             if file_path == function["path"]
         }
         findings.extend(
-            item for item in _constant_write_buffer_overflows(function, local_api_names, set(resolved))
+            item for item in _constant_write_buffer_overflows(function, local_api_names, set(resolved), bindings)
             if item["line"] not in literal_copy_lines
             or item["proof"]["write_api"] not in {"memcpy", "memmove"}
             or not item["proof"]["literal_source"]
         )
         for call in function["calls"]:
             callee = resolved.get(call.start_byte)
-            if callee is not None and (candidate := _sizeof_element_count_mismatch(function, call, callee)) is not None:
+            if callee is not None and (candidate := _sizeof_element_count_mismatch(function, call, callee, bindings)) is not None:
                 findings.append(candidate)
     for (path, _name), roots in unique.items():
         root = roots
