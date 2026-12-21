@@ -4075,3 +4075,15 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   (**360 passed**) and the full deterministic-rule module passed (**13 passed**).
   Ruff and `git diff --check` passed. These fixture results do not measure
   precision on repositories outside the development corpus.
+
+### Hono request sources in native JavaScript/TypeScript SQL flow (2026-12-21)
+
+- The native JS/TS graph now seeds Hono `c.req.query()`, `param()`, `json()`,
+  and `header()` expressions from the shared framework registry. Cross-file
+  tests show request data reaching dynamic SQL while separately bound query
+  values stay quiet.
+- A trial Semgrep source-pattern expansion caused its fixture gate to report
+  separately bound Hono values. That expansion was removed; Semgrep Hono
+  coverage remains open until the rule can distinguish SQL text from bind
+  arguments. Native graph/model tests pass (**410 passed**) and the complete
+  deterministic rule suite passes (**13 passed**).

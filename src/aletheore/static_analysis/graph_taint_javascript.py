@@ -177,7 +177,8 @@ def _js_functions(repo_path: Path):
 
 
 def _js_is_source(node, source: bytes) -> bool:
-    return request_source_text("javascript", _text(source, node))
+    text = _text(source, node)
+    return request_source_text("javascript", text) or request_source_text("javascript", text, "hono")
 
 
 def _js_is_browser_source(node, source: bytes) -> bool:

@@ -705,6 +705,26 @@ def test_javascript_graph_taint_recognizes_prisma_unsafe_raw_query_and_keeps_bou
     assert finding["path"] == "db.js" and finding["line"] == 1
 
 
+def test_typescript_graph_taint_seeds_hono_request_methods_into_cross_file_sql(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".ts",
+        'import { runQuery, runBound } from "./db";\n'
+        'function handler(c: HonoContext) { runQuery(c.req.query("id")); runBound(c.req.query("id")); }\n',
+        'export function runQuery(value: string) { db.query("SELECT * FROM items WHERE id = " + value); }\n'
+        'export function runBound(value: string) { db.query("SELECT * FROM items WHERE id = ?", [value]); }\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["typescript"]),
+        [{"file": "app.ts", "handler": "handler", "path": "/items", "framework": "hono"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "javascript-graph-cross-file-sql-injection"
+    assert finding["path"] == "db.ts" and finding["line"] == 1
+
+
 def test_javascript_graph_taint_follows_request_input_to_cross_file_html_response(tmp_path):
     repo = _js_repo(
         tmp_path, ".js",
