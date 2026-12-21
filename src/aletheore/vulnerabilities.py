@@ -98,37 +98,58 @@ def _parse_python_dependency_value(name: str, value: object) -> tuple[str, str, 
     return (name.lower().replace("_", "-"), cleaned, "PyPI")
 
 
+_MAX_REQUIREMENTS_INCLUDE_DEPTH = 5
+
+
+def _extract_requirements_include(line: str) -> str | None:
+    """Return the target path from a pip -r / --requirement include line, or None."""
+    # Strip inline comments ("-r base.txt  # shared deps")
+    body = re.split(r"\s+#", line, maxsplit=1)[0].strip()
+    if body.startswith("--requirement="):
+        target = body[len("--requirement="):].strip()
+        return target or None
+    parts = body.split(None, 1)
+    if len(parts) == 2 and parts[0] in ("-r", "--requirement"):
+        target = parts[1].strip()
+        return target or None
+    return None
+
+
 def _parse_pip_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+    repo_root = repo_path.resolve()
     requirements = repo_path / "requirements.txt"
-    pins = []
-    if requirements.exists():
-        for line in requirements.read_text(encoding="utf-8", errors="ignore").splitlines():
+    pins: list[tuple[str, str, str]] = []
+    visited: set[Path] = set()
+
+    def _read_requirements_file(req_file: Path, depth: int) -> None:
+        if depth > _MAX_REQUIREMENTS_INCLUDE_DEPTH:
+            return
+        try:
+            resolved = req_file.resolve()
+            resolved.relative_to(repo_root)
+        except (OSError, ValueError):
+            return
+        if resolved in visited or not resolved.is_file():
+            return
+        visited.add(resolved)
+        for line in resolved.read_text(encoding="utf-8", errors="ignore").splitlines():
             line = line.strip()
-            # Real bug this closes: the old hand-rolled parser here required a
-            # literal "==" to even consider a line, silently dropping every
-            # unpinned dependency (a bare "requests") AND every non-exact
-            # specifier ("requests>=2.0") - not just the marker-qualified-
-            # unpinned shape #335 fixed in _parse_pep508_dependency for
-            # pyproject.toml. Confirmed directly: "requests>=2.0" was
-            # invisible to both CVE scanning and license checking (this
-            # function's only two callers) despite being a completely normal
-            # requirements.txt line. Reusing _parse_pep508_dependency instead
-            # of a separate hand-rolled parser means this file gets the exact
-            # same "keep it, query the package as a whole" handling #335
-            # already established, rather than a second, independently
-            # drifting implementation of the same PEP 508 grammar.
-            #
-            # A pip option line (-e ..., -r other.txt, --index-url ...) needs
-            # its own explicit skip: "-" is itself inside the name regex's
-            # character class (it has to be, for a real name like
-            # "typing-extensions"), so a leading "-e"/"-r" would otherwise
-            # still match as a bogus package name instead of being rejected -
-            # confirmed directly, not assumed.
-            if not line or line.startswith("#") or line.startswith("-"):
+            if not line or line.startswith("#"):
+                continue
+            include_target = _extract_requirements_include(line)
+            if include_target is not None:
+                include_path = Path(include_target)
+                if not include_path.is_absolute():
+                    _read_requirements_file(resolved.parent / include_path, depth + 1)
+                continue
+            if line.startswith("-"):
                 continue
             pin = _parse_pep508_dependency(line)
             if pin:
                 pins.append(pin)
+
+    if requirements.exists():
+        _read_requirements_file(requirements, 0)
 
     pyproject = repo_path / "pyproject.toml"
     if not pyproject.exists():
