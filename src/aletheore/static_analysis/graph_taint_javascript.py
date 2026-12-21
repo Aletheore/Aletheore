@@ -10,6 +10,7 @@ from aletheore.call_edges.model import CallGraph, CallEdge
 from aletheore.safe_io import read_bytes_or_none
 from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION, _iter_source_files
 from aletheore.static_analysis.graph_taint import (
+    trusted_call_edges,
     _Function,
     _MAX_AST_NODES_PER_FILE,
     _MAX_CALL_EDGES,
@@ -471,7 +472,7 @@ def find_javascript_graph_sql_candidates(
         return [], [{"reason": "Aletheore call graph is unavailable for JavaScript/TypeScript graph-taint analysis"}]
     if "typescript" in set(getattr(call_graph, "failed_languages", ())):
         return [], [{"reason": "Aletheore JavaScript/TypeScript call-graph extraction failed"}]
-    edges = [edge for edge in call_graph.edges if edge.confidence == "resolved"]
+    edges = trusted_call_edges(call_graph)
     if len(edges) > _MAX_CALL_EDGES:
         return [], [{"reason": f"JavaScript/TypeScript graph-taint pass exceeded its {_MAX_CALL_EDGES}-edge limit"}]
     functions, skipped = _js_functions(repo_path)

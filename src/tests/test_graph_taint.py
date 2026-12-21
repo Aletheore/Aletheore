@@ -1,3 +1,4 @@
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -454,6 +455,22 @@ def test_python_path_traversal_graph_flow_is_integrated_into_dataflow_paths(tmp_
     path, = evidence["dataflow_paths"]
     assert path["category"] == "request-input-to-path-traversal"
     assert path["sink"] == {"file": "db.py", "line": 2}
+
+
+def test_internal_graph_taint_follows_exact_scip_call_edges(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("id"))\n',
+        'def run_query(value):\n    cursor.execute("SELECT * FROM items WHERE id=" + value)\n',
+    )
+    graph = build_call_graph(repo)
+    exact_graph = CallGraph(edges={replace(edge, confidence="exact") for edge in graph.edges})
+
+    findings, skipped = find_python_graph_sql_candidates(repo, exact_graph, _route())
+
+    assert len(findings) == 1
+    assert findings[0]["rule_id"] == "python-graph-cross-file-sql-injection"
+    assert skipped == []
 
 
 def test_internal_graph_taint_ignores_inferred_call_edges(tmp_path):

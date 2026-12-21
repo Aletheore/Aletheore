@@ -3532,3 +3532,18 @@ symbol or prove that a reachable package call triggers it.
   parser languages (including JavaScript and TypeScript); C and C++ focus on
   other native security flows. Generic return-value and alias propagation
   remain incomplete.
+
+
+### Native graph taint consumes exact SCIP edges (2026-12-21)
+
+- Native cross-file taint now traverses both statically resolved call edges and
+  compiler-grade exact edges merged from SCIP, across all 13 supported language
+  families. Inferred edges remain excluded from taint paths to preserve the
+  conservative behavior.
+- Added a regression proving an exact cross-file edge carries request input to
+  a SQL sink; the existing inferred-edge negative control remains in place.
+  The full graph-taint suite passed (**284 passed**). Ruff passed on the graph
+  taint modules and test, and `git diff --check` passed.
+- This makes SCIP integration useful to the native taint engine, but does not
+  resolve the broader graph-coverage gaps: ambiguous/dynamic calls, alias
+  propagation, and missing compiler indexes still limit paths in real repos.
