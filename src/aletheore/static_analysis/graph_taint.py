@@ -591,6 +591,20 @@ def _sql_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
     return False
 
 
+def _xpath_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
+    """Detect request-tainted expression text passed to common lxml XPath APIs."""
+    function_node = call.child_by_field_name("function")
+    qualified = _text(function.source, function_node).casefold()
+    name = qualified.rsplit(".", 1)[-1]
+    if name != "xpath" or "." not in qualified:
+        return False
+    positional, keywords = _call_arguments(call, function.source)
+    expression = positional[0] if positional else keywords.get("_path") or keywords.get("path")
+    if expression is None or _is_sanitized(expression, function.source):
+        return False
+    return _is_request_source(expression, function.source) or _contains_identifier(expression, function.source, tainted)
+
+
 def find_python_graph_sql_candidates(
     repo_path: Path,
     call_graph: CallGraph | None,
@@ -652,7 +666,8 @@ def find_python_graph_sql_candidates(
                         current, sink, path_names,
                     )
                     xss_flow = _html_sink(current, sink, html_names)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow:
+                    xpath_flow = _xpath_sink(current, sink, sink_names)
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not xpath_flow:
                         continue
                     sink_line = sink.start_point[0] + 1
                     rule_id = (
@@ -660,7 +675,8 @@ def find_python_graph_sql_candidates(
                         if ssrf_flow else "python-graph-cross-file-command-injection"
                         if command_flow else "python-graph-cross-file-path-traversal"
                         if path_flow else "python-graph-cross-file-reflected-xss"
-                        if xss_flow else "python-graph-cross-file-sql-injection"
+                        if xss_flow else "python-graph-cross-file-xpath-injection"
+                        if xpath_flow else "python-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, sink_line, root.path, source_line, rule_id)
                     if identity in seen:
@@ -678,12 +694,14 @@ def find_python_graph_sql_candidates(
                             if path_flow else
                             "Request input may reach an unsafe HTML-marking function through a resolved cross-file call path"
                             if xss_flow else
+                            "Request input may reach an XPath expression through a resolved cross-file call path"
+                            if xpath_flow else
                             "Request input may reach dynamic SQL through a resolved cross-file call path"
                         ),
                         "severity": "info",
                         "type": "vulnerability",
                         "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-89"],
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-643" if xpath_flow else "CWE-89"],
                         "confidence": "LOW",
                         "hint": True,
                         "evidence_type": "internal_graph_taint_candidate",
@@ -699,6 +717,8 @@ def find_python_graph_sql_candidates(
                             if path_flow else
                             "Request-derived Python input reaches Markup or mark_safe through Aletheore's resolved cross-file call graph; HTML-escape the value before marking it safe."
                             if xss_flow else
+                            "Request-derived Python input reaches an XPath expression through Aletheore's resolved cross-file call graph; keep the expression fixed and bind values through XPath variables."
+                            if xpath_flow else
                             "Request-derived Python input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters."
                         ),
                         "flow_source": {"file": root.path, "line": source_line},

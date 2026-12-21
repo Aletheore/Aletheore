@@ -513,6 +513,8 @@ def annotate_route_reachable_findings(
                         if finding.get("rule_id") == "csharp-graph-cross-file-reflected-xss"
                         else "request-input-to-xss"
                         if finding.get("rule_id") == "javascript-graph-cross-file-reflected-xss"
+                        else "request-input-to-xpath-injection"
+                        if finding.get("rule_id") == "python-graph-cross-file-xpath-injection"
                         else "request-input-to-sql"
                     ),
                     "source": finding["flow_source"],

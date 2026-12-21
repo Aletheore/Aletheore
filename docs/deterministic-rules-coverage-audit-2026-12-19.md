@@ -3244,3 +3244,18 @@ symbol or prove that a reachable package call triggers it.
   that must remain unknown. The SCA reachability, vulnerability parser, and
   CLI suites passed (**227 passed**); Ruff and
   `git diff --check` passed.
+
+### Aletheore-native Python cross-file XPath injection (2026-12-21)
+
+- The Python graph-taint pass now follows request-derived handler values over
+  resolved cross-file calls into lxml `xpath(...)` and `etree.XPath(...)`
+  expression arguments. Findings carry CWE-643, source and call-hop evidence,
+  and the CLI `request-input-to-xpath-injection` category. The existing Semgrep
+  XPath rule remains active for syntax variants outside this bounded graph
+  model.
+- Paired integration fixtures verify unsafe `document.xpath(...)` and
+  `etree.XPath(...)` expression flows are reported, while a fixed expression
+  using XPath variable binding stays quiet. The complete graph-taint module
+  passed (**227 passed**); Ruff and `git diff --check`
+  passed. This is development fixture evidence, not held-out precision; custom
+  XPath wrappers and expression-construction aliases remain outside the model.

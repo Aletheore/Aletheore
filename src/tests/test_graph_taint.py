@@ -899,6 +899,36 @@ def test_python_graph_follows_request_input_to_cross_file_unsafe_html_marker(tmp
     assert finding["path"] == "db.py"
 
 
+@pytest.mark.parametrize("sink_call", ["document.xpath(expression)", "etree.XPath(expression)"])
+def test_python_graph_follows_request_xpath_expression_across_resolved_helper(tmp_path, sink_call):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("path"))\n',
+        f"def run_query(expression):\n    return {sink_call}\n",
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "python-graph-cross-file-xpath-injection"
+    assert finding["cwe"] == ["CWE-643"]
+    assert finding["flow_hops"] == [{"file": "app.py", "line": 3, "callee": "run_query"}]
+
+
+def test_python_graph_keeps_xpath_variable_binding_quiet(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("item_id"))\n',
+        'def run_query(value):\n    return document.xpath("//item[@id=$value]", value=value)\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert findings == []
+    assert skipped == []
+
+
 def test_python_graph_keeps_html_escaped_value_quiet_at_unsafe_html_marker(tmp_path):
     repo = _repo(
         tmp_path,
@@ -929,6 +959,26 @@ def test_python_graph_xss_is_integrated_into_cli_dataflow_paths(tmp_path):
     assert finding["rule_id"] == "python-graph-cross-file-reflected-xss"
     path, = evidence["dataflow_paths"]
     assert path["category"] == "request-input-to-xss"
+
+
+def test_python_graph_xpath_is_integrated_into_cli_dataflow_paths(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'from db import run_xpath\ndef handler(request):\n    run_xpath(request.args.get("path"))\n',
+        'def run_xpath(expression):\n    return document.xpath(expression)\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, _route(), repo, build_call_graph(repo),
+    )
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "python-graph-cross-file-xpath-injection"
+    assert finding["cwe"] == ["CWE-643"]
+    path, = evidence["dataflow_paths"]
+    assert path["category"] == "request-input-to-xpath-injection"
 
 
 def test_javascript_graph_taint_seeds_express_path_parameter_handler_argument(tmp_path):
