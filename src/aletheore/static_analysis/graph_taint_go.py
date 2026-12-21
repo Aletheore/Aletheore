@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from pathlib import Path
 
 from tree_sitter import Parser
@@ -37,6 +38,13 @@ _contains_identifier = fx_contains(_contains_identifier_base)
 _GO_FUNCTIONS = {"function_declaration", "method_declaration"}
 _GO_SQL_SINKS = {"Query", "QueryContext", "QueryRow", "QueryRowContext", "Exec", "ExecContext", "Prepare", "PrepareContext", "Raw"}
 _GO_HTTP_METHODS = {"Get", "Post", "PostForm"}
+_GO_STANDARD_IMPORT_ROOTS = frozenset({
+    "archive", "bufio", "bytes", "cmp", "compress", "container", "context", "crypto", "database", "debug",
+    "embed", "encoding", "errors", "expvar", "flag", "fmt", "go", "hash", "html", "image", "index",
+    "io", "iter", "log", "maps", "math", "mime", "net", "os", "path", "plugin", "reflect", "regexp",
+    "runtime", "slices", "sort", "strconv", "strings", "structs", "sync", "syscall", "testing", "text",
+    "time", "unicode", "unsafe", "weak",
+})
 
 
 def _go_function_name(node, source: bytes) -> str:
@@ -72,6 +80,8 @@ def _go_parameters(node, source: bytes) -> tuple[str, ...]:
 def _go_functions(repo_path: Path):
     indexed: dict[tuple[str, str], list[_Function]] = {}
     skipped: list[dict] = []
+    package_scopes: dict[tuple[str, str], set[str]] = {}
+    package_for_path: dict[str, tuple[str, str]] = {}
     parser = Parser(GO_LANGUAGE)
     files_seen = 0
     for path in _iter_source_files(repo_path):
@@ -93,6 +103,41 @@ def _go_functions(repo_path: Path):
         if sum(1 for _ in _walk(tree.root_node)) > _MAX_AST_NODES_PER_FILE:
             skipped.append({"path": relative, "reason": f"Go AST exceeded its {_MAX_AST_NODES_PER_FILE}-node graph-taint limit"})
             continue
+        package_clause = next((item for item in tree.root_node.named_children if item.type == "package_clause"), None)
+        package_name = _text(source, package_clause.named_children[-1]) if package_clause and package_clause.named_children else ""
+        package_key = (path.parent.relative_to(repo_path).as_posix(), package_name)
+        package_for_path[relative] = package_key
+        package_names = package_scopes.setdefault(package_key, set())
+        for declaration in tree.root_node.named_children:
+            if declaration.type == "function_declaration":
+                declared = declaration.child_by_field_name("name")
+                if declared is not None:
+                    package_names.add(_text(source, declared))
+            elif declaration.type in {"var_declaration", "const_declaration", "type_declaration"}:
+                for spec in declaration.named_children:
+                    declared = spec.child_by_field_name("name")
+                    if declared is not None:
+                        package_names.update(
+                            _text(source, item) for item in _walk(declared) if item.type == "identifier"
+                        )
+            elif declaration.type == "import_declaration":
+                for spec in declaration.named_children:
+                    if spec.type != "import_spec":
+                        continue
+                    alias = spec.child_by_field_name("name")
+                    if alias is not None:
+                        package_names.add(_text(source, alias))
+                    else:
+                        import_path = spec.child_by_field_name("path")
+                        if import_path is not None:
+                            raw_path = _text(source, import_path).strip('"`')
+                            package_names.add(raw_path.rsplit("/", 1)[-1])
+                            # A dependency can declare a package name different
+                            # from its import-path tail. Until its source is
+                            # available locally, do not prove that `panic`
+                            # resolves to Go's predeclared builtin.
+                            if raw_path.split("/", 1)[0] not in _GO_STANDARD_IMPORT_ROOTS:
+                                package_names.add("panic")
         for node in _walk(tree.root_node):
             if node.type not in _GO_FUNCTIONS:
                 continue
@@ -105,6 +150,15 @@ def _go_functions(repo_path: Path):
                 tuple(sorted((item for item in scoped if item.type == "call_expression"), key=lambda item: item.start_byte)),
             )
             indexed.setdefault(fn.key, []).append(fn)
+    if skipped:
+        # An unreadable, malformed, or over-limit sibling may contain a
+        # package-scope declaration that shadows the builtin.
+        for package_names in package_scopes.values():
+            package_names.add("panic")
+    indexed = {
+        key: [replace(fn, package_scope_names=frozenset(package_scopes.get(package_for_path.get(fn.path, ("", "")), ()))) for fn in values]
+        for key, values in indexed.items()
+    }
     return indexed, skipped
 
 

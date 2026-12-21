@@ -1089,7 +1089,9 @@ class GuardAnalysis:
         return False
 
     def _go_builtin_binding_is_shadowed(self, name: str) -> bool:
-        """Refuse Go builtin models when the file declares the same identifier."""
+        """Refuse Go builtin models when file or package scope shadows the identifier."""
+        if name in getattr(self.function, "package_scope_names", frozenset()):
+            return True
         root = self.function.node
         while root.parent is not None:
             root = root.parent

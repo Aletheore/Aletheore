@@ -62,6 +62,9 @@ class _Function:
     parameters: tuple[str, ...]
     assignments: tuple[Node, ...]
     calls: tuple[Node, ...]
+    # Go attaches package-scope identifiers here so guard analysis can tell
+    # predeclared builtins from package declarations in sibling source files.
+    package_scope_names: frozenset[str] = frozenset()
 
     @property
     def key(self) -> tuple[str, str]:

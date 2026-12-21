@@ -508,6 +508,36 @@ def test_shadowed_go_panic_does_not_stop_the_current_path(shadow):
     assert fact.status == "unguarded", fact.to_dict()
 
 
+def test_unknown_external_import_disables_go_panic_builtin_proof():
+    code = ('package a\nimport "regexp"\nimport "internal/uncertain-package"\n'
+            'func f(x string) { if !regexp.MustCompile("^[0-9]+$").MatchString(x) { panic("invalid") }; run(x) }\n'
+            "func run(v string) {}\n")
+    fact = guard("go", code, "f", "run", {"x"})
+    assert fact.status == "unguarded", fact.to_dict()
+
+
+def test_go_package_scope_shadowing_from_sibling_file_does_not_prove_guard():
+    from tests.guard_harness import guard_repo
+
+    fact = guard_repo("go", {
+        "main.go": ('package a\nimport "regexp"\nfunc f(x string) { if !regexp.MustCompile("^[0-9]+$").MatchString(x) { panic("invalid") }; run(x) }\n'
+                    "func run(v string) {}\n"),
+        "shadow.go": 'package a\nfunc panic(string) {}\n',
+    }, "f", "run", {"x"})
+    assert fact.status == "unguarded", fact.to_dict()
+
+
+def test_go_skipped_file_disables_panic_builtin_proof():
+    from tests.guard_harness import guard_repo
+
+    fact = guard_repo("go", {
+        "main.go": ('package a\nimport "regexp"\nfunc f(x string) { if !regexp.MustCompile("^[0-9]+$").MatchString(x) { panic("invalid") }; run(x) }\n'
+                    "func run(v string) {}\n"),
+        "unparsed.go": "package a\nfunc broken( {\n",
+    }, "f", "run", {"x"})
+    assert fact.status == "unguarded", fact.to_dict()
+
+
 @pytest.mark.parametrize("flags", ["m", "gm", "my"])
 def test_javascript_multiline_or_stateful_regex_flags_are_not_strong_guards(flags):
     code = (f"function f(x) {{ if (!/^[0-9]+$/{flags}.test(x)) {{ return; }} run(x); }}\n"
