@@ -10,14 +10,14 @@ Measured from `src/aletheore/static_analysis/semgrep_rules/*.yaml`:
 
 | Measure | Current count |
 | --- | ---: |
-| Rules | 477 |
-| Security category | 271 |
-| Canonical CWE metadata | 418 |
-| Security rules with canonical CWE metadata | 270 of 271 (one documented broad-hint exception) |
+| Rules | 478 |
+| Security category | 272 |
+| Canonical CWE metadata | 419 |
+| Security rules with canonical CWE metadata | 271 of 272 (one documented broad-hint exception) |
 | Taint-mode rules | 139 |
 | Generic-language rules | 106 |
-| Confidence: HIGH / MEDIUM / LOW | 51 / 191 / 235 |
-| Severity: ERROR / WARNING / INFO | 16 / 207 / 254 |
+| Confidence: HIGH / MEDIUM / LOW | 51 / 192 / 235 |
+| Severity: ERROR / WARNING / INFO | 16 / 208 / 254 |
 
 The earlier PR counts (369 rules, 12 CWE-tagged, 84 taint rules) are stale for
 this branch. Most syntax-only rules remain hints; the scanner must not present
@@ -27,6 +27,20 @@ explicit calibration concern.
 The Java Zip4j archive-extraction check added below remains LOW-confidence
 INFO because it models a specific extraction handoff rather than proving
 general archive-entry taint flow.
+
+### C/C++ unbounded scanf conversions and input flow
+
+Added a dedicated C/C++ rule for unbounded `%s` and scanset conversions in
+`scanf`, `fscanf`, and `sscanf` (including `std::`-qualified calls). Width-
+bounded conversions, assignment-suppressed conversions, and escaped `%%s`
+formats have quiet controls. The shared C/C++ external-input model also treats
+these APIs as buffer-writing sources, with fixture-verified flows into the
+existing unbounded append sinks. This closes a concrete miss found while
+replaying the pinned CASTLE C250 corpus; it does not establish broad memory-
+safety recall, and the CASTLE corpus is development evidence rather than a
+held-out precision set. The static rule flags unbounded format shapes without
+proving the destination's actual capacity, so it remains a WARNING/MEDIUM
+candidate that needs repository precision review.
 
 Kubernetes service-account token automounting is covered as an INFO hint only
 when a manifest explicitly sets `automountServiceAccountToken: true`; the
@@ -3819,3 +3833,17 @@ symbol or prove that a reachable package call triggers it.
   and safe controls pass (**1 passed in 65.99 seconds**); Ruff and
   `git diff --check` pass. These fixture controls improve regression coverage
   but do not measure real-repository precision.
+
+### C/C++ scanf memory input follow-up (2026-12-21)
+
+- Added C and C++ coverage for unbounded `scanf` string/scanset conversions,
+  with bounded widths, assignment suppression, and escaped percent controls.
+  C and C++ external-input models now carry `scanf`, `fscanf`, and `sscanf`
+  buffer writes into the existing unsafe append rule; the append rule links
+  both language-specific models.
+- The first full combined-catalog run exposed a missing C++ model link. That
+  integration was corrected before rerunning the full fixture gate. The
+  combined positive/safe-control catalog gate then passed (**1 passed in 77.82
+  seconds**); Ruff and `git diff --check` passed.
+- The current catalog contains 478 rules. CASTLE observations prompted this
+  targeted gap closure; no broad C/C++ memory-safety recall claim is made.

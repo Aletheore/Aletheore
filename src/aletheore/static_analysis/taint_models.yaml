@@ -311,6 +311,9 @@ models:
               - pattern: read(..., $BUFFER, ...)
               - pattern: fgets($BUFFER, ...)
               - pattern: fread($BUFFER, ...)
+              - pattern: scanf($FORMAT, $BUFFER, ...)
+              - pattern: fscanf($STREAM, $FORMAT, $BUFFER, ...)
+              - pattern: sscanf($INPUT, $FORMAT, $BUFFER, ...)
           - focus-metavariable: $BUFFER
         by-side-effect: true
   c.mysql_sql_escape:
@@ -449,6 +452,9 @@ models:
               - pattern: read(..., $BUFFER, ...)
               - pattern: fgets($BUFFER, ...)
               - pattern: fread($BUFFER, ...)
+              - pattern: std::scanf($FORMAT, $BUFFER, ...)
+              - pattern: std::fscanf($STREAM, $FORMAT, $BUFFER, ...)
+              - pattern: std::sscanf($INPUT, $FORMAT, $BUFFER, ...)
               - pattern: std::getline($STREAM, $BUFFER, ...)
               - pattern: std::cin.getline($BUFFER, ...)
           - focus-metavariable: $BUFFER

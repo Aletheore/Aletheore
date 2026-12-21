@@ -36,6 +36,7 @@ AUDITED_SECURITY_RULE_PATTERNS = (
     "regex-catastrophic-backtracking",
     "*toctou-path-hint",
     "c-buffer-overflow-taint",
+    "c-unbounded-scanf-string",
     "c-memory-unsafe-copy-taint",
     "c-format-string-taint",
     "c-unsafe-gets",
@@ -1292,6 +1293,9 @@ CASES = [
     ("c-buffer-overflow-taint", "c-memory/safe-format.cpp"),
     ("c-buffer-overflow-taint", "c-memory/tainted-input-overflow.c"),
     ("c-buffer-overflow-taint", "c-memory/tainted-input-bounded.c"),
+    ("c-unbounded-scanf-string", "c-memory/unbounded-scanf.c"),
+    ("c-unbounded-scanf-string", "c-memory/unbounded-scanf.cpp"),
+    ("c-buffer-overflow-taint", "c-memory/unbounded-scanf.cpp"),
     ("python-toctou-path-hint", "toctou/unsafe.py"),
     ("python-toctou-path-hint", "toctou/safe.py"),
     ("python-nosql-injection", "nosql/unsafe.py"),
@@ -1994,7 +1998,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 477
+    assert len(rules) == 478
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")
