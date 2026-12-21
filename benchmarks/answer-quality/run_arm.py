@@ -53,13 +53,15 @@ def _ssl_context() -> ssl.SSLContext:
 
 def call(provider: str, model: str, prompt: str, key: str, system: str = SYSTEM) -> tuple[str | None, dict, str]:
     url = PROVIDERS[provider][0]
+    if not url.startswith("https://"):
+        raise ValueError(f"provider {provider!r} must use an https endpoint")
     body = {"model": model, "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}
     body.update({"max_completion_tokens": 4000} if provider == "openai" else {"max_tokens": 16000, "temperature": 0.2})
     data, ctx, last = json.dumps(body).encode(), _ssl_context(), None
     for attempt in range(5):
         try:
             req = urllib.request.Request(url, data, {"Content-Type": "application/json", "Authorization": "Bearer " + key})
-            with urllib.request.urlopen(req, timeout=300, context=ctx) as r:
+            with urllib.request.urlopen(req, timeout=300, context=ctx) as r:  # nosec B310 - fixed https provider URL, checked above
                 d = json.load(r)
             m = d["choices"][0]["message"]
             return (m.get("content") or ""), d.get("usage") or {}, d["choices"][0].get("finish_reason")
