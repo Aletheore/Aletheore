@@ -109,9 +109,12 @@ class _State:
     bind: dict[str, int] = field(default_factory=dict)
     kinds: dict[int, frozenset] = field(default_factory=dict)
     conv: dict[str, tuple] = field(default_factory=dict)  # result var -> (ok facts, failure facts, style)
+    # Unresolved repository calls are attached to value ids, so aliases share
+    # the uncertainty while overwrites and control-flow branches do not leak it.
+    opaque: dict[int, tuple[tuple[int, str, str], ...]] = field(default_factory=dict)
 
     def copy(self) -> "_State":
-        return _State(dict(self.bind), dict(self.kinds), dict(self.conv))
+        return _State(dict(self.bind), dict(self.kinds), dict(self.conv), dict(self.opaque))
 
 
 @dataclass
@@ -257,8 +260,8 @@ class GuardAnalysis:
         self.sink_state: _State | None = None
         self.flags: list[str] = []
         self.escaped: dict[str, int] = {}
-        self.opaque: dict[str, tuple[int, str]] = {}  # path -> (line, callee) passed to a repo function with no resolved edge
         self._loops: list[dict] = []
+        self._immutable_container_cache: dict[str, bool] = {}
         self._predicates = PREDICATES.get(language, [])
         self._exit_calls = EXIT_CALLS.get(language, frozenset())
         # This is a whole-file scan. Compute it once per function analysis,
@@ -330,6 +333,8 @@ class GuardAnalysis:
                     out.kinds[ident] = ka & kb if a is not None and b is not None else frozenset()
             out.bind[path] = ident
         out.conv = {name: value for name, value in left.conv.items() if right.conv.get(name) == value}
+        for ident in set(left.opaque) | set(right.opaque):
+            out.opaque[ident] = tuple(sorted(set(left.opaque.get(ident, ())) | set(right.opaque.get(ident, ()))))
         return out
 
     # -- syntax helpers --------------------------------------------------------
@@ -929,8 +934,12 @@ class GuardAnalysis:
         whose syntax establishes both literal contents and immutable membership.
         Anything outside them remains a weak candidate.
         """
+        cached = self._immutable_container_cache.get(path)
+        if cached is not None:
+            return cached
         leaf = path.split(".")[-1].split("::")[-1].lstrip("$")
         if leaf in {str(param).lstrip("$") for param in getattr(self.function, "parameters", ())}:
+            self._immutable_container_cache[path] = False
             return False
         root = self.function.node
         while root.parent is not None:
@@ -940,8 +949,10 @@ class GuardAnalysis:
             if any(target.split(".")[-1].split("::")[-1].lstrip("$") == leaf for target in self._targets_of(candidate)):
                 writes.append(candidate)
                 if len(writes) > 1:
+                    self._immutable_container_cache[path] = False
                     return False
         if len(writes) != 1:
+            self._immutable_container_cache[path] = False
             return False
         name = re.escape(leaf)
         # Match only the syntax node that actually writes this binding. Searching
@@ -961,7 +972,9 @@ class GuardAnalysis:
             "php": rf"\bconst\s+{name}\s*=\s*{literal}",
         }
         pattern = patterns.get(self.language)
-        return bool(pattern and re.search(pattern, source, re.DOTALL))
+        result = bool(pattern and re.search(pattern, source, re.DOTALL))
+        self._immutable_container_cache[path] = result
+        return result
 
     def _call_predicate(self, node: Node, null_test: bool = False):
         name, receiver = self.adapter.call_parts(node, self.source)
@@ -1434,12 +1447,18 @@ class GuardAnalysis:
                 self._rewrite(state, path, call)
             if effect.exits:
                 return
+        has_edge = self.summaries is not None and getattr(self.summaries, "has_call_edge", lambda _call: False)(call)
+        receiver_text = _text(self.source, receiver).strip() if receiver is not None else ""
+        repo_receiver = receiver_text in {"self", "this", "Self"}
         if effect is None and self.summaries is not None and name in getattr(self.summaries, "local_names", ()) \
+                and not has_edge and (receiver is None or repo_receiver) \
                 and self.summaries(call) is None and not (call.start_byte == self.sink.start_byte and call.end_byte == self.sink.end_byte):
             for argument in positional + list(keywords.values()):
                 argument_path = self._path(self._unwrap(argument) or argument)
                 if argument_path:
-                    self.opaque.setdefault(argument_path, (call.start_point[0] + 1, name))
+                    ident = self._id(state, argument_path)
+                    record = (call.start_point[0] + 1, name, argument_path)
+                    state.opaque[ident] = tuple(sorted(set(state.opaque.get(ident, ())) | {record}))
         mutators = self.adapter.mutators
         if receiver is not None and name in mutators:
             path = self._path(receiver)
@@ -1679,11 +1698,10 @@ class GuardAnalysis:
             elif weak:
                 status = "unknown"
                 note = "only weak checks (" + ", ".join(sorted(set(weak))) + ") guard it; they do not prove safety"
-            elif any(name in self.opaque for name in {path} | {other for other, bound in state.bind.items() if bound == ident}):
-                names = {path} | {other for other, bound in state.bind.items() if bound == ident}
-                line, callee = next(self.opaque[name] for name in sorted(names) if name in self.opaque)
+            elif state.opaque.get(ident):
+                line, callee, passed_path = min(state.opaque[ident])
                 status = "unknown"
-                note = (f"the value is passed to {callee}() at line {line}, a function in this repository the call graph could not "
+                note = (f"the value ({passed_path}) is passed to {callee}() at line {line}, a function in this repository the call graph could not "
                         "resolve, so it may validate the value there; absence of a check cannot be asserted")
             elif reasons:
                 status = "unknown"
@@ -2010,6 +2028,7 @@ def summaries_for(language: str, flow, function):
         return merged, flow.bind(function, call, candidates[0][0])
 
     resolve.local_names = {key[1].replace("::", ".").rsplit(".", 1)[-1] for key in flow.by_key}
+    resolve.has_call_edge = lambda call: bool(table.get((call.start_byte, call.end_byte)))
     return resolve
 
 

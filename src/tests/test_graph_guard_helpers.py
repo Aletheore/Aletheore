@@ -490,3 +490,41 @@ def test_a_value_passed_to_an_unresolved_repo_function_is_unknown_not_unguarded(
     assert "could not resolve" in fact.values[0]["note"]
     plain = "def f(x):\n    print(x)\n    run(x)\ndef run(v):\n    pass\n"
     assert guard_repo("python", {"main.py": plain}, "f", "run", {"x"}).status == "unguarded"
+
+
+def test_a_resolved_nonvalidator_is_unguarded_not_opaque():
+    code = ("def helper(value):\n    pass\ndef f(x):\n    helper(x)\n    run(x)\n"
+            "def run(v):\n    pass\n")
+    fact = guard_repo("python", {"main.py": code}, "f", "run", {"x"})
+    assert fact.status == "unguarded", fact.to_dict()
+
+
+def test_opaque_call_uncertainty_does_not_cross_to_another_branch():
+    code = ("def check(value):\n    pass\ndef f(x, condition, check):\n"
+            "    if condition:\n        check(x)\n    else:\n        run(x)\n"
+            "def run(v):\n    pass\n")
+    fact = guard_repo("python", {"main.py": code}, "f", "run", {"x"})
+    assert fact.status == "unguarded", fact.to_dict()
+
+
+def test_opaque_call_uncertainty_is_cleared_by_value_overwrite():
+    code = ("def check(value):\n    pass\ndef f(x, check):\n    check(x)\n"
+            "    x = x + 'changed'\n    run(x)\ndef run(v):\n    pass\n")
+    fact = guard_repo("python", {"main.py": code}, "f", "run", {"x"})
+    assert fact.status == "unguarded", fact.to_dict()
+
+
+def test_external_method_is_not_misidentified_as_a_local_helper():
+    code = ("def validate(value):\n    pass\ndef f(x, obj):\n    obj.validate(x)\n"
+            "    run(x)\ndef run(v):\n    pass\n")
+    fact = guard_repo("python", {"main.py": code}, "f", "run", {"x"})
+    assert fact.status == "unguarded", fact.to_dict()
+
+
+def test_opaque_note_uses_earliest_call_for_the_exact_sink_value():
+    code = ("def zcheck(value):\n    pass\ndef acheck(value):\n    pass\n"
+            "def f(x, zcheck, acheck):\n    zcheck(x)\n    acheck(x)\n"
+            "    run(x)\ndef run(v):\n    pass\n")
+    fact = guard_repo("python", {"main.py": code}, "f", "run", {"x"})
+    assert fact.status == "unknown", fact.to_dict()
+    assert "zcheck() at line 6" in fact.values[0]["note"], fact.to_dict()
