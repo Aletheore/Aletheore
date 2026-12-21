@@ -23,7 +23,7 @@ from aletheore.static_analysis.graph_taint import (
     _text,
     _walk,
 )
-from aletheore.static_analysis.graph_taint_models import is_path_sanitizer, request_source_text
+from aletheore.static_analysis.graph_taint_models import is_html_sanitizer, is_path_sanitizer, request_source_text
 
 _KOTLIN_SQL_SINKS = {"execSQL", "rawQuery", "query", "executeQuery", "executeUpdate", "prepareStatement", "exec", "createQuery"}
 _KOTLIN_HTTP_METHODS = {"get", "post", "put", "patch", "delete"}
@@ -122,6 +122,47 @@ def _kotlin_tainted_names_at(function: _Function, seeds: set[str], before_byte: 
         else:
             names.discard(name)
     return names
+
+
+def _kotlin_is_html_sanitized(node, source: bytes) -> bool:
+    if node.type != "call_expression":
+        return False
+    function = node.child_by_field_name("function") or (node.named_children[0] if node.named_children else None)
+    return function is not None and is_html_sanitizer("kotlin", _text(source, function))
+
+
+def _kotlin_html_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None) -> set[str]:
+    names = set(seeds)
+    for assignment in function.assignments:
+        if before_byte is not None and assignment.start_byte >= before_byte:
+            break
+        left = assignment.child_by_field_name("left") or assignment.child_by_field_name("name")
+        right = assignment.child_by_field_name("right") or assignment.child_by_field_name("value")
+        if left is None or right is None:
+            continue
+        if left.type != "identifier":
+            left = next((item for item in _walk(left) if item.type == "identifier"), None)
+        if left is None:
+            continue
+        name = _text(function.source, left)
+        if _kotlin_is_html_sanitized(right, function.source):
+            names.discard(name)
+        elif _kotlin_is_source(right, function.source) or _contains_identifier(right, function.source, names):
+            names.add(name)
+        else:
+            names.discard(name)
+    return names
+
+
+def _kotlin_is_xss_sink(function: _Function, call, tainted: set[str]) -> bool:
+    function_node = call.child_by_field_name("function") or (call.named_children[0] if call.named_children else None)
+    qualified = _text(function.source, function_node).casefold()
+    if "webview" not in qualified or _kotlin_call_name(call, function.source) not in {"loadData", "loadDataWithBaseURL"}:
+        return False
+    args = _kotlin_arguments(call)
+    if not args or _kotlin_is_html_sanitized(args[0], function.source):
+        return False
+    return _kotlin_is_source(args[0], function.source) or _contains_identifier(args[0], function.source, tainted)
 
 
 def _kotlin_path_tainted_names_at(function: _Function, seeds: set[str], before_byte: int) -> set[str]:
@@ -241,28 +282,33 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
         if not sources and not seeds:
             continue
         source_line = min((node.start_point[0] + 1 for node in sources), default=root.line)
-        pending: list[tuple[_Function, frozenset[str], tuple[dict, ...]]] = [(root, frozenset(seeds), ())]
+        pending: list[tuple[_Function, frozenset[str], frozenset[str], tuple[dict, ...]]] = [
+            (root, frozenset(seeds), frozenset(seeds), ())
+        ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
-            current, seed_names, hops = pending.pop()
-            state = (current.key, seed_names, root.path, source_line)
+            current, seed_names, html_seed_names, hops = pending.pop()
+            state = (current.key, seed_names, html_seed_names, root.path, source_line)
             if state in states_seen:
                 continue
             states_seen.add(state)
             if current.path != root.path or any(hop["file"] != root.path for hop in hops):
                 for sink in current.calls:
                     tainted = _kotlin_tainted_names_at(current, set(seed_names), sink.start_byte)
+                    html_tainted = _kotlin_html_tainted_names_at(current, set(html_seed_names), sink.start_byte)
                     sql_flow = _kotlin_is_sql_sink(current, sink, tainted)
                     ssrf_flow = _kotlin_is_ssrf_sink(current, sink, tainted)
                     command_flow = _kotlin_is_command_sink(current, sink, tainted)
                     path_tainted = _kotlin_path_tainted_names_at(current, set(seed_names), sink.start_byte)
                     path_flow = _kotlin_is_path_sink(current, sink, path_tainted)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow:
+                    xss_flow = _kotlin_is_xss_sink(current, sink, html_tainted)
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow:
                         continue
                     line = sink.start_point[0] + 1
                     rule_id = (
                         "kotlin-graph-cross-file-ssrf" if ssrf_flow else
                         "kotlin-graph-cross-file-command-injection" if command_flow else
                         "kotlin-graph-cross-file-path-traversal" if path_flow else
+                        "kotlin-graph-cross-file-reflected-xss" if xss_flow else
                         "kotlin-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, line, root.path, source_line, rule_id)
@@ -274,18 +320,20 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                         "rule_name": (
                             "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
                             if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
-                            if command_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
-                            if not path_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
+                            if command_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
+                            if path_flow else "Request input may reach a browser HTML rendering sink through a resolved cross-file call path"
+                            if xss_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-89"],
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "message": (
                             "Request-derived Kotlin input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
                             if ssrf_flow else "Request-derived Kotlin input reaches shell execution through Aletheore's resolved cross-file call graph; avoid shell interpreters or validate arguments."
-                            if command_flow else "Request-derived Kotlin input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as SQL parameters."
-                            if not path_flow else "Request-derived Kotlin input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
+                            if command_flow else "Request-derived Kotlin input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
+                            if path_flow else "Request-derived Kotlin input reaches WebView.loadData or loadDataWithBaseURL through Aletheore's resolved cross-file call graph; HTML-escape or sanitize the value first."
+                            if xss_flow else "Request-derived Kotlin input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as SQL parameters."
                         ),
                         "flow_source": {"file": root.path, "line": source_line}, "flow_hops": list(hops),
                     })
@@ -301,12 +349,18 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                     continue
                 args = _kotlin_arguments(call)
                 tainted = _kotlin_tainted_names_at(current, set(seed_names), call.start_byte)
+                html_tainted = _kotlin_html_tainted_names_at(current, set(html_seed_names), call.start_byte)
                 transferred = {
                     parameter for index, parameter in enumerate(target.parameters)
                     if index < len(args) and (_kotlin_is_source(args[index], current.source) or _contains_identifier(args[index], current.source, tainted))
                 }
+                html_transferred = {
+                    parameter for index, parameter in enumerate(target.parameters)
+                    if index < len(args) and not _kotlin_is_html_sanitized(args[index], current.source)
+                    and (_kotlin_is_source(args[index], current.source) or _contains_identifier(args[index], current.source, html_tainted))
+                }
                 if transferred:
-                    pending.append((target, frozenset(transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
+                    pending.append((target, frozenset(transferred), frozenset(html_transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
         if len(states_seen) >= _MAX_FLOW_STATES:
             skipped.append({"reason": f"Kotlin graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
             break
