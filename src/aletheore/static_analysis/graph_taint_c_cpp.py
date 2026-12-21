@@ -568,6 +568,17 @@ def _direct_free_parameter_summary(function: dict) -> tuple[tuple[int, ...], tup
         if pointer is None or _text(function["source"], pointer) not in parameters:
             continue
         index = parameters.index(_text(function["source"], pointer))
+        parameter_name = parameters[index]
+        reassigned_before_free = any(
+            assignment.type == "assignment_expression"
+            and assignment.start_byte < call.start_byte
+            and (left := assignment.child_by_field_name("left")) is not None
+            and left.type == "identifier"
+            and _text(function["source"], left) == parameter_name
+            for assignment in function["assignments"]
+        )
+        if reassigned_before_free:
+            continue
         if index not in direct_frees:
             direct_frees[index] = call
     freed = tuple(sorted(direct_frees))

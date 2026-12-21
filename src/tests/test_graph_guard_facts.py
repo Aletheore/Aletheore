@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import pytest
 
+from aletheore.static_analysis.graph_guard_facts import _javascript_regex_literal
 from tests.guard_harness import guard
 
 # per language: skeleton(body) -> source; every piece is a statement/expression string for ``x``
@@ -470,6 +471,11 @@ def test_javascript_multiline_or_stateful_regex_flags_are_not_strong_guards(flag
             "function run(v) {}\n")
     fact = guard("javascript", code, "f", "run", {"x"})
     assert fact.status != "proven", fact.to_dict()
+
+
+def test_javascript_regex_literal_preserves_flags_after_slash_in_character_class():
+    assert _javascript_regex_literal("/[/]/g") == ("[/]", "g")
+    assert _javascript_regex_literal(r"/^[0-9]+[\/]?$/gy") == (r"^[0-9]+[\/]?$", "gy")
 
 
 # ---------------------------------------------------------------------------- unknown states

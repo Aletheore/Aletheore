@@ -5433,6 +5433,23 @@ def test_c_cpp_graph_use_after_free_follows_resolved_helper_and_pointer_alias(tm
 
 
 @pytest.mark.parametrize("suffix,language", [(".c", "c"), (".cpp", "cpp")])
+def test_c_cpp_graph_free_summary_ignores_parameter_reassigned_before_free(tmp_path, suffix, language):
+    repo = _c_repo(
+        tmp_path,
+        suffix,
+        "void release_value(char *value);\n"
+        "void caller(char *value) { release_value(value); value[0] = 'x'; }\n",
+        "#include <stdlib.h>\n"
+        "void release_value(char *value) { value = malloc(8); free(value); }\n",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert skipped == []
+    assert not any(finding["rule_id"] == "c-cpp-graph-use-after-free" for finding in findings)
+
+
+@pytest.mark.parametrize("suffix,language", [(".c", "c"), (".cpp", "cpp")])
 def test_c_cpp_graph_use_after_free_tracks_proven_pointer_swap(tmp_path, suffix, language):
     repo = _c_repo(
         tmp_path, suffix,

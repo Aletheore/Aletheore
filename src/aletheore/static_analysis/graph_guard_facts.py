@@ -1112,7 +1112,7 @@ class GuardAnalysis:
                     dynamic_regex_flags = True
                 else:
                     regex_flags = flags
-            if dynamic_regex_flags or any(flag in regex_flags for flag in "mgy"):
+            if dynamic_regex_flags or any(flag in regex_flags for flag in "mgyv"):
                 return CheckOccurrence(value, "regex", "weak", call)
         name, _recv = self.adapter.call_parts(call, self.source)
         full = name in {"fullmatch", "matches", "regex_match", "MatchString"} and name != "MatchString" or name in {
@@ -1932,8 +1932,25 @@ def _literal_pattern(text: str, language: str = "") -> str | None:
 
 def _javascript_regex_literal(text: str) -> tuple[str, str] | None:
     """Preserve JavaScript literal flags when reading a regex proof candidate."""
-    match = re.fullmatch(r"/((?:\\.|[^/])*)/([a-z]*)", text.strip())
-    return (match.group(1), match.group(2)) if match else None
+    text = text.strip()
+    if not text.startswith("/"):
+        return None
+    escaped = False
+    character_class_depth = 0
+    for index in range(1, len(text)):
+        char = text[index]
+        if escaped:
+            escaped = False
+        elif char == "\\":
+            escaped = True
+        elif char == "[":
+            character_class_depth += 1
+        elif char == "]" and character_class_depth:
+            character_class_depth -= 1
+        elif char == "/" and not character_class_depth:
+            flags = text[index + 1 :]
+            return (text[1:index], flags) if re.fullmatch(r"[a-z]*", flags) else None
+    return None
 
 
 def _literal_string(text: str) -> str | None:

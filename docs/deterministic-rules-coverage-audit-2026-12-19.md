@@ -3931,16 +3931,20 @@ symbol or prove that a reachable package call triggers it.
 - JavaScript regex literal flags are preserved by the guard parser. Multiline
   (`m`) anchors and stateful global/sticky (`g`/`y`) `.test()` calls cannot
   establish a strong check; ordinary anchored numeric regexes remain covered
-  by the existing positive fixtures.
+  by the existing positive fixtures. Slash delimiters inside escaped patterns
+  and character classes are parsed without dropping the trailing flags; the
+  `v` flag stays conservative because it changes character-class syntax.
 - The C/C++ graph memory pass now summarizes direct unconditional frees of
   pointer parameters across resolved call edges and tracks simple pointer
   copies and reassignments. This finds helper-mediated use-after-free in both
   C and C++ while preserving reassignment and pointer-swap controls. On the
   development CASTLE CWE-416 slice, it reports cases 1 through 6, including
   the previously missed helper-mediated cases; cases 7 and 8 remain quiet
-  after pointer swaps. This small, inspected slice is development evidence,
-  not held-out recall or precision evidence.
+  after pointer swaps. A summary is now discarded if a formal pointer is
+  reassigned before the free, avoiding a false report when a helper frees a
+  replacement allocation. This small, inspected slice is development
+  evidence, not held-out recall or precision evidence.
 - The graph guard, helper, path-containment, return-flow, and graph-taint suites
-  pass (**860 tests**). Ruff F checks and `git diff --check` pass. The PR's
+  pass (**863 tests**). Ruff F checks and `git diff --check` pass. The PR's
   hosted matrix was queued at this revision, so hosted cross-platform results
   were not yet available when this entry was written.
