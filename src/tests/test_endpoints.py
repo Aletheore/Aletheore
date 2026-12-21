@@ -213,7 +213,7 @@ def test_endpoint_metadata_omits_empty_fields_and_tracks_each_source(tmp_path):
     assert "handler_end_line" in endpoint
     assert endpoint["field_provenance"]["auth"]["source"] == "dependency_name_heuristic"
     assert endpoint["field_provenance"]["auth"]["confidence"] == "inferred"
-    assert endpoint["field_provenance"]["request_type"]["source"] == "handler_parameter_annotation_or_framework_declaration"
+    assert "request_type" not in endpoint["field_provenance"]  # the handler's only parameter is the framework request, not a payload
     assert endpoint["field_provenance"]["response_type"]["source"] == "handler_return_annotation_or_framework_declaration"
 
 
@@ -1126,7 +1126,7 @@ def test_rocket_route_metadata_records_guard_status_and_types(tmp_path):
         'pub fn private(user: AuthenticatedUser) -> Status { Status::Unauthorized }\n'
     )
     endpoint = next(e for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "rocket")
-    assert endpoint["middleware"] == ["#[guard(require_login)]"]
+    assert endpoint["middleware"] == ["require_login"]
     assert endpoint["auth"]["evidence"] == ["#[guard(require_login)]"]
     assert endpoint["status_codes"] == [401]
     assert endpoint["request_type"] == "AuthenticatedUser"
@@ -1821,8 +1821,8 @@ def test_laravel_route_metadata_links_controller_auth_type_and_status(tmp_path):
 
     assert endpoint["middleware"] == ["auth"]
     assert endpoint["auth"]["evidence"] == ["auth"]
-    assert endpoint["request_type"] == "Request"
-    assert endpoint["response_type"] == "JsonResponse"
+    assert "request_type" not in endpoint  # `Request` is the framework request, not a payload type
+    assert "response_type" not in endpoint  # JsonResponse is a transport class: no body type
     assert endpoint["status_codes"] == [201]
     assert endpoint["handler_end_line"] == 3
 
@@ -1882,7 +1882,7 @@ def test_rails_route_metadata_links_controller_callbacks_and_status(tmp_path):
     endpoint = next(e for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "rails")
 
     assert set(endpoint["auth"]["evidence"]) == {"before_action :authenticate_user!", "authenticate :user"}
-    assert "before_action :authenticate_user!" in endpoint["middleware"]
+    assert "authenticate_user!" in endpoint["middleware"]  # the callback name; only:/except: were already applied
     assert "authenticate :user" in endpoint["middleware"]
     assert endpoint["status_codes"] == [401]
     assert endpoint["handler_end_line"] == 5
@@ -1918,7 +1918,7 @@ def test_aspnet_attribute_routes_capture_authorization_types_and_status(tmp_path
 
     assert entry["auth"]["evidence"] == ["Authorize"]
     assert entry["request_type"] == "User"
-    assert entry["response_type"] == "ActionResult<User>"
+    assert entry["response_type"] == "User"  # ActionResult<T> is unwrapped to its body type
     assert entry["status_codes"] == [201]
 
 
@@ -2011,7 +2011,7 @@ def test_laravel_resource_route_metadata_reaches_controller_actions(tmp_path):
 
     assert endpoint["handler"] == "UserController@show"
     assert endpoint["auth"]["evidence"] == ["auth"]
-    assert endpoint["request_type"] == "Request"
+    assert "request_type" not in endpoint
     assert endpoint["response_type"] == "User"
     assert endpoint["handler_end_line"] == 3
 
@@ -2837,7 +2837,7 @@ def test_echo_and_chi_metadata_links_handler_signature_and_status(tmp_path, fram
 
     assert endpoint["handler"] == "show"
     assert endpoint["handler_end_line"] is not None
-    assert endpoint["request_type"]
+    assert "request_type" not in endpoint  # echo.Context / http.Request are transport types
     assert endpoint["status_codes"] == [201]
 
 

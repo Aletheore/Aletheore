@@ -1,0 +1,8 @@
+{"framework": "fastapi", "routes": [
+ {"method": "GET", "path": "/v1/health", "auth": null, "middleware": [], "status_codes": [], "request_type": null, "response_type": null},
+ {"method": "GET", "path": "/v1/me", "auth": true, "auth_kind": "named", "middleware": ["get_current_user"], "status_codes": [], "request_type": null, "response_type": null},
+ {"method": "GET", "path": "/v1/secure", "auth": true, "auth_kind": "framework", "middleware": ["oauth2_scheme"], "status_codes": [], "request_type": null, "response_type": null},
+ {"method": "POST", "path": "/v1/items", "auth": true, "auth_kind": "named", "middleware": ["get_current_user", "rate_limit"], "status_codes": [201], "request_type": "ItemIn", "response_type": "Item"},
+ {"method": "DELETE", "path": "/v1/items/{}", "auth": true, "auth_kind": "framework", "middleware": ["bearer"], "status_codes": [204], "request_type": null, "response_type": null},
+ {"method": "GET", "path": "/v1/items/{}", "auth": null, "middleware": [], "status_codes": [], "request_type": null, "response_type": "Item"}
+]}

@@ -1,7 +1,8 @@
 import ast
 import json
 import re
-from pathlib import Path
+from .auth_resolver import AuthResolver
+from pathlib import Path, PurePosixPath
 
 from tree_sitter import Node, Parser
 
@@ -11,6 +12,7 @@ from aletheore.api_protocols import extract_proto_rpc_operations, extract_graphq
 from aletheore.convention_routes import (extract_cakephp_routes, extract_hyperf_routes, extract_thinkphp_routes, extract_vapor_route_table,
                                          extract_yii2_routes)
 from aletheore.api_protocols import extract_pact_interactions, is_pact_file
+from aletheore.extra_routes import extract_extra_routes, wants as _extra_wants
 from aletheore.more_text_routes import _BY_SUFFIX as _MORE_ROUTE_SUFFIXES, extract_more_routes, volt_routes, yesod_routes, zotonic_routes
 from aletheore.text_routes import (extract_c_routes, extract_cpp_routes, extract_dart_shelf, extract_groovy_ratpack, extract_alchemy_routes, extract_cutelyst_routes, extract_dotnet_attribute_routes, extract_frappe_routes, extract_kara_routes,
                                    extract_nutz_routes, extract_xitrum_routes, extract_rapidoid_routes, extract_scala_dsl_routes,
@@ -318,7 +320,7 @@ def _enrich_fastapi_inherited_dependencies(endpoints: list[dict], repo_path: Pat
                 continue
             value = dependency_arg.child_by_field_name("value")
             value_text = source[value.start_byte:value.end_byte].decode(errors="replace") if value is not None else ""
-            dependencies = list(dict.fromkeys(re.findall(r"Depends\(\s*([A-Za-z_]\w*)", value_text)))
+            dependencies = list(dict.fromkeys(re.findall(r"(?:Depends|Security)\(\s*([A-Za-z_]\w*(?:\s*\([^()]*\))?)", value_text)))
             if not dependencies:
                 continue
             if fn_text.endswith("APIRouter") or fn_text == "APIRouter" or fn_text.endswith("FastAPI") or fn_text == "FastAPI":
@@ -1053,6 +1055,14 @@ def _extract_flask_fastapi_routes(
                                 router_prefixes[source[left.start_byte:left.end_byte].decode(errors="replace")] = prefix
 
     collect_static_prefixes(root)
+    # FastAPI security schemes bound to a module variable (`bearer = HTTPBearer()`): a route depending on one requires credentials
+    # unless the scheme was built with auto_error=False
+    security_schemes = {
+        match.group(1): "auto_error=False" not in match.group(2).replace(" ", "")
+        for match in re.finditer(
+            r"(?m)^(\w+)\s*(?::[^=\n]+)?=\s*(?:\w+\.)*(?:HTTPBearer|HTTPBasic|HTTPDigest|OAuth2PasswordBearer|OAuth2AuthorizationCodeBearer|OAuth2|OpenIdConnect|APIKeyHeader|APIKeyQuery|APIKeyCookie)\s*\((.*)\)",
+            source.decode("utf-8", errors="replace"))
+    } if b"fastapi" in source else {}
 
     for n in _walk_tree(root):
         if n.type == "decorated_definition":
@@ -1129,6 +1139,11 @@ def _extract_flask_fastapi_routes(
                 paths = [compose(mp) for mp in mount_prefixes] if mount_prefixes else [compose(None)]
                 line = decorator.start_point[0] + 1
                 route_metadata = _endpoint_handler_metadata(definition, source, route_node=n)
+                # Decorators other than route registration (`@login_required`, `@jwt_required()`, `@admin_only`) wrap the view
+                other_decorators = [source[c.start_byte:c.end_byte].decode(errors="replace") for c in n.children
+                                    if c.type == "decorator" and c is not decorator and not _is_route_registration_decorator(c, source)]
+                if other_decorators:
+                    route_metadata["middleware"] = list(dict.fromkeys(route_metadata.get("middleware", []) + other_decorators))
                 if definition is not None and definition.type == "function_definition":
                     for route_arg in args.named_children:
                         if route_arg.type != "keyword_argument":
@@ -1144,7 +1159,7 @@ def _extract_flask_fastapi_routes(
                         elif key_text == "status_code" and value_node.type == "integer":
                             route_metadata["status_codes"] = sorted(set(route_metadata["status_codes"]) | {int(value_text)})
                         elif key_text == "dependencies":
-                            dependencies = re.findall(r"Depends\(\s*([A-Za-z_]\w*)", value_text)
+                            dependencies = re.findall(r"(?:Depends|Security)\(\s*([A-Za-z_]\w*(?:\s*\([^()]*\))?)", value_text)
                             route_metadata["middleware"] = list(dict.fromkeys(route_metadata["middleware"] + dependencies))
                             auth_dependencies = [name for name in dependencies if _is_auth_related_evidence(name)]
                             if auth_dependencies:
@@ -1153,6 +1168,11 @@ def _extract_flask_fastapi_routes(
                                     "source": "route dependency",
                                     "required": _auth_requirement(auth_dependencies, value_text),
                                 }
+
+                bound_schemes = [name for name in route_metadata.get("middleware", []) if name in security_schemes]
+                if bound_schemes and not (route_metadata.get("auth") or {}).get("required") is not None:
+                    route_metadata["auth"] = {"evidence": bound_schemes, "source": "FastAPI security scheme dependency",
+                                              "required": any(security_schemes[name] for name in bound_schemes)}
 
                 # FastAPI's `url_path_for()` resolves the explicit `name=` on
                 # APIRouter decorators. Preserve that symbol so client URL
@@ -1299,6 +1319,17 @@ def _extract_django_routes(root: Node, source: bytes, rel_path: str) -> list[dic
     return entries
 
 
+def _is_route_registration_decorator(decorator: Node, source: bytes) -> bool:
+    """`@app.route(..)`, `@router.get(..)`, `@bp.post(..)`: a decorator that registers the view rather than wrapping it."""
+    call = next((c for c in decorator.named_children if c.type == "call"), None)
+    func = call.child_by_field_name("function") if call is not None else None
+    if func is None or func.type != "attribute":
+        return False
+    attribute = func.child_by_field_name("attribute")
+    name = source[attribute.start_byte:attribute.end_byte].decode(errors="replace") if attribute is not None else ""
+    return name in _ROUTE_VERB_METHODS or name in ("route", "api_route", "websocket", "add_url_rule", "errorhandler", "before_request", "after_request")
+
+
 def _django_call_to_entry(call: Node, source: bytes, rel_path: str, function_definitions: dict[str, list[Node]] | None = None) -> dict | None:
     if call.type != "call":
         return None
@@ -1409,6 +1440,195 @@ def _endpoint_comment(source: bytes, node: Node) -> str | None:
     return "\n".join(lines).strip() or None
 
 
+_PRIMITIVE_TYPES = frozenset({
+    "int", "integer", "long", "short", "byte", "char", "float", "double", "number", "decimal", "bool", "boolean", "str", "string",
+    "uuid", "bigint", "bigdecimal", "biginteger", "date", "datetime", "localdate", "localdatetime", "instant", "uint", "ulong",
+    "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64", "any", "object", "unknown",
+    "mixed", "array", "list", "map", "dict", "bytes", "uint8", "uint16", "uint32", "uint64", "int8", "int16", "int32", "int64",
+    "float32", "float64", "rune", "ushort", "sbyte", "char", "guid", "datetimeoffset", "timespan",
+})
+_TRANSPORT_TYPES = frozenset({
+    "context", "ctx", "request", "response", "req", "res", "httprequest", "httpresponse", "httpservletrequest", "httpservletresponse",
+    "servletrequest", "servletresponse", "webrequest", "serverrequest", "serverresponse", "serverwebexchange", "nextfunction",
+    "nextrequest", "nextresponse", "principal", "model", "modelmap", "bindingresult", "authentication", "session", "httpsession",
+    "reply", "fastifyrequest", "fastifyreply", "httpcontext", "httprequestmessage", "httpresponsemessage", "pageable", "locale",
+    "uriinfo", "securitycontext", "containerrequestcontext", "responsewriter", "requestcontext", "applicationcall", "routingcall",
+    "call", "next", "error", "void", "unit", "nothing", "actionresult", "iactionresult", "iresult", "task", "valuetask", "mono",
+    "flux", "responseentity", "jsonresponse", "streamedresponse", "redirectresponse", "binaryfileresponse", "htmlresponse",
+    "httpresponseredirect", "jsonresult", "contentresult", "empty", "none", "never", "static", "self", "cls", "this",
+})
+_BODY_WRAPPERS = frozenset({"actionresult", "responseentity", "task", "valuetask", "mono", "flux", "promise", "optional", "option",
+                            "future", "completablefuture", "iactionresult", "callable", "deferredresult", "observable", "single"})
+
+
+def _split_top_level(text: str) -> list[str]:
+    """Split a type list on commas that are not inside <> [] ()."""
+    parts, depth, current = [], 0, []
+    for char in text:
+        if char in "<[(":
+            depth += 1
+        elif char in ">])":
+            depth -= 1
+        if char == "," and depth == 0:
+            parts.append("".join(current).strip())
+            current = []
+        else:
+            current.append(char)
+    parts.append("".join(current).strip())
+    return [part for part in parts if part]
+
+
+def _type_head(type_text: str) -> str:
+    """The lower-cased bare name of a type: `*gin.Context` -> context, `List<Item>` -> list, `Optional[Item]` -> optional."""
+    head = re.split(r"[<\[(]", type_text.strip().lstrip("*&").removeprefix("mut ").removeprefix("final "), maxsplit=1)[0]
+    return head.strip().rstrip("?").rsplit(".", 1)[-1].rsplit("\\", 1)[-1].rsplit("::", 1)[-1].lower()
+
+
+def _generic_argument(type_text: str) -> str | None:
+    match = re.match(r"^[^<\[(]+[<\[](.*)[>\]]\??$", type_text.strip(), re.S)
+    return match.group(1).strip() if match else None
+
+
+def _payload_request_type(value: object) -> str | None:
+    """The request-payload types among a handler's declared parameter types: scalars (path and query values) and framework
+    context/request types are not payloads, so a handler that takes only those has no request type."""
+    if not value:
+        return None
+    kept = []
+    for part in _split_top_level(str(value)):
+        part = re.sub(r"^(?:\.\.\.|\*\*?)", "", part).strip()
+        head = _type_head(part)
+        if not head or head in _TRANSPORT_TYPES:
+            continue
+        if head in _PRIMITIVE_TYPES and not _generic_argument(part):
+            continue
+        if head in _PRIMITIVE_TYPES:  # List<Item> / Map<String, X>: a collection of payloads is a payload
+            inner = _generic_argument(part)
+            if inner and all(_type_head(piece) in _PRIMITIVE_TYPES | _TRANSPORT_TYPES for piece in _split_top_level(inner)):
+                continue
+        kept.append(part)
+    return ", ".join(dict.fromkeys(kept)) or None
+
+
+def _response_body_type(value: object) -> str | None:
+    """The body type a handler declares it returns. Wrappers (ActionResult<T>, ResponseEntity<T>, Task<T>) are unwrapped; types that
+    carry no body (void, error, IActionResult, ResponseEntity<Void>, framework response classes) give none."""
+    if not value:
+        return None
+    text = str(value).strip().lstrip(": ").strip()
+    for _ in range(4):
+        head = _type_head(text)
+        if head in _BODY_WRAPPERS:
+            inner = _generic_argument(text)
+            if inner is None:
+                return None
+            text = inner.strip()
+            continue
+        break
+    head = _type_head(text)
+    if not text or head in _TRANSPORT_TYPES or head in {"void"}:
+        return None
+    # a Go handler's result list `(Item, error)` states its body type in the first position
+    if text.startswith("(") and text.endswith(")"):
+        first = _split_top_level(text[1:-1])
+        return _response_body_type(first[0]) if first else None
+    return text
+
+
+# Constructs whose documented meaning is an authentication requirement (or its explicit absence). Only these state a policy: a
+# user-chosen name such as `requireAuth` or `get_current_user` does not, so it stays unknown.
+_AUTH_FALSE_PATTERNS = re.compile(
+    r"\bAllowAny\b|\bAllowAnonymous\b|\bPermitAll\b|\bpermitAll\b|\bPUBLIC_ACCESS\b|\bIS_ANONYMOUS\b|\bisAnonymous\b|"
+    r"(?:jwt_required|verify_jwt_in_request|jwt_optional)\s*\([^)]*optional\s*=\s*True|\bjwt_optional\b|"
+    r"passport\.authenticate\(\s*['\"]anonymous['\"]|credentialsRequired\s*:\s*false|passthrough\s*:\s*true|"
+    r"required\s*=\s*False|\bskip_before_action\s+:authenticate|\boptional\s*=\s*true",
+)
+_AUTH_TRUE_PATTERNS = re.compile(
+    r"(?<![\w.])(?:login_required|fresh_jwt_required|verify_jwt_in_request|permission_required|staff_member_required|"
+    r"superuser_required|user_passes_test)\b|(?<![\w.])jwt_required\b|\bIsAuthenticated\b|\bIsAdminUser\b|\bDjangoModelPermissions\b|"
+    r"\bDjangoObjectPermissions\b|\bJwtAuthentication\b|\bAuthGuard\s*\(|\bauthenticate_\w+!|"
+    r"\bdoorkeeper_authorize!|passport\.authenticate\s*\(|(?<![\w.])(?:expressjwt|expressJwt|jwt)\s*\(|"
+    r"\bmiddleware\.(?:JWT|JWTWithConfig|BasicAuth|BasicAuthWithConfig|KeyAuth|KeyAuthWithConfig)\b|\bgin\.BasicAuth\b|"
+    r"^authenticate\b|\bIsGranted\s*\(\s*['\"](?:ROLE_|IS_AUTHENTICATED)|\bSecurity\s*\(|\bHTTPBearer\b|\bHTTPBasic\b|"
+    r"\bOAuth2PasswordBearer\b|\bOAuth2AuthorizationCodeBearer\b|\bAPIKey(?:Header|Query|Cookie)\b|\bRequireAuthorization\b",
+)
+
+
+_LARAVEL_AUTH_TRUE = re.compile(r"^auth(?:$|[:.])|^can:|^password\.confirm\b")
+_LARAVEL_AUTH_FALSE = re.compile(r"^guest(?:$|:)|^auth[\w.]*:optional\b")
+
+
+def _framework_auth_policy(entries: list, framework: str | None = None) -> tuple[bool | None, list[str]]:
+    """The auth requirement stated by recognised framework constructs among a route's middleware entries (raw source text), with
+    the entries that state it. An explicit allow (AllowAny, AllowAnonymous, optional=True) wins over a requirement."""
+    entries = [e for e in entries if not _CONDITIONAL_MIDDLEWARE.search(str(e)) or _AUTH_FALSE_PATTERNS.search(str(e))]
+    laravel = framework in ("laravel", "lumen")  # `auth:sanctum` is a Laravel middleware alias; `auth.optional` elsewhere is just a name
+    allowed = [str(e) for e in entries if _AUTH_FALSE_PATTERNS.search(str(e).strip()) or (laravel and _LARAVEL_AUTH_FALSE.search(str(e).strip()))]
+    if allowed:
+        return False, allowed
+    required = [str(e) for e in entries if _AUTH_TRUE_PATTERNS.search(str(e).strip()) or (laravel and _LARAVEL_AUTH_TRUE.search(str(e).strip()))]
+    return (True, required) if required else (None, [])
+
+
+# Attributes/annotations that route or document a handler, or declare access control (reported as `auth`), are not middleware.
+_NON_MIDDLEWARE_HEADS = frozenset({
+    "ApiController", "Route", "HttpGet", "HttpPost", "HttpPut", "HttpDelete", "HttpPatch", "HttpHead", "HttpOptions", "AcceptVerbs",
+    "Produces", "ProducesResponseType", "ProducesDefaultResponseType", "Consumes", "ApiExplorerSettings", "NonAction", "ApiVersion",
+    "MapToApiVersion", "Area", "SwaggerOperation", "SwaggerResponse", "SwaggerTag", "FromBody", "FromQuery", "FromRoute", "FromForm",
+    "Authorize", "AllowAnonymous", "IsGranted", "Security", "PreAuthorize", "PostAuthorize", "Secured", "RolesAllowed", "PermitAll",
+    "DenyAll", "AnonymousAllowed", "Controller", "RestController", "RequestMapping", "GetMapping", "PostMapping", "PutMapping",
+    "DeleteMapping", "PatchMapping", "ResponseStatus", "Status", "HttpCode", "Header", "Redirect", "Get", "Post", "Put", "Delete",
+    "Patch", "Head", "Options", "All", "Body", "Query", "Param", "api_view", "action", "csrf_exempt", "permission_classes", "authentication_classes", "throttle_classes", "renderer_classes", "parser_classes", "require_http_methods",
+    "require_GET", "require_POST", "require_safe", "never_cache",
+})
+_MIDDLEWARE_NAME = re.compile(r"^[A-Za-z_$][\w$.:\-!?/@,|]*$")
+_RAILS_CALLBACK = re.compile(r"^(?:prepend_)?before_(?:action|filter)\s+(.*)$", re.S)
+_ARGUMENT_NAMED_HEADS = frozenset({"guard", "wrap", "wrap_fn", "layer", "route_layer", "from_fn", "from_fn_with_state", "grouped", "with"})
+_NEST_USE = re.compile(r"^(UseGuards|UseInterceptors|UsePipes|UseFilters)\s*\((.*)\)$", re.S)
+
+
+_CONDITIONAL_MIDDLEWARE = re.compile(r"\bSkipper\b|\bskip\s*:|credentialsRequired\s*:\s*false|\boptional\s*[:=]\s*true|\bpassthrough\b|\bunless\b")
+
+
+def _canonical_middleware(entries: list) -> list[str]:
+    """Clean middleware names from the raw text the extractors record: attribute wrappers and call arguments are dropped
+    (`passport.authenticate('jwt')` -> passport.authenticate), Nest `UseGuards(A, B)` and Rails `before_action :a, only: [..]`
+    list their members, routing/documentation/access-control attributes and inline lambdas are not middleware."""
+    names: list[str] = []
+    for raw in entries:
+        text = str(raw).strip()
+        if not text:
+            continue
+        text = re.sub(r"^#\[\s*(.*?)\s*\]$", r"\1", text, flags=re.S)  # PHP/Rust attribute
+        text = re.sub(r"^\[\s*(.*?)\s*\]$", r"\1", text, flags=re.S) if re.match(r"^\[\s*[A-Z]\w*", text) else text  # C# attribute
+        text = text.removeprefix("@").strip()
+        rails = _RAILS_CALLBACK.match(text)
+        if rails:
+            names.extend(m for m in re.findall(r":([A-Za-z_]\w*[!?]?)", re.split(r"\b(?:only|except|if|unless)\s*:", rails.group(1))[0]))
+            continue
+        nest = _NEST_USE.match(text)
+        if nest:
+            names.extend(_canonical_middleware(_split_top_level(nest.group(2))))
+            continue
+        if re.fullmatch(r"[a-z_]+\s+:\w+", text):  # Rails route DSL: `authenticate :user`, `devise_scope :user`
+            names.append(text)
+            continue
+        head = re.split(r"\(", text, maxsplit=1)[0].strip()
+        if head in _ARGUMENT_NAMED_HEADS:  # `#[guard(require_login)]`, `.wrap(Auth)`: the argument is the middleware, not the keyword
+            inner = _split_top_level(text[len(head):].strip()[1:-1]) if "(" in text and text.rstrip().endswith(")") else []
+            names.extend(_canonical_middleware(inner[:1]))
+            continue
+        if head in _NON_MIDDLEWARE_HEADS or not _MIDDLEWARE_NAME.match(head):
+            continue
+        # a lone boolean argument is a strictness switch (`AuthMiddleware(false)` lets anonymous requests through): keep it
+        flag = re.fullmatch(r"[^(]*\(\s*(true|false|True|False)\s*\)", text)
+        # a skipper or an optional/credentialsRequired:false switch makes the middleware apply to only some requests
+        conditional = _CONDITIONAL_MIDDLEWARE.search(text)
+        conditional = conditional or re.search(r"\brequired\s*=\s*False\b|\bauto_error\s*=\s*False\b", text)
+        names.append(f"{head}({flag.group(1).lower()})" if flag else f"{head}(conditional)" if conditional else head)
+    return list(dict.fromkeys(names))
+
+
 def _endpoint_handler_metadata(node: Node | None, source: bytes, *, middleware: list[str] | None = None, route_node: Node | None = None) -> dict:
     handler_source = source[node.start_byte:node.end_byte].decode("utf-8", errors="replace") if node is not None else ""
     docstring = _endpoint_comment(source, route_node or node) if (route_node is not None or node is not None) else None
@@ -1418,6 +1638,9 @@ def _endpoint_handler_metadata(node: Node | None, source: bytes, *, middleware: 
         parameters = node.child_by_field_name("parameters")
         if parameters is not None:
             for parameter in parameters.named_children:
+                # a parameter the framework fills in (FastAPI Depends/Security/Header/Query/Path/Cookie) is not the request payload
+                if re.search(r"=\s*(?:Depends|Security|Header|Query|Path|Cookie)\s*\(", source[parameter.start_byte:parameter.end_byte].decode(errors="replace")):
+                    continue
                 type_node = parameter.child_by_field_name("type")
                 if type_node is None and parameter.type == "typed_parameter":
                     type_node = parameter.child_by_field_name("type")
@@ -1450,7 +1673,7 @@ def _endpoint_handler_metadata(node: Node | None, source: bytes, *, middleware: 
                     request_types.append(inferred)
         if node.type == "function_definition":
             dependency_source = source[node.start_byte:node.end_byte].decode("utf-8", errors="replace")
-            middleware.extend(re.findall(r"Depends\(\s*([A-Za-z_]\w*)", dependency_source))
+            middleware.extend(re.findall(r"(?:Depends|Security)\(\s*([A-Za-z_]\w*(?:\s*\([^()]*\))?)", dependency_source))
             if docstring is None:
                 body = node.child_by_field_name("body")
                 first_statement = body.named_children[0] if body is not None and body.named_children else None
@@ -1461,6 +1684,15 @@ def _endpoint_handler_metadata(node: Node | None, source: bytes, *, middleware: 
                         docstring = value if isinstance(value, str) else None
                     except (SyntaxError, ValueError):
                         docstring = None
+    # The payload a handler binds from the request body rather than declares in its signature: Go (`c.ShouldBindJSON(&req)`,
+    # `c.Bind(&req)`, `json.NewDecoder(r.Body).Decode(&req)`) and Ktor (`call.receive<T>()`)
+    for variable in re.findall(r"\.(?:ShouldBind\w*|MustBindWith|Bind\w*|BodyParser|QueryParser|Decode)\(\s*&?(\w+)", handler_source):
+        declared = (re.search(rf"\bvar\s+{variable}\s+\*?([\w.\[\]]+)", handler_source)
+                    or re.search(rf"\b{variable}\s*:=\s*&?([\w.]+)\s*\{{", handler_source)
+                    or re.search(rf"\b{variable}\s*:=\s*new\(([\w.]+)\)", handler_source))
+        if declared:
+            request_types.append(declared.group(1))
+    request_types.extend(re.findall(r"\.receive(?:Nullable)?\s*<\s*([\w.]+(?:<[^>]*>)?\??)\s*>\s*\(", handler_source))
     middleware = list(dict.fromkeys(middleware))
     auth_evidence = [name for name in middleware if _is_auth_related_evidence(name)]
     if docstring:
@@ -1469,6 +1701,15 @@ def _endpoint_handler_metadata(node: Node | None, source: bytes, *, middleware: 
     statuses.update(int(value) for value in re.findall(r"\.(?:json|JSON)\s*\([^)]*,\s*(\d{3})\s*\)", handler_source))
     statuses.update(int(value) for value in re.findall(r"\bProducesResponseType\s*\([^)]*?(\d{3})\s*\)", handler_source))
     statuses.update(int(value) for value in re.findall(r"\bstatus\s*:\s*(\d{3})\b", handler_source))
+    # Python/JS keyword and assignment forms: Response(.., status=201), ctx.status = 201, res.sendStatus(204), reply.code(204)
+    statuses.update(int(value) for value in re.findall(r"\bstatus(?:_code)?\s*=\s*(\d{3})\b", handler_source))
+    statuses.update(int(value) for value in re.findall(r"\.(?:sendStatus|status_code|statusCode)\s*(?:=|\()\s*(\d{3})\b", handler_source))
+    # Flask/Python tuple returns `return body, 201` and PHP `new Response('..', 200)` / `new JsonResponse([], 201)`
+    statuses.update(int(value) for value in re.findall(r"\breturn\b[^\n]*,\s*(\d{3})\s*(?:\)|$|\n)", handler_source))
+    statuses.update(int(value) for value in re.findall(r"\bnew\s+(?:Json|Redirect|Streamed)?Response\s*\([^;]*?,\s*(\d{3})\s*[,)]", handler_source))
+    # Rails `render ..., status: :created` is handled below; Laravel `response()->noContent()` is 204
+    if re.search(r"\bnoContent\s*\(\s*\)", handler_source):
+        statuses.add(204)
     # Laravel's response()->json($body, 201) and response($body, 201)
     # pass the HTTP status as the second positional argument.
     statuses.update(int(value) for value in re.findall(r"\bresponse\s*\(\s*[^,()]*,\s*(\d{3})\s*\)", handler_source))
@@ -1555,7 +1796,7 @@ def _auth_requirement(evidence: list[str], source: str = "") -> bool | None:
         re.I,
     ):
         return False
-    if re.search(r"IS_AUTHENTICATED|isAuthenticated\s*\(|@(?:Authorize|PreAuthorize|IsGranted|RolesAllowed|Security)\b|\b(?:PreAuthorize|PostAuthorize|RolesAllowed|Secured)\b|\bAuthorize(?:Attribute)?\b|RequireAuthorization|is_granted\s*\(\s*['\"]ROLE_", text, re.I):
+    if re.search(r"IS_AUTHENTICATED|isAuthenticated\s*\(|@(?:Authorize|PreAuthorize|IsGranted|RolesAllowed|Security|Secured)\b|\b(?:PreAuthorize|PostAuthorize|RolesAllowed|Secured)\b|\bAuthorize(?:Attribute)?\b|RequireAuthorization|is_granted\s*\(\s*['\"]ROLE_", text, re.I):
         return True
     if source == "Hapi route auth configuration" and evidence:
         return True
@@ -1585,6 +1826,7 @@ def _spring_security_required(annotation_texts: list[str]) -> bool | None:
     if any(re.search(r"permitAll|isAnonymous", text, re.I) for text in annotation_texts):
         return False
     return True if any(re.search(r"PreAuthorize|PostAuthorize|Secured|RolesAllowed", text) for text in annotation_texts) else None
+
 
 
 def _java_auth_annotations(node: Node, source: bytes) -> list[str]:
@@ -2078,9 +2320,10 @@ def _js_route_handler_metadata(root: Node, source: bytes, value: Node | None, ro
             if node.type == "variable_declarator" and node.child_by_field_name("name") is not None and source[node.child_by_field_name("name").start_byte:node.child_by_field_name("name").end_byte].decode(errors="replace") == name:
                 candidate = node.child_by_field_name("value")
                 break
-    if candidate is None or candidate.type not in {"function_declaration", "function_expression", "arrow_function", "function"}:
-        return {}
     middleware = [item if isinstance(item, str) else source[item.start_byte:item.end_byte].decode(errors="replace") for item in middleware_nodes or []]
+    if candidate is None or candidate.type not in {"function_declaration", "function_expression", "arrow_function", "function"}:
+        # a handler defined elsewhere (`users.get`, an imported controller) still leaves its route's own middleware readable
+        return {"middleware": list(dict.fromkeys(middleware))} if middleware else {}
     return _endpoint_handler_metadata(candidate, source, middleware=middleware, route_node=route)
 
 
@@ -2098,12 +2341,16 @@ def _js_route_object_metadata(root: Node, source: bytes, pairs: dict[str, Node],
         auth = [name for name in middleware if _is_auth_related_evidence(name)]
         if auth and handler_metadata.get("auth") is None:
             handler_metadata["auth"] = {"evidence": auth, "source": f"{framework} route middleware"}
-    if framework == "hapi" and pairs.get("config") is not None:
-        config = _js_object_pairs(pairs["config"], source)
+    hapi_config = pairs.get("config") or pairs.get("options")  # `options` is Hapi's current name for `config`
+    if framework == "hapi" and hapi_config is not None:
+        config = _js_object_pairs(hapi_config, source)
         auth = config.get("auth")
-        if auth is not None and source[auth.start_byte:auth.end_byte].decode(errors="replace").lower() not in {"false", "null", "undefined"}:
+        if auth is not None:
             evidence = source[auth.start_byte:auth.end_byte].decode(errors="replace")
-            handler_metadata["auth"] = {"evidence": [evidence], "source": "Hapi route auth configuration"}
+            if evidence.lower() in {"false"}:
+                handler_metadata["auth"] = {"evidence": [evidence], "source": "Hapi route auth configuration", "required": False}
+            elif evidence.lower() not in {"null", "undefined"}:
+                handler_metadata["auth"] = {"evidence": [evidence], "source": "Hapi route auth configuration"}
     return handler_metadata
 
 
@@ -3290,7 +3537,7 @@ def _collect_axum_combinators(node: Node, source: bytes) -> list[tuple[str, str]
                 handler = "unknown"
                 if args is not None:
                     named = args.named_children
-                    if named and named[0].type == "identifier":
+                    if named and named[0].type in ("identifier", "scoped_identifier"):
                         handler = source[named[0].start_byte : named[0].end_byte].decode(errors="replace")
                 method = "ANY" if name == "any" else name.upper()
                 results.append((method, handler))
@@ -3306,7 +3553,7 @@ def _collect_axum_combinators(node: Node, source: bytes) -> list[tuple[str, str]
                     handler = "unknown"
                     if args is not None:
                         named = args.named_children
-                        if named and named[0].type == "identifier":
+                        if named and named[0].type in ("identifier", "scoped_identifier"):
                             handler = source[named[0].start_byte : named[0].end_byte].decode(errors="replace")
                     method = "ANY" if field_name == "any" else field_name.upper()
                     results.append((method, handler))
@@ -3749,7 +3996,7 @@ def _actix_route_method(node: Node, source: bytes) -> tuple[str | None, str]:
     method = name.upper() if name in _ACTIX_METHODS else None
     handler = "unknown"
     for field, args in calls:
-        if field == "to" and args.named_children:
+        if field in ("to", "to_async", "to_async_local") and args.named_children:
             handler = _actix_text(args.named_children[0], source)
     return method, handler
 
@@ -4014,7 +4261,7 @@ def _extract_spring_graphql_routes(root: Node, source: bytes, rel_path: str) -> 
                     if candidate_name is None:
                         continue
                     value = source[candidate_name.start_byte:candidate_name.end_byte].decode(errors="replace").split(".")[-1]
-                    if re.search(r"PreAuthorize|PostAuthorize|Secured|RolesAllowed", value):
+                    if re.search(r"PreAuthorize|PostAuthorize|Secured|RolesAllowed|PermitAll", value):
                         security.append(value)
                         security_texts.append(source[candidate.start_byte:candidate.end_byte].decode(errors="replace"))
             entries.append({
@@ -4108,7 +4355,7 @@ def _extract_spring_boot_routes(root: Node, source: bytes, rel_path: str) -> lis
                 if security_name is None:
                     continue
                 security_value = source[security_name.start_byte:security_name.end_byte].decode(errors="replace").split(".")[-1]
-                if re.search(r"PreAuthorize|PostAuthorize|Secured|RolesAllowed", security_value):
+                if re.search(r"PreAuthorize|PostAuthorize|Secured|RolesAllowed|PermitAll", security_value):
                     security_annotations.append(security_value)
                     security_texts.append(source[security_annotation.start_byte:security_annotation.end_byte].decode(errors="replace"))
         route_metadata = {
@@ -4905,7 +5152,10 @@ def _extract_ktor_routes(root: Node, source: bytes, rel_path: str) -> list[dict]
             if lambda_literal is not None:
                 next_middleware = middleware_stack
                 if name in {"authenticate", "authorize", "requireRole"}:
-                    next_middleware = [*middleware_stack, name + (f"({path})" if path else "")]
+                    # keep every argument: `authenticate("jwt", optional = true)` is optional authentication
+                    header = source[node.start_byte:lambda_literal.start_byte].decode(errors="replace")
+                    arguments = re.search(r"\((.*)\)", header, re.S)
+                    next_middleware = [*middleware_stack, f"{name}({arguments.group(1).strip()})" if arguments and arguments.group(1).strip() else name]
                 stack.append((lambda_literal, prefix_stack, next_middleware))
             continue
         stack.extend((child, prefix_stack, middleware_stack) for child in reversed(node.children))
@@ -5706,17 +5956,61 @@ def _laravel_group_middleware(call_node: Node, source: bytes) -> list[str]:
                     link = chain.child_by_field_name("name")
                     link_name = source[link.start_byte:link.end_byte].decode(errors="replace") if link is not None else ""
                     if link_name == "middleware":
-                        args = chain.child_by_field_name("arguments")
-                        value = _php_argument_value(args.named_children[0]) if args is not None and args.named_children else None
-                        found.append([v for v in (_laravel_array_strings(value, source) or [])])
+                        found.append(_laravel_middleware_arguments(chain, source))
                     chain = chain.child_by_field_name("object") if chain.type == "member_call_expression" else None
         if options is not None:
             value = _laravel_array_option(options, source, "middleware")
-            values = _laravel_array_strings(value, source) if value is not None else None
+            values = ([_php_string_content(value, source)] if value is not None and value.type == "string" else _laravel_array_strings(value, source)) if value is not None else None
             if values:
                 found.append(values)
         node = node.parent
     return list(dict.fromkeys(value for group in reversed(found) for value in group))
+
+
+_LARAVEL_VERBS = frozenset({"get", "post", "put", "patch", "delete", "options", "any", "match", "resource", "apiResource", "singleton", "view", "redirect"})
+
+
+def _laravel_is_route_verb(node: Node, source: bytes) -> bool:
+    """A `Route::get(...)` call or a `->get(...)` link of a fluent `Route::middleware(..)->get(...)` chain."""
+    if node.type not in ("scoped_call_expression", "member_call_expression"):
+        return False
+    name = node.child_by_field_name("name")
+    if name is None or source[name.start_byte:name.end_byte].decode(errors="replace") not in _LARAVEL_VERBS:
+        return False
+    return _laravel_chain_root_is_route(node, source)
+
+
+def _laravel_middleware_arguments(call: Node, source: bytes) -> list[str]:
+    args = call.child_by_field_name("arguments")
+    found: list[str] = []
+    for argument in args.named_children if args is not None else []:
+        value = _php_argument_value(argument)
+        if value is None:
+            continue
+        if value.type == "string":
+            found.append(_php_string_content(value, source))
+        else:
+            found.extend(_laravel_array_strings(value, source) or [])
+    return found
+
+
+def _laravel_route_chain_middleware(route_call: Node, source: bytes) -> list[str]:
+    """Middleware chained directly on this route: `Route::middleware('auth')->get(..)` before the verb and
+    `Route::get(..)->middleware('throttle:60,1')` after it. Only this route's own chain is read, never its neighbours."""
+    found: list[str] = []
+    cursor = route_call.child_by_field_name("object") if route_call.type == "member_call_expression" else None
+    while cursor is not None and cursor.type in ("member_call_expression", "scoped_call_expression"):
+        link = cursor.child_by_field_name("name")
+        if link is not None and source[link.start_byte:link.end_byte].decode(errors="replace") == "middleware":
+            found = _laravel_middleware_arguments(cursor, source) + found
+        cursor = cursor.child_by_field_name("object") if cursor.type == "member_call_expression" else None
+    cursor = route_call
+    while cursor.parent is not None and cursor.parent.type == "member_call_expression" and cursor.parent.child_by_field_name("object") == cursor:
+        cursor = cursor.parent
+        link = cursor.child_by_field_name("name")
+        if link is not None and source[link.start_byte:link.end_byte].decode(errors="replace") == "middleware":
+            found.extend(_laravel_middleware_arguments(cursor, source))
+    return found
 
 
 def _laravel_resource_selection(call_node: Node, options: Node | None, source: bytes, api: bool) -> list[str] | None:
@@ -7275,7 +7569,8 @@ def _enrich_additional_framework_metadata(endpoints: list[dict], repo_path: Path
                 if slim_handler:
                     expected_class, handler = slim_handler.groups()
             elif framework == "symfony":
-                handler = "__invoke"
+                # a method controller names its action; only an invokable controller (route on the class) is `__invoke`
+                handler = handler if (rel, handler) in declarations else "__invoke"
             if framework == "laravel" and not expected_class and rel in source_map:
                 route_bytes = read_bytes_or_none(source_map[rel]) or b""
                 route_lines = route_bytes.decode(errors="replace").splitlines()
@@ -7342,37 +7637,10 @@ def _enrich_additional_framework_metadata(endpoints: list[dict], repo_path: Path
                     go_source, go_root = roots[rel]
                     route_methods = {"gin": _GIN_VERB_METHODS | {"Any", "Handle"}, "echo": set(_GO_FRAMEWORK_VERBS["echo"]), "chi": set(_GO_FRAMEWORK_VERBS["chi"])}[framework]
                     if rel not in go_group_middleware:
-                        group_middleware = {}
-                        for middleware_call in _walk_tree(go_root):
-                            if middleware_call.type != "call_expression":
-                                continue
-                            middleware_func = middleware_call.child_by_field_name("function")
-                            middleware_args = middleware_call.child_by_field_name("arguments")
-                            if middleware_func is None or middleware_func.type != "selector_expression" or middleware_args is None:
-                                continue
-                            middleware_field = middleware_func.child_by_field_name("field")
-                            middleware_receiver = middleware_func.child_by_field_name("operand")
-                            if middleware_field is None or middleware_receiver is None:
-                                continue
-                            field_text = go_source[middleware_field.start_byte:middleware_field.end_byte].decode(errors="replace")
-                            if field_text == "Use" and middleware_receiver.type == "identifier":
-                                receiver_name = go_source[middleware_receiver.start_byte:middleware_receiver.end_byte].decode(errors="replace")
-                                group_middleware.setdefault(receiver_name, []).extend(go_source[item.start_byte:item.end_byte].decode(errors="replace") for item in middleware_args.named_children)
-                            elif field_text == "Group" and middleware_receiver.type == "identifier":
-                                receiver_name = go_source[middleware_receiver.start_byte:middleware_receiver.end_byte].decode(errors="replace")
-                                declaration = middleware_call.parent
-                                if declaration is not None and declaration.type == "expression_list":
-                                    assignment = declaration.parent
-                                    left = assignment.child_by_field_name("left") if assignment is not None else None
-                                    if left is not None and len(left.named_children) == 1:
-                                        group_name = go_source[left.named_children[0].start_byte:left.named_children[0].end_byte].decode(errors="replace")
-                                        args = middleware_args.named_children
-                                        if args and args[0].type in _GO_STRING_LITERALS:
-                                            group_middleware.setdefault(group_name, []).extend(go_source[item.start_byte:item.end_byte].decode(errors="replace") for item in args[1:])
-                                        group_middleware.setdefault(group_name, []).extend(group_middleware.get(receiver_name, []))
-
-                        go_group_middleware[rel] = group_middleware
+                        go_group_middleware[rel] = _go_group_middleware_map(go_root, go_source)
                     group_middleware = go_group_middleware[rel]
+                    if "caller" not in go_group_middleware:
+                        go_group_middleware["caller"] = _go_caller_middleware(roots)
                     for call in _walk_tree(go_root):
                         if call.type != "call_expression" or call.start_point[0] + 1 != int(endpoint.get("line") or 0):
                             continue
@@ -7389,12 +7657,16 @@ def _enrich_additional_framework_metadata(endpoints: list[dict], repo_path: Path
                             continue
                         receiver = function.child_by_field_name("operand")
                         receiver_name = go_source[receiver.start_byte:receiver.end_byte].decode(errors="replace") if receiver is not None else ""
-                        route_middleware.extend(group_middleware.get(receiver_name, []))
+                        scope = _go_scope(call)
+                        route_middleware.extend(item for pos, item in group_middleware.get((scope, receiver_name), []) if pos < call.start_byte)
+                        route_middleware.extend(_go_inherited_middleware(call, receiver_name, go_source, go_group_middleware["caller"]))
                         route_middleware.extend(match.group(1).strip() for match in re.finditer(r"\.With\(([^)]*)\)", receiver_name))
                         if field_name == "Handle":
                             values = values[1:]
-                        route_middleware.extend(go_source[item.start_byte:item.end_byte].decode(errors="replace") for item in values[1:-1])
-                        route_middleware = list(dict.fromkeys(route_middleware))
+                        # gin/chi/fiber: middleware sits between the path and the final handler; echo: after the handler
+                        trailing = values[2:] if framework == "echo" else values[1:-1]
+                        route_middleware.extend(go_source[item.start_byte:item.end_byte].decode(errors="replace") for item in trailing)
+                        route_middleware = list(dict.fromkeys(_go_resolve_variables(route_middleware, go_source)))
                         break
                 metadata = _endpoint_handler_metadata(node, handler_source, middleware=route_middleware, route_node=node)
                 if framework == "aspnet_attribute":
@@ -7407,6 +7679,7 @@ def _enrich_additional_framework_metadata(endpoints: list[dict], repo_path: Path
                     for value in attrs:
                         value = re.sub(r"typeof\s*\([^)]*\)", "", value)
                         statuses.update(int(code) for code in re.findall(r"(?:Status(?:Code)?|ProducesResponseType)\s*\([^)]*?(\d{3})\s*\)", value))
+                        statuses.update(int(code) for code in re.findall(r"\bProducesResponseType\s*\([^)]*?\bStatus(\d{3})[A-Za-z]*", value))
                     metadata["middleware"] = list(dict.fromkeys(metadata.get("middleware", []) + attrs))
                     metadata["auth"] = {"evidence": auth, "source": "ASP.NET authorization attribute"} if auth else None
                     metadata["status_codes"] = sorted(statuses | set(metadata.get("status_codes", [])))
@@ -7429,7 +7702,17 @@ def _enrich_additional_framework_metadata(endpoints: list[dict], repo_path: Path
                     if framework == "micronaut":
                         annotations = _java_auth_annotations(node, handler_source)
                     else:
-                        annotation_source = handler_source[:2500].decode(errors="replace")
+                        # the method's own attributes plus the controller class's (header up to its body); never the rest of the file
+                        owner = node.parent
+                        while owner is not None and owner.type not in ("class_declaration", "program"):
+                            owner = owner.parent
+                        class_header = handler_source[owner.start_byte:owner.start_byte + (handler_source[owner.start_byte:owner.end_byte].find(b"{") if owner.type == "class_declaration" else 0)] if owner is not None and owner.type == "class_declaration" else b""
+                        def docblock_before(position: int) -> bytes:  # `/** @Security(...) */` directly above a class or method
+                            before = handler_source[:position].rstrip()
+                            return before[before.rfind(b"/**"):] if before.endswith(b"*/") and b"/**" in before else b""
+                        class_docblock = docblock_before(owner.start_byte) if owner is not None and owner.type == "class_declaration" else b""
+                        annotation_source = (class_docblock + b"\n" + class_header + b"\n" + docblock_before(node.start_byte) + b"\n"
+                                             + handler_source[node.start_byte:node.end_byte][:2500]).decode(errors="replace")
                         annotations = re.findall(r"(?:@(?:Secured|RolesAllowed|PreAuthorize|IsGranted|Security)\s*\([^\n]*\)|#\[\s*(?:IsGranted|Security)\s*\([^\n]*\])", annotation_source)
                     policy = [value for value in annotations if re.search(r"Secured|RolesAllowed|PreAuthorize|IsGranted|Security", value)]
                     if policy:
@@ -7488,15 +7771,18 @@ def _enrich_additional_framework_metadata(endpoints: list[dict], repo_path: Path
             line = max(1, int(endpoint.get("line") or 1))
             context = "\n".join(lines[max(0, line - 4):min(len(lines), line + 4)])
             if framework == "laravel":
-                middleware = re.findall(r"(?:->|::)middleware\s*\(\s*['\"]([^'\"]+)['\"]", context)
-                middleware += re.findall(r"(?:->|::)middleware\s*\(\s*\[([^\]]+)\]", context)
-                middleware += re.findall(r"->middleware\s*\(\s*\[([^\]]+)\]", context)
-                middleware = [part.strip(" '\\\"") for value in middleware for part in value.split(",")]
+                middleware = []
                 route_tree = roots.get(rel, (None, None))[1]
-                if route_tree is not None:
-                    route_call = next((node for node in _walk_tree(route_tree) if node.start_point[0] + 1 == line and node.type in ("scoped_call_expression", "member_call_expression")), None)
+                if route_tree is not None and route_source is not None:
+                    route_call = next((node for node in _walk_tree(route_tree) if node.start_point[0] + 1 == line and _laravel_is_route_verb(node, route_source)), None)
                     if route_call is not None:
+                        middleware.extend(_laravel_route_chain_middleware(route_call, route_source))
                         middleware.extend(_laravel_group_middleware(route_call, route_source))
+                        # a closure handler (`fn () => response('ok', 200)`) states its status in the route file itself
+                        closure = next((c for c in _walk_tree(route_call) if c.type in ("arrow_function", "anonymous_function", "anonymous_function_creation_expression")), None)
+                        if closure is not None:
+                            closure_meta = _endpoint_handler_metadata(closure, route_source, route_node=route_call)
+                            endpoint["status_codes"] = sorted(set(endpoint.get("status_codes", [])) | set(closure_meta.get("status_codes", [])))
                 if middleware:
                     endpoint["middleware"] = list(dict.fromkeys(endpoint.get("middleware", []) + middleware))
                     auth = [value for value in middleware if _is_auth_related_evidence(value)]
@@ -7537,6 +7823,1630 @@ def _enrich_additional_framework_metadata(endpoints: list[dict], repo_path: Path
                         evidence = list(dict.fromkeys(existing.get("evidence", []) + auth))
                         source = "Rails route constraint and controller callback" if existing else "Rails route constraint"
                         endpoint["auth"] = {"evidence": evidence, "source": source}
+
+
+def _enrich_django_view_metadata(endpoints: list[dict], repo_path: Path, source_paths: list[Path], parser: Parser) -> None:
+    """Metadata of Django function views declared in another module (`path("me/", views.me)`): the decorators on the view
+    (`@permission_classes([IsAuthenticated])`, `@login_required`), its status codes and its signature types."""
+    wanted = [e for e in endpoints if e.get("framework") == "django" and "." in str(e.get("handler") or "") and e.get("handler_end_line") is None]
+    if not wanted:
+        return
+    by_stem: dict[str, list[Path]] = {}
+    for path in source_paths:
+        if path.suffix == ".py":
+            by_stem.setdefault(path.stem, []).append(path)
+    parsed: dict[Path, tuple[bytes, Node]] = {}
+    for endpoint in wanted:
+        module, _, function = str(endpoint["handler"]).rpartition(".")
+        candidates = by_stem.get(module.rsplit(".", 1)[-1], [])
+        route_dir = Path(endpoint.get("file", "")).parent
+        near = [p for p in candidates if _rel(repo_path, p).startswith(str(route_dir) + "/") or route_dir == Path(".")] or candidates
+        if len(near) != 1:
+            continue
+        view_file = near[0]
+        if view_file not in parsed:
+            data = read_bytes_or_none(view_file)
+            if data is None:
+                continue
+            parsed[view_file] = (data, parser.parse(data).root_node)
+        data, root = parsed[view_file]
+        definitions = [n for n in root.children if (n.type == "function_definition" or (n.type == "decorated_definition" and n.child_by_field_name("definition") is not None))
+                       and (n.child_by_field_name("definition") or n).child_by_field_name("name") is not None
+                       and data[(n.child_by_field_name("definition") or n).child_by_field_name("name").start_byte:(n.child_by_field_name("definition") or n).child_by_field_name("name").end_byte].decode(errors="replace") == function]
+        if len(definitions) != 1:
+            continue
+        wrapper = definitions[0]
+        definition = wrapper.child_by_field_name("definition") or wrapper
+        metadata = _endpoint_handler_metadata(definition, data, route_node=wrapper)
+        decorators = [data[c.start_byte:c.end_byte].decode(errors="replace") for c in wrapper.children if c.type == "decorator"] if wrapper.type == "decorated_definition" else []
+        metadata["middleware"] = list(dict.fromkeys(metadata.get("middleware", []) + decorators))
+        for key in ("handler_end_line", "docstring", "request_type", "response_type"):
+            if metadata.get(key) is not None and endpoint.get(key) is None:
+                endpoint[key] = metadata[key]
+        endpoint["status_codes"] = sorted(set(endpoint.get("status_codes", [])) | set(metadata.get("status_codes", [])))
+        endpoint["middleware"] = list(dict.fromkeys(endpoint.get("middleware", []) + metadata["middleware"]))
+        if endpoint.get("auth") is None and metadata.get("auth"):
+            endpoint["auth"] = metadata["auth"]
+
+
+_LARAVEL_CTOR_MIDDLEWARE = re.compile(
+    r"\$this->middleware\(\s*(['\"])(?P<name>[^'\"]+)\1\s*(?:,\s*(?P<options>\[.*?\]))?\s*\)(?P<chain>(?:\s*->\s*(?:only|except)\([^)]*\))*)", re.S)
+
+
+def _laravel_names(text: str) -> list[str]:
+    return re.findall(r"['\"]([A-Za-z_]\w*)['\"]", text or "")
+
+
+def _laravel_controller_middleware(class_source: str) -> list[tuple[str, set[str], set[str]]]:
+    """`$this->middleware('auth', ['except' => 'index'])` and `$this->middleware('auth')->only('store')` in a controller
+    constructor: (middleware, only-methods, except-methods)."""
+    found = []
+    for match in _LARAVEL_CTOR_MIDDLEWARE.finditer(class_source):
+        only, except_ = set(), set()
+        options = match.group("options") or ""
+        for key, target in (("only", only), ("except", except_)):
+            option = re.search(rf"['\"]{key}['\"]\s*=>\s*(\[[^\]]*\]|['\"][^'\"]+['\"])", options)
+            if option:
+                target.update(_laravel_names(option.group(1)))
+        for kind, body in re.findall(r"->\s*(only|except)\(([^)]*)\)", match.group("chain") or ""):
+            (only if kind == "only" else except_).update(_laravel_names(body))
+        found.append((match.group("name"), only, except_))
+    return found
+
+
+def _enrich_laravel_controller_middleware(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """Middleware a Laravel/Lumen controller attaches in its constructor applies to the routes whose action it handles."""
+    wanted = [e for e in endpoints if e.get("framework") in ("laravel", "lumen") and str(e.get("handler") or "") and str(e.get("handler")) != "unknown"]
+    if not wanted:
+        return
+    route_lines: dict[str, list[str]] = {}
+    by_class: dict[str, list[Path]] = {}
+    for path in source_paths:
+        if path.suffix == ".php" and "Controller" in path.stem:
+            by_class.setdefault(path.stem, []).append(path)
+    cache: dict[Path, list] = {}
+    for endpoint in wanted:
+        controller, _, action = str(endpoint["handler"]).rpartition("@")
+        if not controller:
+            # `[ItemController::class, 'index']` keeps only the action as the handler; the class is on the route line
+            rel = str(endpoint.get("file") or "")
+            if rel not in route_lines:
+                data = read_bytes_or_none(repo_path / rel)
+                route_lines[rel] = data.decode(errors="replace").splitlines() if data else []
+            named = re.search(r"([\w\\]+)::class", _statement_text(route_lines[rel], int(endpoint.get("line") or 0), 4))
+            if not named:
+                continue
+            controller = named.group(1)
+        candidates = by_class.get(controller.rsplit("\\", 1)[-1], [])
+        if len(candidates) != 1:
+            continue
+        if candidates[0] not in cache:
+            data = read_bytes_or_none(candidates[0])
+            cache[candidates[0]] = _laravel_controller_middleware(data.decode(errors="replace")) if data else []
+        applied = [name for name, only, except_ in cache[candidates[0]] if (not only or action in only) and action not in except_]
+        if applied:
+            endpoint["middleware"] = list(dict.fromkeys([*(endpoint.get("middleware") or []), *applied]))
+
+
+def _statement_end(text: str, start: int) -> int:
+    """Index of the `;` that ends the statement beginning at `start` (outside brackets and strings)."""
+    depth, quote, i = 0, "", start
+    while i < len(text):
+        ch = text[i]
+        if quote:
+            if ch == "\\":
+                i += 1
+            elif ch == quote:
+                quote = ""
+        elif ch in "'\"":
+            quote = ch
+        elif ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif ch == ";" and depth <= 0:
+            return i
+        i += 1
+    return len(text)
+
+
+def _matching_paren(text: str, open_at: int) -> int:
+    depth, quote, i = 0, "", open_at
+    while i < len(text):
+        ch = text[i]
+        if quote:
+            if ch == "\\":
+                i += 1
+            elif ch == quote:
+                quote = ""
+        elif ch in "'\"":
+            quote = ch
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return len(text)
+
+
+def _slim_container_classes(texts: list[str]) -> dict[str, str]:
+    """`$container['jwt'] = function ($c) { ... return new \\Slim\\Middleware\\JwtAuthentication($settings); }` -> {'jwt': 'JwtAuthentication'}."""
+    classes: dict[str, str] = {}
+    for text in texts:
+        for match in re.finditer(r"\$\w+\[\s*['\"]([\w.\-]+)['\"]\s*\]\s*=\s*(?:function|fn)?", text):
+            window = text[match.end():_statement_end(text, match.end()) + 1]
+            created = re.search(r"new\s+\\?(?:[\w]+\\)*(\w+)\s*\(", window)
+            if created:
+                classes[match.group(1)] = created.group(1)
+    return classes
+
+
+def _slim_added(text: str, start: int, end: int, containers: dict[str, str]) -> list[str]:
+    """Middleware named in the `->add(...)` calls of text[start:end]: `->add($jwt)` where `$jwt = $this->getContainer()->get('jwt')`,
+    `->add(new Auth())`, `->add(Auth::class)`."""
+    names = []
+    for match in re.finditer(r"->\s*add\(\s*(.*?)\)\s*(?=->|;|$)", text[start:end], re.S):
+        argument = match.group(1).strip()
+        variable = re.fullmatch(r"\$(\w+)", argument)
+        if variable:
+            assigned = re.search(r"\$" + variable.group(1) + r"\s*=\s*[^;]*?->get\(\s*['\"]([\w.\-]+)['\"]", text)
+            key = assigned.group(1) if assigned else None
+            names.append(containers.get(key, key) if key else variable.group(1))
+            continue
+        created = re.match(r"new\s+\\?(?:\w+\\)*(\w+)", argument) or re.match(r"\\?(?:\w+\\)*(\w+)::class", argument)
+        names.append(created.group(1) if created else argument)
+    return names
+
+
+def _enrich_slim_middleware(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """Slim route middleware: `$app->get(..)->add($mw)` on the route and `$app->group(..., fn)->add($mw)` on the group."""
+    wanted = [e for e in endpoints if e.get("framework") == "slim"]
+    if not wanted:
+        return
+    containers = _slim_container_classes([data.decode(errors="replace") for p in source_paths if p.suffix == ".php"
+                                          for data in [read_bytes_or_none(p)] if data and b"container" in data.lower()])
+    texts: dict[str, str] = {}
+    for endpoint in wanted:
+        rel = endpoint.get("file", "")
+        if rel not in texts:
+            data = read_bytes_or_none(repo_path / rel)
+            texts[rel] = data.decode(errors="replace") if data else ""
+        text = texts[rel]
+        line_start = 0
+        for _ in range(max(1, int(endpoint.get("line") or 1)) - 1):
+            line_start = text.find("\n", line_start) + 1
+            if line_start == 0:
+                break
+        added = _slim_added(text, line_start, _statement_end(text, line_start), containers)
+        for group in re.finditer(r"->\s*group\(", text):
+            close = _matching_paren(text, group.end() - 1)
+            if group.start() < line_start < close:
+                added.extend(_slim_added(text, close, _statement_end(text, close), containers))
+        if added:
+            endpoint["middleware"] = list(dict.fromkeys([*(endpoint.get("middleware") or []), *added]))
+
+
+_YII_AUTHENTICATORS = frozenset({"HttpBearerAuth", "HttpBasicAuth", "QueryParamAuth", "HttpHeaderAuth", "CompositeAuth", "JwtHttpBearerAuth"})
+
+
+def _yii_class_chain(start: str, by_class: dict[str, list[Path]], texts: dict[Path, str]) -> list[str]:
+    """Source text of a Yii controller class, then its parents (`extends`), each followed by the traits it `use`s: first wins on conflicts."""
+    chain, seen, name = [], set(), start
+    for _ in range(5):
+        files = by_class.get(name, [])
+        if len(files) != 1 or name in seen:
+            break
+        seen.add(name)
+        if files[0] not in texts:
+            data = read_bytes_or_none(files[0])
+            texts[files[0]] = data.decode(errors="replace") if data else ""
+        text = texts[files[0]]
+        chain.append(text)
+        for trait in re.findall(r"^\s*use\s+([\w\\]+)\s*;", text[text.find("class "):], re.M):
+            trait_files = by_class.get(trait.rsplit("\\", 1)[-1], [])
+            if len(trait_files) == 1:
+                data = read_bytes_or_none(trait_files[0])
+                chain.append(data.decode(errors="replace") if data else "")
+        parent = re.search(r"class\s+\w+\s+extends\s+\\?(?:[\w]+\\)*(\w+)", text)
+        if not parent:
+            break
+        name = parent.group(1)
+    return chain
+
+
+def _enrich_yii2_authenticator(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """Yii2 `authenticator` behavior (HttpBearerAuth and friends) declared on a controller, its parents or its traits; `except` and
+    `optional` name the actions that skip it."""
+    wanted = [e for e in endpoints if e.get("framework") == "yii2" and e.get("controller")]
+    if not wanted:
+        return
+    by_class: dict[str, list[Path]] = {}
+    for path in source_paths:
+        if path.suffix == ".php":
+            by_class.setdefault(path.stem, []).append(path)
+    texts: dict[Path, str] = {}
+    for endpoint in wanted:
+        class_name = "".join(part.capitalize() for part in re.split(r"[-_]", str(endpoint["controller"]))) + "Controller"
+        chain = _yii_class_chain(class_name, by_class, texts)
+        if not chain:
+            continue
+        authenticator = next((m.group(1) for text in chain for m in [re.search(r"['\"]authenticator['\"]\s*=>\s*\[\s*['\"]class['\"]\s*=>\s*(?:[\w\\]*\\)?(\w+)::class", text)] if m), None)
+        if authenticator not in _YII_AUTHENTICATORS or any(re.search(r"unset\(\s*\$behaviors\[\s*['\"]authenticator['\"]", text) for text in chain):
+            continue
+        skipped: set[str] = set()
+        for key in ("except", "optional"):
+            for text in chain[:1] + chain[1:]:
+                for match in re.finditer(r"['\"]authenticator['\"]\s*\]?\s*(?:\[\s*['\"]" + key + r"['\"]\s*\]\s*=|=>\s*\[[^\]]*?['\"]" + key + r"['\"]\s*=>)\s*\[([^\]]*)\]", text):
+                    skipped.update(re.findall(r"['\"]([\w-]+)['\"]", match.group(1)))
+        # `'optional' => ['options']` written beside the class in the trait
+        for text in chain:
+            for match in re.finditer(r"['\"]optional['\"]\s*=>\s*\[([^\]]*)\]", text):
+                skipped.update(re.findall(r"['\"]([\w-]+)['\"]", match.group(1)))
+        if str(endpoint.get("handler")) in skipped or endpoint.get("method") == "OPTIONS":
+            continue
+        if (endpoint.get("auth") or {}).get("required") is None:
+            endpoint["auth"] = {"evidence": [f"authenticator: {authenticator}"], "source": "Yii2 authenticator behavior", "required": True}
+
+
+def _nest_route_key(path: str) -> str:
+    return re.sub(r"\{[^}/]*\}|:[A-Za-z_]\w*|\*", "{}", "/" + str(path).strip("/")).rstrip("/") or "/"
+
+
+def _nest_route_targets(arguments: str) -> list[tuple[str | None, str | None, str | None]]:
+    """The routes a `forRoutes(...)`/`exclude(...)` argument list names: (path, method, controller-class)."""
+    targets = []
+    for obj in re.findall(r"\{[^{}]*\}", arguments):
+        path = re.search(r"path\s*:\s*['\"]([^'\"]*)['\"]", obj)
+        method = re.search(r"method\s*:\s*(?:[\w$]+\.)*RequestMethod\.(\w+)", obj)
+        targets.append((path.group(1) if path else None, method.group(1).upper() if method else "ALL", None))
+    rest = re.sub(r"\{[^{}]*\}", "", arguments)
+    for path in re.findall(r"['\"]([^'\"]*)['\"]", rest):
+        targets.append((path, "ALL", None))
+    for controller in re.findall(r"\b([A-Z]\w*Controller)\b", rest):
+        targets.append((None, "ALL", controller))
+    return targets
+
+
+def _enrich_nest_consumer_middleware(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """`configure(consumer) { consumer.apply(AuthMiddleware).exclude(..).forRoutes(..) }` in a Nest module attaches middleware to the
+    routes it names (by path and method, or by controller class), minus the excluded ones."""
+    wanted = [e for e in endpoints if e.get("framework") in ("nest", "nestjs")]
+    if not wanted:
+        return
+    rules = []
+    for path in source_paths:
+        if path.suffix not in (".ts", ".js") or "node_modules" in path.parts:
+            continue
+        data = read_bytes_or_none(path)
+        if not data or b"forRoutes" not in data:
+            continue
+        text = data.decode(errors="replace")
+        for chain in re.finditer(r"\.apply\(([^)]*)\)((?:\s*\.\s*(?:exclude|forRoutes)\((?:[^()]|\([^()]*\))*\))+)", text, re.S):
+            names = [n.strip().split("(")[0] for n in chain.group(1).split(",") if n.strip()]
+            include = [t for call in re.findall(r"\.\s*forRoutes\(((?:[^()]|\([^()]*\))*)\)", chain.group(2), re.S) for t in _nest_route_targets(call)]
+            exclude = [t for call in re.findall(r"\.\s*exclude\(((?:[^()]|\([^()]*\))*)\)", chain.group(2), re.S) for t in _nest_route_targets(call)]
+            rules.append((names, include, exclude))
+    if not rules:
+        return
+    file_text: dict[str, str] = {}
+
+    def applies(endpoint: dict, target: tuple) -> bool:
+        path, method, controller = target
+        if method not in ("ALL", None) and method != str(endpoint.get("method")).upper():
+            return False
+        if controller:
+            rel = endpoint.get("file", "")
+            if rel not in file_text:
+                data = read_bytes_or_none(repo_path / rel)
+                file_text[rel] = data.decode(errors="replace") if data else ""
+            return re.search(r"class\s+" + re.escape(controller) + r"\b", file_text[rel]) is not None
+        if path is None:
+            return False
+        key, want = _nest_route_key(endpoint.get("path", "")), _nest_route_key(path)
+        return key == want or key.endswith(want if want != "/" else "\x00") or want == "/{}" and False
+
+    for endpoint in wanted:
+        added = [name for names, include, exclude in rules
+                 if any(applies(endpoint, t) for t in include) and not any(applies(endpoint, t) for t in exclude) for name in names]
+        if added:
+            endpoint["middleware"] = list(dict.fromkeys([*(endpoint.get("middleware") or []), *added]))
+
+
+_SPRING_REQUIRES = ("authenticated", "fullyAuthenticated", "rememberMe", "hasRole", "hasAnyRole", "hasAuthority", "hasAnyAuthority")
+_SPRING_MATCHER = re.compile(
+    r"\b(?:antMatchers|requestMatchers|mvcMatchers|regexMatchers)\(((?:[^()]|\([^()]*\))*)\)\s*\.\s*(permitAll|denyAll|" + "|".join(_SPRING_REQUIRES) + r")\s*\(|"
+    r"\banyRequest\(\)\s*\.\s*(permitAll|denyAll|" + "|".join(_SPRING_REQUIRES) + r")\s*\(|"
+    r"\bignoring\(\)\s*\.\s*(?:antMatchers|requestMatchers|mvcMatchers)\(((?:[^()]|\([^()]*\))*)\)")
+
+
+def _ant_regex(pattern: str) -> re.Pattern:
+    out, i = "", 0
+    while i < len(pattern):
+        if pattern.startswith("/**", i):
+            out += "(?:/.*)?"
+            i += 3
+        elif pattern.startswith("**", i):
+            out += ".*"
+            i += 2
+        elif pattern[i] == "*":
+            out += "[^/]*"
+            i += 1
+        elif pattern[i] == "{":
+            end = pattern.find("}", i)
+            out += "[^/]+"
+            i = end + 1 if end != -1 else len(pattern)
+        elif pattern[i] == "?":
+            out += "[^/]"
+            i += 1
+        else:
+            out += re.escape(pattern[i])
+            i += 1
+    return re.compile(out + "/?$")
+
+
+def _spring_security_rules(text: str) -> list[tuple[set[str] | None, list[re.Pattern] | None, bool, str]]:
+    """Ordered request rules of a Spring Security configuration: (methods, path patterns, requires-auth, source text). Rules that
+    ignore a path (`web.ignoring().antMatchers(..)`) come first, as they do at runtime; `anyRequest()` has no patterns."""
+    rules = []
+    for match in _SPRING_MATCHER.finditer(text):
+        matcher_args, decision, any_decision, ignoring_args = match.groups()
+        arguments = matcher_args if matcher_args is not None else ignoring_args
+        if arguments is None:
+            patterns = None
+            methods = None
+        else:
+            method = re.search(r"\b(?:HttpMethod\.)?(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b(?!\s*['\"])", re.sub(r"['\"][^'\"]*['\"]", "", arguments))
+            methods = {method.group(1)} if method else None
+            paths = re.findall(r"['\"]([^'\"]*)['\"]", arguments)
+            patterns = [_ant_regex(path) for path in paths] if paths else None
+            if not paths and not method:
+                continue
+        verdict = decision or any_decision
+        if ignoring_args is not None:
+            required = False
+        elif verdict == "denyAll":
+            required = None   # nobody gets in: not an authentication requirement, but it still ends the first-match search
+        else:
+            required = verdict in _SPRING_REQUIRES
+        rules.append((methods, patterns, required, " ".join(match.group(0).split())[:120], ignoring_args is not None))
+    rules.sort(key=lambda rule: not rule[4])
+    return [rule[:4] for rule in rules]
+
+
+def _enrich_spring_security_config(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """Spring Security `authorizeRequests()/authorizeHttpRequests()` rules, first match wins. A route whose controller method already
+    carries an authorization annotation keeps that."""
+    wanted = [e for e in endpoints if str(e.get("framework", "")).startswith("spring") and "graphql" not in str(e.get("framework"))
+              and (e.get("auth") or {}).get("required") is None]
+    if not wanted:
+        return
+    rules = []
+    for path in source_paths:
+        if path.suffix not in (".java", ".kt"):
+            continue
+        data = read_bytes_or_none(path)
+        if data and (b"HttpSecurity" in data or b"WebSecurityCustomizer" in data) and (b"authorizeRequests" in data or b"authorizeHttpRequests" in data or b"ignoring" in data):
+            rules.extend(_spring_security_rules(data.decode(errors="replace")))
+    if not rules:
+        return
+    for endpoint in wanted:
+        route = _nest_route_key(endpoint.get("path", "")) if False else "/" + str(endpoint.get("path", "")).strip("/")
+        route = re.sub(r":([A-Za-z_]\w*)", "{\\1}", route)
+        method = str(endpoint.get("method") or "").upper()
+        for methods, patterns, required, source in rules:
+            if methods and method not in methods:
+                continue
+            if patterns is not None and not any(p.match(route) for p in patterns):
+                continue
+            if required is None:
+                break   # a denyAll rule matched first: a later permitAll for the same path never applies
+            endpoint["auth"] = {"evidence": [source], "source": "Spring Security request rule", "required": required}
+            break
+
+
+_JAXRS_SECURITY = re.compile(r"@(RolesAllowed|PermitAll|DenyAll|Authenticated|PreAuthorize|Secured)\b(\s*\([^)]*\))?")
+
+
+def _annotation_lines_above(lines: list[str], index: int) -> list[str]:
+    found: list[str] = []
+    while index >= 0 and lines[index].strip().startswith("@"):
+        found.append(lines[index])
+        index -= 1
+    return found
+
+
+def _enrich_jaxrs_security(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """JAX-RS / Quarkus resources: `@RolesAllowed`, `@Authenticated` on the method or the resource class require an authenticated caller,
+    `@PermitAll` does not. The method's annotation wins over the class's."""
+    wanted = [e for e in endpoints if e.get("framework") in ("jaxrs", "quarkus") and (e.get("auth") or {}).get("required") is None and e.get("file", "").endswith((".java", ".kt"))]
+    if not wanted:
+        return
+    texts: dict[str, list[str]] = {}
+    for endpoint in wanted:
+        rel = endpoint["file"]
+        if rel not in texts:
+            data = read_bytes_or_none(repo_path / rel)
+            texts[rel] = data.decode(errors="replace").splitlines() if data else []
+        lines = texts[rel]
+        start = max(0, int(endpoint.get("line") or 1) - 1)
+        handler = str(endpoint.get("handler") or "").rsplit(".", 1)[-1]
+        end = next((i for i in range(start, min(len(lines), start + 25)) if re.search(r"\b" + re.escape(handler) + r"\s*\(", lines[i]) and not lines[i].strip().startswith("@")), None)
+        if end is None:
+            continue
+        method_text = "\n".join(_annotation_lines_above(lines, start) + lines[start:end])
+        class_index = next((i for i, line in enumerate(lines) if re.match(r"\s*(?:public\s+|open\s+|final\s+|abstract\s+)*(?:class|object|interface)\s+\w+", line)), None)
+        class_text = "\n".join(_annotation_lines_above(lines, class_index - 1)) if class_index else ""
+        for scope, text in (("method", method_text), ("class", class_text)):
+            match = _JAXRS_SECURITY.search(text)
+            if not match or match.group(1) == "DenyAll":
+                continue
+            endpoint["auth"] = {"evidence": [match.group(0).strip()], "source": f"JAX-RS {scope} security annotation",
+                                "required": match.group(1) != "PermitAll"}
+            break
+
+
+_GO_FUNCTION_NODES = ("function_declaration", "method_declaration", "func_literal")
+
+
+def _go_scope(node: Node) -> int:
+    """Start offset of the function a Go node sits in (-1 at file level): `Use`/`Group` apply within one function's body."""
+    while node is not None and node.type not in _GO_FUNCTION_NODES:
+        node = node.parent
+    return node.start_byte if node is not None else -1
+
+
+def _go_text(source: bytes, node: Node) -> str:
+    return source[node.start_byte:node.end_byte].decode(errors="replace")
+
+
+def _go_group_middleware_map(root: Node, source: bytes) -> dict[tuple[int, str], list[tuple[int, str]]]:
+    """(function, router variable) -> [(position, middleware)] for `r.Use(m...)`, and for `g := r.Group(path, m...)` (the group
+    inherits what its parent had at that point). Positions order the calls: a route only gets middleware registered before it."""
+    found: dict[tuple[int, str], list[tuple[int, str]]] = {}
+    for call in _walk_tree(root):
+        if call.type != "call_expression":
+            continue
+        function, arguments = call.child_by_field_name("function"), call.child_by_field_name("arguments")
+        if function is None or function.type != "selector_expression" or arguments is None:
+            continue
+        field, operand = function.child_by_field_name("field"), function.child_by_field_name("operand")
+        if field is None or operand is None or operand.type != "identifier":
+            continue
+        name, scope = _go_text(source, field), _go_scope(call)
+        receiver = _go_text(source, operand)
+        if name == "Use":
+            found.setdefault((scope, receiver), []).extend((call.start_byte, _go_text(source, item)) for item in arguments.named_children)
+        elif name == "Group":
+            declaration = call.parent
+            assignment = declaration.parent if declaration is not None and declaration.type == "expression_list" else None
+            left = assignment.child_by_field_name("left") if assignment is not None else None
+            if left is None or len(left.named_children) != 1:
+                continue
+            group_name = _go_text(source, left.named_children[0])
+            args = arguments.named_children
+            if args and args[0].type in _GO_STRING_LITERALS:
+                found.setdefault((scope, group_name), []).extend((call.start_byte, _go_text(source, item)) for item in args[1:])
+            found.setdefault((scope, group_name), []).extend((call.start_byte, item) for pos, item in found.get((scope, receiver), []) if pos < call.start_byte)
+    return found
+
+
+def _go_function_params(function: Node, source: bytes) -> list[str]:
+    parameters = function.child_by_field_name("parameters")
+    names: list[str] = []
+    for declaration in (parameters.named_children if parameters is not None else []):
+        names.extend(_go_text(source, n) for n in declaration.named_children if n.type == "identifier")
+    return names
+
+
+def _go_caller_middleware(roots: dict) -> dict[str, list[str]]:
+    """Middleware a caller already put on the router it passes to a registering function: `v1.Use(auth); UsersRegister(v1.Group("/u"))`
+    -> {'UsersRegister': ['auth']}. Callers that disagree cancel out: only middleware every caller passes is inherited."""
+    per_function: dict[str, list[set[str]]] = {}
+    for rel, (source, root) in roots.items():
+        if not rel.endswith(".go") or rel.endswith("_test.go"):  # a test registers routes bare; production callers decide
+            continue
+        group_map = _go_group_middleware_map(root, source)
+        for call in _walk_tree(root):
+            if call.type != "call_expression":
+                continue
+            function, arguments = call.child_by_field_name("function"), call.child_by_field_name("arguments")
+            if function is None or arguments is None or not arguments.named_children:
+                continue
+            callee = _go_text(source, function.child_by_field_name("field")) if function.type == "selector_expression" and function.child_by_field_name("field") is not None else (
+                _go_text(source, function) if function.type == "identifier" else None)
+            first = arguments.named_children[0]
+            if callee is None:
+                continue
+            scope = _go_scope(call)
+            if first.type == "identifier":
+                inherited = {item for pos, item in group_map.get((scope, _go_text(source, first)), []) if pos < call.start_byte}
+            elif first.type == "call_expression" and first.child_by_field_name("function") is not None and first.child_by_field_name("function").type == "selector_expression":
+                inner = first.child_by_field_name("function")
+                operand, field = inner.child_by_field_name("operand"), inner.child_by_field_name("field")
+                if operand is None or field is None or operand.type != "identifier" or _go_text(source, field) != "Group":
+                    continue
+                inner_args = first.child_by_field_name("arguments").named_children if first.child_by_field_name("arguments") is not None else []
+                inherited = {item for pos, item in group_map.get((scope, _go_text(source, operand)), []) if pos < call.start_byte}
+                inherited |= {_go_text(source, item) for item in inner_args[1:]}
+            else:
+                continue
+            per_function.setdefault(callee, []).append(inherited)
+    return {name: sorted(set.intersection(*sets)) for name, sets in per_function.items() if sets and set.intersection(*sets)}
+
+
+def _go_inherited_middleware(call: Node, receiver_name: str, source: bytes, caller_map: dict[str, list[str]]) -> list[str]:
+    """Middleware inherited by a route registered on a router that is a parameter of its function."""
+    node = call
+    while node is not None and node.type not in ("function_declaration", "method_declaration"):
+        node = node.parent
+    if node is None:
+        return []
+    name_node = node.child_by_field_name("name")
+    params = _go_function_params(node, source)
+    if name_node is None or not params or receiver_name != params[0]:
+        return []
+    return list(caller_map.get(_go_text(source, name_node), []))
+
+
+def _go_resolve_variables(names: list[str], source: bytes) -> list[str]:
+    """`jwt := middleware.JWT(secret); v1.Group("/u", jwt)`: a bare variable stands for the expression it was assigned."""
+    text = source.decode(errors="replace")
+    resolved = []
+    for name in names:
+        if re.fullmatch(r"[a-z_]\w*", name):
+            match = re.search(r"\b" + re.escape(name) + r"\s*:?=\s*([^\n]+)", text)
+            resolved.append(match.group(1).strip() if match else name)
+        else:
+            resolved.append(name)
+    return resolved
+
+
+def _echo_skipper_verdict(text: str, method: str, path: str) -> bool | None:
+    """Echo `middleware.JWTWithConfig(JWTConfig{Skipper: func(c) bool { if c.Request().Method == "GET" && c.Path() != "/api/x" { return true }; return false }})`:
+    the JWT check is skipped for the listed methods except the listed paths. Only that exact shape is read; anything else is unknown."""
+    skipper = re.search(r"Skipper\s*:\s*func\s*\([^)]*\)\s*bool\s*\{(.*?)\n\s*\},?\s*(?:\w+\s*:|\))", text, re.S)
+    if not skipper:
+        return None
+    body = skipper.group(1)
+    methods = set(re.findall(r"Method\s*==\s*\"(\w+)\"", body))
+    exceptions = re.findall(r"Path\(\)\s*!=\s*\"([^\"]+)\"", body)
+    if not methods or len(re.findall(r"\breturn\b", body)) != 2 or not re.search(r"return\s+true[\s\S]*return\s+false", body):
+        return None
+    if method.upper() not in methods:
+        return True
+    return True if any(path.rstrip("/").endswith(e.rstrip("/").split("/", 2)[-1].rstrip("/")) and e.rstrip("/").split("/")[-1] == path.rstrip("/").split("/")[-1] for e in exceptions) else False
+
+
+def _enrich_go_route_middleware(endpoints: list[dict], repo_path: Path, source_paths: list[Path], parser: Parser) -> None:
+    """Middleware of Gin/Echo/chi routes read from the route's own call and the groups it is registered on, whether or not the handler
+    itself could be resolved: scoped `Use`/`Group` calls, middleware passed in the route call, middleware the caller put on a router it
+    hands to a registering function, and variables standing for a middleware expression."""
+    wanted = [e for e in endpoints if e.get("framework") in ("gin", "echo", "chi") and str(e.get("file", "")).endswith(".go")]
+    if not wanted:
+        return
+    parsed: dict[str, tuple[bytes, Node]] = {}
+    for path in source_paths:
+        if path.suffix == ".go":
+            data = read_bytes_or_none(path)
+            if data:
+                parsed[_rel(repo_path, path)] = (data, parser.parse(data).root_node)
+    caller_map = _go_caller_middleware(parsed)
+    group_maps: dict[str, dict] = {}
+    for endpoint in wanted:
+        entry = parsed.get(endpoint["file"])
+        if entry is None:
+            continue
+        source, root = entry
+        framework = endpoint["framework"]
+        verbs = {"gin": _GIN_VERB_METHODS | {"Any", "Handle"}, "echo": set(_GO_FRAMEWORK_VERBS["echo"]), "chi": set(_GO_FRAMEWORK_VERBS["chi"])}[framework]
+        if endpoint["file"] not in group_maps:
+            group_maps[endpoint["file"]] = _go_group_middleware_map(root, source)
+        line = int(endpoint.get("line") or 0)
+        calls = []
+        for call in _walk_tree(root):
+            if call.type != "call_expression" or call.start_point[0] + 1 != line:
+                continue
+            function, arguments = call.child_by_field_name("function"), call.child_by_field_name("arguments")
+            field = function.child_by_field_name("field") if function is not None and function.type == "selector_expression" else None
+            if field is not None and arguments is not None and _go_text(source, field) in verbs:
+                calls.append((call, function, arguments, _go_text(source, field)))
+        if len(calls) != 1:
+            continue
+        call, function, arguments, field_name = calls[0]
+        operand = function.child_by_field_name("operand")
+        receiver = _go_text(source, operand) if operand is not None else ""
+        values = arguments.named_children
+        if framework == "echo" and field_name in ("Add", "Match"):
+            values = values[1:]
+        if field_name == "Handle":
+            values = values[1:]
+        trailing = values[2:] if framework == "echo" else values[1:-1]
+        found = [item for pos, item in group_maps[endpoint["file"]].get((_go_scope(call), receiver), []) if pos < call.start_byte]
+        found += _go_inherited_middleware(call, receiver, source, caller_map)
+        found += [_go_text(source, item) for item in trailing]
+        found = list(dict.fromkeys(_go_resolve_variables(found, source)))
+        for item in list(found):
+            if "Skipper" in item and re.search(r"JWT", item):
+                verdict = _echo_skipper_verdict(item, str(endpoint.get("method") or ""), str(endpoint.get("path") or ""))
+                if verdict is not None and (endpoint.get("auth") or {}).get("required") is None:
+                    endpoint["auth"] = {"evidence": ["middleware.JWTWithConfig with a method/path Skipper"], "source": "Echo JWT middleware with a skipper", "required": verdict}
+        if found:
+            endpoint["middleware"] = list(dict.fromkeys([*(endpoint.get("middleware") or []), *found]))
+
+
+def _enrich_go_wrapper_middleware(endpoints: list[dict], repo_path: Path, source_paths: list[Path], parser: Parser) -> None:
+    """net/http style registration where the handler argument is wrapped: `mux.Handle("GET /u", authenticate(handleUser(db), secret))`.
+    A call whose function takes a handler as its first parameter is middleware; wrappers nest."""
+    wanted = [e for e in endpoints if str(e.get("file", "")).endswith(".go") and e.get("framework") not in ("gin", "echo", "chi", "openapi")]
+    if not wanted:
+        return
+    parsed: dict[str, tuple[bytes, Node]] = {}
+    definitions: set[str] = set()
+    for path in source_paths:
+        if path.suffix == ".go":
+            data = read_bytes_or_none(path)
+            if data:
+                parsed[_rel(repo_path, path)] = (data, parser.parse(data).root_node)
+                definitions.update(re.findall(r"func\s+(\w+)\s*\(\s*\w+\s+(?:\*?[\w.]*Handler\w*|[\w.]*HandlerFunc)\b", data.decode(errors="replace")))
+    if not definitions:
+        return
+    for endpoint in wanted:
+        entry = parsed.get(endpoint["file"])
+        if entry is None:
+            continue
+        source, root = entry
+        line = int(endpoint.get("line") or 0)
+        calls = [c for c in _walk_tree(root) if c.type == "call_expression" and c.start_point[0] + 1 == line
+                 and c.child_by_field_name("function") is not None and c.child_by_field_name("function").type == "selector_expression"
+                 and c.child_by_field_name("arguments") is not None and c.child_by_field_name("arguments").named_children]
+        if len(calls) != 1:
+            continue
+        argument = calls[0].child_by_field_name("arguments").named_children[-1]
+        found = []
+        while argument is not None and argument.type == "call_expression":
+            function = argument.child_by_field_name("function")
+            name = _go_text(source, function) if function is not None and function.type == "identifier" else None
+            args = argument.child_by_field_name("arguments")
+            if name not in definitions or args is None or not args.named_children:
+                break
+            found.append(name)
+            argument = args.named_children[0]
+        if found:
+            endpoint["middleware"] = list(dict.fromkeys([*(endpoint.get("middleware") or []), *found]))
+
+
+def _rust_signature_types(text: str, handler: str) -> list[str] | None:
+    """Parameter types of `fn handler(...)` in a Rust source text; None when the function is absent or ambiguous."""
+    matches = list(re.finditer(r"\bfn\s+" + re.escape(handler) + r"\s*(?:<[^>]*>)?\s*\(", text))
+    if len(matches) != 1:
+        return None
+    end = _matching_paren(text, matches[0].end() - 1)
+    types = []
+    for parameter in _split_top_level(text[matches[0].end():end]):
+        _, _, annotation = parameter.partition(":")
+        if annotation.strip():
+            types.append(annotation.strip())
+    return types
+
+
+def _enrich_rust_auth_guards(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """Request guards / extractors in a Rust handler's signature (Rocket `FromRequest`, Axum `FromRequestParts`, Actix `FromRequest`):
+    a parameter whose type implements the trait with a body that rejects unauthenticated requests makes the route require auth. An
+    `Option<Guard>` parameter is optional authentication and states nothing."""
+    from .auth_resolver import _OPTIONAL, _REJECTS
+    wanted = [e for e in endpoints if e.get("framework") in ("axum", "rocket", "actix") and (e.get("auth") or {}).get("required") is None
+              and e.get("handler") and e.get("handler") != "unknown"]
+    if not wanted:
+        return
+    rust_texts: dict[str, str] = {}
+    for path in source_paths:
+        if path.suffix == ".rs":
+            data = read_bytes_or_none(path)
+            if data:
+                rust_texts[_rel(repo_path, path)] = data.decode(errors="replace")
+    implementations: dict[str, list[str]] = {}
+    for text in rust_texts.values():
+        for match in re.finditer(r"impl\b[^{;]*?\bFromRequest(?:Parts)?\b[^{;]*?\bfor\s+([A-Za-z_]\w*)[^{]*\{", text):
+            body = _matching_brace_text(text, match.end() - 1)
+            implementations.setdefault(match.group(1), []).append(body)
+    verdicts: dict[str, bool] = {}
+    rejecting_functions: dict[str, bool] = {}
+    for endpoint in wanted:
+        handler = str(endpoint["handler"]).rsplit("::", 1)[-1]
+        module = str(endpoint["handler"]).rsplit("::", 2)[-2] if "::" in str(endpoint["handler"]) else None
+        candidates = [t for t in ([rust_texts.get(endpoint.get("file", ""), "")] or []) if t and _rust_signature_types(t, handler) is not None]
+        if not candidates and module:  # `users::register`: the function lives in users.rs or users/mod.rs
+            candidates = [t for rel, t in rust_texts.items() if re.search(r"(?:^|/)" + re.escape(module) + r"(?:/mod)?\.rs$", rel) and _rust_signature_types(t, handler) is not None]
+        if len(candidates) != 1:
+            continue
+        types = _rust_signature_types(candidates[0], handler) or []
+        body = _rust_function_body(candidates[0], handler)
+        called = [name for name in dict.fromkeys(re.findall(r"\b([a-z_]\w*)\s*\(", body)) if re.search(r"auth|require|ensure|verify|protect|login|token|claims", name)
+                  and not re.search(rf"\b{name}\s*\([^)]*\)\s*(?:\.ok\(\)|\.or_else|\.unwrap_or|\.is_ok|\.is_err)", body)]
+        # an authentication result that is converted, defaulted or recovered (`auth.ok()`, `.then(..)`, `.or_else(..)`) is optional authentication
+        for name in ([] if re.search(r"\.ok\(\)|\.then\(|\.or_else\(|unwrap_or|\.is_ok\(\)|\.is_err\(\)|\.unwrap_or_default", body) else called):
+            if name not in rejecting_functions:
+                bodies = [_rust_function_body(t, name) for t in rust_texts.values() if _rust_signature_types(t, name) is not None]
+                rejecting_functions[name] = len(bodies) == 1 and _rust_rejects(bodies[0], rust_texts)
+            if rejecting_functions[name]:
+                endpoint["auth"] = {"evidence": [f"{name}(..) rejects unauthenticated requests"], "source": "Rust handler calls an authentication function", "required": True}
+                break
+        if (endpoint.get("auth") or {}).get("required") is not None:
+            continue
+        for annotation in types:
+            if re.match(r"\s*Option\s*<", annotation):
+                continue
+            name = re.match(r"\s*(?:&\s*(?:'\w+\s*)?(?:mut\s+)?)?([A-Za-z_]\w*)\s*$", annotation.split("<")[0] if "<" in annotation and not annotation.strip().startswith(("Result", "Json")) else annotation)
+            if not name or name.group(1) not in implementations:
+                continue
+            guard = name.group(1)
+            if guard not in verdicts:
+                # the guard is a type about the caller (Auth, CurrentUser, Claims) whose `from_request` can fail with a 401/403
+                verdicts[guard] = bool(re.search(r"auth|user|token|session|claims|identity|principal|credential", guard, re.I)) and not _OPTIONAL.search(guard) and all(
+                    _REJECTS.search(body) or re.search(r"Outcome::(?:Failure|Error)|Error::Unauthorized|ErrorUnauthorized", body) for body in implementations[guard])
+            if verdicts[guard]:
+                endpoint["auth"] = {"evidence": [f"request guard {guard}"], "source": "Rust request guard that rejects unauthenticated requests", "required": True}
+                break
+
+
+def _rust_function_body(text: str, name: str) -> str:
+    match = re.search(r"\bfn\s+" + re.escape(name) + r"\s*(?:<[^>]*>)?\s*\(", text)
+    if not match:
+        return ""
+    close = _matching_paren(text, match.end() - 1)
+    brace = text.find("{", close)
+    return _matching_brace_text(text, brace) if brace != -1 else ""
+
+
+def _rust_rejects(body: str, rust_texts: dict[str, str], depth: int = 0) -> bool:
+    """A function body that answers a missing or bad credential with an Unauthorized/Forbidden error, directly or through one helper."""
+    from .auth_resolver import _REJECTS
+    if _REJECTS.search(body) and re.search(r"authorization|bearer|token|credential|jwt|session", body, re.I):
+        return True
+    if depth >= 2:
+        return False
+    for name in dict.fromkeys(re.findall(r"\b([a-z_]\w*)\s*\(", body)):
+        if re.search(r"auth|token|credential|bearer", name):
+            bodies = [_rust_function_body(t, name) for t in rust_texts.values() if _rust_signature_types(t, name) is not None]
+            if len(bodies) == 1 and bodies[0] and _rust_rejects(bodies[0], rust_texts, depth + 1):
+                return True
+    return False
+
+
+def _matching_brace_text(text: str, open_at: int) -> str:
+    depth = 0
+    for i in range(open_at, min(len(text), open_at + 6000)):
+        if text[i] == "{":
+            depth += 1
+        elif text[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return text[open_at:i + 1]
+    return text[open_at:open_at + 6000]
+
+
+_DRF_SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+
+
+def _drf_permission_verdict(classes: list[str], method: str) -> bool | None:
+    """Whether a method needs authentication under a Django REST Framework `permission_classes` tuple (all must pass)."""
+    if not classes:
+        return None
+    verdicts = []
+    for name in classes:
+        name = name.strip().split(".")[-1]
+        if name == "AllowAny":
+            verdicts.append(False)
+        elif name in ("IsAuthenticated", "IsAdminUser", "DjangoModelPermissions", "DjangoObjectPermissions", "DjangoModelPermissionsOrAnonReadOnly" if False else "IsAuthenticated"):
+            verdicts.append(True)
+        elif name in ("IsAuthenticatedOrReadOnly", "DjangoModelPermissionsOrAnonReadOnly"):
+            verdicts.append(method not in _DRF_SAFE_METHODS)
+        else:
+            return None  # a project permission class: its rule is not a framework fact
+    return True if any(verdicts) else False
+
+
+def _enrich_django_class_permissions(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """DRF class-based views and viewsets: `permission_classes = (IsAuthenticatedOrReadOnly,)` on the view class (or its project-local
+    base class), else `REST_FRAMEWORK['DEFAULT_PERMISSION_CLASSES']` in settings."""
+    wanted = [e for e in endpoints if e.get("framework") == "django" and (e.get("auth") or {}).get("required") is None
+              and re.match(r"^(?:[a-z_]\w*\.)*[A-Z]\w*(?:\.\w+|\.as_view\(\))?$", str(e.get("handler") or ""))]
+    if not wanted:
+        return
+    class_files: dict[str, list[tuple[str, str]]] = {}
+    default: list[str] | None = None
+    for path in source_paths:
+        if path.suffix != ".py":
+            continue
+        data = read_bytes_or_none(path)
+        if not data:
+            continue
+        text = data.decode(errors="replace")
+        for match in re.finditer(r"^class\s+(\w+)\s*\(([^)]*)\)\s*:", text, re.M):
+            class_files.setdefault(match.group(1), []).append((text, match.group(2)))
+        setting = re.search(r"['\"]DEFAULT_PERMISSION_CLASSES['\"]\s*:\s*[(\[]([^)\]]*)[)\]]", text)
+        if setting:
+            default = re.findall(r"['\"]([\w.]+)['\"]", setting.group(1))
+
+    def class_permissions(name: str, seen: set[str]) -> list[str] | None:
+        if name in seen or len(class_files.get(name, [])) != 1:
+            return None
+        seen.add(name)
+        text, bases = class_files[name][0]
+        start = text.find(f"class {name}(")
+        nxt = re.search(r"^class\s", text[start + 1:], re.M)
+        body = text[start:start + 1 + nxt.start()] if nxt else text[start:]
+        own = re.search(r"^\s+permission_classes\s*=\s*[(\[]([^)\]]*)[)\]]", body, re.M)
+        if own:
+            return re.findall(r"[\w.]+", own.group(1))
+        if re.search(r"def\s+get_permissions\s*\(", body):
+            return None
+        for base in re.findall(r"[\w.]+", bases):
+            found = class_permissions(base.split(".")[-1], seen)
+            if found is not None:
+                return found
+        return None
+
+    for endpoint in wanted:
+        view = re.match(r"^(?:[a-z_]\w*\.)*([A-Z]\w*)", str(endpoint["handler"])).group(1)
+        classes = class_permissions(view, set())
+        if classes is None:
+            classes = [c.split(".")[-1] for c in default] if default else None
+        verdict = _drf_permission_verdict(classes or [], str(endpoint.get("method") or "").upper())
+        if verdict is not None:
+            endpoint["auth"] = {"evidence": [f"permission_classes = ({', '.join(classes or [])})"], "source": "Django REST Framework permission classes", "required": verdict}
+
+
+def _statement_text(lines: list[str], line: int, limit: int = 8) -> str:
+    """The source of the route call that begins at `line`, continued while its parentheses are open."""
+    text, depth = "", 0
+    for raw in lines[max(0, line - 1):max(0, line - 1) + limit]:
+        text += raw + "\n"
+        depth += raw.count("(") - raw.count(")")
+        if depth <= 0:
+            break
+    return text
+
+
+def _enrich_kotlin_dsl_auth(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """Javalin route roles (`get(handler, Roles.AUTHENTICATED)`, enforced by the repository's `accessManager`) and http4k filters
+    (`"/x" bind GET to tokenAuth.required().then(handler)`)."""
+    wanted = [e for e in endpoints if e.get("framework") in ("javalin", "http4k") and (e.get("auth") or {}).get("required") is None]
+    if not wanted:
+        return
+    enforcing_manager = False
+    if any(e["framework"] == "javalin" for e in wanted):
+        for path in source_paths:
+            if path.suffix in (".kt", ".java"):
+                data = read_bytes_or_none(path)
+                if data and b"accessManager" in data and re.search(rb"ForbiddenResponse|UnauthorizedResponse|HttpStatus\.(?:FORBIDDEN|UNAUTHORIZED)|\b40[13]\b", data):
+                    enforcing_manager = True
+                    break
+    files: dict[str, list[str]] = {}
+    for endpoint in wanted:
+        rel = endpoint.get("file", "")
+        if rel not in files:
+            data = read_bytes_or_none(repo_path / rel)
+            files[rel] = data.decode(errors="replace").splitlines() if data else []
+        statement = _statement_text(files[rel], int(endpoint.get("line") or 0))
+        if endpoint["framework"] == "javalin" and enforcing_manager:
+            roles = re.findall(r"\b(?:Roles?|\w*Role\w*)\.([A-Z_]+)\b", statement)
+            if roles:
+                open_role = any(re.search(r"ANY|ANON|PUBLIC|GUEST|OPEN|NONE|EVERYONE", role) for role in roles)
+                endpoint["auth"] = {"evidence": [", ".join(f"Roles.{role}" for role in roles)], "source": "Javalin route roles enforced by accessManager", "required": not open_role}
+        elif endpoint["framework"] == "http4k":
+            filter_call = re.search(r"\b(\w*[Aa]uth\w*)\.(required|optional)\(\)\s*\.then\(", statement)
+            if filter_call:
+                endpoint["auth"] = {"evidence": [f"{filter_call.group(1)}.{filter_call.group(2)}()"], "source": "http4k authentication filter",
+                                    "required": filter_call.group(2) == "required"}
+
+
+def _enrich_phoenix_plugs(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """Phoenix controller plugs: `plug Guardian.Plug.EnsureAuthenticated when action in [:create, :delete]` (all actions without the guard clause)."""
+    wanted = [e for e in endpoints if e.get("framework") == "phoenix" and (e.get("auth") or {}).get("required") is None and "." in str(e.get("handler") or "")]
+    if not wanted:
+        return
+    files: dict[str, str] = {}
+    for path in source_paths:
+        if path.suffix == ".ex":
+            data = read_bytes_or_none(path)
+            if data and b"use RealWorldWeb" not in data[:0] and re.search(rb"defmodule\s+[\w.]+Controller\b", data):
+                files[path.stem] = data.decode(errors="replace")
+    for endpoint in wanted:
+        controller, _, action = str(endpoint["handler"]).rpartition(".")
+        stem = re.sub(r"(?<!^)(?=[A-Z])", "_", controller.rsplit(".", 1)[-1]).lower()
+        text = files.get(stem)
+        if not text:
+            continue
+        for match in re.finditer(r"plug\(?\s*([\w.]*?(?:EnsureAuthenticated|EnsureNotAuthenticated|RequireAuth\w*))\b([^\n]*(?:\n(?![^\n]*\bplug\b)[^\n]*?){0,3}?)\bwhen\s+action\s+in\s+\[([^\]]*)\]|plug\(?\s*([\w.]*?(?:EnsureAuthenticated|EnsureNotAuthenticated))\s*\)?\s*$", text, re.M):
+            name = match.group(1) or match.group(4)
+            actions = re.findall(r":(\w+)", match.group(3) or "")
+            if actions and action not in actions:
+                continue
+            endpoint["auth"] = {"evidence": [name], "source": "Phoenix controller plug", "required": "EnsureNot" not in name}
+            break
+
+
+def _enrich_drash_services(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """Drash resource `services = { "POST": [authService] }`: the services that run before that HTTP method, named by the class they instantiate."""
+    wanted = [e for e in endpoints if e.get("framework") == "drash"]
+    if not wanted:
+        return
+    texts: dict[str, str] = {}
+    for endpoint in wanted:
+        rel = endpoint.get("file", "")
+        if rel not in texts:
+            data = read_bytes_or_none(repo_path / rel)
+            texts[rel] = data.decode(errors="replace") if data else ""
+        text = texts[rel]
+        block = re.search(r"\bservices\s*=\s*\{((?:[^{}]|\{[^{}]*\})*)\}", text)
+        if not block:
+            continue
+        method = str(endpoint.get("method") or "").upper()
+        for verb, names in re.findall(r"['\"]?(\w+)['\"]?\s*:\s*\[([^\]]*)\]", block.group(1)):
+            if verb.upper() not in (method, "ALL"):
+                continue
+            added = []
+            for variable in re.findall(r"\w+", names):
+                created = re.search(r"\b" + re.escape(variable) + r"\s*=\s*new\s+(\w+)", text)
+                added.append(created.group(1) if created else variable)
+            if added:
+                endpoint["middleware"] = list(dict.fromkeys([*(endpoint.get("middleware") or []), *added]))
+
+
+def _enrich_moleculer_action_auth(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """Moleculer actions with `auth: "required"` are enforced by the API gateway's `authorize()` hook when it rejects on that value."""
+    wanted = [e for e in endpoints if e.get("framework") == "moleculer" and (e.get("auth") or {}).get("required") is None and "." in str(e.get("handler") or "")]
+    if not wanted:
+        return
+    services: dict[str, str] = {}
+    gateway_enforces = False
+    for path in source_paths:
+        if path.suffix != ".js":
+            continue
+        data = read_bytes_or_none(path)
+        if not data:
+            continue
+        text = data.decode(errors="replace")
+        name = re.search(r"\bname\s*:\s*['\"]([\w.-]+)['\"]", text)
+        if name and "actions" in text:
+            services[name.group(1)] = text
+        if re.search(r"action\.auth\s*==+\s*['\"]required['\"]", text) and re.search(r"Unauthori[sz]ed|40[13]", text, re.I):
+            gateway_enforces = True
+    if not gateway_enforces:
+        return
+    for endpoint in wanted:
+        service, _, action = str(endpoint["handler"]).rpartition(".")
+        text = services.get(service)
+        match = re.search(r"\b" + re.escape(action) + r"\s*:\s*\{", text or "")
+        if not match:
+            continue
+        block = text[match.end():match.end() + 700]
+        block = block[:block.find("handler")] if "handler" in block else block
+        declared = re.search(r"\bauth\s*:\s*['\"](required|optional)['\"]", block)
+        if declared:
+            endpoint["auth"] = {"evidence": [f'auth: "{declared.group(1)}"'], "source": "Moleculer action auth enforced by the gateway authorize hook",
+                                "required": declared.group(1) == "required"}
+
+
+def _enrich_masonite_middleware(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """Masonite routes: `Get(..).middleware('auth')` on the route and `RouteGroup([..], middleware=('auth',), prefix=..)` on its group."""
+    wanted = [e for e in endpoints if e.get("framework") == "masonite"]
+    if not wanted:
+        return
+    texts: dict[str, str] = {}
+    for endpoint in wanted:
+        rel = endpoint.get("file", "")
+        if rel not in texts:
+            data = read_bytes_or_none(repo_path / rel)
+            texts[rel] = data.decode(errors="replace") if data else ""
+        text = texts[rel]
+        lines = text.splitlines(keepends=True)
+        line = max(1, int(endpoint.get("line") or 1))
+        offset = sum(len(item) for item in lines[:line - 1])
+        found = re.findall(r"\.middleware\(\s*['\"]([\w.:-]+)['\"]", _statement_text([item.rstrip("\n") for item in lines], line, 4))
+        for group in re.finditer(r"Group\(", text):
+            close = _matching_paren(text, group.end() - 1)
+            if group.start() < offset < close:
+                # only the group's own keyword arguments, after its list of routes (a nested group's belong to that group)
+                bracket = text.find("[", group.end())
+                depth, end = 0, bracket
+                while bracket != -1 and end < close:
+                    depth += text[end] == "["
+                    depth -= text[end] == "]"
+                    if depth == 0:
+                        break
+                    end += 1
+                header = text[end:close] if bracket != -1 else ""
+                for option in re.findall(r"\bmiddleware\s*=\s*[(\[]([^)\]]*)[)\]]", header):
+                    found.extend(re.findall(r"['\"]([\w.:-]+)['\"]", option))
+        if found:
+            endpoint["middleware"] = list(dict.fromkeys([*(endpoint.get("middleware") or []), *found]))
+
+
+def _enrich_play_action_builders(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """Scala Play SIRD routes (`case POST(p"/articles") => articleController.create`): the action builder the controller method is built
+    with (`authenticatedAction.async { .. }`) is the route's middleware, named by its constructor-parameter type."""
+    wanted = [e for e in endpoints if e.get("framework") == "play" and str(e.get("file", "")).endswith(".scala")]
+    if not wanted:
+        return
+    controllers: dict[str, str] = {}
+    for path in source_paths:
+        if path.suffix == ".scala" and "Controller" in path.stem:
+            data = read_bytes_or_none(path)
+            if data:
+                controllers[path.stem] = data.decode(errors="replace")
+    files: dict[str, list[str]] = {}
+    for endpoint in wanted:
+        rel = endpoint["file"]
+        if rel not in files:
+            data = read_bytes_or_none(repo_path / rel)
+            files[rel] = data.decode(errors="replace").splitlines() if data else []
+        lines = files[rel]
+        start = max(0, int(endpoint.get("line") or 1) - 1)
+        end = next((i for i in range(start + 1, min(len(lines), start + 12)) if re.match(r"\s*case\s", lines[i])), min(len(lines), start + 12))
+        call = re.search(r"=>\s*(\w+)\.(\w+)", " ".join(lines[start:end]))
+        if not call:
+            continue
+        controller = controllers.get(call.group(1)[:1].upper() + call.group(1)[1:])
+        if not controller:
+            continue
+        definition = re.search(r"def\s+" + re.escape(call.group(2)) + r"\b[^=]*=\s*\{?\s*(\w+)\s*\.\s*(?:async|apply)\b", controller)
+        if not definition:
+            continue
+        builder = re.search(r"\b" + re.escape(definition.group(1)) + r"\s*:\s*(\w+)", controller)
+        if builder:
+            endpoint["middleware"] = list(dict.fromkeys([*(endpoint.get("middleware") or []), builder.group(1)]))
+
+
+def _enrich_aspect_annotations(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """A project annotation on a handler (`@ApiKeySecured`) that an `@Aspect` class enforces by answering 401/403: required, unless the
+    annotation is switched off at the use site (`mandatory = false`) or its default is off."""
+    from .auth_resolver import _REJECTS
+    wanted = [e for e in endpoints if str(e.get("framework", "")).startswith("spring") and (e.get("auth") or {}).get("required") is None
+              and str(e.get("file", "")).endswith((".kt", ".java"))]
+    if not wanted:
+        return
+    enforced: dict[str, bool] = {}
+    for path in source_paths:
+        if path.suffix not in (".kt", ".java"):
+            continue
+        data = read_bytes_or_none(path)
+        if not data or b"@Aspect" not in data:
+            continue
+        text = data.decode(errors="replace")
+        if not _REJECTS.search(text) or not re.search(r"authorization|token|api[_-]?key|credential", text, re.I):
+            continue
+        for name in re.findall(r"@([A-Z]\w+)", re.sub(r"@(?:Aspect|Component|Around|Before|After|Pointcut|Throws|Autowired|Override|Service)\b", "", text)):
+            enforced[name] = True
+        for name in re.findall(r"\b([A-Z]\w+)::class\.java", text):
+            enforced[name] = True
+    if not enforced:
+        return
+    defaults: dict[str, bool | None] = {}
+    for path in source_paths:
+        if path.suffix in (".kt", ".java"):
+            data = read_bytes_or_none(path)
+            if data and b"annotation class" in data or data and b"@interface" in data:
+                for match in re.finditer(r"annotation\s+class\s+(\w+)\s*\(([^)]*)\)|@interface\s+(\w+)", data.decode(errors="replace")):
+                    name = match.group(1) or match.group(3)
+                    flag = re.search(r"(?:mandatory|required)\s*:\s*Boolean\s*=\s*(true|false)", match.group(2) or "")
+                    defaults[name] = (flag.group(1) == "true") if flag else True
+    files: dict[str, list[str]] = {}
+    for endpoint in wanted:
+        rel = endpoint["file"]
+        if rel not in files:
+            data = read_bytes_or_none(repo_path / rel)
+            files[rel] = data.decode(errors="replace").splitlines() if data else []
+        lines = files[rel]
+        start = max(0, int(endpoint.get("line") or 1) - 1)
+        above = "\n".join(lines[start:start + 1] + _annotation_lines_above(lines, start - 1) + _annotation_lines_above(lines, start))
+        for name, arguments in re.findall(r"@([A-Z]\w+)(\([^)]*\))?", above):
+            if name in enforced and name in defaults:
+                switched = re.search(r"(?:mandatory|required)\s*=\s*(true|false)", arguments)
+                required = (switched.group(1) == "true") if switched else bool(defaults[name])
+                endpoint["auth"] = {"evidence": [f"@{name}{arguments}"], "source": "project annotation enforced by an aspect that answers 401/403", "required": required}
+                break
+
+
+def _enrich_vapor_middlewares(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """Vapor route tables: `.init(method: .get, paths: [..], closure: h, middlewares: [authMiddleware])` where the variable holds
+    `AuthMiddleware()`; the type is the middleware."""
+    wanted = [e for e in endpoints if e.get("framework") == "vapor" and str(e.get("file", "")).endswith(".swift")]
+    if not wanted:
+        return
+    files: dict[str, str] = {}
+    for endpoint in wanted:
+        rel = endpoint["file"]
+        if rel not in files:
+            data = read_bytes_or_none(repo_path / rel)
+            files[rel] = data.decode(errors="replace") if data else ""
+        text = files[rel]
+        lines = text.splitlines()
+        statement = _statement_text(lines, int(endpoint.get("line") or 0), 4)
+        block = re.search(r"\bmiddlewares\s*:\s*\[([^\]]*)\]", statement)
+        if not block:
+            continue
+        found = []
+        for name in re.findall(r"[A-Za-z_]\w*", block.group(1)):
+            created = re.search(r"\b(?:let|var)\s+" + re.escape(name) + r"\s*(?::\s*\w+\s*)?=\s*([A-Z]\w*)\s*\(", text)
+            found.append(created.group(1) if created else name)
+        if found:
+            endpoint["middleware"] = list(dict.fromkeys([*(endpoint.get("middleware") or []), *found]))
+
+
+def _enrich_http4s_authed_routes(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """http4s `AuthedRoutes.of[User, F] { case GET -> Root / "x" as user => .. }`: every route in that block is served only to an
+    authenticated user (the AuthMiddleware wrapping it rejects the rest)."""
+    wanted = [e for e in endpoints if str(e.get("file", "")).endswith(".scala") and e.get("framework") in ("http4s", "play_http4s") and (e.get("auth") or {}).get("required") is None]
+    if not wanted:
+        return
+    files: dict[str, str] = {}
+    for endpoint in wanted:
+        rel = endpoint["file"]
+        if rel not in files:
+            data = read_bytes_or_none(repo_path / rel)
+            files[rel] = data.decode(errors="replace") if data else ""
+        text = files[rel]
+        offset = sum(len(item) for item in text.splitlines(keepends=True)[:max(0, int(endpoint.get("line") or 1) - 1)])
+        for block in re.finditer(r"AuthedRoutes\.of(?:\[[^\]]*\])?\s*\{", text):
+            end = _matching_brace_text(text, block.end() - 1)
+            if block.end() - 1 <= offset <= block.end() - 1 + len(end):
+                endpoint["auth"] = {"evidence": ["AuthedRoutes.of"], "source": "http4s AuthedRoutes block", "required": True}
+                break
+
+
+def _utilmeta_optional_user(repo_path: Path, source_paths: list[Path], method: str, route: str, client_file: str) -> bool:
+    """True when a UtilMeta API class mounted at `route` declares `method` with an `Optional[...] = X.user_config` user."""
+    tail = route.strip("/")
+    if not tail:
+        return False
+    for path in source_paths:
+        if path.suffix != ".py" or _rel(repo_path, path) == client_file:
+            continue
+        data = read_bytes_or_none(path)
+        if not data or b"user_config" not in data:
+            continue
+        text = data.decode(errors="replace")
+        for mounted in re.finditer(r"@api\.route\(\s*['\"]/?" + re.escape(tail) + r"/?['\"]\s*\)\s*class\s+\w+[^\n]*:(.*?)(?=\n@api\.route|\nclass\s|\Z)", text, re.S):
+            if re.search(r"@api\." + method.lower() + r"\b\s*(?:\([^)]*\))?\s*(?:async\s+)?def\s+\w+\([^)]*Optional\[[^\]]+\]\s*=\s*\w+\.user_config", mounted.group(1)):
+                return True
+    return False
+
+
+def _enrich_python_decorator_security(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """Python route decorators that carry an OpenAPI-style `security=[{"jwt": [..]}]` argument (UtilMeta and generated clients): a
+    non-empty list means the operation needs credentials, `security=[]` means none. UtilMeta handlers whose signature takes the
+    configured user (`user: User = API.user_config`) require that user unless the annotation is `Optional`."""
+    wanted = [e for e in endpoints if str(e.get("file", "")).endswith(".py") and (e.get("auth") or {}).get("required") is None
+              and e.get("framework") in ("flask", "flask_or_fastapi", "fastapi")]
+    if not wanted:
+        return
+    files: dict[str, list[str]] = {}
+    for endpoint in wanted:
+        rel = endpoint["file"]
+        if rel not in files:
+            data = read_bytes_or_none(repo_path / rel)
+            files[rel] = data.decode(errors="replace").splitlines() if data else []
+        lines = files[rel]
+        start = max(0, int(endpoint.get("line") or 1) - 1)
+        statement = _statement_text(lines, start + 1, 8)
+        head = re.split(r"\n\s*(?:async\s+)?def\s", statement, maxsplit=1)
+        security = re.search(r"\bsecurity\s*=\s*\[(.*?)\]\s*[,)]", head[0], re.S)
+        if security:
+            required = bool(security.group(1).strip())
+            if required and _utilmeta_optional_user(repo_path, source_paths, str(endpoint.get("method") or ""), str(endpoint.get("path") or ""), rel):
+                required = False  # a generated client declares `security` for every user-aware operation; the API takes the user as Optional
+            endpoint["auth"] = {"evidence": [f"security=[{security.group(1).strip()}]"], "source": "decorator security requirement", "required": required}
+            continue
+        signature = ""
+        first = next((i for i in range(start, min(len(lines), start + 6)) if re.match(r"\s*(?:async\s+)?def\s", lines[i])), None)
+        for index in range(first if first is not None else start, min(len(lines), (first or start) + 6)):
+            if index > (first or start) and re.match(r"\s*(?:@|(?:async\s+)?def\s|class\s)", lines[index]):
+                break
+            signature += lines[index] + "\n"
+            if re.search(r"\)\s*(?:->[^:]+)?:\s*(?:#.*)?$|:\s*pass\s*$", lines[index]):
+                break
+        if first is None:
+            signature = ""
+        configured = re.search(r"\b\w+\s*:\s*([^=,]+?)\s*=\s*\w+\.user_config\b", signature)
+        if configured:
+            endpoint["auth"] = {"evidence": [configured.group(0).strip()], "source": "handler requires the configured user", "required": False if re.match(r"Optional\b|.*\|\s*None", configured.group(1).strip()) else True}
+
+
+_JAVA_METHOD = re.compile(r"(?:^|\n)[ \t]*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|protected|private|static|final|synchronized|override|open|suspend)\s+)*(?:fun\s+|[\w<>\[\],.? ]+?\s+)(\w+)\s*\([^;{}]*?\)\s*(?:throws\s+[\w., ]+)?(?::\s*[\w<>?.]+\s*)?\{")
+_AUTH_GATE_THROW = re.compile(r"throw\s+(?:new\s+)?\w*(?:NotAuthenticated|Unauthenticated|Unauthorized|AuthenticationRequired|NotLoggedIn)\w*", re.I)
+
+
+def _enrich_java_gate_calls(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """A JVM handler (or the class implementing its interface) that calls, within three hops through uniquely named methods, a
+    "gate" method (`authorization.requireLogin()`) which throws a not-authenticated exception when there is no principal."""
+    wanted = [e for e in endpoints if str(e.get("file", "")).endswith((".java", ".kt")) and (e.get("auth") or {}).get("required") is None
+              and e.get("handler") and e.get("handler") != "unknown" and e.get("framework") in ("jaxrs", "spring", "micronaut", "javalin", "quarkus", "helidon")]
+    if not wanted:
+        return
+    methods: dict[str, list[tuple[str, str]]] = {}
+    texts: dict[str, str] = {}
+    for path in source_paths:
+        if path.suffix not in (".java", ".kt") or "/test/" in str(path):
+            continue
+        data = read_bytes_or_none(path)
+        if not data or len(data) > 400_000:
+            continue
+        text = data.decode(errors="replace")
+        rel = _rel(repo_path, path)
+        texts[rel] = text
+        for match in _JAVA_METHOD.finditer(text):
+            if match.group(1) in ("if", "for", "while", "switch", "catch", "synchronized", "return", "new"):
+                continue
+            methods.setdefault(match.group(1), []).append((rel, _matching_brace_text(text, match.end() - 1)))
+    gates = {name for name, defs in methods.items() if defs and all(_AUTH_GATE_THROW.search(body) and re.search(r"null|principal|authenticated|loggedIn|token|user", body, re.I) for _, body in defs)}
+    if not gates:
+        return
+    for endpoint in wanted:
+        handler = str(endpoint["handler"])
+        iface = Path(endpoint["file"]).stem
+        starts = [body for rel, body in methods.get(handler, []) if rel == endpoint["file"] or re.search(r"(?:implements|extends|:)\s*[\w, .<>]*\b" + re.escape(iface) + r"\b", texts.get(rel, ""))]
+        seen: set[tuple[str, str]] = set()
+        frontier = [(body, texts.get(rel, "")) for rel, body in methods.get(handler, []) if rel == endpoint["file"] or re.search(r"(?:implements|extends|:)\s*[\w, .<>]*\b" + re.escape(iface) + r"\b", texts.get(rel, ""))]
+        found = False
+        for _ in range(4):
+            nxt: list[tuple[str, str]] = []
+            for body, owner_text in frontier:
+                for receiver, name in re.findall(r"\b(?:(\w+)\.)?(\w+)\s*\(", body):
+                    if name in gates:
+                        endpoint["auth"] = {"evidence": [f"{name}() throws when unauthenticated"], "source": "handler reaches an authentication gate", "required": True}
+                        found = True
+                        break
+                    candidates: list[tuple[str, str]] = []
+                    declared = re.search(r"\b([A-Z]\w*)(?:<[^>]*>)?\s+" + re.escape(receiver) + r"\b", owner_text) if receiver else None
+                    if declared:
+                        kind = declared.group(1)
+                        for rel, body2 in methods.get(name, []):
+                            if re.search(r"(?:implements|extends|:)\s*[\w, .<>]*\b" + re.escape(kind) + r"\b", texts.get(rel, "")) or Path(rel).stem == kind:
+                                candidates.append((body2, texts.get(rel, "")))
+                    elif not receiver and len(methods.get(name, [])) == 1 and name != handler:
+                        rel, body2 = methods[name][0]
+                        candidates.append((body2, texts.get(rel, "")))
+                    for candidate in candidates:
+                        key = (name, candidate[0][:80])
+                        if key not in seen:
+                            seen.add(key)
+                            nxt.append(candidate)
+                if found:
+                    break
+            if found or not nxt:
+                break
+            frontier = nxt
+
+
+def _enrich_principal_dereference(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """A route a Spring Security rule permits for everyone, whose handler takes an `@AuthenticationPrincipal` and uses it without a null
+    check, only works for signed-in callers; the two sources disagree, so the verdict is withdrawn."""
+    wanted = [e for e in endpoints if str(e.get("framework", "")).startswith("spring") and (e.get("auth") or {}).get("required") is False and str(e.get("file", "")).endswith((".java", ".kt"))]
+    files: dict[str, list[str]] = {}
+    for endpoint in wanted:
+        rel = endpoint["file"]
+        if rel not in files:
+            data = read_bytes_or_none(repo_path / rel)
+            files[rel] = data.decode(errors="replace").splitlines() if data else []
+        lines = files[rel]
+        start = max(0, int(endpoint.get("line") or 1) - 1)
+        end = int(endpoint.get("handler_end_line") or 0) or start + 12
+        block = "\n".join(lines[start:min(len(lines), max(end, start + 3))])
+        named = re.search(r"@AuthenticationPrincipal(?:\([^)]*\))?\s+(?!@Nullable|Optional)[\w<>.]+\s+(\w+)", block)
+        if not named or re.search(r"@Nullable|Optional<", block[:block.find(named.group(1))]):
+            continue
+        name = named.group(1)
+        if re.search(r"\b" + name + r"\s*\.", block) and not re.search(r"\b" + name + r"\s*[!=]=\s*null|Objects\.(?:isNull|nonNull)\(\s*" + name, block):
+            endpoint["auth"] = {"evidence": [f"@AuthenticationPrincipal {name} is dereferenced without a null check although a request rule is open to everyone"],
+                                "source": "security rule and handler disagree", "required": None}
+
+
+def _add_extra_framework_routes(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """Routes of frameworks whose shape the declarative rules cannot describe (file routing, annotations, XML or DSL tables, tree
+    routers), added unless another extractor already listed the same method, path and file."""
+    seen = {(e.get("method"), str(e.get("path", "")).rstrip("/"), e.get("file")) for e in endpoints}
+    # the default `controller/action` route of a Yii2 action is only the answer when the application lists no URL rules of its own
+    # (per application: a repository can hold several, and only the one that lists rules loses its default routes)
+    def yii_app(rel: str) -> str:
+        parts = PurePosixPath(str(rel)).parts
+        cut = next((i for i, part in enumerate(parts) if part in ("controllers", "config", "modules", "commands")), max(len(parts) - 1, 0))
+        return "/".join(parts[:cut])
+
+    yii_rule_apps = {yii_app(e.get("file", "")) for e in endpoints if str(e.get("framework", "")).startswith("yii")}
+    # `server/api/x.get.ts` is a route only in a Nitro (or h3) project; Nuxt projects are listed by their own rule
+    nitro_repo = any(
+        p.name.startswith("nitro.config") or (p.name == "package.json" and re.search(rb'"(?:nitropack|nitro|h3)"', read_bytes_or_none(p) or b""))
+        for p in repo_path.glob("*") if p.is_file()
+    )
+    for path in source_paths:
+        if not _extra_wants(path.suffix):
+            continue
+        try:
+            if path.stat().st_size > 1_500_000:
+                continue
+        except OSError:
+            continue
+        data = read_bytes_or_none(path)
+        if not data:
+            continue
+        rel = _rel(repo_path, path)
+        for entry in extract_extra_routes(data.decode(errors="replace"), rel, path.suffix):
+            key = (entry["method"], entry["path"].rstrip("/"), entry["file"])
+            if key in seen or (entry["framework"] == "yii2" and yii_app(entry["file"]) in yii_rule_apps) or (entry["framework"] == "nitro" and not nitro_repo):
+                continue
+            seen.add(key)
+            endpoints.append(entry)
+    _refine_extra_framework_routes(endpoints, repo_path, source_paths)
+
+
+def _refine_extra_framework_routes(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """Narrow what the text readers could not say alone: the verbs a Restlet resource class answers, the Hertz label on Gin-shaped routes,
+    and the conventions (web2py, Grails) that a repository's own routing file can rewrite."""
+    # Restlet: `router.attach("/items", ItemResource.class)` answers the verbs the resource class declares
+    by_stem: dict[str, list[Path]] = {}
+    restlet = [e for e in endpoints if e.get("framework") == "restlet" and e.get("method") == "ANY"]
+    if restlet:
+        for path in source_paths:
+            if path.suffix == ".java":
+                by_stem.setdefault(path.stem, []).append(path)
+        for endpoint in restlet:
+            candidates = by_stem.get(str(endpoint.get("handler")), [])
+            if len(candidates) != 1:
+                continue
+            data = read_bytes_or_none(candidates[0])
+            if not data:
+                continue
+            text = data.decode(errors="replace")
+            verbs = list(dict.fromkeys(
+                [m.group(1).upper() for m in re.finditer(r"@(Get|Post|Put|Delete|Patch|Options|Head)\b", text)]
+                + [m.group(1).upper() for m in re.finditer(r"public\s+[\w<>\[\]., ?]+\s+(get|post|put|delete|patch)\s*\(", text)]))
+            if verbs:
+                endpoint["method"] = verbs[0]
+                endpoint["note"] = None
+                for verb in verbs[1:]:
+                    endpoints.append({**endpoint, "method": verb})
+    # Wicket: `mountPage("admin", AdminPage.class)` — the page class carries `@AuthorizeInstantiation(...)` when it is guarded
+    wicket = [e for e in endpoints if e.get("framework") == "wicket" and (e.get("auth") or {}).get("required") is None and e.get("handler") not in (None, "unknown")]
+    if wicket:
+        pages: dict[str, list[Path]] = {}
+        for path in source_paths:
+            if path.suffix == ".java":
+                pages.setdefault(path.stem, []).append(path)
+        for endpoint in wicket:
+            files = pages.get(str(endpoint["handler"]), [])
+            if len(files) != 1:
+                continue
+            data = read_bytes_or_none(files[0])
+            if not data:
+                continue
+            text = data.decode(errors="replace")
+            decl = re.search(r"\bclass\s+" + re.escape(str(endpoint["handler"])) + r"\b", text)
+            guard = re.search(r"@AuthorizeInstantiation\(([^)]*)\)\s*(?:@\w+(?:\([^)]*\))?\s*)*(?:public\s+|final\s+|abstract\s+)*$", text[max(0, decl.start() - 400): decl.start()].rstrip() + "") if decl else None
+            if not guard and decl:
+                # Only the unbroken run of annotations written directly above this class: one on an earlier class, or on an
+                # unrelated statement, is separated from it by that class's body or a semicolon and is not ours.
+                tail = text[max(0, decl.start() - 600): decl.start()].rstrip()
+                run = re.search(r"(?:@\w+(?:\((?:[^()]|\([^()]*\))*\))?\s*)+(?:(?:public|final|abstract)\s*)*$", tail)
+                guard = re.search(r"@AuthorizeInstantiation\(([^)]*)\)", run.group(0)) if run else None
+            if guard:
+                endpoint["auth"] = {"evidence": [f"{endpoint['handler']}: @AuthorizeInstantiation({guard.group(1).strip()[:40]})"], "source": "Wicket authorization annotation", "required": True}
+    # Hertz serves the Gin-shaped `h.GET("/x", handler)`; label the routes from files that import it
+    hertz_files: dict[str, bool] = {}
+    for endpoint in endpoints:
+        if endpoint.get("framework") in ("gin",) and str(endpoint.get("file", "")).endswith(".go"):
+            rel = endpoint["file"]
+            if rel not in hertz_files:
+                data = read_bytes_or_none(repo_path / rel)
+                hertz_files[rel] = bool(data and b"cloudwego/hertz" in data)
+            if hertz_files[rel]:
+                endpoint["framework"] = "hertz"
+    # web2py: a `routes.py` (routes_in / routes_out) rewrites the default /app/controller/function URLs
+    web2py = [e for e in endpoints if e.get("framework") == "web2py"]
+    if web2py and any(p.name in ("routes.py", "routes.example.py") and b"routes_in" in (read_bytes_or_none(p) or b"") and not p.name.endswith("example.py") for p in source_paths):
+        for endpoint in web2py:
+            endpoint["unresolved"] = True
+            endpoint["note"] = (endpoint.get("note") or "") + "; this application has a routes.py that can rewrite the URL"
+    # Grails: `/$controller/$action?/$id?` is a default mapping; without it in UrlMappings the convention route is not served
+    grails = [e for e in endpoints if e.get("framework") == "grails" and "reachable at /controller/action" in str(e.get("note") or "")]
+    if grails:
+        mappings = [p for p in source_paths if p.name in ("UrlMappings.groovy",)]
+        texts = [(read_bytes_or_none(p) or b"").decode(errors="replace") for p in mappings]
+        if texts and not any("$controller" in t for t in texts):
+            for endpoint in grails:
+                endpoint["unresolved"] = True
+                endpoint["note"] = str(endpoint["note"]) + "; this application's UrlMappings has no `/$controller/$action?` mapping, so the convention route may not be served"
+
+
+def _enrich_extra_framework_auth(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """Auth that lives outside the route's own file for the frameworks added in `extra_routes`: tRPC procedure bases, Dart Frog
+    `_middleware.dart` files, and Silex access rules."""
+    from .auth_resolver import classify_body
+    from .extra_routes import _session_gate
+    texts: dict[str, str] = {}
+
+    def read(rel: str) -> str:
+        if rel not in texts:
+            data = read_bytes_or_none(repo_path / rel)
+            texts[rel] = data.decode(errors="replace") if data else ""
+        return texts[rel]
+
+    # tRPC: `export const protectedProcedure = t.procedure.use(isAuthed)`, with `isAuthed` throwing TRPCError UNAUTHORIZED
+    trpc = [e for e in endpoints if e.get("framework") == "trpc" and (e.get("auth") or {}).get("required") is None and e.get("middleware")]
+    if trpc:
+        definitions: dict[str, str] = {}
+        for path in source_paths:
+            if path.suffix in (".ts", ".tsx", ".js", ".mjs"):
+                data = read_bytes_or_none(path)
+                if data and (b"procedure" in data or b"middleware" in data):
+                    text = data.decode(errors="replace")
+                    for m in re.finditer(r"(?:export\s+)?(?:const|let)\s+(\w+)\s*=\s*", text):
+                        statement = text[m.end(): m.end() + 1500]
+                        if "procedure" in statement[:80] or "middleware" in statement[:80] or ".use(" in statement[:200]:
+                            definitions.setdefault(m.group(1), statement)
+        for endpoint in trpc:
+            for name in endpoint["middleware"]:
+                seen, queue = set(), [name]
+                verdict = None
+                while queue and verdict is None:
+                    current = queue.pop()
+                    if current in seen or current not in definitions:
+                        continue
+                    seen.add(current)
+                    body = definitions[current]
+                    if classify_body(current, body[: body.find("\n\n") if "\n\n" in body else 1500]):
+                        verdict = current
+                        break
+                    queue.extend(re.findall(r"\.use\(\s*(\w+)\s*\)", body[:300]))
+                    queue.extend(re.findall(r"\b(\w+Procedure)\b", body[:60]))
+                if verdict:
+                    endpoint["auth"] = {"evidence": [f"{name} -> {verdict} rejects unauthenticated calls"], "source": "tRPC procedure base", "required": True}
+                    break
+
+    # Dart Frog: a `_middleware.dart` in the route's directory or above it that applies an authentication middleware
+    dart = [e for e in endpoints if e.get("framework") == "dart_frog" and (e.get("auth") or {}).get("required") is None]
+    for endpoint in dart:
+        parts = Path(endpoint["file"]).parts
+        if "routes" not in parts:
+            continue
+        root = parts.index("routes")
+        for depth in range(len(parts) - 1, root, -1):
+            middleware_file = str(Path(*parts[:depth]) / "_middleware.dart")
+            text = read(middleware_file) if (repo_path / middleware_file).exists() else ""
+            hit = re.search(r"\b(bearerAuthentication|basicAuthentication|\w*[Aa]uthenticat\w*)\s*[<(]", text)
+            if hit and "provider<" not in hit.group(0).lower():
+                endpoint["auth"] = {"evidence": [f"{middleware_file}: {hit.group(1)}"], "source": "Dart Frog middleware", "required": True}
+                break
+
+    # Struts: the interceptor classes named in struts.xml (full class names, so two classes called `Auth` are told apart)
+    struts = [e for e in endpoints if e.get("framework") == "struts"]
+    if struts:
+        by_path: dict[str, Path] = {}
+        for path in source_paths:
+            if path.suffix == ".java":
+                by_path[path.as_posix()] = path
+        verdicts_s: dict[str, str | None] = {}
+
+        def interceptor_verdict(fqn: str) -> str | None:
+            if fqn not in verdicts_s:
+                verdicts_s[fqn] = None
+                suffix = "/" + fqn.replace(".", "/") + ".java"
+                match = next((p for k, p in by_path.items() if k.endswith(suffix)), None)
+                data = read_bytes_or_none(match) if match else None
+                if data:
+                    text = data.decode(errors="replace")
+                    hit = re.search(r"\bintercept\s*\(", text)
+                    if hit and classify_body(fqn.rsplit(".", 1)[-1], text[hit.start(): hit.start() + 2500]):
+                        verdicts_s[fqn] = fqn.rsplit(".", 1)[-1] + ".intercept turns away callers who are not signed in"
+            return verdicts_s[fqn]
+
+        for endpoint in struts:
+            fqns = endpoint.pop("_interceptors", None)
+            if fqns and (endpoint.get("auth") or {}).get("required") is None:
+                for fqn in fqns:
+                    note = interceptor_verdict(fqn)
+                    if note:
+                        endpoint["auth"] = {"evidence": [note], "source": "Struts interceptor", "required": True}
+                        break
+
+    # Qwik City: `layout.tsx` / `plugin@x.ts` `onRequest` handlers run for every route beneath them
+    qwik = [e for e in endpoints if e.get("framework") == "qwik" and (e.get("auth") or {}).get("required") is None]
+    if qwik:
+        verdicts: dict[str, str | None] = {}
+
+        def qwik_guard(rel: str) -> str | None:
+            if rel not in verdicts:
+                text = read(rel)
+                verdicts[rel] = None
+                hit = re.search(r"export\s+const\s+onRequest\b[^=]*=\s*(?:async\s*)?\(?", text)
+                if hit:
+                    body = text[hit.end(): hit.end() + 1500]
+                    nxt = re.search(r"\n(?:export\s|const\s|function\s)", body)
+                    body = body[: nxt.start()] if nxt else body
+                    redirected = _session_gate(body)
+                    if redirected:
+                        verdicts[rel] = "onRequest rejects callers without a session"
+            return verdicts[rel]
+
+        for endpoint in qwik:
+            parts = Path(endpoint["file"]).parts
+            if "routes" not in parts:
+                continue
+            root = parts.index("routes")
+            for depth in range(len(parts) - 1, root, -1):
+                directory = Path(*parts[:depth])
+                found = None
+                for candidate in sorted((repo_path / directory).glob("layout*.ts*")) + sorted((repo_path / directory).glob("plugin*.ts")):
+                    if candidate.name.startswith("layout") and not candidate.name.startswith(("layout.", "layout!", "layout-")):
+                        continue
+                    note = qwik_guard(str(candidate.relative_to(repo_path)))
+                    if note:
+                        found = (str(candidate.relative_to(repo_path)), note)
+                        break
+                if found:
+                    endpoint["auth"] = {"evidence": [f"{found[0]}: {found[1]}"], "source": "Qwik City layout onRequest", "required": True}
+                    break
+
+    # Laminas/Zend MVC: access guards keyed by route name (BjyAuthorize route guard, Lmc/ZfcRbac RouteGuard)
+    laminas = [e for e in endpoints if e.get("framework") == "laminas"]
+    if laminas:
+        import fnmatch
+        guards: list[tuple[str, bool, str]] = []
+        for path in source_paths:
+            if path.suffix != ".php":
+                continue
+            data = read_bytes_or_none(path)
+            if not data or not re.search(rb"BjyAuthorize|RouteGuard|ControllerGuard|Rbac", data):
+                continue
+            text = data.decode(errors="replace")
+            for m in re.finditer(r"(?:\[|array\()\s*'route'\s*=>\s*'([^']+)'\s*,\s*'roles'\s*=>\s*(?:\[|array\()([^\])]*)[\])]", text):
+                roles = re.findall(r"'([^']+)'", m.group(2))
+                guards.append((m.group(1), not set(roles) <= {"guest", "*"}, "BjyAuthorize route guard"))
+            block = re.search(r"RouteGuard(?:::class|')\s*(?:=>)?\s*\[(.*?)\]\s*\]", text, re.S)
+            if block:
+                for m in re.finditer(r"'([^']+)'\s*=>\s*\[([^\]]*)\]", block.group(1)):
+                    roles = re.findall(r"'([^']+)'", m.group(2))
+                    guards.append((m.group(1), not set(roles) <= {"guest", "*"}, "RBAC route guard"))
+        for endpoint in laminas:
+            name = endpoint.get("route_name")
+            if name and (endpoint.get("auth") or {}).get("required") is None:
+                for pattern, required, source in guards:
+                    if fnmatch.fnmatchcase(name, pattern):
+                        endpoint["auth"] = {"evidence": [f"{source}: {pattern}"], "source": source, "required": required}
+                        break
+    for endpoint in laminas:
+        endpoint.pop("route_name", None)
+
+    # Silex: `'security.access_rules' => [['^/admin', 'ROLE_ADMIN']]` and `->secure('ROLE_X')`
+    silex = [e for e in endpoints if e.get("framework") == "silex" and (e.get("auth") or {}).get("required") is None]
+    if silex:
+        rules: list[tuple[str, str]] = []
+        for path in source_paths:
+            if path.suffix == ".php":
+                data = read_bytes_or_none(path)
+                if data and b"access_rules" in data:
+                    text = data.decode(errors="replace")
+                    block = re.search(r"access_rules['\"]\]?\s*(?:=>|=)\s*\[(.*?)\]\s*\]", text, re.S)
+                    if block:
+                        rules.extend(re.findall(r"\[\s*['\"]([^'\"]+)['\"]\s*,\s*['\"]?([^'\",\]]+)", block.group(1)))
+        for endpoint in silex:
+            for pattern, role in rules:
+                try:
+                    hit = re.match(pattern, endpoint["path"])
+                except re.error:
+                    continue
+                if hit:
+                    endpoint["auth"] = {"evidence": [f"access_rules {pattern} -> {role.strip()}"], "source": "Silex security access rule",
+                                        "required": role.strip() not in ("IS_AUTHENTICATED_ANONYMOUSLY", "PUBLIC_ACCESS")}
+                    break
+            else:
+                text = read(endpoint["file"])
+                line = text.splitlines()[int(endpoint.get("line") or 1) - 1: int(endpoint.get("line") or 1) + 3]
+                if re.search(r"->secure\(", " ".join(line)):
+                    endpoint["auth"] = {"evidence": ["->secure(...)"], "source": "Silex route security", "required": True}
 
 
 def _enrich_spring_advice_statuses(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
@@ -8340,12 +10250,78 @@ def map_api_endpoints(
 
     _enrich_additional_framework_metadata(endpoints, repo_path, source_paths, parsers)
     _enrich_fastapi_inherited_dependencies(endpoints, repo_path, source_paths, parsers["py"])
+    _add_extra_framework_routes(endpoints, repo_path, source_paths)
+    _enrich_extra_framework_auth(endpoints, repo_path, source_paths)
+    _enrich_django_view_metadata(endpoints, repo_path, source_paths, parsers["py"])
     _enrich_spring_advice_statuses(endpoints, repo_path, source_paths)
+    _enrich_laravel_controller_middleware(endpoints, repo_path, source_paths)
+    _enrich_slim_middleware(endpoints, repo_path, source_paths)
+    _enrich_yii2_authenticator(endpoints, repo_path, source_paths)
+    _enrich_nest_consumer_middleware(endpoints, repo_path, source_paths)
+    _enrich_spring_security_config(endpoints, repo_path, source_paths)
+    _enrich_jaxrs_security(endpoints, repo_path, source_paths)
+    _enrich_go_route_middleware(endpoints, repo_path, source_paths, parsers["go"])
+    _enrich_go_wrapper_middleware(endpoints, repo_path, source_paths, parsers["go"])
+    _enrich_rust_auth_guards(endpoints, repo_path, source_paths)
+    _enrich_django_class_permissions(endpoints, repo_path, source_paths)
+    _enrich_kotlin_dsl_auth(endpoints, repo_path, source_paths)
+    _enrich_phoenix_plugs(endpoints, repo_path, source_paths)
+    _enrich_drash_services(endpoints, repo_path, source_paths)
+    _enrich_masonite_middleware(endpoints, repo_path, source_paths)
+    _enrich_play_action_builders(endpoints, repo_path, source_paths)
+    _enrich_aspect_annotations(endpoints, repo_path, source_paths)
+    _enrich_vapor_middlewares(endpoints, repo_path, source_paths)
+    _enrich_http4s_authed_routes(endpoints, repo_path, source_paths)
+    _enrich_moleculer_action_auth(endpoints, repo_path, source_paths)
+    _enrich_python_decorator_security(endpoints, repo_path, source_paths)
+    _enrich_java_gate_calls(endpoints, repo_path, source_paths)
+    _enrich_principal_dereference(endpoints, repo_path, source_paths)
+
+    named_candidates: list[str] = []
+    for endpoint in endpoints:
+        if endpoint.get("middleware") and (endpoint.get("auth") or {}).get("required") is None and _framework_auth_policy(endpoint["middleware"], endpoint.get("framework"))[0] is None:
+            named_candidates.extend(_canonical_middleware(endpoint["middleware"]))
+    resolved_auth = AuthResolver(repo_path, source_paths).resolve(named_candidates) if named_candidates else {}
 
     for endpoint in endpoints:
         endpoint["is_test"] = _looks_like_test_path(endpoint.get("file", ""))
         endpoint.setdefault("protocol", "http")
         endpoint.setdefault("confidence", "inferred" if endpoint.get("unresolved") or endpoint.get("note") else "matched")
+        if endpoint.get("middleware"):
+            policy, evidence = _framework_auth_policy(endpoint["middleware"], endpoint.get("framework"))
+            if policy is not None:
+                auth = endpoint.get("auth")
+                if isinstance(auth, dict):
+                    if auth.get("required") is None:
+                        auth["required"] = policy
+                else:
+                    endpoint["auth"] = {"evidence": [_canonical_middleware([e])[0] if _canonical_middleware([e]) else str(e) for e in evidence],
+                                        "source": "framework authorization construct", "required": policy}
+            endpoint["middleware"] = _canonical_middleware(endpoint["middleware"])
+            if (endpoint.get("auth") or {}).get("required") is None:
+                for name in endpoint["middleware"]:
+                    verdict = resolved_auth.get(name)
+                    if verdict:
+                        auth = endpoint.get("auth")
+                        evidence = f"{name} ({verdict[1]}) rejects unauthenticated requests"
+                        if isinstance(auth, dict):
+                            auth["required"] = True
+                            auth["evidence"] = [*auth.get("evidence", []), evidence]
+                        else:
+                            endpoint["auth"] = {"evidence": [evidence], "source": "resolved middleware definition", "required": True}
+                        break
+            if endpoint["middleware"]:
+                (endpoint.get("field_provenance") or {}).get("middleware", {}).update({"evidence": endpoint["middleware"]})
+            else:
+                (endpoint.get("field_provenance") or {}).pop("middleware", None)
+        for field, normalise in (("request_type", _payload_request_type), ("response_type", _response_body_type)):
+            if endpoint.get(field):
+                cleaned = normalise(endpoint[field])
+                if cleaned:
+                    endpoint[field] = cleaned
+                else:
+                    endpoint.pop(field)
+                    (endpoint.get("field_provenance") or {}).pop(field, None)
         field_provenance = _endpoint_field_provenance(endpoint)
         if field_provenance:
             endpoint["field_provenance"] = field_provenance

@@ -61,8 +61,8 @@ def test_global_app_use_middleware_applies_to_direct_and_mounted_routes(tmp_path
                           "router.get('/me', (req, res) => res.send('ok'));\nmodule.exports = router;\n",
     })
     by_path = {e["path"]: e for e in routes if e.get("method")}
-    assert "express.json()" in by_path["/health"]["middleware"]
-    assert "express.json()" in by_path["/api/me"]["middleware"]
+    assert "express.json" in by_path["/health"]["middleware"]
+    assert "express.json" in by_path["/api/me"]["middleware"]
 
 
 def test_router_mounted_with_es_modules(tmp_path):

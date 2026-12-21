@@ -1,0 +1,33 @@
+{
+  "routes_found_min": 83,
+  "fields": {
+    "auth": {
+      "precision_min": 1.0,
+      "recall_min": 0.95
+    },
+    "middleware": {
+      "precision_min": 1.0,
+      "recall_min": 1.0
+    },
+    "status_codes": {
+      "precision_min": 1.0,
+      "recall_min": 1.0
+    },
+    "request_type": {
+      "precision_min": 1.0,
+      "recall_min": 1.0
+    },
+    "response_type": {
+      "precision_min": 1.0,
+      "recall_min": 1.0
+    }
+  },
+  "auth_kinds": {
+    "framework": {
+      "recall_min": 1.0
+    },
+    "named": {
+      "recall_min": 0.9
+    }
+  }
+}

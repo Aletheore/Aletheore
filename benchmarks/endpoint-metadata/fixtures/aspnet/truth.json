@@ -1,0 +1,7 @@
+{"framework": "aspnet_attribute", "routes": [
+ {"method": "GET", "path": "/api/items", "auth": false, "auth_kind": "framework", "middleware": [], "status_codes": [], "request_type": null, "response_type": "List<Item>"},
+ {"method": "GET", "path": "/api/items/{}", "auth": true, "auth_kind": "framework", "middleware": [], "status_codes": [], "request_type": null, "response_type": "Item"},
+ {"method": "POST", "path": "/api/items", "auth": true, "auth_kind": "framework", "middleware": [], "status_codes": [201], "request_type": "CreateItemRequest", "response_type": "Item"},
+ {"method": "DELETE", "path": "/api/items/{}", "auth": true, "auth_kind": "framework", "middleware": [], "status_codes": [204], "request_type": null, "response_type": null},
+ {"method": "GET", "path": "/api/items/ping", "auth": null, "middleware": [], "status_codes": [], "request_type": null, "response_type": "string"}
+]}

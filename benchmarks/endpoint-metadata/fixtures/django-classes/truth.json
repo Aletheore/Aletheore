@@ -1,0 +1,6 @@
+{"framework": "django", "routes": [
+ {"method": "GET", "path": "/items", "auth": false, "auth_kind": "framework", "middleware": [], "status_codes": [], "request_type": null, "response_type": null},
+ {"method": "POST", "path": "/items", "auth": true, "auth_kind": "framework", "middleware": [], "status_codes": [], "request_type": null, "response_type": null},
+ {"method": "GET", "path": "/public", "auth": false, "auth_kind": "framework", "middleware": [], "status_codes": [], "request_type": null, "response_type": null},
+ {"method": "GET", "path": "/admin-items", "auth": true, "auth_kind": "framework", "middleware": [], "status_codes": [], "request_type": null, "response_type": null}
+]}

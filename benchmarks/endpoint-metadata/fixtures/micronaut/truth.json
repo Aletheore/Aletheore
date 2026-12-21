@@ -1,0 +1,6 @@
+{"framework": "micronaut", "routes": [
+ {"method": "GET", "path": "/items/public", "auth": false, "auth_kind": "framework", "middleware": [], "status_codes": [], "request_type": null, "response_type": "String"},
+ {"method": "GET", "path": "/items/mine", "auth": true, "auth_kind": "framework", "middleware": [], "status_codes": [], "request_type": null, "response_type": "String"},
+ {"method": "POST", "path": "/items", "auth": true, "auth_kind": "framework", "middleware": [], "status_codes": [201], "request_type": "ItemRequest", "response_type": "Item"},
+ {"method": "GET", "path": "/items/plain", "auth": null, "middleware": [], "status_codes": [], "request_type": null, "response_type": "String"}
+]}

@@ -1,0 +1,6 @@
+{"framework": "nestjs", "routes": [
+ {"method": "GET", "path": "/items", "auth": null, "middleware": [], "status_codes": [], "request_type": null, "response_type": "Item[]"},
+ {"method": "GET", "path": "/items/{}", "auth": true, "auth_kind": "framework", "middleware": ["AuthGuard"], "status_codes": [], "request_type": null, "response_type": "Item"},
+ {"method": "POST", "path": "/items", "auth": true, "auth_kind": "framework", "middleware": ["AuthGuard", "RolesGuard"], "status_codes": [201], "request_type": "CreateItemDto", "response_type": "Item"},
+ {"method": "DELETE", "path": "/items/{}", "auth": true, "auth_kind": "named", "middleware": ["RolesGuard"], "status_codes": [204], "request_type": null, "response_type": null}
+]}

@@ -1,0 +1,5 @@
+{"framework": "nestjs", "routes": [
+ {"method": "GET", "path": "/items", "auth": null, "middleware": [], "status_codes": [], "request_type": null, "response_type": null},
+ {"method": "POST", "path": "/items", "auth": true, "auth_kind": "named", "middleware": ["AuthMiddleware"], "status_codes": [], "request_type": null, "response_type": null},
+ {"method": "DELETE", "path": "/items/{}", "auth": true, "auth_kind": "named", "middleware": ["AuthMiddleware"], "status_codes": [], "request_type": null, "response_type": null}
+]}

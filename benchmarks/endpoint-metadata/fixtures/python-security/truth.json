@@ -1,0 +1,4 @@
+{"framework": "flask", "routes": [
+ {"method": "GET", "path": "/me", "auth": true, "auth_kind": "framework", "middleware": [], "status_codes": [], "request_type": null, "response_type": null},
+ {"method": "GET", "path": "/open", "auth": false, "auth_kind": "framework", "middleware": [], "status_codes": [], "request_type": null, "response_type": null}
+]}
