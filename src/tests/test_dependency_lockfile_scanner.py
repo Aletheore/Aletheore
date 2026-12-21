@@ -23,6 +23,12 @@ from aletheore.static_analysis.dependency_lockfile_scanner import check_dependen
         ("vcpkg.json", '{"name":"sample","version-string":"1","dependencies":["fmt"]}', "vcpkg-lock.json", '{"version":1,"dependencies":[{"name":"fmt","version":"10.1.1"}]}'),
         ("conanfile.txt", "[requires]\nfmt/10.1.1\n", "conan.lock", '{"version":"0.5","requires":[]}'),
         ("conanfile.py", 'requires = ["fmt/10.1.1"]\n', "conan.lock", '{"version":"0.5","requires":[]}'),
+        (
+            "conanfile.py",
+            'from conan import ConanFile\nclass Sample(ConanFile):\n'
+            '    def requirements(self):\n        self.requires("fmt/10.1.1")\n',
+            "conan.lock", '{"version":"0.5","requires":[]}',
+        ),
     ],
 )
 def test_reports_declared_dependencies_without_lockfile_and_accepts_lockfile(
@@ -75,7 +81,9 @@ def test_empty_manifest_does_not_require_a_lockfile(tmp_path):
     (tmp_path / "Cargo.toml").write_text('[package]\nname="empty"\nversion="0.1.0"\n')
     (tmp_path / "vcpkg.json").write_text('{"name":"sample","version-string":"1","dependencies":[]}')
     (tmp_path / "conanfile.txt").write_text("[generators]\nCMakeDeps\n")
-    (tmp_path / "conanfile.py").write_text('name = "sample"\n')
+    (tmp_path / "conanfile.py").write_text(
+        'name = "sample"\nclass Sample:\n    def unrelated(self):\n        self.requires("fmt/10.1.1")\n'
+    )
 
     assert check_dependency_lockfiles(tmp_path)["findings"] == []
 

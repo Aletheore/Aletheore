@@ -189,7 +189,7 @@ def _dependency_lock_declarations(directory: Path, filenames: list[str]) -> list
             has_requires = bool(re.search(
                 r"(?m)^\s*requires\s*=\s*(?:\[\s*[^\]]+\]|\(\s*[^)]+\)|['\"][^'\"]+['\"])",
                 text,
-            ))
+            )) or _conan_python_requirements_method_has_dependency(text)
         if has_requires:
             declarations.append((manifest, ("conan.lock",)))
 
@@ -230,6 +230,26 @@ def _dependency_lock_declarations(directory: Path, filenames: list[str]) -> list
             declarations.append((name, ("gradle.lockfile",)))
 
     return declarations
+
+
+def _conan_python_requirements_method_has_dependency(text: str) -> bool:
+    """Recognize static self.requires calls inside Conan's requirements method."""
+    method_indent: int | None = None
+    for line in text.splitlines():
+        if method_indent is None:
+            match = re.match(r"^(?P<indent>[ \t]*)def\s+requirements\s*\(", line)
+            if match:
+                method_indent = len(match.group("indent").expandtabs(8))
+            continue
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        indent = len(line[: len(line) - len(line.lstrip(" \t"))].expandtabs(8))
+        if indent <= method_indent:
+            method_indent = None
+            continue
+        if re.search(r"\bself\s*\.\s*requires\s*\(", line):
+            return True
+    return False
 
 
 def _finding(path: str, rule_id: str, message: str) -> dict:
