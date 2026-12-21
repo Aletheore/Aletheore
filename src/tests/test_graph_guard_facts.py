@@ -313,6 +313,21 @@ def test_dictionary_allowlist_requires_literal_keys_and_values():
     assert fact.status == "unknown" and fact.checks[0].assurance == "weak"
 
 
+def test_comments_cannot_turn_a_dynamic_allowlist_declaration_into_literal_proof():
+    code = ('ALLOWED = load_from_db()\n# ALLOWED = frozenset(["safe"])\n'
+            'def f(x):\n    if x not in ALLOWED: return\n    run(x)\ndef run(v): pass\n')
+    fact = guard("python", code, "f", "run", {"x"})
+    assert fact.status == "unknown" and fact.checks[0].assurance == "weak", fact.to_dict()
+
+
+def test_rust_const_allowlist_proof_does_not_cross_into_a_later_declaration():
+    code = ('const ALLOWED: X = get();\nconst LATER: Y = &["safe"];\n'
+            'fn f(x: String) { if !ALLOWED.contains(&x) { return; } run(&x); }\n'
+            'fn run(v: &String) {}\n')
+    fact = guard("rust", code, "f", "run", {"x"})
+    assert fact.status == "unknown" and fact.checks[0].assurance == "weak", fact.to_dict()
+
+
 def test_rust_const_literal_allowlist_remains_proven():
     code = "const ALLOWED: [&str; 2] = [\"a\", \"b\"];\nfn f(x: String) { if !ALLOWED.contains(&x.as_str()) { return; } run(&x); }\nfn run(v: &String) {}\n"
     fact = guard("rust", code, "f", "run", {"x"})
