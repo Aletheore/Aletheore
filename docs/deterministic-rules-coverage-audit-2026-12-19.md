@@ -3920,3 +3920,27 @@ symbol or prove that a reachable package call triggers it.
   checks pass. This is intentionally limited to the existing CGI response
   contract; it does not claim general C/C++ HTML sink coverage or held-out
   precision.
+
+### Guard control-flow and C/C++ helper-mediated use-after-free (2026-12-21)
+
+- JavaScript `res.sendStatus()`, `next()`, and arbitrary `.next()` calls no
+  longer count as function exits: statements after those calls remain on the
+  analyzed path. An explicit `return next()` still exits through the ordinary
+  return-statement handling. Regression cases keep an invalid-value path
+  unguarded after response/middleware calls and prove the return case.
+- JavaScript regex literal flags are preserved by the guard parser. Multiline
+  (`m`) anchors and stateful global/sticky (`g`/`y`) `.test()` calls cannot
+  establish a strong check; ordinary anchored numeric regexes remain covered
+  by the existing positive fixtures.
+- The C/C++ graph memory pass now summarizes direct unconditional frees of
+  pointer parameters across resolved call edges and tracks simple pointer
+  copies and reassignments. This finds helper-mediated use-after-free in both
+  C and C++ while preserving reassignment and pointer-swap controls. On the
+  development CASTLE CWE-416 slice, it reports cases 1 through 6, including
+  the previously missed helper-mediated cases; cases 7 and 8 remain quiet
+  after pointer swaps. This small, inspected slice is development evidence,
+  not held-out recall or precision evidence.
+- The graph guard, helper, path-containment, return-flow, and graph-taint suites
+  pass (**860 tests**). Ruff F checks and `git diff --check` pass. The PR's
+  hosted matrix was queued at this revision, so hosted cross-platform results
+  were not yet available when this entry was written.
