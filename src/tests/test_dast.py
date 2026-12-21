@@ -344,7 +344,7 @@ def test_crawl_probe_preserves_existing_query_values_without_saving_them(monkeyp
                 return _Response()
             path = urlsplit(request.full_url).path
             if path == "/app":
-                body = b'<a href="/app/item?id=42&amp;locale=en">item</a>'
+                body = b'<a href="/app/item?id=ctx-secret-9d3f&amp;locale=en">item</a>'
                 return _Response({"Content-Type": "text/html"}, body)
             return _Response({"Content-Type": "application/json"})
 
@@ -357,10 +357,10 @@ def test_crawl_probe_preserves_existing_query_values_without_saving_them(monkeyp
     ]
     queries = [parse_qs(urlsplit(request.full_url).query) for request in route_requests]
 
-    assert any(query == {"id": ["42"], "locale": ["en"]} for query in queries)
+    assert any(query == {"id": ["ctx-secret-9d3f"], "locale": ["en"]} for query in queries)
     assert any(query.get("id", [""])[0].startswith("aletheore_") and query.get("locale") == ["en"] for query in queries)
-    assert any(query.get("id") == ["42"] and query.get("locale", [""])[0].startswith("aletheore_") for query in queries)
-    assert "42" not in json.dumps(result) and "locale=en" not in json.dumps(result)
+    assert any(query.get("id") == ["ctx-secret-9d3f"] and query.get("locale", [""])[0].startswith("aletheore_") for query in queries)
+    assert "ctx-secret-9d3f" not in json.dumps(result) and "locale=en" not in json.dumps(result)
 
 
 def test_dast_scans_a_real_local_http_application_end_to_end():

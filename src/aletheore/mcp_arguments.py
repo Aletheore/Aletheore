@@ -165,6 +165,14 @@ ARGUMENT_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "map_endpoints": "Map the API endpoints the code declares.",
     },
     "aletheore_healthcheck": {"base_url": "Base URL of a running instance, e.g. http://localhost:8000; mapped GET endpoints are requested against it."},
+    "aletheore_dast": {
+        "base_url": "Base URL of an app you may test.",
+        "crawl": "Follow same-origin links.",
+        "render_javascript": "Render pages; needs crawl.",
+        "max_pages": "Crawl page limit.",
+        "max_depth": "Crawl link depth.",
+        "headers": "Headers for every request.",
+    },
     "aletheore_search_codebase": {
         "query": "What you are looking for, in the repository's own terms (identifiers, file names, concepts).",
         "k": "Number of results to return (default 10).",
