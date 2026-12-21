@@ -97,7 +97,7 @@ def _kotlin_functions(repo_path: Path):
             fn = _Function(
                 relative, function_name, node.start_point[0] + 1, node, source, tuple(parameters),
                 tuple(sorted((item for item in scoped if item.type in {"property_declaration", "assignment"}), key=lambda item: item.start_byte)),
-                tuple(sorted((item for item in scoped if item.type == "call_expression"), key=lambda item: item.start_byte)),
+                tuple(sorted((item for item in (*scoped, *_kotlin_delegation(node)) if item.type in {"call_expression", "constructor_delegation_call"}), key=lambda item: item.start_byte)),
             )
             object.__setattr__(fn, "class_index", class_index)  # shared per-load class table
             indexed.setdefault(fn.key, []).append(fn)
@@ -365,7 +365,19 @@ def _kotlin_implicit_fields(function: _Function) -> frozenset[str]:
     return frozenset(fields - shadowed)
 
 
+def _kotlin_delegation(node):
+    return [child for child in node.children if child.type == "constructor_delegation_call"] if node.type == "secondary_constructor" else []
+
+
 def _kotlin_constructor_target(call, function, by_key):
+    if call.type == "constructor_delegation_call":
+        owner = function.name.split(".", 1)[0]
+        count = len(_kotlin_arguments(call))
+        matches = [
+            item for (_path, key), item in by_key.items()
+            if key.split("/", 1)[0] == f"{owner}.{owner}" and "/" in key and len(item.parameters) == count
+        ]
+        return matches[0] if len(matches) == 1 else None
     if call.type != "call_expression" or not call.named_children or call.named_children[0].type != "identifier":
         return None
     name = _text(function.source, call.named_children[0])
@@ -378,6 +390,8 @@ def _kotlin_constructor_target(call, function, by_key):
 
 
 def _kotlin_constructed_variable(call, source: bytes):
+    if call.type == "constructor_delegation_call":
+        return "this" if source[call.start_byte:call.start_byte + 4] == b"this" else None
     parent = call.parent
     if parent is None:
         return None
@@ -431,6 +445,8 @@ def _walk_kotlin_scope(node):
 
 
 def _kotlin_call_parts(call, source: bytes):
+    if call.type == "constructor_delegation_call":
+        return "this", None
     if call.type != "call_expression":
         return "", None
     function = call.child_by_field_name("function") or (call.named_children[0] if call.named_children else None)

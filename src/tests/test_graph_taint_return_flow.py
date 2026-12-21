@@ -1892,3 +1892,16 @@ def test_python_recursion_is_solved_to_a_fixpoint(tmp_path):
                    "def pong(v, n):\n    if n:\n        return ping(v, n - 1)\n    return 'y'\n",
         "db.py": DB,
     }) == set()
+
+
+KT_DELEGATE = (
+    "class Del { var q: String = \"\"; var t: String = \"items\"\n"
+    "  constructor(v: String, w: Int) { this.q = v }\n"
+    "  constructor(v: String) : this(v, 1)\n"
+    "  fun get() = q\n  fun table() = t }\n"
+)
+
+
+def test_kotlin_this_delegation_runs_the_delegated_constructor(tmp_path):
+    assert _kotlin_box(tmp_path / "a", "val b = Del(itemId); Db.run(b.get())", KT_DELEGATE) == {KT_SQL}
+    assert _kotlin_box(tmp_path / "b", "val b = Del(itemId); Db.run(b.table())", KT_DELEGATE) == set()
