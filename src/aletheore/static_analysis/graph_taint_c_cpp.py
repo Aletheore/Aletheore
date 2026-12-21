@@ -543,12 +543,64 @@ def _addressed_identifier(node, source: bytes) -> str | None:
     return match.group(1) if match else None
 
 
-def _use_after_free_candidate(function: dict, local_definitions_by_name: dict | None = None) -> dict | None:
+def _direct_free_parameter_summary(function: dict) -> tuple[tuple[int, ...], tuple[int, ...]]:
+    """Summarize parameters directly freed by an unconditional top-level call.
+
+    This intentionally ignores frees nested in branches, loops, or other helpers.
+    The second tuple contains freed parameters that are dereferenced before release.
+    """
+    parameters = _function_parameters(function["node"], function["source"])
+    body = function["node"].child_by_field_name("body")
+    if body is None:
+        return (), ()
+    direct_frees: dict[int, object] = {}
+    for statement in body.named_children:
+        if statement.type != "expression_statement":
+            continue
+        calls = [item for item in _walk(statement) if item.type == "call_expression"]
+        if len(calls) != 1:
+            continue
+        call = calls[0]
+        if _call_name(call, function["source"]) not in {"free", "cfree"}:
+            continue
+        args = _arguments(call)
+        pointer = _decl_identifier(args[0]) if args else None
+        if pointer is None or _text(function["source"], pointer) not in parameters:
+            continue
+        index = parameters.index(_text(function["source"], pointer))
+        if index not in direct_frees:
+            direct_frees[index] = call
+    freed = tuple(sorted(direct_frees))
+    used_before_free = []
+    for index, free_call in direct_frees.items():
+        parameter = parameters[index]
+        for node in _walk(body):
+            if node.start_byte >= free_call.start_byte:
+                continue
+            if node.type not in {"pointer_expression", "subscript_expression", "field_expression"}:
+                continue
+            text = _text(function["source"], node)
+            dereferences = (
+                node.type == "pointer_expression" and not text.lstrip().startswith("&")
+            ) or node.type == "subscript_expression" or "->" in text
+            identifiers = [_text(function["source"], item) for item in _walk(node) if item.type == "identifier"]
+            if dereferences and parameter in identifiers:
+                used_before_free.append(index)
+                break
+    return freed, tuple(sorted(used_before_free))
+
+
+def _use_after_free_candidate(
+    function: dict,
+    local_definitions_by_name: dict | None = None,
+    resolved_callees_by_call: dict[int, dict] | None = None,
+    free_summaries: dict[tuple[str, str], tuple[tuple[int, ...], tuple[int, ...]]] | None = None,
+) -> dict | None:
     body = function["node"].child_by_field_name("body")
     if body is None:
         return None
     events = []
-    exiting_scopes: dict[tuple[int, str], tuple[object, dict]] = {}
+    exiting_scopes: dict[tuple[int, str], tuple[object, tuple[dict, dict]]] = {}
     for scope_id, statement in enumerate(_walk(body)):
         if statement.type != "if_statement":
             continue
@@ -564,12 +616,29 @@ def _use_after_free_candidate(function: dict, local_definitions_by_name: dict | 
                 # Restore the pre-branch state at the join, while still checking uses
                 # that occur inside the cleanup block itself.
                 scope_key = (scope_id, branch_name)
-                exiting_scopes[scope_key] = (branch, {})
+                exiting_scopes[scope_key] = (branch, ({}, {}))
                 events.append((branch.start_byte, "scope_enter", scope_key, None))
                 events.append((branch.end_byte, "scope_exit", scope_key, None))
     for call in function["calls"]:
         name = _call_name(call, function["source"])
         args = _arguments(call)
+        target = (resolved_callees_by_call or {}).get(call.start_byte)
+        if target is None:
+            definitions = (local_definitions_by_name or {}).get((function["path"], name), ())
+            target = definitions[0] if len(definitions) == 1 else None
+        summary = (free_summaries or {}).get((target["path"], target["name"])) if target else None
+        if summary is not None:
+            freed_parameters, used_parameters = summary
+            for index in used_parameters:
+                if index < len(args):
+                    pointer = _decl_identifier(args[index])
+                    if pointer is not None:
+                        events.append((call.start_byte, "use", _text(function["source"], pointer), call))
+            for index in freed_parameters:
+                if index < len(args):
+                    pointer = _decl_identifier(args[index])
+                    if pointer is not None:
+                        events.append((call.end_byte, "free", _text(function["source"], pointer), call))
         if name in {"free", "cfree"} and args:
             pointer = _decl_identifier(args[0])
             if pointer is not None:
@@ -620,30 +689,42 @@ def _use_after_free_candidate(function: dict, local_definitions_by_name: dict | 
                     events.append((node.start_byte, "use", _text(function["source"], identifiers[0]), node))
     for assignment in function["assignments"]:
         left = assignment.child_by_field_name("left") or assignment.child_by_field_name("declarator")
+        if assignment.type == "assignment_expression" and left is not None and left.type != "identifier":
+            continue
         identifier = _decl_identifier(left)
         if identifier is not None:
-            events.append((assignment.start_byte, "assign", _text(function["source"], identifier), assignment))
-    freed: dict[str, tuple[int, object]] = {}
+            target_name = _text(function["source"], identifier)
+            events.append((assignment.start_byte, "assign", target_name, assignment))
+            right = assignment.child_by_field_name("right") or assignment.child_by_field_name("value")
+            if right is not None and right.type == "identifier":
+                events.append((assignment.start_byte, "alias", target_name, _text(function["source"], right)))
+    freed: dict[tuple[str, int], tuple[int, object]] = {}
+    aliases: dict[str, tuple[str, int]] = {}
+    generation = 0
     for position, kind, name, node in sorted(events, key=lambda item: item[0]):
         if kind == "free":
-            freed[name] = (node.start_point[0] + 1, node)
+            identity = aliases.setdefault(name, (name, 0))
+            freed[identity] = (node.start_point[0] + 1, node)
         elif kind == "assign":
-            freed.pop(name, None)
+            generation += 1
+            aliases[name] = (name, generation)
+        elif kind == "alias":
+            aliases[name] = aliases.setdefault(node, (node, 0))
         elif kind == "swap":
             other, _call = node
-            left_state, right_state = freed.pop(name, None), freed.pop(other, None)
-            if left_state is not None:
-                freed[other] = left_state
-            if right_state is not None:
-                freed[name] = right_state
+            left_state, right_state = aliases.setdefault(name, (name, 0)), aliases.setdefault(other, (other, 0))
+            aliases[name], aliases[other] = right_state, left_state
         elif kind == "scope_enter":
             scope_key = name
-            exiting_scopes[scope_key] = (exiting_scopes[scope_key][0], dict(freed))
+            exiting_scopes[scope_key] = (exiting_scopes[scope_key][0], (dict(freed), dict(aliases)))
         elif kind == "scope_exit":
             scope_key = name
-            freed = exiting_scopes[scope_key][1]
-        elif name in freed:
-            free_line, _free_node = freed[name]
+            freed, aliases = exiting_scopes[scope_key][1]
+        else:
+            identity = aliases.setdefault(name, (name, 0))
+            if identity not in freed:
+                continue
+            free_line, _free_node = freed[identity]
             return {
                 "tool": "aletheore_graph", "rule_id": "c-cpp-graph-use-after-free",
                 "rule_name": "A freed C/C++ pointer may be read or dereferenced later in the same function",
@@ -1246,6 +1327,20 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
     local_definitions_by_name: dict[tuple[str, str], list[dict]] = {}
     for (file_path, name), definitions in functions.items():
         local_definitions_by_name.setdefault((file_path, name.rsplit(".", 1)[-1]), []).extend(definitions)
+    free_summaries = {
+        key: summary
+        for key, value in unique.items()
+        if (summary := _direct_free_parameter_summary(value))[0]
+    }
+    resolved_callees_by_call: dict[tuple[str, str], dict[int, dict]] = {}
+    for edge in edges:
+        caller = unique.get((edge.caller_file, edge.caller))
+        target = unique.get((edge.callee_file, edge.callee))
+        if caller is None or target is None or target["line"] != edge.callee_line:
+            continue
+        call = _edge_call(caller, edge)
+        if call is not None:
+            resolved_callees_by_call.setdefault((caller["path"], caller["name"]), {})[call.start_byte] = target
     for caller in unique.values():
         caller_key = (caller["path"], caller["name"])
         for call in caller["calls"]:
@@ -1281,7 +1376,8 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
     seen = set()
     states_seen = set()
     for function in unique.values():
-        candidate = _use_after_free_candidate(function, local_definitions_by_name)
+        resolved = resolved_callees_by_call.get((function["path"], function["name"]), {})
+        candidate = _use_after_free_candidate(function, local_definitions_by_name, resolved, free_summaries)
         if candidate is not None:
             findings.append(candidate)
         findings.extend(_constant_string_copy_overflows(function))

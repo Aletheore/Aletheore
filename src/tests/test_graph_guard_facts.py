@@ -449,6 +449,29 @@ def test_check_inside_try_whose_handler_falls_through_is_not_a_guard():
     assert guard("python", code, "f", "run", {"x"}).status == "unguarded"
 
 
+@pytest.mark.parametrize("stop", ["res.sendStatus(400);", "next();", "res.next();"])
+def test_javascript_response_and_middleware_calls_do_not_stop_the_current_function(stop):
+    code = ("function f(x) { if (!/^[0-9]+$/.test(x)) { " + stop + " } run(x); }\n"
+            "function run(v) {}\n")
+    fact = guard("javascript", code, "f", "run", {"x"})
+    assert fact.status == "unguarded", fact.to_dict()
+
+
+def test_javascript_return_next_still_stops_the_current_path():
+    code = ("function f(x) { if (!/^[0-9]+$/.test(x)) { return next(); } run(x); }\n"
+            "function run(v) {}\n")
+    fact = guard("javascript", code, "f", "run", {"x"})
+    assert fact.status == "proven", fact.to_dict()
+
+
+@pytest.mark.parametrize("flags", ["m", "gm", "my"])
+def test_javascript_multiline_or_stateful_regex_flags_are_not_strong_guards(flags):
+    code = (f"function f(x) {{ if (!/^[0-9]+$/{flags}.test(x)) {{ return; }} run(x); }}\n"
+            "function run(v) {}\n")
+    fact = guard("javascript", code, "f", "run", {"x"})
+    assert fact.status != "proven", fact.to_dict()
+
+
 # ---------------------------------------------------------------------------- unknown states
 
 def test_value_captured_and_rewritten_by_a_closure_is_unknown():

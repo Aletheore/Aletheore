@@ -5413,6 +5413,26 @@ def test_cpp_graph_memory_candidates_detect_use_after_delete_member_access(tmp_p
 
 
 @pytest.mark.parametrize("suffix,language", [(".c", "c"), (".cpp", "cpp")])
+def test_c_cpp_graph_use_after_free_follows_resolved_helper_and_pointer_alias(tmp_path, suffix, language):
+    repo = _c_repo(
+        tmp_path,
+        suffix,
+        "#include <stdlib.h>\n#include <stdio.h>\n"
+        "void release_value(int *value);\n"
+        "void unsafe(int *value) { int *alias = value; release_value(value); printf(\"%d\", *alias); }\n"
+        "void safe(int *value) { release_value(value); value = malloc(sizeof(int)); printf(\"%d\", *value); free(value); }\n",
+        "#include <stdlib.h>\nvoid release_value(int *value) { free(value); }\n",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert skipped == []
+    uaf = [finding for finding in findings if finding["rule_id"] == "c-cpp-graph-use-after-free"]
+    assert len(uaf) == 1
+    assert uaf[0]["line"] == 4
+
+
+@pytest.mark.parametrize("suffix,language", [(".c", "c"), (".cpp", "cpp")])
 def test_c_cpp_graph_use_after_free_tracks_proven_pointer_swap(tmp_path, suffix, language):
     repo = _c_repo(
         tmp_path, suffix,

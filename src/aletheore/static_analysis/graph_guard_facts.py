@@ -1084,12 +1084,18 @@ class GuardAnalysis:
         operands = list(positional) + list(keywords.values()) + ([] if receiver is None or receiver_is_library else [receiver])
         pattern = None
         value = None
+        regex_flags = ""
+        dynamic_regex_flags = False
         if spec == "recv" and receiver is not None and not receiver_is_library and self._path(receiver):
             value = self._path(receiver)
             operands = [item for item in operands if item.id != receiver.id]
         for operand in operands:
             text = _text(self.source, operand)
-            literal = _literal_pattern(text, self.language)
+            regex_literal = _javascript_regex_literal(text) if self.language == "javascript" else None
+            if regex_literal is not None:
+                literal, regex_flags = regex_literal
+            else:
+                literal = _literal_pattern(text, self.language)
             if literal is not None and pattern is None:
                 pattern = literal
             elif value is None and self._path(operand) and not text.lstrip().startswith("."):
@@ -1098,6 +1104,16 @@ class GuardAnalysis:
             return None
         if pattern is None:
             return CheckOccurrence(value, "regex", "weak", call)
+        if self.language == "javascript":
+            name, _receiver = self.adapter.call_parts(call, self.source)
+            if name == "RegExp" and len(positional) > 1:
+                flags = _literal_string(_text(self.source, positional[1]))
+                if flags is None:
+                    dynamic_regex_flags = True
+                else:
+                    regex_flags = flags
+            if dynamic_regex_flags or any(flag in regex_flags for flag in "mgy"):
+                return CheckOccurrence(value, "regex", "weak", call)
         name, _recv = self.adapter.call_parts(call, self.source)
         full = name in {"fullmatch", "matches", "regex_match", "MatchString"} and name != "MatchString" or name in {
             "fullmatch", "matches", "regex_match"}
@@ -1912,6 +1928,17 @@ def _literal_pattern(text: str, language: str = "") -> str | None:
         return match.group(1)
     match = re.fullmatch(r"%r\{(.+)\}[a-z]*", text, re.S)
     return match.group(1) if match else None
+
+
+def _javascript_regex_literal(text: str) -> tuple[str, str] | None:
+    """Preserve JavaScript literal flags when reading a regex proof candidate."""
+    match = re.fullmatch(r"/((?:\\.|[^/])*)/([a-z]*)", text.strip())
+    return (match.group(1), match.group(2)) if match else None
+
+
+def _literal_string(text: str) -> str | None:
+    match = re.fullmatch(r"(?:\"([^\"]*)\"|'([^']*)'|`([^`]*)`)", text.strip(), re.S)
+    return next((value for value in match.groups() if value is not None), None) if match else None
 
 
 def analyze_sink(
