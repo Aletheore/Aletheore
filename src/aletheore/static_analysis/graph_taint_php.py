@@ -29,7 +29,10 @@ from aletheore.static_analysis.graph_taint_flow import (
 from aletheore.static_analysis.graph_taint_models import is_html_sanitizer, is_path_sanitizer, request_source_text
 
 _PHP_FUNCTIONS = {"function_definition", "method_declaration"}
-_PHP_CALLS = {"function_call_expression", "member_call_expression", "nullsafe_member_call_expression", "scoped_call_expression"}
+_PHP_CALLS = {
+    "function_call_expression", "member_call_expression", "nullsafe_member_call_expression", "scoped_call_expression",
+    "object_creation_expression",
+}
 _PHP_SQL_SINKS = {"query", "exec", "prepare", "mysqli_query", "pg_query", "sqlite_query", "select"}
 _PHP_HTTP_SINKS = {"file_get_contents", "fopen", "readfile", "curl_init"}
 
@@ -211,7 +214,9 @@ def _php_is_path_sink(function: _Function, call, tainted: set[str]) -> bool:
 
 
 def _php_arguments(call):
-    args = call.child_by_field_name("arguments")
+    args = call.child_by_field_name("arguments") or next(
+        (child for child in call.named_children if child.type == "arguments"), None,
+    )
     return list(args.named_children) if args is not None else []
 
 
@@ -306,6 +311,30 @@ _PHP_SCOPE_BOUNDARIES = {
     "function_definition", "method_declaration", "anonymous_function", "arrow_function", "class_declaration",
 }
 _PHP_MUTATORS = frozenset({"add", "push", "append", "set", "put", "addItem", "offsetSet", "insert"})
+def _php_constructor_target(call, function, by_key):
+    if call.type != "object_creation_expression":
+        return None
+    name_node = next((child for child in call.named_children if child.type in {"name", "qualified_name"}), None)
+    if name_node is None:
+        return None
+    name = _text(function.source, name_node).rsplit("\\", 1)[-1]
+    arguments = next((child for child in call.named_children if child.type == "arguments"), None)
+    count = len(arguments.named_children) if arguments is not None else 0
+    matches = [
+        item for (_path, key), item in by_key.items()
+        if re.split(r"\.|::", key)[-2:] == [name, "__construct"] and len(item.parameters) >= count
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _php_constructed_variable(call, source: bytes):
+    parent = call.parent
+    if parent is not None and parent.type == "assignment_expression" and parent.child_by_field_name("right") == call:
+        left = parent.child_by_field_name("left")
+        return _php_path(left, source) if left is not None else None
+    return None
+
+
 _php_path = make_path_of({"member_access_expression", "nullsafe_member_access_expression"}, {"variable_name"}, strip="$")
 _php_base = make_base_of(
     {"variable_name"},
@@ -387,6 +416,14 @@ def _php_bindings(function: _Function) -> list[Binding]:
         return []
     source = function.source
     found: list[Binding] = []
+    params = function.node.child_by_field_name("parameters")
+    for parameter in params.named_children if params is not None else ():
+        if parameter.type == "property_promotion_parameter":  # ``__construct(private $p)`` stores $p in $this->p
+            name = parameter.child_by_field_name("name")
+            if name is not None:
+                found.append(Binding(
+                    parameter.start_byte, (f"this.{_text(source, name).lstrip('$')}",), (name,), strong=True,
+                ))
     for node in _walk_php_scope(body):
         kind = node.type
         if kind in {"assignment_expression", "augmented_assignment_expression", "reference_assignment_expression"}:
@@ -471,6 +508,9 @@ _PHP_ADAPTER = LanguageAdapter(
     mutators=_PHP_MUTATORS,
     state_pattern=re.compile(r"\$this\b"),
     this_names=frozenset({"this"}),
+    state_reads=True,
+    constructor_target=_php_constructor_target,
+    constructed_variable=_php_constructed_variable,
     path_of=_php_path,
     base_of=_php_base,
     resolve_target=_php_resolve,

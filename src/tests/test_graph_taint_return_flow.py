@@ -1581,3 +1581,25 @@ def test_csharp_constructor_and_record_fields(tmp_path):
     assert _csharp_box(tmp_path / "b", "var p = new Pair(itemId); Db.Run(p.T());", CS_BOX) == set()
     assert _csharp_box(tmp_path / "c", "var r = new Rec(itemId, \"x\"); Db.Run(r.Name);", CS_BOX) == {CS_SQL}
     assert _csharp_box(tmp_path / "d", "var r = new Rec(itemId, \"x\"); Db.Run(r.Other);", CS_BOX) == set()
+
+
+PHP_BOX = (
+    "class Box { private $q; private $t = 'items';\n"
+    "  public function __construct(private string $p = '', $v = null) { if ($v) { $this->q = $v; } }\n"
+    "  public function set($v) { $this->q = $v; }\n  public function get() { return $this->q; }\n"
+    "  public function table() { return $this->t; }\n  public function primary() { return $this->p; }\n"
+    "  public function with($v) { $this->q = $v; return $this; }\n  public function reset() { $this->q = 'x'; } }\n"
+)
+
+
+def test_php_setter_getter_other_field_overwrite_and_builder(tmp_path):
+    assert _php(tmp_path / "a", "$b = new Box(); $b->set($itemId); Db::run($b->get());", PHP_BOX) == {PHP_SQL}
+    assert _php(tmp_path / "b", "$b = new Box(); $b->set($itemId); Db::run($b->table());", PHP_BOX) == set()
+    assert _php(tmp_path / "c", "$b = new Box(); $b->set($itemId); $b->reset(); Db::run($b->get());", PHP_BOX) == set()
+    assert _php(tmp_path / "d", "$b = (new Box())->with($itemId); Db::run($b->get());", PHP_BOX) == {PHP_SQL}
+
+
+def test_php_constructor_promotion_and_assignment(tmp_path):
+    assert _php(tmp_path / "a", "$b = new Box($itemId); Db::run($b->primary());", PHP_BOX) == {PHP_SQL}
+    assert _php(tmp_path / "b", "$b = new Box('x', $itemId); Db::run($b->primary());", PHP_BOX) == set()
+    assert _php(tmp_path / "c", "$b = new Box('x', $itemId); Db::run($b->get());", PHP_BOX) == {PHP_SQL}

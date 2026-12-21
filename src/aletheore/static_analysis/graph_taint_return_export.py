@@ -66,7 +66,8 @@ def export_return_flow(repo_path: Path, call_graph: CallGraph | None, language: 
         summaries = flow.describe(function)
         calls = []
         for edge in sorted(resolved.get(key, ()), key=lambda item: (item.line, item.col or 0)):
-            target = unique.get((edge.callee_file, edge.callee))
+            resolver = flow.adapter.resolve_target
+            target = resolver(edge, unique) if resolver is not None else unique.get((edge.callee_file, edge.callee))
             summarized = target is not None and any(
                 flow.summary(target, model) is not None for model in models.values()
             )

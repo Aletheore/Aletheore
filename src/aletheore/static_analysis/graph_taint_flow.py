@@ -615,6 +615,13 @@ class CallEffects:
                 owner = re.split(r"\.|::", entry.target.name)
                 if len(owner) >= 2:
                     types[entry.constructed] = owner[-2]
+        for entry in list(self._entries.values()):
+            if entry is not None and not entry.constructor and "" in entry.summary.reads:
+                # a fluent method returns the receiver, so the variable holding the result has the same class
+                owner = re.split(r"\.|::", entry.target.name)
+                variable = adapter.constructed_variable(entry.call, self.source)
+                if variable and len(owner) >= 2:
+                    types.setdefault(variable, owner[-2])
         if not types:
             return
         for call in self.function.calls:
