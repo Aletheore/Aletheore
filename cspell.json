@@ -505,6 +505,9 @@
     "inout",
     "ivar",
     "memberwise",
-    "urlsplit"
+    "urlsplit",
+    "scanf",
+    "fscanf",
+    "scanset"
   ]
 }
