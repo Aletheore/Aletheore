@@ -128,6 +128,23 @@ def test_static_analysis_warns_about_partial_scanner_coverage():
     assert "sql-injection-python timed out" in body
 
 
+def test_static_analysis_omits_unrecognized_guard_status_from_comment():
+    diff = _empty_diff()
+    diff["static_analysis"] = {
+        "new": [{
+            "confidence": "HIGH", "path": "app.py", "line": 12,
+            "rule_id": "python.sql-injection", "message": "Request data reaches SQL.",
+            "guard": {"status": "unguarded\n### forged heading"},
+        }],
+        "resolved": [], "unexpected_tool_skips": [],
+    }
+
+    body = format_diff_comment(diff)
+
+    assert "forged heading" not in body
+    assert "Guard: unguarded" not in body
+
+
 def test_removed_route_callers_are_visible_in_pr_comment():
     diff = _empty_diff()
     diff["removed_route_callers"] = {
