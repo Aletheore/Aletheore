@@ -475,6 +475,8 @@ def test_javascript_multiline_or_stateful_regex_flags_are_not_strong_guards(flag
 
 def test_javascript_regex_literal_preserves_flags_after_slash_in_character_class():
     assert _javascript_regex_literal("/[/]/g") == ("[/]", "g")
+    assert _javascript_regex_literal("/[[]/") == ("[[]", "")
+    assert _javascript_regex_literal("/[[a]/") == ("[[a]", "")
     assert _javascript_regex_literal(r"/^[0-9]+[\/]?$/gy") == (r"^[0-9]+[\/]?$", "gy")
 
 

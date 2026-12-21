@@ -3932,8 +3932,9 @@ symbol or prove that a reachable package call triggers it.
   (`m`) anchors and stateful global/sticky (`g`/`y`) `.test()` calls cannot
   establish a strong check; ordinary anchored numeric regexes remain covered
   by the existing positive fixtures. Slash delimiters inside escaped patterns
-  and character classes are parsed without dropping the trailing flags; the
-  `v` flag stays conservative because it changes character-class syntax.
+  and character classes are parsed without dropping the trailing flags; `[` is
+  treated as class content until its closing `]`. The `v` flag stays
+  conservative because it changes character-class syntax.
 - The C/C++ graph memory pass now summarizes direct unconditional frees of
   pointer parameters across resolved call edges and tracks simple pointer
   copies and reassignments. This finds helper-mediated use-after-free in both
@@ -3941,15 +3942,15 @@ symbol or prove that a reachable package call triggers it.
   development CASTLE CWE-416 slice, it reports cases 1 through 6, including
   the previously missed helper-mediated cases; all four labeled safe cases
   remain quiet. A summary is discarded if a formal pointer is reassigned
-  before the free, avoiding a false report when a helper frees a replacement
-  allocation. The complete ten-case slice scores **6 TP / 0 FP / 0 FN / 4 TN**
-  with no skipped files. This small, inspected slice is development evidence,
-  not held-out recall or precision evidence; reproduction details are in
+  before the free, including `++`/`--` update expressions, avoiding a false
+  report when a helper frees a replacement allocation or shifted pointer.
+  Summary composition follows wrappers into uniquely resolved helper chains.
+  The complete ten-case slice scores **6 TP / 0 FP / 0 FN / 4 TN** with no
+  skipped files. This small, inspected slice is development evidence, not
+  held-out recall or precision evidence; reproduction details are in
   `benchmarks/deterministic-sast-corpora/CASTLE_CWE416_2026-12-21.md`. Summary
-  composition now follows a wrapper into another uniquely resolved helper
-  that frees its formal pointer; a two-hop cross-file regression covers this
-  path.
+  composition's two-hop cross-file regression covers the wrapper path.
 - The graph guard, helper, path-containment, return-flow, and graph-taint suites
-  pass (**865 tests**). Ruff F checks and `git diff --check` pass. The PR's
+  pass (**873 tests**). Ruff F checks and `git diff --check` pass. The PR's
   hosted matrix was queued at this revision, so hosted cross-platform results
   were not yet available when this entry was written.

@@ -5470,6 +5470,24 @@ def test_c_cpp_graph_use_after_free_composes_resolved_helper_summaries(tmp_path,
 
 
 @pytest.mark.parametrize("suffix,language", [(".c", "c"), (".cpp", "cpp")])
+@pytest.mark.parametrize("mutation", ["value++", "++value", "value--", "--value"])
+def test_c_cpp_graph_free_summary_ignores_updated_parameter(tmp_path, suffix, language, mutation):
+    repo = _c_repo(
+        tmp_path,
+        suffix,
+        "void shift_and_release(char *value);\n"
+        "void caller(char *value) { shift_and_release(value); value[0] = 'x'; }\n",
+        "#include <stdlib.h>\n"
+        f"void shift_and_release(char *value) {{ {mutation}; free(value); }}\n",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert skipped == []
+    assert not any(finding["rule_id"] == "c-cpp-graph-use-after-free" for finding in findings)
+
+
+@pytest.mark.parametrize("suffix,language", [(".c", "c"), (".cpp", "cpp")])
 def test_c_cpp_graph_use_after_free_tracks_proven_pointer_swap(tmp_path, suffix, language):
     repo = _c_repo(
         tmp_path, suffix,

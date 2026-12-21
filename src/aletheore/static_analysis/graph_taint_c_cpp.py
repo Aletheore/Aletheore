@@ -132,7 +132,7 @@ def _functions(repo_path: Path):
                 "path": relative, "name": name, "line": node.start_point[0] + 1,
                 "node": node, "source": source, "parameters": _function_parameters(node, source),
                 "calls": tuple(item for item in _walk(body) if item.type == "call_expression") if body is not None else (),
-                "assignments": tuple(item for item in _walk(body) if item.type in {"assignment_expression", "init_declarator"}) if body is not None else (),
+                "assignments": tuple(item for item in _walk(body) if item.type in {"assignment_expression", "init_declarator", "update_expression"}) if body is not None else (),
             }
             functions["fn"] = _Function(
                 relative, name, functions["line"], node, source, functions["parameters"],
@@ -543,6 +543,23 @@ def _addressed_identifier(node, source: bytes) -> str | None:
     return match.group(1) if match else None
 
 
+def _pointer_parameter_reassigned_before(function: dict, parameter: str, byte_position: int) -> bool:
+    for assignment in function["assignments"]:
+        if assignment.start_byte >= byte_position:
+            continue
+        if assignment.type == "assignment_expression":
+            target = assignment.child_by_field_name("left")
+        elif assignment.type == "update_expression":
+            target = assignment.child_by_field_name("argument")
+            if target is None and assignment.named_children:
+                target = assignment.named_children[0]
+        else:
+            continue
+        if target is not None and target.type == "identifier" and _text(function["source"], target) == parameter:
+            return True
+    return False
+
+
 def _direct_free_parameter_summary(
     function: dict,
     resolved_callees_by_call: dict[int, dict] | None = None,
@@ -611,15 +628,7 @@ def _direct_free_parameter_summary(
         if not frees:
             continue
         first_free = min(frees)
-        reassigned_before_free = any(
-            assignment.type == "assignment_expression"
-            and assignment.start_byte < first_free
-            and (left := assignment.child_by_field_name("left")) is not None
-            and left.type == "identifier"
-            and _text(function["source"], left) == parameter
-            for assignment in function["assignments"]
-        )
-        if reassigned_before_free:
+        if _pointer_parameter_reassigned_before(function, parameter, first_free):
             continue
         freed.append(index)
         if any(position < first_free and kind == "use" and event_index == index for position, kind, event_index in events):

@@ -1936,7 +1936,7 @@ def _javascript_regex_literal(text: str) -> tuple[str, str] | None:
     if not text.startswith("/"):
         return None
     escaped = False
-    character_class_depth = 0
+    in_character_class = False
     for index in range(1, len(text)):
         char = text[index]
         if escaped:
@@ -1944,10 +1944,10 @@ def _javascript_regex_literal(text: str) -> tuple[str, str] | None:
         elif char == "\\":
             escaped = True
         elif char == "[":
-            character_class_depth += 1
-        elif char == "]" and character_class_depth:
-            character_class_depth -= 1
-        elif char == "/" and not character_class_depth:
+            in_character_class = True
+        elif char == "]":
+            in_character_class = False
+        elif char == "/" and not in_character_class:
             flags = text[index + 1 :]
             return (text[1:index], flags) if re.fullmatch(r"[a-z]*", flags) else None
     return None
