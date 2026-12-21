@@ -4378,9 +4378,11 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 
 - The bounded-concurrency hint now recognizes JavaScript and TypeScript
   `Promise.all`, `allSettled`, `any`, and `race` when used with `.map(...)`, plus
-  Python `asyncio.gather`, `wait`, and `as_completed`. Go loop fan-out includes
-  both `go` statements and `errgroup.Group.Go`. Fixtures exercise each API and
-  retain quiet controls for a concurrency-limited mapper, semaphore, and
+  Python `asyncio.gather`, `as_completed`, `create_task` loops, and TaskGroup
+  task-creation loops. `asyncio.wait` is kept out because it only waits on
+  already-created Tasks/Futures. Go loop fan-out includes both `go` statements
+  and `errgroup.Group.Go`. Fixtures exercise each API and retain quiet controls
+  for a concurrency-limited mapper, semaphore, plain `asyncio.wait`, and
   sequential Go worker loop.
 - The real Semgrep deterministic-catalog fixture gate passes (**13 passed**).
   This remains a LOW-confidence hint: it does not prove that the input
