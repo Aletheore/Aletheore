@@ -3939,11 +3939,13 @@ symbol or prove that a reachable package call triggers it.
   copies and reassignments. This finds helper-mediated use-after-free in both
   C and C++ while preserving reassignment and pointer-swap controls. On the
   development CASTLE CWE-416 slice, it reports cases 1 through 6, including
-  the previously missed helper-mediated cases; cases 7 and 8 remain quiet
-  after pointer swaps. A summary is now discarded if a formal pointer is
-  reassigned before the free, avoiding a false report when a helper frees a
-  replacement allocation. This small, inspected slice is development
-  evidence, not held-out recall or precision evidence.
+  the previously missed helper-mediated cases; all four labeled safe cases
+  remain quiet. A summary is discarded if a formal pointer is reassigned
+  before the free, avoiding a false report when a helper frees a replacement
+  allocation. The complete ten-case slice scores **6 TP / 0 FP / 0 FN / 4 TN**
+  with no skipped files. This small, inspected slice is development evidence,
+  not held-out recall or precision evidence; reproduction details are in
+  `benchmarks/deterministic-sast-corpora/CASTLE_CWE416_2026-12-21.md`.
 - The graph guard, helper, path-containment, return-flow, and graph-taint suites
   pass (**863 tests**). Ruff F checks and `git diff --check` pass. The PR's
   hosted matrix was queued at this revision, so hosted cross-platform results
