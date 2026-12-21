@@ -20,6 +20,7 @@ from aletheore.static_analysis.graph_taint import (
     _walk,
 )
 from aletheore.static_analysis.graph_taint import _Function
+from aletheore.static_analysis.graph_guard_facts import guard_annotation
 from aletheore.static_analysis.graph_taint_flow import (
     Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx, constructor_suffix, pick_constructor,
 )
@@ -999,6 +1000,7 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                     if identity in seen:
                         continue
                     seen.add(identity)
+                    guard = guard_annotation("c_cpp", flow, root["fn"], hops, current["fn"], sink, set(tainted), rule_id)
                     findings.append({
                         "tool": "aletheore_graph", "rule_id": rule_id,
                         "rule_name": (
@@ -1024,6 +1026,7 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                         ),
                         "flow_source": {"file": flow_source_file, "line": source_line or root["line"]}, "flow_hops": list(hops),
                     })
+                    findings[-1]["guard"] = guard
             for edge in outgoing.get((current["path"], current["name"]), ()):
                 target = unique.get((edge.callee_file, edge.callee))
                 if target is None or target["line"] != edge.callee_line:

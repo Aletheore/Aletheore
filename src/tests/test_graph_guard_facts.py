@@ -243,7 +243,6 @@ def test_and_with_another_condition_does_not_prove_the_negative_branch(language)
 def test_check_before_a_branch_survives_a_join_but_an_overwrite_in_one_arm_does_not(language):
     p = PIECES[language]
     guard_exit = p["if"](p["neg"], p["exit"])
-    kept = p["if"]("c", "x = x" if False else p["sink"])
     # a branch arm that rewrites x makes the value at the join unvalidated
     rewrite = p["if"]("c", p["over"])
     fact = guard(language, _wrap(language, f"{guard_exit}\n{rewrite}\n{p['sink']}"), "f", "run", {"x"})
@@ -387,3 +386,43 @@ def test_both_branches_validating_the_same_value_guard_the_join():
     fact = guard("python", code, "f", "run", {"x"})
     assert fact.status == "proven", fact.to_dict()
     assert {check.dominates for check in fact.checks} == {"yes"}
+
+
+# ---------------------------------------------------------------------------- scanner integration
+
+def _python_flow(tmp_path, check: str):
+    from pathlib import Path
+    from aletheore.call_edges import build_call_graph
+    from aletheore.static_analysis.graph_taint import find_python_graph_sql_candidates
+    from tests.test_graph_taint_return_flow import _write
+    files = {
+        "app.py": "from db import run_query\ndef handler(request):\n    v = request.args['id']\n" + check + "    run_query(v)\n",
+        "db.py": 'def run_query(value):\n    cursor.execute("SELECT * FROM items WHERE id=" + value)\n',
+    }
+    repo = _write(Path(tmp_path), files)
+    findings, _ = find_python_graph_sql_candidates(repo, build_call_graph(repo), [{"file": "app.py", "handler": "handler", "path": "/i"}])
+    return findings
+
+
+def test_findings_carry_a_guard_fact_that_follows_the_check_across_files(tmp_path):
+    from aletheore.static_analysis.graph_guard_facts import SCHEMA, split_by_guard
+    guarded = _python_flow(tmp_path / "a", "    if not v.isdigit():\n        return\n")
+    assert guarded[0]["guard"]["schema"] == SCHEMA and guarded[0]["guard"]["status"] == "proven"
+    check = guarded[0]["guard"]["checks"][0]
+    assert check["file"] == "app.py" and check["dominates_sink"] == "yes"
+    bare = _python_flow(tmp_path / "b", "")
+    assert bare[0]["guard"]["status"] == "unguarded"
+    proven, candidates = split_by_guard(guarded + bare)
+    assert len(proven) == 1 and len(candidates) == 1
+
+
+def test_a_check_overwritten_before_the_call_is_not_carried_to_the_callee(tmp_path):
+    findings = _python_flow(tmp_path, "    if not v.isdigit():\n        return\n    v = v + request.args['x']\n")
+    assert findings[0]["guard"]["status"] != "proven"
+
+
+def test_split_by_guard_keeps_unknown_and_unannotated_as_candidates():
+    from aletheore.static_analysis.graph_guard_facts import split_by_guard
+    items = [{"guard": {"status": "unknown"}}, {}, {"guard": {"status": "proven"}}]
+    proven, candidates = split_by_guard(items)
+    assert len(proven) == 1 and len(candidates) == 2

@@ -137,13 +137,19 @@ class GuardCheck:
     branch: str             # which outcome passes the check
     dominates: str          # "yes" | "no" | "unknown"
     reason: str
+    file: str = ""          # where the check lives when it is not in the sink's own function
+    function: str = ""
 
     def to_dict(self) -> dict:
-        return {
+        out = {
             "line": self.line, "expression": self.expression, "kind": self.kind, "assurance": self.assurance,
             "validates": self.validates, "aliases": self.aliases, "passes_when": self.branch,
             "dominates_sink": self.dominates, "reason": self.reason,
         }
+        if self.file:
+            out["file"] = self.file
+            out["function"] = self.function
+        return out
 
 
 @dataclass
@@ -168,6 +174,14 @@ class GuardFact:
         return self.status == "proven"
 
 
+@dataclass
+class EntryParam:
+    """What a caller already proved about the value bound to one parameter."""
+
+    kinds: frozenset = frozenset()
+    checks: list = field(default_factory=list)
+
+
 class _Unreachable(Exception):
     pass
 
@@ -186,7 +200,10 @@ class GuardAnalysis:
         tainted: set[str],
         sink_class: str,
         call_effect: Callable[[Node], "CallGuardEffect | None"] | None = None,
+        entry: "dict[str, EntryParam] | None" = None,
     ) -> None:
+        self.entry = entry or {}
+        self.param_ids: dict[str, int] = {}
         self.language = language
         self.adapter = adapter
         self.function = function
@@ -366,7 +383,9 @@ class GuardAnalysis:
         for parameter in function.parameters:
             ident = self._fresh()
             state.bind[parameter] = ident
-            state.kinds[ident] = frozenset()
+            given = self.entry.get(parameter)
+            state.kinds[ident] = given.kinds if given is not None else frozenset()
+            self.param_ids[parameter] = ident
         body = function.node.child_by_field_name("body") or next(
             (child for child in function.node.children if child.type in _BLOCK), None
         )
@@ -1141,10 +1160,29 @@ class GuardAnalysis:
             overall = "unknown"
         else:
             overall = "unguarded"
+        # checks made by callers on the way to this function, for the parameters the sink values derive from
+        for path in referenced:
+            ident = state.bind.get(path)
+            lineage = self._ancestors(ident) if ident is not None else set()
+            for parameter, param_id in self.param_ids.items():
+                given = self.entry.get(parameter)
+                if given is None or param_id not in lineage:
+                    continue
+                for inherited in given.checks:
+                    carried = any(
+                        (item.kind, item.assurance) in state.kinds.get(ident, frozenset()) for item in [inherited]
+                    )
+                    reason = "checked in the caller before the value is passed down" + (
+                        "" if carried else "; the value was rewritten afterwards, so the check no longer applies")
+                    checks.append(GuardCheck(
+                        inherited.line, inherited.expression, inherited.kind, inherited.assurance, inherited.validates,
+                        list(inherited.aliases), inherited.branch, "yes" if carried and inherited.assurance == "strong"
+                        else "unknown" if carried else "no", reason, inherited.file, inherited.function,
+                    ))
         # the same check can relate to several values; keep one entry per occurrence
         unique: dict[tuple, GuardCheck] = {}
         for check in checks:
-            unique.setdefault((check.line, check.expression, check.validates, check.branch), check)
+            unique.setdefault((check.file, check.line, check.expression, check.validates, check.branch), check)
         return GuardFact(overall, sink_line, self.sink_class, values, list(unique.values()), reasons)
 
     def _describe(self, occ: CheckOccurrence, path: str, ident: int, lineage: set[int], state: _State, status: str) -> GuardCheck:
@@ -1290,13 +1328,110 @@ def analyze_sink(
     tainted: set[str],
     sink_class: str = "generic",
     call_effect: Callable[[Node], CallGuardEffect | None] | None = None,
+    entry: "dict[str, EntryParam] | None" = None,
 ) -> GuardFact:
     """Guard fact for ``sink`` (a call node) in ``function``; ``tainted`` are the paths carrying request data."""
     if sink_class not in {"sql", "command", "path", "html", "ssrf", "redirect", "ldap", "generic"}:
         raise ValueError(f"unknown sink class {sink_class!r}")
-    analysis = GuardAnalysis(language, adapter, function, sink, tainted, sink_class, call_effect)
+    analysis = GuardAnalysis(language, adapter, function, sink, tainted, sink_class, call_effect, entry)
     try:
         analysis.run()
     except RecursionError:
         analysis.flags.append("function nesting exceeded the analysis depth")
     return analysis.result()
+
+
+_RULE_CLASS = (
+    ("sql", "sql"), ("nosql", "generic"), ("ssrf", "ssrf"), ("command", "command"), ("path", "path"),
+    ("xss", "html"), ("redirect", "redirect"), ("ldap", "ldap"), ("xpath", "generic"), ("template", "generic"),
+)
+
+
+def sink_class_for_rule(rule_id: str) -> str:
+    """Map a graph-taint rule id to the sink class its guards must protect."""
+    lowered = rule_id.casefold()
+    for needle, name in _RULE_CLASS:
+        if needle in lowered:
+            return name
+    return "generic"
+
+
+def _unknown(sink: Node, rule_id: str, reason: str) -> dict:
+    return {
+        "schema": SCHEMA, "status": "unknown", "sink_line": sink.start_point[0] + 1,
+        "sink_class": sink_class_for_rule(rule_id), "values": [], "checks": [], "reasons": [reason],
+    }
+
+
+def hop_entry(language: str, flow, caller, call: Node, target, caller_entry: "dict[str, EntryParam]") -> "dict[str, EntryParam] | None":
+    """Facts about the target's parameters after ``caller`` calls it at ``call``; ``None`` when the caller cannot be analysed."""
+    adapter = flow.adapter
+    analysis = GuardAnalysis(language, adapter, caller, call, set(), "generic", None, caller_entry)
+    analysis.run()
+    state = analysis.sink_state
+    if state is None:
+        return None
+    given: dict[str, EntryParam] = {}
+    for parameter, argument in flow.bind(caller, call, target).items():
+        path = analysis._path(analysis._unwrap(argument) or argument)
+        if not path or path not in state.bind:
+            continue
+        ident = state.bind[path]
+        lineage = analysis._ancestors(ident)
+        kinds = state.kinds.get(ident, frozenset())
+        inherited: list[GuardCheck] = []
+        for occurrence in analysis.occurrences:
+            if occurrence.value_id in lineage and (occurrence.kind, occurrence.assurance) in kinds:
+                inherited.append(GuardCheck(
+                    occurrence.node.start_point[0] + 1, _text(analysis.source, occurrence.node).strip().splitlines()[0][:120],
+                    occurrence.kind, occurrence.assurance, occurrence.path, list(occurrence.aliases), occurrence.branch,
+                    "yes", "holds on every path that reaches the call", caller.path, caller.name,
+                ))
+        for name, passed in caller_entry.items():
+            if analysis.param_ids.get(name) in lineage:
+                inherited.extend(passed.checks)
+        if kinds or inherited:
+            given[parameter] = EntryParam(kinds, inherited)
+    return given
+
+
+def guard_annotation(language: str, flow, root, hops, current, sink: Node, tainted: set[str], rule_id: str) -> dict:
+    """The ``guard`` block a finding carries, following the reported call path from ``root`` down to the sink.
+
+    Never raises: a failure is reported as ``unknown``.
+    """
+    try:
+        adapter = flow.adapter
+        entry: dict[str, EntryParam] = {}
+        function = root
+        for hop in hops:
+            edge = next((item for item in flow.outgoing.get(function.key, ())
+                         if item.line == hop.get("line") and item.callee == hop.get("callee")), None)
+            if edge is None:
+                return _unknown(sink, rule_id, "the reported call path could not be matched to the call graph")
+            resolver = adapter.resolve_target
+            target = resolver(edge, flow.by_key) if resolver is not None else flow.by_key.get((edge.callee_file, edge.callee))
+            call = adapter.edge_call(function, edge)
+            if target is None or call is None:
+                return _unknown(sink, rule_id, "a call on the reported path could not be resolved to its callee")
+            next_entry = hop_entry(language, flow, function, call, target, entry)
+            if next_entry is None:
+                return _unknown(sink, rule_id, f"the call at line {call.start_point[0] + 1} is not reachable in the modelled control flow")
+            entry, function = next_entry, target
+        fact = analyze_sink(language, adapter, current, sink, set(tainted), sink_class_for_rule(rule_id), None, entry)
+        block = fact.to_dict()
+    except Exception as error:  # the scan must not fail because a guard proof could not be built
+        return _unknown(sink, rule_id, f"guard analysis did not complete: {type(error).__name__}")
+    block["schema"] = SCHEMA
+    return block
+
+
+def split_by_guard(findings: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Split annotated findings into (proven guarded, candidates).
+
+    Only a ``proven`` guard moves a finding to the first list; ``unguarded``, ``unknown`` and findings with no
+    guard block stay candidates, so uncertainty never silently suppresses a flow.
+    """
+    proven = [item for item in findings if (item.get("guard") or {}).get("status") == "proven"]
+    candidates = [item for item in findings if (item.get("guard") or {}).get("status") != "proven"]
+    return proven, candidates

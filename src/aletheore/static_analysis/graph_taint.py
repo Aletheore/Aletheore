@@ -18,6 +18,7 @@ from tree_sitter import Language, Node, Parser
 from aletheore.call_edges.model import CallGraph, CallEdge
 from aletheore.safe_io import read_bytes_or_none
 from aletheore.scanner.graph import _iter_source_files
+from aletheore.static_analysis.graph_guard_facts import guard_annotation
 from aletheore.static_analysis.graph_taint_flow import (
     Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_flows, fx_steps, use_fx,
 )
@@ -1035,6 +1036,7 @@ def find_python_graph_sql_candidates(
                     if identity in seen:
                         continue
                     seen.add(identity)
+                    guard = guard_annotation("python", flow, root, path, current, sink, set(sink_names | html_names | path_names), rule_id)
                     findings.append({
                         "tool": "aletheore_graph",
                         "rule_id": rule_id,
@@ -1093,6 +1095,7 @@ def find_python_graph_sql_candidates(
                         "flow_source": {"file": flow_source_file, "line": source_line},
                         "flow_hops": list(path),
                     })
+                    findings[-1]["guard"] = guard
 
             for edge in outgoing.get(current.key, ()):
                 target_key = (edge.callee_file, edge.callee)

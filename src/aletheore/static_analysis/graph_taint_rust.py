@@ -24,6 +24,7 @@ from aletheore.static_analysis.graph_taint import (
     _text,
     _walk,
 )
+from aletheore.static_analysis.graph_guard_facts import guard_annotation
 from aletheore.static_analysis.graph_taint_flow import (
     Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx,
 )
@@ -668,6 +669,7 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     if identity in seen:
                         continue
                     seen.add(identity)
+                    guard = guard_annotation("rust", flow, root, hops, current, sink, set(tainted | html_tainted | path_tainted), rule_id)
                     findings.append({
                         "tool": "aletheore_graph", "rule_id": rule_id,
                         "rule_name": (
@@ -690,6 +692,7 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         ),
                         "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
                     })
+                    findings[-1]["guard"] = guard
             for edge in outgoing.get(current.key, ()):
                 target = _rust_resolve(edge, unique)
                 if target is None or target.line != edge.callee_line:
