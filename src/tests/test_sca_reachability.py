@@ -1,7 +1,11 @@
 import pytest
 
 from aletheore.call_edges import CallEdge, CallGraph, build_call_graph
-from aletheore.sca_reachability import annotate_sca_reachability, _reachable_functions
+from aletheore.sca_reachability import (
+    _kotlin_imported_packages,
+    annotate_sca_reachability,
+    _reachable_functions,
+)
 from aletheore.vulnerabilities import _go_affected_imports
 
 
@@ -603,3 +607,83 @@ def test_maven_instance_call_through_imported_field_type_is_reachable(tmp_path):
     reachability = result["findings"][0]["reachability"]
     assert reachability["status"] == "package_call_reachable"
     assert reachability["calls"] == [{"path": "Cleaner.java", "line": 2}]
+
+
+def test_maven_package_call_follows_kotlin_route_call_graph(tmp_path):
+    (tmp_path / "App.kt").write_text(
+        "package app\nimport org.jsoup.Jsoup\n"
+        "class Handler {\n    fun handle(): String { return Cleaner.clean() }\n}\n"
+        "object Cleaner {\n    fun clean(): String { return Jsoup.clean(\"<b>x</b>\", \"\") }\n}\n",
+        encoding="utf-8",
+    )
+    calls, skips, _uncertain, _recognized = _kotlin_imported_packages(tmp_path, {"org.jsoup:jsoup"})
+    assert skips == []
+    assert calls == [{"file": "App.kt", "caller": "Cleaner.clean", "line": 7, "package": "org.jsoup:jsoup"}]
+    result = {"findings": [{"ecosystem": "Maven", "package": "org.jsoup:jsoup"}]}
+
+    annotate_sca_reachability(
+        result,
+        tmp_path,
+        build_call_graph(tmp_path, ["kotlin"]),
+        [{"file": "App.kt", "handler": "Handler.handle", "path": "/clean"}],
+    )
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "package_call_reachable", reachability
+    assert reachability["calls"] == [{"path": "App.kt", "line": 7}]
+
+
+def test_maven_kotlin_alias_import_is_reachable(tmp_path):
+    (tmp_path / "App.kt").write_text(
+        "package app\nimport org.jsoup.Jsoup.clean as cleanHtml\n"
+        "class Handler {\n    fun handle(): String {\n        return cleanHtml(\"x\", \"\")\n    }\n}\n",
+        encoding="utf-8",
+    )
+    calls, skips, uncertain, recognized = _kotlin_imported_packages(tmp_path, {"org.jsoup:jsoup"})
+    assert skips == []
+    assert calls and calls[0]["package"] == "org.jsoup:jsoup", (calls, skips, uncertain, recognized)
+    result = {"findings": [{"ecosystem": "Maven", "package": "org.jsoup:jsoup"}]}
+
+    annotate_sca_reachability(
+        result,
+        tmp_path,
+        build_call_graph(tmp_path, ["kotlin"]),
+        [{"file": "App.kt", "handler": "Handler.handle", "path": "/clean"}],
+    )
+
+    assert result["findings"][0]["reachability"]["status"] == "package_call_reachable"
+
+
+def test_maven_kotlin_wildcard_import_stays_unknown(tmp_path):
+    (tmp_path / "App.kt").write_text(
+        "package app\nimport org.jsoup.*\nclass Handler { fun handle() = Jsoup.clean(\"x\", \"\") }\n",
+        encoding="utf-8",
+    )
+    result = {"findings": [{"ecosystem": "Maven", "package": "org.jsoup:jsoup"}]}
+
+    annotate_sca_reachability(
+        result,
+        tmp_path,
+        build_call_graph(tmp_path, ["kotlin"]),
+        [{"file": "App.kt", "handler": "Handler.handle", "path": "/clean"}],
+    )
+
+    assert result["findings"][0]["reachability"]["status"] == "unknown"
+
+
+def test_maven_kotlin_shadowed_import_binding_stays_unknown(tmp_path):
+    (tmp_path / "App.kt").write_text(
+        "package app\nimport org.jsoup.Jsoup\n"
+        "class Handler { fun handle(Jsoup: Fake) = Jsoup.clean(\"x\", \"\") }\n",
+        encoding="utf-8",
+    )
+    result = {"findings": [{"ecosystem": "Maven", "package": "org.jsoup:jsoup"}]}
+
+    annotate_sca_reachability(
+        result,
+        tmp_path,
+        build_call_graph(tmp_path, ["kotlin"]),
+        [{"file": "App.kt", "handler": "Handler.handle", "path": "/clean"}],
+    )
+
+    assert result["findings"][0]["reachability"]["status"] == "unknown"

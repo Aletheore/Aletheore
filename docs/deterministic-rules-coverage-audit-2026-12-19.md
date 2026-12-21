@@ -3110,12 +3110,13 @@ passes (**7 passed**).
 
 Java Maven findings now receive Aletheore graph-backed package-call
 reachability when a unique Maven group ID matches the Java import prefix.
-Direct static, imported-type, locally typed object, and imported field-type
-calls can be followed through resolved Java call edges from a uniquely mapped route handler. Shared
-or ambiguous groups, wildcard imports, skipped source, and missing route roots
-remain `unknown`; all advisory findings stay in the result. The regular scan
+Java and Kotlin direct static/imported calls, locally typed Java objects, and
+imported Java field types can be followed through resolved Aletheore call
+edges from a uniquely mapped route handler. Shared or ambiguous groups,
+wildcard imports, shadowed Kotlin bindings, skipped source, and missing route
+roots remain `unknown`; all advisory findings stay in the result. The regular scan
 CLI now includes Maven counts. Group mapping considers the complete pinned
 Maven inventory, including nonvulnerable siblings, to avoid falsely crediting
 one artifact for calls through another. Java SCA and CLI reachability tests
-pass (**71 passed**). This evidence does not identify the advisory-vulnerable
+pass (**75 passed**). This evidence does not identify the advisory-vulnerable
 symbol or prove that a reachable package call triggers it.

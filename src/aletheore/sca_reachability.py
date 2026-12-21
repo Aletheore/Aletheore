@@ -23,12 +23,14 @@ from tree_sitter import Language, Node, Parser
 from aletheore.call_edges.model import CallGraph
 from aletheore.safe_io import read_bytes_or_none
 from aletheore.scanner.graph import _iter_source_files
+from aletheore.call_edges.kotlin import _parse_kotlin
 
 _MAX_SOURCE_FILES = 20_000
 _MAX_SOURCE_FILE_BYTES = 2 * 1024 * 1024
 _MAX_GRAPH_NODES = 100_000
 _JS_EXTENSIONS = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"}
 _JAVA_SOURCE_EXTENSIONS = {".java"}
+_KOTLIN_SOURCE_EXTENSIONS = {".kt"}
 
 
 def _ecosystem(finding: dict) -> str:
@@ -254,7 +256,7 @@ def _reachable_import_callers(
                 reached.add(target)
                 pending.append(target)
     if pending:
-        return set(), f"JavaScript/TypeScript SCA reachability exceeded its {_MAX_GRAPH_NODES}-node limit"
+        return set(), f"{label} SCA reachability exceeded its {_MAX_GRAPH_NODES}-node limit"
     return reached, None
 
 
@@ -844,6 +846,133 @@ def _java_imported_packages(
     return calls, skips, uncertain_packages, recognized_packages
 
 
+def _kotlin_imported_packages(
+    repo_path: Path, package_names: set[str]
+) -> tuple[list[dict], list[dict], set[str], set[str]]:
+    """Collect direct Kotlin calls through uniquely mapped Maven imports."""
+    packages_by_group: dict[str, set[str]] = {}
+    for package in package_names:
+        if not isinstance(package, str):
+            continue
+        group, separator, artifact = package.partition(":")
+        if separator and group and artifact:
+            packages_by_group.setdefault(group, set()).add(package)
+
+    calls: list[dict] = []
+    skips: list[dict] = []
+    uncertain_packages: set[str] = set()
+    recognized_packages: set[str] = set()
+    files_seen = 0
+    for path in _iter_source_files(repo_path):
+        if path.suffix not in _KOTLIN_SOURCE_EXTENSIONS:
+            continue
+        files_seen += 1
+        relative = path.relative_to(repo_path).as_posix()
+        if files_seen > _MAX_SOURCE_FILES:
+            skips.append({"reason": f"Kotlin source scan reached its {_MAX_SOURCE_FILES}-file limit"})
+            break
+        source = read_bytes_or_none(path, max_bytes=_MAX_SOURCE_FILE_BYTES)
+        if source is None:
+            skips.append({"path": relative, "reason": "Kotlin source was unreadable or exceeded the analysis size limit"})
+            continue
+        source, root = _parse_kotlin(source)
+        if root.has_error:
+            skips.append({"path": relative, "reason": "Kotlin source did not parse cleanly"})
+            continue
+
+        def package_for_import(import_name: str) -> str | None:
+            matches = {
+                package
+                for group, packages in packages_by_group.items()
+                if import_name == group or import_name.startswith(group + ".")
+                for package in packages
+            }
+            if len(matches) == 1:
+                package = next(iter(matches))
+                recognized_packages.add(package)
+                return package
+            uncertain_packages.update(matches)
+            return None
+
+        bindings: dict[str, str] = {}
+        wildcard_packages: set[str] = set()
+        for top in root.named_children:
+            if top.type != "import":
+                continue
+            qualified = next((child for child in top.children if child.type == "qualified_identifier"), None)
+            if qualified is None:
+                continue
+            imported = _text(source, qualified)
+            wildcard = imported.endswith(".*") or any(child.type == "*" for child in top.children)
+            normalized = imported[:-2] if wildcard else imported
+            package = package_for_import(normalized)
+            if package is None:
+                continue
+            if wildcard:
+                wildcard_packages.add(package)
+                continue
+            alias_node = next((child for index, child in enumerate(top.children[:-1])
+                               if _text(source, child) == "as" for child in top.children[index + 1:]
+                               if child.type == "identifier"), None)
+            local = _text(source, alias_node) if alias_node is not None else normalized.rsplit(".", 1)[-1]
+            bindings[local] = package
+
+        for function in _walk_nodes(root):
+            if function.type != "function_declaration":
+                continue
+            method_name = function.child_by_field_name("name")
+            if method_name is None:
+                continue
+            class_owner = function.parent
+            while class_owner is not None and class_owner.type not in {"class_declaration", "object_declaration", "source_file"}:
+                class_owner = class_owner.parent
+            if class_owner is not None and class_owner.type in {"class_declaration", "object_declaration"}:
+                owner_name = class_owner.child_by_field_name("name")
+                caller = f"{_text(source, owner_name)}.{_text(source, method_name)}" if owner_name is not None else _text(source, method_name)
+            else:
+                caller = _text(source, method_name)
+            body = next((child for child in function.children if child.type == "function_body"), None)
+            if body is None:
+                continue
+            shadowed_names: set[str] = set()
+            parameters = next((child for child in function.children if child.type == "function_value_parameters"), None)
+            if parameters is not None:
+                for parameter in parameters.named_children:
+                    name = next((child for child in parameter.children if child.type == "identifier"), None)
+                    if name is not None:
+                        shadowed_names.add(_text(source, name))
+            for scoped in _walk_nodes(body):
+                if scoped.type == "property_declaration":
+                    declaration = next((child for child in scoped.children if child.type == "variable_declaration"), None)
+                    name = next((child for child in declaration.children if child.type == "identifier"), None) if declaration is not None else None
+                    if name is not None:
+                        shadowed_names.add(_text(source, name))
+            for invocation in _walk_nodes(body):
+                if invocation.type != "call_expression":
+                    continue
+                function_expr = invocation.child_by_field_name("function")
+                if function_expr is None and invocation.named_children:
+                    function_expr = invocation.named_children[0]
+                if function_expr is None:
+                    continue
+                call_name = _text(source, function_expr)
+                root_name = re.split(r"\.|::", call_name, maxsplit=1)[0]
+                package = bindings.get(root_name)
+                if package is not None and root_name in shadowed_names:
+                    uncertain_packages.add(package)
+                elif package is not None:
+                    calls.append({
+                        "file": relative,
+                        "caller": caller,
+                        "line": invocation.start_point[0] + 1,
+                        "package": package,
+                    })
+                elif root_name in wildcard_packages:
+                    uncertain_packages.update(wildcard_packages)
+        uncertain_packages.update(wildcard_packages)
+    return calls, skips, uncertain_packages, recognized_packages
+
+
 def _walk_nodes(root: Node):
     stack = [root]
     while stack:
@@ -1104,8 +1233,15 @@ def annotate_sca_reachability(
         maven_calls, maven_skips, maven_uncertain_packages, maven_recognized_packages = _java_imported_packages(
             repo_path, maven_names
         )
+        kotlin_calls, kotlin_skips, kotlin_uncertain, kotlin_recognized = _kotlin_imported_packages(
+            repo_path, maven_names
+        )
+        maven_calls.extend(kotlin_calls)
+        maven_skips.extend(kotlin_skips)
+        maven_uncertain_packages.update(kotlin_uncertain)
+        maven_recognized_packages.update(kotlin_recognized)
         maven_reachable, maven_graph_reason = _reachable_import_callers(
-            call_graph, maven_calls, endpoints or [], {"java"}, "Java"
+            call_graph, maven_calls, endpoints or [], {"java", "kotlin"}, "Java/Kotlin"
         )
     else:
         maven_calls, maven_skips, maven_uncertain_packages, maven_recognized_packages = [], [], set(), set()
@@ -1247,13 +1383,13 @@ def annotate_sca_reachability(
                 if reached_calls:
                     finding["reachability"] = {
                         "status": "package_call_reachable",
-                        "basis": "a direct call through a uniquely mapped Java Maven import is on an Aletheore route-reachable call path; this does not identify an advisory-vulnerable symbol",
+                        "basis": "a direct call through a uniquely mapped Java/Kotlin Maven import is on an Aletheore route-reachable call path; this does not identify an advisory-vulnerable symbol",
                         "calls": [{"path": call["file"], "line": call["line"]} for call in reached_calls[:10]],
                     }
                 else:
                     finding["reachability"] = {
                         "status": "package_call_unresolved",
-                        "basis": "a direct call through a uniquely mapped Java Maven import was found, but no route-reachable graph path was resolved",
+                        "basis": "a direct call through a uniquely mapped Java/Kotlin Maven import was found, but no route-reachable graph path was resolved",
                         "calls": [{"path": call["file"], "line": call["line"]} for call in matches[:10]],
                     }
             elif matches:
@@ -1261,24 +1397,24 @@ def annotate_sca_reachability(
             elif maven_skips:
                 finding["reachability"] = {
                     "status": "unknown",
-                    "basis": "the bounded Java source pass skipped files, so absence of a direct Maven package call is inconclusive",
+                    "basis": "the bounded Java/Kotlin source pass skipped files, so absence of a direct Maven package call is inconclusive",
                 }
             elif package_name in maven_uncertain_packages:
                 finding["reachability"] = {
                     "status": "unknown",
-                    "basis": "the Java Maven import is ambiguous, wildcard-bound, or used indirectly outside the direct-call model",
+                    "basis": "the Java/Kotlin Maven import is ambiguous, wildcard-bound, or used indirectly outside the direct-call model",
                 }
             elif maven_graph_reason is not None:
                 finding["reachability"] = {"status": "unknown", "basis": maven_graph_reason}
             elif package_name in maven_recognized_packages:
                 finding["reachability"] = {
                     "status": "no_static_package_call",
-                    "basis": "a unique Maven group-to-Java-import mapping was found, but no supported direct call through that import was identified",
+                    "basis": "a unique Maven group-to-Java/Kotlin-import mapping was found, but no supported direct call through that import was identified",
                 }
             else:
                 finding["reachability"] = {
                     "status": "unknown",
-                    "basis": "the Maven group ID did not map uniquely to a Java import prefix, so absence of a package call is inconclusive",
+                    "basis": "the Maven group ID did not map uniquely to a Java/Kotlin import prefix, so absence of a package call is inconclusive",
                 }
             continue
         if _ecosystem(finding) != "go" or not isinstance(affected, list):
