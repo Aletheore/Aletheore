@@ -27,7 +27,7 @@ def main() -> None:
     for spec in args.system:
         name, _, path = spec.partition("=")
         systems[name] = Path(path)
-    rng = random.Random(args.seed)
+    rng = random.Random(args.seed)  # nosec B311 - seeded shuffle for blind judging, not security
     args.out.mkdir(parents=True, exist_ok=True)
     inputs: dict[str, list] = {}
     mapping: dict[str, dict] = {}

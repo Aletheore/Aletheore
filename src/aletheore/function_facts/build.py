@@ -46,6 +46,6 @@ def extract_repo(repo: Path, only: set[str] | None = None) -> list[FileFacts]:
         try:
             src, root = cpp_prep.parse(rel, source, spec, ctx if rel.lower().endswith(cpp_prep.C_FAMILY) else None)
             out.append(replace(extract_file(rel, src, spec, root), types=tuple(extract_types(rel, src, spec, root))))
-        except Exception:  # noqa: BLE001 - a file the grammar chokes on must not stop the scan
+        except Exception:  # noqa: BLE001 - a file the grammar chokes on must not stop the scan  # nosec B112
             continue
     return out

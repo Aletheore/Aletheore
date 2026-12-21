@@ -101,7 +101,7 @@ def call_edges(rep: dict, files: list[str]) -> list[str]:
     for e in cg["edges"]:
         try:
             sf, sn, line, df, dn, dl = e[0], e[1], e[2], e[3], e[4], e[5]
-        except Exception:  # noqa: BLE001 - a malformed edge row is skipped, not fatal
+        except Exception:  # noqa: BLE001 - a malformed edge row is skipped, not fatal  # nosec B112
             continue
         src = fl[sf] if isinstance(sf, int) and sf < len(fl) else str(sf)
         dst = fl[df] if isinstance(df, int) and df < len(fl) else str(df)

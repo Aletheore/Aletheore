@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import argparse
 import shutil
-import subprocess
+import subprocess  # nosec B404 - runs the local aletheore CLI on benchmark checkouts
 import sys
 from pathlib import Path
 
@@ -66,7 +66,7 @@ def main() -> int:
         print(f"scanning {dest}", flush=True)
         # the packs use routes, symbols, imports and calls only: skip the network and slow checks
         flags = ["--no-check-vulnerabilities", "--no-check-licenses", "--no-scan-git-history", "--no-check-static-analysis"]
-        done = subprocess.run([*cli(), "scan", str(dest), *flags], capture_output=True, text=True)
+        done = subprocess.run([*cli(), "scan", str(dest), *flags], capture_output=True, text=True)  # nosec B603 - fixed argv, no shell
         if done.returncode != 0:
             print(done.stdout[-600:], done.stderr[-600:], file=sys.stderr)
             return done.returncode

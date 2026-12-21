@@ -59,7 +59,7 @@ def _extract_all(pending: list[tuple]) -> dict[str, tuple[FileFacts | None, str]
 
             with ProcessPoolExecutor(max_workers=workers) as pool:
                 return {rel: (facts, lang) for rel, facts, lang in pool.map(_extract_one, pending, chunksize=16)}
-        except Exception:  # noqa: BLE001 - a daemonized worker, a broken pool or a missing fork: do it here instead
+        except Exception:  # noqa: BLE001 - a daemonized worker, a broken pool or a missing fork: do it here instead  # nosec B110
             pass
     return {rel: (facts, lang) for rel, facts, lang in map(_extract_one, pending)}
 

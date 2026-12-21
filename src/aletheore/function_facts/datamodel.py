@@ -340,7 +340,7 @@ def extract_types(path: str, source: bytes, spec: LanguageSpec, root: Node | Non
 
     try:
         out.extend(extract_values(path, source, root, spec.name))
-    except Exception:  # noqa: BLE001 - the values are an extra; a failure here must not lose the types
+    except Exception:  # noqa: BLE001 - the values are an extra; a failure here must not lose the types  # nosec B110
         pass
     out.sort(key=lambda t: (t.start_line, t.name))
     return out
