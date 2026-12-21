@@ -4325,3 +4325,23 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   custom `read`. The combined guard, graph-taint, and helper suites pass
   (**854 passed**) with `PYTHONPATH=src`;
   `git diff --check` passes. Ruff is not installed in this worktree.
+
+### Follow-up review: scoped native buffers and exit bindings (2026-12-22)
+
+- C/C++ fixed-buffer proofs now resolve the nearest visible lexical binding at
+  each call site. A nested array can no longer lend its capacity or element
+  type to an outer pointer with the same name, and constant string-copy,
+  constant write, and helper-count checks share that lookup. Explicitly
+  qualified C++ calls are not suppressed by an unrelated unqualified local
+  function with the same short name; resolved project callees remain excluded
+  from standard-library API proofs.
+- Ruby superclass exit modeling now requires exact resolved owner matches.
+  A nested local `A::B` no longer masks an unresolved external superclass `B`;
+  unresolved superclass behavior stays conservative.
+- Python exit-alias discovery now excludes package-relative `from` imports and
+  imports scoped to unrelated functions or classes. Those imports cannot be
+  mistaken for standard-library `os`/`sys` exits in another function.
+- Guard facts, native graph taint, and helper regressions pass together
+  (**862 passed** with `PYTHONPATH=src`). `git diff --check` passes. Ruff is
+  unavailable in this worktree. These are targeted correctness regressions,
+  not held-out precision evidence.
