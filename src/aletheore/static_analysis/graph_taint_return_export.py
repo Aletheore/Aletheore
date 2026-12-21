@@ -48,7 +48,7 @@ def build_flow(repo_path: Path, call_graph: CallGraph | None, language: str):
     if language == "c_cpp":
         raw = {key: values[0] for key, values in functions.items() if len(values) == 1}
         unique = {key: value["fn"] for key, value in raw.items()}
-        models = {"general": module._c_model(raw)}
+        models = module._c_models(raw)
     else:
         unique = {key: values[0] for key, values in functions.items() if len(values) == 1}
         models = getattr(module, models_name)()

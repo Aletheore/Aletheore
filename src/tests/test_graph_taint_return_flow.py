@@ -1410,6 +1410,7 @@ def test_export_rust_and_c_summaries(tmp_path):
     c = _write(tmp_path / "c", {"a.c": "#include <stdlib.h>\nconst char *env(void) { return getenv(\"X\"); }\n"})
     report = export_return_flow(c, build_call_graph(c, ["c"]), "c_cpp")
     assert _summary(report, "env")["returns_source"] is True
+    assert _summary(report, "env", "html")["returns_source"] is True
 
 
 def _java_box(tmp_path: Path, body: str, box: str) -> set[str]:

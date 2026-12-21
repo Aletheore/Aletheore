@@ -4859,6 +4859,96 @@ def test_c_graph_taint_follows_external_input_to_cross_file_sql_text(tmp_path):
 
 
 @pytest.mark.parametrize(
+    ("suffix", "language", "read", "printf"),
+    [
+        (".c", "c", 'getenv("QUERY_STRING")', "printf"),
+        (".cpp", "cpp", 'std::getenv("QUERY_STRING")', "std::printf"),
+    ],
+)
+def test_c_cpp_graph_taint_follows_cgi_input_to_html_response(tmp_path, suffix, language, read, printf):
+    repo = _c_repo(
+        tmp_path, suffix,
+        '#include <stdlib.h>\nvoid emit(const char *); '
+        f'int main() {{ emit({read}); return 0; }}\n',
+        '#include <stdio.h>\nvoid emit(const char *value) { '
+        f'{printf}("Content-Type: text/html\\r\\n\\r\\n%s", value); }}\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "c-cpp-graph-cross-file-xss"]
+    assert finding["cwe"] == ["CWE-79"]
+    assert finding["path"] == f"helper{suffix}"
+    assert finding["flow_hops"][0]["callee"] == "emit"
+
+
+@pytest.mark.parametrize(
+    ("suffix", "language", "read", "printf"),
+    [
+        (".c", "c", 'getenv("QUERY_STRING")', "printf"),
+        (".cpp", "cpp", 'std::getenv("QUERY_STRING")', "std::printf"),
+    ],
+)
+def test_c_cpp_graph_taint_keeps_encoded_cgi_html_response_quiet(tmp_path, suffix, language, read, printf):
+    repo = _c_repo(
+        tmp_path, suffix,
+        '#include <stdlib.h>\nvoid emit(const char *); '
+        f'int main() {{ emit({read}); return 0; }}\n',
+        '#include <stdio.h>\n#include <libxml/HTMLparser.h>\n'
+        'void emit(const char *value) { const xmlChar *safe = xmlEncodeSpecialChars(NULL, '
+        f'value); {printf}("Content-Type: text/html\\r\\n\\r\\n%s", safe); }}\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert skipped == []
+    assert not any(item["rule_id"] == "c-cpp-graph-cross-file-xss" for item in findings)
+
+
+@pytest.mark.parametrize(
+    ("suffix", "language", "getenv", "printf"),
+    [
+        (".c", "c", "getenv", "printf"),
+        (".cpp", "cpp", "std::getenv", "std::printf"),
+    ],
+)
+def test_c_cpp_graph_taint_respects_html_encoding_before_cross_file_call(
+    tmp_path, suffix, language, getenv, printf,
+):
+    repo = _c_repo(
+        tmp_path, suffix,
+        '#include <stdlib.h>\n#include <libxml/HTMLparser.h>\nvoid emit(const char *); '
+        f'int main() {{ const xmlChar *safe = xmlEncodeSpecialChars(NULL, (const xmlChar *){getenv}("QUERY_STRING")); '
+        'emit((const char *)safe); return 0; }\n',
+        '#include <stdio.h>\nvoid emit(const char *value) { '
+        f'{printf}("Content-Type: text/html\\r\\n\\r\\n%s", value); }}\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert skipped == []
+    assert not any(item["rule_id"] == "c-cpp-graph-cross-file-xss" for item in findings)
+
+
+def test_c_cpp_graph_xss_flow_is_mapped_to_cli_dataflow(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <stdlib.h>\nvoid emit(const char *); '
+        'int main() { emit(getenv("QUERY_STRING")); return 0; }\n',
+        '#include <stdio.h>\nvoid emit(const char *value) { '
+        'printf("Content-Type: text/html\\r\\n\\r\\n%s", value); }\n',
+    )
+    result = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(result, [], [], repo, build_call_graph(repo, ["c"]))
+
+    finding, = [item for item in result["findings"] if item["rule_id"] == "c-cpp-graph-cross-file-xss"]
+    assert result["dataflow_paths"][0]["category"] == "external-input-to-xss"
+    assert result["dataflow_paths"][0]["sink"] == {"file": finding["path"], "line": finding["line"]}
+
+
+@pytest.mark.parametrize(
     ("suffix", "language", "input_expression"),
     [(".c", "c", 'getenv("QUERY")'), (".cpp", "cpp", 'std::getenv("QUERY")')],
 )

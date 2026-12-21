@@ -3904,3 +3904,17 @@ symbol or prove that a reachable package call triggers it.
   reassignment followed by a valid later guard. The four affected suites now
   pass (**678 tests**); Ruff
   and `git diff --check` pass.
+
+### Native C/C++ cross-file CGI XSS candidates (2026-12-21)
+
+- The native C/C++ graph pass now follows modeled CGI input to the same narrow
+  `printf`/`std::printf` text/html response shape as the Semgrep rules. It
+  emits low-confidence CWE-79 candidates with source and resolved call-hop
+  evidence and maps them into CLI `dataflow_paths`.
+- The shared C/C++ sanitizer model recognizes `xmlEncodeSpecialChars`.
+  Controls cover encoding inside the response helper and before a cross-file
+  call; a raw cross-file response is reported for both C and C++.
+- The focused C/C++ XSS, shared sanitizer-model, return-export, and CLI mapping
+  checks pass. This is intentionally limited to the existing CGI response
+  contract; it does not claim general C/C++ HTML sink coverage or held-out
+  precision.

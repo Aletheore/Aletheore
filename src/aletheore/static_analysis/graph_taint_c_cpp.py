@@ -24,7 +24,11 @@ from aletheore.static_analysis.graph_guard_facts import attach_inferred, guard_a
 from aletheore.static_analysis.graph_taint_flow import (
     Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx, constructor_suffix, pick_constructor,
 )
-from aletheore.static_analysis.graph_taint_models import is_sql_output_sanitizer, request_source_text
+from aletheore.static_analysis.graph_taint_models import (
+    is_html_sanitizer,
+    is_sql_output_sanitizer,
+    request_source_text,
+)
 
 _C_EXTENSIONS = {".c", ".h"}
 _CPP_EXTENSIONS = {".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx"}
@@ -1112,6 +1116,111 @@ def _c_model(index: dict[tuple[str, str], dict]) -> ClassModel:
     return ClassModel("general", names_at, _node_is_source, _contains_base, lambda node, source: False)
 
 
+def _c_html_model(index: dict[tuple[str, str], dict]) -> ClassModel:
+    def names_at(function, seeds, before_byte=None, fx=None):
+        return _tainted_names(index[function.key], seeds, before_byte, None, fx)
+
+    def clean(node, source: bytes) -> bool:
+        if node.type != "call_expression":
+            return False
+        function = node.child_by_field_name("function")
+        return function is not None and is_html_sanitizer("c_cpp", _text(source, function))
+
+    return ClassModel("html", names_at, _node_is_source, _contains_base, clean)
+
+
+def _c_models(index: dict[tuple[str, str], dict]) -> dict[str, ClassModel]:
+    return {"general": _c_model(index), "html": _c_html_model(index)}
+
+
+def _c_html_sink_tainted(function: dict, call, tainted: set[str], fx) -> bool:
+    """Match only the CGI HTML response sink modeled by the Semgrep rule."""
+    called = _text(function["source"], call.child_by_field_name("function"))
+    if re.sub(r"\s+", "", called) not in {"printf", "std::printf"}:
+        return False
+    args = _arguments(call)
+    if len(args) < 2:
+        return False
+    template = _text(function["source"], args[0])
+    if "Content-Type: text/html" not in template or "%s" not in template:
+        return False
+    return any(fx.flows(argument, tainted) for argument in args[1:])
+
+
+def _c_cpp_html_candidates(
+    call_graph: CallGraph,
+    unique: dict[tuple[str, str], dict],
+    outgoing: dict[tuple[str, str], list[CallEdge]],
+) -> tuple[list[dict], list[dict]]:
+    """Follow CGI request data to the exact HTML response sink across files."""
+    model = _c_html_model(unique)
+    by_fn = {value["fn"].key: value["fn"] for value in unique.values()}
+    flow = Flow(_C_ADAPTER, by_fn, outgoing, {"html": model})
+    attach_inferred(flow, call_graph, lambda caller: caller.replace("::", "."))
+    findings: list[dict] = []
+    skipped: list[dict] = []
+    seen: set[tuple[str, int, str, int]] = set()
+    states_seen: set[tuple[str, str, frozenset[str], str, int | None]] = set()
+    for root in unique.values():
+        seeds, source_line = _source_buffers(root)
+        returned = flow.returned_sources(root["fn"])
+        if not seeds and source_line is None:
+            if not returned:
+                continue
+            source_line = returned[0].source_line
+        source_file = returned[0].source_file if not seeds and returned else root["path"]
+        pending = [(root, frozenset(seeds), ())]
+        while pending and len(states_seen) < _MAX_FLOW_STATES:
+            current, tainted_names, hops = pending.pop()
+            fx = flow.effects(current["fn"], model)
+            state = (current["path"], current["name"], tainted_names, root["path"], source_line)
+            if state in states_seen:
+                continue
+            states_seen.add(state)
+            for sink in current["calls"]:
+                tainted = _tainted_names(current, set(tainted_names), sink.start_byte, fx=fx)
+                if not _c_html_sink_tainted(current, sink, tainted, fx):
+                    continue
+                line = sink.start_point[0] + 1
+                identity = (current["path"], line, root["path"], source_line or root["line"])
+                if identity in seen:
+                    continue
+                seen.add(identity)
+                findings.append({
+                    "tool": "aletheore_graph",
+                    "rule_id": "c-cpp-graph-cross-file-xss",
+                    "rule_name": "External CGI input may reach an HTML response through resolved C/C++ calls",
+                    "severity": "info", "type": "vulnerability", "category": "security",
+                    "cwe": ["CWE-79"], "confidence": "LOW", "hint": True,
+                    "evidence_type": "internal_graph_taint_candidate",
+                    "request_input_flow": True, "path": current["path"], "line": line,
+                    "message": "External CGI input reaches a text/html response through Aletheore's resolved C/C++ call graph; encode it for HTML before writing the response.",
+                    "flow_source": {"file": source_file or root["path"], "line": source_line or root["line"]},
+                    "flow_hops": list(hops),
+                })
+                findings[-1]["guard"] = guard_annotation(
+                    "c_cpp", flow, root["fn"], hops, current["fn"], sink, set(tainted),
+                    "c-cpp-graph-cross-file-xss",
+                )
+            for edge in outgoing.get((current["path"], current["name"]), ()):
+                target = unique.get((edge.callee_file, edge.callee))
+                if target is None or target["line"] != edge.callee_line:
+                    continue
+                call = _edge_call(current, edge)
+                if call is None:
+                    continue
+                caller_taint = _tainted_names(current, set(tainted_names), call.start_byte, fx=fx)
+                transferred = flow.transfer(current["fn"], call, target["fn"], caller_taint, model)
+                if transferred:
+                    pending.append((target, frozenset(transferred), (*hops, {
+                        "file": current["path"], "line": edge.line, "callee": edge.callee,
+                    })))
+        if len(states_seen) >= _MAX_FLOW_STATES:
+            skipped.append({"reason": f"C/C++ graph-XSS pass reached its {_MAX_FLOW_STATES}-state limit"})
+            break
+    return findings, skipped
+
+
 def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) -> tuple[list[dict], list[dict]]:
     if call_graph is None:
         return [], [{"reason": "Aletheore call graph is unavailable for C/C++ graph-memory analysis"}]
@@ -1256,4 +1365,9 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
         if len(states_seen) >= _MAX_FLOW_STATES:
             skipped.append({"reason": f"C/C++ graph-memory pass reached its {_MAX_FLOW_STATES}-state limit"})
             break
+    html_findings, html_skipped = _c_cpp_html_candidates(
+        call_graph, unique, outgoing
+    )
+    findings.extend(html_findings)
+    skipped.extend(html_skipped)
     return findings, skipped
