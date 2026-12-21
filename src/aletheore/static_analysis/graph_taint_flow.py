@@ -70,6 +70,7 @@ def make_path_of(
 def make_base_of(
     identifier_types: frozenset[str] | set[str],
     descend: dict[str, str | None],
+    path_of: Callable[[Node, bytes], str | None] | None = None,
 ) -> Callable[[Node, bytes], str | None]:
     """Build ``base_of``: walk ``a.b[i]().c`` down to the root identifier ``a``."""
     identifiers = frozenset(identifier_types)
@@ -79,6 +80,10 @@ def make_base_of(
         for _ in range(64):
             if current is None:
                 return None
+            if path_of is not None:
+                path = path_of(current, source)
+                if path:
+                    return path_root(path)
             if current.type in identifiers:
                 return compact_path(_text(source, current), "")
             if current.type not in descend:
@@ -176,6 +181,10 @@ class LanguageAdapter:
     bind_extra: Callable[[object, Node, object, dict[str, Node]], None] | None = None
     # (edge, by_key) -> callee function; defaults to an exact (file, name) lookup
     resolve_target: Callable[[CallEdge, dict], object | None] | None = None
+    # names a function rebinds with a plain assignment (``p = v``); such a write is local
+    plain_targets: Callable[[object], frozenset[str]] = lambda function: frozenset()
+    # parameters passed by reference (C# out/ref, Swift inout, PHP &$p): rebinding is caller-visible
+    reference_parameters: Callable[[object], frozenset[str]] = lambda function: frozenset()
 
 
 def _text(source: bytes, node: Node | None) -> str:
@@ -363,15 +372,16 @@ class Flow:
         roots = set(function.parameters) | set(adapter.this_names)
         collected: dict[str, tuple[set[str], bool]] = {}
         end = function.node.end_byte + 1
+        rebound = adapter.plain_targets(function) - adapter.reference_parameters(function)
         sourced = model.names_at(function, set(), end, fx)
         for name in sourced:
-            if path_root(name) in roots:
+            if path_root(name) in roots and name not in rebound:
                 collected.setdefault(name, (set(), True))
         for parameter in parameters:
             names = model.names_at(function, {parameter}, end, fx)
             for name in names:
                 root = path_root(name)
-                if root in roots and root != parameter and name != parameter:
+                if root in roots and root != parameter and name != parameter and name not in rebound:
                     sources, from_source = collected.get(name, (set(), False))
                     collected[name] = (sources | {parameter}, from_source)
         return tuple(sorted(

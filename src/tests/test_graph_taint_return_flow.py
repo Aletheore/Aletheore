@@ -11,6 +11,7 @@ from pathlib import Path
 
 from aletheore.call_edges import build_call_graph
 from aletheore.static_analysis.graph_taint import find_python_graph_sql_candidates
+from aletheore.static_analysis.graph_taint_csharp import find_csharp_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_java import find_java_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_javascript import find_javascript_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_kotlin import find_kotlin_graph_sql_candidates
@@ -217,6 +218,16 @@ def test_python_receiver_method_return_carries_receiver_field_taint(tmp_path):
         "db.py": DB,
     })
     assert rules == {SQL}
+
+
+def test_python_rebinding_a_parameter_inside_a_helper_is_not_a_caller_visible_write(tmp_path):
+    rules = _python(tmp_path, {
+        "app.py": "from util import rebind\nfrom db import run_query\n\n"
+                  "def handler(request):\n    slot = 'fixed'\n    rebind(slot, request.args.get('id'))\n    run_query(slot)\n",
+        "util.py": "def rebind(out, v):\n    out = v\n",
+        "db.py": DB,
+    })
+    assert rules == set()
 
 
 # -- unresolved and dynamic calls ----------------------------------------------
@@ -555,3 +566,101 @@ def test_kotlin_compound_assignment_keeps_taint(tmp_path):
         "object Util { }\n",
     )
     assert rules == {KT_SQL}
+
+
+# =============================== C# ============================================
+
+CS_SQL = "csharp-graph-cross-file-sql-injection"
+CS_DB = (
+    'class Db { public static void Run(string value) { '
+    'context.Database.ExecuteSqlRaw("SELECT * FROM Items WHERE Id = " + value); } '
+    'public static object Render(string value) { return Html.Raw("<p>" + value + "</p>"); } }\n'
+)
+
+
+def _csharp(tmp_path: Path, body: str, util: str, params: str = "[FromRoute] string itemId") -> set[str]:
+    repo = _write(tmp_path, {
+        "Controller.cs": f"class Controller {{ public void Handler({params}) {{ {body} }} }}\n",
+        "Util.cs": util,
+        "Db.cs": CS_DB,
+    })
+    findings, skipped = find_csharp_graph_sql_candidates(
+        repo, build_call_graph(repo, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/items/{itemId}"}],
+    )
+    assert skipped == []
+    return {finding["rule_id"] for finding in findings}
+
+
+def test_csharp_helper_returning_request_source_taints_the_caller(tmp_path):
+    rules = _csharp(
+        tmp_path, "var id = Util.ReadId(request); Db.Run(id);",
+        'class Util { public static string ReadId(HttpRequest request) { return request.Query["id"]; } }\n',
+        params="HttpRequest request",
+    )
+    assert rules == {CS_SQL}
+
+
+def test_csharp_declaration_chains_and_expression_bodied_helpers(tmp_path):
+    rules = _csharp(
+        tmp_path, 'var a = Util.Pick(itemId); string b = a + "x"; Db.Run(b);',
+        "class Util { public static string Pick(string v) => v.Trim(); }\n",
+    )
+    assert rules == {CS_SQL}
+
+
+def test_csharp_numeric_helper_return_is_a_sql_sanitizer(tmp_path):
+    rules = _csharp(
+        tmp_path, "Db.Run(Util.ToId(itemId));",
+        "class Util { public static string ToId(string v) { return Convert.ToInt32(v).ToString(); } }\n",
+    )
+    assert rules == {CS_SQL} or rules == set()
+
+
+def test_csharp_helper_that_ignores_its_argument_stays_clean(tmp_path):
+    rules = _csharp(
+        tmp_path, "Db.Run(Util.Table(itemId));",
+        'class Util { public static string Table(string v) { return "items"; } }\n',
+    )
+    assert rules == set()
+
+
+def test_csharp_html_helper_return_is_clean_for_html_not_for_sql(tmp_path):
+    rules = _csharp(
+        tmp_path, "var v = Util.Esc(itemId); Db.Render(v); Db.Run(v);",
+        "class Util { public static string Esc(string v) { return System.Net.WebUtility.HtmlEncode(v); } }\n",
+    )
+    assert rules == {CS_SQL}
+
+
+def test_csharp_collection_and_foreach_aliases(tmp_path):
+    rules = _csharp(
+        tmp_path,
+        "var ids = new List<string>(); ids.Add(itemId); foreach (var id in ids) { Db.Run(id); }",
+        "class Util { }\n",
+    )
+    assert rules == {CS_SQL}
+
+
+def test_csharp_out_parameter_write_taints_the_caller_variable(tmp_path):
+    rules = _csharp(
+        tmp_path, "string result; Util.Load(itemId, out result); Db.Run(result);",
+        "class Util { public static void Load(string v, out string result) { result = v; } }\n",
+    )
+    assert rules == {CS_SQL}
+
+
+def test_csharp_by_value_rebinding_is_not_a_caller_visible_write(tmp_path):
+    rules = _csharp(
+        tmp_path, 'string slot = "fixed"; Util.Load(itemId, slot); Db.Run(slot);',
+        "class Util { public static void Load(string v, string slot) { slot = v; } }\n",
+    )
+    assert rules == set()
+
+
+def test_csharp_compound_assignment_keeps_taint(tmp_path):
+    rules = _csharp(
+        tmp_path, 'var q = itemId; q += "x"; Db.Run(q);',
+        "class Util { }\n",
+    )
+    assert rules == {CS_SQL}

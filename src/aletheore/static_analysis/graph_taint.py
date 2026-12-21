@@ -863,6 +863,11 @@ _PYTHON_ADAPTER = LanguageAdapter(
     receiver_parameters=_py_receiver_parameters,
     path_of=_py_path,
     base_of=_py_base,
+    plain_targets=lambda function: frozenset(
+        _text(function.source, left)
+        for assignment in function.assignments
+        if (left := assignment.child_by_field_name("left")) is not None and left.type == "identifier"
+    ),
 )
 
 

@@ -510,6 +510,11 @@ _JAVA_ADAPTER = LanguageAdapter(
     this_names=frozenset({"this"}),
     path_of=_java_path,
     base_of=_java_base,
+    plain_targets=lambda function: frozenset(
+        _text(function.source, left)
+        for item in function.assignments if item.type == "assignment_expression"
+        if (left := item.child_by_field_name("left")) is not None and left.type == "identifier"
+    ),
 )
 
 

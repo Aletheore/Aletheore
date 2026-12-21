@@ -577,6 +577,9 @@ _JAVASCRIPT_ADAPTER = LanguageAdapter(
     this_names=frozenset({"this"}),
     path_of=_js_path,
     base_of=_js_base,
+    plain_targets=lambda function: frozenset(
+        _text(function.source, left) for _item, left, _right in _js_assignments(function) if left is not None
+    ),
 )
 
 
