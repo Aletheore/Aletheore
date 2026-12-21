@@ -1821,6 +1821,12 @@ _MCP_CLIENT_CONFIGS: dict[str, tuple[str, str, Callable[[Path], dict]]] = {
     # with stdio entries shaped {"command", "args"} (no "type" field) - same
     # shape as Cursor's entry.
     "junie": (".junie/mcp/mcp.json", "mcpServers", lambda p: _stdio_entry(p, include_type=False)),
+    # Verified against Kilo Code's own docs
+    # (kilo.ai/docs/features/mcp/using-mcp-in-kilo-code): project config lives
+    # at .kilo/kilo.json (or root kilo.json if it already exists) under "mcp",
+    # with local entries shaped {"type": "local", "command": [...], "enabled": true}
+    # - the same shape as opencode.
+    "kilo-code": (".kilo/kilo.json", "mcp", _opencode_entry),
 }
 
 
@@ -2204,9 +2210,25 @@ def _write_toml_mcp_client_config(
     return f"{'updated' if already_present else 'wrote'} {config_path}", False
 
 
+def _kilo_code_config_path(repo_path: Path) -> Path:
+    root_config = repo_path / "kilo.json"
+    if root_config.exists() or root_config.is_symlink():
+        return root_config
+    return repo_path / ".kilo" / "kilo.json"
+
+
+def _kilo_code_jsonc_path(repo_path: Path) -> Path | None:
+    for candidate in (repo_path / ".kilo" / "kilo.jsonc", repo_path / "kilo.jsonc"):
+        if candidate.exists() or candidate.is_symlink():
+            return candidate
+    return None
+
+
 def _mcp_target_path(target: str, repo_path: Path) -> Path | None:
     if target == "codex-cli":
         return repo_path / ".codex" / "config.toml"
+    if target == "kilo-code":
+        return _kilo_code_config_path(repo_path)
     if target in _GLOBAL_MCP_CLIENTS:
         return _GLOBAL_MCP_CLIENTS[target][1]()
     return repo_path / _MCP_CLIENT_CONFIGS[target][0]
@@ -2363,11 +2385,23 @@ def _mcp_install(path: str, targets: list[str], yes: bool = False, dry_run: bool
                     )
             else:
                 relative_path, top_level_key, entry_builder = _MCP_CLIENT_CONFIGS[target]
-                config_path = repo_path / relative_path
+                config_path = _kilo_code_config_path(repo_path) if target == "kilo-code" else repo_path / relative_path
                 entry = entry_builder(repo_path)
-                message, security_skip = _write_json_mcp_client_config(
-                    config_path, top_level_key, entry, repo_path=repo_path
-                )
+                if (
+                    target == "kilo-code"
+                    and not (config_path.exists() or config_path.is_symlink())
+                    and (jsonc_path := _kilo_code_jsonc_path(repo_path)) is not None
+                ):
+                    snippet = json.dumps({top_level_key: {"aletheore": entry}}, indent=2)
+                    message, security_skip = (
+                        f"skipped (existing file is JSONC and rewriting would destroy comments or trailing commas): "
+                        f"{jsonc_path}\n  Add this entry yourself, merging into the existing \"{top_level_key}\" object:\n"
+                        + "\n".join(f"    {line}" for line in snippet.splitlines())
+                    ), False
+                else:
+                    message, security_skip = _write_json_mcp_client_config(
+                        config_path, top_level_key, entry, repo_path=repo_path
+                    )
         except OSError as exc:
             where = f" {config_path}" if config_path is not None else ""
             message, security_skip = f"skipped (could not write{where}: {_os_error_text(exc)})", False
@@ -2378,10 +2412,11 @@ def _mcp_install(path: str, targets: list[str], yes: bool = False, dry_run: bool
         elif not (
             (target in _GLOBAL_MCP_CLIENTS and not targets and _GLOBAL_MCP_CLIENTS[target][1]() is None)
             or (
-                target == "zed"
+                target in ("zed", "kilo-code")
                 and not targets
                 and message.startswith((
                     "skipped (existing file has comments",
+                    "skipped (existing file is JSONC",
                     "skipped (existing file is not valid JSON",
                 ))
             )

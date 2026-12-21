@@ -561,6 +561,7 @@ def test_mcp_client_configs_cover_the_eight_json_targets():
         "gemini-cli",
         "qwen-code",
         "junie",
+        "kilo-code",
     }
 
 
@@ -959,6 +960,7 @@ def test_mcp_install_writes_all_json_targets_by_default(tmp_path, monkeypatch):
     assert (tmp_path / ".gemini" / "settings.json").exists()
     assert (tmp_path / ".qwen" / "settings.json").exists()
     assert (tmp_path / ".junie" / "mcp" / "mcp.json").exists()
+    assert (tmp_path / ".kilo" / "kilo.json").exists()
     assert claude_desktop_path.exists()
     assert (tmp_path / "fake-home" / ".config" / "devin" / "mcp_config.json").exists()
 
@@ -1613,6 +1615,107 @@ def test_mcp_install_opencode_entry_uses_command_array(tmp_path, monkeypatch):
     entry = json.loads((install_target / "opencode.json").read_text())["mcp"]["aletheore"]
     assert entry["command"] == ["aletheore", "mcp", str(install_target.resolve())]
     assert "args" not in entry
+
+
+def test_mcp_install_writes_kilo_code_target(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    install_target.mkdir()
+    _no_command_resolvable(monkeypatch, tmp_path)
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "kilo-code"])
+
+    assert result.exit_code == 0
+    config_path = install_target / ".kilo" / "kilo.json"
+    assert config_path.exists()
+    entry = json.loads(config_path.read_text(encoding="utf-8"))["mcp"]["aletheore"]
+    assert entry == {
+        "type": "local",
+        "command": ["aletheore", "mcp", str(install_target.resolve())],
+        "enabled": True,
+    }
+
+
+def test_mcp_install_kilo_code_preserves_other_settings_and_servers(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    kilo_dir = install_target / ".kilo"
+    kilo_dir.mkdir(parents=True)
+    config_path = kilo_dir / "kilo.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "theme": "dark",
+                "mcp": {"other": {"type": "local", "command": ["other-mcp"], "enabled": True}},
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    _no_command_resolvable(monkeypatch, tmp_path)
+
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "kilo-code"])
+
+    assert result.exit_code == 0
+    data = json.loads(config_path.read_text(encoding="utf-8"))
+    assert data["theme"] == "dark"
+    assert data["mcp"]["other"] == {"type": "local", "command": ["other-mcp"], "enabled": True}
+    assert data["mcp"]["aletheore"] == {
+        "type": "local",
+        "command": ["aletheore", "mcp", str(install_target.resolve())],
+        "enabled": True,
+    }
+
+
+def test_mcp_install_kilo_code_uses_existing_root_kilo_json(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    install_target.mkdir()
+    root_config = install_target / "kilo.json"
+    root_config.write_text(
+        json.dumps({"mcp": {"other": {"type": "local", "command": ["other-mcp"], "enabled": True}}}, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    _no_command_resolvable(monkeypatch, tmp_path)
+
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "kilo-code"])
+
+    assert result.exit_code == 0
+    assert not (install_target / ".kilo" / "kilo.json").exists()
+    data = json.loads(root_config.read_text(encoding="utf-8"))
+    assert data["mcp"]["other"] == {"type": "local", "command": ["other-mcp"], "enabled": True}
+    assert data["mcp"]["aletheore"] == {
+        "type": "local",
+        "command": ["aletheore", "mcp", str(install_target.resolve())],
+        "enabled": True,
+    }
+
+
+def test_mcp_install_kilo_code_leaves_jsonc_file_untouched(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    install_target.mkdir()
+    jsonc_path = install_target / "kilo.jsonc"
+    original = '// keep my comment\n{\n  "mcp": {},\n}\n'
+    jsonc_path.write_text(original, encoding="utf-8")
+    _no_command_resolvable(monkeypatch, tmp_path)
+
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "kilo-code"])
+
+    assert result.exit_code == 1
+    assert jsonc_path.read_text(encoding="utf-8") == original
+    assert not (install_target / ".kilo" / "kilo.json").exists()
+    assert '"mcp"' in result.output
+
+
+def test_mcp_install_default_run_treats_kilo_jsonc_as_non_fatal_skip(tmp_path, monkeypatch):
+    _isolate_claude_desktop_home(monkeypatch, tmp_path)
+    jsonc_path = tmp_path / "kilo.jsonc"
+    original = "// keep my comment\n{\n}\n"
+    jsonc_path.write_text(original, encoding="utf-8")
+
+    result = runner.invoke(app, ["mcp-install", str(tmp_path), "--yes"])
+
+    assert result.exit_code == 0
+    assert jsonc_path.read_text(encoding="utf-8") == original
+    assert not (tmp_path / ".kilo" / "kilo.json").exists()
+    assert '"mcp"' in result.output
 
 
 def test_mcp_install_writes_codex_cli_target(tmp_path, monkeypatch):
