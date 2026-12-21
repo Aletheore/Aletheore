@@ -564,3 +564,36 @@ security rule are eligible for case-level classification. Cases for CWEs
 outside that catalog are reported as unscorable and do not inflate false
 negatives. Without `--rules-dir`, the scorer retains the historical
 finding-level and unique-pair metrics and sets `case_level` to `null`.
+
+## Current 478-rule custom-catalog replay — PR head `fd6b4e6ef` (2026-12-21)
+
+The pinned BenchmarkJava checkout remains at `86d670ff5ef683a73ba81926c7ba69412e77d364`, with 2,740 labeled cases and the unchanged Benchmark 1.2 label file (SHA-256 `1809f6a690c6cf7dd6685df6ebe2eef8fe3ca93d19a7ca0ce45987ca4f5d78e1`). The scanner catalog at PR head `fd6b4e6ef` has 478 rule objects in 294 YAML files. The shared taint models materialized to configuration digest `84819efa28684e38c6546ba15fdb0f1bb3e98210ab4c6f6409f5980989ff29ed`. Semgrep OSS was 1.177.0, with four jobs, a 10-second per-rule timeout, a three-timeout threshold, and uncapped target size. The command targeted the full pinned repository tree; Semgrep scanned 5,689 targets and returned 2,825 findings, zero errors, zero fixpoint timeouts, and zero skipped rules. The benchmark application was not built or executed.
+
+Raw scan JSON SHA-256: `71cd1660341edfd09c62e2e8df2f477c25ac608a5d783610c56c2ca6f157531b`.
+
+| Case-level outcome | Raw custom rules | After production Java constant-branch filter |
+| --- | ---: | ---: |
+| True positives | 630 | 630 |
+| False positives | 403 | 266 |
+| False negatives | 702 | 702 |
+| True negatives | 879 | 1,016 |
+| Precision | 61.0% | 70.3% |
+| Recall | 47.3% | 47.3% |
+| Specificity | 68.6% | 79.3% |
+| F1 | 53.3% | 56.6% |
+
+The existing production filter removed the 137 same-file Java SQL findings whose tainted inputs are proven to originate only in a constant-dead branch. It preserved all 227 vulnerable CWE-89 cases and removed all 137 safe-case alerts:
+
+| CWE-89 result | Raw custom rules | After production filter |
+| --- | ---: | ---: |
+| True positives | 227 | 227 |
+| False positives | 137 | 0 |
+| False negatives | 45 | 45 |
+| True negatives | 95 | 232 |
+| Precision | 62.4% | 100.0% |
+| Recall | 83.5% | 83.5% |
+| Specificity | 40.9% | 100.0% |
+
+Filtered scan JSON SHA-256: `95f4ad6149e5dc12036cb06ed19d0ce3e4962b8d2d29c7067e4e94a0b7f35805`. Raw and filtered score JSON SHA-256 values: `0529183e0c56186a3be1d629945c17a530c23eabf6cb6172c62bce867492ba67` and `6d220a673bb4c77c8605efa3f3621fe12f58c23c114ad58f386b0394fc432795`.
+
+The score is exact-CWE, case-level coverage for the ten catalog-supported CWEs; 126 labeled cases with other CWEs are unscorable. The production filter changes only the SQL slice. This is a repeat on the same inspected, planted corpus, so it is current catalog-wide development evidence, not held-out precision evidence or promotion proof. It does not satisfy the backlog's manually reviewed sample of 50 real findings from public repositories.
