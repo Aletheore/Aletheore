@@ -336,9 +336,17 @@ def test_rust_const_literal_allowlist_remains_proven():
 
 def test_path_containment_protects_only_path_sinks():
     code = "def f(p, base):\n    if not p.is_relative_to(base):\n        return\n    run(p)\ndef run(v):\n    pass\n"
-    assert guard("python", code, "f", "run", {"p"}, "path").status == "proven"
+    path = guard("python", code, "f", "run", {"p"}, "path")
+    assert path.status == "unknown" and path.checks[0].assurance == "weak", path.to_dict()
     other = guard("python", code, "f", "run", {"p"}, "sql")
-    assert other.status == "unguarded", other.to_dict()  # contains the value, does not stop injection
+    assert other.status != "proven", other.to_dict()  # contains the value, does not stop injection
+
+
+def test_untrusted_root_and_unresolved_path_cannot_prove_path_containment():
+    code = ("def f(p, root):\n    if not p.resolve().is_relative_to(root.resolve()):\n"
+            "        return\n    run(p)\ndef run(v):\n    pass\n")
+    fact = guard("python", code, "f", "run", {"p"}, "path")
+    assert fact.status != "proven", fact.to_dict()
 
 
 def test_isnan_negation_semantics():

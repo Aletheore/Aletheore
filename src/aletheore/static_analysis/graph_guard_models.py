@@ -38,7 +38,10 @@ _PY = [
     ("isdecimal", "numeric", "recv", "strong", None),
     ("isnumeric", "numeric", "recv", "strong", None),
     ("isalnum", "charset", "recv", "strong", None),
-    ("is_relative_to", "path-containment", "recv", "strong", None),
+    # This predicate is lexical and only compares against the supplied root.
+    # Without proving both the checked path was canonicalized and the root is
+    # trusted, the guard fact alone cannot establish filesystem containment.
+    ("is_relative_to", "path-containment", "recv", "weak", None),
     ("fullmatch", "regex", "arg1", "strong", {"re"}),
     ("match", "regex", "arg1", "weak", {"re"}),
     ("search", "regex", "arg1", "weak", {"re"}),
