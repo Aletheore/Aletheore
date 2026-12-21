@@ -35,8 +35,9 @@ registry-backed scan.
 - Nest had 38 `PartialParsing` skips. They were TypeScript barrel files using
   `export type *` re-exports that the pinned Semgrep parser did not accept.
   The native JavaScript/TypeScript graph-taint parser has a byte-preserving
-  workaround for these non-runtime declarations, but it does not change
-  Semgrep's own parse coverage.
+  workaround for these non-runtime declarations. The initial Semgrep run did
+  not yet use that normalization for parser recovery; the follow-up below
+  records the updated Semgrep result.
 - Runtime scaled with repository size, but these three observations do not
   establish a safe upper bound. The outer deadline remains uncapped and the
   per-rule timeout is 20 seconds; individual timeout or parser skip evidence
@@ -44,6 +45,22 @@ registry-backed scan.
 - The local findings include performance and correctness rules as well as
   security rules. Catalog hit counts must not be marketed as security
   vulnerability counts.
+
+## Follow-up: Semgrep TypeScript parser recovery
+
+After the baseline above, the scanner was updated to retry only TypeScript
+files with `PartialParsing` errors when they contain standalone TypeScript 5
+`export type *` declarations. It stages byte-preserving normalized copies,
+maps findings back to their original paths, and deduplicates findings that
+Semgrep emitted during both the partial scan and the retry.
+
+The same Nest snapshot (`4e115d6fcd8bf742a38488be06172f7efd478c3f`) was scanned
+again with Semgrep 1.190.0. The retry completed in 540.42 seconds and returned
+450 local findings, with no TypeScript partial-parse skips. The only remaining
+skip was registry configuration unavailability (`semgrep exited 2`); the local
+catalog completed. The finding count matched the baseline, and a focused run
+with a real Semgrep binary confirmed one hit emitted before and during retry
+is returned only once.
 
 ## Reproduction
 

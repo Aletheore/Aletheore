@@ -15,6 +15,8 @@ import yaml
 
 from aletheore.subprocess_utils import command_argv
 from aletheore.static_analysis._exclusions import count_real_files, excluded_dir_names, filter_findings
+from aletheore.safe_io import read_bytes_or_none
+from aletheore.static_analysis.source_normalization import mask_typescript_type_star_exports
 
 # Matches the real, live-verified invocation from tonight's evaluation
 # (docs/audits/deterministic_scanner_evaluation.md): `--config=auto` pulls
@@ -581,7 +583,10 @@ def _semgrep_disabled() -> bool:
     return os.environ.get(_DISABLE_ENV, "").strip().lower() not in _FALSE_VALUES
 
 
-def _semgrep_command(binary: str, configs: list[str], targets: list[str], repo_path: Path) -> list[str]:
+def _semgrep_command(
+    binary: str, configs: list[str], targets: list[str], repo_path: Path,
+    project_root: Path | None = None,
+) -> list[str]:
     command = [binary]
     for config in configs:
         if config == "auto":
@@ -603,6 +608,8 @@ def _semgrep_command(binary: str, configs: list[str], targets: list[str], repo_p
     # no such constraint and should not emit usage metrics.
     if "auto" not in configs:
         command.append("--metrics=off")
+    if project_root is not None:
+        command += ["--project-root", str(project_root)]
     command += targets
     for name in excluded_dir_names(repo_path):
         command.append(f"--exclude={name}")
@@ -651,8 +658,11 @@ def _include_fixpoint_timeouts_as_errors(payload: dict) -> None:
         existing.add((path, rule_id))
 
 
-def _run_semgrep_payload(binary: str, configs: list[str], targets: list[str], repo_path: Path, timeout: int) -> tuple[dict | None, str | None]:
-    command = _semgrep_command(binary, configs, targets, repo_path)
+def _run_semgrep_payload(
+    binary: str, configs: list[str], targets: list[str], repo_path: Path, timeout: int,
+    project_root: Path | None = None,
+) -> tuple[dict | None, str | None]:
+    command = _semgrep_command(binary, configs, targets, repo_path, project_root)
     try:
         result = subprocess.run(
             command_argv(*command, cwd=repo_path),  # nosec B603 - absolute tool, validated argv; unsupported batch launchers rejected
@@ -679,6 +689,179 @@ def _run_semgrep_payload(binary: str, configs: list[str], targets: list[str], re
         return None, "semgrep produced a JSON payload with an unexpected shape"
     _include_fixpoint_timeouts_as_errors(payload)
     return payload, None
+
+
+def _semgrep_error_type(error: dict) -> str:
+    value = error.get("type")
+    if isinstance(value, list) and value:
+        value = value[0]
+    return str(value or "").casefold()
+
+
+def _semgrep_result_identity(item: dict, repo_path: Path) -> tuple | None:
+    """Return a stable identity for the same rule hit across parser retries."""
+    check_id = item.get("check_id")
+    raw_path = item.get("path")
+    start = item.get("start") or {}
+    end = item.get("end") or {}
+    if not isinstance(check_id, str) or not check_id or not isinstance(raw_path, str):
+        return None
+    if not isinstance(start, dict) or not isinstance(end, dict):
+        return None
+    start_line, start_col = start.get("line"), start.get("col")
+    end_line, end_col = end.get("line"), end.get("col")
+    if not all(type(value) is int and value >= 1 for value in (start_line, start_col, end_line, end_col)):
+        return None
+    start_offset, end_offset = start.get("offset"), end.get("offset")
+    if any(value is not None and type(value) is not int for value in (start_offset, end_offset)):
+        return None
+    extra = item.get("extra") or {}
+    if not isinstance(extra, dict):
+        extra = {}
+    return (
+        check_id,
+        _relative_path(raw_path, repo_path),
+        start_line,
+        start_col,
+        start_offset,
+        end_line,
+        end_col,
+        end_offset,
+        extra.get("message"),
+        json.dumps(extra.get("metavars"), sort_keys=True, ensure_ascii=False),
+    )
+
+
+def _retry_typescript_type_star_partials(
+    binary: str, configs: list[str], repo_path: Path, timeout: int, payload: dict,
+) -> tuple[dict, str | None]:
+    """Retry parser-skipped TypeScript files after masking only TS5 type exports.
+
+    Semgrep's parser has rejected TypeScript's non-runtime ``export type *``
+    syntax in otherwise useful files. Stage normalized copies outside the
+    repository, retain their original relative paths for rule path filters,
+    then map result paths and offsets back to the untouched source.
+    """
+    errors = payload.get("errors") or []
+    partials: list[tuple[dict, str, Path, bytes]] = []
+    root = repo_path.resolve()
+    for error in errors:
+        if not isinstance(error, dict):
+            continue
+        if _semgrep_error_type(error) != "partialparsing":
+            continue
+        raw_path = error.get("path")
+        if not isinstance(raw_path, str) or not raw_path:
+            continue
+        relative = _relative_path(raw_path, repo_path)
+        relative_path = Path(relative)
+        if relative_path.is_absolute() or ".." in relative_path.parts or relative_path.suffix.casefold() not in {".ts", ".tsx", ".mts", ".cts"}:
+            continue
+        source_path = root / relative_path
+        try:
+            if source_path.is_symlink() or not source_path.resolve().is_relative_to(root):
+                continue
+        except (OSError, RuntimeError):
+            continue
+        source = read_bytes_or_none(source_path)
+        if source is None:
+            continue
+        normalized = mask_typescript_type_star_exports(source)
+        if normalized != source:
+            partials.append((error, relative, relative_path, normalized))
+    if not partials:
+        return payload, None
+
+    result_payload = dict(payload)
+    try:
+        with tempfile.TemporaryDirectory(prefix="aletheore-semgrep-ts-normalized-") as temp_name:
+            project_root = Path(temp_name)
+            path_map: dict[str, str] = {}
+            targets: list[str] = []
+            for _error, relative, relative_path, normalized in partials:
+                staged = project_root / relative_path
+                staged.parent.mkdir(parents=True, exist_ok=True)
+                staged.write_bytes(normalized)
+                path_map[str(staged.resolve())] = relative
+                targets.append(str(staged))
+            retry, retry_error = _run_semgrep_payload(
+                binary, configs, targets, repo_path, timeout, project_root=project_root,
+            )
+            if retry is None or retry_error:
+                return result_payload, f"normalized TypeScript retry failed: {retry_error or 'no result payload'}"
+
+            retry_errors = retry.get("errors") or []
+            unresolved: set[str] = set()
+            for error in retry_errors:
+                if not isinstance(error, dict):
+                    unresolved.update(relative for _item, relative, _path, _source in partials)
+                    continue
+                raw_path = error.get("path")
+                if isinstance(raw_path, str):
+                    try:
+                        relative = path_map.get(str(Path(raw_path).resolve()))
+                    except (OSError, RuntimeError):
+                        relative = None
+                    if relative:
+                        unresolved.add(relative)
+                        error["path"] = str(root / relative)
+                else:
+                    unresolved.update(relative for _item, relative, _path, _source in partials)
+            scanned_paths = (retry.get("paths") or {}).get("scanned") or []
+            scanned = set()
+            for raw_path in scanned_paths:
+                if isinstance(raw_path, str):
+                    try:
+                        relative = path_map.get(str(Path(raw_path).resolve()))
+                    except (OSError, RuntimeError):
+                        relative = None
+                    if relative:
+                        scanned.add(relative)
+            candidates = {relative for _item, relative, _path, _source in partials}
+            recovered = candidates & scanned - unresolved
+            result_payload["errors"] = [
+                error for error in errors
+                if not (
+                    isinstance(error, dict)
+                    and _semgrep_error_type(error) == "partialparsing"
+                    and isinstance(error.get("path"), str)
+                    and _relative_path(error["path"], repo_path) in recovered
+                )
+            ] + retry_errors
+            mapped_results = []
+            for item in retry.get("results") or []:
+                if not isinstance(item, dict):
+                    continue
+                normalized_item = dict(item)
+                raw_path = normalized_item.get("path")
+                if isinstance(raw_path, str):
+                    try:
+                        relative = path_map.get(str(Path(raw_path).resolve()))
+                    except (OSError, RuntimeError):
+                        relative = None
+                    if relative is not None:
+                        normalized_item["path"] = str(root / relative)
+                mapped_results.append(normalized_item)
+            merged_results = []
+            seen_results = set()
+            for item in [*(payload.get("results") or []), *mapped_results]:
+                if not isinstance(item, dict):
+                    continue
+                identity = _semgrep_result_identity(item, repo_path)
+                if identity is not None and identity in seen_results:
+                    continue
+                if identity is not None:
+                    seen_results.add(identity)
+                merged_results.append(item)
+            result_payload["results"] = merged_results
+            paths = dict(payload.get("paths") or {})
+            original_scanned = list(paths.get("scanned") or [])
+            original_scanned.extend(str(root / relative) for relative in sorted(recovered))
+            paths["scanned"] = list(dict.fromkeys(original_scanned))
+            result_payload["paths"] = paths
+    except OSError as exc:
+        return result_payload, f"normalized TypeScript retry could not stage files: {type(exc).__name__}"
+    return result_payload, None
 
 
 def _run_incremental_semgrep(binary: str, repo_path: Path, timeout: int, plan: dict) -> tuple[dict | None, str | None]:
@@ -776,9 +959,11 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
     registry_fallback_reason = None
     if cache_plan and cache_plan["incremental"]:
         cache_plan["custom_rules_config"] = custom_rules_config
+        active_configs = ["auto", str(custom_rules_config)]
         payload, error = _run_incremental_semgrep(binary, repo_path, timeout, cache_plan)
     else:
         configs = ["auto", str(custom_rules_config)] if has_custom_rules else ["auto"]
+        active_configs = configs
         payload, error = _run_semgrep_payload(binary, configs, [str(repo_path)], repo_path, timeout)
     if error and has_custom_rules:
         # Registry rules require Semgrep's remote auto-config. In offline or
@@ -787,6 +972,7 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
         # the lost registry coverage explicitly instead of dropping every
         # Semgrep result.
         registry_error = error
+        active_configs = [str(custom_rules_config)]
         local_payload, local_error = _run_semgrep_payload(
             binary, [str(custom_rules_config)], [str(repo_path)], repo_path, timeout
         )
@@ -804,6 +990,12 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
         }
     if payload is None:
         return {"checked": False, "reason": "semgrep produced no result payload", "findings": []}
+
+    normalized_retry_reason = None
+    if has_custom_rules and custom_rules_config:
+        payload, normalized_retry_reason = _retry_typescript_type_star_partials(
+            binary, active_configs, repo_path, timeout, payload,
+        )
 
     if cache_plan is not None and has_custom_rules:
         _cache_custom_results(repo_path, cache_plan, payload, custom_rule_ids)
@@ -950,6 +1142,8 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
     skipped: list[str] = []
     if registry_fallback_reason:
         skipped.append(registry_fallback_reason)
+    if normalized_retry_reason:
+        skipped.append(normalized_retry_reason)
     if test_directory_error:
         skipped.append(f"test-directory hint scan skipped: {test_directory_error}")
     errors = payload.get("errors") or []

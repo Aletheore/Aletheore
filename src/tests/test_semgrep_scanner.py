@@ -368,6 +368,115 @@ def test_check_semgrep_preserves_rule_confidence_and_reports_partial_skips(tmp_p
     assert "PartialParsing" in result["tools_skipped"][1]
 
 
+def test_semgrep_retries_typescript_type_star_partial_and_maps_findings(tmp_path, monkeypatch):
+    from aletheore.static_analysis import semgrep_scanner
+
+    source_path = tmp_path / "packages" / "common" / "index.ts"
+    source_path.parent.mkdir(parents=True)
+    source_path.write_bytes(
+        b"export type * from './types.js';\n"
+        b"export function handler(value: string) { return value; }\n"
+    )
+    original_size = source_path.stat().st_size
+    config = tmp_path / "rules.yaml"
+    original_result = {
+        "check_id": "local.test-rule", "path": str(source_path),
+        "start": {"line": 2, "col": 3, "offset": 44},
+        "end": {"line": 2, "col": 9, "offset": 50},
+    }
+    payload = {
+        # Semgrep can emit useful findings alongside PartialParsing. Retrying
+        # must recover the file without reporting the same hit twice.
+        "results": [original_result],
+        "errors": [{"type": ["PartialParsing", []], "path": str(source_path), "message": "unsupported export"}],
+        "paths": {"scanned": [str(source_path)]},
+    }
+    calls = []
+
+    def run_payload(binary, configs, targets, repo_path, timeout, project_root=None):
+        calls.append((configs, targets, project_root))
+        assert project_root is not None
+        assert configs == [str(config)]
+        staged = Path(targets[0])
+        assert staged.relative_to(project_root).as_posix() == "packages/common/index.ts"
+        normalized = staged.read_bytes()
+        assert len(normalized) == original_size
+        assert normalized.startswith(b" " * len(b"export type * from './types.js';"))
+        return {
+            "results": [{
+                "check_id": "local.test-rule", "path": str(staged),
+                "start": {"line": 2, "col": 3, "offset": 44},
+                "end": {"line": 2, "col": 9, "offset": 50},
+            }],
+            "errors": [],
+            "paths": {"scanned": [str(staged)]},
+        }, None
+
+    monkeypatch.setattr(semgrep_scanner, "_run_semgrep_payload", run_payload)
+    retried, reason = semgrep_scanner._retry_typescript_type_star_partials(
+        "/usr/bin/semgrep", [str(config)], tmp_path, 30, payload,
+    )
+
+    assert reason is None
+    assert len(calls) == 1
+    assert retried["errors"] == []
+    assert len(retried["results"]) == 1
+    assert retried["results"][0]["check_id"] == "local.test-rule"
+    assert Path(retried["results"][0]["path"]).resolve() == source_path.resolve()
+    assert retried["results"][0]["start"] == {"line": 2, "col": 3, "offset": 44}
+    assert retried["paths"]["scanned"] == [str(source_path.resolve())]
+    assert source_path.read_bytes().startswith(b"export type *")
+
+
+def test_real_semgrep_recovers_typescript_type_star_export_with_same_line_mapping(tmp_path):
+    import shutil
+
+    from aletheore.static_analysis import semgrep_scanner
+
+    binary = shutil.which("semgrep")
+    if binary is None:
+        pytest.skip("real Semgrep is not installed")
+    source_path = tmp_path / "packages" / "common" / "index.ts"
+    source_path.parent.mkdir(parents=True)
+    source_path.write_text(
+        "export type * from './types.js';\nconsole.log('type-star-marker');\n",
+        encoding="utf-8",
+    )
+    config = tmp_path / "rules.yaml"
+    config.write_text(
+        "rules:\n"
+        "  - id: type-star-marker\n"
+        "    languages: [typescript]\n"
+        "    severity: WARNING\n"
+        "    message: marker\n"
+        "    pattern: console.log(...)\n",
+        encoding="utf-8",
+    )
+
+    payload, error = semgrep_scanner._run_semgrep_payload(
+        binary, [str(config)], [str(source_path)], tmp_path, 180,
+    )
+    assert error is None and payload is not None
+    assert any(
+        isinstance(item, dict) and semgrep_scanner._semgrep_error_type(item) == "partialparsing"
+        for item in payload.get("errors", [])
+    ), payload
+
+    recovered, retry_error = semgrep_scanner._retry_typescript_type_star_partials(
+        binary, [str(config)], tmp_path, 180, payload,
+    )
+
+    assert retry_error is None
+    assert not any(
+        isinstance(item, dict) and semgrep_scanner._semgrep_error_type(item) == "partialparsing"
+        for item in recovered.get("errors", [])
+    )
+    assert len(recovered["results"]) == 1
+    finding, = recovered["results"]
+    assert Path(finding["path"]).resolve() == source_path.resolve()
+    assert finding["start"]["line"] == 2
+
+
 def test_findings_in_conventional_test_sources_are_retained_as_collapsed_hints(tmp_path):
     from aletheore.static_analysis.semgrep_scanner import _is_test_source
 
