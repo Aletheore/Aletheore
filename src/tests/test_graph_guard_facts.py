@@ -538,6 +538,67 @@ def test_go_skipped_file_disables_panic_builtin_proof():
     assert fact.status == "unguarded", fact.to_dict()
 
 
+def test_java_system_exit_with_shadowing_class_does_not_prove_guard():
+    code = ('class A { static class System { static void exit(int value) {} } '
+            'static void f(String x) { if (!x.matches("[0-9]+")) { System.exit(1); } run(x); } '
+            'static void run(String value) {} }')
+    fact = guard("java", code, "f", "run", {"x"})
+    assert fact.status == "unguarded", fact.to_dict()
+
+
+def test_java_system_exit_with_shadowing_parameter_does_not_prove_guard():
+    code = ('class A { static class FakeSystem { void exit(int value) {} } '
+            'static void f(String x, FakeSystem System) { if (!x.matches("[0-9]+")) { System.exit(1); } run(x); } '
+            'static void run(String value) {} }')
+    fact = guard("java", code, "f", "run", {"x"})
+    assert fact.status == "unguarded", fact.to_dict()
+
+
+def test_java_imported_system_type_does_not_prove_guard():
+    code = ('import fake.System; class A { static void f(String x) { if (!x.matches("[0-9]+")) '
+            '{ System.exit(1); } run(x); } static void run(String value) {} }')
+    fact = guard("java", code, "f", "run", {"x"})
+    assert fact.status == "unguarded", fact.to_dict()
+
+
+def test_real_java_system_exit_still_stops_the_current_path():
+    code = ('class A { static void f(String x) { if (!x.matches("[0-9]+")) { System.exit(1); } run(x); } '
+            'static void run(String value) {} }')
+    fact = guard("java", code, "f", "run", {"x"})
+    assert fact.status == "proven", fact.to_dict()
+
+
+def test_csharp_environment_exit_with_shadowing_class_does_not_prove_guard():
+    code = ('using System.Text.RegularExpressions; class A { static class Environment { public static void Exit(int value) {} } '
+            'static void f(string x) { if (!Regex.IsMatch(x, @"^[0-9]+$")) { Environment.Exit(1); } run(x); } '
+            'static void run(string value) {} }')
+    fact = guard("csharp", code, "f", "run", {"x"})
+    assert fact.status == "unguarded", fact.to_dict()
+
+
+def test_csharp_environment_exit_with_shadowing_parameter_does_not_prove_guard():
+    code = ('using System.Text.RegularExpressions; class A { class FakeEnvironment { public void Exit(int value) {} } '
+            'static void f(string x, FakeEnvironment Environment) { if (!Regex.IsMatch(x, @"^[0-9]+$")) '
+            '{ Environment.Exit(1); } run(x); } static void run(string value) {} }')
+    fact = guard("csharp", code, "f", "run", {"x"})
+    assert fact.status == "unguarded", fact.to_dict()
+
+
+def test_csharp_environment_alias_does_not_prove_guard():
+    code = ('using System.Text.RegularExpressions; using Environment = Fake.Environment; class A { '
+            'static void f(string x) { if (!Regex.IsMatch(x, @"^[0-9]+$")) { Environment.Exit(1); } run(x); } '
+            'static void run(string value) {} }')
+    fact = guard("csharp", code, "f", "run", {"x"})
+    assert fact.status == "unguarded", fact.to_dict()
+
+
+def test_real_csharp_environment_exit_still_stops_the_current_path():
+    code = ('using System.Text.RegularExpressions; class A { static void f(string x) { if (!Regex.IsMatch(x, @"^[0-9]+$")) '
+            '{ Environment.Exit(1); } run(x); } static void run(string value) {} }')
+    fact = guard("csharp", code, "f", "run", {"x"})
+    assert fact.status == "proven", fact.to_dict()
+
+
 @pytest.mark.parametrize("flags", ["m", "gm", "my"])
 def test_javascript_multiline_or_stateful_regex_flags_are_not_strong_guards(flags):
     code = (f"function f(x) {{ if (!/^[0-9]+$/{flags}.test(x)) {{ return; }} run(x); }}\n"

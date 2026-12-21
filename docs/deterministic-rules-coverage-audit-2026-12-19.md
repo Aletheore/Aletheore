@@ -4230,3 +4230,13 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   uncertain imported package. The guard, graph-taint, and helper suites pass
   (**750 passed**), including an unparseable sibling-file control; Ruff and
   `git diff --check` pass.
+
+### Java and C# qualified exit calls with shadowed bindings (2026-12-22)
+
+- `System.exit()` and `Environment.Exit()` count as non-returning only when
+  their root names are not shadowed by a type, parameter, local binding, or
+  import/using alias in the analyzed file. Positive tests retain the genuine
+  platform exit behavior; shadowed classes, parameters, and aliases continue
+  to the guarded sink and therefore cannot prove a guard. Combined guard,
+  graph-taint, and helper suites pass (**758 passed**); Ruff and
+  `git diff --check` pass.

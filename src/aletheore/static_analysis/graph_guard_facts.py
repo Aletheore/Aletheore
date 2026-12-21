@@ -273,6 +273,8 @@ class GuardAnalysis:
             language == "javascript" and self._js_global_binding_is_shadowed("process")
         )
         self._go_panic_shadowed = language == "go" and self._go_builtin_binding_is_shadowed("panic")
+        self._java_system_shadowed = language == "java" and self._declared_binding_is_shadowed("System")
+        self._csharp_environment_shadowed = language == "csharp" and self._declared_binding_is_shadowed("Environment")
 
     # -- ids -------------------------------------------------------------------
 
@@ -433,6 +435,10 @@ class GuardAnalysis:
             if self.language == "javascript" and qualified == "process.exit" and self._js_process_shadowed:
                 return False
             if self.language == "go" and name == "panic" and self._go_panic_shadowed:
+                return False
+            if self.language == "java" and qualified == "System.exit" and self._java_system_shadowed:
+                return False
+            if self.language == "csharp" and qualified == "Environment.Exit" and self._csharp_environment_shadowed:
                 return False
             return name in self._exit_calls or qualified in self._exit_calls
         if call.type in {"exit_statement", "die_statement"}:
@@ -1111,6 +1117,28 @@ class GuardAnalysis:
                 alias = candidate.child_by_field_name("name")
                 if alias is not None and _text(self.source, alias) == name:
                     return True
+        return False
+
+    def _declared_binding_is_shadowed(self, name: str) -> bool:
+        """Conservatively detect a local or type declaration shadowing a qualified exit root."""
+        root = self.function.node
+        while root.parent is not None:
+            root = root.parent
+        declaration_types = {
+            "class_declaration", "interface_declaration", "enum_declaration", "struct_declaration",
+            "record_declaration", "parameter", "formal_parameter", "catch_formal_parameter",
+            "variable_declarator", "import_declaration", "using_directive",
+        }
+        for candidate in _walk(root):
+            if candidate.type not in declaration_types:
+                continue
+            if candidate.type in {"import_declaration", "using_directive"} and any(
+                item.type == "identifier" and _text(self.source, item) == name for item in _walk(candidate)
+            ):
+                return True
+            declared = candidate.child_by_field_name("name")
+            if declared is not None and _text(self.source, declared) == name:
+                return True
         return False
 
     def _regex_fact(self, call: Node, receiver: Node | None, positional: list[Node], keywords: dict, receiver_is_library: bool, spec: str = ""):
