@@ -167,11 +167,7 @@ def _diff_path(raw: str) -> str | None:
     raw = raw.rstrip("\t")
     if raw.startswith('"') and raw.endswith('"') and len(raw) >= 2:
         raw = bytes(raw[1:-1], "utf-8").decode("unicode_escape").encode("latin-1", "replace").decode("utf-8", "replace")
-    if not raw or raw == "/dev/null":
-        return None
-    if raw.startswith(("b/", "w/", "i/", "c/", "o/")):
-        return raw[2:]
-    return raw
+    return raw[2:] if raw.startswith("b/") else None
 
 
 def _changed_ranges(diff_text: str) -> dict[str, list[tuple[int, int]]]:

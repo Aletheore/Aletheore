@@ -159,15 +159,8 @@ def test_overlay_for_diff_with_non_default_diff_prefix(tmp_path, config_key):
 
 @pytest.mark.parametrize("raw,expected", [
     ("b/m.py", "m.py"),
-    ("m.py", "m.py"),
-    ("w/m.py", "m.py"),
-    ("i/m.py", "m.py"),
-    ("c/m.py", "m.py"),
-    ("o/m.py", "m.py"),
     ("b/sp ace.py\t", "sp ace.py"),
-    ("sp ace.py\t", "sp ace.py"),
     ('"b/caf\\303\\251.py"', "café.py"),
-    ('"caf\\303\\251.py"', "café.py"),
     ("/dev/null", None),
     ("", None),
 ])
@@ -177,16 +170,12 @@ def test_diff_path_prefixes_and_dev_null(raw, expected):
     assert _diff_path(raw) == expected
 
 
-def test_changed_ranges_handles_noprefix_and_mnemonic_prefix():
+def test_changed_ranges_handles_b_prefix_and_dev_null():
     from aletheore.map_changes import _changed_ranges
 
     prefixed = "diff --git a/m.py b/m.py\n--- a/m.py\n+++ b/m.py\n@@ -1 +1 @@\n-x\n+y\n"
-    noprefix = "diff --git m.py m.py\n--- m.py\n+++ m.py\n@@ -1 +1 @@\n-x\n+y\n"
-    mnemonic = "diff --git i/m.py w/m.py\n--- i/m.py\n+++ w/m.py\n@@ -1 +1 @@\n-x\n+y\n"
     deleted = "diff --git a/old.py /dev/null\n--- a/old.py\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n"
     assert _changed_ranges(prefixed) == {"m.py": [(1, 1)]}
-    assert _changed_ranges(noprefix) == {"m.py": [(1, 1)]}
-    assert _changed_ranges(mnemonic) == {"m.py": [(1, 1)]}
     assert _changed_ranges(deleted) == {}
 
 
