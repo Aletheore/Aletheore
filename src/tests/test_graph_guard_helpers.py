@@ -463,3 +463,19 @@ def test_rust_assert_eq_against_a_literal_is_an_allowlist_guard_and_assert_ne_is
     assert guard_repo("rust", {"main.rs": code}, "f", "run", {"x"}).status == "proven"
     ne = code.replace("assert_eq!", "assert_ne!")
     assert guard_repo("rust", {"main.rs": ne}, "f", "run", {"x"}).status != "proven"
+
+
+def test_a_helper_that_validates_its_argument_does_not_validate_the_value_assigned_back_to_it():
+    code = ("import re\ndef helper(x):\n    if not re.fullmatch(r'[0-9]+', x):\n        raise ValueError()\n    return x + 'a;drop'\n"
+            "def f(x):\n    x = helper(x)\n    run(x)\ndef run(v):\n    pass\n")
+    assert guard_repo("python", {"main.py": code}, "f", "run", {"x"}).status != "proven"
+    keeps = code.replace("return x + 'a;drop'", "return x")
+    assert guard_repo("python", {"main.py": keeps}, "f", "run", {"x"}).status == "proven"
+
+
+@pytest.mark.parametrize("expression", ["not(x)", "not x", "-x"])
+def test_a_negated_or_computed_value_is_not_an_alias_of_the_checked_one(expression):
+    code = ("ALLOWED = {'a', 'b'}\ndef f(x):\n    if x not in ALLOWED:\n        return\n    y = " + expression + "\n    run(y)\ndef run(v):\n    pass\n")
+    assert guard_repo("python", {"main.py": code}, "f", "run", {"y"}).status != "proven"
+    alias = code.replace(expression, "x")
+    assert guard_repo("python", {"main.py": alias}, "f", "run", {"y"}).status == "proven"

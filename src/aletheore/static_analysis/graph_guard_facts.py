@@ -95,6 +95,7 @@ _STATEMENT_ROOTS = {
     "expression_statement", "return_statement", "assignment", "local_variable_declaration", "variable_declaration",
     "let_declaration", "short_var_declaration", "assignment_statement", "property_declaration", "variable_declarator",
 }
+_REF_PREFIXES = ("&", "*", "ref ", "out ", "in ", "inout ")
 _RESULT_TESTS = {"is_ok": "ok", "is_some": "ok", "isSuccess": "ok", "is_err": "fail", "is_none": "fail", "isFailure": "fail"}
 _ASSERT_CALLS = {"assert", "assertTrue", "require", "check", "checkArgument", "checkState", "precondition", "Assert", "assert_", "debug_assert"}
 _UPPER = re.compile(r"^[A-Z][A-Z0-9_]*$")
@@ -358,6 +359,8 @@ class GuardAnalysis:
                          "postfix_expression", "as_expression", "cast_expression", "argument", "value_argument",
                          "expression_list", "equals_value_clause", "address_of_expression"} \
                 and len(node.named_children) == 1 and not self._is_not(node):
+            if node.type in {"unary_expression", "prefix_expression"} and not _text(self.source, node).lstrip().startswith(_REF_PREFIXES):
+                return None  # `-x`, `~x`, `+x` compute a new value; only reference/dereference operators keep the identity
             return self._path(node.named_children[0])
         return None
 
@@ -732,7 +735,7 @@ class GuardAnalysis:
         if node.type not in _NOT_TYPES:
             return False
         text = _text(self.source, node).lstrip()
-        return text.startswith("!") or text.startswith("not ") or node.type in {"not", "logical_not"}
+        return text.startswith("!") or bool(re.match(r"not\b", text)) or node.type in {"not", "logical_not"}
 
     @staticmethod
     def _common(left: list[CheckOccurrence], right: list[CheckOccurrence]) -> list[CheckOccurrence]:
@@ -1177,19 +1180,22 @@ class GuardAnalysis:
         return [base] if base else []
 
     def _apply_expression_effects(self, node: Node, state: _State) -> None:
-        """Assignments, conversions and by-reference escapes inside one simple statement."""
+        """Calls first, then assignments: in ``x = helper(x)`` the helper checks the old ``x``, then ``x`` is rebound."""
         for item in _walk_scope(node):
             if item.type in _LAMBDA:
                 self._escape_names_in(item, state)
+                continue
+        for item in _walk_scope(node):
+            if "call" in item.type or item.type in {"method_invocation", "invocation_expression", "function_call_expression"}:
+                self._call_effects(item, state)
+        for item in _walk_scope(node):
+            if item.type in _LAMBDA:
                 continue
             targets = self._targets_of(item)
             if targets:
                 value = self._value_of(item)
                 for target in targets:
                     self._assign(state, target, value, item)
-        for item in _walk_scope(node):
-            if "call" in item.type or item.type in {"method_invocation", "invocation_expression", "function_call_expression"}:
-                self._call_effects(item, state)
 
     def _effects_of_condition(self, cond: Node, state: _State) -> None:
         for item in _walk_scope(cond):
