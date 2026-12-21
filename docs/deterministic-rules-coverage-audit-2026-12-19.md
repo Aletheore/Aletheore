@@ -3387,3 +3387,15 @@ symbol or prove that a reachable package call triggers it.
   stays quiet. The full graph-taint suite passed (**255 passed**), Ruff passed,
   and `git diff --check` passed. This is candidate evidence, not proof of
   complete JNDI alias, wrapper, or sanitizer coverage.
+
+### Shared Python LDAP source, sanitizer, and native graph flow (2026-12-21)
+
+- The Python LDAP Semgrep rule now consumes the shared Flask, Django, and
+  FastAPI request source models plus a named `ldap.filter.escape_filter_chars`
+  sanitizer model. The native Python graph also follows a request value across
+  a resolved helper into an LDAP `search`/`search_s` filter and uses the same
+  runtime sanitizer registry for local assignments.
+- The graph reports CWE-90 and the CLI `request-input-to-ldap-injection`
+  path. Cross-file positive and escaped-value controls pass. Shared graph/model
+  tests passed (**302 passed**); the full deterministic Semgrep catalog passed
+  (**13 passed in 42.87 seconds**).

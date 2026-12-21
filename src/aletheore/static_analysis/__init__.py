@@ -531,6 +531,8 @@ def annotate_route_reachable_findings(
                             "ruby-graph-cross-file-template-injection",
                             "java-graph-cross-file-template-injection",
                         }
+                        else "request-input-to-ldap-injection"
+                        if finding.get("rule_id") == "python-graph-cross-file-ldap-injection"
                         else "request-input-to-jndi-injection"
                         if finding.get("rule_id") == "java-graph-cross-file-jndi-injection"
                         else "request-input-to-sql"

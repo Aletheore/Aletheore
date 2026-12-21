@@ -2,6 +2,7 @@ import pytest
 
 from aletheore.static_analysis.graph_taint_models import (
     is_html_sanitizer,
+    is_ldap_filter_sanitizer,
     is_numeric_sanitizer,
     is_path_containment_guard,
     is_path_sanitizer,
@@ -63,6 +64,11 @@ def test_shared_numeric_sanitizer_models_are_language_scoped(language, name, rec
 @pytest.mark.parametrize("name", ["safe_join", "secure_filename", "relative_to"])
 def test_shared_python_path_sanitizer_models(name):
     assert is_path_sanitizer("python", name)
+
+
+@pytest.mark.parametrize("name", ["escape_filter_chars", "ldap.filter.escape_filter_chars"])
+def test_shared_python_ldap_filter_sanitizer_model(name):
+    assert is_ldap_filter_sanitizer("python", name)
 
 
 def test_unknown_path_helper_is_not_a_sanitizer():

@@ -25,7 +25,10 @@ def test_high_traffic_security_rules_use_shared_source_sanitizer_models():
         "go-ldap-injection": ("go.net_http_request_fields",),
         "jvm-ldap-injection": ("java.servlet_request_fields",),
         "php-ldap-injection": ("php.web_request_fields",),
-        "python-ldap-injection": ("python.flask_request", "python.django_request"),
+        "python-ldap-injection": (
+            "python.flask_request", "python.django_request", "python.fastapi_request",
+            "python.ldap_filter_escape",
+        ),
         "ruby-ldap-injection": ("ruby.rails_request_params",),
         "java-jndi-injection": ("java.servlet_request_fields",),
         "java-xpath-injection": ("java.servlet_request_fields",),
@@ -137,7 +140,7 @@ def test_high_traffic_security_rules_use_shared_source_sanitizer_models():
             sanitizer_suffixes = {
                 "numeric_scalar", "shell_argument", "path_containment", "html_sanitizer",
                 "html_output_sanitizer", "template_html_sanitizer", "html_xml_sanitizer",
-                "html_encoder", "html_encode", "html_escape",
+                    "html_encoder", "html_encode", "html_escape", "ldap_filter_escape",
                     "mysql_sql_escape",
                 "python_member_basename", "javascript_member_basename", "go_member_basename",
                 "java_member_basename",

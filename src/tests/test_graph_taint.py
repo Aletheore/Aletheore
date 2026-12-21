@@ -1573,6 +1573,38 @@ def test_java_graph_taint_keeps_html_encoded_cross_file_writer_quiet(tmp_path):
     assert findings == []
 
 
+def test_python_graph_follows_request_input_to_cross_file_ldap_search_and_cli_flow(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'from db import find_user\ndef handler(request):\n    find_user(request.args.get("name"))\n',
+        'def find_user(value):\n    return ldap_conn.search_s("dc=example", SCOPE_SUBTREE, "(uid=" + value + ")")\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(evidence, modules, _route(), repo, build_call_graph(repo))
+    finding, = [item for item in evidence["findings"] if item["cwe"] == ["CWE-90"]]
+    assert finding["rule_id"] == "python-graph-cross-file-ldap-injection"
+    path, = [item for item in evidence["dataflow_paths"] if item["sink"]["file"] == "db.py"]
+    assert path["category"] == "request-input-to-ldap-injection"
+
+
+def test_python_graph_keeps_escaped_ldap_assertion_value_quiet(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'from db import find_user\ndef handler(request):\n    find_user(request.args.get("name"))\n',
+        'from ldap.filter import escape_filter_chars\n'
+        'def find_user(value):\n'
+        '    escaped = escape_filter_chars(value)\n'
+        '    return ldap_conn.search_s("dc=example", SCOPE_SUBTREE, "(uid=" + escaped + ")")\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert skipped == []
+    assert not any(finding["cwe"] == ["CWE-90"] for finding in findings)
+
+
 def test_java_html_encoding_does_not_hide_separate_cross_file_sql_taint(tmp_path):
     (tmp_path / "Controller.java").write_text(
         'class Controller { void handler(javax.servlet.http.HttpServletRequest request) { Db.run(org.owasp.encoder.Encode.forHtml(request.getParameter("name"))); } }\n',

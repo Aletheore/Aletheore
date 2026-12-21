@@ -88,3 +88,13 @@ def is_sql_output_sanitizer(language: str, name: str) -> bool:
     """Return whether a call writes SQL-escaped text to its output buffer."""
     models = _runtime_models().get(_language_key(language), {})
     return name.casefold() in {item.casefold() for item in models.get("sql-output-sanitizers", [])}
+
+
+def is_ldap_filter_sanitizer(language: str, name: str) -> bool:
+    """Check whether a call escapes an LDAP filter assertion value."""
+    models = _runtime_models().get(_language_key(language), {})
+    normalized = name.casefold()
+    return any(
+        normalized == item.casefold() or normalized.endswith("." + item.casefold())
+        for item in models.get("ldap-filter-sanitizers", [])
+    )

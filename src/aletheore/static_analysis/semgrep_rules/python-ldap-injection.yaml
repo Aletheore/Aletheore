@@ -9,7 +9,9 @@ rules:
       taint_source_models:
         - python.flask_request
         - python.django_request
+        - python.fastapi_request
       cwe: "CWE-90"
+      taint_sanitizer_models: [python.ldap_filter_escape]
       references:
         - https://cwe.mitre.org/data/definitions/90.html
         - https://owasp.org/www-community/attacks/LDAP_Injection
