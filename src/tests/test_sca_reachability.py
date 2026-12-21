@@ -667,7 +667,7 @@ def _composer_repo(tmp_path, source):
 def test_packagist_calls_follow_composer_psr4_and_import_aliases(tmp_path, source):
     repo = _composer_repo(tmp_path, source)
 
-    calls, skips, uncertain, recognized = _packagist_imported_packages(
+    calls, skips, uncertain, recognized, _cli = _packagist_imported_packages(
         repo, {"guzzlehttp/guzzle"}
     )
 
@@ -693,7 +693,7 @@ def test_packagist_overlapping_composer_autoload_prefixes_stay_unknown(tmp_path)
         encoding="utf-8",
     )
 
-    calls, skips, uncertain, recognized = _packagist_imported_packages(
+    calls, skips, uncertain, recognized, _cli = _packagist_imported_packages(
         tmp_path, {"vendor/one", "vendor/two"}
     )
 
@@ -714,7 +714,7 @@ def test_packagist_psr0_class_prefix_is_followed(tmp_path):
         encoding="utf-8",
     )
 
-    calls, skips, uncertain, recognized = _packagist_imported_packages(
+    calls, skips, uncertain, recognized, _cli = _packagist_imported_packages(
         tmp_path, {"legacy/pkg"}
     )
 
@@ -743,7 +743,7 @@ def test_packagist_same_alias_in_multiple_php_namespaces_stays_unknown(tmp_path)
         encoding="utf-8",
     )
 
-    calls, skips, uncertain, recognized = _packagist_imported_packages(
+    calls, skips, uncertain, recognized, _cli = _packagist_imported_packages(
         tmp_path, {"guzzlehttp/guzzle", "symfony/http-foundation"}
     )
 
@@ -769,6 +769,55 @@ def test_packagist_route_reachability_retains_advisory_finding(tmp_path):
     assert len(result["findings"]) == 1
     assert result["findings"][0]["reachability"]["status"] == "package_call_reachable"
     assert result["findings"][0]["reachability"]["calls"] == [{"path": "Handler.php", "line": 4}]
+
+
+def test_packagist_declared_composer_bin_roots_extensionless_php_script(tmp_path):
+    (tmp_path / "composer.lock").write_text(
+        '{"packages":[{"name":"guzzlehttp/guzzle","version":"7.9.0",'
+        '"autoload":{"psr-4":{"GuzzleHttp\\\\":"src/"}}}]}', encoding="utf-8"
+    )
+    (tmp_path / "composer.json").write_text('{"bin":["bin/console"]}', encoding="utf-8")
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "console").write_text(
+        '<?php\nnew \\GuzzleHttp\\Client();\n', encoding="utf-8"
+    )
+    result = {"findings": [{"ecosystem": "Packagist", "package": "guzzlehttp/guzzle", "advisory_id": "GHSA-test"}]}
+
+    annotate_sca_reachability(result, tmp_path, CallGraph())
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "package_call_reachable", reachability
+    assert reachability["calls"] == [{"path": "bin/console", "line": 2}]
+
+
+def test_packagist_composer_bin_reaches_a_resolved_php_helper(tmp_path):
+    (tmp_path / "composer.lock").write_text(
+        '{"packages":[{"name":"guzzlehttp/guzzle","version":"7.9.0",'
+        '"autoload":{"psr-4":{"GuzzleHttp\\\\":"src/"}}}]}', encoding="utf-8"
+    )
+    (tmp_path / "composer.json").write_text('{"bin":"bin/console"}', encoding="utf-8")
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "console").write_text(
+        '<?php\nfunction start() { new \\GuzzleHttp\\Client(); }\nstart();\n', encoding="utf-8"
+    )
+    result = {"findings": [{"ecosystem": "Packagist", "package": "guzzlehttp/guzzle", "advisory_id": "GHSA-test"}]}
+
+    annotate_sca_reachability(result, tmp_path, build_call_graph(tmp_path, ["php"]))
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "package_call_reachable", reachability
+    assert reachability["calls"] == [{"path": "bin/console", "line": 2}]
+
+
+@pytest.mark.parametrize("bin_path", ["../outside.php", "/bin/console", "..\\outside.php"])
+def test_packagist_composer_bin_path_cannot_escape_repository(tmp_path, bin_path):
+    repo = _composer_repo(tmp_path, "<?php\nnamespace App;\nuse GuzzleHttp\\Client;\nfunction handler() { new Client(); }\n")
+    (repo / "composer.json").write_text(json.dumps({"bin": [bin_path]}), encoding="utf-8")
+    result = {"findings": [{"ecosystem": "Packagist", "package": "guzzlehttp/guzzle", "advisory_id": "GHSA-test"}]}
+
+    annotate_sca_reachability(result, repo, CallGraph())
+
+    assert result["findings"][0]["reachability"]["status"] != "package_call_reachable"
 
 
 def test_nuget_advisory_gets_native_route_reachability_without_suppression(tmp_path):

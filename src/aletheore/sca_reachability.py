@@ -1503,7 +1503,7 @@ def _nuget_imported_packages(
 
 def _packagist_imported_packages(
     repo_path: Path, package_names: set[str]
-) -> tuple[list[dict], list[dict], set[str], set[str]]:
+) -> tuple[list[dict], list[dict], set[str], set[str], set[tuple[str, str]]]:
     """Collect PHP package calls through Composer's declared autoload maps."""
     from .scanner import graph as graph_scanner
 
@@ -1511,6 +1511,40 @@ def _packagist_imported_packages(
     package_names_folded = {name.casefold(): name for name in package_names}
     namespace_owners: dict[str, set[str]] = {}
     skips: list[dict] = []
+    cli_paths: set[str] = set()
+    manifest_path = repo_path / "composer.json"
+    if manifest_path.is_symlink():
+        skips.append({"path": "composer.json", "reason": "Composer manifest symlinks are not followed"})
+    elif manifest_path.is_file():
+        raw_manifest = read_bytes_or_none(manifest_path)
+        if raw_manifest is None:
+            skips.append({"path": "composer.json", "reason": "Composer manifest was unreadable"})
+        else:
+            try:
+                manifest = json.loads(raw_manifest.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+                skips.append({"path": "composer.json", "reason": "Composer manifest did not parse cleanly"})
+            else:
+                declared_bins = manifest.get("bin") if isinstance(manifest, dict) else None
+                targets = [declared_bins] if isinstance(declared_bins, str) else (
+                    declared_bins if isinstance(declared_bins, list) else []
+                )
+                for target in targets:
+                    if not isinstance(target, str) or "\\" in target:
+                        continue
+                    candidate = PurePosixPath(target)
+                    if candidate.is_absolute() or ".." in candidate.parts or not candidate.parts:
+                        continue
+                    target_path = repo_path.joinpath(*candidate.parts)
+                    components = [repo_path.joinpath(*candidate.parts[:index]) for index in range(1, len(candidate.parts) + 1)]
+                    if any(component.is_symlink() for component in components):
+                        skips.append({
+                            "path": candidate.as_posix(),
+                            "reason": "Composer bin paths containing symlinks are not followed",
+                        })
+                        continue
+                    if target_path.is_file():
+                        cli_paths.add(candidate.as_posix())
     if lock_path.is_file():
         raw_lock = read_bytes_or_none(lock_path)
         if raw_lock is None:
@@ -1540,6 +1574,7 @@ def _packagist_imported_packages(
     calls: list[dict] = []
     uncertain_packages: set[str] = set()
     recognized_packages: set[str] = set()
+    cli_entrypoints: set[tuple[str, str]] = set()
     files_seen = 0
 
     def packages_for_namespace(namespace: str) -> set[str]:
@@ -1557,10 +1592,11 @@ def _packagist_imported_packages(
         return matches
 
     for path in _iter_source_files(repo_path):
-        if path.suffix.casefold() not in _PHP_SOURCE_EXTENSIONS:
+        relative = path.relative_to(repo_path).as_posix()
+        is_cli_file = relative in cli_paths
+        if path.suffix.casefold() not in _PHP_SOURCE_EXTENSIONS and not is_cli_file:
             continue
         files_seen += 1
-        relative = path.relative_to(repo_path).as_posix()
         if files_seen > _MAX_SOURCE_FILES:
             skips.append({"reason": f"PHP source scan reached its {_MAX_SOURCE_FILES}-file limit"})
             break
@@ -1572,6 +1608,8 @@ def _packagist_imported_packages(
         if tree.root_node.has_error:
             skips.append({"path": relative, "reason": "PHP source did not parse cleanly"})
             continue
+        if is_cli_file:
+            cli_entrypoints.add((relative, "<module>"))
 
         aliases: dict[str, set[str]] = {}
 
@@ -1659,8 +1697,11 @@ def _packagist_imported_packages(
                 package = next(iter(matched_packages))
                 caller = caller_for(node)
                 if caller is None:
-                    uncertain_packages.add(package)
-                    continue
+                    if is_cli_file:
+                        caller = "<module>"
+                    else:
+                        uncertain_packages.add(package)
+                        continue
                 calls.append({
                     "file": relative,
                     "caller": caller,
@@ -1671,7 +1712,7 @@ def _packagist_imported_packages(
                 uncertain_packages.update(matched_packages)
             elif local_target and local_target in aliases:
                 uncertain_packages.update(aliases[local_target])
-    return calls, skips, uncertain_packages, recognized_packages
+    return calls, skips, uncertain_packages, recognized_packages, cli_entrypoints
 
 
 def _ruby_imported_packages(
@@ -2536,14 +2577,17 @@ def annotate_sca_reachability(
         packagist_names.update(
             name for name, _version, _ecosystem_name in _parse_composer_pins(repo_path)
         )
-        packagist_calls, packagist_skips, packagist_uncertain_packages, packagist_recognized_packages = (
+        (packagist_calls, packagist_skips, packagist_uncertain_packages,
+         packagist_recognized_packages, packagist_cli_entrypoints) = (
             _packagist_imported_packages(repo_path, packagist_names)
         )
         packagist_reachable, packagist_graph_reason = _reachable_import_callers(
-            call_graph, packagist_calls, endpoints or [], {"php"}, "PHP"
+            call_graph, packagist_calls, endpoints or [], {"php"}, "PHP",
+            cli_entrypoints=packagist_cli_entrypoints,
         )
     else:
-        packagist_calls, packagist_skips, packagist_uncertain_packages, packagist_recognized_packages = [], [], set(), set()
+        (packagist_calls, packagist_skips, packagist_uncertain_packages,
+         packagist_recognized_packages, packagist_cli_entrypoints) = [], [], set(), set(), set()
         packagist_reachable, packagist_graph_reason = set(), None
 
     rubygems_findings = [

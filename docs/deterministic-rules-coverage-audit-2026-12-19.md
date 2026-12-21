@@ -4034,3 +4034,12 @@ on an `@main` type. Ordinary `.target` libraries and targets with manifest
 `exclude`/`sources` lists stay unresolved because their compiled source set
 needs more manifest evaluation. Positive and safe-control cases pass with the
 SCA reachability suite (**104 passed**), Ruff F checks, and `git diff --check`.
+
+Composer/PHP reachability now roots module calls in files declared by the root
+`composer.json` `bin` field, including extensionless PHP scripts. The PHP graph
+now resolves statically named module-level calls to repository functions, so a
+declared bin can reach a dependency call through a local helper. Ordinary PHP
+files are not roots; absolute, parent-traversing, and symlinked bin paths are
+rejected. The advisory remains present. SCA reachability and PHP call-edge
+suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
+`git diff --check` clean.
