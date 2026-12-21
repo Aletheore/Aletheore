@@ -405,6 +405,7 @@
     "colour",
     "renv",
     "CRAN",
-    "Bioconductor"
+    "Bioconductor",
+    "callees"
   ]
 }
