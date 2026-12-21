@@ -13,7 +13,6 @@ from aletheore.safe_io import read_bytes_or_none
 from aletheore.scanner.graph import _iter_source_files
 
 _MAX_FILES = 2_000
-_MAX_FILE_BYTES = 1 * 1024 * 1024
 _MAX_TOTAL_BYTES = 16 * 1024 * 1024
 _MAX_GRAPHQL_TOKENS = 50_000
 _GRAMMARS = {"hcl": (Language(tshcl.language()), {".tf", ".tfvars", ".hcl"})}
@@ -66,15 +65,12 @@ def check_structured_syntax(repo_path: Path) -> dict:
         except OSError as exc:
             skipped.append(f"{relative}: could not stat structured document ({type(exc).__name__})")
             continue
-        if size > _MAX_FILE_BYTES:
-            skipped.append(f"{relative}: exceeds structured document size limit ({_MAX_FILE_BYTES} bytes)")
-            continue
         if total_bytes + size > _MAX_TOTAL_BYTES:
             skipped.append(f"{relative}: structured document scan reached its {_MAX_TOTAL_BYTES}-byte limit")
             break
-        source = read_bytes_or_none(path, max_bytes=_MAX_FILE_BYTES)
+        source = read_bytes_or_none(path)
         if source is None:
-            skipped.append(f"{relative}: could not read structured document within size limit")
+            skipped.append(f"{relative}: could not read structured document")
             continue
         scanned += 1
         total_bytes += size

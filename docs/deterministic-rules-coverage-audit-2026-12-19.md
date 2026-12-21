@@ -3096,3 +3096,11 @@ The complete graph-taint suite passes (**217 passed**); Ruff and
 The C graph suite also has positive cross-file source cases for `read`,
 `recv`, `fgets`, and `fread` flowing into `strcpy`, plus a no-external-input
 control.
+
+### Uncapped structured document size (2026-12-21)
+
+GraphQL and Terraform syntax validation no longer skips individual documents
+because they exceed 1 MiB. A valid Terraform JSON document above that size is
+parsed and counted in the scan summary. The existing total-byte and document
+count budgets remain in force. The focused structured-syntax suite passes
+(**7 passed**).
