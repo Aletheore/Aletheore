@@ -824,6 +824,28 @@ def test_a_sink_that_references_no_tainted_value_is_unknown():
     assert fact.status == "unknown"
 
 
+@pytest.mark.parametrize("macro", ["panic", "unreachable"])
+def test_rust_local_exit_macro_definition_cannot_prove_a_guard(macro):
+    code = (f"macro_rules! {macro} {{ () => {{ () }} }}\n"
+            "fn f(x: String) { if !x.is_ascii_digit() { " + macro + "!(); } run(&x); }\n"
+            "fn run(v: &String) {}\n")
+    fact = guard("rust", code, "f", "run", {"x"})
+    assert fact.status != "proven", fact.to_dict()
+
+
+def test_rust_custom_qualified_panic_macro_cannot_prove_a_guard():
+    code = ("fn f(x: String) { if !x.is_ascii_digit() { custom::panic!(); } run(&x); }\n"
+            "fn run(v: &String) {}\n")
+    fact = guard("rust", code, "f", "run", {"x"})
+    assert fact.status != "proven", fact.to_dict()
+
+
+def test_rust_builtin_exit_macro_still_proves_a_guard_without_shadowing():
+    code = ("fn f(x: String) { if !x.is_ascii_digit() { panic!(); } run(&x); }\n"
+            "fn run(v: &String) {}\n")
+    assert guard("rust", code, "f", "run", {"x"}).status == "proven"
+
+
 def test_both_branches_validating_the_same_value_guard_the_join():
     code = ("import re\ndef f(x, c):\n    if c:\n        if not re.fullmatch(r'[0-9]+', x):\n            return\n"
             "    else:\n        if not re.fullmatch(r'[0-9]+', x):\n            return\n    run(x)\ndef run(v):\n    pass\n")

@@ -273,6 +273,7 @@ class GuardAnalysis:
             language == "javascript" and self._js_global_binding_is_shadowed("process")
         )
         self._go_panic_shadowed = language == "go" and self._go_builtin_binding_is_shadowed("panic")
+        self._rust_exit_macro_shadowed = language == "rust" and self._rust_exit_macro_binding_is_shadowed()
         self._java_system_shadowed = language == "java" and self._declared_binding_is_shadowed("System")
         self._csharp_environment_shadowed = language == "csharp" and self._declared_binding_is_shadowed("Environment")
         self._python_shadowed_names = self._python_declared_bindings() if language == "python" else set()
@@ -430,7 +431,13 @@ class GuardAnalysis:
                          "macro_invocation"} or "call" in call.type:
             if call.type == "macro_invocation":
                 head = call.child_by_field_name("macro") or (call.named_children[0] if call.named_children else None)
-                name, receiver = _text(self.source, head).strip().rstrip("!"), None
+                macro_name = _text(self.source, head).strip().rstrip("!")
+                # Rust macros are path-qualified names. A project macro named
+                # panic (or custom::panic!) is not the standard terminating macro.
+                if self.language == "rust":
+                    if macro_name not in {"panic", "unreachable"} or self._rust_exit_macro_shadowed:
+                        return False
+                name, receiver = macro_name, None
             else:
                 name, receiver = self.adapter.call_parts(call, self.source)
             qualified = (_text(self.source, receiver) + "." + name) if receiver is not None else name
@@ -1125,6 +1132,26 @@ class GuardAnalysis:
             elif candidate.type == "import_spec":
                 alias = candidate.child_by_field_name("name")
                 if alias is not None and _text(self.source, alias) == name:
+                    return True
+        return False
+
+    def _rust_exit_macro_binding_is_shadowed(self) -> bool:
+        """Fail closed when Rust's terminating macros may be locally replaced/imported."""
+        root = self.function.node
+        while root.parent is not None:
+            root = root.parent
+        for candidate in _walk(root):
+            if candidate.type == "macro_definition":
+                name = candidate.child_by_field_name("name")
+                if name is None and candidate.named_children:
+                    name = candidate.named_children[0]
+                if name is not None and _text(self.source, name) in {"panic", "unreachable"}:
+                    return True
+            # Macro imports can rename an external macro into the standard
+            # spelling. Conservatively refuse those proofs until resolved.
+            elif candidate.type == "use_declaration":
+                text = _text(self.source, candidate)
+                if re.search(r"(?:^|::)(?:panic|unreachable)(?:\s+as\s+(?:panic|unreachable))?\s*;?$", text):
                     return True
         return False
 
