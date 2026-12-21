@@ -605,11 +605,12 @@ def _direct_free_parameter_summary(
     resolved_callees_by_call: dict[int, dict] | None = None,
     known_summaries: dict[tuple[str, str], tuple[tuple[int, ...], tuple[int, ...]]] | None = None,
 ) -> tuple[tuple[int, ...], tuple[int, ...]]:
-    """Summarize formal pointers freed directly or through resolved helpers.
+    """Summarize formal raw pointers or unique_ptr references released by a helper.
 
-    Direct frees must be unconditional top-level statements. Helper summaries
-    compose only through a direct formal-parameter argument. Branches, aliases,
-    unknown calls, and reassigned formals remain unresolved.
+    Direct frees and unique_ptr resets must be unconditional top-level
+    statements. Helper summaries compose only through a direct formal-parameter
+    argument. Branches, aliases, unknown calls, and reassigned formals remain
+    unresolved.
     """
     parameters = _function_parameters(function["node"], function["source"])
     body = function["node"].child_by_field_name("body")
@@ -627,6 +628,13 @@ def _direct_free_parameter_summary(
             continue
         index = parameters.index(_text(function["source"], pointer))
         events.append((call.end_byte, "free", index))
+    for call in unconditional_calls:
+        name, receiver = _c_call_parts(call, function["source"])
+        pointer = _decl_identifier(receiver) if receiver is not None else None
+        if name == "reset" and not _arguments(call) and pointer is not None:
+            parameter_name = _text(function["source"], pointer)
+            if parameter_name in _unique_ptr_reference_names(function) and parameter_name in parameters:
+                events.append((call.end_byte, "free", parameters.index(parameter_name)))
     for call in function["calls"]:
         if call.id not in unconditional_call_ids:
             continue
@@ -696,6 +704,25 @@ def _unique_ptr_names(function: dict) -> set[str]:
             name = _decl_identifier(declarator)
             if name is not None:
                 names.add(_text(source, name))
+    return names
+
+
+def _unique_ptr_reference_names(function: dict) -> set[str]:
+    """Find formal unique_ptr references whose pointee can be reset by a callee."""
+    source = function["source"]
+    fn_decl = _function_declarator(function["node"])
+    params = fn_decl.child_by_field_name("parameters") if fn_decl is not None else None
+    names = set()
+    for parameter in params.named_children if params is not None else ():
+        kind = parameter.child_by_field_name("type")
+        if kind is None or "&" not in _text(source, parameter):
+            continue
+        if not re.search(r"\bstd\s*::\s*unique_ptr\s*<", _text(source, kind)):
+            continue
+        declarator = parameter.child_by_field_name("declarator")
+        name = _decl_identifier(declarator)
+        if name is not None:
+            names.add(_text(source, name))
     return names
 
 

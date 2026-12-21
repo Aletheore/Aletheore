@@ -4168,8 +4168,10 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   tracks direct dereferences after reset and raw aliases captured by `.get()`
   before reset. A unique_ptr assigned a fresh allocation before use stays
   quiet.
-- Cross-function source coverage and call-graph-based reset summaries are not
-  added here. Shared-pointer ownership remains ambiguous and is not inferred.
-  Tests cover direct reset dereference, a stale `.get()` alias, local and
-  parameter declarations, and reassignment to a fresh allocation. The complete
-  graph-taint suite passes (**366 passed**); Ruff and `git diff --check` pass.
+- Resolved unconditional helper calls now carry the reset summary through a
+  reference parameter, including one wrapper layer. Tests cover direct reset
+  dereference, stale `.get()` aliases, local and parameter declarations,
+  helper/wrapper resets, and reassignment to a fresh allocation. Shared-pointer
+  ownership, moved unique_ptr values, and dynamic aliases remain unresolved.
+  The complete graph-taint suite passes (**367 passed**); Ruff and
+  `git diff --check` pass.

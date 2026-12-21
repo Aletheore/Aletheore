@@ -5607,6 +5607,29 @@ def test_cpp_unique_ptr_reset_candidate_is_mapped_into_cli_dataflow(tmp_path):
     assert evidence["dataflow_paths"][0]["category"] == "use-after-free"
 
 
+def test_cpp_graph_use_after_unique_ptr_reset_follows_resolved_reference_helper(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".cpp",
+        "#include <memory>\n"
+        "void reset_value(std::unique_ptr<int>& value);\n"
+        "void wrapper(std::unique_ptr<int>& value);\n"
+        "int unsafe(std::unique_ptr<int> value) { int *raw = value.get(); reset_value(value); return *raw; }\n"
+        "int unsafe_wrapped(std::unique_ptr<int> value) { int *raw = value.get(); wrapper(value); return *raw; }\n"
+        "int safe(std::unique_ptr<int> value) { reset_value(value); value = std::make_unique<int>(1); return *value; }\n",
+        "#include <memory>\n"
+        "void reset_value(std::unique_ptr<int>& value) { value.reset(); }\n"
+        "void wrapper(std::unique_ptr<int>& value) { reset_value(value); }\n",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+
+    assert skipped == []
+    uaf = [finding for finding in findings if finding["rule_id"] == "c-cpp-graph-use-after-free"]
+    assert [(finding["path"], finding["line"]) for finding in uaf] == [
+        ("main.cpp", 4), ("main.cpp", 5),
+    ]
+
+
 @pytest.mark.parametrize("suffix,language", [(".c", "c"), (".cpp", "cpp")])
 def test_c_cpp_graph_use_after_free_follows_resolved_helper_and_pointer_alias(tmp_path, suffix, language):
     repo = _c_repo(
