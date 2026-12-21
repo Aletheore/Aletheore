@@ -10,6 +10,9 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from pathlib import Path
 from xml.etree import ElementTree
 
+from defusedxml import ElementTree as DefusedElementTree
+from defusedxml.common import DefusedXmlException
+
 import yaml
 from tree_sitter import Node
 from aletheore.user_paths import user_home
@@ -1100,8 +1103,10 @@ def _parse_nuget_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     packages_config = repo_path / "packages.config"
     if packages_config.exists():
         try:
-            root = ElementTree.fromstring(packages_config.read_text(encoding="utf-8", errors="ignore"))
-        except (OSError, ElementTree.ParseError):
+            # defusedxml: packages.config comes from the scanned repository, and a DTD with nested entities
+            # there must not be expanded. The repository's other manifests move to aletheore.safe_xml in #1942.
+            root = DefusedElementTree.fromstring(packages_config.read_text(encoding="utf-8", errors="ignore"))
+        except (OSError, ElementTree.ParseError, DefusedXmlException):
             root = None
         pins = []
         if root is not None:

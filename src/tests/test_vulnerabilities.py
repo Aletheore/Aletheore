@@ -2209,3 +2209,17 @@ def test_a_package_json_with_malformed_dependency_sections_does_not_abort(tmp_pa
     assert sorted(name for name, _, _ in _parse_npm_direct_pins(tmp_path)) == ["left-pad", "ok"]
     (tmp_path / "package.json").write_text("[1, 2]")
     assert _parse_npm_direct_pins(tmp_path) == []
+
+
+def test_nuget_packages_config_with_an_entity_bomb_is_refused_not_expanded(tmp_path):
+    from aletheore.vulnerabilities import _parse_nuget_pins
+
+    bomb = (
+        '<?xml version="1.0"?>\n<!DOCTYPE lolz [<!ENTITY lol "lol"><!ENTITY lol2 "&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;">]>\n'
+        '<packages><package id="&lol2;" version="1.0.0" /></packages>\n'
+    )
+    (tmp_path / "packages.config").write_text(bomb, encoding="utf-8")
+    assert _parse_nuget_pins(tmp_path) == []
+
+    (tmp_path / "packages.config").write_text('<packages><package id="Newtonsoft.Json" version="13.0.1" /></packages>', encoding="utf-8")
+    assert ("Newtonsoft.Json", "13.0.1", "NuGet") in _parse_nuget_pins(tmp_path)
