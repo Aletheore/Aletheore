@@ -4044,6 +4044,19 @@ rejected. The advisory remains present. SCA reachability and PHP call-edge
 suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 `git diff --check` clean.
 
+### XPath injection source and sink coverage in Ruby, PHP, and C# (2026-12-21)
+
+- Added taint rules for Rails request parameters reaching Nokogiri `xpath` or
+  `at_xpath`, PHP request fields reaching `DOMXPath::query` or `evaluate`, and
+  ASP.NET request values reaching `XPathNavigator.Select`/`Evaluate` or
+  `XPathExpression.Compile`. Each rule uses the shared per-language request
+  source model and carries CWE-643 metadata.
+- Added marked unsafe fixtures and fixed-query controls. The full deterministic
+  Semgrep gate and taint-model registry checks pass (**18 passed**), including
+  the real marked-line replay; Ruff and `git diff --check` pass. This expands
+  explicit framework/API coverage and does not claim complete XPath API or
+  held-out repository coverage.
+
 ### Java and Kotlin XML external-resource settings (2026-12-21)
 
 - Extended the Java and Kotlin XML entity rules to flag explicit external DTD

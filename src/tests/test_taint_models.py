@@ -33,6 +33,9 @@ def test_high_traffic_security_rules_use_shared_source_sanitizer_models():
         "java-jndi-injection": ("java.servlet_request_fields",),
         "java-xpath-injection": ("java.servlet_request_fields",),
         "javascript-xpath-injection": ("javascript.browser_url_input",),
+        "ruby-xpath-injection": ("ruby.rails_request_params",),
+        "php-xpath-injection": ("php.web_request_fields",),
+        "csharp-xpath-injection": ("csharp.aspnet_request",),
         "path-traversal-javascript-hint": (
             "javascript.web_request_fields", "javascript.path_containment",
         ),

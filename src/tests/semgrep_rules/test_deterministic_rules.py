@@ -1341,6 +1341,9 @@ CASES = [
     ("java-xpath-injection", "xpath/unsafe.kt"),
     ("java-xpath-injection", "xpath/safe.kt"),
     ("python-xpath-injection", "xpath/unsafe.py"),
+    ("ruby-xpath-injection", "xpath/unsafe.rb"),
+    ("php-xpath-injection", "xpath/unsafe.php"),
+    ("csharp-xpath-injection", "xpath/unsafe.cs"),
     ("javascript-xpath-injection", "xpath/unsafe.js"),
     ("javascript-xpath-injection", "xpath/unsafe.ts"),
     ("jvm-ldap-injection", "ldap/unsafe.java"),
@@ -2003,7 +2006,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 479
+    assert len(rules) == 482
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")
