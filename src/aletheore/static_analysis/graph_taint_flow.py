@@ -118,6 +118,7 @@ class ReturnSummary:
     clears: tuple[str, ...] = ()
     # the function returns a new object literal: (field, parameters feeding it, fed by a request source)
     fields: tuple[tuple[str, frozenset[str], bool], ...] = ()
+    object_type: str | None = None
     # True when ``reads`` was computed, so a tainted receiver no longer taints the result by itself
     state_aware: bool = False
 
@@ -214,6 +215,10 @@ class LanguageAdapter:
     object_fields: Callable[[Node, bytes], dict[str, Node] | None] = lambda node, source: None
     # call -> {field: argument node} for constructors with no body to summarize (Kotlin ``class Box(val q: String)``)
     constructor_fields: Callable[[Node, object], dict[str, Node]] = lambda call, function: {}
+    # function -> {variable path: class name} from annotations, declarations, parameters and bound literals
+    declared_types: Callable[[object], dict[str, str]] = lambda function: {}
+    # object literal expression -> the class it builds (``Self`` and ``Box`` for ``Box { .. }``)
+    object_type: Callable[[Node, bytes], str | None] = lambda node, source: None
     # sigil in front of implicit field names (Ruby ``@q`` is field ``q``)
     field_prefix: str = ""
 
@@ -422,6 +427,7 @@ class Flow:
             fields=tuple(sorted(
                 (field, frozenset(sources_), from_source_) for field, (sources_, from_source_) in object_fields.items()
             )),
+            object_type=self._literal_type(function, returns, literal_returns),
             returns_source=returns_source,
             params=frozenset(flowing),
             source_file=function.path if returns_source else None,
@@ -479,6 +485,17 @@ class Flow:
             if target not in written and not any(w.startswith(target + ".") for w in written):
                 cleared.append(target)
         return tuple(cleared)
+
+    def _literal_type(self, function, returns, literal_returns) -> str | None:
+        found = set()
+        for index in literal_returns:
+            name = self.adapter.object_type(returns[index][0], function.source)
+            if name == "Self":
+                owner = re.split(r"\.|::", function.name)
+                name = owner[-2] if len(owner) >= 2 else None
+            if name:
+                found.add(name)
+        return next(iter(found)) if len(found) == 1 else None
 
     def _receiver_roots(self, function) -> set[str]:
         adapter = self.adapter
@@ -642,7 +659,12 @@ class CallEffects:
         """Resolve ``b.m()`` when ``b`` was built by a constructor in this function (``b = Box(...)``)."""
         flow = self.flow
         adapter = flow.adapter
-        types: dict[str, str] = {}
+        types: dict[str, str] = dict(adapter.declared_types(self.function))
+        for entry in self._entries.values():
+            if entry is not None and not entry.constructor and entry.summary.object_type:
+                variable = adapter.constructed_variable(entry.call, self.source)
+                if variable:
+                    types.setdefault(variable, entry.summary.object_type)
         for entry in self._entries.values():
             if entry is not None and entry.constructor and entry.constructed:
                 owner = re.split(r"\.|::", entry.target.name)

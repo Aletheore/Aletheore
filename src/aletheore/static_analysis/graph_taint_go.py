@@ -445,6 +445,12 @@ def _go_bindings(function: _Function) -> list[Binding]:
     found: list[Binding] = []
     for node in _walk_go_scope(body):
         kind = node.type
+        if kind == "composite_literal" and (parent := node.parent) is not None and parent.type != "composite_literal":
+            fields = _go_object_fields(node, source)
+            variable = _go_constructed_variable(node, source)
+            if fields and variable:
+                for field, value in fields.items():
+                    found.append(Binding(node.start_byte, (f"{variable}.{field}",), (value,), strong=True))
         if kind == "assignment_statement":
             left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
             if left is None or right is None:
@@ -501,6 +507,98 @@ def _go_plain_targets(function: _Function) -> frozenset[str]:
     return frozenset(names)
 
 
+def _go_literal(node):
+    """Strip ``&``/parentheses around a composite literal; None when the node is not one."""
+    while node is not None and node.type in {"unary_expression", "parenthesized_expression", "expression_list"} \
+            and len(node.named_children) == 1:
+        node = node.named_children[-1]
+    return node if node is not None and node.type == "composite_literal" else None
+
+
+def _go_object_fields(node, source: bytes):
+    literal = _go_literal(node)
+    body = literal.child_by_field_name("body") if literal is not None else None
+    if body is None:
+        return None
+    fields = {}
+    for item in body.named_children:
+        if item.type != "keyed_element" or len(item.named_children) < 2:
+            continue
+        key, value = item.named_children[0], item.named_children[-1]
+        key_node = key.named_children[0] if key.type == "literal_element" and key.named_children else key
+        value_node = value.named_children[0] if value.type == "literal_element" and value.named_children else value
+        if key_node.type in {"identifier", "field_identifier"}:
+            fields[_text(source, key_node)] = value_node
+    return fields
+
+
+def _go_constructed_variable(node, source: bytes):
+    """The variable a literal or constructor call is stored into (``b := NewBox(x)``)."""
+    current, parent = node, node.parent
+    while parent is not None and parent.type in {"unary_expression", "parenthesized_expression"}:
+        current, parent = parent, parent.parent
+    if parent is None or parent.type != "expression_list" or len(parent.named_children) != 1:
+        return None
+    statement = parent.parent
+    if statement is None:
+        return None
+    if statement.type == "var_spec":
+        name = statement.child_by_field_name("name")
+        return _text(source, name) if name is not None else None
+    if statement.type in {"short_var_declaration", "assignment_statement"} and statement.child_by_field_name("right") == parent:
+        left = statement.child_by_field_name("left")
+        if left is None or len(left.named_children) != 1:
+            return None
+        return _go_path(left.named_children[0], source)
+    return None
+
+
+def _go_type_name(node, source: bytes):
+    """``Box`` out of ``*Box``, ``pkg.Box``, ``*pkg.Box``; None for slices, maps, and the like."""
+    while node is not None and node.type in {"pointer_type", "parenthesized_type"} and node.named_children:
+        node = node.named_children[-1]
+    if node is None:
+        return None
+    if node.type == "qualified_type":
+        node = node.child_by_field_name("name")
+    return _text(source, node) if node is not None and node.type == "type_identifier" else None
+
+
+def _go_declared_types(function: _Function) -> dict[str, str]:
+    source = function.source
+    found: dict[str, str] = {}
+    receiver = function.node.child_by_field_name("receiver")
+    for holder in (receiver, function.node.child_by_field_name("parameters")):
+        for declaration in holder.named_children if holder is not None else ():
+            kind = _go_type_name(declaration.child_by_field_name("type"), source)
+            if kind:
+                for name in declaration.children_by_field_name("name"):
+                    found[_text(source, name)] = kind
+    body = function.node.child_by_field_name("body")
+    for node in _walk(body) if body is not None else ():
+        if node.type == "var_spec":
+            kind = _go_type_name(node.child_by_field_name("type"), source)
+            if kind:
+                for name in node.children_by_field_name("name"):
+                    found[_text(source, name)] = kind
+        elif node.type == "composite_literal":
+            variable = _go_constructed_variable(node, source)
+            kind = _go_type_name(node.child_by_field_name("type"), source)
+            if variable and kind:
+                found[variable] = kind
+    return found
+
+
+def _go_object_type(node, source: bytes):
+    literal = _go_literal(node)
+    return _go_type_name(literal.child_by_field_name("type"), source) if literal is not None else None
+
+
+def _go_literal_bound(node, source: bytes) -> bool:
+    literal = _go_literal(node)
+    return literal is not None and _go_constructed_variable(node, source) is not None
+
+
 _GO_ADAPTER = LanguageAdapter(
     language="go",
     walk_scope=_walk_go_scope,
@@ -513,6 +611,11 @@ _GO_ADAPTER = LanguageAdapter(
     identifier_types=frozenset({"identifier"}),
     mutators=_GO_MUTATORS,
     state_pattern=re.compile(r"(?!x)x"),
+    state_reads=True,
+    constructed_variable=_go_constructed_variable,
+    object_fields=_go_object_fields,
+    declared_types=_go_declared_types,
+    object_type=_go_object_type,
     receiver_parameters=lambda function: frozenset({name}) if (name := _go_receiver_name(function)) and name != "_" else frozenset(),
     path_of=_go_path,
     base_of=_go_base,
@@ -527,9 +630,18 @@ def _go_path_clean(node, source: bytes) -> bool:
 
 def _go_models() -> dict[str, ClassModel]:
     return {
-        "general": ClassModel("general", _go_tainted_names_at, _go_is_source, _contains_identifier_base, _go_is_sanitized),
-        "html": ClassModel("html", _go_html_tainted_names_at, _go_is_source, _contains_identifier_base, _go_is_html_sanitized),
-        "path": ClassModel("path", _go_path_tainted_names_at, _go_is_source, _contains_identifier_base, _go_path_clean),
+        "general": ClassModel(
+            "general", _go_tainted_names_at, _go_is_source, _contains_identifier_base,
+            lambda node, source: _go_is_sanitized(node, source) or _go_literal_bound(node, source),
+        ),
+        "html": ClassModel(
+            "html", _go_html_tainted_names_at, _go_is_source, _contains_identifier_base,
+            lambda node, source: _go_is_html_sanitized(node, source) or _go_literal_bound(node, source),
+        ),
+        "path": ClassModel(
+            "path", _go_path_tainted_names_at, _go_is_source, _contains_identifier_base,
+            lambda node, source: _go_path_clean(node, source) or _go_literal_bound(node, source),
+        ),
     }
 
 

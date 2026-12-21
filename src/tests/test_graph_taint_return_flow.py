@@ -1747,3 +1747,26 @@ def test_rust_factory_function_and_struct_literals_carry_fields(tmp_path):
     assert _rust_box(
         tmp_path / "d", "let b = Boxed { q: item_id, t: String::new() }; db::run(b.t);",
     ) == set()
+
+
+GO_BOX = (
+    "type Box struct { q string; t string }\n"
+    "func NewBox(v string) *Box { return &Box{q: v, t: \"items\"} }\n"
+    "func Empty() *Box { return &Box{} }\n"
+    "func (b *Box) Set(v string) { b.q = v }\nfunc (b *Box) Get() string { return b.q }\n"
+    "func (b *Box) Table() string { return b.t }\nfunc (b *Box) Reset() { b.q = \"x\" }\n"
+    "func (b *Box) With(v string) *Box { b.q = v; return b }\n"
+)
+
+
+def test_go_setter_getter_other_field_overwrite_and_builder(tmp_path):
+    assert _go(tmp_path / "a", "b := util.Empty()\n\tb.Set(itemID)\n\tdb.Run(b.Get())", GO_BOX) == {GO_SQL}
+    assert _go(tmp_path / "b", "b := util.Empty()\n\tb.Set(itemID)\n\tdb.Run(b.Table())", GO_BOX) == set()
+    assert _go(tmp_path / "c", "b := util.Empty()\n\tb.Set(itemID)\n\tb.Reset()\n\tdb.Run(b.Get())", GO_BOX) == set()
+    assert _go(tmp_path / "d", "b := util.Empty().With(itemID)\n\tdb.Run(b.Get())", GO_BOX) == {GO_SQL}
+
+
+def test_go_factory_and_composite_literal_fields(tmp_path):
+    assert _go(tmp_path / "a", "b := util.NewBox(itemID)\n\tdb.Run(b.Get())", GO_BOX) == {GO_SQL}
+    assert _go(tmp_path / "b", "b := util.NewBox(itemID)\n\tdb.Run(b.Table())", GO_BOX) == set()
+    assert _go(tmp_path / "c", "b := util.Box{}\n\tb.Set(itemID)\n\tdb.Run(b.Get())", GO_BOX) == {GO_SQL}
