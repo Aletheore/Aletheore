@@ -458,6 +458,15 @@ def test_javascript_response_and_middleware_calls_do_not_stop_the_current_functi
     assert fact.status == "unguarded", fact.to_dict()
 
 
+@pytest.mark.parametrize("stop", ["ctx.next();", "middleware.next();", "iterator.next();", "this.next();"])
+def test_arbitrary_javascript_next_methods_do_not_stop_the_current_function(stop):
+    """Only language-level control flow can end a path; `.next()` is an ordinary call."""
+    code = ("function f(x) { if (!/^[0-9]+$/.test(x)) { " + stop + " } run(x); }\n"
+            "function run(v) {}\n")
+    fact = guard("javascript", code, "f", "run", {"x"})
+    assert fact.status == "unguarded", fact.to_dict()
+
+
 def test_javascript_return_next_still_stops_the_current_path():
     code = ("function f(x) { if (!/^[0-9]+$/.test(x)) { return next(); } run(x); }\n"
             "function run(v) {}\n")
