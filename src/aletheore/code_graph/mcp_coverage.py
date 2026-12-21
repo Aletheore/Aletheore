@@ -34,6 +34,7 @@ MCP_COVERAGE: dict[str, dict] = {
     "aletheore_symbol_path": _t(_FED), "aletheore_symbol_source": _t(_FED), "aletheore_symbols": _t(_FED),
     "aletheore_verify_citations": _t(_FED), "aletheore_index": _t(_FED, "builds the search index from modules"),
     "aletheore_healthcheck": _t(_FED, "reads the whole evidence; scan state is in the index"),
+    "aletheore_dast": _t(_FED, "mapped endpoints from the evidence; probes a running app"),
     "aletheore_cluster": _t(_FED, "stored whole; the scan still computes it (step 2 moves that)"),
     "aletheore_layer_violations": _t(_FED, "stored whole; the scan still computes it (step 2 moves that)"),
     "aletheore_database": _t(_FED, "stored whole; schema tables as nodes are step 5"),
