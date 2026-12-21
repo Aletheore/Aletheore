@@ -45,10 +45,17 @@ literal (`NewBox(v)`, `Box::new(v)`) does the same through `returned_object_fiel
 class comes from a constructor, a fluent return of self, a returned literal or a declaration, and
 resolves `b.m()` to `Class.m`. A summarized method call skips the mutator-name heuristic.
 
-Known limits (these keep the conservative rule): overloaded same-name constructors, C# property
-accessors with bodies, Kotlin secondary constructors, C++ direct initialization `Box b(arg)` (not a
-call expression, so no constructor edge), cycles and unresolved callees. An unresolved method
-call on a receiver is tainted when any tracked field under that receiver is tainted.
+Constructors are matched by arity, so same-name overloads that differ in parameter count (Java,
+C#, Kotlin secondary, C++) each get their own summary; C++ declarations (`Box b(x)`, `Box b{x}`,
+`Box b;`, `Box b = Box(x)`) and member-initializer lists are constructor calls, and C++ method
+edges (`Box::get`) resolve to their definitions. C# property accessors with bodies and Kotlin
+secondary constructors are summarized like any other method.
+
+Known limits (these keep the conservative rule, which over-approximates rather than misses):
+overloaded constructors with the same parameter count (choosing one needs static types), Kotlin
+`this(...)` delegation, C++ library classes with no constructor in the repository (the whole
+object carries the argument), recursion cycles, and unresolved or dynamic callees. An unresolved
+method call on a receiver is tainted when any tracked field under that receiver is tainted.
 
 ## Conservative fallbacks (no summary)
 

@@ -1827,3 +1827,36 @@ def test_cpp_library_class_construction_still_carries_the_source(tmp_path):
     findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
     assert skipped == []
     assert C_CMD in {finding["rule_id"] for finding in findings}
+
+
+KT_SECONDARY = (
+    "class Sec { var q: String = \"\"; var t: String = \"items\"\n"
+    "  constructor(v: String) { this.q = v }\n  constructor(v: String, w: Int) { this.t = v }\n"
+    "  fun get() = q\n  fun table() = t }\n"
+)
+
+
+def test_kotlin_secondary_constructor_writes_its_fields(tmp_path):
+    assert _kotlin_box(tmp_path / "a", "val b = Sec(itemId); Db.run(b.get())", KT_SECONDARY) == {KT_SQL}
+    assert _kotlin_box(tmp_path / "b", "val b = Sec(itemId); Db.run(b.table())", KT_SECONDARY) == set()
+    assert _kotlin_box(tmp_path / "c", "val b = Sec(itemId, 1); Db.run(b.table())", KT_SECONDARY) == {KT_SQL}
+    assert _kotlin_box(tmp_path / "d", "val b = Sec(itemId, 1); Db.run(b.get())", KT_SECONDARY) == set()
+
+
+CS_PROPS = (
+    "class Props { private string _q; private string _t = \"items\";\n"
+    "  public string Q { get { return _q; } set { _q = value; } }\n"
+    "  public string T { get { return _t; } }\n}\n"
+)
+
+
+def test_csharp_property_accessors_with_bodies(tmp_path):
+    assert _csharp_box(tmp_path / "a", "var b = new Props(); b.Q = itemId; Db.Run(b.Q);", CS_PROPS) == {CS_SQL}
+    assert _csharp_box(tmp_path / "b", "var b = new Props(); b.Q = itemId; Db.Run(b.T);", CS_PROPS) == set()
+
+
+JAVA_OVER = (
+    "class Over { private String q = \"\"; private String t = \"items\";\n"
+    "  Over(String v) { this.q = v; }\n  Over(int v) { this.t = \"n\"; }\n"
+    "  String get() { return q; }\n  String table() { return t; } }\n"
+)

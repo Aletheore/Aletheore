@@ -58,19 +58,30 @@ def _kotlin_functions(repo_path: Path):
             if node.type == "class_declaration":
                 _kotlin_index_class(node, source, class_index)
         for node in _walk(root):
-            if node.type != "function_declaration":
+            if node.type not in {"function_declaration", "secondary_constructor"}:
                 continue
             if node.has_error:
                 skipped.append({"path": relative, "line": node.start_point[0] + 1, "reason": "Kotlin function did not parse cleanly for graph-taint analysis"})
                 continue
             name = node.child_by_field_name("name")
-            if name is None:
+            secondary = node.type == "secondary_constructor"
+            if name is None and not secondary:
                 continue
             owner = node.parent
             while owner is not None and owner.type not in {"class_declaration", "object_declaration", "source_file"}:
                 owner = owner.parent
-            function_name = _text(source, name)
-            if owner is not None and owner.type in {"class_declaration", "object_declaration"}:
+            if secondary:
+                owner_name = owner.child_by_field_name("name") if owner is not None else None
+                if owner_name is None:
+                    continue
+                count = sum(
+                    1 for child in node.children if child.type == "function_value_parameters"
+                    for parameter in child.named_children
+                )
+                function_name = f"{_text(source, owner_name)}.{_text(source, owner_name)}/{count}"
+            else:
+                function_name = _text(source, name)
+            if not secondary and owner is not None and owner.type in {"class_declaration", "object_declaration"}:
                 owner_name = owner.child_by_field_name("name")
                 if owner_name is not None:
                     function_name = f"{_text(source, owner_name)}.{function_name}"
@@ -81,7 +92,7 @@ def _kotlin_functions(repo_path: Path):
                     ident = next((item for item in parameter.children if item.type == "identifier"), None)
                     if ident is not None:
                         parameters.append(_text(source, ident))
-            body = next((child for child in node.children if child.type == "function_body"), None)
+            body = next((child for child in node.children if child.type == ("block" if secondary else "function_body")), None)
             scoped = tuple(_walk(body)) if body is not None else ()
             fn = _Function(
                 relative, function_name, node.start_point[0] + 1, node, source, tuple(parameters),
@@ -354,6 +365,18 @@ def _kotlin_implicit_fields(function: _Function) -> frozenset[str]:
     return frozenset(fields - shadowed)
 
 
+def _kotlin_constructor_target(call, function, by_key):
+    if call.type != "call_expression" or not call.named_children or call.named_children[0].type != "identifier":
+        return None
+    name = _text(function.source, call.named_children[0])
+    count = len(_kotlin_arguments(call))
+    matches = [
+        item for (_path, key), item in by_key.items()
+        if key.split("/", 1)[0].rsplit(".", 2)[-2:] == [name, name] and "/" in key and len(item.parameters) == count
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
 def _kotlin_constructed_variable(call, source: bytes):
     parent = call.parent
     if parent is None:
@@ -419,10 +442,13 @@ def _kotlin_call_parts(call, source: bytes):
 
 
 def _kotlin_function_body(function: _Function):
-    return next((child for child in function.node.children if child.type == "function_body"), None)
+    kind = "block" if function.node.type == "secondary_constructor" else "function_body"
+    return next((child for child in function.node.children if child.type == kind), None)
 
 
 def _kotlin_return_expressions(function: _Function):
+    if function.node.type == "secondary_constructor":
+        return []
     body = _kotlin_function_body(function)
     if body is None or not body.named_children:
         return None
@@ -542,6 +568,7 @@ _KOTLIN_ADAPTER = LanguageAdapter(
     state_reads=True,
     implicit_fields=_kotlin_implicit_fields,
     constructed_variable=_kotlin_constructed_variable,
+    constructor_target=_kotlin_constructor_target,
     constructor_fields=_kotlin_constructor_fields,
     path_of=_kotlin_path,
     base_of=_kotlin_base,
