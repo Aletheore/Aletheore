@@ -4884,6 +4884,75 @@ def test_c_cpp_graph_taint_follows_cgi_input_to_html_response(tmp_path, suffix, 
 
 
 @pytest.mark.parametrize(
+    ("suffix", "language", "header", "source"),
+    [
+        (
+            ".c", "c", "#include <stdlib.h>",
+            'MHD_lookup_connection_value(connection, MHD_GET_ARGUMENT_KIND, "q")',
+        ),
+        (
+            ".cpp", "cpp", "#include <string>",
+            'request.url_params.get("q")',
+        ),
+    ],
+)
+def test_c_cpp_graph_taint_follows_http_request_sources_to_html_response(
+    tmp_path, suffix, language, header, source,
+):
+    repo = _c_repo(
+        tmp_path, suffix,
+        f'{header}\nvoid emit(const char *);\n'
+        f'void handler(struct MHD_Connection *connection) {{ const char *value = {source}; emit(value); }}\n'
+        if language == "c" else
+        f'{header}\nvoid emit(const char *);\n'
+        f'void handler(const Request &request) {{ auto value = {source}; emit(value); }}\n',
+        '#include <stdio.h>\nvoid emit(const char *value) { '
+        'printf("Content-Type: text/html\\r\\n\\r\\n%s", value); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "c-cpp-graph-cross-file-xss"]
+    assert finding["cwe"] == ["CWE-79"]
+    assert finding["flow_source"]["file"] == f"main{suffix}"
+
+
+@pytest.mark.parametrize(
+    ("suffix", "language", "header", "signature", "source"),
+    [
+        (
+            ".c", "c", "#include <stdlib.h>",
+            "void handler(struct MHD_Connection *connection)",
+            'MHD_lookup_connection_value(connection, MHD_GET_ARGUMENT_KIND, "q")',
+        ),
+        (
+            ".cpp", "cpp", "#include <string>",
+            "void handler(const Request &request)",
+            'request.url_params.get("q")',
+        ),
+    ],
+)
+def test_c_cpp_graph_taint_respects_encoded_http_sources_before_cross_file_call(
+    tmp_path, suffix, language, header, signature, source,
+):
+    repo = _c_repo(
+        tmp_path, suffix,
+        f'{header}\n#include <libxml/HTMLparser.h>\nvoid emit(const char *);\n'
+        f'{signature} {{ const char *value = {source}; '
+        'const xmlChar *safe = xmlEncodeSpecialChars(NULL, (const xmlChar *)value); '
+        'emit((const char *)safe); }\n',
+        '#include <stdio.h>\nvoid emit(const char *value) { '
+        'printf("Content-Type: text/html\\r\\n\\r\\n%s", value); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert skipped == []
+    assert not any(item["rule_id"] == "c-cpp-graph-cross-file-xss" for item in findings)
+
+
+@pytest.mark.parametrize(
     ("suffix", "language", "read", "printf"),
     [
         (".c", "c", 'getenv("QUERY_STRING")', "printf"),

@@ -1163,6 +1163,13 @@ def _c_cpp_html_candidates(
     states_seen: set[tuple[str, str, frozenset[str], str, int | None]] = set()
     for root in unique.values():
         seeds, source_line = _source_buffers(root)
+        if source_line is None:
+            modeled_sources = [
+                call for call in root["calls"]
+                if _is_external_source(_text(root["source"], call))
+            ]
+            if modeled_sources:
+                source_line = min(call.start_point[0] + 1 for call in modeled_sources)
         returned = flow.returned_sources(root["fn"])
         if not seeds and source_line is None:
             if not returned:

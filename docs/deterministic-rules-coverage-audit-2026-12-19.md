@@ -3913,7 +3913,9 @@ symbol or prove that a reachable package call triggers it.
   evidence and maps them into CLI `dataflow_paths`.
 - The shared C/C++ sanitizer model recognizes `xmlEncodeSpecialChars`.
   Controls cover encoding inside the response helper and before a cross-file
-  call; a raw cross-file response is reported for both C and C++.
+  call. Source roots include CGI environment values and modeled HTTP accessors
+  such as libmicrohttpd and Crow URL parameters; a raw cross-file response is
+  reported for both C and C++.
 - The focused C/C++ XSS, shared sanitizer-model, return-export, and CLI mapping
   checks pass. This is intentionally limited to the existing CGI response
   contract; it does not claim general C/C++ HTML sink coverage or held-out
