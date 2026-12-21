@@ -459,7 +459,7 @@ _COMMAND_SUMMARIES = [
     ("diff", "compare two evidence snapshots"),
     ("verify", "check a report's file:line citations against a repo's evidence"),
     ("mcp", "run an MCP server so an agent can query a repo directly"),
-    ("mcp-install", "write MCP client config for Claude Code, Cursor, VS Code, Kiro, Opencode, Antigravity, Roo Code, Zed, Gemini CLI, Codex CLI, Claude Desktop, or Windsurf"),
+    ("mcp-install", "write MCP client config for Claude Code, Cursor, VS Code, Kiro, Opencode, Antigravity, Roo Code, Zed, Gemini CLI, Qwen Code, Codex CLI, Claude Desktop, or Windsurf"),
     ("dashboard", "a live local web UI over the same evidence"),
     ("healthcheck", "GET-only live check of mapped API endpoints"),
     ("ingest-traces", "map OpenTelemetry trace files onto endpoints and symbols"),

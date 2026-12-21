@@ -559,6 +559,7 @@ def test_mcp_client_configs_cover_the_eight_json_targets():
         "roo",
         "zed",
         "gemini-cli",
+        "qwen-code",
     }
 
 
