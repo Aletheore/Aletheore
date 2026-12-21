@@ -474,6 +474,22 @@ def test_javascript_return_next_still_stops_the_current_path():
     assert fact.status == "proven", fact.to_dict()
 
 
+def test_javascript_global_process_exit_stops_the_current_path():
+    code = ("function f(x) { if (!/^[0-9]+$/.test(x)) { process.exit(1); } run(x); }\n"
+            "function run(v) {}\n")
+    fact = guard("javascript", code, "f", "run", {"x"})
+    assert fact.status == "proven", fact.to_dict()
+
+
+@pytest.mark.parametrize("shadow", [
+    "function f(x, process) { if (!/^[0-9]+$/.test(x)) { process.exit(1); } run(x); }",
+    "function f(x) { const process = { exit() {} }; if (!/^[0-9]+$/.test(x)) { process.exit(1); } run(x); }",
+])
+def test_javascript_shadowed_process_exit_does_not_stop_the_current_path(shadow):
+    fact = guard("javascript", shadow + "\nfunction run(v) {}\n", "f", "run", {"x"})
+    assert fact.status == "unguarded", fact.to_dict()
+
+
 @pytest.mark.parametrize("flags", ["m", "gm", "my"])
 def test_javascript_multiline_or_stateful_regex_flags_are_not_strong_guards(flags):
     code = (f"function f(x) {{ if (!/^[0-9]+$/{flags}.test(x)) {{ return; }} run(x); }}\n"

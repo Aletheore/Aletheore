@@ -269,6 +269,9 @@ class GuardAnalysis:
         self._js_isnan_shadowed = (
             language == "javascript" and self._js_global_binding_is_shadowed("isNaN")
         )
+        self._js_process_shadowed = (
+            language == "javascript" and self._js_global_binding_is_shadowed("process")
+        )
 
     # -- ids -------------------------------------------------------------------
 
@@ -426,6 +429,8 @@ class GuardAnalysis:
             else:
                 name, receiver = self.adapter.call_parts(call, self.source)
             qualified = (_text(self.source, receiver) + "." + name) if receiver is not None else name
+            if self.language == "javascript" and qualified == "process.exit" and self._js_process_shadowed:
+                return False
             return name in self._exit_calls or qualified in self._exit_calls
         if call.type in {"exit_statement", "die_statement"}:
             return True
