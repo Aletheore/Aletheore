@@ -2704,7 +2704,9 @@ def test_server_instructions_tell_agents_to_search_hallbook_before_specialist_ta
 # aletheore_http_clients adds the paged HTTP evidence query, 51 in all: 29,447 measured.
 # The environment-variables and http-clients targets are now described: 29,541 plus the longest wording change.
 # aletheore_explain (one symbol from the code graph index) adds one more tool, 52 in all: 29,887 characters measured.
-FULL_PROFILE_DEFINITION_CHAR_BUDGET = 29_900
+# The full profile now also includes the permission-gated DAST tool and its
+# bounded target/request parameters.
+FULL_PROFILE_DEFINITION_CHAR_BUDGET = 32_000
 
 
 async def _full_profile_tools(tmp_path):
@@ -2795,6 +2797,7 @@ EXEMPT_TOOLS: dict[str, str] = {
     "aletheore_add_custom_skill": "mutating write tool, not a target lookup",
     "aletheore_changes": "repo-wide git diff summary without a target parameter",
     "aletheore_database": "repo-wide database summary without a target parameter",
+    "aletheore_dast": "bounded live HTTP scan against an explicitly supplied authorized base URL",
     "aletheore_dead_code": "repo-wide dead code summary without a target parameter",
     "aletheore_endpoints": "repo-wide endpoint list without a target parameter",
     "aletheore_error_handling": "repo-wide error handling summary without a target parameter",

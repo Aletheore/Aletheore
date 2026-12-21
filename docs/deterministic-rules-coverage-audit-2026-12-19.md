@@ -3791,3 +3791,13 @@ symbol or prove that a reachable package call triggers it.
   lockfile suite, including the controls, passes (**52 passed**); the combined
   dependency lockfile and vulnerability suites pass (**186 passed**). Ruff and
   `git diff --check` pass.
+
+### Keep DAST MCP coverage explicit (2026-12-21)
+
+- Added the bounded DAST tool to the MCP evidence-coverage map as an
+  evidence-backed operation: it reads mapped endpoints, sends authorized live
+  HTTP requests, and saves a report. It is listed as a network operation in
+  the tool inventory instead of the offline unknown-target lookup sweep.
+- The MCP definition budget now includes the permission-gated DAST tool and
+  its request bounds. MCP coverage, inventory, profile budget, and DAST
+  authorization/report tests pass (**8 passed**).
