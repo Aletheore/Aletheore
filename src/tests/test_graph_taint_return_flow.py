@@ -1669,3 +1669,37 @@ def test_js_class_setter_getter_other_field_overwrite_and_builder(tmp_path):
 def test_js_constructor_stores_its_argument_in_the_object(tmp_path):
     assert _js_box(tmp_path / "a", "const b = new Box(req.query.id); runQuery(b.get());") == {JS_SQL}
     assert _js_box(tmp_path / "b", "const b = new Box(req.query.id); runQuery(b.table());") == set()
+
+
+RB_BOX = (
+    "class Box\n  attr_accessor :a\n  def initialize(v = nil)\n    @q = v\n    @t = 'items'\n  end\n"
+    "  def set(v)\n    @q = v\n  end\n  def get\n    @q\n  end\n  def table\n    @t\n  end\n"
+    "  def with(v)\n    @q = v\n    self\n  end\n  def reset\n    @q = 'x'\n  end\nend\n"
+)
+
+
+def _ruby_box(tmp_path: Path, body: str) -> set[str]:
+    repo = _write(tmp_path, {
+        "controller.rb": f"class Controller\n  def handler(item_id)\n    {body}\n  end\nend\n",
+        "box.rb": RB_BOX,
+        "db.rb": RB_DB,
+    })
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/items/{item_id}"}],
+    )
+    assert skipped == []
+    return {finding["rule_id"] for finding in findings}
+
+
+def test_ruby_instance_variable_setter_getter_other_field_overwrite_and_builder(tmp_path):
+    assert _ruby_box(tmp_path / "a", "b = Box.new\n    b.set(item_id)\n    Db.run(b.get)") == {RB_SQL}
+    assert _ruby_box(tmp_path / "b", "b = Box.new\n    b.set(item_id)\n    Db.run(b.table)") == set()
+    assert _ruby_box(tmp_path / "c", "b = Box.new\n    b.set(item_id)\n    b.reset\n    Db.run(b.get)") == set()
+    assert _ruby_box(tmp_path / "d", "b = Box.new.with(item_id)\n    Db.run(b.get)") == {RB_SQL}
+
+
+def test_ruby_initialize_and_attribute_accessors(tmp_path):
+    assert _ruby_box(tmp_path / "a", "b = Box.new(item_id)\n    Db.run(b.get)") == {RB_SQL}
+    assert _ruby_box(tmp_path / "b", "b = Box.new(item_id)\n    Db.run(b.table)") == set()
+    assert _ruby_box(tmp_path / "c", "b = Box.new\n    b.a = item_id\n    Db.run(b.a)") == {RB_SQL}

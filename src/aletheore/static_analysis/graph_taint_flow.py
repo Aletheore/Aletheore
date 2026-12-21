@@ -206,6 +206,8 @@ class LanguageAdapter:
     constructed_variable: Callable[[Node, bytes], str | None] = lambda call, source: None
     # call -> {field: argument node} for constructors with no body to summarize (Kotlin ``class Box(val q: String)``)
     constructor_fields: Callable[[Node, object], dict[str, Node]] = lambda call, function: {}
+    # sigil in front of implicit field names (Ruby ``@q`` is field ``q``)
+    field_prefix: str = ""
 
 
 def _text(source: bytes, node: Node | None) -> str:
@@ -446,7 +448,7 @@ class Flow:
         state_root = self._state_root(function)
         cleared = []
         for name in sorted(candidates - remaining):
-            target = f"{state_root}.{name}" if name in implicit and state_root else name
+            target = f"{state_root}.{name.removeprefix(adapter.field_prefix)}" if name in implicit and state_root else name
             if target not in written and not any(w.startswith(target + ".") for w in written):
                 cleared.append(target)
         return tuple(cleared)
@@ -486,7 +488,7 @@ class Flow:
                             if node.type in adapter.path_types:
                                 continue
                         elif root in implicit:
-                            candidates["." + path] = path
+                            candidates["." + path.removeprefix(adapter.field_prefix)] = path
                             if node.type in adapter.path_types:
                                 continue
                 stack.extend(node.named_children)
@@ -511,7 +513,7 @@ class Flow:
             if path_root(name) in roots and name not in rebound:
                 collected.setdefault(name, (set(), True))
             elif state_root is not None and path_root(name) in implicit and path_root(name) not in function.parameters:
-                collected.setdefault(f"{state_root}.{name}", (set(), True))
+                collected.setdefault(f"{state_root}.{name.removeprefix(adapter.field_prefix)}", (set(), True))
         for parameter in parameters:
             names = model.names_at(function, {parameter}, end, fx)
             for name in names:
@@ -520,7 +522,7 @@ class Flow:
                     sources, from_source = collected.get(name, (set(), False))
                     collected[name] = (sources | {parameter}, from_source)
                 elif state_root is not None and root in implicit and root not in function.parameters:
-                    target = f"{state_root}.{name}"
+                    target = f"{state_root}.{name.removeprefix(adapter.field_prefix)}"
                     sources, from_source = collected.get(target, (set(), False))
                     collected[target] = (sources | {parameter}, from_source)
         return tuple(sorted(
@@ -711,18 +713,19 @@ class CallEffects:
 
     def _unresolved_call_reads(self, member: Node, source: bytes, names: set[str]) -> bool:
         """``a.b.method(...)`` with an unresolved method may read any field stored under ``a.b``."""
-        call = member.parent
-        if call is None or (call.start_byte, call.end_byte) in self.entries():
-            return False
-        if all(item.start_byte != call.start_byte or item.end_byte != call.end_byte for item in self.function.calls):
-            return False
-        receiver = self.flow.adapter.call_parts(call, source)[1]
-        if receiver is None or receiver.start_byte != member.start_byte:
-            return False
-        path = self.flow._path(receiver, source)
-        if not path:
-            return False
-        return any(name == path or name.startswith(path + ".") or path.startswith(name + ".") for name in names)
+        adapter = self.flow.adapter
+        calls = {(item.start_byte, item.end_byte) for item in self.function.calls}
+        entries = self.entries()
+        for call in (member.parent, member):
+            if call is None or (call.start_byte, call.end_byte) not in calls or (call.start_byte, call.end_byte) in entries:
+                continue
+            receiver = adapter.call_parts(call, source)[1]
+            if receiver is None or (call is member.parent and receiver.start_byte != member.start_byte):
+                continue
+            path = self.flow._path(receiver, source)
+            if path and any(name == path or name.startswith(path + ".") or path.startswith(name + ".") for name in names):
+                return True
+        return False
 
     def _caller_targets(self, entry: _Entry, target: str) -> list[tuple[str, None]]:
         """Caller-side names for a callee path rooted at a parameter or the receiver."""
@@ -758,8 +761,9 @@ class CallEffects:
                 return []
             found = [(caller_root + suffix, None)]
             head = suffix[1:].split(".", 1)[0] if suffix.startswith(".") else ""
-            if head and head in flow.implicit(self.function):
-                found.append((suffix[1:], None))
+            prefix = adapter.field_prefix
+            if head and prefix + head in flow.implicit(self.function):
+                found.append((prefix + suffix[1:], None))
             return found
         return []
 
@@ -798,9 +802,10 @@ class CallEffects:
         if self._reads_hit(root, summary.reads, names):
             return True
         implicit = flow.implicit(self.function)
+        prefix = flow.adapter.field_prefix
         return any(
-            key.startswith(".") and key[1:].split(".", 1)[0] in implicit
-            and any(name == key[1:] or name.startswith(key[1:] + ".") for name in names)
+            key.startswith(".") and prefix + key[1:].split(".", 1)[0] in implicit
+            and any(name == prefix + key[1:] or name.startswith(prefix + key[1:] + ".") for name in names)
             for key in summary.reads
         )
 

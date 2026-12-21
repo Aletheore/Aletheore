@@ -324,7 +324,21 @@ _RUBY_MUTATORS = frozenset({
     "push", "append", "add", "concat", "merge!", "update", "store", "insert", "unshift", "prepend", "set",
     "replace", "<<",
 })
-_ruby_path = make_path_of({"instance_variable"}, {"identifier", "instance_variable", "self"})
+_ruby_simple_path = make_path_of({"instance_variable"}, {"identifier", "instance_variable", "self"})
+
+
+def _ruby_path(node, source: bytes):
+    """``@q``, ``box``, and zero-argument attribute reads such as ``box.q`` (attr_reader style)."""
+    if node.type != "call":
+        return _ruby_simple_path(node, source)
+    receiver = node.child_by_field_name("receiver")
+    method = node.child_by_field_name("method")
+    if receiver is None or method is None or node.child_by_field_name("arguments") is not None \
+            or node.child_by_field_name("block") is not None:
+        return None
+    head = _ruby_path(receiver, source)
+    return f"{head}.{_text(source, method)}" if head else None
+
 _ruby_base = make_base_of(
     {"identifier", "instance_variable", "self"},
     {"element_reference": "object", "call": "receiver", "parenthesized_statements": None, "argument_list": None},
@@ -400,6 +414,10 @@ def _ruby_store_targets(left, source: bytes) -> list[tuple[str, bool]]:
         return [(_text(source, left), False)]
     if left.type == "instance_variable":
         return [(_text(source, left), True)]
+    if left.type == "call":
+        path = _ruby_path(left, source)
+        if path is not None:
+            return [(path, True)]
     base = _ruby_base(left, source)
     if base and left.type in {"element_reference", "call"}:
         return [(base, False)]
@@ -452,6 +470,40 @@ def _ruby_bindings(function: _Function) -> list[Binding]:
     return found
 
 
+_RUBY_CLASS_TYPES = {"class", "module"}
+
+
+def _ruby_implicit_fields(function: _Function) -> frozenset[str]:
+    owner = function.node.parent
+    while owner is not None and owner.type not in _RUBY_CLASS_TYPES:
+        owner = owner.parent
+    if owner is None or function.node.type == "singleton_method":
+        return frozenset()
+    return frozenset(_text(function.source, node) for node in _walk(owner) if node.type == "instance_variable")
+
+
+def _ruby_constructor_target(call, function, by_key):
+    method = call.child_by_field_name("method")
+    receiver = call.child_by_field_name("receiver")
+    if call.type != "call" or method is None or receiver is None or _text(function.source, method) != "new":
+        return None
+    name = _text(function.source, receiver).rsplit("::", 1)[-1]
+    count = len(_ruby_arguments(call))
+    matches = [
+        item for (_path, key), item in by_key.items()
+        if key.rsplit(".", 2)[-2:] == [name, "initialize"] and len(item.parameters) >= count
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _ruby_constructed_variable(call, source: bytes):
+    parent = call.parent
+    if parent is not None and parent.type == "assignment" and parent.child_by_field_name("right") == call:
+        left = parent.child_by_field_name("left")
+        return _ruby_path(left, source) if left is not None else None
+    return None
+
+
 def _ruby_plain_targets(function: _Function) -> frozenset[str]:
     return frozenset(
         _text(function.source, left)
@@ -476,11 +528,16 @@ _RUBY_ADAPTER = LanguageAdapter(
     edge_call=lambda function, edge: _ruby_edge_call(function, edge),
     bindings=_ruby_bindings,
     call_parts=_ruby_call_parts,
-    path_types=frozenset({"instance_variable"}),
+    path_types=frozenset({"instance_variable", "call"}),
     identifier_types=frozenset({"identifier", "instance_variable"}),
     mutators=_RUBY_MUTATORS,
     state_pattern=re.compile(r"@\w+|\bself\b"),
     this_names=frozenset({"self"}),
+    state_reads=True,
+    implicit_fields=_ruby_implicit_fields,
+    field_prefix="@",
+    constructor_target=_ruby_constructor_target,
+    constructed_variable=_ruby_constructed_variable,
     path_of=_ruby_path,
     base_of=_ruby_base,
     resolve_target=_ruby_resolve,
