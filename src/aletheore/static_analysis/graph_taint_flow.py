@@ -577,7 +577,12 @@ class CallEffects:
                 del self._entries[key]
                 self._entries[key] = None  # type: ignore[assignment]
                 continue
-            self._entries[key] = _Entry(call, target, summary, flow.bind(self.function, call, target))
+            built = flow.adapter.constructor_target(call, self.function, flow.by_key) is target
+            self._entries[key] = _Entry(
+                call, target, summary, flow.bind(self.function, call, target),
+                constructor=built,
+                constructed=flow.adapter.constructed_variable(call, self.source) if built else None,
+            )
         adapter = flow.adapter
         for call in self.function.calls:
             key = (call.start_byte, call.end_byte)
@@ -593,8 +598,40 @@ class CallEffects:
                 call, target, summary, flow.bind(self.function, call, target),
                 constructor=True, constructed=adapter.constructed_variable(call, self.source),
             )
+        self._resolve_typed_receivers()
         self._entries = {key: value for key, value in self._entries.items() if value is not None}
         return self._entries
+
+    def _resolve_typed_receivers(self) -> None:
+        """Resolve ``b.m()`` when ``b`` was built by a constructor in this function (``b = Box(...)``)."""
+        flow = self.flow
+        adapter = flow.adapter
+        types: dict[str, str] = {}
+        for entry in self._entries.values():
+            if entry is not None and entry.constructor and entry.constructed:
+                owner = re.split(r"\.|::", entry.target.name)
+                if len(owner) >= 2:
+                    types[entry.constructed] = owner[-2]
+        if not types:
+            return
+        for call in self.function.calls:
+            key = (call.start_byte, call.end_byte)
+            if key in self._entries:
+                continue
+            name, receiver = adapter.call_parts(call, self.source)
+            path = flow._path(receiver, self.source) if receiver is not None else None
+            owner = types.get(path or "")
+            if not name or owner is None:
+                continue
+            matches = [
+                item for (_file, qualified), item in flow.by_key.items()
+                if re.split(r"\.|::", qualified)[-2:] == [owner, name]
+            ]
+            if len(matches) != 1:
+                continue
+            summary = flow.summary(matches[0], self.model)
+            if summary is not None:
+                self._entries[key] = _Entry(call, matches[0], summary, flow.bind(self.function, call, matches[0]))
 
     # -- flow queries -----------------------------------------------------------
 
@@ -648,6 +685,21 @@ class CallEffects:
                 if argument is not None and self.flows(argument, names):
                     return True
         return False
+
+    def _unresolved_call_reads(self, member: Node, source: bytes, names: set[str]) -> bool:
+        """``a.b.method(...)`` with an unresolved method may read any field stored under ``a.b``."""
+        call = member.parent
+        if call is None or (call.start_byte, call.end_byte) in self.entries():
+            return False
+        if all(item.start_byte != call.start_byte or item.end_byte != call.end_byte for item in self.function.calls):
+            return False
+        receiver = self.flow.adapter.call_parts(call, source)[1]
+        if receiver is None or receiver.start_byte != member.start_byte:
+            return False
+        path = self.flow._path(receiver, source)
+        if not path:
+            return False
+        return any(name == path or name.startswith(path + ".") or path.startswith(name + ".") for name in names)
 
     def _caller_targets(self, entry: _Entry, target: str) -> list[tuple[str, None]]:
         """Caller-side names for a callee path rooted at a parameter or the receiver."""
@@ -745,6 +797,8 @@ class CallEffects:
                     for name in paths:
                         if text == name or text.startswith(name + "."):
                             return True
+                    if self._unresolved_call_reads(current, source, names):
+                        return True
                     stack.extend(child for child in current.named_children if child.type in adapter.path_types)
                     continue
             elif current.type in adapter.identifier_types and _text(source, current) in bases:

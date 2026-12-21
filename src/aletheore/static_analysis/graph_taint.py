@@ -852,6 +852,22 @@ def _py_receiver_parameters(function: _Function) -> frozenset[str]:
     return frozenset({first}) if first in {"self", "cls"} else frozenset()
 
 
+def _py_constructor_target(call: Node, function, by_key):
+    name, _receiver = _py_call_parts(call, function.source)
+    if not name or not name[:1].isupper():
+        return None
+    matches = [item for (_path, key), item in by_key.items() if key.rsplit(".", 2)[-2:] == [name, "__init__"]]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _py_constructed_variable(call: Node, source: bytes):
+    parent = call.parent
+    if parent is not None and parent.type == "assignment" and parent.child_by_field_name("right") == call:
+        left = parent.child_by_field_name("left")
+        return _py_path(left, source) if left is not None else None
+    return None
+
+
 _PYTHON_ADAPTER = LanguageAdapter(
     language="python",
     walk_scope=_walk_scope,
@@ -867,6 +883,8 @@ _PYTHON_ADAPTER = LanguageAdapter(
     this_names=frozenset({"self", "cls"}),
     receiver_parameters=_py_receiver_parameters,
     state_reads=True,
+    constructor_target=_py_constructor_target,
+    constructed_variable=_py_constructed_variable,
     path_of=_py_path,
     base_of=_py_base,
     plain_targets=lambda function: frozenset(

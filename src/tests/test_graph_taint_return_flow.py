@@ -1475,3 +1475,26 @@ def test_java_unqualified_call_inside_the_class_uses_its_own_fields(tmp_path):
     )
     rules = _java_box(tmp_path, 'Box b = new Box(); Db.run(b.viaSelf(request.getParameter("id")));', box)
     assert rules == {JAVA_SQL}
+
+
+def test_python_constructor_stores_its_argument_in_the_object(tmp_path):
+    files = {
+        "app.py": "from box import Box\nfrom db import run_query\n"
+                  "def handler(request):\n    b = Box(request.args['id'])\n    run_query(b.%s())\n",
+        "box.py": "class Box:\n    def __init__(self, v):\n        self.q = v\n        self.t = 'items'\n"
+                  "    def get(self):\n        return self.q\n    def table(self):\n        return self.t\n",
+        "db.py": DB,
+    }
+    assert _python(tmp_path / "a", {**files, "app.py": files["app.py"] % "get"}) == {SQL}
+    assert _python(tmp_path / "b", {**files, "app.py": files["app.py"] % "table"}) == set()
+
+
+def test_python_unqualified_self_call_uses_the_same_object(tmp_path):
+    rules = _python(tmp_path, {
+        "app.py": "from box import Box\nfrom db import run_query\n"
+                  "def handler(request):\n    run_query(Box().via(request.args['id']))\n",
+        "box.py": "class Box:\n    def set(self, v):\n        self.q = v\n    def get(self):\n        return self.q\n"
+                  "    def via(self, v):\n        self.set(v)\n        return self.get()\n",
+        "db.py": DB,
+    })
+    assert rules == {SQL}
