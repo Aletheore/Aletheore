@@ -3885,8 +3885,13 @@ symbol or prove that a reachable package call triggers it.
   path-containment logic and covers `is_relative_to`, `commonpath`, and early
   rejection. Untrusted roots, candidate overwrites, and checks of another path
   remain unproven.
+- Opaque-call uncertainty recognizes PHP `$this` when the current class
+  defines the method and Go receivers when the receiver's declared or literal
+  type has the matching repository method. External same-named methods remain
+  unclassified as repository calls.
 - Added positive proof cases for both APIs and negative cases for unresolved
-  candidates and caller-controlled roots. The affected guard, helper,
-  graph-taint, and Python containment suites passed (**672 tests**); Ruff and
+  candidates and caller-controlled roots, plus unresolved PHP/Go receiver
+  cases and a Go same-name non-method control. The affected guard, helper,
+  graph-taint, and Python containment suites passed (**675 tests**); Ruff and
   `git diff --check` passed. These tests establish the modeled proof cases, not
   held-out path-traversal precision.

@@ -6,7 +6,12 @@ Every language runs the same scenarios against small repos resolved through the 
 from __future__ import annotations
 
 import pytest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
+from aletheore.call_edges import build_call_graph
+from aletheore.static_analysis.graph_guard_facts import analyze_sink, summaries_for
+from aletheore.static_analysis.graph_taint_return_export import build_flow
 from tests.guard_harness import guard_repo
 from tests.test_graph_guard_facts import PIECES
 
@@ -528,3 +533,37 @@ def test_opaque_note_uses_earliest_call_for_the_exact_sink_value():
     fact = guard_repo("python", {"main.py": code}, "f", "run", {"x"})
     assert fact.status == "unknown", fact.to_dict()
     assert "zcheck() at line 6" in fact.values[0]["note"], fact.to_dict()
+
+
+@pytest.mark.parametrize("language,filename,function,code,expected", [
+    ("php", "main.php", "Service.handle", "<?php\nclass Service {\n"
+     "    function validate($value) {}\n    function handle($x) { $this->validate($x); run($x); }\n}\n"
+     "function run($v) {}\n", "unknown"),
+    ("go", "main.go", "Handler", "package app\ntype Service struct{}\n"
+     "func (s *Service) validate(value string) {}\n"
+     "func Handler(service *Service, x string) { service.validate(x); run(x) }\n"
+     "func run(v string) {}\n", "unknown"),
+    ("go", "main.go", "Handler", "package app\ntype Service struct{}\ntype Client struct{}\n"
+     "func (s *Service) validate(value string) {}\n"
+     "func Handler(client *Client, x string) { client.validate(x); run(x) }\n"
+     "func run(v string) {}\n", "unguarded"),
+])
+def test_unresolved_repo_methods_on_language_owned_receivers_are_classified(language, filename, function, code, expected):
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        (root / filename).write_text(code)
+        graph = build_call_graph(root, [language])
+        flow, unique, *_ = build_flow(root, graph, language)
+        target = next(fn for (_path, name), fn in unique.items() if name == function)
+        # Simulate the missing-edge case without changing the method definition
+        # or its receiver type evidence.
+        flow.outgoing[target.key] = [edge for edge in flow.outgoing.get(target.key, ()) if edge.callee.split(".")[-1] != "validate"]
+        flow.inferred[target.key] = [edge for edge in flow.inferred.get(target.key, ()) if edge.callee.split(".")[-1] != "validate"]
+        sink = next(
+            call for call in target.calls
+            if flow.adapter.call_parts(call, target.source)[0] == "run"
+        )
+        fact = analyze_sink(language, flow.adapter, target, sink, {"x"}, "sql", summaries=summaries_for(language, flow, target))
+        assert fact.status == expected, fact.to_dict()
+        if expected == "unknown":
+            assert "could not resolve" in fact.values[0]["note"], fact.to_dict()

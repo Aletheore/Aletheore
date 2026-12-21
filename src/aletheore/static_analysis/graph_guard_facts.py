@@ -1448,8 +1448,7 @@ class GuardAnalysis:
             if effect.exits:
                 return
         has_edge = self.summaries is not None and getattr(self.summaries, "has_call_edge", lambda _call: False)(call)
-        receiver_text = _text(self.source, receiver).strip() if receiver is not None else ""
-        repo_receiver = receiver_text in {"self", "this", "Self"}
+        repo_receiver = self.summaries is not None and getattr(self.summaries, "is_local_method", lambda _call: False)(call)
         if effect is None and self.summaries is not None and name in getattr(self.summaries, "local_names", ()) \
                 and not has_edge and (receiver is None or repo_receiver) \
                 and self.summaries(call) is None and not (call.start_byte == self.sink.start_byte and call.end_byte == self.sink.end_byte):
@@ -2051,8 +2050,43 @@ def summaries_for(language: str, flow, function):
             merged = _weaken(merged)
         return merged, flow.bind(function, call, candidates[0][0])
 
+    method_names = {key[1] for key in flow.by_key if "." in key[1]}
+
+    def is_local_method(call: Node) -> bool:
+        name, receiver = flow.adapter.call_parts(call, function.source)
+        if not name or receiver is None:
+            return False
+        receiver_text = _text(function.source, receiver).strip()
+        owner = function.name.rsplit(".", 1)[0] if "." in function.name else ""
+        if receiver_text in {"$this", "this", "self", "Self"}:
+            return bool(owner and f"{owner}.{name}" in method_names)
+        if language != "go" or not re.fullmatch(r"[A-Za-z_]\w*", receiver_text):
+            return False
+
+        types: set[str] = set()
+        for node in _walk(function.node):
+            if node.type in {"parameter_declaration", "var_spec"}:
+                declared = node.child_by_field_name("name")
+                type_node = node.child_by_field_name("type")
+                if declared is not None and _text(function.source, declared) == receiver_text and type_node is not None:
+                    names = re.findall(r"[A-Za-z_]\w*", _text(function.source, type_node))
+                    if names:
+                        types.add(names[-1])
+            elif node.type == "short_var_declaration":
+                left = node.child_by_field_name("left")
+                right = node.child_by_field_name("right")
+                if left is None or right is None or receiver_text not in {
+                    _text(function.source, child).strip() for child in left.named_children
+                }:
+                    continue
+                literal = re.search(r"(?:&\s*|new\s*\()([A-Za-z_]\w*)\s*(?:\{|\))", _text(function.source, right))
+                if literal:
+                    types.add(literal.group(1))
+        return any(f"{type_name}.{name}" in method_names for type_name in types)
+
     resolve.local_names = {key[1].replace("::", ".").rsplit(".", 1)[-1] for key in flow.by_key}
     resolve.has_call_edge = lambda call: bool(table.get((call.start_byte, call.end_byte)))
+    resolve.is_local_method = is_local_method
     return resolve
 
 
