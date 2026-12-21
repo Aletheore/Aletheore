@@ -134,6 +134,7 @@ Run a scan first. Replace the example paths and symbol with names from your repo
 | Where is this symbol referenced? | `aletheore usages parse_config` |
 | Which tests are related to this file? | `aletheore tests-for src/example.py` |
 | Which tests should I run for my change? | `aletheore tests-for --since main` |
+| How do I keep the index fresh as files change? | `aletheore watch` |
 | Which files change frequently? | `aletheore query hotspots` |
 | Who has contributed to a file? | `aletheore query ownership src/example.py` |
 | Which endpoints are mapped? | `aletheore query endpoints` |
