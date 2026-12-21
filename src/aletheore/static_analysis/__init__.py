@@ -1114,7 +1114,14 @@ def check_static_analysis(
                 for reason in language_result.get("tools_skipped", [])
             )
         else:
-            tools_skipped.append({"tool": "language_tools", "reason": language_result["reason"]})
+            skipped = language_result.get("tools_skipped", [])
+            if skipped:
+                tools_skipped.extend(
+                    {"tool": "language_tools", "reason": reason}
+                    for reason in skipped
+                )
+            else:
+                tools_skipped.append({"tool": "language_tools", "reason": language_result["reason"]})
     else:
         tools_skipped.append({
             "tool": "language_tools",

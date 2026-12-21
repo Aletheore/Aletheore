@@ -634,6 +634,26 @@ def test_check_static_analysis_runs_language_tools_only_when_opted_in(tmp_path, 
     assert {"tool": "language_tools", "reason": "go: staticcheck not installed"} in result["tools_skipped"]
 
 
+def test_check_static_analysis_preserves_language_inventory_skips_when_no_checker_runs(tmp_path, monkeypatch):
+    _patch_required_scanners(monkeypatch)
+    _patch_optional_scanners(monkeypatch)
+    inventory_skip = "large.py: language checker inventory byte budget exceeded"
+    monkeypatch.setattr(
+        static_analysis_module,
+        "check_language_tools",
+        lambda _repo_path: {
+            "checked": False,
+            "reason": inventory_skip,
+            "findings": [],
+            "tools_skipped": [inventory_skip],
+        },
+    )
+    with patch("aletheore.static_analysis.check_sonarqube", return_value=_checked([])):
+        result = check_static_analysis(tmp_path, run_language_tools=True)
+
+    assert {"tool": "language_tools", "reason": inventory_skip} in result["tools_skipped"]
+
+
 def test_check_static_analysis_preserves_partial_cli_docs_coverage(tmp_path, monkeypatch):
     _patch_required_scanners(monkeypatch, cli_docs=lambda repo_path: {
         **_checked([]), "tools_skipped": ["docs/large.md: exceeds the per-file limit"],

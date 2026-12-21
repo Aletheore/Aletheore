@@ -3764,12 +3764,16 @@ symbol or prove that a reachable package call triggers it.
 - The existing 500-file and 8 MiB aggregate inventory budgets remain, but every
   source omitted by either budget is now reported through `tools_skipped`;
   repositories where all candidates are omitted return an unchecked result.
-  This avoids presenting a truncated checker inventory as a complete clean run.
+  The orchestrator preserves those details even when no language checker ran,
+  avoiding a truncated inventory being presented as a complete clean run.
 - Added integration coverage for a 2 MiB+ source file, both inventory budgets,
   and symlink skips. `src/tests/test_language_tools.py` passes (**17 passed**),
   Ruff passes for the changed implementation and tests, and `git diff --check`
   passes. The repository-wide test session started at the earlier graph head is
   still live and does not cover this change.
+- Orchestrator coverage verifies the inventory skip survives when all checkers
+  are skipped. The full static-analysis orchestrator suite passes (**38
+  passed**).
 
 ### C and C++ dependency lockfile coverage (2026-12-21)
 
