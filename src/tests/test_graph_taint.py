@@ -1230,6 +1230,91 @@ def test_csharp_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     assert finding["path"] == "Db.cs"
 
 
+@pytest.mark.parametrize("helper,route_call", [
+    ('static object Render(string value) { return Html.Raw("<p>" + value + "</p>"); }', 'View.Render(request.Query["name"].ToString())'),
+    ('static void Render(string value, System.Web.HttpResponse response) { response.Write("<p>" + value + "</p>"); }', 'View.Render(request.Query["name"].ToString(), response)'),
+])
+def test_csharp_graph_taint_follows_request_input_to_cross_file_html_output(tmp_path, helper, route_call):
+    (tmp_path / "Controller.cs").write_text(
+        f'class Controller {{ public object Handler(HttpRequest request, System.Web.HttpResponse response) {{ return {route_call}; }} }}\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "View.cs").write_text(f'class View {{ {helper} }}\n', encoding="utf-8")
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/hello"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "csharp-graph-cross-file-reflected-xss"
+    assert finding["cwe"] == ["CWE-79"]
+    assert finding["path"] == "View.cs"
+
+
+def test_csharp_graph_taint_keeps_html_encoded_raw_output_quiet(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public object Handler(HttpRequest request) { return View.Render(System.Net.WebUtility.HtmlEncode(request.Query["name"].ToString())); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "View.cs").write_text(
+        'class View { static object Render(string value) { return Html.Raw("<p>" + value + "</p>"); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/hello"}],
+    )
+
+    assert skipped == []
+    assert findings == []
+
+
+def test_csharp_html_encoding_does_not_hide_separate_cross_file_sql_taint(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public void Handler(HttpRequest request) { Db.Run(System.Net.WebUtility.HtmlEncode(request.Query["name"].ToString())); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Db.cs").write_text(
+        'class Db { static void Run(string value) { context.Database.ExecuteSqlRaw("SELECT * FROM users WHERE name = \'" + value + "\'"); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/search"}],
+    )
+
+    assert skipped == []
+    assert [finding["rule_id"] for finding in findings] == ["csharp-graph-cross-file-sql-injection"]
+
+
+def test_csharp_graph_xss_is_integrated_into_cli_dataflow(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public object Handler(HttpRequest request) { return View.Render(request.Query["name"].ToString()); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "View.cs").write_text(
+        'class View { static object Render(string value) { return Html.Raw("<p>" + value + "</p>"); } }\n',
+        encoding="utf-8",
+    )
+    modules, _graph, _warnings = build_module_graph(tmp_path)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules,
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/hello"}],
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+    )
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "csharp-graph-cross-file-reflected-xss"
+    path, = evidence["dataflow_paths"]
+    assert path["category"] == "request-input-to-xss"
+
+
 def test_csharp_graph_taint_follows_route_parameter_to_cross_file_ssrf(tmp_path):
     (tmp_path / "Controller.cs").write_text(
         'class Controller { public Task Handler([FromRoute] string url) { return Fetcher.Load(url); } }\n',

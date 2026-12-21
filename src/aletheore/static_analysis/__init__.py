@@ -497,6 +497,8 @@ def annotate_route_reachable_findings(
                         else "request-input-to-xss"
                         if finding.get("rule_id") == "java-graph-cross-file-reflected-xss"
                         else "request-input-to-xss"
+                        if finding.get("rule_id") == "csharp-graph-cross-file-reflected-xss"
+                        else "request-input-to-xss"
                         if finding.get("rule_id") == "javascript-graph-cross-file-reflected-xss"
                         else "request-input-to-sql"
                     ),

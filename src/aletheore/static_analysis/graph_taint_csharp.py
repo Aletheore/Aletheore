@@ -24,7 +24,9 @@ from aletheore.static_analysis.graph_taint import (
     _text,
     _walk,
 )
-from aletheore.static_analysis.graph_taint_models import is_numeric_sanitizer, is_path_sanitizer, request_source_text
+from aletheore.static_analysis.graph_taint_models import (
+    is_html_sanitizer, is_numeric_sanitizer, is_path_sanitizer, request_source_text,
+)
 
 _CSHARP_FUNCTIONS = {"method_declaration", "constructor_declaration"}
 _CSHARP_SQL_SINKS = {"ExecuteSqlRaw", "FromSqlRaw", "ExecuteSqlCommand", "ExecuteSqlCommandAsync", "SqlQueryRaw"}
@@ -123,6 +125,14 @@ def _csharp_is_sanitized(node, source: bytes) -> bool:
     return is_numeric_sanitizer("csharp", name, receiver)
 
 
+def _csharp_is_html_sanitized(node, source: bytes) -> bool:
+    if node.type == "argument" and node.named_children:
+        node = node.named_children[0]
+    if node.type != "invocation_expression":
+        return False
+    return is_html_sanitizer("csharp", _text(source, node.child_by_field_name("function")))
+
+
 def _csharp_arguments(node):
     arguments = node.child_by_field_name("arguments")
     if arguments is None:
@@ -152,6 +162,46 @@ def _csharp_tainted_names_at(function: _Function, seeds: set[str], before_byte: 
             else:
                 names.discard(name)
     return names
+
+
+def _csharp_html_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None) -> set[str]:
+    names = set(seeds)
+    for item in function.assignments:
+        if before_byte is not None and item.start_byte >= before_byte:
+            break
+        declarations = [node for node in _walk(item) if node.type == "variable_declarator"] if item.type == "variable_declaration" else [item]
+        for assignment in declarations:
+            left = assignment.child_by_field_name("left") or assignment.child_by_field_name("name")
+            right = assignment.child_by_field_name("right") or assignment.child_by_field_name("value")
+            if left is None or right is None or left.type != "identifier":
+                continue
+            name = _text(function.source, left)
+            if _csharp_is_html_sanitized(right, function.source):
+                names.discard(name)
+            elif _csharp_is_source(right, function.source) or _contains_identifier(right, function.source, names):
+                names.add(name)
+            else:
+                names.discard(name)
+    return names
+
+
+def _csharp_is_xss_sink(function: _Function, call, tainted: set[str]) -> bool:
+    if call.type != "invocation_expression":
+        return False
+    qualified = _text(function.source, call.child_by_field_name("function"))
+    name = _csharp_name(call, function.source)
+    receiver = qualified.rsplit(".", 1)[0]
+    raw_html = qualified.endswith("Html.Raw")
+    response_write = name == "Write" and "response" in receiver.casefold()
+    if not raw_html and not response_write:
+        return False
+    arguments = _csharp_arguments(call)
+    if not arguments:
+        return False
+    value = arguments[0]
+    return not _csharp_is_html_sanitized(value, function.source) and (
+        _csharp_is_source(value, function.source) or _contains_identifier(value, function.source, tainted)
+    )
 
 
 def _csharp_path_tainted_names_at(function: _Function, seeds: set[str], before_byte: int) -> set[str]:
@@ -277,28 +327,33 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
         if not sources and not seeds:
             continue
         source_line = min((node.start_point[0] + 1 for node in sources), default=root.line)
-        pending: list[tuple[_Function, frozenset[str], tuple[dict, ...]]] = [(root, frozenset(seeds), ())]
+        pending: list[tuple[_Function, frozenset[str], frozenset[str], tuple[dict, ...]]] = [
+            (root, frozenset(seeds), frozenset(seeds), ())
+        ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
-            current, seed_names, hops = pending.pop()
-            state = (current.key, seed_names, root.path, source_line)
+            current, seed_names, html_seed_names, hops = pending.pop()
+            state = (current.key, seed_names, html_seed_names, root.path, source_line)
             if state in states_seen:
                 continue
             states_seen.add(state)
             if current.path != root.path or any(hop["file"] != root.path for hop in hops):
                 for sink in current.calls:
                     tainted = _csharp_tainted_names_at(current, set(seed_names), sink.start_byte)
+                    html_tainted = _csharp_html_tainted_names_at(current, set(html_seed_names), sink.start_byte)
                     sql_flow = _csharp_is_sql_sink(current, sink, tainted)
                     ssrf_flow = _csharp_is_ssrf_sink(current, sink, tainted)
                     command_flow = _csharp_is_command_sink(current, sink, tainted)
                     path_tainted = _csharp_path_tainted_names_at(current, set(seed_names), sink.start_byte)
                     path_flow = _csharp_is_path_sink(current, sink, path_tainted)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow:
+                    xss_flow = _csharp_is_xss_sink(current, sink, html_tainted)
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow:
                         continue
                     line = sink.start_point[0] + 1
                     rule_id = (
                         "csharp-graph-cross-file-ssrf" if ssrf_flow else
                         "csharp-graph-cross-file-command-injection" if command_flow else
                         "csharp-graph-cross-file-path-traversal" if path_flow else
+                        "csharp-graph-cross-file-reflected-xss" if xss_flow else
                         "csharp-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, line, root.path, source_line, rule_id)
@@ -310,18 +365,20 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                         "rule_name": (
                             "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
                             if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
-                            if command_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
-                            if not path_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
+                            if command_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
+                            if path_flow else "Request input may reach raw HTML output through a resolved cross-file call path"
+                            if xss_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-89"],
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "message": (
                             "Request-derived C# input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
                             if ssrf_flow else "Request-derived C# input reaches shell execution through Aletheore's resolved cross-file call graph; avoid shell interpreters or strictly validate command arguments."
-                            if command_flow else "Request-derived C# input reaches dynamic SQL through Aletheore's resolved cross-file call graph; use query parameters."
-                            if not path_flow else "Request-derived C# input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
+                            if command_flow else "Request-derived C# input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
+                            if path_flow else "Request-derived C# input reaches raw HTML output through Aletheore's resolved cross-file call graph; preserve Razor encoding or encode for HTML before writing."
+                            if xss_flow else "Request-derived C# input reaches dynamic SQL through Aletheore's resolved cross-file call graph; use query parameters."
                         ),
                         "flow_source": {"file": root.path, "line": source_line}, "flow_hops": list(hops),
                     })
@@ -334,13 +391,19 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                     continue
                 args = _csharp_arguments(call)
                 tainted = _csharp_tainted_names_at(current, set(seed_names), call.start_byte)
+                html_tainted = _csharp_html_tainted_names_at(current, set(html_seed_names), call.start_byte)
                 transferred = {
                     parameter for index, parameter in enumerate(target.parameters)
                     if index < len(args) and not _csharp_is_sanitized(args[index], current.source)
                     and (_csharp_is_source(args[index], current.source) or _contains_identifier(args[index], current.source, tainted))
                 }
+                html_transferred = {
+                    parameter for index, parameter in enumerate(target.parameters)
+                    if index < len(args) and not _csharp_is_html_sanitized(args[index], current.source)
+                    and (_csharp_is_source(args[index], current.source) or _contains_identifier(args[index], current.source, html_tainted))
+                }
                 if transferred:
-                    pending.append((target, frozenset(transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
+                    pending.append((target, frozenset(transferred), frozenset(html_transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
         if len(states_seen) >= _MAX_FLOW_STATES:
             skipped.append({"reason": f"C# graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
             break
