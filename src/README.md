@@ -856,6 +856,102 @@ aletheore cycles --under src/billing --exclude tests
 - The closing paragraph states the coverage: static imports only, modules considered, and whether any listed file
   changed after the scan. Imports built at run time (`importlib`, `__import__`) are not tracked.
 
+### `aletheore usages <symbol> [path] [--under DIR] [--exclude NAME] [--resolved-only] [--json]`
+
+Lists every call site and reference to a function or class across the repo, with the matching source line, grouped per
+definition. Needs a prior `aletheore scan`.
+
+```bash
+aletheore usages add_tax
+```
+
+The report ends with a `Coverage` paragraph, left out here:
+
+```text
+Defined (1):
+shop/prices.py:10 (function)
+
+shop/prices.py:10 (function) - Resolved calls (2):
+  shop/cart.py:5: return sum(add_tax(SalePrice(a)) for a in amounts)   in cart_total   [resolved]
+  tests/test_prices.py:5: assert add_tax(Price(10)) == 12.0   in test_add_tax   [resolved]
+
+Textual matches not resolved to a call or reference (2):
+  shop/cart.py:1: from shop.prices import SalePrice, add_tax
+  tests/test_prices.py:1: from shop.prices import Price, add_tax
+```
+
+- The symbol is a function or class name as it appears in the scan; `FILE:NAME` or `Class.method` picks one definition.
+  An unknown name is an error (exit code 1).
+- Resolved calls come from the call graph and show the calling function and the edge's confidence. References that are
+  not calls (a base class, a type annotation, a function handed on as a value) are listed apart. Textual matches are
+  other places the name appears, so they can include comments, strings and unrelated symbols with the same name.
+- `--resolved-only` hides the textual matches and says how many it hid. A definition the call graph cannot answer keeps
+  them.
+- `--under <dir>` and `--exclude <name>` (both repeatable) scope the hits, as in `dependents`.
+- `--json` prints one object: `definitions`, `usages` (every hit with `path`, `line` and `text`), `groups` (per
+  definition: `resolved` calls with `caller` and `confidence`, and `references`), `remainder` (the textual matches),
+  counts such as `total`, `left_out` and `truncated`, and `coverage`.
+
+### `aletheore tests-for <file> [path] [--since REF] [--call-depth N] [--json]`
+
+Lists the test files that exercise a file, found through the import graph, the file's naming convention or a resolved
+call path. It selects tests; it does not run them or measure coverage. Needs a prior `aletheore scan`.
+
+```bash
+aletheore tests-for shop/prices.py
+```
+
+The report ends with a `Coverage` paragraph, left out here:
+
+```text
+1 test file(s) likely exercise shop/prices.py (direct import or naming match):
+tests/test_prices.py
+
+1 test file(s) also call into shop/prices.py through a resolved call path (depth 2), all listed above.
+
+1 more test file(s) reach it only through other imports - lower confidence, some may not actually run code from this file (see Coverage):
+tests/test_checkout.py
+```
+
+- Two confidence tiers. **Likely**: the test imports the file directly or is named for it (`test_prices.py`,
+  `prices.test.ts`). **Lower confidence**: the test reaches the file only through other imports, which does not prove
+  that the file's code runs. Tests that call into the file through a resolved call path are reported on their own
+  line, between the two.
+- `--call-depth N` (default 2): how many resolved call hops to follow. With `--call-depth 3`,
+  `tests/test_checkout.py` above moves from the lower tier to the resolved call path group.
+- `--since <ref>` takes the place of the file: it selects the tests for every file changed since a git ref, committed
+  or not, and shows which changed file each test is for. Example: `aletheore tests-for --since main`. Giving both a
+  file and `--since` is an error.
+- `--json` for a file prints `likely`, `via_calls`, `transitive_only` and `all` (lists of test files; one test can be
+  in more than one of the first three), `tests` (each with its `signals` and `call_hops`), the `signals` counts and
+  `coverage`. With `--since` it prints `changed`, `files`, `unscanned`, `tests` (each with `for`, the changed files it
+  covers) and `suite`.
+
+### `aletheore watch [path] [--debounce SECONDS] [--yes]`
+
+Keeps the evidence current while you work: re-scans whenever source files change, and refreshes the search index if one
+already exists (it never builds a first one). Runs in the foreground until Ctrl-C. If the repository has no scan yet,
+it runs one first.
+
+```bash
+aletheore watch --debounce 1
+```
+
+After one saved edit:
+
+```text
+17:18:00 watching /path/to/shop - Ctrl-C to stop
+17:18:06 1 file(s) changed (cart.py)
+17:18:07 evidence updated
+```
+
+- `--debounce <seconds>` (default 2.0): how long files must be quiet before the re-scan starts, so a burst of saves is
+  one re-scan.
+- `--yes` (`-y`): do not ask before using a folder that does not look like a project, such as your home folder.
+- These re-scans are lighter than a full `aletheore scan`;
+  [Keeping evidence current](#keeping-evidence-current-on-by-default) lists what they skip, and covers the background
+  watcher in `aletheore mcp`.
+
 ### `aletheore diff <old.json> <new.json>`
 
 Compares two `air.json` files directly — new/resolved secrets, API endpoints, layer
