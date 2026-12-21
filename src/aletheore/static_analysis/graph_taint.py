@@ -501,8 +501,13 @@ def _edge_call(function: _Function, edge: CallEdge) -> Node | None:
             continue
         if callee != edge.callee.rsplit(".", 1)[-1]:
             continue
-        if edge.col and function_node is not None and function_node.start_point[1] != edge.col:
-            continue
+        if edge.col and function_node is not None:
+            columns = {function_node.start_point[1]}
+            attribute = function_node.child_by_field_name("attribute") or function_node.child_by_field_name("property")
+            if attribute is not None:  # an edge on `obj.method(...)` points at the method name
+                columns.add(attribute.start_point[1])
+            if edge.col not in columns:
+                continue
         possible.append(call)
     return possible[0] if len(possible) == 1 else None
 

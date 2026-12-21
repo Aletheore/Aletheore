@@ -30,6 +30,16 @@ proven, candidates = split_by_guard(findings)
 
 Only `proven` moves a finding out of the candidate list; `unguarded`, `unknown` and unannotated findings stay candidates. Findings are not suppressed by default.
 
+## Helper validators (interprocedural)
+
+A resolved callee (trusted call-graph edge) is summarized once and reused (`GuardSummary`, `function_summary`). The summary lists, per parameter or field of one (`self.q`):
+
+- `validates_on_return`: checks that hold on every normal return. A raise, throw, panic or exit does not return, so a validator that throws on bad input validates its argument for the caller.
+- `validates_when_true` / `validates_when_false`: checks that hold when the returned boolean, or the ok/err result, is truthy or falsy. This covers `return is_safe(x)`, early-exit predicates, Go `error` returns (`err != nil` / `err == nil`, including `n, err := f(x)`), Rust `Result` (`?`, `.unwrap()`, `.is_ok()`, `.is_err()`, `if let Err(_)`), and results kept in a variable (dropped once the value is rewritten).
+- `returned_value_checks`: checks the returned value has passed (`v = clean(x)`).
+
+Summaries compose through nested helpers; recursion contributes nothing (never a wrong `proven`). A helper that returns early without validating, validates a rewritten copy, or sits behind `&&`, `||` or a ternary branch gives no guarantee. `assert` statements and `assert`/`require`/`check`/`precondition` calls are treated as guards. `export_guard_summaries(repo, call_graph, language)` (module `graph_guard_export`) lists every function's summary.
+
 ## Known limits
 
-Helper validators (a function that validates and returns a bool or raises) are not yet summarized across calls, so a check inside such a helper reads as `unguarded` or `unknown` rather than `proven`. Failures inside the analysis return `unknown`, never an exception.
+Calls without a trusted call-graph edge (unresolved, dynamic dispatch, `inferred` receivers such as `obj.method()` on an untyped local) get no summary, so those helpers read as `unguarded` or `unknown`, never `proven`. Rust `assert!(..)` macros are not parsed. Failures inside the analysis return `unknown`, never an exception.

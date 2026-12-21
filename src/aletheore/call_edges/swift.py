@@ -935,6 +935,9 @@ class _Walker:
     def callee(self, call: Node, env: _Scope, depth: int = 0):
         src = self.src
         c0 = call.children[0] if call.children else None
+        if c0 is not None and c0.type == "prefix_expression" and _t(src, c0).lstrip().startswith("!") and c0.named_children \
+                and c0.named_children[-1].type == "simple_identifier":
+            c0 = c0.named_children[-1]  # the grammar reads `!f(x)` as `(!f)(x)`: the callee is still `f`
         labels = self.labels(call)
         trailing = labels and labels[-1] == "<trailing>"
         if trailing:
@@ -1001,6 +1004,9 @@ class _Walker:
         g = self.ctx.graph
         src = self.src
         c0 = call.children[0] if call.children else None
+        if c0 is not None and c0.type == "prefix_expression" and _t(src, c0).lstrip().startswith("!") and c0.named_children \
+                and c0.named_children[-1].type == "simple_identifier":
+            c0 = c0.named_children[-1]  # `!f(x)` parses as `(!f)(x)`
         if c0 is None:
             return
         suffix = next((c for c in call.children if c.type == "call_suffix"), None)

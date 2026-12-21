@@ -38,8 +38,8 @@ def supported_languages() -> list[str]:
     return sorted(_LANGUAGES)
 
 
-def export_return_flow(repo_path: Path, call_graph: CallGraph | None, language: str) -> dict:
-    """Return the return/alias summaries and call-site resolution for ``language``."""
+def build_flow(repo_path: Path, call_graph: CallGraph | None, language: str):
+    """(flow, functions by key, resolved edges, unresolved edges, skipped) for ``language``."""
     if language not in _LANGUAGES:
         raise ValueError(f"unsupported language {language!r}; choose one of {', '.join(supported_languages())}")
     module_name, loader_name, adapter_name, models_name = _LANGUAGES[language]
@@ -58,8 +58,15 @@ def export_return_flow(repo_path: Path, call_graph: CallGraph | None, language: 
     trusted = {id(edge) for edge in trusted_call_edges(call_graph)} if call_graph is not None else set()
     for edge in edges:
         bucket = resolved if id(edge) in trusted else unresolved
-        bucket.setdefault((edge.caller_file, edge.caller), []).append(edge)
+        caller = edge.caller.replace("::", ".") if language == "c_cpp" else edge.caller
+        bucket.setdefault((edge.caller_file, caller), []).append(edge)
     flow = Flow(getattr(module, adapter_name), unique, resolved, models)
+    return flow, unique, resolved, unresolved, skipped, models
+
+
+def export_return_flow(repo_path: Path, call_graph: CallGraph | None, language: str) -> dict:
+    """Return the return/alias summaries and call-site resolution for ``language``."""
+    flow, unique, resolved, unresolved, skipped, models = build_flow(repo_path, call_graph, language)
     exported = []
     for key in sorted(unique):
         function = unique[key]

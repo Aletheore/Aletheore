@@ -141,7 +141,7 @@ def _functions(repo_path: Path):
 
 def _call_name(call, source: bytes) -> str:
     function = call.child_by_field_name("function")
-    return _text(source, function).rsplit("::", 1)[-1].rsplit(".", 1)[-1] if function is not None else ""
+    return _text(source, function).rsplit("::", 1)[-1].rsplit("->", 1)[-1].rsplit(".", 1)[-1] if function is not None else ""
 
 
 def _arguments(call):
@@ -940,7 +940,7 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
     }
     outgoing: dict[tuple[str, str], list[CallEdge]] = {}
     for edge in edges:
-        outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
+        outgoing.setdefault((edge.caller_file, edge.caller.replace("::", ".")), []).append(edge)
     repo_by_key = {key: value["fn"] for key, value in unique.items()}
     for value in unique.values():
         value["repo_by_key"] = repo_by_key

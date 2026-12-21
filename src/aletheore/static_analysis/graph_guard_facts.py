@@ -91,6 +91,12 @@ _THROWING_CONVERSIONS = {
 # calls that hand back the same string value they were given
 _IDENTITY_METHODS = {"as_str", "as_ref", "clone", "to_string", "to_owned", "borrow", "as_deref", "toString", "to_s", "string", "String"}
 _IDENTITY_FUNCTIONS = {"python": {"str"}, "php": {"strval"}, "ruby": {"String"}, "kotlin": {"String"}, "swift": {"String"}}
+_STATEMENT_ROOTS = {
+    "expression_statement", "return_statement", "assignment", "local_variable_declaration", "variable_declaration",
+    "let_declaration", "short_var_declaration", "assignment_statement", "property_declaration", "variable_declarator",
+}
+_RESULT_TESTS = {"is_ok": "ok", "is_some": "ok", "isSuccess": "ok", "is_err": "fail", "is_none": "fail", "isFailure": "fail"}
+_ASSERT_CALLS = {"assert", "assertTrue", "require", "check", "checkArgument", "checkState", "precondition", "Assert", "assert_", "debug_assert"}
 _UPPER = re.compile(r"^[A-Z][A-Z0-9_]*$")
 _ALLOWISH = re.compile(r"(?:allow|white|valid|permitted|known|choices|options|enum|whitelist)", re.I)
 
@@ -105,7 +111,7 @@ def _text(source: bytes, node: Node | None) -> str:
 class _State:
     bind: dict[str, int] = field(default_factory=dict)
     kinds: dict[int, frozenset] = field(default_factory=dict)
-    conv: dict[str, tuple[str, str]] = field(default_factory=dict)  # error var -> (path, kind)
+    conv: dict[str, tuple] = field(default_factory=dict)  # result var -> (ok facts, failure facts, style)
 
     def copy(self) -> "_State":
         return _State(dict(self.bind), dict(self.kinds), dict(self.conv))
@@ -182,6 +188,37 @@ class EntryParam:
     checks: list = field(default_factory=list)
 
 
+@dataclass
+class GuardSummary:
+    """What a resolved helper guarantees about its parameters (and fields of them) when it returns.
+
+    ``on_return`` holds on every normal return (throwing/exiting paths do not return); ``when_true`` and
+    ``when_false`` hold when the returned boolean (or ok/err result) is truthy / falsy; ``returns`` are the
+    checks the returned value itself has passed.
+    """
+
+    function: str
+    file: str
+    line: int
+    on_return: dict = field(default_factory=dict)
+    when_true: dict = field(default_factory=dict)
+    when_false: dict = field(default_factory=dict)
+    returns: frozenset = frozenset()
+    style: str = "bool"          # "bool" | "error" (ok/err result)
+    never_returns: bool = False
+
+    def to_dict(self) -> dict:
+        def render(table: dict) -> dict:
+            return {path: sorted(f"{kind}:{assurance}" for kind, assurance in kinds) for path, kinds in sorted(table.items()) if kinds}
+        return {
+            "function": self.function, "file": self.file, "line": self.line, "style": self.style,
+            "validates_on_return": render(self.on_return), "validates_when_true": render(self.when_true),
+            "validates_when_false": render(self.when_false),
+            "returned_value_checks": sorted(f"{kind}:{assurance}" for kind, assurance in self.returns),
+            "never_returns": self.never_returns,
+        }
+
+
 class _Unreachable(Exception):
     pass
 
@@ -201,7 +238,11 @@ class GuardAnalysis:
         sink_class: str,
         call_effect: Callable[[Node], "CallGuardEffect | None"] | None = None,
         entry: "dict[str, EntryParam] | None" = None,
+        summaries: "Callable[[Node], tuple[GuardSummary, dict[str, Node]] | None] | None" = None,
     ) -> None:
+        self.summaries = summaries
+        self.collect = False
+        self.returns: list[tuple[_State, Node | None, str]] = []
         self.entry = entry or {}
         self.param_ids: dict[str, int] = {}
         self.language = language
@@ -249,6 +290,7 @@ class GuardAnalysis:
         ident = self._fresh(path, node)
         state.bind[path] = ident
         state.kinds[ident] = frozenset()
+        state.conv.pop(path, None)
         return ident
 
     def _ancestors(self, ident: int) -> set[int]:
@@ -368,7 +410,11 @@ class GuardAnalysis:
             return False
         if call.type in {"call", "call_expression", "method_invocation", "invocation_expression", "function_call_expression",
                          "macro_invocation"} or "call" in call.type:
-            name, receiver = self.adapter.call_parts(call, self.source)
+            if call.type == "macro_invocation":
+                head = call.child_by_field_name("macro") or (call.named_children[0] if call.named_children else None)
+                name, receiver = _text(self.source, head).strip().rstrip("!"), None
+            else:
+                name, receiver = self.adapter.call_parts(call, self.source)
             qualified = (_text(self.source, receiver) + "." + name) if receiver is not None else name
             return name in self._exit_calls or qualified in self._exit_calls
         if call.type in {"exit_statement", "die_statement"}:
@@ -391,8 +437,36 @@ class GuardAnalysis:
         )
         if body is None:
             self.flags.append("function has no analysable body")
+            if self.collect:
+                self.returns.append((state.copy(), None, "fallthrough"))
             return
-        self._block(self._statements(body), state)
+        statements = self._statements(body)
+        tail = None
+        if self.collect and statements and self._is_tail_expression(statements[-1], body):
+            tail = statements[-1]
+            statements = statements[:-1]
+        final = self._block(statements, state)
+        if self.collect and final is not None:
+            if tail is not None:
+                self._apply_expression_effects(tail, final)
+                self.returns.append((final.copy(), tail, "return"))
+            else:
+                self.returns.append((final.copy(), None, "fallthrough"))
+
+    def _is_tail_expression(self, node: Node, body: Node) -> bool:
+        """The value a function yields without an explicit ``return`` (Rust/Ruby tails, expression bodies)."""
+        if node.type in _EXIT_TYPES or node.type in _IF or node.type in _LOOP or node.type in _SWITCH or node.type in _TRY \
+                or node.type in _BLOCK or node.type in _NESTED_FUNCTION or node.type == "comment":
+            return False
+        if self.language == "rust":
+            return node.type != "expression_statement" and not node.type.endswith("_declaration") and node.type != "let_declaration"
+        if body.type not in _BLOCK and body.type not in {"block", "statements"}:
+            return True  # expression-bodied function
+        if self.language == "ruby":
+            return node.type not in {"assignment", "operator_assignment"}
+        if self.language == "swift":
+            return len(self._statements(body)) == 1 and node.type not in {"property_declaration", "assignment"}
+        return False
 
     def _block(self, statements: list[Node], state: _State | None) -> _State | None:
         for statement in statements:
@@ -428,7 +502,13 @@ class GuardAnalysis:
         if kind in _EXIT_TYPES or kind == "control_transfer_statement":
             self._capture_sink(node, state)
             self._apply_expression_effects(node, state)
+            if self.collect and self._is_return(node):
+                self.returns.append((state.copy(), self._return_expression(node), "return"))
             return None
+        if kind == "assert_statement" and node.named_children:
+            facts_true, _facts_false = self._facts(node.named_children[0], state)
+            self._apply_expression_effects(node, state)
+            return self._assume(state, facts_true, "pass-on-true")
         if kind in _IF and not self._is_expression_if(node):
             return self._if(node, state)
         if kind in _LOOP or (kind == "do_statement" and self.language in {"java", "csharp", "c_cpp", "javascript", "php"}):
@@ -443,11 +523,40 @@ class GuardAnalysis:
             return self._block(self._statements(node), state)
         # simple statement
         self._capture_sink(node, state)
+        assertion = self._assertion_condition(node)
+        if assertion is not None:
+            facts_true, _facts_false = self._facts(assertion, state)
+            self._apply_expression_effects(node, state)
+            return self._assume(state, facts_true, "pass-on-true")
         if self._is_exit_call(node):
             self._apply_expression_effects(node, state)
             return None
         self._apply_expression_effects(node, state)
         return state
+
+    def _is_return(self, node: Node) -> bool:
+        if node.type == "control_transfer_statement":
+            return _text(self.source, node).lstrip().startswith("return")
+        return node.type in {"return_statement", "return_expression", "return"}
+
+    def _return_expression(self, node: Node) -> Node | None:
+        values = [child for child in node.named_children if not child.type.endswith("keyword")]
+        if not values:
+            return None
+        value = values[-1] if node.type == "control_transfer_statement" else values[0]
+        if value.type in {"expression_list", "argument_list", "arguments"} and len(value.named_children) == 1:
+            value = value.named_children[0]
+        return value
+
+    def _assertion_condition(self, node: Node) -> Node | None:
+        call = self._unwrap(node)
+        if call is None or not ("call" in call.type or call.type in {"method_invocation", "invocation_expression"}):
+            return None
+        name, _receiver = self.adapter.call_parts(call, self.source)
+        if name not in _ASSERT_CALLS:
+            return None
+        positional, _keywords = self.adapter.arguments(call, self.source)
+        return positional[0] if positional else None
 
     def _is_expression_if(self, node: Node) -> bool:
         """``x = a if c else b`` style expressions are not statements."""
@@ -593,6 +702,17 @@ class GuardAnalysis:
             found = self._call_predicate(node)
             if found is not None:
                 return found
+        if kind in {"let_condition", "if_let_expression"}:
+            text = _text(self.source, node)
+            match = re.match(r"\s*(?:let\s+)?(Ok|Err|Some|None)\b", text)
+            value = node.child_by_field_name("value") or (node.named_children[-1] if node.named_children else None)
+            if match and value is not None:
+                found = self._result_facts(value, state)
+                if found is not None:
+                    return (found[1], found[0]) if match.group(1) in {"Err", "None"} else found
+        found = self._result_facts(node, state)
+        if found is not None:
+            return found
         # `.test(x)` style: handled in the call path; member truthiness carries no fact
         return [], []
 
@@ -621,8 +741,8 @@ class GuardAnalysis:
             assurance = "strong" if self._allow_container(right) else "weak"
             fact = CheckOccurrence(path, "allowlist", assurance, node)
             return ([fact], []) if op == "in" else ([], [fact])
-        if op in {"==", "===", "!=", "!==", "equals"}:
-            positive = op in {"==", "==="}
+        if op in {"==", "===", "!=", "!==", "equals", "is", "is not"}:
+            positive = op in {"==", "===", "is", "equals"}
             lit, other = (right, left) if self._is_literal(right) else (left, right) if self._is_literal(left) else (None, None)
             if lit is not None and not self._is_null(lit):
                 path = self._path(other)
@@ -633,17 +753,85 @@ class GuardAnalysis:
             if lit is not None and self._is_null(lit):
                 name = self._path(other)
                 if name and name in state.conv:
-                    path, conv_kind = state.conv[name]
-                    fact = CheckOccurrence(path, conv_kind, "strong", node)
-                    return ([fact], []) if positive else ([], [fact])
+                    ok_facts, fail_facts = self._conv_facts(state, name, node)
+                    return (ok_facts, fail_facts) if positive else (fail_facts, ok_facts)
             if self._is_null(left) or self._is_null(right):
                 call = right if self._is_null(left) else left
                 found = self._call_predicate(self._unwrap(call) or call, null_test=True)
                 if found is not None:
                     true_f, false_f = found
-                    positive_null = op in {"==", "===", "equals"}
+                    positive_null = op in {"==", "===", "equals", "is"}
                     # `conv(x) != null` means the conversion succeeded
                     return (false_f, true_f) if positive_null else (true_f, false_f)
+        return None
+
+    def _conv_facts(self, state: _State, name: str, node: Node):
+        """Facts held when the remembered result variable is ok / failed, for values not rewritten since."""
+        ok_triples, fail_triples, _style = state.conv[name]
+        def live(triples):
+            return [CheckOccurrence(path, kind, assurance, node) for path, ident, kind, assurance in triples
+                    if state.bind.get(path) == ident]
+        return live(ok_triples), live(fail_triples)
+
+    # -- resolved helper summaries --------------------------------------------------
+
+    def _summary_paths(self, call: Node, table: str, state: _State) -> list[tuple[str, str, str]]:
+        """(caller path, kind, assurance) for one of a resolved callee's guarantee tables."""
+        resolved = self.summaries(call) if self.summaries is not None else None
+        if resolved is None:
+            return []
+        summary, bound = resolved
+        mapping = {}
+        for parameter, argument in bound.items():
+            path = self._path(self._unwrap(argument) or argument)
+            if path:
+                mapping[parameter] = path
+        out: list[tuple[str, str, str]] = []
+        for callee_path, kinds in getattr(summary, table).items():
+            root = callee_path.split(".")[0]
+            base = mapping.get(root)
+            if base is None:
+                continue
+            for kind, assurance in kinds:
+                out.append((base + callee_path[len(root):], kind, assurance))
+        return out
+
+    def _summary_of(self, call: Node):
+        resolved = self.summaries(call) if self.summaries is not None else None
+        return resolved[0] if resolved is not None else None
+
+    def _summary_facts(self, call: Node, state: _State):
+        summary = self._summary_of(call)
+        if summary is None:
+            return None
+        ok = [CheckOccurrence(path, kind, assurance, call) for path, kind, assurance in self._summary_paths(call, "when_true", state)]
+        failed = [CheckOccurrence(path, kind, assurance, call) for path, kind, assurance in self._summary_paths(call, "when_false", state)]
+        return ok, failed
+
+    def _result_facts(self, node: Node, state: _State):
+        """``is_ok()`` / ``is_err()`` / bare result variable / helper call used as a condition."""
+        node = self._unwrap(node) or node
+        if "call" in node.type or node.type in {"method_invocation", "invocation_expression", "function_call_expression"}:
+            name, receiver = self.adapter.call_parts(node, self.source)
+            if receiver is not None and name in _RESULT_TESTS:
+                inner = self._unwrap(receiver) or receiver
+                if "call" in inner.type or inner.type in {"method_invocation", "invocation_expression"}:
+                    found = self._summary_facts(inner, state)
+                else:
+                    path = self._path(inner)
+                    found = self._conv_facts(state, path, node) if path and path in state.conv else None
+                if found is not None:
+                    return (found[1], found[0]) if _RESULT_TESTS[name] == "fail" else found
+            found = self._summary_facts(node, state)
+            callee = node.named_children[0] if node.named_children else None
+            if found is not None and callee is not None and callee.type in {"unary_expression", "prefix_expression", "prefix_unary_expression"} \
+                    and self._is_not(callee):
+                # Kotlin/Swift read `!ok(x)` as `(!ok)(x)`: the negation covers the whole call
+                return found[1], found[0]
+            return found
+        path = self._path(node)
+        if path and path in state.conv and state.conv[path][2] == "bool":
+            return self._conv_facts(state, path, node)
         return None
 
     def _is_null(self, node: Node) -> bool:
@@ -980,6 +1168,7 @@ class GuardAnalysis:
             for other in [name for name in state.bind if name == target or name.startswith(target + ".")]:
                 del state.bind[other]
             state.bind[target] = ident
+            state.conv.pop(target, None)
             return
         new_id = self._rewrite(state, target, node)
         if value is not None and not compound:
@@ -988,6 +1177,37 @@ class GuardAnalysis:
                 _path, kind = conv
                 state.kinds[new_id] = frozenset({(kind, "strong")})
             self._record_conv_error(node, value, state)
+            self._record_summary_result(node, target, value, new_id, state)
+
+    def _record_summary_result(self, node: Node, target: str, value: Node, new_id: int, state: _State) -> None:
+        """``v = helper(x)``: the value inherits the helper's returned checks; ``ok = helper(x)`` remembers its result facts."""
+        if self.summaries is None:
+            return
+        value = self._unwrap(value) or value
+        if value.type == "expression_list" and len(value.named_children) == 1:
+            value = value.named_children[0]
+        inner = value
+        if inner.type in {"await_expression", "try_expression", "try_statement"} and inner.named_children:
+            inner = inner.named_children[-1]
+        if not ("call" in inner.type or inner.type in {"method_invocation", "invocation_expression", "function_call_expression"}):
+            return
+        summary = self._summary_of(inner)
+        if summary is None:
+            return
+        targets = self._targets_of(node)
+        left = node.child_by_field_name("left")
+        if left is not None and left.type == "expression_list" and len(left.named_children) >= 2:
+            names = [self._path(item) for item in left.named_children]
+            first, last = names[0], names[-1]
+        else:
+            first = last = targets[0] if targets else target
+        if target == first and summary.returns and not self._conditionally_evaluated(inner):
+            state.kinds[new_id] = state.kinds.get(new_id, frozenset()) | summary.returns
+        if target == last:
+            ok = tuple((path, self._id(state, path), kind, assurance) for path, kind, assurance in self._summary_paths(inner, "when_true", state))
+            failed = tuple((path, self._id(state, path), kind, assurance) for path, kind, assurance in self._summary_paths(inner, "when_false", state))
+            if ok or failed:
+                state.conv[target] = (ok, failed, summary.style)
 
     def _conversion(self, value: Node, state: _State):
         call = self._unwrap(value)
@@ -1017,13 +1237,24 @@ class GuardAnalysis:
         argument = self._path(positional[0]) if positional else None
         error = self._path(left.named_children[-1])
         if argument and error:
-            state.conv[error] = (argument, "numeric")
+            state.conv[error] = (((argument, self._id(state, argument), "numeric", "strong"),), (), "error")
 
     def _call_effects(self, call: Node, state: _State) -> None:
         name, receiver = self.adapter.call_parts(call, self.source)
         positional, keywords = self.adapter.arguments(call, self.source)
+        definite = not self._conditionally_evaluated(call)
+        if definite and self.summaries is not None:
+            summary = self._summary_of(call)
+            if summary is not None:
+                triples = self._summary_paths(call, "on_return", state)
+                if summary.style == "error" and self._propagates(call):
+                    triples += self._summary_paths(call, "when_true", state)
+                for path, kind, assurance in triples:
+                    ident = self._id(state, path)
+                    state.kinds[ident] = state.kinds.get(ident, frozenset()) | {(kind, assurance)}
+                    self.occurrences.append(CheckOccurrence(path, kind, assurance, call, ident, branch="pass-on-return"))
         # a throwing numeric conversion validates its argument when the call returns normally
-        if name in _THROWING_CONVERSIONS.get(self.language, ()):
+        if definite and name in _THROWING_CONVERSIONS.get(self.language, ()):
             subject = positional[0] if positional else receiver
             path = self._path(subject)
             if path and (receiver is None or self.language != "java" or _text(self.source, receiver).split(".")[-1] in {
@@ -1061,6 +1292,36 @@ class GuardAnalysis:
                     self.escaped[path] = call.start_point[0] + 1
                     self._rewrite(state, path, call)
 
+    def _conditionally_evaluated(self, call: Node) -> bool:
+        """True when ``call`` may be skipped: right of ``&&``/``||``, or inside a ternary/conditional branch."""
+        child, parent = call, call.parent
+        while parent is not None and parent.type not in _BLOCK and parent.type not in {"module", "program", "source_file"}:
+            if parent.type in _BOOL_BINARY and self._operator(parent) in (_OPERATOR_AND | _OPERATOR_OR):
+                left, right = self._operands(parent)
+                if right is not None and child.start_byte >= right.start_byte and child.end_byte <= right.end_byte:
+                    return True
+            if parent.type in {"conditional_expression", "ternary_expression", "if_expression", "elvis_expression",
+                               "null_coalescing_expression", "binary_expression"} and parent.type != "binary_expression":
+                condition = parent.child_by_field_name("condition")
+                if condition is None or not (child.start_byte >= condition.start_byte and child.end_byte <= condition.end_byte):
+                    return True
+            if parent.type in _STATEMENT_ROOTS:
+                break
+            child, parent = parent, parent.parent
+        return False
+
+    def _propagates(self, call: Node) -> bool:
+        """``f(x)?`` / ``f(x).unwrap()`` / ``f(x).expect(..)``: a failed result stops the function."""
+        parent = call.parent
+        if parent is not None and parent.type == "try_expression":
+            return True
+        if parent is not None and parent.type in {"field_expression", "member_expression", "navigation_expression"}:
+            outer = parent.parent
+            if outer is not None and "call" in outer.type:
+                name, _receiver = self.adapter.call_parts(outer, self.source)
+                return name in {"unwrap", "expect", "getOrThrow"}
+        return False
+
     def _passed_by_reference(self, argument: Node, prefixes: tuple[str, ...]) -> bool:
         """``&mut x`` / ``ref x`` / ``out x`` / ``inout &x``: the callee may rewrite the argument."""
         for node in (argument, argument.parent):
@@ -1097,6 +1358,123 @@ class GuardAnalysis:
         return name in self._assigned_in(node)
 
     # -- results -----------------------------------------------------------------
+
+    # -- summaries -----------------------------------------------------------------
+
+    def _param_roots(self) -> set[str]:
+        roots = set(self.function.parameters)
+        roots |= set(getattr(self.adapter, "this_names", ()) or ())
+        return roots
+
+    def _kinds_by_path(self, state: _State) -> dict[str, frozenset]:
+        """Checks that hold on each parameter (or field of one) in ``state`` and were not overwritten in this function."""
+        roots = self._param_roots()
+        out: dict[str, frozenset] = {}
+        for path, ident in state.bind.items():
+            if path.split(".")[0] not in roots:
+                continue
+            if any(ancestor in self.birth for ancestor in self._ancestors(ident)):
+                continue
+            kinds = state.kinds.get(ident, frozenset())
+            if kinds:
+                out[path] = kinds
+        return out
+
+    def _classify_return(self, expression: Node | None, state: _State):
+        """(site kind, value node, state when truthy, state when falsy); a ``None`` state means that outcome is impossible here."""
+        if expression is None:
+            return "opaque", None, state, state, None
+        node = self._unwrap(expression) or expression
+        text = _text(self.source, node).strip()
+        lowered = text.lower()
+        value = node
+        if node.type == "expression_list" and node.named_children:
+            value = node.named_children[0]
+            node = node.named_children[-1]
+            text = _text(self.source, node).strip()
+            lowered = text.lower()
+        error_style = None
+        if lowered in {"true"} or re.match(r"^(ok|some)\s*\(", text):
+            error_style = "error" if text.startswith("Ok") else None
+            return "ok", value, state, None, error_style
+        if lowered in {"false"} or re.match(r"^(err)\s*\(", text) or text == "None":
+            return "fail", None, None, state, "error" if text.startswith("Err") else None
+        if self.language == "go":
+            if text == "nil":
+                return "ok", value, state, None, "error"
+            if re.match(r"^(errors\.New|fmt\.Errorf|&?[A-Za-z_.]*Error\b)", text):
+                return "fail", None, None, state, "error"
+        if self.language == "rust" and node.type == "call_expression":
+            callee = _text(self.source, node.named_children[0]) if node.named_children else ""
+            if callee in {"Ok", "Some"}:
+                inner = node.named_children[-1].named_children[0] if node.named_children[-1].named_children else None
+                return "ok", inner, state, None, "error" if callee == "Ok" else None
+            if callee in {"Err"}:
+                return "fail", None, None, state, "error"
+        found = self._facts(node, state)
+        facts_true, facts_false = found
+        truthy = self._assume(state, facts_true, "pass-on-true")
+        falsy = self._assume(state, facts_false, "pass-on-false")
+        return "cond", value, truthy, falsy, None
+
+    def summary(self) -> GuardSummary:
+        function = self.function
+        summary = GuardSummary(function.name, function.path, function.line)
+        if not self.returns:
+            summary.never_returns = True
+            return summary
+        on_return: list[dict] = []
+        when_true: list[dict] = []
+        when_false: list[dict] = []
+        returned: list[frozenset] = []
+        style = "bool"
+        for state, expression, _kind in self.returns:
+            site, value, truthy, falsy, error_style = self._classify_return(expression, state)
+            if error_style == "error":
+                style = "error"
+            on_return.append(self._kinds_by_path(state))
+            if truthy is not None:
+                when_true.append(self._kinds_by_path(truthy))
+            if falsy is not None:
+                when_false.append(self._kinds_by_path(falsy))
+            if site != "fail":
+                returned.append(self._returned_checks(value, state))
+        summary.on_return = self._intersect(on_return)
+        summary.when_true = self._intersect(when_true)
+        summary.when_false = self._intersect(when_false)
+        summary.returns = frozenset.intersection(*returned) if returned else frozenset()
+        summary.style = style
+        return summary
+
+    @staticmethod
+    def _intersect(tables: list[dict]) -> dict:
+        if not tables:
+            return {}
+        first, rest = tables[0], tables[1:]
+        out = {}
+        for path, kinds in first.items():
+            common = kinds
+            for table in rest:
+                common = common & table.get(path, frozenset())
+            if common:
+                out[path] = common
+        return out
+
+    def _returned_checks(self, value: Node | None, state: _State) -> frozenset:
+        if value is None:
+            return frozenset()
+        node = self._unwrap(value) or value
+        path = self._path(node)
+        if path and path in state.bind:
+            return state.kinds.get(state.bind[path], frozenset())
+        if "call" in node.type or node.type in {"method_invocation", "invocation_expression", "function_call_expression"}:
+            conv = self._conversion(node, state)
+            if conv is not None:
+                return frozenset({(conv[1], "strong")})
+            summary = self._summary_of(node)
+            if summary is not None:
+                return summary.returns
+        return frozenset()
 
     def result(self) -> GuardFact:
         sink_line = self.sink.start_point[0] + 1
@@ -1329,11 +1707,12 @@ def analyze_sink(
     sink_class: str = "generic",
     call_effect: Callable[[Node], CallGuardEffect | None] | None = None,
     entry: "dict[str, EntryParam] | None" = None,
+    summaries: "Callable[[Node], tuple[GuardSummary, dict[str, Node]] | None] | None" = None,
 ) -> GuardFact:
     """Guard fact for ``sink`` (a call node) in ``function``; ``tainted`` are the paths carrying request data."""
     if sink_class not in {"sql", "command", "path", "html", "ssrf", "redirect", "ldap", "generic"}:
         raise ValueError(f"unknown sink class {sink_class!r}")
-    analysis = GuardAnalysis(language, adapter, function, sink, tainted, sink_class, call_effect, entry)
+    analysis = GuardAnalysis(language, adapter, function, sink, tainted, sink_class, call_effect, entry, summaries)
     try:
         analysis.run()
     except RecursionError:
@@ -1356,6 +1735,59 @@ def sink_class_for_rule(rule_id: str) -> str:
     return "generic"
 
 
+def _resolve_edge_target(flow, edge):
+    resolver = flow.adapter.resolve_target
+    return resolver(edge, flow.by_key) if resolver is not None else flow.by_key.get((edge.callee_file, edge.callee))
+
+
+def _call_table(flow, function) -> dict:
+    cache = flow.__dict__.setdefault("_guard_calls", {})
+    table = cache.get(function.key)
+    if table is None:
+        table = {}
+        for edge in flow.outgoing.get(function.key, ()):
+            call = flow.adapter.edge_call(function, edge)
+            target = _resolve_edge_target(flow, edge)
+            if call is not None and target is not None:
+                table[(call.start_byte, call.end_byte)] = target
+        cache[function.key] = table
+    return table
+
+
+def function_summary(language: str, flow, function) -> "GuardSummary | None":
+    """The helper summary for ``function`` (cached on ``flow``); ``None`` while it is being computed (recursion) or on failure."""
+    cache = flow.__dict__.setdefault("_guard_summaries", {})
+    if function.key in cache:
+        return cache[function.key]
+    cache[function.key] = None  # recursion guard: a cycle contributes nothing
+    try:
+        analysis = GuardAnalysis(language, flow.adapter, function, function.node, set(), "generic", None, None,
+                                 summaries_for(language, flow, function))
+        analysis.collect = True
+        analysis.run()
+        result = analysis.summary()
+    except Exception:
+        result = None
+    cache[function.key] = result
+    return result
+
+
+def summaries_for(language: str, flow, function):
+    """Resolver handing a call inside ``function`` its callee's helper summary and parameter bindings."""
+    table = _call_table(flow, function)
+
+    def resolve(call: Node):
+        target = table.get((call.start_byte, call.end_byte))
+        if target is None:
+            return None
+        summary = function_summary(language, flow, target)
+        if summary is None:
+            return None
+        return summary, flow.bind(function, call, target)
+
+    return resolve
+
+
 def _unknown(sink: Node, rule_id: str, reason: str) -> dict:
     return {
         "schema": SCHEMA, "status": "unknown", "sink_line": sink.start_point[0] + 1,
@@ -1366,7 +1798,8 @@ def _unknown(sink: Node, rule_id: str, reason: str) -> dict:
 def hop_entry(language: str, flow, caller, call: Node, target, caller_entry: "dict[str, EntryParam]") -> "dict[str, EntryParam] | None":
     """Facts about the target's parameters after ``caller`` calls it at ``call``; ``None`` when the caller cannot be analysed."""
     adapter = flow.adapter
-    analysis = GuardAnalysis(language, adapter, caller, call, set(), "generic", None, caller_entry)
+    analysis = GuardAnalysis(language, adapter, caller, call, set(), "generic", None, caller_entry,
+                             summaries_for(language, flow, caller))
     analysis.run()
     state = analysis.sink_state
     if state is None:
@@ -1418,7 +1851,8 @@ def guard_annotation(language: str, flow, root, hops, current, sink: Node, taint
             if next_entry is None:
                 return _unknown(sink, rule_id, f"the call at line {call.start_point[0] + 1} is not reachable in the modelled control flow")
             entry, function = next_entry, target
-        fact = analyze_sink(language, adapter, current, sink, set(tainted), sink_class_for_rule(rule_id), None, entry)
+        fact = analyze_sink(language, adapter, current, sink, set(tainted), sink_class_for_rule(rule_id), None, entry,
+                            summaries_for(language, flow, current))
         block = fact.to_dict()
     except Exception as error:  # the scan must not fail because a guard proof could not be built
         return _unknown(sink, rule_id, f"guard analysis did not complete: {type(error).__name__}")
