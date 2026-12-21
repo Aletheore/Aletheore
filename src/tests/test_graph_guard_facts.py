@@ -319,6 +319,20 @@ def test_shadowed_global_isnan_does_not_prove_numeric_input():
         assert guard("javascript", code, "f", "run", {"x"}).status == "unguarded", declaration
 
 
+@pytest.mark.parametrize("check", [
+    "if (!Number.isInteger(x)) return;",
+    "if (!validator.isAlphanumeric(x)) return;",
+])
+def test_numeric_and_charset_guards_do_not_prove_ssrf_safe(check):
+    code = f"function f(x) {{ {check} run(x); }}\nfunction run(v) {{}}\n"
+    assert guard("javascript", code, "f", "run", {"x"}, "ssrf").status == "unguarded"
+
+
+def test_validators_do_not_prove_unknown_generic_sink_safe():
+    code = "function f(x) { if (!Number.isInteger(x)) return; run(x); }\nfunction run(v) {}\n"
+    assert guard("javascript", code, "f", "run", {"x"}, "generic").status == "unguarded"
+
+
 # ---------------------------------------------------------------------------- conversions, try, switch
 
 def test_python_try_conversion_with_exiting_handler_validates_the_value():

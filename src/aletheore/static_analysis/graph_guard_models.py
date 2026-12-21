@@ -19,12 +19,14 @@ from __future__ import annotations
 import re
 
 SINK_CLASSES = frozenset({"sql", "command", "path", "html", "ssrf", "redirect", "ldap", "generic"})
+_KNOWN_SINK_CLASSES = SINK_CLASSES - {"generic"}
+_NON_SSRF_SINK_CLASSES = _KNOWN_SINK_CLASSES - {"ssrf"}
 
 # kind -> sink classes the guarantee covers
 PROTECTS: dict[str, frozenset[str]] = {
-    "numeric": SINK_CLASSES,        # digits only
-    "charset": SINK_CLASSES,        # a fixed safe alphabet (alphanumeric, uuid)
-    "allowlist": SINK_CLASSES,      # one of a fixed set of constants
+    "numeric": _NON_SSRF_SINK_CLASSES,  # digits are not an SSRF host allowlist
+    "charset": _NON_SSRF_SINK_CLASSES,  # safe syntax still includes localhost and numeric hosts
+    "allowlist": _KNOWN_SINK_CLASSES,    # one of a fixed set of constants
     "path-containment": frozenset({"path"}),
     "regex": frozenset(),           # protects nothing until it proves a safe charset
 }
