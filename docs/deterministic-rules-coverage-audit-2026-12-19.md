@@ -3711,3 +3711,13 @@ symbol or prove that a reachable package call triggers it.
 - The full live deterministic Semgrep fixture test passes (**1 passed**).
   Dynamic feature-name construction and custom parser wrappers remain outside
   the rule's static configuration model.
+
+### Model browser message data as a client-side XSS source (2026-12-21)
+
+- The shared JavaScript/TypeScript browser source model now treats `event.data`
+  as attacker-controlled only inside a `message` listener. Added a DOM sink
+  positive, a DOMPurify-sanitized negative, and a non-message `.data` negative.
+- The full live deterministic Semgrep fixture test passes (**1 passed**),
+  shared taint-model tests pass (**4 passed**), and Ruff passes. Origin-check
+  control-flow is not modeled, so a validated message source can still remain
+  a candidate.

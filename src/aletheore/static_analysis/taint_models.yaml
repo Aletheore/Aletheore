@@ -261,6 +261,18 @@ models:
           - pattern: document.URL
           - pattern: document.documentURI
           - pattern: document.referrer
+      - patterns:
+          - pattern: $EVENT.data
+          - pattern-inside: |
+              $WINDOW.addEventListener("message", ($EVENT) => {
+                ...
+              })
+      - patterns:
+          - pattern: $EVENT.data
+          - pattern-inside: |
+              $WINDOW.addEventListener("message", function ($EVENT, ...) {
+                ...
+              })
   archive.javascript_member_name:
     pattern-sources:
       - pattern: $ENTRY.entryName
