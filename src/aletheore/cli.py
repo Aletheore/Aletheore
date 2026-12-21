@@ -3819,6 +3819,7 @@ def runtime_error(
         None, "--commit",
         help="the commit the crashing code was built from; frames in files that changed since it are downgraded",
     ),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON instead of the text report"),
 ) -> None:
     from aletheore.runtime_resolve import CommitError, resolve_runtime_error
 
@@ -3840,6 +3841,9 @@ def runtime_error(
     if result is None:
         print("error: no stack frames found in the text given", file=sys.stderr)
         raise typer.Exit(code=1)
+    if as_json:
+        print(json.dumps(result, ensure_ascii=False))
+        return
     _print_resolved_trace(result)
     for cause in result.get("causes", []):
         print("caused by:")

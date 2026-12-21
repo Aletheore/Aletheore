@@ -78,3 +78,51 @@ def test_runtime_error_rejects_a_commit_it_cannot_find(repo):
 
     assert out.exit_code == 1
     assert "deadbeef" in out.output
+
+
+def test_runtime_error_json_outputs_resolved_frames(repo, tmp_path):
+    import json
+
+    trace = tmp_path / "trace.txt"
+    trace.write_text(TRACE)
+
+    out = runner.invoke(app, ["runtime-error", str(repo), "--file", str(trace), "--json"])
+
+    assert out.exit_code == 0, out.output
+    data = json.loads(out.output)
+    assert data["exception_type"] == "KeyError"
+    assert data["exception_value"] == "id"
+    assert len(data["frames"]) == 1
+    assert data["frames"][0]["resolution"]["symbol"] == "get_user"
+    assert data["frames"][0]["resolution"]["confidence"] == "exact"
+
+
+def test_runtime_error_json_includes_chained_causes(tmp_path):
+    import json
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "cfg.py").write_text("def load():\n    pass\n\n\ndef parse():\n    pass\n")
+    assert runner.invoke(app, ["scan", str(repo), "--no-check-vulnerabilities", "--no-check-licenses"]).exit_code == 0
+    trace = (
+        "Traceback (most recent call last):\n  File \"/srv/cfg.py\", line 6, in parse\nValueError: bad\n\n"
+        "The above exception was the direct cause of the following exception:\n\n"
+        "Traceback (most recent call last):\n  File \"/srv/cfg.py\", line 2, in load\nRuntimeError: config failed\n"
+    )
+
+    out = runner.invoke(app, ["runtime-error", str(repo), "--json"], input=trace)
+
+    assert out.exit_code == 0, out.output
+    data = json.loads(out.output)
+    assert data["exception_type"] == "RuntimeError"
+    assert data["frames"][0]["resolution"]["symbol"] == "load"
+    assert len(data["causes"]) == 1
+    assert data["causes"][0]["exception_type"] == "ValueError"
+    assert data["causes"][0]["frames"][0]["resolution"]["symbol"] == "parse"
+
+
+def test_runtime_error_json_preserves_error_exit_code(repo):
+    out = runner.invoke(app, ["runtime-error", str(repo), "--json"], input="not a stack trace")
+
+    assert out.exit_code == 1
+    assert "no stack frames found" in out.output
