@@ -61,7 +61,14 @@ def _clean_path(raw: str, *, strip_prefix: bool = True, strip_tab: bool = True) 
 
 
 def _parse_header(line: str) -> tuple[str | None, str | None, bool]:
-    """Return `(old_path, new_path, has_prefix)` from a `diff --git` header line."""
+    """Return `(old_path, new_path, has_prefix)` from a `diff --git` header line.
+
+    An unprefixed header cannot be told apart from a prefixed one with certainty
+    (for example, an unprefixed rename or copy from `a/...` to `b/...`). That is
+    acceptable here because `git_diff_text()` always forces `a/` and `b/` prefixes,
+    so only externally supplied diffs rely on this heuristic, and renames take
+    their paths from `rename from`/`rename to`.
+    """
     # Check unprefixed symmetric headers (`git diff --no-prefix` / `diff.noprefix=true`)
     # first so a path like `a/foo b/bar.py` is not mistaken for prefixed `a/... b/...`.
     body = line[len("diff --git "):]

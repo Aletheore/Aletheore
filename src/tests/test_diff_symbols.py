@@ -170,6 +170,23 @@ def test_no_prefix_diff_preserves_directories_named_a_and_b():
     ]
 
 
+def test_no_prefix_rename_with_edit_between_a_and_b_preserves_paths():
+    diff = (
+        "diff --git a/x.py b/y.py\nsimilarity index 80%\n"
+        "rename from a/x.py\nrename to b/y.py\nindex 111..222 100644\n"
+        "--- a/x.py\n+++ b/y.py\n@@ -1 +1 @@\n-old\n+new\n"
+    )
+
+    [change] = parse_unified_diff(diff)
+
+    assert (change.path, change.old_path, change.status, change.hunks) == (
+        "b/y.py",
+        "a/x.py",
+        "renamed",
+        [Hunk(1, 1, 1, 1)],
+    )
+
+
 def test_binary_and_mode_only_changes_are_skipped():
     assert parse_unified_diff(BINARY_AND_MODE) == []
 
