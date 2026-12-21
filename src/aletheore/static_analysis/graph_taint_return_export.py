@@ -13,6 +13,7 @@ import importlib
 from pathlib import Path
 
 from aletheore.call_edges.model import CallEdge, CallGraph
+from aletheore.static_analysis.graph_taint import trusted_call_edges
 from aletheore.static_analysis.graph_taint_flow import Flow
 
 SCHEMA = "aletheore.graph-return-flow/1"
@@ -54,8 +55,9 @@ def export_return_flow(repo_path: Path, call_graph: CallGraph | None, language: 
     edges = list(call_graph.edges) if call_graph is not None else []
     resolved: dict[tuple[str, str], list[CallEdge]] = {}
     unresolved: dict[tuple[str, str], list[CallEdge]] = {}
+    trusted = {id(edge) for edge in trusted_call_edges(call_graph)} if call_graph is not None else set()
     for edge in edges:
-        bucket = resolved if edge.confidence == "resolved" else unresolved
+        bucket = resolved if id(edge) in trusted else unresolved
         bucket.setdefault((edge.caller_file, edge.caller), []).append(edge)
     flow = Flow(getattr(module, adapter_name), unique, resolved, models)
     exported = []

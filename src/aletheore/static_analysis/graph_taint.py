@@ -31,6 +31,11 @@ from aletheore.static_analysis.graph_taint_models import (
     request_source_text,
 )
 
+def trusted_call_edges(call_graph: CallGraph) -> list[CallEdge]:
+    """Return statically resolved and SCIP-exact edges; inferred edges stay out of taint paths."""
+    return [edge for edge in call_graph.edges if edge.confidence in {"resolved", "exact"}]
+
+
 _MAX_PYTHON_FILES = 5_000
 _MAX_AST_NODES_PER_FILE = 500_000
 _MAX_CALL_EDGES = 100_000
@@ -919,7 +924,7 @@ def find_python_graph_sql_candidates(
         return [], [{"reason": "Aletheore call graph is unavailable for Python graph-taint analysis"}]
     if "python" in set(getattr(call_graph, "failed_languages", ())):
         return [], [{"reason": "Aletheore Python call-graph extraction failed"}]
-    edges = [edge for edge in call_graph.edges if edge.confidence == "resolved"]
+    edges = trusted_call_edges(call_graph)
     if len(edges) > _MAX_CALL_EDGES:
         return [], [{"reason": f"Python graph-taint pass exceeded its {_MAX_CALL_EDGES}-edge limit"}]
     functions, skips = _functions(repo_path)

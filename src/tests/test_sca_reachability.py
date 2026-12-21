@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 
 from aletheore.call_edges import CallEdge, CallGraph, build_call_graph
@@ -51,6 +53,19 @@ def test_go_osv_symbol_reachability_uses_internal_call_graph(tmp_path):
     result = {"findings": [_finding()]}
 
     annotate_sca_reachability(result, repo, _graph())
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "reachable"
+    assert reachability["calls"] == [{"path": "main.go", "line": 4, "symbol": "Parse"}]
+
+
+def test_go_osv_symbol_reachability_uses_exact_scip_edges(tmp_path):
+    repo = _repo(tmp_path)
+    resolved = next(iter(_graph().edges))
+    graph = CallGraph(edges={replace(resolved, confidence="exact")})
+    result = {"findings": [_finding()]}
+
+    annotate_sca_reachability(result, repo, graph)
 
     reachability = result["findings"][0]["reachability"]
     assert reachability["status"] == "reachable"
@@ -594,6 +609,24 @@ def test_npm_package_call_follows_internal_cross_file_edge(tmp_path):
     graph = CallGraph(edges={CallEdge(
         caller_file="handler.js", caller="handler", line=1,
         callee_file="helper.js", callee="run", confidence="resolved", callee_line=2,
+    )})
+    result = {"findings": [_npm_finding()]}
+
+    annotate_sca_reachability(result, tmp_path, graph, [{"file": "handler.js", "handler": "handler", "path": "/run"}])
+
+    assert result["findings"][0]["reachability"]["status"] == "package_call_reachable"
+    assert result["findings"][0]["reachability"]["calls"] == [{"path": "helper.js", "line": 2}]
+
+
+def test_npm_package_call_follows_exact_scip_cross_file_edge(tmp_path):
+    (tmp_path / "handler.js").write_text("export function handler() { run(); }\n", encoding="utf-8")
+    (tmp_path / "helper.js").write_text(
+        'const vuln = require("@scope/vuln");\nexport function run() { vuln.parse(); }\n',
+        encoding="utf-8",
+    )
+    graph = CallGraph(edges={CallEdge(
+        caller_file="handler.js", caller="handler", line=1,
+        callee_file="helper.js", callee="run", confidence="exact", callee_line=2,
     )})
     result = {"findings": [_npm_finding()]}
 

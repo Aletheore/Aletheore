@@ -3481,3 +3481,99 @@ symbol or prove that a reachable package call triggers it.
 - Equivalent return-value summaries remain to be added to the other native
   language passes, and return/alias propagation beyond direct HTML sanitizer
   wrappers is still incomplete.
+
+### Python and Go graph sanitizer-return summaries (2026-12-21)
+
+- Extended the strict direct-return proof to Python helpers using the shared
+  HTML sanitizer registry and Go helpers using `html.EscapeString` or
+  `template.HTMLEscapeString`. Resolved calls that return an encoded parameter
+  no longer carry XSS taint into a later helper; mixed encoded/raw returns
+  remain tainted.
+- Cross-file positive and mixed-return regressions pass for both languages.
+  The full graph-taint suite passed (**271 passed**); Ruff and `git diff
+  --check` passed.
+- Native HTML sanitizer-return summaries now cover Python, JavaScript/
+  TypeScript, Go, and Java. Equivalent proofs remain for C#, PHP, Ruby, Rust,
+  Kotlin, and Swift; generic return-value and alias propagation are still
+  incomplete.
+
+### Rust graph sanitizer-return summary (2026-12-21)
+
+- The Rust graph now proves a return value safe when every explicit return and
+  the function's tail expression directly applies a shared HTML sanitizer to
+  the same parameter. It handles borrowed parameter expressions used by
+  `html_escape::encode_text`; conditional mixed raw/encoded returns stay
+  tainted.
+- Positive wrapper and mixed-return controls pass. The full graph-taint suite
+  passed (**273 passed**); Ruff and `git diff --check` passed. Native
+  sanitizer-return summaries now cover five of the 13 supported languages.
+
+### C# and Kotlin graph sanitizer-return summaries (2026-12-21)
+
+- Extended the same conservative proof to C# methods returning framework HTML
+  encoders and Kotlin helpers returning Jsoup-cleaned values. Kotlin argument
+  wrapper nodes are unwrapped before both direct sanitizer checks and resolved
+  helper-call checks.
+- Paired positive and mixed raw/encoded-return controls pass for both
+  languages. The full graph-taint suite passed (**277 passed**); Ruff and
+  `git diff --check` passed. Native HTML sanitizer-return summaries now cover
+  seven of 13 supported languages; PHP, Ruby, and Swift remain for this
+  sanitizer-specific improvement.
+
+### PHP, Ruby, and Swift graph sanitizer-return summaries (2026-12-21)
+
+- Added strict return summaries for PHP functions, Ruby methods, and Swift
+  functions. A helper is treated as an encoder only when all recognized
+  returns directly apply a shared sanitizer to the same declared parameter;
+  mixed encoded/raw paths keep their taint.
+- Cross-file positive and mixed-return controls pass in all three languages.
+  The full graph-taint suite passed (**283 passed**); Ruff and `git diff
+  --check` passed. Sanitizer-return summaries now cover the 11 web-oriented
+  parser languages (including JavaScript and TypeScript); C and C++ focus on
+  other native security flows. Generic return-value and alias propagation
+  remain incomplete.
+
+
+### Native graph taint consumes exact SCIP edges (2026-12-21)
+
+- Native cross-file taint now traverses both statically resolved call edges and
+  compiler-grade exact edges merged from SCIP, across all 13 supported language
+  families. Inferred edges remain excluded from taint paths to preserve the
+  conservative behavior.
+- Added a regression proving an exact cross-file edge carries request input to
+  a SQL sink; the existing inferred-edge negative control remains in place.
+  The full graph-taint suite passed (**284 passed**). Ruff passed on the graph
+  taint modules and test, and `git diff --check` passed.
+- This makes SCIP integration useful to the native taint engine, but does not
+  resolve the broader graph-coverage gaps: ambiguous/dynamic calls, alias
+  propagation, and missing compiler indexes still limit paths in real repos.
+
+### Native SCA reachability consumes exact SCIP edges (2026-12-21)
+
+- The native SCA reachability layer now follows both resolved call-graph edges
+  and compiler-grade exact SCIP edges for package-call and Go vulnerable-symbol
+  reachability. Inferred edges remain excluded, preserving the existing
+  unresolved result for uncertain calls.
+- Added exact-edge regressions for Go symbol reachability and npm package-call
+  reachability, while retaining inferred-edge negative coverage. The full SCA
+  reachability suite passed (**58 passed**); Ruff and `git diff --check` passed.
+
+### SCIP merge to native taint integration (2026-12-21)
+
+- Added an end-to-end graph regression that builds a synthetic SCIP index,
+  merges its compiler-grade handler-to-helper edge into Aletheore's call graph,
+  then confirms the native Python taint pass follows that exact edge from a
+  request source to a cross-file SQL sink. Existing resolved and inferred-edge
+  controls remain covered.
+
+### Rust Axum and Actix extractor parameter sources (2026-12-21)
+
+- Native Rust graph taint now seeds request data from modeled `Query`, `Path`,
+  and `Form` handler parameters, including destructured bindings such as
+  `Query(query): Query<Input>`. Parameter binding extraction skips extractor
+  type names so they are not mistaken for request values, while preserving
+  formal argument positions for interprocedural call transfer.
+- Added an Axum handler-to-helper-to-SQL regression with no route-template
+  parameter and no in-body request accessor; the source exists only in the
+  handler's extractor argument. The focused regression and full graph-taint suite passed (**286 passed**);
+  Ruff and `git diff --check` passed.

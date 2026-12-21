@@ -11,6 +11,7 @@ from aletheore.call_edges.model import CallEdge, CallGraph
 from aletheore.safe_io import read_bytes_or_none
 from aletheore.scanner.graph import RUST_LANGUAGE, _iter_source_files
 from aletheore.static_analysis.graph_taint import (
+    trusted_call_edges,
     _Function,
     _MAX_AST_NODES_PER_FILE,
     _MAX_CALL_EDGES,
@@ -58,6 +59,25 @@ def _rust_function_name(node, source: bytes) -> str:
     return name
 
 
+def _rust_pattern_bindings(pattern, source: bytes) -> tuple[str, ...]:
+    """Collect value bindings from a Rust parameter pattern without treating extractor types as variables."""
+    if pattern.type == "identifier":
+        return (_text(source, pattern),)
+    type_node = pattern.child_by_field_name("type") if pattern.type in {"tuple_struct_pattern", "struct_pattern"} else None
+    names: list[str] = []
+    stack = [pattern]
+    while stack:
+        current = stack.pop()
+        if current.type == "identifier":
+            names.append(_text(source, current))
+            continue
+        stack.extend(
+            child for child in reversed(current.named_children)
+            if child is not type_node and not (type_node is not None and type_node.start_byte <= child.start_byte < type_node.end_byte)
+        )
+    return tuple(dict.fromkeys(names))
+
+
 def _rust_parameters(node, source: bytes) -> tuple[str, ...]:
     params = node.child_by_field_name("parameters")
     if params is None:
@@ -70,6 +90,25 @@ def _rust_parameters(node, source: bytes) -> tuple[str, ...]:
         if pattern is not None and pattern.type == "identifier":
             names.append(_text(source, pattern))
     return tuple(names)
+
+
+def _rust_request_parameter_sources(function: _Function) -> tuple[set[str], list[int]]:
+    params = function.node.child_by_field_name("parameters")
+    if params is None:
+        return set(), []
+    sources: set[str] = set()
+    lines: list[int] = []
+    for parameter in params.named_children:
+        pattern = parameter.child_by_field_name("pattern")
+        if parameter.type != "parameter" or pattern is None:
+            continue
+        if not request_source_text("rust", _text(function.source, parameter)):
+            continue
+        bindings = set(_rust_pattern_bindings(pattern, function.source))
+        if bindings:
+            sources.update(bindings)
+            lines.append(parameter.start_point[0] + 1)
+    return sources, lines
 
 
 def _rust_functions(repo_path: Path):
@@ -500,7 +539,7 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
         return [], [{"reason": "Aletheore call graph is unavailable for Rust graph-taint analysis"}]
     if "rust" in set(getattr(call_graph, "failed_languages", ())):
         return [], [{"reason": "Aletheore Rust call-graph extraction failed"}]
-    edges = [edge for edge in call_graph.edges if edge.confidence == "resolved"]
+    edges = trusted_call_edges(call_graph)
     if len(edges) > _MAX_CALL_EDGES:
         return [], [{"reason": f"Rust graph-taint pass exceeded its {_MAX_CALL_EDGES}-edge limit"}]
     functions, skipped = _rust_functions(repo_path)
@@ -517,16 +556,21 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
         body = root.node.child_by_field_name("body")
         sources = [node for node in _walk_rust_scope(body) if node.type in {"call_expression", "field_expression", "index_expression"} and _rust_is_source(node, root.source)] if body is not None else []
         route_params = _route_parameter_names(root, endpoints)
+        framework_params, framework_source_lines = _rust_request_parameter_sources(root)
+        seeds = route_params | framework_params
         returned_sources = flow.returned_sources(root)
-        if not sources and not route_params and not returned_sources:
+        if not sources and not seeds and not returned_sources:
             continue
-        source_line = min((node.start_point[0] + 1 for node in sources), default=root.line)
+        source_line = min(
+            [node.start_point[0] + 1 for node in sources] + framework_source_lines,
+            default=root.line,
+        )
         flow_source_file = root.path
-        if not sources and not route_params and returned_sources:
+        if not sources and not seeds and returned_sources:
             flow_source_file = returned_sources[0].source_file or root.path
             source_line = returned_sources[0].source_line or root.line
         pending: list[tuple[_Function, frozenset[str], frozenset[str], tuple[dict, ...]]] = [
-            (root, frozenset(route_params), frozenset(route_params), ())
+            (root, frozenset(seeds), frozenset(seeds), ())
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
             current, seed_names, html_seed_names, hops = pending.pop()

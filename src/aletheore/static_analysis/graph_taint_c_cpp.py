@@ -11,6 +11,7 @@ from aletheore.call_edges.model import CallEdge, CallGraph
 from aletheore.safe_io import read_bytes_or_none
 from aletheore.scanner.graph import C_LANGUAGE, CPP_LANGUAGE, _iter_source_files
 from aletheore.static_analysis.graph_taint import (
+    trusted_call_edges,
     _MAX_AST_NODES_PER_FILE,
     _MAX_CALL_EDGES,
     _MAX_FLOW_STATES,
@@ -732,7 +733,7 @@ def _c_model(index: dict[tuple[str, str], dict]) -> ClassModel:
 def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) -> tuple[list[dict], list[dict]]:
     if call_graph is None:
         return [], [{"reason": "Aletheore call graph is unavailable for C/C++ graph-memory analysis"}]
-    edges = [edge for edge in call_graph.edges if edge.confidence == "resolved"]
+    edges = trusted_call_edges(call_graph)
     if len(edges) > _MAX_CALL_EDGES:
         return [], [{"reason": f"C/C++ graph-memory pass exceeded its {_MAX_CALL_EDGES}-edge limit"}]
     functions, skipped = _functions(repo_path)

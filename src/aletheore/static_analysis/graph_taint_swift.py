@@ -11,6 +11,7 @@ from aletheore.call_edges.model import CallEdge, CallGraph
 from aletheore.safe_io import read_bytes_or_none
 from aletheore.scanner.graph import SWIFT_LANGUAGE, _iter_source_files
 from aletheore.static_analysis.graph_taint import (
+    trusted_call_edges,
     _Function,
     _MAX_AST_NODES_PER_FILE,
     _MAX_CALL_EDGES,
@@ -511,7 +512,7 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
         return [], [{"reason": "Aletheore call graph is unavailable for Swift graph-taint analysis"}]
     if "swift" in set(getattr(call_graph, "failed_languages", ())):
         return [], [{"reason": "Aletheore Swift call-graph extraction failed"}]
-    edges = [edge for edge in call_graph.edges if edge.confidence == "resolved"]
+    edges = trusted_call_edges(call_graph)
     if len(edges) > _MAX_CALL_EDGES:
         return [], [{"reason": f"Swift graph-taint pass exceeded its {_MAX_CALL_EDGES}-edge limit"}]
     functions, skipped = _swift_functions(repo_path)
