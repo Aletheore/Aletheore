@@ -1683,7 +1683,7 @@ class GuardAnalysis:
             kinds = state.kinds.get(ident, frozenset())
             lineage = self._ancestors(ident)
             strong = [kind for kind, assurance in kinds if assurance == "strong" and self.sink_class in PROTECTS.get(kind, frozenset())]
-            weak = [kind for kind, assurance in kinds if assurance != "strong" and (kind != "regex" or True)]
+            weak = [kind for kind, assurance in kinds if assurance != "strong"]
             related = [
                 (index, occ) for index, occ in enumerate(self.occurrences)
                 if occ.value_id in lineage or occ.path == path
