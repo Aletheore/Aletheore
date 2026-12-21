@@ -535,6 +535,32 @@ def test_opaque_note_uses_earliest_call_for_the_exact_sink_value():
     assert "zcheck() at line 6" in fact.values[0]["note"], fact.to_dict()
 
 
+def test_unresolved_go_method_on_qualified_value_literal_receiver_is_unknown():
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        (root / "go.mod").write_text("module example.com/app\n\ngo 1.22\n")
+        (root / "main.go").write_text(
+            "package app\nimport svc \"example.com/app/svc\"\n"
+            "func Handler(x string) { validator := &svc.Validator{}; validator.validate(x); run(x) }\n"
+            "func run(v string) {}\n"
+        )
+        package = root / "svc"
+        package.mkdir()
+        (package / "validator.go").write_text(
+            "package svc\ntype Validator struct{}\n"
+            "func (v *Validator) validate(value string) {}\n"
+        )
+        graph = build_call_graph(root, ["go"])
+        flow, unique, *_ = build_flow(root, graph, "go")
+        target = next(fn for (_path, name), fn in unique.items() if name == "Handler")
+        flow.outgoing[target.key] = [edge for edge in flow.outgoing.get(target.key, ()) if edge.callee.split(".")[-1] != "validate"]
+        flow.inferred[target.key] = [edge for edge in flow.inferred.get(target.key, ()) if edge.callee.split(".")[-1] != "validate"]
+        sink = next(call for call in target.calls if flow.adapter.call_parts(call, target.source)[0] == "run")
+        fact = analyze_sink("go", flow.adapter, target, sink, {"x"}, "sql", summaries=summaries_for("go", flow, target))
+        assert fact.status == "unknown", fact.to_dict()
+        assert "could not resolve" in fact.values[0]["note"], fact.to_dict()
+
+
 @pytest.mark.parametrize("language,filename,function,code,expected", [
     ("php", "main.php", "Service.handle", "<?php\nclass Service {\n"
      "    function validate($value) {}\n    function handle($x) { $this->validate($x); run($x); }\n}\n"
@@ -551,11 +577,8 @@ def test_opaque_note_uses_earliest_call_for_the_exact_sink_value():
      "func (v *Validator) validate(value string) {}\n"
      "func Handler(x string) { validator := Validator{}; validator.validate(x); run(x) }\n"
      "func run(v string) {}\n", "unknown"),
-    ("go", "main.go", "Handler", "package app\ntype Validator struct{}\n"
-     "func (v *Validator) validate(value string) {}\n"
-     "func Handler(x string) { validator := &svc.Validator{}; validator.validate(x); run(x) }\n"
-     "func run(v string) {}\n", "unknown"),
 ])
+
 def test_unresolved_repo_methods_on_language_owned_receivers_are_classified(language, filename, function, code, expected):
     with TemporaryDirectory() as directory:
         root = Path(directory)
