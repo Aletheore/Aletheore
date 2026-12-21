@@ -195,12 +195,12 @@ development evidence on the inspected planted corpus, not held-out precision
 or grounds for promoting any rule.
 
 The C SQL rule was also replayed against the ten CWE-89 cases in the pinned
-CASTLE C250 v1.3 microbenchmark. Semgrep reported 5 TP, 2 FP, 1 FN, and 2 TN;
+CASTLE C250 v1.3 small benchmark set. Semgrep reported 5 TP, 2 FP, 1 FN, and 2 TN;
 the native C call-graph adapter added the helper-mediated sixth TP and no
 additional safe-case alerts (combined: 6 TP, 2 FP, 0 FN, 2 TN). The two clean
 alerts involve a custom digit-validation helper and MySQL-escaped input. They
 remain visible because those sanitizer proofs are not modeled. This is a
-development microbenchmark, not held-out repository precision; provenance and
+development benchmark, not held-out repository precision; provenance and
 reproduction details are in
 `benchmarks/deterministic-sast-corpora/CASTLE_CWE89_2026-12-21.md`.
 
@@ -2022,7 +2022,7 @@ path-containment, Java precision, Joern, and dependency regression set passed
 183 tests in 312.84 seconds.
 
 The PHP adapter now follows request data through local helpers into the
-qualified global `system`, `exec`, `shell_exec`, `passthru`, `popen`, and
+qualified global `system`, `exec`, `shell_exec`, pass-through shell, `popen`, and
 `proc_open` functions as CWE-78 candidates. It keeps an unrelated object method
 named `system` quiet. The synthetic exported-CPG module passed seven tests;
 live PHP Joern integration remains unverified without the optional toolchain.
@@ -2305,11 +2305,11 @@ query; live Joern validation remains necessary.
 ### C/C++ Joern cross-file request-to-libcurl URL option (2026-12-20)
 
 The C/C++ CPG adapter now recognizes tainted third arguments to
-`curl_easy_setopt` only when the call also specifies `CURLOPT_URL`. This
+`curl_easy_setopt` only when the call also specifies the URL option. This
 avoids treating tainted timeout, TLS, or other option values as SSRF. A
 synthetic C++ CPG test follows an HTTP request value through a uniquely
-resolved helper into `CURLOPT_URL` and confirms that a same-value
-`CURLOPT_TIMEOUT_MS` control stays quiet. Findings carry candidate CWE-918;
+resolved helper into the URL option and confirms that a same-value
+timeout-option control stays quiet. Findings carry candidate CWE-918;
 live Joern validation remains necessary.
 
 ### Python Joern cross-file request-to-file paths (2026-12-20)
@@ -2557,7 +2557,7 @@ complete.
 ### Aletheore-native C/C++ graph-backed buffer candidates (2026-12-21)
 
 - Added a C/C++ adapter for the explicitly identified memory-safety gap. It seeds argv and common environment, file, and socket input APIs, including APIs that fill caller-provided buffers, then follows Aletheore's resolved named-function edges into unbounded copy and formatting sinks.
-- Covers candidate sinks including `strcpy`, `strcat`, `sprintf`, `vsprintf`, `memcpy`, `memmove`, `bcopy`, and `gets`. `snprintf` is a quiet bounded control. The analysis runs in CLI scans without requiring web routes and emits source/hops/sink dataflow evidence.
+- Covers unbounded string copying, concatenation, and formatting, plus direct memory copying and input APIs. `snprintf` is a quiet bounded control. The analysis runs in CLI scans without requiring web routes and emits source/hops/sink dataflow evidence.
 - C/C++ graph-memory, graph-taint, orchestrator, and resolver tests pass 92 cases. This is a conservative candidate check, not a proof of buffer size or memory safety; pointer aliasing, C++ object/string semantics, bounded-size errors, and held-out precision remain open.
 
 ### Aletheore-native C/C++ cross-file SQL candidates (2026-12-21)
@@ -2703,7 +2703,7 @@ redirects, DNS rebinding, allowlists, or every client API.
 ### Aletheore-native cross-file C and C++ SSRF URL candidates (2026-12-21)
 
 The C/C++ graph pass now follows external values through resolved calls into
-libcurl `curl_easy_setopt(..., CURLOPT_URL, value)` and supported CPR HTTP URL
+libcurl `curl_easy_setopt` URL settings and supported CPR HTTP URL
 methods. C and C++ positives use environment input and cross-file helpers; a
 fixed libcurl URL remains quiet. Findings carry CWE-918 and the scanner exports
 their source, call hops, and sink under `request-input-to-ssrf`. The complete
@@ -2798,7 +2798,7 @@ yet linked to their eventual `Process.Start` call.
 ### Aletheore-native PHP shell-command flow (2026-12-21)
 
 The PHP route graph now follows request parameters into `system`, `exec`,
-`shell_exec`, `passthru`, `popen`, and `proc_open` command strings. It checks
+`shell_exec`, pass-through shell, `popen`, and `proc_open` command strings. It checks
 the command argument rather than separate program arguments and suppresses
 modeled `escapeshellarg`/`escapeshellcmd` wrappers. Findings carry CWE-78 and
 export under `request-input-to-command-injection`. Positive, separate-argument
