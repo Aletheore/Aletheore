@@ -3557,3 +3557,11 @@ symbol or prove that a reachable package call triggers it.
 - Added exact-edge regressions for Go symbol reachability and npm package-call
   reachability, while retaining inferred-edge negative coverage. The full SCA
   reachability suite passed (**58 passed**); Ruff and `git diff --check` passed.
+
+### SCIP merge to native taint integration (2026-12-21)
+
+- Added an end-to-end graph regression that builds a synthetic SCIP index,
+  merges its compiler-grade handler-to-helper edge into Aletheore's call graph,
+  then confirms the native Python taint pass follows that exact edge from a
+  request source to a cross-file SQL sink. Existing resolved and inferred-edge
+  controls remain covered.

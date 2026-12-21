@@ -6,6 +6,8 @@ import pytest
 from aletheore.call_edges import build_call_graph
 from aletheore.call_edges.model import CallEdge, CallGraph
 from aletheore.scanner.graph import build_module_graph
+from aletheore.scip.merge import merge_scip
+from aletheore.scip.reader import ROLE_DEFINITION, ROLE_IMPORT
 from aletheore.static_analysis import annotate_route_reachable_findings
 from aletheore.static_analysis.graph_taint import find_python_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_javascript import find_javascript_graph_sql_candidates, _js_functions, _js_ssrf_sink
@@ -19,6 +21,7 @@ from aletheore.static_analysis.graph_taint_kotlin import find_kotlin_graph_sql_c
 from aletheore.static_analysis.graph_taint_swift import find_swift_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_c_cpp import find_c_cpp_memory_candidates
 import aletheore.static_analysis.graph_taint as graph_taint
+from tests.scip_fixture import doc, encode_index, occ, sym
 
 
 def _repo(tmp_path: Path, handler: str, helper: str) -> Path:
@@ -470,6 +473,36 @@ def test_internal_graph_taint_follows_exact_scip_call_edges(tmp_path):
 
     assert len(findings) == 1
     assert findings[0]["rule_id"] == "python-graph-cross-file-sql-injection"
+    assert skipped == []
+
+
+def test_internal_graph_taint_uses_merged_scip_exact_edges(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    item = request.args.get("id")\n    run_query(item)\n',
+        'def run_query(value):\n    cursor.execute("SELECT * FROM items WHERE id=" + value)\n',
+    )
+    package = "scip-python pypi sample 0 "
+    handler = package + "`app.py`/handler()."
+    run_query = package + "`db.py`/run_query()."
+    app_doc = doc("app.py", [
+        occ(1, 4, 11, handler, ROLE_DEFINITION, enclosing=(1, 0, 3, 18)),
+        occ(3, 4, 13, run_query),
+        occ(0, 15, 24, run_query, ROLE_IMPORT),
+    ], [sym(handler, 17), sym(run_query, 17)])
+    db_doc = doc("db.py", [
+        occ(0, 4, 13, run_query, ROLE_DEFINITION, enclosing=(0, 0, 1, 0)),
+    ], [sym(run_query, 17)])
+    index = tmp_path / "index.scip"
+    index.write_bytes(encode_index(tool="scip-python", version="0.4", documents=[app_doc, db_doc]))
+    graph = build_call_graph(repo)
+    merged = merge_scip(graph, repo, [index])
+
+    findings, skipped = find_python_graph_sql_candidates(repo, graph, _route())
+
+    assert merged["indexes"][0]["edges"] == 1, repr(merged)
+    assert any(edge.confidence == "exact" and edge.caller == "handler" for edge in graph.edges)
+    assert [finding["rule_id"] for finding in findings] == ["python-graph-cross-file-sql-injection"]
     assert skipped == []
 
 
