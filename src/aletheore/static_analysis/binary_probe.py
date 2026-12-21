@@ -1186,7 +1186,7 @@ def analyze_7z(data: bytes, name: str, depth: int, state: dict) -> list[dict]:
                 from py7zr.io import BytesIOFactory
 
                 factory = BytesIOFactory(MAX_MEMBER_BYTES)
-                opened.extractall(factory=factory)
+                opened.extractall(factory=factory)  # nosec B202 - py7zr into an in-memory BytesIOFactory capped at MAX_MEMBER_BYTES; nothing is written to disk
                 contents = {key: (handle.seek(0), handle.read())[1] for key, handle in factory.products.items()}
             for member_name, raw in contents.items():
                 if member_name not in links:
