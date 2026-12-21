@@ -161,6 +161,38 @@ def _dependency_lock_declarations(directory: Path, filenames: list[str]) -> list
         if re.search(r"(?m)^\s*pod\s+['\"]", text):
             declarations.append(("Podfile", ("Podfile.lock",)))
 
+    if "vcpkg.json" in filenames:
+        text = _read(directory / "vcpkg.json")
+        try:
+            data = json.loads(text) if text is not None else None
+        except (json.JSONDecodeError, RecursionError):
+            data = None
+        dependencies = data.get("dependencies") if isinstance(data, dict) else None
+        if isinstance(dependencies, list) and dependencies:
+            declarations.append(("vcpkg.json", ("vcpkg-lock.json",)))
+
+    for manifest in ("conanfile.txt", "conanfile.py"):
+        if manifest not in filenames:
+            continue
+        text = _read(directory / manifest) or ""
+        if manifest == "conanfile.txt":
+            in_requires = False
+            has_requires = False
+            for line in text.splitlines():
+                stripped = line.strip()
+                if stripped.startswith("[") and stripped.endswith("]"):
+                    in_requires = stripped[1:-1].strip().lower() == "requires"
+                elif in_requires and stripped and not stripped.startswith(("#", ";")):
+                    has_requires = True
+                    break
+        else:
+            has_requires = bool(re.search(
+                r"(?m)^\s*requires\s*=\s*(?:\[\s*[^\]]+\]|\(\s*[^)]+\)|['\"][^'\"]+['\"])",
+                text,
+            ))
+        if has_requires:
+            declarations.append((manifest, ("conan.lock",)))
+
     if "Cargo.toml" in filenames:
         data = _toml_data(directory / "Cargo.toml")
         if _has_dependency_table(data, ("dependencies", "dev-dependencies", "build-dependencies")):

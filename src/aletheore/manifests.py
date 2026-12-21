@@ -35,6 +35,7 @@ MANIFEST_FILENAMES = frozenset(
         "pubspec.yaml", "pubspec.lock",
         "Directory.Packages.props", "packages.lock.json",
         "mix.exs", "mix.lock", "Podfile", "Podfile.lock",
+        "vcpkg.json", "vcpkg-lock.json", "conanfile.txt", "conanfile.py", "conan.lock",
     }
 )
 MANIFEST_SUFFIXES = (".csproj", ".gemspec")
@@ -47,6 +48,7 @@ _PROJECT_MANIFESTS = frozenset(
         "mix.exs", "Podfile", "go.mod", "Cargo.toml", "pom.xml",
         "Gemfile", "composer.json", "build.gradle", "build.gradle.kts",
         "Package.swift",
+        "vcpkg.json", "conanfile.txt", "conanfile.py",
     }
 )
 _ECOSYSTEM_BY_MANIFEST = {

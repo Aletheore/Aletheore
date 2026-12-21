@@ -3770,3 +3770,18 @@ symbol or prove that a reachable package call triggers it.
   Ruff passes for the changed implementation and tests, and `git diff --check`
   passes. The repository-wide test session started at the earlier graph head is
   still live and does not cover this change.
+
+### C and C++ dependency lockfile coverage (2026-12-21)
+
+- Added vcpkg manifest and lockfile discovery, plus Conan text/Python manifest
+  and lockfile-presence checks. Empty manifests and Conan generator-only files
+  do not require a lockfile; dependency declarations do. This complements the
+  existing C/C++ floating-version and Git/URL dependency rules.
+- These checks establish lockfile presence only. They do not claim vulnerability
+  advisory coverage or package-call reachability for vcpkg or Conan; SCA output
+  keeps those ecosystems outside supported advisory adapters.
+- Regression cases cover missing/present lockfiles for vcpkg and both Conan
+  manifest forms, plus empty-manifest controls. The dependency lockfile suite,
+  including the controls, passes (**51 passed**); the combined dependency
+  lockfile and vulnerability suites pass (**185 passed**). Ruff and
+  `git diff --check` pass.

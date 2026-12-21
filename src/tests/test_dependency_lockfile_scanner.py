@@ -20,6 +20,9 @@ from aletheore.static_analysis.dependency_lockfile_scanner import check_dependen
         ("pubspec.yaml", 'name: sample\ndependencies:\n  http: ^1.0.0\n', "pubspec.lock", "packages: {}\n"),
         ("mix.exs", 'defp deps do\n  [{:phoenix, "~> 1.7"}]\nend\n', "mix.lock", "%{}\n"),
         ("Podfile", "target 'App' do\n  pod 'Alamofire', '~> 5.0'\nend\n", "Podfile.lock", "PODS: []\n"),
+        ("vcpkg.json", '{"name":"sample","version-string":"1","dependencies":["fmt"]}', "vcpkg-lock.json", '{"version":1,"dependencies":[{"name":"fmt","version":"10.1.1"}]}'),
+        ("conanfile.txt", "[requires]\nfmt/10.1.1\n", "conan.lock", '{"version":"0.5","requires":[]}'),
+        ("conanfile.py", 'requires = ["fmt/10.1.1"]\n', "conan.lock", '{"version":"0.5","requires":[]}'),
     ],
 )
 def test_reports_declared_dependencies_without_lockfile_and_accepts_lockfile(
@@ -70,6 +73,9 @@ def test_cargo_workspace_dependencies_require_workspace_lockfile(tmp_path):
 def test_empty_manifest_does_not_require_a_lockfile(tmp_path):
     (tmp_path / "package.json").write_text('{"name":"empty-project"}')
     (tmp_path / "Cargo.toml").write_text('[package]\nname="empty"\nversion="0.1.0"\n')
+    (tmp_path / "vcpkg.json").write_text('{"name":"sample","version-string":"1","dependencies":[]}')
+    (tmp_path / "conanfile.txt").write_text("[generators]\nCMakeDeps\n")
+    (tmp_path / "conanfile.py").write_text('name = "sample"\n')
 
     assert check_dependency_lockfiles(tmp_path)["findings"] == []
 
