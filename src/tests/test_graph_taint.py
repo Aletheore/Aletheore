@@ -372,6 +372,37 @@ def test_internal_graph_taint_tracks_dynamic_sql_assigned_before_sink(tmp_path):
     assert finding["path"] == "db.py" and finding["line"] == 3
 
 
+def test_internal_graph_taint_tracks_explicit_object_field_alias_to_sql_sink(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("id"))\n',
+        'def run_query(value):\n'
+        '    state.query = value\n'
+        '    cursor.execute("SELECT * FROM items WHERE id=" + state.query)\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert skipped == []
+    finding, = findings
+    assert finding["path"] == "db.py" and finding["line"] == 3
+
+
+def test_internal_graph_taint_drops_numeric_sanitizer_assigned_to_object_field(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("id"))\n',
+        'def run_query(value):\n'
+        '    state.query = int(value)\n'
+        '    cursor.execute("SELECT * FROM items WHERE id=" + str(state.query))\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert findings == []
+    assert skipped == []
+
+
 def test_internal_graph_taint_follows_two_resolved_call_edges(tmp_path):
     (tmp_path / "app.py").write_text(
         'from service import forward\ndef handler(request):\n    forward(request.args.get("id"))\n',
@@ -727,6 +758,42 @@ def test_javascript_html_sanitizer_does_not_hide_a_separate_sql_flow(tmp_path):
 
     assert skipped == []
     assert [finding["rule_id"] for finding in findings] == ["javascript-graph-cross-file-sql-injection"]
+
+
+def test_javascript_graph_taint_tracks_object_field_alias_to_cross_file_sql(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { runQuery } = require("./db");\nfunction handler(req) { runQuery(req.query.id); }\n',
+        'function runQuery(value) { state.query = value; db.execute("SELECT * FROM items WHERE id=" + state.query); }\n'
+        'module.exports = { runQuery };\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/items"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "javascript-graph-cross-file-sql-injection"
+    assert finding["path"] == "db.js" and finding["line"] == 1
+
+
+def test_javascript_graph_taint_drops_numeric_sanitizer_before_object_field_alias(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { runQuery } = require("./db");\nfunction handler(req) { runQuery(req.query.id); }\n',
+        'function runQuery(value) { state.query = parseInt(value, 10); db.execute("SELECT * FROM items WHERE id=" + state.query); }\n'
+        'module.exports = { runQuery };\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/items"}],
+    )
+
+    assert findings == []
+    assert skipped == []
 
 
 def test_javascript_graph_taint_follows_request_input_to_cross_file_fetch_url(tmp_path):

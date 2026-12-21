@@ -199,7 +199,7 @@ def _js_assignments(function: _Function):
             left, right = assignment.child_by_field_name("name"), assignment.child_by_field_name("value")
         else:
             left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
-        if left is not None and right is not None and left.type == "identifier":
+        if left is not None and right is not None and left.type in {"identifier", "member_expression"}:
             yield assignment, left, right
 
 

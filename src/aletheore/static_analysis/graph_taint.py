@@ -162,7 +162,23 @@ def _is_request_source(node: Node, source: bytes) -> bool:
 
 
 def _contains_identifier(node: Node, source: bytes, names: set[str]) -> bool:
-    return any(current.type == "identifier" and _text(source, current) in names for current in _walk(node))
+    return any(
+        current.type in {"identifier", "attribute", "member_expression"}
+        and _text(source, current) in names
+        for current in _walk(node)
+    )
+
+
+def _taint_binding_name(node: Node, source: bytes) -> str | None:
+    """Name a local variable or explicit object field used by the Python flow pass.
+
+    Field tracking is deliberately syntactic and function-local. It supports
+    common `self.value`/`state.value` forwarding without claiming heap alias
+    resolution or conflating indexed collection elements.
+    """
+    if node.type in {"identifier", "attribute", "member_expression"}:
+        return _text(source, node)
+    return None
 
 
 def _is_sanitized(node: Node, source: bytes) -> bool:
@@ -190,9 +206,9 @@ def _tainted_names_at(function: _Function, seeds: set[str], before_byte: int | N
             break
         left = assignment.child_by_field_name("left")
         right = assignment.child_by_field_name("right")
-        if left is None or right is None or left.type != "identifier":
+        name = _taint_binding_name(left, function.source) if left is not None else None
+        if name is None or right is None:
             continue
-        name = _text(function.source, left)
         if _is_sanitized(right, function.source):
             names.discard(name)
         elif _is_request_source(right, function.source) or _contains_identifier(right, function.source, names):
@@ -213,9 +229,9 @@ def _html_tainted_names_at(
         if before_byte is not None and assignment.start_byte >= before_byte:
             break
         left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
-        if left is None or right is None or left.type != "identifier":
+        name = _taint_binding_name(left, function.source) if left is not None else None
+        if name is None or right is None:
             continue
-        name = _text(function.source, left)
         if _is_html_sanitized(right, function.source) or (
             right.type == "call" and right.start_byte in sanitized_call_bytes
         ):
@@ -332,9 +348,9 @@ def _path_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
             break
         left = assignment.child_by_field_name("left")
         right = assignment.child_by_field_name("right")
-        if left is None or right is None or left.type != "identifier":
+        name = _taint_binding_name(left, function.source) if left is not None else None
+        if name is None or right is None:
             continue
-        name = _text(function.source, left)
         if _path_is_contained(right, function.source):
             names.discard(name)
         elif _is_request_source(right, function.source) or _contains_identifier(right, function.source, names):
@@ -703,9 +719,9 @@ def _ldap_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
             break
         left = assignment.child_by_field_name("left")
         right = assignment.child_by_field_name("right")
-        if left is None or right is None or left.type != "identifier":
+        name = _taint_binding_name(left, function.source) if left is not None else None
+        if name is None or right is None:
             continue
-        name = _text(function.source, left)
         if right.type == "call" and is_ldap_filter_sanitizer(
             "python", _text(function.source, right.child_by_field_name("function")),
         ):
@@ -743,9 +759,9 @@ def _structured_json_names_at(function: _Function, seeds: set[str], before_byte:
             break
         left = assignment.child_by_field_name("left")
         right = assignment.child_by_field_name("right")
-        if left is None or right is None or left.type != "identifier":
+        name = _taint_binding_name(left, function.source) if left is not None else None
+        if name is None or right is None:
             continue
-        name = _text(function.source, left)
         if is_structured_json_source("python", _text(function.source, right)) or _contains_identifier(
             right, function.source, names,
         ):
