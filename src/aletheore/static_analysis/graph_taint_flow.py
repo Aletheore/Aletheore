@@ -219,6 +219,8 @@ class LanguageAdapter:
     # call node -> True when it constructs a new object (its writes describe the result, not a receiver)
     # (call, caller function, functions by key) -> the constructor it runs, for calls the call graph does not resolve
     constructor_target: Callable[[Node, object, dict], object | None] = lambda call, function, by_key: None
+    # constructor invocations that are not call nodes (C++ ``Box b(x);``): nodes standing in for a call
+    constructor_nodes: Callable[[object], tuple[Node, ...]] = lambda function: ()
     # constructor call node -> the variable path that receives the new object (``b`` in ``Box b = new Box(x)``)
     constructed_variable: Callable[[Node, bytes], str | None] = lambda call, source: None
     # object literal expression (``Box { q: v }``, ``&Box{q: v}``) -> {field: value node}, else None
@@ -647,7 +649,7 @@ class CallEffects:
                 constructed=flow.adapter.constructed_variable(call, self.source) if built else None,
             )
         adapter = flow.adapter
-        for call in self.function.calls:
+        for call in (*self.function.calls, *adapter.constructor_nodes(self.function)):
             key = (call.start_byte, call.end_byte)
             if key in self._entries:
                 continue

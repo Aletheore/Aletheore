@@ -120,6 +120,9 @@ def _functions(repo_path: Path):
             if not name:
                 continue
             body = node.child_by_field_name("body")
+            parts = name.split(".")
+            if len(parts) >= 2 and parts[-1] == parts[-2]:
+                name = f"{name}/{len(_function_parameters(node, source))}"  # constructor overloads differ by arity
             functions = {
                 "path": relative, "name": name, "line": node.start_point[0] + 1,
                 "node": node, "source": source, "parameters": _function_parameters(node, source),
@@ -299,9 +302,24 @@ def _source_buffers(function: dict) -> tuple[set[str], int | None]:
         left = assignment.child_by_field_name("left") or assignment.child_by_field_name("declarator")
         ident = _decl_identifier(left)
         if ident is not None:
-            names.add(_text(function["source"], ident))
             first_line = min(first_line or assignment.start_point[0] + 1, assignment.start_point[0] + 1)
+            if assignment.type == "init_declarator" and assignment in _c_constructor_nodes_of(function):
+                continue  # `Box b(getenv(..))`: the constructor summary decides which fields carry it
+            names.add(_text(function["source"], ident))
     return names, first_line
+
+
+def _c_constructor_nodes_of(function: dict):
+    known = function.get("repo_constructors", frozenset())
+    return tuple(
+        node for node in _c_constructor_nodes(function["fn"])
+        if (kind := _c_declaration_type(node)) is not None and _text(function["source"], kind) in known
+    )
+
+
+def _is_constructor_entry(fx, node) -> bool:
+    entry = fx.entries().get((node.start_byte, node.end_byte))
+    return entry is not None and entry.constructor and entry.constructed is not None
 
 
 def _tainted_names(
@@ -324,6 +342,8 @@ def _tainted_names(
         if kind == "assignment":
             if fx_event(item, names, fx):
                 continue
+            if fx is not None and item.type == "init_declarator" and _is_constructor_entry(fx, item):
+                continue  # `Box b(x)`: the constructor summary decides which fields carry x
             left = item.child_by_field_name("left") or item.child_by_field_name("declarator")
             right = item.child_by_field_name("right") or item.child_by_field_name("value")
             if left is not None and left.type == "structured_binding_declarator":
@@ -554,7 +574,18 @@ def _is_compound(node, source: bytes) -> bool:
     return operator is not None and _text(source, operator) != "="
 
 
+def _c_arguments(call, source: bytes):
+    if call.type == "init_declarator":
+        value = call.child_by_field_name("value")
+        return (list(value.named_children) if value is not None else []), {}
+    if call.type == "identifier":
+        return [], {}
+    return _arguments(call), {}
+
+
 def _c_call_parts(call, source: bytes):
+    if call.type in {"init_declarator", "identifier"}:
+        return "", None
     if call.type != "call_expression":
         return "", None
     function = call.child_by_field_name("function")
@@ -632,6 +663,11 @@ def _c_bindings(function: _Function) -> list[Binding]:
         return []
     source = function.source
     found: list[Binding] = []
+    for initializers in (item for item in function.node.children if item.type == "field_initializer_list"):
+        for item in initializers.named_children:
+            if item.type == "field_initializer" and len(item.named_children) >= 2:
+                values = tuple(item.named_children[1].named_children)
+                found.append(Binding(item.start_byte, (_text(source, item.named_children[0]),), values, strong=True))
     for node in _walk_c_scope(body):
         kind = node.type
         if kind == "assignment_expression":
@@ -701,6 +737,66 @@ def _c_edge_call(function: _Function, edge: CallEdge):
     return _edge_call({"calls": function.calls, "source": function.source}, edge)
 
 
+def _c_declaration_type(node):
+    declaration = node.parent if node.type != "declaration" else node
+    while declaration is not None and declaration.type != "declaration":
+        declaration = declaration.parent
+    kind = declaration.child_by_field_name("type") if declaration is not None else None
+    return kind if kind is not None and kind.type == "type_identifier" else None
+
+
+def _c_constructor_nodes(function: _Function) -> tuple:
+    """``Box b(x);``, ``Box b{x};`` and ``Box b;`` declarations stand in for a constructor call."""
+    body = function.node.child_by_field_name("body")
+    found = []
+    for node in _walk_c_scope(body) if body is not None else ():
+        if node.type == "init_declarator":
+            value, declarator = node.child_by_field_name("value"), node.child_by_field_name("declarator")
+            if value is not None and value.type in {"argument_list", "initializer_list"} \
+                    and declarator is not None and declarator.type == "identifier" and _c_declaration_type(node) is not None:
+                found.append(node)
+        elif node.type == "declaration":
+            declarator = node.child_by_field_name("declarator")
+            if declarator is not None and declarator.type == "identifier" and _c_declaration_type(node) is not None:
+                found.append(declarator)
+    return tuple(found)
+
+
+def _c_constructor_target(call, function, by_key):
+    if call.type == "call_expression":
+        fn = call.child_by_field_name("function")
+        if fn is None or fn.type != "identifier":
+            return None
+        name, count = _text(function.source, fn), len(_arguments(call))
+    elif call.type in {"init_declarator", "identifier"}:
+        kind = _c_declaration_type(call)
+        if kind is None:
+            return None
+        name = _text(function.source, kind)
+        value = call.child_by_field_name("value") if call.type == "init_declarator" else None
+        count = len(value.named_children) if value is not None else 0
+    else:
+        return None
+    matches = [
+        item for (_path, key), item in by_key.items()
+        if key.split("/", 1)[0].rsplit(".", 2)[-2:] == [name, name] and len(item.parameters) == count
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _c_constructed_variable(call, source: bytes):
+    if call.type == "init_declarator":
+        declarator = call.child_by_field_name("declarator")
+        return _text(source, declarator) if declarator is not None and declarator.type == "identifier" else None
+    if call.type == "identifier":
+        return _text(source, call)
+    parent = call.parent
+    if parent is not None and parent.type == "init_declarator" and parent.child_by_field_name("value") == call:
+        declarator = parent.child_by_field_name("declarator")
+        return _text(source, declarator) if declarator is not None and declarator.type == "identifier" else None
+    return None
+
+
 def _c_class_node(function: _Function):
     if "." not in function.name:
         return None
@@ -749,7 +845,7 @@ _C_ADAPTER = LanguageAdapter(
     language="c_cpp",
     walk_scope=_walk_c_scope,
     return_expressions=_c_return_expressions,
-    arguments=lambda call, source: (_arguments(call), {}),
+    arguments=_c_arguments,
     edge_call=_c_edge_call,
     bindings=_c_bindings,
     call_parts=_c_call_parts,
@@ -762,6 +858,10 @@ _C_ADAPTER = LanguageAdapter(
     state_reads=True,
     implicit_fields=_c_implicit_fields,
     declared_types=_c_declared_types,
+    constructor_nodes=_c_constructor_nodes,
+    resolve_target=lambda edge, by_key: by_key.get((edge.callee_file, edge.callee.replace("::", "."))),
+    constructor_target=_c_constructor_target,
+    constructed_variable=_c_constructed_variable,
     path_of=_c_path,
     base_of=_c_base,
     plain_targets=_c_plain_targets,
@@ -795,6 +895,11 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
     outgoing: dict[tuple[str, str], list[CallEdge]] = {}
     for edge in edges:
         outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
+    repo_constructors = frozenset(
+        key[1].split("/", 1)[0].rsplit(".", 1)[-1] for key in unique if "/" in key[1]
+    )
+    for value in unique.values():
+        value["repo_constructors"] = repo_constructors
     models = {"general": _c_model(unique)}
     model = models["general"]
     by_fn = {value["fn"].key: value["fn"] for value in unique.values()}

@@ -1809,7 +1809,21 @@ def test_cpp_setter_getter_other_field_overwrite_and_builder(tmp_path):
     assert _cpp_box(tmp_path / "d", 'Box b; b.with(getenv("X")); run(b.get());') == {C_CMD}
 
 
-def test_cpp_direct_initialization_keeps_the_conservative_rule(tmp_path):
-    # `Box b(arg)` is not a call expression, so there is no constructor edge to summarise: the object
-    # as a whole carries the argument (a known limit, documented in docs/graph-return-flow.md).
+def test_cpp_direct_initialization_runs_the_constructor(tmp_path):
     assert _cpp_box(tmp_path / "a", 'Box b(getenv("X")); run(b.get());') == {C_CMD}
+    assert _cpp_box(tmp_path / "b", 'Box b(getenv("X")); run(b.table());') == set()
+    assert _cpp_box(tmp_path / "c", 'Box b{getenv("X")}; run(b.table());') == set()
+    assert _cpp_box(tmp_path / "d", 'Box b = Box(getenv("X")); run(b.get());') == {C_CMD}
+    assert _cpp_box(tmp_path / "e", 'Box b; run(b.get());') == set()
+
+
+def test_cpp_library_class_construction_still_carries_the_source(tmp_path):
+    # `string` has no constructor in the repository, so the declaration keeps seeding the whole object
+    repo = _write(tmp_path, {
+        "main.cpp": '#include <stdlib.h>\n#include <string>\nusing namespace std;\nvoid run(const char *);\n'
+                    'int main() { string cmd(getenv("X")); run(cmd.c_str()); return 0; }\n',
+        "helper.cpp": "#include <stdlib.h>\n" + CPP_RUN,
+    })
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+    assert skipped == []
+    assert C_CMD in {finding["rule_id"] for finding in findings}
