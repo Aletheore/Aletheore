@@ -467,6 +467,17 @@ def test_arbitrary_javascript_next_methods_do_not_stop_the_current_function(stop
     assert fact.status == "unguarded", fact.to_dict()
 
 
+@pytest.mark.parametrize("stop", ["res.sendStatus(400);", "next();", "res.next();", "ctx.next();"])
+def test_javascript_nonterminating_calls_cannot_complete_multiline_regex_guard(stop):
+    # A multiline anchor accepts a digit prefix followed by a newline. Since
+    # none of these calls ends JavaScript execution, the sink remains reachable
+    # with that invalid value.
+    code = ("function f(x) { if (!/^[0-9]+$/m.test(x)) { " + stop + " } run(x); }\n"
+            "function run(v) {}\n")
+    fact = guard("javascript", code, "f", "run", {"x"})
+    assert fact.status == "unguarded", fact.to_dict()
+
+
 def test_javascript_return_next_still_stops_the_current_path():
     code = ("function f(x) { if (!/^[0-9]+$/.test(x)) { return next(); } run(x); }\n"
             "function run(v) {}\n")

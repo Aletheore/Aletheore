@@ -56,7 +56,7 @@ _EXIT_TYPES = {
     "throw", "raise",
 }
 _BREAK = {"break_statement", "break_expression", "break"}
-_CONTINUE = {"continue_statement", "continue_expression", "continue", "next"}
+_CONTINUE = {"continue_statement", "continue_expression", "continue"}
 _BLOCK = {
     "block", "statement_block", "compound_statement", "statements", "statement_list", "then", "else", "do",
     "body_statement", "function_body", "control_structure_body", "else_clause", "declaration_list", "switch_block",
@@ -542,7 +542,13 @@ class GuardAnalysis:
             if self._loops:
                 self._loops[-1]["breaks"].append(state.copy())
             return None
-        if kind in _CONTINUE or (kind == "control_transfer_statement" and _text(self.source, node).startswith("continue")):
+        # Tree-sitter also uses ``next`` for Ruby's loop-control keyword. Keep
+        # that language-specific: JavaScript ``next()`` and ``value.next()``
+        # are ordinary calls and must never make the rest of a function
+        # unreachable.
+        if kind in _CONTINUE or (kind == "next" and self.language == "ruby") or (
+            kind == "control_transfer_statement" and _text(self.source, node).startswith("continue")
+        ):
             return None
         if kind in _EXIT_TYPES or kind == "control_transfer_statement":
             self._capture_sink(node, state)
