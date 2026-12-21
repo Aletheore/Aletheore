@@ -44,6 +44,10 @@ Summaries compose through nested helpers; recursion contributes nothing (never a
 
 Edges that are not `resolved`/`exact` (an `obj.method()` on an untyped local, dispatch candidates) are attached to the flow with `attach_inferred`. Their callee summary is used but capped at `weak`, so the check is named and linked (status `unknown`) and is never `proven`: the receiver type may be wrong. When one call has several candidate callees, only guarantees every candidate gives are kept. Rust `assert!`, `debug_assert!`, `assert_eq!` and `assert_ne!` are parsed by re-parsing the macro arguments as an expression (`assert_eq!(x, "lit")` is an allowlist guard; `assert_ne!` proves nothing).
 
+## Calls with no edge
+
+When a tracked value is passed to a function whose name the repository defines but the call graph could not resolve (a callback parameter, a runtime-chosen target), the value's status is `unknown` with a note naming the call, not `unguarded`: the target may validate it, so absence of a check is not asserted. It is never `proven`, because which function runs is undecidable statically.
+
 ## Known limits
 
-A call with no edge at all (reflection, `eval`, calls through function values the graph cannot see) has no summary: the value reads `unguarded` or `unknown`, never `proven`. Failures inside the analysis return `unknown`, never an exception.
+Reflection, `eval` and dispatch on runtime-built names have no knowable target and stay `unknown`. Failures inside the analysis return `unknown`, never an exception.
