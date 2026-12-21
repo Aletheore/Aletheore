@@ -217,7 +217,7 @@ def _proven_digit_validator(function: dict) -> bool:
     return False
 
 
-def _validated_numeric_guards(function: dict, validators: set[str]) -> list[tuple[int, str]]:
+def _validated_numeric_guards(function: dict, validators: set[tuple[str, int, int]]) -> list[tuple[int, str]]:
     """Return names guarded by a proven validator whose invalid branch exits."""
     source = function["source"]
     body = function["node"].child_by_field_name("body")
@@ -237,7 +237,21 @@ def _validated_numeric_guards(function: dict, validators: set[str]) -> list[tupl
         if match is None:
             continue
         validator, name = match.groups()
-        if validator not in validators:
+        resolved_validator_call = False
+        for call in function["calls"]:
+            if not condition.start_byte <= call.start_byte < condition.end_byte:
+                continue
+            if _call_name(call, source) != validator:
+                continue
+            args = _arguments(call)
+            if not args or _text(source, _decl_identifier(args[0]) or args[0]) != name:
+                continue
+            function_node = call.child_by_field_name("function")
+            callee_column = function_node.start_point[1] if function_node is not None else call.start_point[1]
+            if (validator, call.start_point[0] + 1, callee_column) in validators:
+                resolved_validator_call = True
+                break
+        if not resolved_validator_call:
             continue
         direct = consequence.named_children if consequence.type == "compound_statement" else [consequence]
         if not any(item.type == "return_statement" for item in direct):
@@ -306,6 +320,23 @@ def _source_buffers(function: dict) -> tuple[set[str], int | None]:
                 output_index = 2
         if output_index < len(args):
             names.update(_text(function["source"], item) for item in _walk(args[output_index]) if item.type == "identifier")
+    for expression in _walk(function["node"].child_by_field_name("body")):
+        if expression.type != "binary_expression" or _text(function["source"], expression.child_by_field_name("operator")) != ">>":
+            continue
+        left = expression.child_by_field_name("left")
+        right = expression.child_by_field_name("right")
+        if left is None or right is None:
+            continue
+        left_text = _text(function["source"], left).strip()
+        input_stream = bool(re.fullmatch(r"(?:std\s*::\s*)?cin", left_text))
+        if left.type == "binary_expression":
+            input_stream = (
+                _text(function["source"], left.child_by_field_name("operator")) == ">>"
+                and bool(re.match(r"^\s*(?:std\s*::\s*)?cin\b", _text(function["source"], left)))
+            )
+        if input_stream:
+            names.update(_text(function["source"], item) for item in _walk(right) if item.type == "identifier")
+            first_line = min(first_line or expression.start_point[0] + 1, expression.start_point[0] + 1)
     for assignment in function["assignments"]:
         right = assignment.child_by_field_name("right") or assignment.child_by_field_name("value")
         if right is None or not _is_external_source(_text(function["source"], right)):
@@ -476,11 +507,62 @@ def _sql_sink_tainted(function: dict, call, tainted: set[str]) -> bool:
     return index is not None and index < len(args) and _contains(args[index], function["source"], tainted)
 
 
-def _use_after_free_candidate(function: dict) -> dict | None:
+def _pointer_swap_summary(function: dict) -> tuple[str, str] | None:
+    """Return the two output parameters for a proven, straight-line pointer swap."""
+    source = function["source"]
+    fn_decl = _function_declarator(function["node"])
+    params = fn_decl.child_by_field_name("parameters") if fn_decl is not None else None
+    pointer_to_pointer = []
+    for param in params.named_children if params is not None else ():
+        if param.type != "parameter_declaration" or "**" not in _text(source, param):
+            continue
+        ident = _decl_identifier(param.child_by_field_name("declarator"))
+        if ident is not None:
+            pointer_to_pointer.append(_text(source, ident))
+    if len(pointer_to_pointer) != 2:
+        return None
+    left, right = pointer_to_pointer
+    body = function["node"].child_by_field_name("body")
+    text = _text(source, body) if body is not None else ""
+    # Deliberately accept only the canonical temp-based swap. Other helpers remain unknown.
+    pattern = (
+        rf"\b(?:char|void|int|unsigned|long|struct\s+\w+)\s*\*\s*\w+\s*=\s*\*\s*{re.escape(left)}\s*;"
+        rf"\s*\*\s*{re.escape(left)}\s*=\s*\*\s*{re.escape(right)}\s*;"
+        rf"\s*\*\s*{re.escape(right)}\s*=\s*\w+\s*;"
+    )
+    return (left, right) if re.fullmatch(rf"\{{\s*{pattern}\s*\}}", text, re.S) else None
+
+
+def _addressed_identifier(node, source: bytes) -> str | None:
+    text = _text(source, node).strip()
+    match = re.fullmatch(r"&\s*([A-Za-z_]\w*)", text)
+    return match.group(1) if match else None
+
+
+def _use_after_free_candidate(function: dict, local_definitions_by_name: dict | None = None) -> dict | None:
     body = function["node"].child_by_field_name("body")
     if body is None:
         return None
     events = []
+    exiting_scopes: dict[tuple[int, str], tuple[object, dict]] = {}
+    for scope_id, statement in enumerate(_walk(body)):
+        if statement.type != "if_statement":
+            continue
+        for branch_name in ("consequence", "alternative"):
+            branch = statement.child_by_field_name(branch_name)
+            if branch is not None and branch.type == "else_clause":
+                branch = next((item for item in branch.named_children if item.type == "compound_statement"), None)
+            if branch is None or branch.type != "compound_statement":
+                continue
+            statements = [item for item in branch.named_children if item.type != "comment"]
+            if statements and statements[-1].type == "return_statement":
+                # A path that frees during cleanup cannot reach code after this block.
+                # Restore the pre-branch state at the join, while still checking uses
+                # that occur inside the cleanup block itself.
+                scope_key = (scope_id, branch_name)
+                exiting_scopes[scope_key] = (branch, {})
+                events.append((branch.start_byte, "scope_enter", scope_key, None))
+                events.append((branch.end_byte, "scope_exit", scope_key, None))
     for call in function["calls"]:
         name = _call_name(call, function["source"])
         args = _arguments(call)
@@ -489,6 +571,15 @@ def _use_after_free_candidate(function: dict) -> dict | None:
             if pointer is not None:
                 events.append((call.start_byte, "free", _text(function["source"], pointer), call))
             continue
+        definitions = (local_definitions_by_name or {}).get((function["path"], name), ())
+        if len(definitions) == 1:
+            summary = _pointer_swap_summary(definitions[0])
+            if summary is not None and len(args) >= 2:
+                first = _addressed_identifier(args[0], function["source"])
+                second = _addressed_identifier(args[1], function["source"])
+                if first is not None and second is not None:
+                    events.append((call.start_byte, "swap", first, (second, call)))
+                    continue
         if name in {"strlen", "strnlen", "puts", "fputs", "strcmp", "strncmp", "strstr", "memchr", "memcpy", "memmove", "printf", "fprintf", "sprintf", "snprintf"}:
             for index, argument in enumerate(args):
                 if name in {"printf", "sprintf"} and index == 0:
@@ -515,7 +606,10 @@ def _use_after_free_candidate(function: dict) -> dict | None:
                 events.append((node.start_byte, "free", _text(function["source"], identifiers[-1]), node))
         elif node.type in {"pointer_expression", "subscript_expression", "field_expression"}:
             text = _text(function["source"], node)
-            is_deref = node.type in {"pointer_expression", "subscript_expression"} or "->" in text
+            is_deref = (
+                (node.type == "pointer_expression" and not text.lstrip().startswith("&"))
+                or node.type == "subscript_expression" or "->" in text
+            )
             if is_deref:
                 identifiers = [item for item in _walk(node) if item.type == "identifier"]
                 if identifiers:
@@ -531,6 +625,19 @@ def _use_after_free_candidate(function: dict) -> dict | None:
             freed[name] = (node.start_point[0] + 1, node)
         elif kind == "assign":
             freed.pop(name, None)
+        elif kind == "swap":
+            other, _call = node
+            left_state, right_state = freed.pop(name, None), freed.pop(other, None)
+            if left_state is not None:
+                freed[other] = left_state
+            if right_state is not None:
+                freed[name] = right_state
+        elif kind == "scope_enter":
+            scope_key = name
+            exiting_scopes[scope_key] = (exiting_scopes[scope_key][0], dict(freed))
+        elif kind == "scope_exit":
+            scope_key = name
+            freed = exiting_scopes[scope_key][1]
         elif name in freed:
             free_line, _free_node = freed[name]
             return {
@@ -578,6 +685,88 @@ def _walk_c_scope(node):
         if current is not node and current.type in _C_SCOPE_BOUNDARIES:
             continue
         stack.extend(reversed(current.named_children))
+
+
+def _constant_string_copy_overflows(function: dict) -> list[dict]:
+    """Prove a direct strcpy into a local char array is too small for an ASCII literal."""
+    body = function["node"].child_by_field_name("body")
+    if body is None:
+        return []
+
+    capacities: dict[str, set[int]] = {}
+    for node in _walk_c_scope(body):
+        if node.type != "array_declarator":
+            continue
+        declarator = node.child_by_field_name("declarator")
+        size = node.child_by_field_name("size")
+        if declarator is None or declarator.type != "identifier" or size is None:
+            continue
+        declaration = node.parent
+        while declaration is not None and declaration.type != "declaration":
+            declaration = declaration.parent
+        kind = declaration.child_by_field_name("type") if declaration is not None else None
+        if kind is None or _text(function["source"], kind).strip() != "char":
+            continue
+        size_text = _text(function["source"], size).strip()
+        if not re.fullmatch(r"(?:0[xX][0-9a-fA-F]+|0[0-7]*|[1-9][0-9]*|0)[uUlL]*", size_text):
+            continue
+        digits = re.sub(r"[uUlL]+$", "", size_text)
+        try:
+            capacity = int(digits, 0)
+        except ValueError:
+            continue
+        if capacity > 0:
+            capacities.setdefault(_text(function["source"], declarator), set()).add(capacity)
+
+    findings = []
+    for call in function["calls"]:
+        if _call_name(call, function["source"]) != "strcpy":
+            continue
+        args = _arguments(call)
+        if len(args) != 2 or args[0].type != "identifier" or args[1].type != "string_literal":
+            continue
+        destination = _text(function["source"], args[0])
+        possible_capacities = capacities.get(destination, set())
+        if len(possible_capacities) != 1:
+            continue
+        literal = _text(function["source"], args[1])
+        if len(literal) < 2 or literal[0] != '"' or literal[-1] != '"':
+            continue
+        contents = literal[1:-1]
+        if any(not (0x20 <= ord(char) <= 0x7E) or char in {'"', "\\"} for char in contents):
+            continue
+        required = len(contents.encode("ascii")) + 1
+        capacity = next(iter(possible_capacities))
+        if required <= capacity:
+            continue
+        literal_line = args[1].start_point[0] + 1
+        findings.append({
+            "tool": "aletheore_graph",
+            "rule_id": "c-cpp-graph-constant-buffer-overflow",
+            "rule_name": "A string literal copied into a fixed C/C++ character array exceeds its capacity",
+            "severity": "error",
+            "type": "vulnerability",
+            "category": "security",
+            "cwe": ["CWE-120"],
+            "confidence": "HIGH",
+            "hint": False,
+            "evidence_type": "confirmed_static_overflow",
+            "request_input_flow": False,
+            "path": function["path"],
+            "line": call.start_point[0] + 1,
+            "message": (
+                f"This string literal needs {required} bytes including its terminator, "
+                f"but {destination} has a fixed capacity of {capacity} bytes."
+            ),
+            "proof": {
+                "destination": destination,
+                "capacity_bytes": capacity,
+                "literal_bytes_with_terminator": required,
+            },
+            "flow_source": {"file": function["path"], "line": literal_line},
+            "flow_hops": [],
+        })
+    return findings
 
 
 def _is_compound(node, source: bytes) -> bool:
@@ -931,19 +1120,42 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
         return [], [{"reason": f"C/C++ graph-memory pass exceeded its {_MAX_CALL_EDGES}-edge limit"}]
     functions, skipped = _functions(repo_path)
     unique = {key: values[0] for key, values in functions.items() if len(values) == 1}
-    validator_definitions: dict[str, list[dict]] = {}
-    for candidate in unique.values():
-        validator_definitions.setdefault(candidate["name"].rsplit(".", 1)[-1], []).append(candidate)
-    numeric_validators = {
-        name for name, definitions in validator_definitions.items()
-        if definitions and all(_proven_digit_validator(definition) for definition in definitions)
-    }
     outgoing: dict[tuple[str, str], list[CallEdge]] = {}
     for edge in edges:
         outgoing.setdefault((edge.caller_file, edge.caller.replace("::", ".")), []).append(edge)
     repo_by_key = {key: value["fn"] for key, value in unique.items()}
     for value in unique.values():
         value["repo_by_key"] = repo_by_key
+    numeric_validators_by_caller: dict[tuple[str, str], set[tuple[str, int, int]]] = {}
+    local_definitions_by_name: dict[tuple[str, str], list[dict]] = {}
+    for (file_path, name), definitions in functions.items():
+        local_definitions_by_name.setdefault((file_path, name.rsplit(".", 1)[-1]), []).extend(definitions)
+    for caller in unique.values():
+        caller_key = (caller["path"], caller["name"])
+        for call in caller["calls"]:
+            callee_name = _call_name(call, caller["source"])
+            local_definitions = local_definitions_by_name.get((caller["path"], callee_name), [])
+            if len(local_definitions) == 1 and _proven_digit_validator(local_definitions[0]):
+                function_node = call.child_by_field_name("function")
+                callee_column = function_node.start_point[1] if function_node is not None else call.start_point[1]
+                numeric_validators_by_caller.setdefault(caller_key, set()).add(
+                    (callee_name, call.start_point[0] + 1, callee_column)
+                )
+    for edge in edges:
+        definitions = functions.get((edge.callee_file, edge.callee), ())
+        target_definitions = [item for item in definitions if item["line"] == edge.callee_line]
+        if len(target_definitions) != 1 or not _proven_digit_validator(target_definitions[0]):
+            continue
+        caller_key = (edge.caller_file, edge.caller)
+        caller = unique.get(caller_key)
+        call = _edge_call(caller, edge) if caller is not None else None
+        if call is None:
+            continue
+        function_node = call.child_by_field_name("function")
+        callee_column = function_node.start_point[1] if function_node is not None else call.start_point[1]
+        numeric_validators_by_caller.setdefault(caller_key, set()).add(
+            (edge.callee.rsplit(".", 1)[-1], call.start_point[0] + 1, callee_column)
+        )
     models = {"general": _c_model(unique)}
     model = models["general"]
     by_fn = {value["fn"].key: value["fn"] for value in unique.values()}
@@ -953,13 +1165,14 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
     seen = set()
     states_seen = set()
     for function in unique.values():
-        candidate = _use_after_free_candidate(function)
+        candidate = _use_after_free_candidate(function, local_definitions_by_name)
         if candidate is not None:
             findings.append(candidate)
+        findings.extend(_constant_string_copy_overflows(function))
     for (path, _name), roots in unique.items():
         root = roots
         seeds, source_line = _source_buffers(root)
-        root_numeric_validators = numeric_validators if _source_is_nul_terminated(root) else set()
+        root_has_nul_terminated_source = _source_is_nul_terminated(root)
         returned_sources = flow.returned_sources(root["fn"])
         flow_source_file = root["path"]
         if not seeds and source_line is None:
@@ -977,9 +1190,10 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
             states_seen.add(state)
             if current is root or current["path"] != root["path"] or hops:
                 for sink in current["calls"]:
-                    tainted = _tainted_names(
-                        current, set(tainted_names), sink.start_byte, root_numeric_validators, fx
-                    )
+                    numeric_validators = numeric_validators_by_caller.get(
+                        (current["path"], current["name"]), set()
+                    ) if root_has_nul_terminated_source else set()
+                    tainted = _tainted_names(current, set(tainted_names), sink.start_byte, numeric_validators, fx)
                     with use_fx(fx):
                         vulnerable, cwe = _sink_tainted(current, sink, tainted)
                         ssrf = _ssrf_sink_tainted(current, sink, tainted)

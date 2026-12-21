@@ -165,6 +165,21 @@ def _is_request_source(node: Node, source: bytes) -> bool:
     return request_source_text("python", _text(source, node))
 
 
+def _taint_binding_name(node: Node, source: bytes) -> str | None:
+    """Return a stable local or explicit field name across supported tree-sitter grammars."""
+    if node.type in {
+        "identifier", "simple_identifier", "attribute", "member_expression", "field_access",
+        "member_access_expression", "selector_expression", "field_expression",
+        "nullsafe_member_access_expression", "navigation_expression",
+        "directly_assignable_expression", "instance_variable", "variable_name",
+    }:
+        name = _text(source, node)
+        return name.lstrip("$") if node.type in {
+            "variable_name", "member_access_expression", "nullsafe_member_access_expression",
+        } else name
+    return None
+
+
 def _contains_identifier_base(node: Node, source: bytes, names: set[str]) -> bool:
     return any(current.type == "identifier" and _text(source, current) in names for current in _walk(node))
 
@@ -199,9 +214,9 @@ def _tainted_names_at(function: _Function, seeds: set[str], before_byte: int | N
             continue
         left = assignment.child_by_field_name("left")
         right = assignment.child_by_field_name("right")
-        if left is None or right is None or left.type != "identifier":
+        name = _taint_binding_name(left, function.source) if left is not None else None
+        if name is None or right is None:
             continue
-        name = _text(function.source, left)
         if _is_sanitized(right, function.source):
             names.discard(name)
         elif fx_flows(fx, right, function.source, names, _is_request_source, _contains_identifier):
@@ -219,7 +234,8 @@ def _html_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
         if fx_event(assignment, names, fx):
             continue
         left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
-        if left is None or right is None or left.type != "identifier":
+        name = _taint_binding_name(left, function.source) if left is not None else None
+        if name is None or right is None:
             continue
         name = _text(function.source, left)
         if _is_html_sanitized(right, function.source):
@@ -315,9 +331,9 @@ def _path_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
             continue
         left = assignment.child_by_field_name("left")
         right = assignment.child_by_field_name("right")
-        if left is None or right is None or left.type != "identifier":
+        name = _taint_binding_name(left, function.source) if left is not None else None
+        if name is None or right is None:
             continue
-        name = _text(function.source, left)
         if _path_is_contained(right, function.source):
             names.discard(name)
         elif fx_flows(fx, right, function.source, names, _is_request_source, _contains_identifier):
@@ -667,9 +683,9 @@ def _ldap_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
             continue
         left = assignment.child_by_field_name("left")
         right = assignment.child_by_field_name("right")
-        if left is None or right is None or left.type != "identifier":
+        name = _taint_binding_name(left, function.source) if left is not None else None
+        if name is None or right is None:
             continue
-        name = _text(function.source, left)
         if right.type == "call" and is_ldap_filter_sanitizer(
             "python", _text(function.source, right.child_by_field_name("function")),
         ):
@@ -713,7 +729,8 @@ def _structured_json_names_at(function: _Function, seeds: set[str], before_byte:
             continue
         left = assignment.child_by_field_name("left")
         right = assignment.child_by_field_name("right")
-        if left is None or right is None or left.type != "identifier":
+        name = _taint_binding_name(left, function.source) if left is not None else None
+        if name is None or right is None:
             continue
         name = _text(function.source, left)
         if fx_flows(fx, right, function.source, names, _structured_source, _contains_identifier):

@@ -628,7 +628,8 @@ def test_semgrep_cache_is_disabled_for_hosted_untrusted_scans(tmp_path, monkeypa
         if value == "--config" and command[index + 1] != "auto"
     )
     assert Path(custom_config).name.startswith("aletheore-semgrep-rules-")
-    assert Path(custom_config, "path-traversal.yaml").is_file()
+    assert Path(custom_config).is_file()
+    assert Path(custom_config).with_suffix("").joinpath("path-traversal.yaml").is_file()
 
 
 def test_semgrep_cache_rechecks_a_hit_changed_during_registry_scan(tmp_path):
@@ -876,7 +877,8 @@ def test_check_semgrep_loads_the_custom_rules_when_the_directory_exists(tmp_path
     assert result["checked"] is True
     custom_config = cmd[cmd.index("--config") + 1]
     assert Path(custom_config).name.startswith("aletheore-semgrep-rules-")
-    assert Path(custom_config, "r.yaml").is_file()
+    assert Path(custom_config).is_file()
+    assert Path(custom_config).with_suffix("").joinpath("r.yaml").is_file()
     assert cmd[cmd.index("--timeout") + 1] == "10"
     assert cmd[cmd.index("--timeout-threshold") + 1] == "3"
     assert cmd[cmd.index("--max-target-bytes") + 1] == "0"

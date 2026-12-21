@@ -12,6 +12,7 @@ from aletheore.safe_io import read_bytes_or_none
 from aletheore.scanner.graph import GO_LANGUAGE, _iter_source_files
 from aletheore.static_analysis.graph_taint import (
     trusted_call_edges,
+    _taint_binding_name,
     _Function,
     _MAX_AST_NODES_PER_FILE,
     _MAX_CALL_EDGES,
@@ -155,7 +156,8 @@ def _go_tainted_names_at(function: _Function, seeds: set[str], before_byte: int 
         lhs = list(left.named_children) if left.type == "expression_list" else [left]
         rhs = list(right.named_children) if right.type == "expression_list" else [right]
         for index, target in enumerate(lhs):
-            if target.type != "identifier" or _text(function.source, target) == "_":
+            name = _taint_binding_name(target, function.source)
+            if name is None or name == "_":
                 continue
             name = _text(function.source, target)
             value = rhs[index] if index < len(rhs) else (rhs[0] if len(rhs) == 1 and len(lhs) > 1 else None)
@@ -188,7 +190,8 @@ def _go_html_tainted_names_at(function: _Function, seeds: set[str], before_byte:
         lhs = list(left.named_children) if left.type == "expression_list" else [left]
         rhs = list(right.named_children) if right.type == "expression_list" else [right]
         for index, target in enumerate(lhs):
-            if target.type != "identifier" or _text(function.source, target) == "_":
+            name = _taint_binding_name(target, function.source)
+            if name is None or name == "_":
                 continue
             value = rhs[index] if index < len(rhs) else (rhs[0] if len(rhs) == 1 and len(lhs) > 1 else None)
             if value is None:
@@ -235,7 +238,8 @@ def _go_path_tainted_names_at(function: _Function, seeds: set[str], before_byte:
         lhs = list(left.named_children) if left.type == "expression_list" else [left]
         rhs = list(right.named_children) if right.type == "expression_list" else [right]
         for index, target in enumerate(lhs):
-            if target.type != "identifier" or _text(function.source, target) == "_":
+            name = _taint_binding_name(target, function.source)
+            if name is None or name == "_":
                 continue
             value = rhs[index] if index < len(rhs) else (rhs[0] if len(rhs) == 1 and len(lhs) > 1 else None)
             if value is None:

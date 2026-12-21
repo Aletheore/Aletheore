@@ -10,7 +10,7 @@ supplies a thin `LanguageAdapter` (grammar facts) and a `ClassModel` per taint c
 For every function and taint class the engine computes a `ReturnSummary`:
 
 | field | meaning |
-|---|---|
+| --- | --- |
 | `returns_source` | the return value carries a request source (`source` gives file and line) |
 | `returned_parameters` | parameters whose value can reach the return value |
 | `writes` | out-parameter, field and container writes visible to the caller: `{target, from_parameters, from_source}` |

@@ -11,6 +11,7 @@ from aletheore.safe_io import read_bytes_or_none
 from aletheore.scanner.graph import _iter_source_files
 from aletheore.static_analysis.graph_taint import (
     trusted_call_edges,
+    _taint_binding_name,
     _Function,
     _MAX_AST_NODES_PER_FILE,
     _MAX_CALL_EDGES,
@@ -150,9 +151,8 @@ def _kotlin_tainted_names_at(function: _Function, seeds: set[str], before_byte: 
         right = assignment.child_by_field_name("right") or assignment.child_by_field_name("value")
         if left is None or right is None:
             continue
-        if left.type != "identifier":
-            left = next((item for item in _walk(left) if item.type == "identifier"), None)
-        if left is None:
+        name = _taint_binding_name(left, function.source)
+        if name is None:
             continue
         name = _text(function.source, left)
         if _kotlin_compound(assignment, function.source):
@@ -184,9 +184,8 @@ def _kotlin_html_tainted_names_at(function: _Function, seeds: set[str], before_b
         right = assignment.child_by_field_name("right") or assignment.child_by_field_name("value")
         if left is None or right is None:
             continue
-        if left.type != "identifier":
-            left = next((item for item in _walk(left) if item.type == "identifier"), None)
-        if left is None:
+        name = _taint_binding_name(left, function.source)
+        if name is None:
             continue
         name = _text(function.source, left)
         if _kotlin_compound(assignment, function.source):
@@ -224,9 +223,8 @@ def _kotlin_path_tainted_names_at(function: _Function, seeds: set[str], before_b
         right = assignment.child_by_field_name("right") or assignment.child_by_field_name("value")
         if left is None or right is None:
             continue
-        if left.type != "identifier":
-            left = next((item for item in _walk(left) if item.type == "identifier"), None)
-        if left is None:
+        name = _taint_binding_name(left, function.source)
+        if name is None:
             continue
         name = _text(function.source, left)
         if _kotlin_compound(assignment, function.source):

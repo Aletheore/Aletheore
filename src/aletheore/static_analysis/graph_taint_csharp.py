@@ -12,6 +12,7 @@ from aletheore.safe_io import read_bytes_or_none
 from aletheore.scanner.graph import CSHARP_LANGUAGE, _iter_source_files
 from aletheore.static_analysis.graph_taint import (
     trusted_call_edges,
+    _taint_binding_name,
     _Function,
     _MAX_AST_NODES_PER_FILE,
     _MAX_CALL_EDGES,
@@ -183,7 +184,8 @@ def _csharp_tainted_names_at(function: _Function, seeds: set[str], before_byte: 
         for assignment in declarations:
             left = assignment.child_by_field_name("left") or assignment.child_by_field_name("name")
             right = assignment.child_by_field_name("right") or assignment.child_by_field_name("value")
-            if left is None or right is None or left.type != "identifier":
+            name = _taint_binding_name(left, function.source) if left is not None else None
+            if name is None or right is None:
                 continue
             name = _text(function.source, left)
             if _csharp_compound(assignment, function.source):
@@ -210,7 +212,8 @@ def _csharp_html_tainted_names_at(function: _Function, seeds: set[str], before_b
         for assignment in declarations:
             left = assignment.child_by_field_name("left") or assignment.child_by_field_name("name")
             right = assignment.child_by_field_name("right") or assignment.child_by_field_name("value")
-            if left is None or right is None or left.type != "identifier":
+            name = _taint_binding_name(left, function.source) if left is not None else None
+            if name is None or right is None:
                 continue
             name = _text(function.source, left)
             if _csharp_compound(assignment, function.source):
@@ -260,7 +263,8 @@ def _csharp_path_tainted_names_at(function: _Function, seeds: set[str], before_b
         for assignment in declarations:
             left = assignment.child_by_field_name("left") or assignment.child_by_field_name("name")
             right = assignment.child_by_field_name("right") or assignment.child_by_field_name("value")
-            if left is None or right is None or left.type != "identifier":
+            name = _taint_binding_name(left, function.source) if left is not None else None
+            if name is None or right is None:
                 continue
             name = _text(function.source, left)
             if _csharp_compound(assignment, function.source):

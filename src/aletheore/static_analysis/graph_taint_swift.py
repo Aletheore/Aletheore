@@ -18,6 +18,7 @@ from aletheore.static_analysis.graph_taint import (
     _MAX_FLOW_STATES,
     _MAX_PYTHON_FILES,
     _SQL_LITERAL,
+    _taint_binding_name,
     _route_parameter_names,
     _route_functions,
     _text,
@@ -145,9 +146,8 @@ def _swift_tainted_names_at(function: _Function, seeds: set[str], before_byte: i
             continue
         if left is None or right is None:
             continue
-        if left.type not in {"simple_identifier", "identifier"}:
-            left = next((item for item in _walk(left) if item.type in {"simple_identifier", "identifier"}), None)
-        if left is None:
+        name = _taint_binding_name(left, function.source)
+        if name is None:
             continue
         name = _text(function.source, left)
         if _swift_flows(fx, right, function.source, names):
@@ -178,9 +178,8 @@ def _swift_html_tainted_names_at(function: _Function, seeds: set[str], before_by
             continue
         if left is None or right is None:
             continue
-        if left.type not in {"simple_identifier", "identifier"}:
-            left = next((item for item in _walk(left) if item.type in {"simple_identifier", "identifier"}), None)
-        if left is None:
+        name = _taint_binding_name(left, function.source)
+        if name is None:
             continue
         name = _text(function.source, left)
         if _swift_is_html_sanitized(right, function.source):
@@ -220,11 +219,9 @@ def _swift_path_tainted_names_at(function: _Function, seeds: set[str], before_by
             continue
         if left is None or right is None:
             continue
-        if left.type not in {"simple_identifier", "identifier"}:
-            left = next((item for item in _walk(left) if item.type in {"simple_identifier", "identifier"}), None)
-        if left is None:
+        name = _taint_binding_name(left, function.source)
+        if name is None:
             continue
-        name = _text(function.source, left)
         right_text = _text(function.source, right)
         if right.type == "call_expression" and is_path_sanitizer("swift", _swift_call_name(right, function.source)):
             names.discard(name)

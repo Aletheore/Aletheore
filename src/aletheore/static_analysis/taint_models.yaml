@@ -261,6 +261,18 @@ models:
           - pattern: document.URL
           - pattern: document.documentURI
           - pattern: document.referrer
+      - patterns:
+          - pattern: $EVENT.data
+          - pattern-inside: |
+              $WINDOW.addEventListener("message", ($EVENT) => {
+                ...
+              })
+      - patterns:
+          - pattern: $EVENT.data
+          - pattern-inside: |
+              $WINDOW.addEventListener("message", function ($EVENT, ...) {
+                ...
+              })
   archive.javascript_member_name:
     pattern-sources:
       - pattern: $ENTRY.entryName
@@ -299,6 +311,9 @@ models:
               - pattern: read(..., $BUFFER, ...)
               - pattern: fgets($BUFFER, ...)
               - pattern: fread($BUFFER, ...)
+              - pattern: scanf($FORMAT, $BUFFER, ...)
+              - pattern: fscanf($STREAM, $FORMAT, $BUFFER, ...)
+              - pattern: sscanf($INPUT, $FORMAT, $BUFFER, ...)
           - focus-metavariable: $BUFFER
         by-side-effect: true
   c.mysql_sql_escape:
@@ -437,6 +452,9 @@ models:
               - pattern: read(..., $BUFFER, ...)
               - pattern: fgets($BUFFER, ...)
               - pattern: fread($BUFFER, ...)
+              - pattern: std::scanf($FORMAT, $BUFFER, ...)
+              - pattern: std::fscanf($STREAM, $FORMAT, $BUFFER, ...)
+              - pattern: std::sscanf($INPUT, $FORMAT, $BUFFER, ...)
               - pattern: std::getline($STREAM, $BUFFER, ...)
               - pattern: std::cin.getline($BUFFER, ...)
           - focus-metavariable: $BUFFER
@@ -617,6 +635,11 @@ models:
       - pattern-either:
           - pattern: System.getenv(...)
           - pattern: System.getProperty(...)
+  java.ldap_filter_escape:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: LdapEncoder.filterEncode(...)
+          - pattern: org.springframework.ldap.support.LdapEncoder.filterEncode(...)
   java.html_encoder:
     pattern-sanitizers:
       - pattern-either:
@@ -1150,6 +1173,7 @@ runtime_models:
     koa: ['\bctx\s*\.\s*(?:query|params|request\s*\.\s*(?:query|body))\b']
     lambda: ['\b(?:event|evt)\s*\.\s*(?:queryStringParameters|pathParameters|body)\b']
     nextjs: ['\b(?:request|req)\s*\.\s*(?:nextUrl\s*\.\s*searchParams|url\s*\.\s*searchParams)\b']
+    nestjs: ['@(?:Query|Param|Body|Headers)\s*\(']
     browser: ['\b(?:window\s*\.\s*)?location\s*\.\s*(?:search|hash|href)\b', '\bdocument\s*\.\s*(?:URL|documentURI|referrer)\b']
     numeric-sanitizers: [Number, parseInt, parseFloat, BigInt]
     path-sanitizers: [basename]
@@ -1162,6 +1186,7 @@ runtime_models:
     numeric-sanitizers: [parseInt, parseLong, parseShort, parseByte, parseDouble, parseFloat, valueOf]
     path-sanitizers: [getFileName]
     html-sanitizers: [Encode.forHtml, HtmlUtils.htmlEscape, org.apache.commons.lang.StringEscapeUtils.escapeHtml, StringEscapeUtils.escapeHtml4, ESAPI.encoder().encodeForHTML]
+    ldap-filter-sanitizers: [LdapEncoder.filterEncode, org.springframework.ldap.support.LdapEncoder.filterEncode]
     sanitizer-receivers:
       parseInt: [Integer, java.lang.Integer]
       parseLong: [Long, java.lang.Long]

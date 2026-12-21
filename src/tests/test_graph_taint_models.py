@@ -19,6 +19,7 @@ from aletheore.static_analysis.graph_taint_models import (
         ("python", "django", "request.GET['id']"),
         ("python", "fastapi", "request.path_params['id']"),
         ("javascript", "express", "req.params.id"),
+        ("javascript", "nestjs", "@Query('id') id: string"),
         ("typescript", "koa", "ctx.request.body"),
         ("javascript", "nextjs", "request.nextUrl.searchParams"),
         ("javascript", "browser", "window.location.search"),

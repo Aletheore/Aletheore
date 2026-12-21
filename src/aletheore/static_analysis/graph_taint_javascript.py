@@ -106,6 +106,33 @@ def _js_parameters(node, source: bytes) -> tuple[str, ...]:
     return tuple(names)
 
 
+def _js_framework_parameter_sources(function: _Function, endpoints: list[dict]) -> tuple[set[str], list[int]]:
+    parameters = function.node.child_by_field_name("parameters")
+    if parameters is None:
+        return set(), []
+    sources: set[str] = set()
+    lines: list[int] = []
+    for endpoint in endpoints:
+        if not isinstance(endpoint, dict) or endpoint.get("file") != function.path:
+            continue
+        handler = endpoint.get("handler")
+        framework = endpoint.get("framework")
+        if not isinstance(handler, str) or not isinstance(framework, str):
+            continue
+        if handler.rsplit(".", 1)[-1] != function.name.rsplit(".", 1)[-1]:
+            continue
+        for parameter in parameters.named_children:
+            name = parameter.child_by_field_name("pattern") or parameter.child_by_field_name("name")
+            if name is None and parameter.named_children:
+                name = parameter.named_children[0]
+            if name is None or name.type != "identifier":
+                continue
+            if request_source_text("javascript", _text(function.source, parameter), framework):
+                sources.add(_text(function.source, name))
+                lines.append(parameter.start_point[0] + 1)
+    return sources, lines
+
+
 def _js_functions(repo_path: Path):
     indexed: dict[tuple[str, str], list[_Function]] = {}
     skipped: list[dict] = []
@@ -187,7 +214,7 @@ def _js_assignments(function: _Function, fx=None):
             left, right = assignment.child_by_field_name("name"), assignment.child_by_field_name("value")
         else:
             left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
-        if left is not None and right is not None and left.type == "identifier":
+        if left is not None and right is not None and left.type in {"identifier", "member_expression"}:
             yield assignment, left, right
 
 
@@ -612,7 +639,8 @@ _JAVASCRIPT_ADAPTER = LanguageAdapter(
     path_of=_js_path,
     base_of=_js_base,
     plain_targets=lambda function: frozenset(
-        _text(function.source, left) for _item, left, _right in _js_assignments(function) if left is not None
+        _text(function.source, left) for _item, left, _right in _js_assignments(function)
+        if left is not None and left.type == "identifier"
     ),
 )
 
@@ -676,17 +704,22 @@ def find_javascript_graph_sql_candidates(
     for root in roots:
         root_body = root.node.child_by_field_name("body")
         route_parameters = _route_parameter_names(root, endpoints)
+        framework_parameters, framework_source_lines = _js_framework_parameter_sources(root, endpoints)
+        seeds = route_parameters | framework_parameters
         sources = [node for node in _walk_js_scope(root_body) if node.type in {"call_expression", "member_expression", "subscript_expression"} and _js_is_source(node, root.source)] if root_body is not None else []
         returned_sources = flow.returned_sources(root)
-        if not sources and not route_parameters and not returned_sources:
+        if not sources and not route_parameters and not framework_parameters and not returned_sources:
             continue
-        source_line = min((node.start_point[0] + 1 for node in sources), default=root.line)
+        source_line = min(
+            (node.start_point[0] + 1 for node in sources),
+            default=min(framework_source_lines, default=root.line),
+        )
         flow_source_file = root.path
-        if not sources and not route_parameters and returned_sources:
+        if not sources and not route_parameters and not framework_parameters and returned_sources:
             flow_source_file = returned_sources[0].source_file or root.path
             source_line = returned_sources[0].source_line or root.line
         pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
-            (root, frozenset(route_parameters), frozenset(route_parameters), frozenset(), ())
+            (root, frozenset(seeds), frozenset(seeds), frozenset(), ())
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
             current, seeds, html_seeds, structured_seeds, path = pending.pop()

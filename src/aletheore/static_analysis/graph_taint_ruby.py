@@ -12,6 +12,7 @@ from aletheore.safe_io import read_bytes_or_none
 from aletheore.scanner.graph import RUBY_LANGUAGE, _iter_source_files
 from aletheore.static_analysis.graph_taint import (
     trusted_call_edges,
+    _taint_binding_name,
     _Function,
     _MAX_AST_NODES_PER_FILE,
     _MAX_CALL_EDGES,
@@ -195,7 +196,8 @@ def _ruby_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
         if fx_event(assignment, names, fx):
             continue
         left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
-        if left is None or right is None or left.type != "identifier":
+        name = _taint_binding_name(left, function.source) if left is not None else None
+        if name is None or right is None:
             continue
         name = _text(function.source, left)
         if assignment.type == "operator_assignment":
@@ -225,7 +227,8 @@ def _ruby_html_tainted_names_at(function: _Function, seeds: set[str], before_byt
         if fx_event(assignment, names, fx):
             continue
         left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
-        if left is None or right is None or left.type != "identifier":
+        name = _taint_binding_name(left, function.source) if left is not None else None
+        if name is None or right is None:
             continue
         name = _text(function.source, left)
         if assignment.type == "operator_assignment":
@@ -265,7 +268,8 @@ def _ruby_path_tainted_names_at(function: _Function, seeds: set[str], before_byt
         if fx_event(assignment, names, fx):
             continue
         left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
-        if left is None or right is None or left.type != "identifier":
+        name = _taint_binding_name(left, function.source) if left is not None else None
+        if name is None or right is None:
             continue
         name = _text(function.source, left)
         if assignment.type == "operator_assignment":

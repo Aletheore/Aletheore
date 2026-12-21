@@ -220,6 +220,7 @@ def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
             finding.get("tool") == "aletheore_graph"
             and finding.get("evidence_type") in {
                 "internal_graph_taint_candidate", "internal_graph_memory_candidate",
+                "confirmed_static_overflow",
             }
         )
 
@@ -270,6 +271,12 @@ def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
             rule_ids.add(str(candidate["rule_id"]))
         if primary.get("rule_id"):
             primary["also_matched_by"] = sorted(rule_ids - {str(primary["rule_id"])})
+        if candidate.get("evidence_type") == "confirmed_static_overflow":
+            primary["confidence"] = "HIGH"
+            primary["hint"] = False
+            primary["confidence_basis"] = (
+                "Aletheore proved that the copied ASCII string literal exceeds the fixed local array capacity"
+            )
         evidence = primary.setdefault("corroborating_evidence", [])
         if isinstance(evidence, list):
             evidence.append({
@@ -280,6 +287,7 @@ def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
                 **({"request_input_flow": True} if candidate.get("request_input_flow") is True else {}),
                 "flow_source": candidate.get("flow_source"),
                 "flow_hops": candidate.get("flow_hops", []),
+                **({"proof": candidate["proof"]} if isinstance(candidate.get("proof"), dict) else {}),
             })
     return merged
 
@@ -409,6 +417,8 @@ def annotate_route_reachable_findings(
                         if finding.get("rule_id") == "c-cpp-graph-cross-file-sql-injection"
                         else "external-input-to-format-string"
                         if finding.get("rule_id") == "c-cpp-graph-untrusted-format-string"
+                        else "constant-to-buffer-copy"
+                        if finding.get("rule_id") == "c-cpp-graph-constant-buffer-overflow"
                         else "request-input-to-buffer"
                     ),
                     "source": finding["flow_source"], "hops": finding["flow_hops"],
@@ -1114,7 +1124,14 @@ def check_static_analysis(
                 for reason in language_result.get("tools_skipped", [])
             )
         else:
-            tools_skipped.append({"tool": "language_tools", "reason": language_result["reason"]})
+            skipped = language_result.get("tools_skipped", [])
+            if skipped:
+                tools_skipped.extend(
+                    {"tool": "language_tools", "reason": reason}
+                    for reason in skipped
+                )
+            else:
+                tools_skipped.append({"tool": "language_tools", "reason": language_result["reason"]})
     else:
         tools_skipped.append({
             "tool": "language_tools",

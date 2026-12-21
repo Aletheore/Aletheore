@@ -499,6 +499,12 @@
     "nonvulnerable",
     "shellescape",
     "shellword",
-    "sscanf"
+    "sscanf",
+    "callees",
+    "cout",
+    "inout",
+    "ivar",
+    "memberwise",
+    "urlsplit"
   ]
 }

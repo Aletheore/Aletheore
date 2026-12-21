@@ -12,6 +12,7 @@ from aletheore.safe_io import read_bytes_or_none
 from aletheore.scanner.graph import RUST_LANGUAGE, _iter_source_files
 from aletheore.static_analysis.graph_taint import (
     trusted_call_edges,
+    _taint_binding_name,
     _Function,
     _MAX_AST_NODES_PER_FILE,
     _MAX_CALL_EDGES,
@@ -182,7 +183,8 @@ def _rust_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
             left, right = assignment.child_by_field_name("pattern"), assignment.child_by_field_name("value")
         else:
             left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
-        if left is None or right is None or left.type != "identifier":
+        name = _taint_binding_name(left, function.source) if left is not None else None
+        if name is None or right is None:
             continue
         name = _text(function.source, left)
         if _rust_flows(fx, right, function.source, names):
@@ -209,7 +211,8 @@ def _rust_html_tainted_names_at(function: _Function, seeds: set[str], before_byt
             left, right = assignment.child_by_field_name("pattern"), assignment.child_by_field_name("value")
         else:
             left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
-        if left is None or right is None or left.type != "identifier":
+        name = _taint_binding_name(left, function.source) if left is not None else None
+        if name is None or right is None:
             continue
         name = _text(function.source, left)
         if _rust_is_html_sanitized(right, function.source):
@@ -243,9 +246,9 @@ def _rust_path_tainted_names_at(function: _Function, seeds: set[str], before_byt
             left, right = assignment.child_by_field_name("pattern"), assignment.child_by_field_name("value")
         else:
             left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
-        if left is None or right is None or left.type != "identifier":
+        name = _taint_binding_name(left, function.source) if left is not None else None
+        if name is None or right is None:
             continue
-        name = _text(function.source, left)
         if right.type == "call_expression" and is_path_sanitizer("rust", _rust_call_name(right, function.source)):
             names.discard(name)
         elif _rust_flows(fx, right, function.source, names):

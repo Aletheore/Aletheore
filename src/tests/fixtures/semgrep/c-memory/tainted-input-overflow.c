@@ -26,3 +26,21 @@ void copy_file_input(FILE *stream, char *destination) {
     fread(input, 1, sizeof(input), stream);
     strcat(destination, input); // ruleid: c-buffer-overflow-taint
 }
+
+void copy_scanf_input(char *destination) {
+    char input[256];
+    scanf("%255s", input);
+    strcat(destination, input); // ruleid: c-buffer-overflow-taint
+}
+
+void copy_fscanf_input(FILE *stream, char *destination) {
+    char input[256];
+    fscanf(stream, "%255s", input);
+    strcat(destination, input); // ruleid: c-buffer-overflow-taint
+}
+
+void copy_sscanf_input(const char *line, char *destination) {
+    char input[256];
+    sscanf(line, "%255s", input);
+    strcat(destination, input); // ruleid: c-buffer-overflow-taint
+}
