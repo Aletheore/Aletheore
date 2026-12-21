@@ -204,7 +204,7 @@ def _ruby_functions(repo_path: Path):
             for parent in parents:
                 candidates = {
                     candidate for candidate in defined_owners
-                    if candidate == parent or candidate.endswith("." + parent)
+                    if candidate == parent
                 }
                 if not candidates and parent not in {"Object", "BasicObject"}:
                     inherited.update({"exit", "abort", "raise", "fail"})
@@ -237,7 +237,7 @@ def superclass_ancestors(owner, superclasses, exit_overrides, defined_owners, se
     seen.add(owner)
     result = set()
     for parent in superclasses.get(owner, ()):
-        candidates = {candidate for candidate in defined_owners if candidate == parent or candidate.endswith("." + parent)}
+        candidates = {candidate for candidate in defined_owners if candidate == parent}
         if not candidates and parent not in {"Object", "BasicObject"}:
             result.update({"exit", "abort", "raise", "fail"})
         for candidate in candidates:

@@ -956,36 +956,82 @@ def _walk_c_scope(node):
         stack.extend(reversed(current.named_children))
 
 
+_C_LEXICAL_SCOPES = {
+    "compound_statement", "for_statement", "for_range_loop", "range_based_for_statement",
+    "if_statement", "switch_statement", "catch_clause",
+}
+
+
+def _c_scope_bindings(function: dict) -> list[dict]:
+    """Collect function-local bindings and fixed-array sizes with lexical scope."""
+    body = function["node"].child_by_field_name("body")
+    if body is None:
+        return []
+    bindings = [
+        {"name": name, "scope_id": body.id, "start": body.start_byte, "array": False}
+        for name in function["parameters"]
+    ]
+    for declaration in _walk_c_scope(body):
+        if declaration.type != "declaration":
+            continue
+        type_node = declaration.child_by_field_name("type")
+        if type_node is None:
+            continue
+        scope = declaration.parent
+        while scope is not None and scope.type not in _C_LEXICAL_SCOPES:
+            scope = scope.parent
+        if scope is None:
+            scope = body
+        for item in declaration.named_children:
+            if item.id == type_node.id:
+                continue
+            declarator = item.child_by_field_name("declarator") if item.type == "init_declarator" else item
+            array = next((child for child in _walk(declarator) if child.type == "array_declarator"), None)
+            named_declarator = array.child_by_field_name("declarator") if array is not None else declarator
+            ident = _decl_identifier(named_declarator)
+            if ident is None:
+                continue
+            size = array.child_by_field_name("size") if array is not None else None
+            capacity = _constant_c_integer(_text(function["source"], size)) if size is not None else None
+            bindings.append({
+                "name": _text(function["source"], ident),
+                "scope_id": scope.id,
+                "start": declarator.start_byte,
+                "array": array is not None,
+                "capacity": capacity if capacity and capacity > 0 else None,
+                "element_type": _text(function["source"], type_node).strip(),
+            })
+    return bindings
+
+
+def _c_visible_binding(function: dict, call, name: str, bindings: list[dict] | None = None) -> dict | None:
+    """Resolve a simple local identifier to its nearest visible lexical binding."""
+    bindings = _c_scope_bindings(function) if bindings is None else bindings
+    scopes = []
+    current = call
+    while current is not None:
+        if current.type in _C_LEXICAL_SCOPES:
+            scopes.append(current.id)
+        current = current.parent
+    for scope_id in scopes:
+        matches = [
+            binding for binding in bindings
+            if binding["name"] == name and binding["scope_id"] == scope_id and binding["start"] <= call.start_byte
+        ]
+        if matches:
+            nearest = max(item["start"] for item in matches)
+            latest = [item for item in matches if item["start"] == nearest]
+            return latest[0] if len(latest) == 1 else None
+    return None
+
+
 def _constant_string_copy_overflows(function: dict) -> list[dict]:
     """Prove a literal strcpy/memcpy/memmove exceeds a local char array."""
     body = function["node"].child_by_field_name("body")
     if body is None:
         return []
 
-    capacities: dict[str, set[int]] = {}
-    for node in _walk_c_scope(body):
-        if node.type != "array_declarator":
-            continue
-        declarator = node.child_by_field_name("declarator")
-        size = node.child_by_field_name("size")
-        if declarator is None or declarator.type != "identifier" or size is None:
-            continue
-        declaration = node.parent
-        while declaration is not None and declaration.type != "declaration":
-            declaration = declaration.parent
-        kind = declaration.child_by_field_name("type") if declaration is not None else None
-        if kind is None or _text(function["source"], kind).strip() != "char":
-            continue
-        size_text = _text(function["source"], size).strip()
-        if not re.fullmatch(r"(?:0[xX][0-9a-fA-F]+|0[0-7]*|[1-9][0-9]*|0)[uUlL]*", size_text):
-            continue
-        digits = re.sub(r"[uUlL]+$", "", size_text)
-        try:
-            capacity = int(digits, 0)
-        except ValueError:
-            continue
-        if capacity > 0:
-            capacities.setdefault(_text(function["source"], declarator), set()).add(capacity)
+    bindings = _c_scope_bindings(function)
 
     findings = []
     for call in function["calls"]:
@@ -996,8 +1042,11 @@ def _constant_string_copy_overflows(function: dict) -> list[dict]:
         if len(args) < 2 or args[0].type != "identifier" or args[1].type != "string_literal":
             continue
         destination = _text(function["source"], args[0])
-        possible_capacities = capacities.get(destination, set())
-        if len(possible_capacities) != 1:
+        binding = _c_visible_binding(function, call, destination, bindings)
+        if (
+            binding is None or not binding.get("array") or binding.get("element_type") != "char"
+            or binding.get("capacity") is None
+        ):
             continue
         literal = _text(function["source"], args[1])
         if len(literal) < 2 or literal[0] != '"' or literal[-1] != '"':
@@ -1006,7 +1055,7 @@ def _constant_string_copy_overflows(function: dict) -> list[dict]:
         if any(not (0x20 <= ord(char) <= 0x7E) or char in {'"', "\\"} for char in contents):
             continue
         literal_bytes = len(contents.encode("ascii")) + 1
-        capacity = next(iter(possible_capacities))
+        capacity = binding["capacity"]
         if name == "strcpy":
             if literal_bytes <= capacity:
                 continue
@@ -1067,23 +1116,7 @@ def _constant_write_buffer_overflows(
     body = function["node"].child_by_field_name("body")
     if body is None:
         return []
-    capacities: dict[str, set[int]] = {}
-    for node in _walk_c_scope(body):
-        if node.type != "array_declarator":
-            continue
-        declarator = node.child_by_field_name("declarator")
-        size = node.child_by_field_name("size")
-        declaration = node.parent
-        while declaration is not None and declaration.type != "declaration":
-            declaration = declaration.parent
-        kind = declaration.child_by_field_name("type") if declaration is not None else None
-        if declarator is None or declarator.type != "identifier" or size is None or kind is None:
-            continue
-        if _text(function["source"], kind).strip() != "char":
-            continue
-        capacity = _constant_c_integer(_text(function["source"], size))
-        if capacity is not None and capacity > 0:
-            capacities.setdefault(_text(function["source"], declarator), set()).add(capacity)
+    bindings = _c_scope_bindings(function)
 
     findings = []
     for call in function["calls"]:
@@ -1092,7 +1125,8 @@ def _constant_write_buffer_overflows(
         name = _call_name(call, function["source"])
         function_node = call.child_by_field_name("function")
         qualified_name = _text(function["source"], function_node).replace(" ", "") if function_node is not None else ""
-        if name in (local_api_names or set()) and not qualified_name.startswith("std::"):
+        unqualified = not any(separator in qualified_name for separator in ("::", ".", "->"))
+        if name in (local_api_names or set()) and unqualified:
             continue  # a project definition may replace the standard API semantics
         args = _arguments(call)
         if name in {"read", "pread", "recv", "recvfrom"}:
@@ -1135,10 +1169,13 @@ def _constant_write_buffer_overflows(
         if len(args) <= destination_index or args[destination_index].type != "identifier" or count is None:
             continue
         destination = _text(function["source"], args[destination_index])
-        possible_capacities = capacities.get(destination, set())
-        if len(possible_capacities) != 1:
+        binding = _c_visible_binding(function, call, destination, bindings)
+        if (
+            binding is None or not binding.get("array") or binding.get("element_type") != "char"
+            or binding.get("capacity") is None
+        ):
             continue
-        capacity = next(iter(possible_capacities))
+        capacity = binding["capacity"]
         if count <= capacity:
             continue
         findings.append({
@@ -1265,20 +1302,8 @@ def _sizeof_element_count_mismatch(caller: dict, call, callee: dict) -> dict | N
         return None
 
     destination_name = _text(caller["source"], args[0]).strip()
-    array_element_types: set[str] = set()
-    for node in _walk_c_scope(caller["node"].child_by_field_name("body")):
-        if node.type != "array_declarator":
-            continue
-        declarator = node.child_by_field_name("declarator")
-        if declarator is None or declarator.type != "identifier" or _text(caller["source"], declarator) != destination_name:
-            continue
-        declaration = node.parent
-        while declaration is not None and declaration.type != "declaration":
-            declaration = declaration.parent
-        kind = declaration.child_by_field_name("type") if declaration is not None else None
-        if kind is not None:
-            array_element_types.add(_text(caller["source"], kind).strip())
-    if array_element_types != {destination_type}:
+    binding = _c_visible_binding(caller, call, destination_name)
+    if binding is None or not binding.get("array") or binding.get("element_type") != destination_type:
         return None
 
     count_text = _text(caller["source"], args[1]).strip()

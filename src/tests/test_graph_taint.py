@@ -5664,6 +5664,21 @@ def test_c_cpp_graph_does_not_assume_custom_read_has_standard_write_semantics(tm
     assert not any(item["rule_id"] == "c-cpp-graph-constant-write-buffer-overflow" for item in findings)
 
 
+def test_cpp_graph_keeps_explicitly_qualified_read_with_local_read_definition(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".cpp",
+        "void read(int, char *, int); namespace other { void read(int, char *, int); }\n"
+        "int main() { char input[8]; other::read(0, input, 32); return 0; }\n",
+        "void unused() {}\n",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "c-cpp-graph-constant-write-buffer-overflow"]
+    assert finding["proof"]["write_api"] == "read"
+
+
 @pytest.mark.parametrize(("suffix", "language"), [(".c", "c"), (".cpp", "cpp")])
 def test_c_cpp_graph_does_not_assume_cross_file_custom_read_is_posix(tmp_path, suffix, language):
     repo = _c_repo(
@@ -5677,6 +5692,36 @@ def test_c_cpp_graph_does_not_assume_cross_file_custom_read_is_posix(tmp_path, s
 
     assert skipped == []
     assert not any(item["rule_id"] == "c-cpp-graph-constant-write-buffer-overflow" for item in findings)
+
+
+@pytest.mark.parametrize(("suffix", "language"), [(".c", "c"), (".cpp", "cpp")])
+def test_c_cpp_graph_does_not_apply_inner_array_capacity_after_scope(tmp_path, suffix, language):
+    repo = _c_repo(
+        tmp_path, suffix,
+        '#include <unistd.h>\n'
+        "void f(int fd, char *buf) { { char buf[8]; } read(fd, buf, 64); }\n",
+        "void unused(void) {}\n",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert skipped == []
+    assert not any(item["rule_id"] == "c-cpp-graph-constant-write-buffer-overflow" for item in findings)
+
+
+@pytest.mark.parametrize(("suffix", "language"), [(".c", "c"), (".cpp", "cpp")])
+def test_c_cpp_graph_ignores_inner_shadowed_array_for_helper_count_hint(tmp_path, suffix, language):
+    repo = _c_repo(
+        tmp_path, suffix,
+        "void fill(double *buf, int count) { for (int i = 0; i < count; ++i) buf[i] = 0; }\n"
+        "void caller(double *buf) { { double buf[8]; } fill(buf, sizeof(buf) / sizeof(float)); }\n",
+        "void unused(void) {}\n",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert skipped == []
+    assert not any(item["rule_id"] == "c-cpp-graph-array-element-count-mismatch" for item in findings)
 
 
 @pytest.mark.parametrize(("suffix", "language"), [(".c", "c"), (".cpp", "cpp")])

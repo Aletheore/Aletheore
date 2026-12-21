@@ -723,6 +723,20 @@ def test_unqualified_python_abort_is_not_assumed_to_terminate():
     assert fact.status == "unguarded", fact.to_dict()
 
 
+def test_python_relative_os_import_is_not_a_stdlib_exit_alias():
+    code = ('import re\ndef f(x):\n    from .os import abort\n'
+            "    if not re.fullmatch(r'[0-9]+', x):\n        abort()\n    run(x)\ndef run(v):\n    pass\n")
+    fact = guard("python", code, "f", "run", {"x"})
+    assert fact.status == "unguarded", fact.to_dict()
+
+
+def test_python_local_exit_import_does_not_leak_to_another_function():
+    code = ('import re\nfrom helpers import abort\ndef f():\n    from os import abort\n'
+            "def g(x):\n    if not re.fullmatch(r'[0-9]+', x):\n        abort()\n    run(x)\ndef run(v):\n    pass\n")
+    fact = guard("python", code, "g", "run", {"x"})
+    assert fact.status == "unguarded", fact.to_dict()
+
+
 def test_ruby_kernel_exit_still_stops_the_current_path():
     code = ('class A\n def f(x)\n  if !x.match?(/\\A[0-9]+\\z/)\n   exit(1)\n  end\n  run(x)\n end\n'
             " def run(value); end\nend\n")
@@ -836,6 +850,14 @@ def test_ruby_superclass_exit_override_is_inherited_across_files():
                    " def f(x)\n  if !x.match?(/\\A[0-9]+\\z/)\n   exit(1)\n  end\n  run(x)\n end\n"
                    " def run(value); end\nend\n"),
     }, "Child.f", "run", {"x"})
+    assert fact.status == "unguarded", fact.to_dict()
+
+
+def test_ruby_ambiguous_short_superclass_name_does_not_match_nested_local_class():
+    code = ("module A; class B; end; end\nclass Foo < B\n def f(x)\n"
+            "  if !x.match?(/\\A[0-9]+\\z/)\n   exit(1)\n  end\n  run(x)\n end\n"
+            " def run(value); end\nend\n")
+    fact = guard("ruby", code, "Foo.f", "run", {"x"})
     assert fact.status == "unguarded", fact.to_dict()
 
 

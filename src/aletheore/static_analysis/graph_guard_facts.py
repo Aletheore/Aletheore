@@ -1265,12 +1265,27 @@ class GuardAnalysis:
         root = self.function.node
         while root.parent is not None:
             root = root.parent
+
+        def visible_import(node: Node) -> bool:
+            current = node.parent
+            while current is not None:
+                if current.id == self.function.node.id:
+                    return True
+                if current.type in {"function_definition", "class_definition", "lambda"}:
+                    return False
+                if current.id == root.id:
+                    return True
+                current = current.parent
+            return False
+
         aliases: dict[str, str] = {}
         for candidate in _walk(root):
-            if candidate.type != "import_from_statement":
+            if candidate.type != "import_from_statement" or not visible_import(candidate):
                 continue
             module_node = candidate.child_by_field_name("module_name")
-            module = _text(self.source, module_node).lstrip(".")
+            module = _text(self.source, module_node)
+            if module.startswith("."):
+                continue  # a package-relative module named os/sys is not the stdlib
             for spec in candidate.named_children:
                 if spec.id == getattr(module_node, "id", None):
                     continue
