@@ -55,6 +55,25 @@ def _rust_function_name(node, source: bytes) -> str:
     return name
 
 
+def _rust_pattern_bindings(pattern, source: bytes) -> tuple[str, ...]:
+    """Collect value bindings from a Rust parameter pattern without treating extractor types as variables."""
+    if pattern.type == "identifier":
+        return (_text(source, pattern),)
+    type_node = pattern.child_by_field_name("type") if pattern.type in {"tuple_struct_pattern", "struct_pattern"} else None
+    names: list[str] = []
+    stack = [pattern]
+    while stack:
+        current = stack.pop()
+        if current.type == "identifier":
+            names.append(_text(source, current))
+            continue
+        stack.extend(
+            child for child in reversed(current.named_children)
+            if child is not type_node and not (type_node is not None and type_node.start_byte <= child.start_byte < type_node.end_byte)
+        )
+    return tuple(dict.fromkeys(names))
+
+
 def _rust_parameters(node, source: bytes) -> tuple[str, ...]:
     params = node.child_by_field_name("parameters")
     if params is None:
@@ -67,6 +86,25 @@ def _rust_parameters(node, source: bytes) -> tuple[str, ...]:
         if pattern is not None and pattern.type == "identifier":
             names.append(_text(source, pattern))
     return tuple(names)
+
+
+def _rust_request_parameter_sources(function: _Function) -> tuple[set[str], list[int]]:
+    params = function.node.child_by_field_name("parameters")
+    if params is None:
+        return set(), []
+    sources: set[str] = set()
+    lines: list[int] = []
+    for parameter in params.named_children:
+        pattern = parameter.child_by_field_name("pattern")
+        if parameter.type != "parameter" or pattern is None:
+            continue
+        if not request_source_text("rust", _text(function.source, parameter)):
+            continue
+        bindings = set(_rust_pattern_bindings(pattern, function.source))
+        if bindings:
+            sources.update(bindings)
+            lines.append(parameter.start_point[0] + 1)
+    return sources, lines
 
 
 def _rust_functions(repo_path: Path):
@@ -372,11 +410,16 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
         body = root.node.child_by_field_name("body")
         sources = [node for node in _walk_rust_scope(body) if node.type in {"call_expression", "field_expression", "index_expression"} and _rust_is_source(node, root.source)] if body is not None else []
         route_params = _route_parameter_names(root, endpoints)
-        if not sources and not route_params:
+        framework_params, framework_source_lines = _rust_request_parameter_sources(root)
+        seeds = route_params | framework_params
+        if not sources and not seeds:
             continue
-        source_line = min((node.start_point[0] + 1 for node in sources), default=root.line)
+        source_line = min(
+            [node.start_point[0] + 1 for node in sources] + framework_source_lines,
+            default=root.line,
+        )
         pending: list[tuple[_Function, frozenset[str], frozenset[str], tuple[dict, ...]]] = [
-            (root, frozenset(route_params), frozenset(route_params), ())
+            (root, frozenset(seeds), frozenset(seeds), ())
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
             current, seed_names, html_seed_names, hops = pending.pop()

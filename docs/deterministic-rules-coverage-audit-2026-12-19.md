@@ -3565,3 +3565,15 @@ symbol or prove that a reachable package call triggers it.
   then confirms the native Python taint pass follows that exact edge from a
   request source to a cross-file SQL sink. Existing resolved and inferred-edge
   controls remain covered.
+
+### Rust Axum and Actix extractor parameter sources (2026-12-21)
+
+- Native Rust graph taint now seeds request data from modeled `Query`, `Path`,
+  and `Form` handler parameters, including destructured bindings such as
+  `Query(query): Query<Input>`. Parameter binding extraction skips extractor
+  type names so they are not mistaken for request values, while preserving
+  formal argument positions for interprocedural call transfer.
+- Added an Axum handler-to-helper-to-SQL regression with no route-template
+  parameter and no in-body request accessor; the source exists only in the
+  handler's extractor argument. The focused regression and full graph-taint suite passed (**286 passed**);
+  Ruff and `git diff --check` passed.

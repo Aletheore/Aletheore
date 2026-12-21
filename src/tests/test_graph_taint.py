@@ -3434,6 +3434,25 @@ def test_rust_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     assert finding["path"] == "src/db.rs"
 
 
+def test_rust_graph_taint_seeds_axum_extractor_parameter_to_cross_file_sql(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'use axum::extract::Query;\npub async fn handler(Query(query): Query<String>) { db::run(query); }\n',
+        'pub fn run(value: String) { conn.query(&format!("SELECT * FROM items WHERE id = {}", value)); }\n',
+    )
+
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/items"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "rust-graph-cross-file-sql-injection"
+    assert finding["flow_source"]["file"] == "src/lib.rs"
+    assert finding["path"] == "src/db.rs"
+
+
 def test_rust_graph_taint_follows_route_parameter_to_cross_file_ssrf(tmp_path):
     repo = _rust_repo(
         tmp_path,
