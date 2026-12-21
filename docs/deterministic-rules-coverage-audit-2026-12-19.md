@@ -4137,10 +4137,12 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   `CommandText` assignment followed by `ExecuteReader`, `ExecuteScalar`,
   `ExecuteNonQuery`, or `ExecuteXmlReader`. It also recognizes SQL text supplied
   to a `SqlCommand` constructor and later executed through the same local
-  command object. Receiver types must resolve to `SqlCommand`.
+  command object. Receiver types must resolve to `SqlCommand`, including a
+  bounded local variable alias to that type.
 - Cross-file route-handler coverage includes unsafe property and constructor
-  forms, a separately bound parameter control, and a custom class with the
-  same method/property names. The adapter keeps those distinctions in its
-  LOW-confidence candidate model; custom wrappers, aliases, and held-out
-  precision remain open. The complete native graph-taint suite passes (**364
-  tests**), along with Ruff and `git diff --check`.
+  forms, an aliased receiver, a separately bound parameter control, and a
+  custom class with the same method/property names. The adapter keeps those
+  distinctions in its LOW-confidence candidate model; custom wrappers,
+  non-local aliases, and held-out precision remain open. The complete native
+  graph-taint suite passes (**364 tests**), along with Ruff and `git diff
+  --check`.

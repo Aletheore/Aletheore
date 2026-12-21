@@ -338,10 +338,13 @@ def _csharp_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
     return any(node.type in {"string_literal", "interpolated_string_expression", "string_content"} and _SQL_LITERAL.search(_text(function.source, node)) for node in _walk(query))
 
 
-def _csharp_is_sql_command_receiver(function: _Function, receiver: str, before_byte: int) -> bool:
+def _csharp_is_sql_command_receiver(
+    function: _Function, receiver: str, before_byte: int, seen: frozenset[str] = frozenset(),
+) -> bool:
     """Require a local or parameter declaration whose type is SqlCommand."""
-    if not re.fullmatch(r"[A-Za-z_]\w*", receiver):
+    if not re.fullmatch(r"[A-Za-z_]\w*", receiver) or receiver in seen:
         return False
+    seen = seen | {receiver}
     params = function.node.child_by_field_name("parameters")
     if params is not None:
         for parameter in params.named_children:
@@ -373,6 +376,9 @@ def _csharp_is_sql_command_receiver(function: _Function, receiver: str, before_b
             if value is not None and value.type == "object_creation_expression":
                 constructed_type = value.child_by_field_name("type")
                 if constructed_type is not None and _text(function.source, constructed_type).rsplit(".", 1)[-1] == "SqlCommand":
+                    return True
+            if value is not None and value.type == "identifier":
+                if _csharp_is_sql_command_receiver(function, _text(function.source, value), item.start_byte, seen):
                     return True
     return False
 
