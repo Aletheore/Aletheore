@@ -17,7 +17,7 @@ from aletheore.static_analysis.graph_taint import (
     _text,
     _walk,
 )
-from aletheore.static_analysis.graph_taint_models import request_source_text
+from aletheore.static_analysis.graph_taint_models import is_sql_output_sanitizer, request_source_text
 
 _C_EXTENSIONS = {".c", ".h"}
 _CPP_EXTENSIONS = {".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx"}
@@ -195,6 +195,16 @@ def _tainted_names(function: dict, seeds: set[str], before: int | None = None) -
                 names.discard(name)
             continue
         builder = _call_name(item, function["source"])
+        if is_sql_output_sanitizer("c_cpp", builder):
+            args = _arguments(item)
+            if len(args) >= 3 and (
+                _is_external_source(_text(function["source"], args[2]))
+                or _contains(args[2], function["source"], names)
+            ):
+                destination = _decl_identifier(args[1])
+                if destination is not None:
+                    names.discard(_text(function["source"], destination))
+            continue
         if builder not in _SQL_STRING_BUILDERS:
             continue
         args = _arguments(item)

@@ -1220,3 +1220,4 @@ runtime_models:
       - '\b(?:std::getline|(?:std::)?cin\.getline|getline)\s*\('
       - '\b(?:MHD_lookup_connection_value|mg_get_http_var|mg_http_get_var)\s*\('
       - '\b(?:req|request)\s*\.\s*(?:url_params|body|headers)\b'
+    sql-output-sanitizers: [mysql_real_escape_string]

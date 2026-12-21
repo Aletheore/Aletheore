@@ -5,6 +5,7 @@ from aletheore.static_analysis.graph_taint_models import (
     is_numeric_sanitizer,
     is_path_containment_guard,
     is_path_sanitizer,
+    is_sql_output_sanitizer,
     request_source_text,
 )
 
@@ -66,6 +67,12 @@ def test_shared_python_path_sanitizer_models(name):
 
 def test_unknown_path_helper_is_not_a_sanitizer():
     assert not is_path_sanitizer("python", "normalize")
+
+
+def test_c_sql_output_sanitizer_is_shared_and_language_scoped():
+    assert is_sql_output_sanitizer("c", "mysql_real_escape_string")
+    assert is_sql_output_sanitizer("cpp", "MYSQL_REAL_ESCAPE_STRING")
+    assert not is_sql_output_sanitizer("python", "mysql_real_escape_string")
 
 
 def test_html_sanitizer_model_is_exact_and_language_scoped():

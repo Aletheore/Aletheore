@@ -198,9 +198,14 @@ The C SQL rule was also replayed against the ten CWE-89 cases in the pinned
 CASTLE C250 v1.3 small benchmark set. Semgrep reported 5 TP, 2 FP, 1 FN, and 2 TN;
 the native C call-graph adapter added the helper-mediated sixth TP and no
 additional safe-case alerts (combined: 6 TP, 2 FP, 0 FN, 2 TN). The two clean
-alerts involve a custom digit-validation helper and MySQL-escaped input. They
-remain visible because those sanitizer proofs are not modeled. This is a
-development benchmark, not held-out repository precision; provenance and
+alerts involved a custom digit-validation helper and MySQL-escaped input. The
+shared runtime model now treats `mysql_real_escape_string` as an output-buffer
+sanitizer for the native C/C++ graph path, with paired C and C++ safe-flow
+fixtures. The CASTLE corpus has not been replayed after this change, so the
+historical score is unchanged and the expected reduction in one false positive
+is not yet a measured benchmark result. The custom digit-validation case
+remains unmodeled. This is development benchmark evidence, not held-out
+repository precision; provenance and
 reproduction details are in
 `benchmarks/deterministic-sast-corpora/CASTLE_CWE89_2026-12-21.md`.
 

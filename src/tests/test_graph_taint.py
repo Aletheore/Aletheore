@@ -3478,6 +3478,24 @@ def test_c_cpp_graph_sql_builder_overwrite_stops_taint(tmp_path):
     assert skipped == []
 
 
+@pytest.mark.parametrize("suffix,language,include", [
+    (".c", "c", "#include <stdlib.h>"),
+    (".cpp", "cpp", "#include <cstdlib>"),
+])
+def test_c_cpp_graph_sql_mysql_escaped_output_is_quiet(tmp_path, suffix, language, include):
+    getenv = "getenv" if language == "c" else "std::getenv"
+    repo = _c_repo(
+        tmp_path, suffix,
+        f'{include}\nvoid run_query(const char *); int main() {{ run_query({getenv}("FILTER")); return 0; }}\n',
+        '#include <mysql/mysql.h>\n#include <string.h>\nvoid run_query(const char *value) { char escaped[512]; unsigned long length = mysql_real_escape_string(connection, escaped, value, strlen(value)); escaped[length] = \'\\0\'; mysql_query(connection, escaped); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert not any(finding["rule_id"] == "c-cpp-graph-cross-file-sql-injection" for finding in findings)
+    assert skipped == []
+
+
 def test_c_cpp_graph_sql_flow_is_mapped_to_cli_dataflow(tmp_path):
     repo = _c_repo(
         tmp_path, ".c",

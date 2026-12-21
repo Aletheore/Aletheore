@@ -46,7 +46,7 @@ def request_source_text(language: str, text: str, framework: str | None = None) 
         selected.append(models.get(framework.casefold().replace("-", "_"), []))
     else:
         selected.extend(patterns for name, patterns in models.items()
-                        if name not in {"common", "numeric-sanitizers", "path-sanitizers", "path-containment-guards", "sanitizer-receivers"})
+                        if name not in {"common", "numeric-sanitizers", "path-sanitizers", "path-containment-guards", "sanitizer-receivers", "sql-output-sanitizers"})
     return any(re.search(pattern, text, re.IGNORECASE)
                for patterns in selected for pattern in patterns)
 
@@ -82,3 +82,9 @@ def is_path_containment_guard(language: str, name: str) -> bool:
     """Check a modeled branch-sensitive path containment primitive."""
     models = _runtime_models().get(_language_key(language), {})
     return name.casefold() in {item.casefold() for item in models.get("path-containment-guards", [])}
+
+
+def is_sql_output_sanitizer(language: str, name: str) -> bool:
+    """Return whether a call writes SQL-escaped text to its output buffer."""
+    models = _runtime_models().get(_language_key(language), {})
+    return name.casefold() in {item.casefold() for item in models.get("sql-output-sanitizers", [])}
