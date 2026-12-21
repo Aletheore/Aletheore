@@ -19,6 +19,7 @@ from aletheore.static_analysis.graph_taint import (
     _MAX_PYTHON_FILES,
     _SQL_LITERAL,
     _contains_identifier,
+    _taint_binding_name,
     _route_parameter_names,
     _route_functions,
     _text,
@@ -156,9 +157,9 @@ def _csharp_tainted_names_at(function: _Function, seeds: set[str], before_byte: 
         for assignment in declarations:
             left = assignment.child_by_field_name("left") or assignment.child_by_field_name("name")
             right = assignment.child_by_field_name("right") or assignment.child_by_field_name("value")
-            if left is None or right is None or left.type != "identifier":
+            name = _taint_binding_name(left, function.source) if left is not None else None
+            if name is None or right is None:
                 continue
-            name = _text(function.source, left)
             if _csharp_is_sanitized(right, function.source):
                 names.discard(name)
             elif _csharp_is_source(right, function.source) or _contains_identifier(right, function.source, names):
@@ -182,9 +183,9 @@ def _csharp_html_tainted_names_at(
         for assignment in declarations:
             left = assignment.child_by_field_name("left") or assignment.child_by_field_name("name")
             right = assignment.child_by_field_name("right") or assignment.child_by_field_name("value")
-            if left is None or right is None or left.type != "identifier":
+            name = _taint_binding_name(left, function.source) if left is not None else None
+            if name is None or right is None:
                 continue
-            name = _text(function.source, left)
             if _csharp_is_html_sanitized(right, function.source) or (
                 right.type == "invocation_expression" and right.start_byte in sanitized_call_bytes
             ):
@@ -253,9 +254,9 @@ def _csharp_path_tainted_names_at(function: _Function, seeds: set[str], before_b
         for assignment in declarations:
             left = assignment.child_by_field_name("left") or assignment.child_by_field_name("name")
             right = assignment.child_by_field_name("right") or assignment.child_by_field_name("value")
-            if left is None or right is None or left.type != "identifier":
+            name = _taint_binding_name(left, function.source) if left is not None else None
+            if name is None or right is None:
                 continue
-            name = _text(function.source, left)
             if right.type == "invocation_expression" and is_path_sanitizer("csharp", _csharp_name(right, function.source)):
                 names.discard(name)
             elif _csharp_is_source(right, function.source) or _contains_identifier(right, function.source, names):

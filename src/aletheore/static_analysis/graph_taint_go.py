@@ -18,6 +18,7 @@ from aletheore.static_analysis.graph_taint import (
     _MAX_PYTHON_FILES,
     _SQL_LITERAL,
     _contains_identifier,
+    _taint_binding_name,
     _route_parameter_names,
     _route_functions,
     _text,
@@ -131,9 +132,9 @@ def _go_tainted_names_at(function: _Function, seeds: set[str], before_byte: int 
         lhs = list(left.named_children) if left.type == "expression_list" else [left]
         rhs = list(right.named_children) if right.type == "expression_list" else [right]
         for index, target in enumerate(lhs):
-            if target.type != "identifier" or _text(function.source, target) == "_":
+            name = _taint_binding_name(target, function.source)
+            if name is None or name == "_":
                 continue
-            name = _text(function.source, target)
             value = rhs[index] if index < len(rhs) else None
             if value is None:
                 continue
@@ -163,12 +164,12 @@ def _go_html_tainted_names_at(
         lhs = list(left.named_children) if left.type == "expression_list" else [left]
         rhs = list(right.named_children) if right.type == "expression_list" else [right]
         for index, target in enumerate(lhs):
-            if target.type != "identifier" or _text(function.source, target) == "_":
+            name = _taint_binding_name(target, function.source)
+            if name is None or name == "_":
                 continue
             value = rhs[index] if index < len(rhs) else None
             if value is None:
                 continue
-            name = _text(function.source, target)
             if _go_is_html_sanitized(value, function.source) or (
                 value.type == "call_expression" and value.start_byte in sanitized_call_bytes
             ):
@@ -243,12 +244,12 @@ def _go_path_tainted_names_at(function: _Function, seeds: set[str], before_byte:
         lhs = list(left.named_children) if left.type == "expression_list" else [left]
         rhs = list(right.named_children) if right.type == "expression_list" else [right]
         for index, target in enumerate(lhs):
-            if target.type != "identifier" or _text(function.source, target) == "_":
+            name = _taint_binding_name(target, function.source)
+            if name is None or name == "_":
                 continue
             value = rhs[index] if index < len(rhs) else None
             if value is None:
                 continue
-            name = _text(function.source, target)
             if value.type == "call_expression" and is_path_sanitizer(
                 "go", _go_call_name(value, function.source),
             ):

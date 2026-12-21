@@ -163,8 +163,17 @@ def _is_request_source(node: Node, source: bytes) -> bool:
 
 def _contains_identifier(node: Node, source: bytes, names: set[str]) -> bool:
     return any(
-        current.type in {"identifier", "attribute", "member_expression"}
-        and _text(source, current) in names
+        current.type in {
+            "identifier", "simple_identifier", "attribute", "member_expression", "field_access",
+            "member_access_expression", "selector_expression", "field_expression",
+            "nullsafe_member_access_expression", "navigation_expression",
+            "directly_assignable_expression", "instance_variable", "variable_name",
+        }
+        and (
+            _text(source, current).lstrip("$")
+            if current.type in {"variable_name", "member_access_expression", "nullsafe_member_access_expression"}
+            else _text(source, current)
+        ) in names
         for current in _walk(node)
     )
 
@@ -176,8 +185,14 @@ def _taint_binding_name(node: Node, source: bytes) -> str | None:
     common `self.value`/`state.value` forwarding without claiming heap alias
     resolution or conflating indexed collection elements.
     """
-    if node.type in {"identifier", "attribute", "member_expression"}:
-        return _text(source, node)
+    if node.type in {
+        "identifier", "simple_identifier", "attribute", "member_expression", "field_access",
+        "member_access_expression", "selector_expression", "field_expression",
+        "nullsafe_member_access_expression", "navigation_expression",
+        "directly_assignable_expression", "instance_variable", "variable_name",
+    }:
+        name = _text(source, node)
+        return name.lstrip("$") if node.type in {"variable_name", "member_access_expression", "nullsafe_member_access_expression"} else name
     return None
 
 

@@ -1455,6 +1455,27 @@ def test_java_graph_taint_follows_spring_path_parameter_to_cross_file_sql(tmp_pa
     assert finding["path"] == "Db.java" and finding["line"] == 3
 
 
+def test_java_graph_taint_tracks_object_field_alias_to_sql(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(String itemId) { Db.run(itemId); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static java.sql.Statement stmt; static void run(String value) { '
+        'state.query = value; stmt.executeQuery("SELECT * FROM items WHERE id=" + state.query); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/items/{itemId}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "java-graph-cross-file-sql-injection"
+    assert finding["path"] == "Db.java"
+
+
 def test_java_graph_follows_route_input_to_cross_file_open_redirect(tmp_path):
     (tmp_path / "Controller.java").write_text(
         'class Controller { void handler(String destination) { Redirector.go(destination); } }\n',
@@ -2014,6 +2035,26 @@ def test_csharp_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     assert finding["path"] == "Db.cs"
 
 
+def test_csharp_graph_taint_tracks_object_field_alias_to_sql(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public void Handler([FromRoute] string itemId) { Db.Run(itemId); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Db.cs").write_text(
+        'class Db { public static void Run(string value) { state.Query = value; '
+        'context.Database.ExecuteSqlRaw("SELECT * FROM Items WHERE Id = " + state.Query); } }\n', encoding="utf-8"
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/items/{itemId}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "csharp-graph-cross-file-sql-injection"
+    assert finding["path"] == "Db.cs"
+
+
 @pytest.mark.parametrize("helper,route_call", [
     ('static object Render(string value) { return Html.Raw("<p>" + value + "</p>"); }', 'View.Render(request.Query["name"].ToString())'),
     ('static HtmlString Render(string value) { return new HtmlString("<p>" + value + "</p>"); }', 'View.Render(request.Query["name"].ToString())'),
@@ -2392,6 +2433,24 @@ def test_go_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     assert finding["path"] == "db/db.go"
 
 
+def test_go_graph_taint_tracks_object_field_alias_to_sql(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(itemID string) { db.Run(itemID) }\n',
+        'func Run(value string) { state.Query = value; conn.Query("SELECT * FROM items WHERE id=" + state.Query) }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/items/{itemID}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "go-graph-cross-file-sql-injection"
+    assert finding["path"] == "db/db.go"
+
+
 def test_go_graph_taint_follows_request_input_to_cross_file_raw_html_type(tmp_path):
     repo = _go_repo(
         tmp_path,
@@ -2739,6 +2798,25 @@ def test_php_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
         tmp_path,
         'class Controller { public function handler($itemId) { Db::run($itemId); } }\n',
         'class Db { public static function run($value) { $pdo->query("SELECT * FROM items WHERE id=" . $value); } }\n',
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/items/{itemId}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "php-graph-cross-file-sql-injection"
+    assert finding["path"] == "Db.php"
+
+
+def test_php_graph_taint_tracks_object_field_alias_to_sql(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($itemId) { Db::run($itemId); } }\n',
+        'class Db { public static function run($value) { $this->query = $value; '
+        '$pdo->query("SELECT * FROM items WHERE id=" . $this->query); } }\n',
     )
 
     findings, skipped = find_php_graph_sql_candidates(
@@ -3242,6 +3320,24 @@ def test_ruby_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     assert finding["path"] == "db.rb"
 
 
+def test_ruby_graph_taint_tracks_instance_field_alias_to_sql(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(item_id)\n    Db.run(item_id)\n  end\nend\n',
+        'class Db\n  def self.run(value)\n    @query = value\n    conn.execute("SELECT * FROM items WHERE id=" + @query)\n  end\nend\n',
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/items/{item_id}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "ruby-graph-cross-file-sql-injection"
+    assert finding["path"] == "db.rb"
+
+
 def test_ruby_graph_taint_follows_route_parameter_to_cross_file_ssrf(tmp_path):
     repo = _ruby_repo(
         tmp_path,
@@ -3516,6 +3612,25 @@ def test_rust_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
         tmp_path,
         'pub fn handler(item_id: String) { db::run(item_id); }\n',
         'pub fn run(value: String) { conn.query(&format!("SELECT * FROM items WHERE id = {}", value)); }\n',
+    )
+
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/items/{item_id}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "rust-graph-cross-file-sql-injection"
+    assert finding["path"] == "src/db.rs"
+
+
+def test_rust_graph_taint_tracks_object_field_alias_to_sql(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'pub fn handler(item_id: String) { db::run(item_id); }\n',
+        'pub fn run(value: String) { state.query = value; let query = state.query; '
+        'conn.query(&format!("SELECT * FROM items WHERE id = {}", query)); }\n',
     )
 
     findings, skipped = find_rust_graph_sql_candidates(
@@ -3847,6 +3962,24 @@ def test_kotlin_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     assert finding["path"] == "Db.kt"
 
 
+def test_kotlin_graph_taint_tracks_object_field_alias_to_sql(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(itemId: String) { Db.run(itemId) } }\n',
+        'object Db { fun run(value: String) { state.query = value; database.execSQL("SELECT * FROM items WHERE id=" + state.query) } }\n',
+    )
+
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        repo, build_call_graph(repo, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/items/{itemId}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "kotlin-graph-cross-file-sql-injection"
+    assert finding["path"] == "Db.kt"
+
+
 def test_kotlin_graph_taint_follows_route_parameter_to_cross_file_ssrf(tmp_path):
     repo = _kotlin_repo(
         tmp_path,
@@ -4127,6 +4260,41 @@ def test_swift_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     finding, = findings
     assert finding["rule_id"] == "swift-graph-cross-file-sql-injection"
     assert finding["path"] == "Db.swift"
+
+
+def test_swift_graph_taint_tracks_object_field_alias_to_sql(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(itemId: String) { Db.run(value: itemId) } }\n',
+        'struct Db { static func run(value: String) { state.query = value; '
+        'database.execute(sql: "SELECT * FROM items WHERE id=" + state.query) } }\n',
+    )
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/items/{itemId}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "swift-graph-cross-file-sql-injection"
+    assert finding["path"] == "Db.swift"
+
+
+def test_swift_graph_taint_does_not_match_field_name_inside_fixed_sql_literal(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(itemId: String) { Db.run(value: itemId) } }\n',
+        'struct Db { static func run(value: String) { state.query = value; '
+        'database.execute(sql: "SELECT * FROM items WHERE id=state.query") } }\n',
+    )
+
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/items/{itemId}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
 
 
 def test_swift_graph_taint_follows_route_parameter_to_cross_file_ssrf(tmp_path):
@@ -4559,6 +4727,27 @@ def test_c_graph_taint_follows_external_input_to_cross_file_sql_text(tmp_path):
     assert finding["rule_id"] == "c-cpp-graph-cross-file-sql-injection"
     assert finding["cwe"] == ["CWE-89"]
     assert finding["path"] == "helper.c"
+
+
+@pytest.mark.parametrize(
+    ("suffix", "language", "input_expression"),
+    [(".c", "c", 'getenv("QUERY")'), (".cpp", "cpp", 'std::getenv("QUERY")')],
+)
+def test_c_cpp_graph_taint_tracks_object_field_alias_to_sql(tmp_path, suffix, language, input_expression):
+    repo = _c_repo(
+        tmp_path, suffix,
+        '#include <stdlib.h>\nvoid run_query(const char *); '
+        f'int main() {{ run_query({input_expression}); return 0; }}\n',
+        '#include <sqlite3.h>\nvoid run_query(const char *value) { state.query = value; '
+        'sqlite3_exec(db, state.query, 0, 0, 0); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "c-cpp-graph-cross-file-sql-injection"]
+    assert finding["cwe"] == ["CWE-89"]
+    assert finding["path"] == f"helper{suffix}"
 
 
 @pytest.mark.parametrize("read_line", [

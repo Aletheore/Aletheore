@@ -248,7 +248,10 @@ def _source_is_nul_terminated(function: dict) -> bool:
 
 
 def _contains(node, source: bytes, names: set[str]) -> bool:
-    return any(item.type == "identifier" and _text(source, item) in names for item in _walk(node))
+    return any(
+        item.type in {"identifier", "field_expression"} and _text(source, item) in names
+        for item in _walk(node)
+    )
 
 
 def _source_buffers(function: dict) -> tuple[set[str], int | None]:
@@ -307,10 +310,15 @@ def _tainted_names(
         if kind == "assignment":
             left = item.child_by_field_name("left") or item.child_by_field_name("declarator")
             right = item.child_by_field_name("right") or item.child_by_field_name("value")
-            ident = _decl_identifier(left)
-            if ident is None or right is None:
+            ident = _decl_identifier(left) if item.type == "init_declarator" else None
+            if right is None:
                 continue
-            name = _text(function["source"], ident)
+            if ident is not None:
+                name = _text(function["source"], ident)
+            elif left is not None and left.type in {"identifier", "field_expression"}:
+                name = _text(function["source"], left)
+            else:
+                continue
             if _is_external_source(_text(function["source"], right)) or _contains(right, function["source"], names):
                 names.add(name)
             else:

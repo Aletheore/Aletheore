@@ -18,6 +18,7 @@ from aletheore.static_analysis.graph_taint import (
     _MAX_FLOW_STATES,
     _MAX_PYTHON_FILES,
     _SQL_LITERAL,
+    _taint_binding_name,
     _route_parameter_names,
     _route_functions,
     _text,
@@ -113,8 +114,10 @@ def _php_is_source(node, source: bytes) -> bool:
 
 def _php_contains(node, source: bytes, names: set[str]) -> bool:
     for current in _walk(node):
-        if current.type == "variable_name" and _text(source, current).lstrip("$") in names:
-            return True
+        if current.type in {"variable_name", "member_access_expression", "nullsafe_member_access_expression"}:
+            current_name = _text(source, current).lstrip("$")
+            if current_name in names:
+                return True
     return False
 
 
@@ -124,9 +127,9 @@ def _php_tainted_names_at(function: _Function, seeds: set[str], before_byte: int
         if before_byte is not None and assignment.start_byte >= before_byte:
             break
         left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
-        if left is None or right is None or left.type != "variable_name":
+        name = _taint_binding_name(left, function.source) if left is not None else None
+        if name is None or right is None:
             continue
-        name = _text(function.source, left).lstrip("$")
         if _php_is_source(right, function.source) or _php_contains(right, function.source, names):
             names.add(name)
         else:
@@ -154,9 +157,9 @@ def _php_html_tainted_names_at(
         if before_byte is not None and assignment.start_byte >= before_byte:
             break
         left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
-        if left is None or right is None or left.type != "variable_name":
+        name = _taint_binding_name(left, function.source) if left is not None else None
+        if name is None or right is None:
             continue
-        name = _text(function.source, left).lstrip("$")
         if _php_is_html_sanitized(right, function.source) or (
             right.type in _PHP_CALLS and right.start_byte in sanitized_call_bytes
         ):
@@ -199,9 +202,9 @@ def _php_path_tainted_names_at(function: _Function, seeds: set[str], before_byte
         if assignment.start_byte >= before_byte:
             break
         left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
-        if left is None or right is None or left.type != "variable_name":
+        name = _taint_binding_name(left, function.source) if left is not None else None
+        if name is None or right is None:
             continue
-        name = _text(function.source, left).lstrip("$")
         if right.type in _PHP_CALLS and is_path_sanitizer("php", _php_call_name(right, function.source)):
             names.discard(name)
         elif _php_is_source(right, function.source) or _php_contains(right, function.source, names):

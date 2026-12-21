@@ -19,6 +19,7 @@ from aletheore.static_analysis.graph_taint import (
     _MAX_PYTHON_FILES,
     _SQL_LITERAL,
     _contains_identifier,
+    _taint_binding_name,
     _route_parameter_names,
     _route_functions,
     _text,
@@ -150,9 +151,9 @@ def _java_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
         for assignment in declarators:
             left = assignment.child_by_field_name("left") if assignment.type == "assignment_expression" else assignment.child_by_field_name("name")
             right = assignment.child_by_field_name("right") if assignment.type == "assignment_expression" else assignment.child_by_field_name("value")
-            if left is None or right is None or left.type != "identifier":
+            name = _taint_binding_name(left, function.source) if left is not None else None
+            if name is None or right is None:
                 continue
-            name = _text(function.source, left)
             if _java_is_sanitized(right, function.source):
                 tainted.discard(name)
             elif _java_is_source(right, function.source) or _contains_identifier(right, function.source, tainted):
@@ -178,9 +179,9 @@ def _java_html_tainted_names_at(
         for assignment in declarators:
             left = assignment.child_by_field_name("left") if assignment.type == "assignment_expression" else assignment.child_by_field_name("name")
             right = assignment.child_by_field_name("right") if assignment.type == "assignment_expression" else assignment.child_by_field_name("value")
-            if left is None or right is None or left.type != "identifier":
+            name = _taint_binding_name(left, function.source) if left is not None else None
+            if name is None or right is None:
                 continue
-            name = _text(function.source, left)
             if _java_is_html_sanitized(right, function.source) or (
                 right.type == "method_invocation" and right.start_byte in sanitized_call_bytes
             ):
@@ -272,9 +273,9 @@ def _java_path_tainted_names_at(function: _Function, seeds: set[str], before_byt
         for assignment in declarators:
             left = assignment.child_by_field_name("left") if assignment.type == "assignment_expression" else assignment.child_by_field_name("name")
             right = assignment.child_by_field_name("right") if assignment.type == "assignment_expression" else assignment.child_by_field_name("value")
-            if left is None or right is None or left.type != "identifier":
+            name = _taint_binding_name(left, function.source) if left is not None else None
+            if name is None or right is None:
                 continue
-            name = _text(function.source, left)
             if right.type == "method_invocation" and is_path_sanitizer(
                 "java", _java_call_name(right, function.source),
             ):

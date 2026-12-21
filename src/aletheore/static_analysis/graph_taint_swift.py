@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from tree_sitter import Parser
@@ -17,6 +18,7 @@ from aletheore.static_analysis.graph_taint import (
     _MAX_FLOW_STATES,
     _MAX_PYTHON_FILES,
     _SQL_LITERAL,
+    _taint_binding_name,
     _route_parameter_names,
     _route_functions,
     _text,
@@ -88,7 +90,18 @@ def _swift_is_source(node, source: bytes) -> bool:
 
 
 def _swift_contains(node, source: bytes, names: set[str]) -> bool:
-    return any(item.type in {"simple_identifier", "identifier"} and _text(source, item) in names for item in _walk(node))
+    text_bytes = bytearray(source[node.start_byte:node.end_byte])
+    string_nodes = {"line_string_literal", "multi_line_string_literal", "string_literal"}
+    for item in _walk(node):
+        if item.type in string_nodes:
+            start = item.start_byte - node.start_byte
+            end = item.end_byte - node.start_byte
+            text_bytes[start:end] = b" " * (end - start)
+    text = text_bytes.decode("utf-8", errors="replace")
+    return any(
+        re.search(rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])", text)
+        for name in names
+    )
 
 
 def _swift_called_expression(call):
@@ -109,6 +122,15 @@ def _swift_arguments(call):
     return list(values.named_children) if values is not None else []
 
 
+def _swift_assignment_operands(assignment):
+    left = assignment.child_by_field_name("left")
+    right = assignment.child_by_field_name("right") or assignment.child_by_field_name("value")
+    if assignment.type == "assignment" and len(assignment.named_children) >= 2:
+        left = left or assignment.named_children[0]
+        right = right or assignment.named_children[-1]
+    return left, right
+
+
 def _swift_argument_expression(argument):
     return argument.named_children[-1] if argument.type == "value_argument" and argument.named_children else argument
 
@@ -118,15 +140,12 @@ def _swift_tainted_names_at(function: _Function, seeds: set[str], before_byte: i
     for assignment in function.assignments:
         if before_byte is not None and assignment.start_byte >= before_byte:
             break
-        left = assignment.child_by_field_name("left")
-        right = assignment.child_by_field_name("right") or assignment.child_by_field_name("value")
+        left, right = _swift_assignment_operands(assignment)
         if left is None or right is None:
             continue
-        if left.type not in {"simple_identifier", "identifier"}:
-            left = next((item for item in _walk(left) if item.type in {"simple_identifier", "identifier"}), None)
-        if left is None:
+        name = _taint_binding_name(left, function.source)
+        if name is None:
             continue
-        name = _text(function.source, left)
         if _swift_is_source(right, function.source) or _swift_contains(right, function.source, names):
             names.add(name)
         else:
@@ -149,15 +168,12 @@ def _swift_html_tainted_names_at(
     for assignment in function.assignments:
         if before_byte is not None and assignment.start_byte >= before_byte:
             break
-        left = assignment.child_by_field_name("left")
-        right = assignment.child_by_field_name("right") or assignment.child_by_field_name("value")
+        left, right = _swift_assignment_operands(assignment)
         if left is None or right is None:
             continue
-        if left.type not in {"simple_identifier", "identifier"}:
-            left = next((item for item in _walk(left) if item.type in {"simple_identifier", "identifier"}), None)
-        if left is None:
+        name = _taint_binding_name(left, function.source)
+        if name is None:
             continue
-        name = _text(function.source, left)
         if _swift_is_html_sanitized(right, function.source) or (
             right.type == "call_expression" and right.start_byte in sanitized_call_bytes
         ):
@@ -221,15 +237,12 @@ def _swift_path_tainted_names_at(function: _Function, seeds: set[str], before_by
     for assignment in function.assignments:
         if assignment.start_byte >= before_byte:
             break
-        left = assignment.child_by_field_name("left")
-        right = assignment.child_by_field_name("right") or assignment.child_by_field_name("value")
+        left, right = _swift_assignment_operands(assignment)
         if left is None or right is None:
             continue
-        if left.type not in {"simple_identifier", "identifier"}:
-            left = next((item for item in _walk(left) if item.type in {"simple_identifier", "identifier"}), None)
-        if left is None:
+        name = _taint_binding_name(left, function.source)
+        if name is None:
             continue
-        name = _text(function.source, left)
         right_text = _text(function.source, right)
         if right.type == "call_expression" and is_path_sanitizer("swift", _swift_call_name(right, function.source)):
             names.discard(name)

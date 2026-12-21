@@ -3606,13 +3606,16 @@ symbol or prove that a reachable package call triggers it.
   and the network-plan test compares the expected GitHub API domain by exact
   equality.
 
-### Python and JavaScript native graph object-field taint forwarding (2026-12-21)
+### Native graph object-field taint forwarding across supported languages (2026-12-21)
 
-- Python's native graph pass now follows explicit function-local field writes
-  such as `state.query = value` into matching field reads at SQL, path, HTML,
-  LDAP, and structured-query checks. JavaScript/TypeScript uses the same
-  bounded syntax for member expressions. Indexed containers and general heap
-  aliasing remain out of scope.
-- Added cross-file SQL positive cases and numeric-sanitizer quiet controls for
-  both language adapters. All four focused tests passed; the full graph-taint
-  suite passed (**291 passed**), along with Ruff and `git diff --check`.
+- Native graph taint now follows explicit function-local field writes such as
+  `state.query = value` across all 13 supported language IDs: Python,
+  JavaScript, TypeScript, Java, C#, Go, Rust, Kotlin, Ruby, PHP, Swift, C, and
+  C++. Indexed containers and general heap aliasing remain out of scope. Swift
+  assignment nodes now expose their assignable expression and right-hand side
+  to the taint pass.
+- Added cross-file SQL positive cases across the language adapters, numeric
+  sanitizer quiet controls for Python and JavaScript/TypeScript, and a Swift
+  fixed-literal quiet control. The focused field-flow set passed (**11
+  passed**); the full graph-taint suite passed (**302 passed**), along with
+  Ruff and `git diff --check`.
