@@ -895,7 +895,7 @@ report and the exit code are the same either way.
 aletheore healthcheck . --base-url http://127.0.0.1:5000 --json
 ```
 
-### `aletheore runtime-error [path] [--file <trace>] [--commit <sha>]`
+### `aletheore runtime-error [path] [--file <trace>] [--commit <sha>] [--json]`
 
 Resolves a pasted stack trace (Python, Node, Java, Go, Ruby, PHP, and pytest output) to the functions it names in this
 repository. It needs a prior `aletheore scan`. The trace comes from stdin or `--file`; only the exception, file, line,
@@ -905,13 +905,14 @@ then `caused by:` and the earlier ones.
 
 Frames print innermost first with a confidence: `exact` (the enclosing function was found), `inferred` (the file matched but
 no function covers the line, or the code may have changed), `weak` (several files share the name, or the code changed so that
-no function can be named) or a note that the frame is a library frame or not in this scan. Exit code 1 means no stack frame
-was found.
+no function can be named) or a note that the frame is a library frame or not in this scan. Pass `--json` for machine-readable
+JSON containing the exception, resolved frames, and any chained `causes`. Exit code 1 means no stack frame was found.
 
 ```bash
 pytest 2>&1 | aletheore runtime-error .
 aletheore runtime-error . --file crash.txt
 aletheore runtime-error . --file crash.txt --commit 3f2a9c1    # the commit the crashing code was built from
+aletheore runtime-error . --file crash.txt --json              # machine-readable JSON output
 ```
 
 **A trace from older code than the scan.** A line number points at whatever is there now, so the answer is checked three ways
