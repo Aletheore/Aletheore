@@ -500,7 +500,7 @@ def _clean_rule_id(check_id: str, custom_rule_ids: set[str]) -> str:
 
 
 def _filter_proven_dead_java_sql_findings(results: list[dict], repo_path: Path) -> list[dict]:
-    """Drop Java SQL hits whose only local flow assignment is proven dead.
+    """Drop Java SQL/LDAP hits whose only local flow assignment is proven dead.
 
     This is intentionally limited to a structural proof implemented by
     java_constant_branch. Parse failures, unsupported syntax, and ambiguous
@@ -512,7 +512,9 @@ def _filter_proven_dead_java_sql_findings(results: list[dict], repo_path: Path) 
     filtered: list[dict] = []
     removed = 0
     for item in results:
-        if not isinstance(item, dict) or str(item.get("check_id") or "").rsplit(".", 1)[-1] != "sql-injection-java-hint":
+        if not isinstance(item, dict) or str(item.get("check_id") or "").rsplit(".", 1)[-1] not in {
+            "sql-injection-java-hint", "jvm-ldap-injection",
+        }:
             filtered.append(item)
             continue
         raw_path = item.get("path")

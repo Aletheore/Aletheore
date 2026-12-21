@@ -597,3 +597,37 @@ The existing production filter removed the 137 same-file Java SQL findings whose
 Filtered scan JSON SHA-256: `95f4ad6149e5dc12036cb06ed19d0ce3e4962b8d2d29c7067e4e94a0b7f35805`. Raw and filtered score JSON SHA-256 values: `0529183e0c56186a3be1d629945c17a530c23eabf6cb6172c62bce867492ba67` and `6d220a673bb4c77c8605efa3f3621fe12f58c23c114ad58f386b0394fc432795`.
 
 The score is exact-CWE, case-level coverage for the ten catalog-supported CWEs; 126 labeled cases with other CWEs are unscorable. The production filter changes only the SQL slice. This is a repeat on the same inspected, planted corpus, so it is current catalog-wide development evidence, not held-out precision evidence or promotion proof. It does not satisfy the backlog's manually reviewed sample of 50 real findings from public repositories.
+
+## Java LDAP constant-branch filter follow-up — 2026-12-21
+
+The existing conservative Java constant-branch proof now also recognizes
+`DirContext.search` / `InitialDirContext.search` filter arguments. The
+production post-filter applies it to `jvm-ldap-injection` results in Java;
+Kotlin findings and any parse failure or uncertain dataflow remain untouched.
+Regression coverage includes constant-dead input, live input, and the scanner
+filter's rule-ID selection.
+
+Reapplying the production filter to the unchanged 2,825-result raw catalog
+scan removed 155 findings: the existing 137 proven-dead Java SQL cases plus
+18 proven-dead Java LDAP cases. All 23 vulnerable CWE-90 cases stayed detected;
+the 18 safe-case alerts fell to zero. The CWE-90 slice moved from 23 TP / 18
+FP / 4 FN / 14 TN (56.1% precision, 85.2% recall) to 23 / 0 / 4 / 32 (100%
+precision, 85.2% recall).
+
+| Case-level outcome | SQL-only production filter | SQL + LDAP production filter |
+| --- | ---: | ---: |
+| True positives | 630 | 630 |
+| False positives | 266 | 248 |
+| False negatives | 702 | 702 |
+| True negatives | 1,016 | 1,034 |
+| Precision | 70.3% | 71.8% |
+| Recall | 47.3% | 47.3% |
+| Specificity | 79.3% | 80.7% |
+| F1 | 56.6% | 57.0% |
+
+The filtered JSON SHA-256 is
+`739adb4c3d2e7838caea021646567c70d823096e13a1ae55a89138ec67466a4d`; its
+case-level score JSON SHA-256 is
+`e618782963d0f964007a9f478d328548ff75a712182893715961bfe81fc2283e`. This is
+still a retuning of the same inspected planted corpus, not held-out precision
+evidence or rule-promotion proof.
