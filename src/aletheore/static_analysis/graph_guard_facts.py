@@ -275,6 +275,7 @@ class GuardAnalysis:
         self._go_panic_shadowed = language == "go" and self._go_builtin_binding_is_shadowed("panic")
         self._java_system_shadowed = language == "java" and self._declared_binding_is_shadowed("System")
         self._csharp_environment_shadowed = language == "csharp" and self._declared_binding_is_shadowed("Environment")
+        self._python_shadowed_names = self._python_declared_bindings() if language == "python" else set()
 
     # -- ids -------------------------------------------------------------------
 
@@ -440,6 +441,11 @@ class GuardAnalysis:
                 return False
             if self.language == "csharp" and qualified == "Environment.Exit" and self._csharp_environment_shadowed:
                 return False
+            if self.language == "python":
+                if name in {"exit", "quit"} and name in self._python_shadowed_names:
+                    return False
+                if qualified in {"sys.exit", "os._exit", "os.abort"} and qualified.split(".", 1)[0] in self._python_shadowed_names:
+                    return False
             return name in self._exit_calls or qualified in self._exit_calls
         if call.type in {"exit_statement", "die_statement"}:
             return True
@@ -1140,6 +1146,53 @@ class GuardAnalysis:
             if declared is not None and _text(self.source, declared) == name:
                 return True
         return False
+
+    def _python_declared_bindings(self) -> set[str]:
+        """Collect Python names that can shadow builtins or the ``sys``/``os`` modules."""
+        root = self.function.node
+        while root.parent is not None:
+            root = root.parent
+        names: set[str] = set()
+        for candidate in _walk(root):
+            if candidate.type in {"function_definition", "class_definition"}:
+                declared = candidate.child_by_field_name("name")
+                if declared is not None:
+                    names.add(_text(self.source, declared))
+            elif candidate.type == "parameters":
+                names.update(_text(self.source, item) for item in _walk(candidate) if item.type == "identifier")
+            elif candidate.type in {"assignment", "augmented_assignment", "named_expression", "for_statement"}:
+                target = candidate.child_by_field_name("left") or candidate.child_by_field_name("target")
+                if target is not None:
+                    names.update(_text(self.source, item) for item in _walk(target) if item.type == "identifier")
+            elif candidate.type in {"with_item", "except_clause"}:
+                pattern = next((item for item in candidate.named_children if item.type == "as_pattern"), None)
+                if pattern is not None and pattern.named_children:
+                    target = pattern.named_children[-1]
+                    names.update(_text(self.source, item) for item in _walk(target) if item.type == "identifier")
+            elif candidate.type == "import_statement":
+                for spec in candidate.named_children:
+                    imported = spec.child_by_field_name("name") if spec.type == "aliased_import" else spec
+                    alias = spec.child_by_field_name("alias") if spec.type == "aliased_import" else None
+                    imported_text = _text(self.source, imported)
+                    bound = _text(self.source, alias) if alias is not None else imported_text.split(".", 1)[0]
+                    if imported_text.split(".", 1)[0] != bound or bound not in {"sys", "os"}:
+                        names.add(bound)
+            elif candidate.type == "import_from_statement":
+                module_node = candidate.child_by_field_name("module_name")
+                module = _text(self.source, module_node)
+                for spec in candidate.named_children:
+                    if spec.id == getattr(module_node, "id", None):
+                        continue
+                    imported = spec.child_by_field_name("name") if spec.type == "aliased_import" else spec
+                    alias = spec.child_by_field_name("alias") if spec.type == "aliased_import" else None
+                    imported_text = _text(self.source, imported).rsplit(".", 1)[-1]
+                    bound = _text(self.source, alias) if alias is not None else imported_text
+                    actual_terminator = (module == "sys" and imported_text == "exit") or (
+                        module == "os" and imported_text in {"_exit", "abort"}
+                    )
+                    if not actual_terminator:
+                        names.add(bound)
+        return names
 
     def _regex_fact(self, call: Node, receiver: Node | None, positional: list[Node], keywords: dict, receiver_is_library: bool, spec: str = ""):
         operands = list(positional) + list(keywords.values()) + ([] if receiver is None or receiver_is_library else [receiver])

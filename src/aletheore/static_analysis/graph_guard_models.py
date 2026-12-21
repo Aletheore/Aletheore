@@ -126,7 +126,7 @@ PREDICATES: dict[str, list] = {
 
 # Calls that end the current path (their normal return never happens).
 EXIT_CALLS: dict[str, frozenset[str]] = {
-    "python": frozenset({"exit", "abort", "sys.exit", "os._exit", "quit"}),
+    "python": frozenset({"exit", "sys.exit", "os._exit", "os.abort", "quit"}),
     # Sending a response or invoking middleware does not stop this JavaScript
     # function from executing its following statements. `return` is modeled by
     # the language control-flow visitor instead.

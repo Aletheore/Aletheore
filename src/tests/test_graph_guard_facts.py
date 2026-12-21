@@ -599,6 +599,70 @@ def test_real_csharp_environment_exit_still_stops_the_current_path():
     assert fact.status == "proven", fact.to_dict()
 
 
+def test_python_sys_exit_still_stops_the_current_path():
+    code = ('import re\nimport sys\ndef f(x):\n    if not re.fullmatch(r"[0-9]+", x): sys.exit(1)\n    run(x)\n'
+            "def run(value): pass\n")
+    fact = guard("python", code, "f", "run", {"x"})
+    assert fact.status == "proven", fact.to_dict()
+
+
+@pytest.mark.parametrize(("imports", "exit_call", "expected"), [
+    ('from sys import exit', 'exit(1)', "proven"),
+    ('from fake import exit', 'exit(1)', "unguarded"),
+    ('import fake as sys', 'sys.exit(1)', "unguarded"),
+])
+def test_python_exit_import_resolution_is_conservative(imports, exit_call, expected):
+    code = (f"import re\n{imports}\ndef f(x):\n    if not re.fullmatch(r'[0-9]+', x): {exit_call}\n    run(x)\n"
+            "def run(value): pass\n")
+    fact = guard("python", code, "f", "run", {"x"})
+    assert fact.status == expected, fact.to_dict()
+
+
+@pytest.mark.parametrize("shadow", [
+    'def f(x, sys):\n    if not re.fullmatch(r"[0-9]+", x): sys.exit(1)\n    run(x)',
+    'def f(x):\n    sys = Fake()\n    if not re.fullmatch(r"[0-9]+", x): sys.exit(1)\n    run(x)',
+])
+def test_shadowed_python_sys_exit_does_not_prove_guard(shadow):
+    code = "import re\n" + shadow + "\ndef run(value): pass\n"
+    fact = guard("python", code, "f", "run", {"x"})
+    assert fact.status == "unguarded", fact.to_dict()
+
+
+def test_python_exit_builtin_still_stops_the_current_path():
+    code = ('import re\ndef f(x):\n    if not re.fullmatch(r"[0-9]+", x): exit(1)\n    run(x)\n'
+            "def run(value): pass\n")
+    fact = guard("python", code, "f", "run", {"x"})
+    assert fact.status == "proven", fact.to_dict()
+
+
+def test_shadowed_python_exit_parameter_does_not_prove_guard():
+    code = ('import re\ndef f(x, exit):\n    if not re.fullmatch(r"[0-9]+", x): exit(1)\n    run(x)\n'
+            "def run(value): pass\n")
+    fact = guard("python", code, "f", "run", {"x"})
+    assert fact.status == "unguarded", fact.to_dict()
+
+
+def test_python_os_abort_still_stops_the_current_path():
+    code = ('import os\nimport re\ndef f(x):\n    if not re.fullmatch(r"[0-9]+", x): os.abort()\n    run(x)\n'
+            "def run(value): pass\n")
+    fact = guard("python", code, "f", "run", {"x"})
+    assert fact.status == "proven", fact.to_dict()
+
+
+def test_shadowed_python_os_abort_does_not_prove_guard():
+    code = ('import re\ndef f(x, os):\n    if not re.fullmatch(r"[0-9]+", x): os.abort()\n    run(x)\n'
+            "def run(value): pass\n")
+    fact = guard("python", code, "f", "run", {"x"})
+    assert fact.status == "unguarded", fact.to_dict()
+
+
+def test_unqualified_python_abort_is_not_assumed_to_terminate():
+    code = ('import re\ndef f(x):\n    if not re.fullmatch(r"[0-9]+", x): abort()\n    run(x)\n'
+            "def run(value): pass\n")
+    fact = guard("python", code, "f", "run", {"x"})
+    assert fact.status == "unguarded", fact.to_dict()
+
+
 @pytest.mark.parametrize("flags", ["m", "gm", "my"])
 def test_javascript_multiline_or_stateful_regex_flags_are_not_strong_guards(flags):
     code = (f"function f(x) {{ if (!/^[0-9]+$/{flags}.test(x)) {{ return; }} run(x); }}\n"

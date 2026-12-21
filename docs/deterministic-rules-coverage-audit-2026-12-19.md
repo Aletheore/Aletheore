@@ -4240,3 +4240,14 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   to the guarded sink and therefore cannot prove a guard. Combined guard,
   graph-taint, and helper suites pass (**758 passed**); Ruff and
   `git diff --check` pass.
+
+### Python process-exit guard calls with shadowed names (2026-12-22)
+
+- Python's `sys.exit()`, `os._exit()`, `os.abort()`, and interactive `exit()`/
+  `quit()` models now check for parameters, assignments, imports, and other
+  declarations that shadow their names. The unqualified `abort()` call is no
+  longer treated as a Python process exit. True system calls stay recognized;
+  tests cover shadowed modules, imported names, and builtin names. The
+  combined guard, graph-taint, and helper suites pass (**769 passed**) with
+  `PYTHONPATH=src` so the test process imports this worktree; Ruff and
+  `git diff --check` pass.
