@@ -22,6 +22,13 @@ const safeQuery = `SELECT * FROM accounts WHERE id = ${safeId}`;
 // ok: sql-injection-javascript-hint
 db.query(safeQuery);
 
+// ruleid-next-line: sql-injection-javascript-hint
+prisma.$queryRawUnsafe(`SELECT * FROM accounts WHERE id = ${req.query.id}`);
+// ok: sql-injection-javascript-hint
+prisma.$queryRawUnsafe("SELECT * FROM accounts WHERE id = ?", req.query.id);
+// ok: sql-injection-javascript-hint
+prisma.$queryRaw`SELECT * FROM accounts WHERE id = ${req.query.id}`;
+
 const safeBigInt = BigInt(req.query.id);
 const safeBigIntQuery = `SELECT * FROM accounts WHERE id = ${safeBigInt}`;
 // ok: sql-injection-javascript-hint

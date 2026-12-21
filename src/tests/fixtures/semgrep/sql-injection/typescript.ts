@@ -41,3 +41,10 @@ const safeId = Number(req.query.id);
 const safeQuery = `SELECT * FROM accounts WHERE id = ${safeId}`;
 // ok: sql-injection-typescript-hint
 db.query(safeQuery);
+
+// ruleid-next-line: sql-injection-typescript-hint
+prisma.$executeRawUnsafe(`UPDATE accounts SET name = '${req.body.name}'`);
+// ok: sql-injection-typescript-hint
+prisma.$executeRawUnsafe("UPDATE accounts SET name = ?", req.body.name);
+// ok: sql-injection-typescript-hint
+prisma.$executeRaw`UPDATE accounts SET name = ${req.body.name}`;

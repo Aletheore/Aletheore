@@ -4061,3 +4061,15 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   entity substitution. Added marked positive cases for all four settings and a
   quiet `STRICT` control. This is a parse-option configuration signal, not proof
   that the parsed XML is attacker controlled.
+
+### Prisma unsafe raw SQL APIs in JavaScript and TypeScript (2026-12-21)
+
+- Added Prisma `$queryRawUnsafe` and `$executeRawUnsafe` as explicit sinks in
+  the JavaScript and TypeScript Semgrep rules and native graph taint adapter.
+  Interpolated request input is covered; values supplied separately to a
+  placeholder query stay quiet, as do Prisma's tagged `$queryRaw`/
+  `$executeRaw` parameterized forms.
+- The cross-file native graph regression passed (**1 passed, 359 deselected**).
+  The combined marked-line positive/safe-control replay also passed (**1
+  passed, 12 deselected**). These fixture results do not measure precision on
+  repositories outside the development corpus.

@@ -43,6 +43,7 @@ from aletheore.static_analysis.graph_taint_models import (
 _contains_identifier = fx_contains(_contains_identifier_base)
 _JS_EXTENSIONS = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"}
 _HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "options"}
+_JS_SQL_SINKS = _SQL_SINKS | {"$queryrawunsafe", "$executerawunsafe", "queryrawunsafe", "executerawunsafe"}
 _JS_FUNCTIONS = {
     "function_declaration", "function_expression", "generator_function",
     "generator_function_declaration", "arrow_function", "method_definition",
@@ -295,7 +296,7 @@ def _js_xss_sink(function: _Function, call, tainted: set[str]) -> bool:
 
 
 def _js_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
-    if _call_function_name(call, function.source).casefold() not in _SQL_SINKS:
+    if _call_function_name(call, function.source).casefold() not in _JS_SQL_SINKS:
         return False
     positional, _keywords = _call_arguments(call, function.source)
     if not positional:

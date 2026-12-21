@@ -684,6 +684,27 @@ def test_javascript_graph_taint_follows_request_input_to_cross_file_dynamic_sql(
     assert finding["path"] == "db.js" and finding["line"] == 1
 
 
+def test_javascript_graph_taint_recognizes_prisma_unsafe_raw_query_and_keeps_bound_values_quiet(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { runQuery, runBound } = require("./db");\n'
+        'function handler(req) { runQuery(req.query.id); runBound(req.query.id); }\n',
+        'function runQuery(value) { prisma.$queryRawUnsafe("SELECT * FROM items WHERE id = " + value); }\n'
+        'function runBound(value) { prisma.$queryRawUnsafe("SELECT * FROM items WHERE id = ?", value); }\n'
+        'module.exports = { runQuery, runBound };\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/items"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "javascript-graph-cross-file-sql-injection"
+    assert finding["path"] == "db.js" and finding["line"] == 1
+
+
 def test_javascript_graph_taint_follows_request_input_to_cross_file_html_response(tmp_path):
     repo = _js_repo(
         tmp_path, ".js",

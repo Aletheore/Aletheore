@@ -106,6 +106,8 @@ rules:
           - pattern: $DB.raw($SQL)
           - pattern: $SEQUELIZE.query($SQL)
           - pattern: $KNEX.raw($SQL)
+          - pattern: $PRISMA.$queryRawUnsafe($SQL)
+          - pattern: $PRISMA.$executeRawUnsafe($SQL)
   - id: sql-injection-typescript-hint
     languages: [typescript]
     mode: taint
@@ -135,6 +137,8 @@ rules:
           - pattern: $DB.query($SQL)
           - pattern: $DB.execute($SQL)
           - pattern: $DB.raw($SQL)
+          - pattern: $PRISMA.$queryRawUnsafe($SQL)
+          - pattern: $PRISMA.$executeRawUnsafe($SQL)
   - id: sql-injection-go-hint
     languages: [go]
     mode: taint
