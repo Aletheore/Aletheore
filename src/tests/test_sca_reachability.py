@@ -4,6 +4,7 @@ from aletheore.call_edges import CallEdge, CallGraph, build_call_graph
 from aletheore.sca_reachability import (
     _go_external_calls,
     _kotlin_imported_packages,
+    _nuget_imported_packages,
     annotate_sca_reachability,
     _reachable_functions,
 )
@@ -132,6 +133,98 @@ def test_go_reachability_reads_source_larger_than_previous_two_mib_cap(tmp_path)
     assert not skips
     assert {function["name"] for function in functions} == {"main", "helper"}
     assert any(call["symbol"] == "Parse" for call in calls)
+
+
+@pytest.mark.parametrize("call", [
+    "Newtonsoft.Json.JsonConvert.DeserializeObject(\"{}\");",
+    "Json.JsonConvert.DeserializeObject(\"{}\");",
+])
+def test_nuget_exact_namespace_and_alias_calls_are_collected(tmp_path, call):
+    alias = "using Json = Newtonsoft.Json;\n" if call.startswith("Json.") else ""
+    (tmp_path / "Controller.cs").write_text(
+        alias + "namespace App { class Controller { public void Get() { " + call + " } } }",
+        encoding="utf-8",
+    )
+
+    calls, skips, uncertain, recognized = _nuget_imported_packages(
+        tmp_path, {"Newtonsoft.Json"}
+    )
+
+    assert not skips
+    assert not uncertain
+    assert "Newtonsoft.Json" in recognized
+    assert calls == [{
+        "file": "Controller.cs", "caller": "Controller.Get", "line": 2 if alias else 1,
+        "package": "Newtonsoft.Json",
+    }]
+
+
+def test_nuget_namespace_matching_stays_unknown_when_package_ids_overlap(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        "namespace App { class Controller { public void Get() { "
+        "Newtonsoft.Json.Extensions.Serializer.Read(); } } }",
+        encoding="utf-8",
+    )
+
+    calls, skips, uncertain, recognized = _nuget_imported_packages(
+        tmp_path, {"Newtonsoft.Json", "Newtonsoft.Json.Extensions"}
+    )
+
+    assert not skips
+    assert calls == []
+    assert recognized == set()
+    assert uncertain == {"Newtonsoft.Json", "Newtonsoft.Json.Extensions"}
+
+
+def test_nuget_unqualified_namespace_import_stays_unknown(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        "using Newtonsoft.Json;\nnamespace App { class Controller { public void Get() { "
+        "JsonConvert.DeserializeObject(\"{}\"); } } }",
+        encoding="utf-8",
+    )
+
+    calls, skips, uncertain, recognized = _nuget_imported_packages(
+        tmp_path, {"Newtonsoft.Json"}
+    )
+
+    assert not skips
+    assert calls == []
+    assert recognized == set()
+    assert uncertain == {"Newtonsoft.Json"}
+
+
+def test_nuget_top_level_call_stays_unknown_without_graph_method_node(tmp_path):
+    (tmp_path / "Program.cs").write_text(
+        "Newtonsoft.Json.JsonConvert.DeserializeObject(\"{}\");\n",
+        encoding="utf-8",
+    )
+
+    calls, skips, uncertain, recognized = _nuget_imported_packages(
+        tmp_path, {"Newtonsoft.Json"}
+    )
+
+    assert not skips
+    assert calls == []
+    assert recognized == {"Newtonsoft.Json"}
+    assert uncertain == {"Newtonsoft.Json"}
+
+
+def test_nuget_advisory_gets_native_route_reachability_without_suppression(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        "namespace App { class Controller { public void Get() { "
+        "Newtonsoft.Json.JsonConvert.DeserializeObject(\"{}\"); } } }",
+        encoding="utf-8",
+    )
+    result = {"findings": [{"ecosystem": "NuGet", "package": "Newtonsoft.Json", "advisory_id": "GHSA-test"}]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(),
+        [{"file": "Controller.cs", "handler": "Get", "path": "/items"}],
+    )
+
+    assert len(result["findings"]) == 1
+    assert result["findings"][0]["reachability"]["status"] == "package_call_reachable"
+    assert result["findings"][0]["reachability"]["calls"] == [{"path": "Controller.cs", "line": 1}]
 
 
 def test_sca_reachability_stays_unknown_without_symbol_metadata(tmp_path):

@@ -3121,6 +3121,23 @@ one artifact for calls through another. Java SCA and CLI reachability tests
 pass (**75 passed**). This evidence does not identify the advisory-vulnerable
 symbol or prove that a reachable package call triggers it.
 
+### NuGet package-call route reachability (2026-12-21)
+
+- Added an Aletheore-native C# source pass for fully qualified calls whose CLR
+  namespace prefix exactly matches a NuGet package ID, including explicit
+  namespace aliases. Calls are attached to resolved C# method nodes and
+  checked against mapped route roots using Aletheore's call graph.
+- NuGet package IDs do not generally map to CLR namespaces. Similar names,
+  overlapping package prefixes, unqualified namespace/static imports,
+  top-level statements, lambdas, and package uses outside the exact model
+  stay `unknown`; package advisories
+  remain present regardless of reachability.
+  The normal scan CLI now reports NuGet graph reachability counts.
+- Regression coverage includes direct and aliased exact namespace calls,
+  competing package-prefix ambiguity, route-reachable C# package calls, and
+  CLI summary/help output. The SCA reachability and CLI selection passed
+  (**81 passed**); Ruff and `git diff --check` passed.
+
 ### Uncapped source reads in native SCA reachability (2026-12-21)
 
 - Removed the 2 MiB per-file read ceiling from native package reachability for

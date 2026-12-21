@@ -3,7 +3,7 @@
 OSV's Go database can name affected package symbols. For those advisories,
 this module matches direct imported calls and uses Aletheore's own call graph
 to check whether the caller is reachable from a Go main or a mapped route.
-For npm and Cargo, it matches direct package calls against the route graph.
+For npm, Cargo, Maven, and NuGet, it matches direct package calls against the route graph.
 Reachability never suppresses the package advisory finding.
 """
 
@@ -30,6 +30,7 @@ _MAX_GRAPH_NODES = 100_000
 _JS_EXTENSIONS = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"}
 _JAVA_SOURCE_EXTENSIONS = {".java"}
 _KOTLIN_SOURCE_EXTENSIONS = {".kt"}
+_CSHARP_SOURCE_EXTENSIONS = {".cs"}
 
 
 def _ecosystem(finding: dict) -> str:
@@ -972,6 +973,138 @@ def _kotlin_imported_packages(
     return calls, skips, uncertain_packages, recognized_packages
 
 
+def _nuget_imported_packages(
+    repo_path: Path, package_names: set[str]
+) -> tuple[list[dict], list[dict], set[str], set[str]]:
+    """Collect C# calls whose fully qualified namespace matches a NuGet ID.
+
+    NuGet package IDs and CLR namespaces are not generally equivalent. This
+    adapter recognizes exact package-name namespace prefixes and explicit
+    namespace aliases only; broader or competing mappings remain unknown.
+    """
+    from .scanner import graph as graph_scanner
+
+    package_by_folded = {name.casefold(): name for name in package_names}
+    calls: list[dict] = []
+    skips: list[dict] = []
+    uncertain_packages: set[str] = set()
+    recognized_packages: set[str] = set()
+    files_seen = 0
+    for path in _iter_source_files(repo_path):
+        if path.suffix.casefold() not in _CSHARP_SOURCE_EXTENSIONS:
+            continue
+        files_seen += 1
+        relative = path.relative_to(repo_path).as_posix()
+        if files_seen > _MAX_SOURCE_FILES:
+            skips.append({"reason": f"C# source scan reached its {_MAX_SOURCE_FILES}-file limit"})
+            break
+        source = read_bytes_or_none(path)
+        if source is None:
+            skips.append({"path": relative, "reason": "C# source was unreadable"})
+            continue
+        tree = Parser(graph_scanner.CSHARP_LANGUAGE).parse(source)
+        if tree.root_node.has_error:
+            skips.append({"path": relative, "reason": "C# source did not parse cleanly"})
+            continue
+
+        def using_target(node: Node) -> tuple[str | None, str | None]:
+            directive = _text(source, node).strip().rstrip(";").strip()
+            directive = re.sub(r"^global\s+", "", directive)
+            if not directive.startswith("using "):
+                return None, None
+            directive = directive[len("using "):].strip()
+            if directive.startswith("static "):
+                directive = directive[len("static "):].strip()
+            alias_match = re.fullmatch(r"([A-Za-z_]\w*)\s*=\s*(global::)?([\w.]+)", directive)
+            if alias_match:
+                alias, _global, target = alias_match.groups()
+                return alias, target
+            target = re.fullmatch(r"(?:global::)?([\w.]+)", directive)
+            return None, target.group(1) if target else None
+
+        aliases: dict[str, str] = {}
+
+        def package_matches(namespace: str) -> set[str]:
+            normalized = namespace.removeprefix("global::").casefold()
+            return {
+                package
+                for folded, package in package_by_folded.items()
+                if normalized == folded or normalized.startswith(folded + ".")
+            }
+
+        for node in _walk_nodes(tree.root_node):
+            if node.type != "using_directive":
+                continue
+            alias, target = using_target(node)
+            if target is None:
+                continue
+            if alias is not None:
+                aliases[alias] = target
+            matches = package_matches(target)
+            if len(matches) == 1 and alias is not None:
+                recognized_packages.update(matches)
+            elif len(matches) == 1:
+                # Namespace and static imports can make a package method
+                # callable without a qualified expression. Do not claim its
+                # absence from the qualified-call-only model.
+                uncertain_packages.update(matches)
+            elif len(matches) > 1:
+                uncertain_packages.update(matches)
+
+        stack = [tree.root_node]
+        while stack:
+            node = stack.pop()
+            if node.type == "invocation_expression":
+                function = node.child_by_field_name("function")
+                if function is not None:
+                    expression = _text(source, function).replace("global::", "")
+                    namespaces = [expression]
+                    for alias, target in aliases.items():
+                        if expression == alias or expression.startswith(alias + "."):
+                            namespaces.append(target + expression[len(alias):])
+                    matched_packages = {
+                        package
+                        for namespace in namespaces
+                        for package in package_matches(namespace)
+                    }
+                    if len(matched_packages) == 1:
+                        recognized_packages.update(matched_packages)
+                        caller_node = node.parent
+                        while caller_node is not None and caller_node.type not in {
+                            "method_declaration", "constructor_declaration", "local_function_statement",
+                            "operator_declaration", "conversion_operator_declaration",
+                        }:
+                            caller_node = caller_node.parent
+                        name_node = caller_node.child_by_field_name("name") if caller_node is not None else None
+                        if name_node is not None:
+                            owner_names: list[str] = []
+                            owner = caller_node.parent
+                            while owner is not None:
+                                if owner.type in {
+                                    "class_declaration", "struct_declaration", "interface_declaration",
+                                    "record_declaration", "record_struct_declaration",
+                                }:
+                                    owner_name = owner.child_by_field_name("name")
+                                    if owner_name is not None:
+                                        owner_names.append(_text(source, owner_name))
+                                owner = owner.parent
+                            caller_name = ".".join([*reversed(owner_names), _text(source, name_node)])
+                            calls.append({
+                                "file": relative,
+                                "caller": caller_name,
+                                "line": node.start_point[0] + 1,
+                                "package": next(iter(matched_packages)),
+                            })
+                        else:
+                            # Top-level statements and lambdas do not yet map
+                            # to stable C# call-graph method nodes.
+                            uncertain_packages.update(matched_packages)
+                    elif len(matched_packages) > 1:
+                        uncertain_packages.update(matched_packages)
+            stack.extend(reversed(node.named_children))
+    return calls, skips, uncertain_packages, recognized_packages
+
+
 def _walk_nodes(root: Node):
     stack = [root]
     while stack:
@@ -1246,6 +1379,28 @@ def annotate_sca_reachability(
         maven_calls, maven_skips, maven_uncertain_packages, maven_recognized_packages = [], [], set(), set()
         maven_reachable, maven_graph_reason = set(), None
 
+    nuget_findings = [
+        finding for finding in findings
+        if isinstance(finding, dict) and _ecosystem(finding) == "nuget"
+    ]
+    if nuget_findings:
+        from .vulnerabilities import _parse_nuget_pins
+
+        nuget_names = {
+            finding["package"] for finding in nuget_findings
+            if isinstance(finding.get("package"), str)
+        }
+        nuget_names.update(name for name, _version, _ecosystem_name in _parse_nuget_pins(repo_path))
+        nuget_calls, nuget_skips, nuget_uncertain_packages, nuget_recognized_packages = (
+            _nuget_imported_packages(repo_path, nuget_names)
+        )
+        nuget_reachable, nuget_graph_reason = _reachable_import_callers(
+            call_graph, nuget_calls, endpoints or [], {"csharp"}, "C#"
+        )
+    else:
+        nuget_calls, nuget_skips, nuget_uncertain_packages, nuget_recognized_packages = [], [], set(), set()
+        nuget_reachable, nuget_graph_reason = set(), None
+
     for finding in findings:
         if not isinstance(finding, dict):
             continue
@@ -1259,6 +1414,8 @@ def annotate_sca_reachability(
             finding.setdefault("reachability_scan_skips", pypi_skips[:20])
         if maven_skips and _ecosystem(finding) == "maven":
             finding.setdefault("reachability_scan_skips", maven_skips[:20])
+        if nuget_skips and _ecosystem(finding) == "nuget":
+            finding.setdefault("reachability_scan_skips", nuget_skips[:20])
         affected = finding.get("go_affected_imports")
         if _ecosystem(finding) == "npm":
             package_name = finding.get("package")
@@ -1414,6 +1571,48 @@ def annotate_sca_reachability(
                 finding["reachability"] = {
                     "status": "unknown",
                     "basis": "the Maven group ID did not map uniquely to a Java/Kotlin import prefix, so absence of a package call is inconclusive",
+                }
+            continue
+        if _ecosystem(finding) == "nuget":
+            package_name = finding.get("package")
+            matches = [call for call in nuget_calls if call.get("package") == package_name]
+            if matches and nuget_graph_reason is None:
+                reached_calls = [call for call in matches if (call["file"], call["caller"]) in nuget_reachable]
+                if reached_calls:
+                    finding["reachability"] = {
+                        "status": "package_call_reachable",
+                        "basis": "a direct call through an exact NuGet-ID/C# namespace match is on an Aletheore route-reachable call path; this does not identify an advisory-vulnerable symbol",
+                        "calls": [{"path": call["file"], "line": call["line"]} for call in reached_calls[:10]],
+                    }
+                else:
+                    finding["reachability"] = {
+                        "status": "package_call_unresolved",
+                        "basis": "an exact NuGet-ID/C# namespace call was found, but no route-reachable graph path was resolved",
+                        "calls": [{"path": call["file"], "line": call["line"]} for call in matches[:10]],
+                    }
+            elif matches:
+                finding["reachability"] = {"status": "unknown", "basis": nuget_graph_reason}
+            elif nuget_skips:
+                finding["reachability"] = {
+                    "status": "unknown",
+                    "basis": "the bounded C# source pass skipped files, so absence of a direct NuGet call is inconclusive",
+                }
+            elif package_name in nuget_uncertain_packages:
+                finding["reachability"] = {
+                    "status": "unknown",
+                    "basis": "the NuGet package-to-C# namespace match is ambiguous or outside the exact-name model",
+                }
+            elif nuget_graph_reason is not None:
+                finding["reachability"] = {"status": "unknown", "basis": nuget_graph_reason}
+            elif package_name in nuget_recognized_packages:
+                finding["reachability"] = {
+                    "status": "no_static_package_call",
+                    "basis": "an exact NuGet-ID/C# namespace import was found, but no supported fully qualified call through it was identified",
+                }
+            else:
+                finding["reachability"] = {
+                    "status": "unknown",
+                    "basis": "NuGet package IDs do not generally identify CLR namespaces, so no exact C# namespace mapping was found",
                 }
             continue
         if _ecosystem(finding) != "go" or not isinstance(affected, list):

@@ -19,7 +19,7 @@ def test_scan_help_exposes_cross_file_security_analysis_in_joern_option():
     for language in ("Go", "C/C++", "JavaScript/TypeScript", "Python", "Swift"):
         assert language in result.output
     assert "compatible Joern toolchain" in result.output
-    assert "Go symbol and npm/Cargo/PyPI/Maven package-call reachability" in result.output
+    assert "Go symbol and npm/Cargo/PyPI/Maven/NuGet package-call reachability" in result.output
 
 
 def test_scan_summary_surfaces_graph_backed_sca_reachability_counts():
@@ -34,6 +34,7 @@ def test_scan_summary_surfaces_graph_backed_sca_reachability_counts():
             {"ecosystem": "crates.io", "reachability": {"status": "package_call_reachable"}},
             {"ecosystem": "PyPI", "reachability": {"status": "package_call_reachable"}},
             {"ecosystem": "Maven", "reachability": {"status": "package_call_reachable"}},
+            {"ecosystem": "NuGet", "reachability": {"status": "package_call_reachable"}},
         ]}}
     })
     assert summary == (
@@ -41,7 +42,8 @@ def test_scan_summary_surfaces_graph_backed_sca_reachability_counts():
         "npm 1 route-reachable package calls, 1 no direct package call found, 1 unknown; "
         "crates.io 1 route-reachable package calls; "
         "pypi 1 route-reachable package calls; "
-        "maven 1 route-reachable package calls "
+        "maven 1 route-reachable package calls; "
+        "nuget 1 route-reachable package calls "
         "(advisory findings retained)"
     )
 
