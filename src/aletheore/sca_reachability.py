@@ -302,7 +302,17 @@ def _reachable_import_callers(
     for file_path, function_name in cli_entrypoints or ():
         matches = {
             node for node in graph_nodes
-            if node[0] == file_path and re.split(r"[.:]", node[1])[-1] == function_name
+            if node[0] == file_path and (
+                node[1] == function_name
+                or (
+                    ("." in function_name or "::" in function_name)
+                    and (node[1].endswith("." + function_name) or node[1].endswith("::" + function_name))
+                )
+                or (
+                    "." not in function_name and "::" not in function_name
+                    and re.split(r"[.:]", node[1])[-1] == function_name
+                )
+            )
         }
         if len(matches) == 1:
             roots.update(matches)
@@ -876,7 +886,7 @@ def _python_imported_packages(
 
 def _java_imported_packages(
     repo_path: Path, package_names: set[str]
-) -> tuple[list[dict], list[dict], set[str], set[str]]:
+) -> tuple[list[dict], list[dict], set[str], set[str], set[tuple[str, str]]]:
     """Collect direct Java calls through uniquely mapped Maven group imports.
 
     A Maven group ID is only a candidate Java package prefix. Groups with
@@ -896,6 +906,7 @@ def _java_imported_packages(
     skips: list[dict] = []
     uncertain_packages: set[str] = set()
     recognized_packages: set[str] = set()
+    cli_entrypoints: set[tuple[str, str]] = set()
     files_seen = 0
     for path in _iter_source_files(repo_path):
         if path.suffix not in _JAVA_SOURCE_EXTENSIONS:
@@ -991,6 +1002,26 @@ def _java_imported_packages(
             if body is None:
                 continue
 
+            if _text(source, method_name) == "main":
+                modifiers = next((child for child in function.named_children if child.type == "modifiers"), None)
+                parameters = function.child_by_field_name("parameters")
+                parameter_text = _text(source, parameters).strip()[1:-1].strip() if parameters is not None else ""
+                valid_parameter = bool(re.fullmatch(
+                    r"(?:(?:java\.lang\.)?String\s*(?:\[\s*\]|\.\.\.)\s*[A-Za-z_$][\w$]*|"
+                    r"(?:java\.lang\.)?String\s+[A-Za-z_$][\w$]*\s*\[\s*\])",
+                    parameter_text,
+                ))
+                modifier_text = _text(source, modifiers) if modifiers is not None else ""
+                return_type = function.child_by_field_name("type")
+                if (
+                    valid_parameter
+                    and re.search(r"\bpublic\b", modifier_text)
+                    and re.search(r"\bstatic\b", modifier_text)
+                    and return_type is not None
+                    and _text(source, return_type) == "void"
+                ):
+                    cli_entrypoints.add((relative, caller))
+
             local_object_bindings = dict(field_object_bindings)
             shadowed_names = {
                 _text(source, variable)
@@ -1060,7 +1091,7 @@ def _java_imported_packages(
 
         if wildcard_packages:
             uncertain_packages.update(wildcard_packages)
-    return calls, skips, uncertain_packages, recognized_packages
+    return calls, skips, uncertain_packages, recognized_packages, cli_entrypoints
 
 
 def _kotlin_imported_packages(
@@ -2131,9 +2162,8 @@ def annotate_sca_reachability(
         from .vulnerabilities import _parse_maven_pins
 
         maven_names.update(name for name, _version, _ecosystem in _parse_maven_pins(repo_path))
-        maven_calls, maven_skips, maven_uncertain_packages, maven_recognized_packages = _java_imported_packages(
-            repo_path, maven_names
-        )
+        (maven_calls, maven_skips, maven_uncertain_packages,
+         maven_recognized_packages, maven_cli_entrypoints) = _java_imported_packages(repo_path, maven_names)
         kotlin_calls, kotlin_skips, kotlin_uncertain, kotlin_recognized = _kotlin_imported_packages(
             repo_path, maven_names
         )
@@ -2142,10 +2172,13 @@ def annotate_sca_reachability(
         maven_uncertain_packages.update(kotlin_uncertain)
         maven_recognized_packages.update(kotlin_recognized)
         maven_reachable, maven_graph_reason = _reachable_import_callers(
-            call_graph, maven_calls, endpoints or [], {"java", "kotlin"}, "Java/Kotlin"
+            call_graph, maven_calls, endpoints or [], {"java", "kotlin"}, "Java/Kotlin",
+            cli_entrypoints=maven_cli_entrypoints,
         )
     else:
-        maven_calls, maven_skips, maven_uncertain_packages, maven_recognized_packages = [], [], set(), set()
+        maven_calls, maven_skips, maven_uncertain_packages, maven_recognized_packages, maven_cli_entrypoints = (
+            [], [], set(), set(), set()
+        )
         maven_reachable, maven_graph_reason = set(), None
 
     nuget_findings = [

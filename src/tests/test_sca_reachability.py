@@ -1106,6 +1106,43 @@ def test_maven_package_call_follows_java_route_call_graph(tmp_path):
     assert result["findings"][0]["advisory_id"] == "GHSA-test"
 
 
+def test_maven_package_call_in_java_cli_main_is_reachable_without_routes(tmp_path):
+    (tmp_path / "Main.java").write_text(
+        "import org.jsoup.Jsoup;\n"
+        "class Main { public static void main(String[] args) { Jsoup.clean(\"<b>x</b>\", \"\"); } }\n",
+        encoding="utf-8",
+    )
+    result = {"findings": [{"ecosystem": "Maven", "package": "org.jsoup:jsoup", "advisory_id": "GHSA-test"}]}
+
+    annotate_sca_reachability(result, tmp_path, CallGraph())
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "package_call_reachable", reachability
+    assert reachability["calls"] == [{"path": "Main.java", "line": 2}]
+
+
+@pytest.mark.parametrize(
+    "signature",
+    [
+        "public static void helper()",
+        "public static void main()",
+        "public void main(String[] args)",
+        "public static int main(String[] args)",
+    ],
+)
+def test_maven_package_call_in_non_entrypoint_java_method_stays_unresolved(tmp_path, signature):
+    (tmp_path / "Main.java").write_text(
+        "import org.jsoup.Jsoup;\n"
+        f"class Main {{ {signature} {{ Jsoup.clean(\"<b>x</b>\", \"\"); }} }}\n",
+        encoding="utf-8",
+    )
+    result = {"findings": [{"ecosystem": "Maven", "package": "org.jsoup:jsoup", "advisory_id": "GHSA-test"}]}
+
+    annotate_sca_reachability(result, tmp_path, CallGraph())
+
+    assert result["findings"][0]["reachability"]["status"] != "package_call_reachable"
+
+
 def test_maven_group_shared_by_multiple_packages_stays_unknown(tmp_path):
     (tmp_path / "App.java").write_text(
         "import org.example.Client;\nclass App { String run() { return Client.call(); } }\n",

@@ -3994,3 +3994,11 @@ rejected. Default/custom binary positives and the library negative control
 pass with the full SCA reachability suite (**73 passed**), Ruff F checks, and
 `git diff --check`. The annotation still describes package-call reachability,
 not use of the advisory-vulnerable symbol.
+
+Java Maven reachability now recognizes only a `public static void main` with
+the supported `String[]`/`String...` command-line parameter shapes as a CLI
+root. Calls in ordinary helpers, instance methods, wrong return types, and
+invalid `main` signatures stay unresolved without route evidence. Positive and
+negative cases pass with the full SCA reachability suite (**78 passed**), Ruff
+F checks, and `git diff --check`; package-call reachability still does not
+establish vulnerable-symbol use.
