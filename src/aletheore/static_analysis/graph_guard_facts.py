@@ -1684,11 +1684,23 @@ class GuardAnalysis:
             lineage = self._ancestors(ident)
             strong = [kind for kind, assurance in kinds if assurance == "strong" and self.sink_class in PROTECTS.get(kind, frozenset())]
             weak = [kind for kind, assurance in kinds if assurance != "strong"]
+            path_proof = None
+            if self.language == "python" and self.sink_class == "path":
+                from aletheore.static_analysis.python_path_containment import source_path_containment_check
+
+                path_proof = source_path_containment_check(self.source, sink_line, path)
+                if path_proof is not None:
+                    strong.append("path-containment")
             related = [
                 (index, occ) for index, occ in enumerate(self.occurrences)
                 if occ.value_id in lineage or occ.path == path
                 or (occ.path.split(".")[0] == path.split(".")[0] and occ.value_id in lineage)
             ]
+            if path_proof is not None:
+                for _index, occurrence in related:
+                    if occurrence.kind == "path-containment" and occurrence.path == path \
+                            and occurrence.node.start_point[0] + 1 == path_proof[0]:
+                        occurrence.assurance = "strong"
             if strong:
                 status = "proven"
                 note = f"checked by {', '.join(sorted(set(strong)))} on every path to the sink"
@@ -1715,6 +1727,18 @@ class GuardAnalysis:
                 used_occurrences.add(index)
                 value_checks.append(self._describe(occ, path, ident, lineage, state, status))
             checks.extend(value_checks)
+            if path_proof is not None and not any(
+                occ.kind == "path-containment" and occ.path == path
+                and occ.node.start_point[0] + 1 == path_proof[0]
+                for _index, occ in related
+            ):
+                proof_line, expression = path_proof
+                checks.append(GuardCheck(
+                    proof_line, expression, "path-containment", "strong", path,
+                    sorted(other for other, bound in state.bind.items() if bound == ident and other != path),
+                    "pass-on-true", "yes",
+                    "the canonicalized sink value is checked against a trusted root on every path",
+                ))
             values.append({
                 "value": path, "status": status, "note": note,
                 "aliases": sorted(other for other, bound in state.bind.items() if bound == ident and other != path),

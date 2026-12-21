@@ -225,15 +225,19 @@ def _reassigned_between(scope: ast.AST, candidate: str, after: int, before: int)
     return False
 
 
-def _safe_guard(scope: ast.AST, candidate: str, sink_line: int) -> bool:
+def _safe_guard(scope: ast.AST, candidate: str, sink_line: int, allow_early_exit: bool = False) -> bool:
     for node in _walk(scope):
-        if isinstance(node, ast.If) and any(_contains_line(statement, sink_line) for statement in node.body):
-            if not _is_resolved_before(scope, candidate, node.lineno):
-                continue
-            if (
-                (_commonpath_pair(node.test, candidate, scope, node.lineno) is not None or _relative_to_guard(node.test, candidate, scope, node.lineno))
-                and not _reassigned_between(scope, candidate, node.lineno, sink_line)
-            ):
+        if isinstance(node, ast.If) and _is_resolved_before(scope, candidate, node.lineno):
+            sink_in_body = any(_contains_line(statement, sink_line) for statement in node.body)
+            if sink_in_body and (
+                _commonpath_pair(node.test, candidate, scope, node.lineno) is not None
+                or _relative_to_guard(node.test, candidate, scope, node.lineno)
+            ) and not _reassigned_between(scope, candidate, node.lineno, sink_line):
+                return True
+            rejects_unsafe = _rejects_unsafe_containment(node.test, candidate, scope, node.lineno)
+            exits = bool(node.body) and isinstance(node.body[-1], (ast.Return, ast.Raise))
+            if allow_early_exit and node.end_lineno is not None and node.end_lineno < sink_line and exits and rejects_unsafe \
+                    and not _reassigned_between(scope, candidate, node.end_lineno, sink_line):
                 return True
         try_nodes = (ast.Try, getattr(ast, "TryStar", ast.Try))
         if isinstance(node, try_nodes) and any(
@@ -249,6 +253,15 @@ def _safe_guard(scope: ast.AST, candidate: str, sink_line: int) -> bool:
             )
             if validation_before_sink and not _reassigned_between(scope, candidate, node.lineno, sink_line):
                 return True
+    return False
+
+
+def _rejects_unsafe_containment(test: ast.AST, candidate: str, scope: ast.AST, line: int) -> bool:
+    if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+        return _relative_to_guard(test.operand, candidate, scope, line)
+    if isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], ast.NotEq):
+        equality = ast.Compare(left=test.left, ops=[ast.Eq()], comparators=test.comparators)
+        return _commonpath_pair(equality, candidate, scope, line) is not None
     return False
 
 
@@ -287,3 +300,44 @@ def finding_uses_proven_python_path_containment(path: Path, line: int) -> bool:
         if candidate and _safe_guard(scope, candidate, line):
             return True
     return False
+
+
+def source_path_containment_check(source: bytes | str, line: int, candidate: str) -> tuple[int, str] | None:
+    """Return the exact resolved containment check protecting ``candidate`` at a sink line.
+
+    This shared entry point lets graph guard facts reuse the path traversal
+    scanner's proof requirements without relying on call spelling alone.
+    """
+    text = source.decode("utf-8", errors="replace") if isinstance(source, bytes) else source
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return None
+    scopes = [
+        node for node in _walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and _contains_line(node, line)
+    ]
+    scope: ast.AST = min(scopes, key=lambda node: getattr(node, "end_lineno", line) - node.lineno) if scopes else tree
+    if not _safe_guard(scope, candidate, line, allow_early_exit=True):
+        return None
+    for node in _walk(scope):
+        if isinstance(node, ast.If):
+            sink_in_body = any(_contains_line(statement, line) for statement in node.body)
+            positive = _commonpath_pair(node.test, candidate, scope, node.lineno) is not None or _relative_to_guard(
+                node.test, candidate, scope, node.lineno
+            )
+            if sink_in_body and positive:
+                return node.test.lineno, ast.unparse(node.test)
+            exits = bool(node.body) and isinstance(node.body[-1], (ast.Return, ast.Raise))
+            if node.end_lineno is not None and node.end_lineno < line and exits and _rejects_unsafe_containment(
+                node.test, candidate, scope, node.lineno
+            ):
+                return node.test.lineno, ast.unparse(node.test)
+        if isinstance(node, (ast.Try, getattr(ast, "TryStar", ast.Try))) and any(
+            _contains_line(statement, line) for statement in node.body
+        ):
+            for statement in node.body:
+                for child in _walk(statement):
+                    if _is_relative_to_validation(child, candidate, scope, getattr(child, "lineno", line)):
+                        return child.lineno, ast.unparse(child)
+    return None

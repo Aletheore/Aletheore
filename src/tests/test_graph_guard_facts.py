@@ -349,6 +349,24 @@ def test_untrusted_root_and_unresolved_path_cannot_prove_path_containment():
     assert fact.status != "proven", fact.to_dict()
 
 
+def test_resolved_candidate_and_trusted_root_prove_relative_to_containment():
+    code = ("from pathlib import Path\ndef f(name):\n    root = Path('/srv/items').resolve()\n"
+            "    candidate = (root / name).resolve()\n    if not candidate.is_relative_to(root):\n"
+            "        return\n    run(candidate)\ndef run(v):\n    pass\n")
+    fact = guard("python", code, "f", "run", {"candidate"}, "path")
+    assert fact.status == "proven", fact.to_dict()
+    assert any(check.kind == "path-containment" and check.assurance == "strong" for check in fact.checks)
+
+
+def test_resolved_commonpath_proves_containment_of_the_exact_sink_value():
+    code = ("import os\nfrom pathlib import Path\ndef f(name):\n    root = Path('/srv/items').resolve()\n"
+            "    candidate = (root / name).resolve()\n    if os.path.commonpath([root, candidate]) != root:\n"
+            "        return\n    run(candidate)\ndef run(v):\n    pass\n")
+    fact = guard("python", code, "f", "run", {"candidate"}, "path")
+    assert fact.status == "proven", fact.to_dict()
+    assert any(check.kind == "path-containment" and check.assurance == "strong" for check in fact.checks)
+
+
 def test_isnan_negation_semantics():
     code = "function f(x) { if (isNaN(x)) { return; } run(x); }\nfunction run(v) {}\n"
     assert guard("javascript", code, "f", "run", {"x"}).status == "proven"
