@@ -433,6 +433,7 @@ _TOOL_NAME_TO_QUERY_KIND = {
     "aletheore_branch": "branch",
     "aletheore_ownership": "ownership",
     "aletheore_secrets": "secrets",
+    "aletheore_dependencies": "dependencies",
     "aletheore_vulnerabilities": "vulnerabilities",
     "aletheore_licenses": "licenses",
     "aletheore_static_analysis": "static-analysis",
@@ -462,6 +463,7 @@ _QUERY_TOOL_DESCRIPTIONS = {
     "ownership": "Code ownership derived from git blame history. Optional target: a file path "
     "exactly as it appears in evidence, for that file's ownership; omit for repo-wide aggregate.",
     "secrets": "Secret-scanner findings for one file. target: file path exactly as it appears in evidence.",
+    "dependencies": "Package, version, ecosystem, and declaring manifest inventory. Takes no target.",
     "vulnerabilities": "All dependency vulnerability findings for this repo. Takes no target.",
     "licenses": "All dependency license findings for this repo. Takes no target.",
     "static-analysis": "Static analysis findings from Aletheore's built-in and optional analyzers, normalized "
@@ -1834,6 +1836,9 @@ def _scan_summary(evidence: dict) -> dict:
         "vulnerabilities": {
             "checked": evidence["security"]["dependency_vulnerabilities"]["checked"],
             "finding_count": len(evidence["security"]["dependency_vulnerabilities"]["findings"]),
+            "coverage_gaps": evidence["security"]["dependency_vulnerabilities"].get(
+                "vulnerability_coverage_gaps", []
+            ),
         },
         "layer_violations": {
             "convention_detected": evidence["architecture"]["layer_violations"][

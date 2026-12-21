@@ -10,6 +10,9 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from pathlib import Path
 from xml.etree import ElementTree
 
+from defusedxml import ElementTree as DefusedElementTree
+from defusedxml.common import DefusedXmlException
+
 import yaml
 from tree_sitter import Node
 from aletheore.user_paths import user_home
@@ -36,6 +39,9 @@ VULN_DETAIL_FETCH_WALL_CLOCK_TIMEOUT_SECONDS = 30
 # without letting real staleness accumulate for long.
 DEFAULT_VULNERABILITY_CACHE_PATH = user_home() / ".cache" / "aletheore" / "vulnerability-cache.json"
 _VULNERABILITY_CACHE_TTL_SECONDS = 24 * 60 * 60
+_UNSUPPORTED_OSV_ECOSYSTEMS = {
+    "CocoaPods": "OSV.dev does not provide a CocoaPods ecosystem; package versions were inventoried but not vulnerability-queried.",
+}
 
 # Use certifi's CA bundle explicitly rather than the system default SSL context.
 # On macOS, Python installed from python.org commonly has no default CA bundle
@@ -327,6 +333,7 @@ def _parse_python_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     for lock_name, parse in (
         ("poetry.lock", _parse_python_lock_pins),
         ("uv.lock", _parse_python_lock_pins),
+        ("pdm.lock", _parse_python_lock_pins),
         ("Pipfile.lock", _parse_pipfile_lock_pins),
     ):
         lock_file = repo_path / lock_name
@@ -375,14 +382,23 @@ def _parse_npm_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     # full resolved transitive tree, since a vulnerable indirect dependency
     # is still a real risk. See _parse_npm_direct_pins for the opposite
     # need (dead-code's unused-dependency check).
-    package_lock = repo_path / "package-lock.json"
-    if package_lock.exists():
+    for lock_name in ("package-lock.json", "npm-shrinkwrap.json"):
+        package_lock = repo_path / lock_name
+        if not package_lock.exists():
+            continue
         try:
             lock_data = json.loads(package_lock.read_text(encoding="utf-8", errors="ignore"))
         except json.JSONDecodeError:
             lock_data = {}
+        if not isinstance(lock_data, dict):
+            lock_data = {}
         pins = []
-        for path, details in lock_data.get("packages", {}).items():
+        package_entries = lock_data.get("packages", {})
+        if not isinstance(package_entries, dict):
+            package_entries = {}
+        for path, details in package_entries.items():
+            if not isinstance(path, str) or not isinstance(details, dict):
+                continue
             if not path.startswith("node_modules/"):
                 continue
             # A non-hoisted transitive dependency is keyed by its full nested
@@ -418,6 +434,107 @@ def _parse_npm_pins(repo_path: Path) -> list[tuple[str, str, str]]:
                 return pins
 
     return _parse_npm_direct_pins(repo_path)
+
+
+def _parse_vcpkg_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+    """Read vcpkg resolved pins, or declared manifest dependencies as fallback."""
+    lockfile = repo_path / "vcpkg-lock.json"
+    if lockfile.exists():
+        try:
+            data = json.loads(lockfile.read_text(encoding="utf-8", errors="ignore"))
+        except (OSError, json.JSONDecodeError):
+            data = {}
+        dependencies = data.get("dependencies", []) if isinstance(data, dict) else []
+        pins = []
+        for item in dependencies if isinstance(dependencies, list) else []:
+            if not isinstance(item, dict):
+                continue
+            name, version = item.get("name"), item.get("version")
+            if isinstance(name, str) and isinstance(version, str) and name and version:
+                pins.append((name, version, "vcpkg"))
+        if pins:
+            return pins
+
+    manifest = repo_path / "vcpkg.json"
+    if not manifest.exists():
+        return []
+    try:
+        data = json.loads(manifest.read_text(encoding="utf-8", errors="ignore"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    if not isinstance(data, dict):
+        return []
+    pins = []
+    dependencies = data.get("dependencies", [])
+    for item in dependencies if isinstance(dependencies, list) else []:
+        if isinstance(item, str):
+            pins.append((item, "*", "vcpkg"))
+        elif isinstance(item, dict):
+            name = item.get("name")
+            version = item.get("version") or "*"
+            if isinstance(name, str) and name and isinstance(version, str):
+                pins.append((name, version, "vcpkg"))
+    for item in data.get("overrides", []) if isinstance(data.get("overrides", []), list) else []:
+        if isinstance(item, dict):
+            name, version = item.get("name"), item.get("version")
+            if isinstance(name, str) and isinstance(version, str) and name and version:
+                pins.append((name, version, "vcpkg"))
+    return list(dict.fromkeys(pins))
+
+
+def _parse_conan_reference(reference: object) -> tuple[str, str, str] | None:
+    if not isinstance(reference, str) or "@" in reference:
+        return None
+    reference = reference.split("#", 1)[0].split("%", 1)[0]
+    name, separator, version = reference.partition("/")
+    if not separator or not name or not version or "/" in version:
+        return None
+    if version.startswith("["):
+        version = "*"
+    return (name, version, "ConanCenter")
+
+
+def _parse_conan_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+    """Read ConanCenter references from a Conan lockfile or static manifest."""
+    lockfile = repo_path / "conan.lock"
+    pins = []
+    if lockfile.exists():
+        try:
+            data = json.loads(lockfile.read_text(encoding="utf-8", errors="ignore"))
+        except (OSError, json.JSONDecodeError):
+            data = {}
+        if isinstance(data, dict):
+            for key in ("requires", "build_requires"):
+                references = data.get(key, [])
+                if isinstance(references, list):
+                    pins.extend(filter(None, (_parse_conan_reference(ref) for ref in references)))
+        if pins:
+            return list(dict.fromkeys(pins))
+    conan_txt = repo_path / "conanfile.txt"
+    if conan_txt.exists():
+        try:
+            in_requires = False
+            for line in conan_txt.read_text(encoding="utf-8", errors="ignore").splitlines():
+                stripped = line.strip()
+                if stripped.startswith("[") and stripped.endswith("]"):
+                    in_requires = stripped.lower() in {"[requires]", "[tool_requires]"}
+                elif in_requires and stripped and not stripped.startswith("#"):
+                    pin = _parse_conan_reference(stripped)
+                    if pin:
+                        pins.append(pin)
+        except OSError:
+            pass
+    conan_py = repo_path / "conanfile.py"
+    if conan_py.exists():
+        try:
+            source = conan_py.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            source = ""
+        for match in re.finditer(r"(?:self\.)?(?:tool_)?requires\s*\(\s*['\"]([^'\"]+)['\"]", source):
+            pin = _parse_conan_reference(match.group(1))
+            if pin:
+                pins.append(pin)
+    return list(dict.fromkeys(pins))
 
 
 # A resolved registry version. Keys that point elsewhere (file:, link:,
@@ -963,6 +1080,44 @@ def _parse_nuget_pins(repo_path: Path) -> list[tuple[str, str, str]]:
         if pins:
             return pins
 
+    assets_file = repo_path / "project.assets.json"
+    if assets_file.exists():
+        try:
+            data = json.loads(assets_file.read_text(encoding="utf-8", errors="ignore"))
+        except (OSError, json.JSONDecodeError):
+            data = {}
+        libraries = data.get("libraries", {}) if isinstance(data, dict) else {}
+        pins = []
+        if isinstance(libraries, dict):
+            for identity, metadata in libraries.items():
+                if not isinstance(identity, str) or not isinstance(metadata, dict):
+                    continue
+                if metadata.get("type") != "package" or "/" not in identity:
+                    continue
+                name, version = identity.rsplit("/", 1)
+                if name and version:
+                    pins.append((name, version, "NuGet"))
+        if pins:
+            return list(dict.fromkeys(pins))
+
+    packages_config = repo_path / "packages.config"
+    if packages_config.exists():
+        try:
+            # defusedxml: packages.config comes from the scanned repository, and a DTD with nested entities
+            # there must not be expanded. The repository's other manifests move to aletheore.safe_xml in #1942.
+            root = DefusedElementTree.fromstring(packages_config.read_text(encoding="utf-8", errors="ignore"))
+        except (OSError, ElementTree.ParseError, DefusedXmlException):
+            root = None
+        pins = []
+        if root is not None:
+            for package in root.iter():
+                if package.tag.rsplit("}", 1)[-1] == "package":
+                    name, version = package.attrib.get("id"), package.attrib.get("version")
+                    if name and version:
+                        pins.append((name, version, "NuGet"))
+        if pins:
+            return pins
+
     central_versions = _parse_directory_package_versions(repo_path)
     pins = []
     for project_file in sorted(repo_path.rglob("*.csproj")):
@@ -1291,11 +1446,54 @@ def _parse_mix_lock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
+_POD_LOCK_PIN_RE = re.compile(r"^([^\s(]+)\s+\(([^)]+)\)$")
+
+
+def _parse_podfile_lock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+    """Inventory resolved CocoaPods names and versions from ``Podfile.lock``.
+
+    OSV.dev has no CocoaPods ecosystem, so these pins are intentionally kept
+    distinct from SwiftURL packages and are not submitted to the OSV matcher.
+    Subspecs such as ``Firebase/Core`` collapse to the root pod, which is the
+    package identity used by CocoaPods advisories.
+    """
+    lock_file = repo_path / "Podfile.lock"
+    if not lock_file.exists():
+        return []
+    try:
+        data = yaml.safe_load(lock_file.read_text(encoding="utf-8", errors="ignore"))
+    except yaml.YAMLError:
+        return []
+    rows = data.get("PODS") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        return []
+
+    pins: list[tuple[str, str, str]] = []
+    seen: set[tuple[str, str, str]] = set()
+    for row in rows:
+        # CocoaPods writes top-level rows either as a scalar or as a one-key
+        # mapping when the pod has nested dependencies.
+        entry = row if isinstance(row, str) else next(iter(row), None) if isinstance(row, dict) else None
+        if not isinstance(entry, str):
+            continue
+        match = _POD_LOCK_PIN_RE.fullmatch(entry.strip())
+        if match is None:
+            continue
+        name = match.group(1).split("/", 1)[0]
+        version = match.group(2).strip()
+        pin = (name, version, "CocoaPods")
+        if name and version and pin not in seen:
+            seen.add(pin)
+            pins.append(pin)
+    return pins
+
+
 def _pin_parsers():
     return (
         _parse_python_pins, _parse_npm_pins, _parse_go_pins, _parse_cargo_pins, _parse_maven_pins,
         _parse_gemfile_lock_pins, _parse_composer_pins, _parse_nuget_pins, _parse_gradle_pins,
         _parse_swift_package_resolved_pins, _parse_mix_lock_pins, _parse_pubspec_lock_pins,
+        _parse_vcpkg_pins, _parse_conan_pins, _parse_podfile_lock_pins,
     )
 
 
@@ -1449,13 +1647,37 @@ def check_vulnerabilities(
     if not pins:
         return {"checked": True, "reason": None, "findings": [], **_pin_info_fields(pin_info)}
 
+    coverage_gaps = []
+    for ecosystem, message in _UNSUPPORTED_OSV_ECOSYSTEMS.items():
+        ecosystem_pins = [pin for pin in pins if pin[2] == ecosystem]
+        if ecosystem_pins:
+            coverage_gaps.append({
+                "ecosystem": ecosystem,
+                "package_count": len(ecosystem_pins),
+                "manifests": sorted({
+                    directory
+                    for pin in ecosystem_pins
+                    for directory in manifests_by_pin.get(pin, ["."])
+                }),
+                "reason": message,
+            })
+    query_pins = [pin for pin in pins if pin[2] not in _UNSUPPORTED_OSV_ECOSYSTEMS]
+    if not query_pins:
+        return {
+            "checked": True,
+            "reason": None,
+            "findings": [],
+            "vulnerability_coverage_gaps": coverage_gaps,
+            **_pin_info_fields(pin_info),
+        }
+
     cache = _load_vulnerability_cache(cache_path)
     now = time.time()
 
-    results: list[dict | None] = [None] * len(pins)
+    results: list[dict | None] = [None] * len(query_pins)
     uncached_indices: list[int] = []
     uncached_pins: list[tuple[str, str, str]] = []
-    for index, (name, version, ecosystem) in enumerate(pins):
+    for index, (name, version, ecosystem) in enumerate(query_pins):
         key = _vulnerability_cache_key(ecosystem, name, version)
         cached = cache.get(key)
         if cached is not None and now - cached.get("cached_at", 0) < _VULNERABILITY_CACHE_TTL_SECONDS:
@@ -1472,6 +1694,7 @@ def check_vulnerabilities(
                 "checked": False,
                 "reason": f"OSV.dev unreachable or timed out: {exc}",
                 "findings": [],
+                "vulnerability_coverage_gaps": coverage_gaps,
             }
         for index, (name, version, ecosystem), result in zip(
             uncached_indices, uncached_pins, fresh_results
@@ -1485,11 +1708,17 @@ def check_vulnerabilities(
 
     vuln_entries: list[tuple[str, str, str, dict]] = [
         (name, version, ecosystem, vuln)
-        for (name, version, ecosystem), result in zip(pins, results)
+        for (name, version, ecosystem), result in zip(query_pins, results)
         for vuln in result.get("vulns", [])
     ]
     if not vuln_entries:
-        return {"checked": True, "reason": None, "findings": [], **_pin_info_fields(pin_info)}
+        return {
+            "checked": True,
+            "reason": None,
+            "findings": [],
+            **({"vulnerability_coverage_gaps": coverage_gaps} if coverage_gaps else {}),
+            **_pin_info_fields(pin_info),
+        }
 
     # Each advisory detail is an independent blocking HTTP call - a thread
     # pool overlaps their network wait instead of paying it serially, same
@@ -1524,7 +1753,13 @@ def check_vulnerabilities(
             }
         )
 
-    return {"checked": True, "reason": None, "findings": findings, **_pin_info_fields(pin_info)}
+    return {
+        "checked": True,
+        "reason": None,
+        "findings": findings,
+        **({"vulnerability_coverage_gaps": coverage_gaps} if coverage_gaps else {}),
+        **_pin_info_fields(pin_info),
+    }
 
 
 # CVSS v3.1 base-score metric weights (NVD/FIRST spec) - see

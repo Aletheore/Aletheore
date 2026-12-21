@@ -140,6 +140,12 @@ def test_build_evidence_summary_shape():
             }
         ],
     )
+    evidence["security"]["dependency_inventory"] = {
+        "checked": True,
+        "reason": None,
+        "component_count": 1,
+        "components": [{"ecosystem": "PyPI", "name": "requests", "version": "2.32.3", "manifests": ["."]}],
+    }
 
     summary = build_evidence_summary(evidence)
 
@@ -159,6 +165,8 @@ def test_build_evidence_summary_shape():
     assert summary["security"]["vulnerabilities"]["finding_count"] == 1
     assert summary["security"]["vulnerabilities"]["findings"][0]["package"] == "certifi"
     assert summary["security"]["vulnerabilities"]["reason"] is None
+    assert summary["security"]["dependencies"]["component_count"] == 1
+    assert summary["security"]["dependencies"]["components"][0]["name"] == "requests"
     assert summary["security"]["licenses"]["finding_count"] == 1
     assert summary["security"]["licenses"]["findings"][0]["package"] == "some-pkg"
     assert summary["security"]["licenses"]["repo_license"]["category"] == "permissive"
@@ -493,7 +501,7 @@ def test_api_mcp_tools_reflects_the_configured_consent_posture(tmp_path):
 
     assert response.status_code == 200
     tools = response.json()
-    assert len(tools) == 51
+    assert len(tools) == 52
     names = {t["name"] for t in tools}
     assert "aletheore_managed_audit" not in names
     assert "aletheore_scan" in names
@@ -501,6 +509,7 @@ def test_api_mcp_tools_reflects_the_configured_consent_posture(tmp_path):
     assert "aletheore_index" in names
     assert "aletheore_search_codebase" in names
     assert "aletheore_endpoints" in names
+    assert "aletheore_dependencies" in names
     assert "aletheore_page" in names  # the shared paging tool the cut evidence results point at
     assert "aletheore_healthcheck" in names
     assert "aletheore_list_skills" in names
