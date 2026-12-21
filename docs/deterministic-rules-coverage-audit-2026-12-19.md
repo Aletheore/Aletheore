@@ -4345,3 +4345,18 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   (**862 passed** with `PYTHONPATH=src`). `git diff --check` passes. Ruff is
   unavailable in this worktree. These are targeted correctness regressions,
   not held-out precision evidence.
+
+### Release validation on PR #1962 head (2026-12-22)
+
+- `PYTHONPATH=src pytest -q src/tests/semgrep_rules/test_deterministic_rules.py`
+  passes (**13 passed in 38.91s**), exercising the complete deterministic-rule
+  catalog fixture gate, including positive and safe-control markers across
+  supported languages.
+- `ALETHEORE_RUN_HOSTILE_REPOSITORY_CORPUS=1 PYTHONPATH=src pytest -q
+  src/tests/test_hostile_repository_corpus.py` passes (**2 passed in
+  219.45s**). This executes the generated 100,000-file repository and validates
+  deep structured inputs, malformed documents, large files, pathological call
+  graphs, symlink loops, changing files, and visible skip evidence within the
+  test's child-process resource bounds.
+- These are release-regression results on the current development branch; they
+  do not replace the missing held-out public-repository precision evaluation.
