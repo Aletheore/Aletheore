@@ -37,6 +37,7 @@ MANIFEST_FILENAMES = frozenset(
         "mix.lock",
         "Manifest.toml",
         "renv.lock",
+        "cabal.project.freeze",
     }
 )
 MANIFEST_SUFFIXES = (".csproj", ".gemspec")

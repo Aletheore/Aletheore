@@ -1393,6 +1393,43 @@ def _parse_renv_lock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
+# The `constraints:` header shares its line with the stanza's first entry.
+_CABAL_FREEZE_CONSTRAINT_RE = re.compile(
+    r"^\s*(?:constraints:\s*)?any\.([A-Za-z0-9][A-Za-z0-9_.-]*)\s*==\s*(\S+?)\s*,?\s*$"
+)
+
+
+def _parse_cabal_project_freeze_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+    """Parse Haskell's `cabal.project.freeze` for Hackage pins.
+
+    The file holds one `constraints:` stanza whose entries look like
+    `any.aeson ==2.2.3.0,` (one per line, continuation lines indented). Lines
+    such as `aeson -ordered-keymap` set a flag rather than a version, and
+    range constraints (`any.zlib == >=0.7 && <0.8`) pin nothing exact; both
+    are skipped, as are malformed lines. GHC boot packages (`base`,
+    `ghc-prim`, ...) are kept: the freeze can pin a version older than the
+    compiler's own, so dropping them could hide a vulnerability of exactly
+    that version.
+
+    OSV.dev's ecosystem name for Hackage packages is `"Hackage"` (the
+    ecosystem list in the OSV schema).
+    """
+    freeze_file = repo_path / "cabal.project.freeze"
+    if not freeze_file.exists():
+        return []
+    pins: list[tuple[str, str, str]] = []
+    seen: set[tuple[str, str, str]] = set()
+    for raw in freeze_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+        match = _CABAL_FREEZE_CONSTRAINT_RE.match(raw)
+        if match is None:
+            continue
+        pin = (match.group(1), match.group(2), "Hackage")
+        if pin not in seen:
+            seen.add(pin)
+            pins.append(pin)
+    return pins
+
+
 def _pin_parsers():
     return (
         _parse_python_pins, _parse_npm_pins, _parse_go_pins, _parse_cargo_pins, _parse_maven_pins,
@@ -1400,6 +1437,7 @@ def _pin_parsers():
         _parse_swift_package_resolved_pins, _parse_mix_lock_pins, _parse_pubspec_lock_pins,
         _parse_julia_manifest_pins,
         _parse_renv_lock_pins,
+        _parse_cabal_project_freeze_pins,
     )
 
 
