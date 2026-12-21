@@ -1,0 +1,564 @@
+"""Shared return-value and alias flow for the native graph-taint passes.
+
+The per-language passes follow resolved argument-to-parameter edges.  This
+module adds the reverse direction and the aliasing that real code needs:
+
+* **Return summaries.**  For each function and taint class (general, HTML,
+  path, ...) the engine proves whether the returned value carries a request
+  source, which parameters reach it, and whether a sanitizer removes the taint
+  first.  A caller then taints ``x = helper(arg)`` only when the summary says so
+  instead of tainting every call that merely receives a tainted argument.
+* **Write summaries.**  A helper that stores a parameter into another
+  parameter (``out.append(v)``, ``self.q = v``, ``*out = v``) taints the caller's
+  argument after the call.
+* **Alias events.**  Field stores, container stores, container mutators,
+  augmented assignment, destructuring, loop variables and ``with`` bindings
+  become ordered "events" interleaved with ordinary assignments.
+
+Summaries are deliberately *absent* (the caller falls back to the older
+"any tainted argument taints the result" rule) whenever the callee returns
+instance state, exceeds the return budget, or is part of a recursion cycle.
+A summary therefore only ever sharpens a decision the engine fully understands.
+"""
+
+from __future__ import annotations
+
+import re
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
+from typing import Callable, Iterable
+
+from tree_sitter import Node
+
+from aletheore.call_edges.model import CallEdge
+
+MAX_RETURN_EXPRESSIONS = 64
+MAX_SUMMARY_DEPTH = 24
+
+_PATH_RE = re.compile(r"^(?:[$@]?[A-Za-z_][\w]*)(?:(?:\.|->|::)[A-Za-z_][\w]*)*$")
+
+
+def compact_path(text: str) -> str:
+    """Normalize an access path such as ``this -> q`` or ``$this->q`` to ``this.q``."""
+    value = re.sub(r"\s+", "", text).replace("->", ".").replace("?.", ".").replace("!.", ".").replace("::", ".")
+    return value.lstrip("$")
+
+
+def is_path_text(text: str) -> bool:
+    return bool(_PATH_RE.match(re.sub(r"\s+", "", text).replace("!", "").replace("?", "")))
+
+
+def path_root(name: str) -> str:
+    return name.split(".", 1)[0]
+
+
+@dataclass(frozen=True)
+class ReturnSummary:
+    """What a call to one function does to taint of one class."""
+
+    returns_source: bool
+    params: frozenset[str]
+    source_file: str | None = None
+    source_line: int | None = None
+    # (target access path rooted at a parameter, source parameters, from_source)
+    writes: tuple[tuple[str, frozenset[str], bool], ...] = ()
+
+    def to_dict(self) -> dict:
+        return {
+            "returns_source": self.returns_source,
+            "returned_parameters": sorted(self.params),
+            "source": {"file": self.source_file, "line": self.source_line} if self.returns_source else None,
+            "writes": [
+                {"target": target, "from_parameters": sorted(sources), "from_source": from_source}
+                for target, sources, from_source in self.writes
+            ],
+        }
+
+
+@dataclass(frozen=True)
+class ClassModel:
+    """One taint class (general, html, path, ...) as a language module defines it."""
+
+    name: str
+    # (function, seeds, before_byte, effects) -> tainted names
+    names_at: Callable[..., set[str]]
+    is_source: Callable[[Node, bytes], bool]
+    contains: Callable[[Node, bytes, set[str]], bool]
+    # True when the node itself is a call that sanitizes this class
+    clean: Callable[[Node, bytes], bool]
+    # Optional: a returned expression is "clean" by a rule wider than clean()
+    clean_return: Callable[[Node, bytes], bool] | None = None
+
+
+@dataclass(frozen=True)
+class Binding:
+    """An ordered alias event: ``targets`` become tainted when any ``values`` flow."""
+
+    start_byte: int
+    targets: tuple[str, ...]
+    values: tuple[Node, ...]
+    always: bool = False
+    strong: bool = False  # exact-path store: a clean value un-taints the path
+
+
+@dataclass
+class LanguageAdapter:
+    """Everything the engine needs to know about one grammar."""
+
+    language: str
+    walk_scope: Callable[[Node], Iterable[Node]]
+    # explicit and implicit returned expressions; None means "unknown, no summary"
+    return_expressions: Callable[[object], list[Node] | None]
+    # (call node, source) -> (positional nodes, keyword nodes)
+    arguments: Callable[[Node, bytes], tuple[list[Node], dict[str, Node]]]
+    edge_call: Callable[[object, CallEdge], Node | None]
+    # extra ordered alias bindings found in a function body
+    bindings: Callable[[object], list[Binding]]
+    # call node -> (method/function name, receiver node or None)
+    call_parts: Callable[[Node, bytes], tuple[str, Node | None]]
+    path_types: frozenset[str]
+    identifier_types: frozenset[str]
+    mutators: frozenset[str]
+    state_pattern: re.Pattern[str]
+    this_names: frozenset[str] = frozenset()
+    # parameters that stand for the receiver and never bind to a positional argument
+    receiver_parameters: Callable[[object], frozenset[str]] = lambda function: frozenset()
+    # value-carrying nodes whose own text is an access path (identifier, member chain)
+    path_of: Callable[[Node, bytes], str | None] | None = None
+    # base variable of an lvalue/receiver expression (a[i] -> a, a.b.c -> a)
+    base_of: Callable[[Node, bytes], str | None] | None = None
+    # extra named-argument binding for languages with labels (Swift, Kotlin, ...)
+    bind_extra: Callable[[object, Node, object, dict[str, Node]], None] | None = None
+
+
+def _text(source: bytes, node: Node | None) -> str:
+    if node is None:
+        return ""
+    return source[node.start_byte:node.end_byte].decode("utf-8", errors="replace")
+
+
+@dataclass
+class _Entry:
+    call: Node
+    target: object
+    summary: ReturnSummary
+    bindings: dict[str, Node]
+
+
+@dataclass(frozen=True)
+class Step:
+    """An alias event positioned among ordinary assignments."""
+
+    start_byte: int
+    binding: Binding | None = None
+    entry_write: tuple | None = None
+
+
+class Flow:
+    """Per-language summary cache and call-effect factory."""
+
+    def __init__(
+        self,
+        adapter: LanguageAdapter,
+        by_key: dict[tuple[str, str], object],
+        outgoing: dict[tuple[str, str], list[CallEdge]],
+        models: dict[str, ClassModel],
+    ) -> None:
+        self.adapter = adapter
+        self.by_key = by_key
+        self.outgoing = outgoing
+        self.models = models
+        self._summaries: dict[tuple[tuple[str, str], str], ReturnSummary | None] = {}
+        self._active: set[tuple[tuple[str, str], str]] = set()
+        self._effects: dict[tuple[tuple[str, str], str], "CallEffects"] = {}
+
+    # -- public -----------------------------------------------------------------
+
+    def effects(self, function, model: ClassModel) -> "CallEffects":
+        key = (function.key, model.name)
+        cached = self._effects.get(key)
+        if cached is None:
+            cached = CallEffects(self, function, model)
+            self._effects[key] = cached
+        return cached
+
+    def summary(self, function, model: ClassModel) -> ReturnSummary | None:
+        key = (function.key, model.name)
+        if key in self._summaries:
+            return self._summaries[key]
+        if key in self._active or len(self._active) >= MAX_SUMMARY_DEPTH:
+            return None
+        self._active.add(key)
+        try:
+            with use_fx(None):
+                result = self._compute(function, model)
+        finally:
+            self._active.discard(key)
+        self._summaries[key] = result
+        return result
+
+    def describe(self, function) -> dict:
+        """JSON-friendly summaries for every taint class (validation and fixtures)."""
+        return {
+            name: (summary.to_dict() if (summary := self.summary(function, model)) is not None else None)
+            for name, model in self.models.items()
+        }
+
+    def returned_sources(self, function) -> list[ReturnSummary]:
+        """Summaries of resolved callees that hand a request source back to ``function``."""
+        found: list[ReturnSummary] = []
+        for model in self.models.values():
+            for entry in self.effects(function, model).entries().values():
+                if entry.summary.returns_source:
+                    found.append(entry.summary)
+        return found
+
+    def transfer(self, function, call: Node, target, names: set[str], model: ClassModel) -> frozenset[str]:
+        """Callee seed names (parameters and carried access paths) for one resolved call."""
+        fx = self.effects(function, model)
+        bindings = self.bind(function, call, target)
+        seeds: set[str] = set()
+        for parameter, argument in bindings.items():
+            if fx.flows(argument, names):
+                seeds.add(parameter)
+            path = self._path(argument, function.source)
+            if path:
+                prefix = path + "."
+                seeds.update(parameter + name[len(path):] for name in names if name.startswith(prefix))
+        return frozenset(seeds)
+
+    def bind(self, function, call: Node, target) -> dict[str, Node]:
+        """Map callee parameter names to the caller's argument nodes for one call."""
+        adapter = self.adapter
+        positional, keywords = adapter.arguments(call, function.source)
+        skip = adapter.receiver_parameters(target)
+        parameters = [name for name in target.parameters if name not in skip]
+        bound: dict[str, Node] = {}
+        for index, parameter in enumerate(parameters):
+            argument = keywords.get(parameter)
+            if argument is None and index < len(positional):
+                argument = positional[index]
+            if argument is not None:
+                bound[parameter] = argument
+        if adapter.bind_extra is not None:
+            adapter.bind_extra(function, call, target, bound)
+        receiver = adapter.call_parts(call, function.source)[1]
+        if receiver is not None:
+            for name in skip:
+                bound.setdefault(name, receiver)
+        return bound
+
+    # -- internals --------------------------------------------------------------
+
+    def _path(self, node: Node, source: bytes) -> str | None:
+        if self.adapter.path_of is not None:
+            return self.adapter.path_of(node, source)
+        text = _text(source, node)
+        return compact_path(text) if is_path_text(text) else None
+
+    def base(self, node: Node, source: bytes) -> str | None:
+        if self.adapter.base_of is not None:
+            return self.adapter.base_of(node, source)
+        path = self._path(node, source)
+        return path_root(path) if path else None
+
+    def _compute(self, function, model: ClassModel) -> ReturnSummary | None:
+        adapter = self.adapter
+        returns = adapter.return_expressions(function)
+        if returns is None or len(returns) > MAX_RETURN_EXPRESSIONS:
+            return None
+        source = function.source
+        for expression in returns:
+            if adapter.state_pattern.search(_text(source, expression)):
+                return None
+        fx = self.effects(function, model)
+        parameters = [
+            name for name in function.parameters
+            if name not in adapter.receiver_parameters(function) and name not in adapter.this_names
+        ]
+        returns_source = False
+        source_line: int | None = None
+        flowing: set[str] = set()
+        sourced_returns: set[int] = set()
+        for index, expression in enumerate(returns):
+            names = model.names_at(function, set(), expression.start_byte, fx)
+            if self._returns_value(fx, model, expression, names):
+                sourced_returns.add(index)
+                returns_source = True
+                source_line = source_line or expression.start_point[0] + 1
+        for parameter in parameters:
+            for index, expression in enumerate(returns):
+                if index in sourced_returns:
+                    continue
+                names = model.names_at(function, {parameter}, expression.start_byte, fx)
+                if self._returns_value(fx, model, expression, names):
+                    flowing.add(parameter)
+                    break
+        writes = self._writes(function, model, fx, parameters)
+        if returns_source:
+            source_line = source_line or function.line
+        return ReturnSummary(
+            returns_source=returns_source,
+            params=frozenset(flowing),
+            source_file=function.path if returns_source else None,
+            source_line=source_line if returns_source else None,
+            writes=writes,
+        )
+
+    @staticmethod
+    def _returns_value(fx: "CallEffects", model: ClassModel, expression: Node, names: set[str]) -> bool:
+        if model.clean_return is not None and model.clean_return(expression, fx.function.source):
+            return False
+        return fx.flows(expression, names)
+
+    def _writes(self, function, model: ClassModel, fx: "CallEffects", parameters: list[str]):
+        adapter = self.adapter
+        roots = set(function.parameters) | set(adapter.this_names)
+        collected: dict[str, tuple[set[str], bool]] = {}
+        end = function.node.end_byte + 1
+        sourced = model.names_at(function, set(), end, fx)
+        for name in sourced:
+            if path_root(name) in roots:
+                collected.setdefault(name, (set(), True))
+        for parameter in parameters:
+            names = model.names_at(function, {parameter}, end, fx)
+            for name in names:
+                root = path_root(name)
+                if root in roots and root != parameter and name != parameter:
+                    sources, from_source = collected.get(name, (set(), False))
+                    collected[name] = (sources | {parameter}, from_source)
+        return tuple(sorted(
+            (name, frozenset(sources), from_source)
+            for name, (sources, from_source) in collected.items()
+        ))
+
+
+class CallEffects:
+    """Resolved-call summaries and alias events for one function and one class."""
+
+    def __init__(self, flow: Flow, function, model: ClassModel) -> None:
+        self.flow = flow
+        self.function = function
+        self.model = model
+        self.source = function.source
+        self._entries: dict[tuple[int, int], _Entry] | None = None
+        self._steps: list | None = None
+        self._masked: dict[tuple[tuple[int, int], ...], bytes] = {}
+
+    # -- resolved calls ---------------------------------------------------------
+
+    def entries(self) -> dict[tuple[int, int], _Entry]:
+        if self._entries is not None:
+            return self._entries
+        self._entries = {}
+        flow = self.flow
+        for edge in flow.outgoing.get(self.function.key, ()):
+            target = flow.by_key.get((edge.callee_file, edge.callee))
+            if target is None or target.line != edge.callee_line:
+                continue
+            call = flow.adapter.edge_call(self.function, edge)
+            if call is None:
+                continue
+            summary = flow.summary(target, self.model)
+            if summary is None:
+                continue
+            key = (call.start_byte, call.end_byte)
+            if key in self._entries:
+                # two edges on one call node are ambiguous: stay conservative
+                del self._entries[key]
+                self._entries[key] = None  # type: ignore[assignment]
+                continue
+            self._entries[key] = _Entry(call, target, summary, flow.bind(self.function, call, target))
+        self._entries = {key: value for key, value in self._entries.items() if value is not None}
+        return self._entries
+
+    # -- flow queries -----------------------------------------------------------
+
+    def flows(self, node: Node, names: set[str]) -> bool:
+        """Whether ``node`` evaluates to a tainted value given the tainted ``names``."""
+        model = self.model
+        entries = self.entries()
+        masked_ranges: list[tuple[int, int]] = []
+        called: list[_Entry] = []
+        stack = [node]
+        while stack:
+            current = stack.pop()
+            key = (current.start_byte, current.end_byte)
+            entry = entries.get(key)
+            if entry is not None and current.type == entry.call.type:
+                masked_ranges.append(key)
+                called.append(entry)
+                continue
+            if model.clean(current, self.source):
+                masked_ranges.append(key)
+                continue
+            stack.extend(current.named_children)
+        source = self._mask(masked_ranges) if masked_ranges else self.source
+        if model.is_source(node, source) or model.contains(node, source, names):
+            return True
+        if self._path_hit(node, source, names):
+            return True
+        for entry in called:
+            summary = entry.summary
+            if summary.returns_source:
+                return True
+            for parameter in summary.params:
+                argument = entry.bindings.get(parameter)
+                if argument is not None and self.flows(argument, names):
+                    return True
+        return False
+
+    def _mask(self, ranges: list[tuple[int, int]]) -> bytes:
+        key = tuple(sorted(set(ranges)))
+        cached = self._masked.get(key)
+        if cached is None:
+            buffer = bytearray(self.source)
+            for start, end in key:
+                buffer[start:end] = b" " * (end - start)
+            cached = bytes(buffer)
+            if len(self._masked) < 256:
+                self._masked[key] = cached
+        return cached
+
+    def _path_hit(self, node: Node, source: bytes, names: set[str]) -> bool:
+        paths = [name for name in names if "." in name]
+        bases = {path_root(name) for name in paths}
+        if not paths:
+            return False
+        adapter = self.flow.adapter
+        stack = [node]
+        while stack:
+            current = stack.pop()
+            if current.type in adapter.path_types:
+                text = self.flow._path(current, source)
+                if text:
+                    for name in paths:
+                        if text == name or text.startswith(name + "."):
+                            return True
+                    stack.extend(child for child in current.named_children if child.type in adapter.path_types)
+                    continue
+            elif current.type in adapter.identifier_types and _text(source, current) in bases:
+                parent = current.parent
+                is_base = parent is not None and parent.type in adapter.path_types and parent.start_byte == current.start_byte
+                if not is_base:
+                    return True
+            stack.extend(current.named_children)
+        return False
+
+    # -- ordered alias events ---------------------------------------------------
+
+    def steps(self) -> list:
+        """Ordinary assignments merged with alias events by source position."""
+        if self._steps is not None:
+            return self._steps
+        function, flow = self.function, self.flow
+        adapter = flow.adapter
+        events: list[Step] = [Step(binding.start_byte, binding=binding) for binding in adapter.bindings(function)]
+        for call in function.calls:
+            name, receiver = adapter.call_parts(call, self.source)
+            if receiver is None or name not in adapter.mutators:
+                continue
+            base = flow.base(receiver, self.source)
+            if not base:
+                continue
+            positional, keywords = adapter.arguments(call, self.source)
+            values = tuple([*positional, *keywords.values()])
+            if values:
+                path = flow._path(receiver, self.source)
+                events.append(Step(call.start_byte, binding=Binding(
+                    call.start_byte, (path or base,), values,
+                )))
+        for entry in self.entries().values():
+            for target, sources, from_source in entry.summary.writes:
+                root = path_root(target)
+                argument = entry.bindings.get(root)
+                if argument is None:
+                    continue
+                path = flow._path(argument, self.source)
+                if path is not None:
+                    caller_target = path + target[len(root):]
+                else:
+                    base = flow.base(argument, self.source)
+                    if not base:
+                        continue
+                    caller_target = base
+                values = tuple(entry.bindings[name] for name in sources if name in entry.bindings)
+                if values or from_source:
+                    events.append(Step(entry.call.start_byte, binding=Binding(
+                        entry.call.start_byte, (caller_target,), values, always=from_source,
+                    )))
+        merged = [*self.function.assignments, *events]
+        merged.sort(key=lambda item: item.start_byte)
+        self._steps = merged
+        return merged
+
+    def apply(self, step, names: set[str]) -> bool:
+        """Apply an alias event; return True when ``step`` was one (so loops can skip it)."""
+        if not isinstance(step, Step):
+            return False
+        binding = step.binding
+        if binding is None:
+            return True
+        flowing = binding.always or any(self.flows(value, names) for value in binding.values)
+        if flowing:
+            names.update(binding.targets)
+        elif binding.strong:
+            for target in binding.targets:
+                names.discard(target)
+                prefix = target + "."
+                for name in [name for name in names if name.startswith(prefix)]:
+                    names.discard(name)
+        return True
+
+
+# -- helpers the language modules call -----------------------------------------
+
+
+def fx_steps(function, fx: CallEffects | None):
+    return function.assignments if fx is None else fx.steps()
+
+
+def fx_event(step, names: set[str], fx: CallEffects | None) -> bool:
+    """True when ``step`` was an alias event applied to ``names`` (caller should ``continue``)."""
+    return fx is not None and fx.apply(step, names)
+
+
+def fx_flows(
+    fx: CallEffects | None,
+    node: Node,
+    source: bytes,
+    names: set[str],
+    is_source: Callable[[Node, bytes], bool],
+    contains: Callable[[Node, bytes, set[str]], bool],
+) -> bool:
+    if fx is None:
+        return is_source(node, source) or contains(node, source, names)
+    return fx.flows(node, names)
+
+
+_ACTIVE: ContextVar["CallEffects | None"] = ContextVar("graph_taint_active_effects", default=None)
+
+
+@contextmanager
+def use_fx(fx: "CallEffects | None"):
+    """Make sink helpers that call ``contains`` see helper returns for one taint class."""
+    token = _ACTIVE.set(fx)
+    try:
+        yield
+    finally:
+        _ACTIVE.reset(token)
+
+
+def fx_contains(base: Callable[[Node, bytes, set[str]], bool]) -> Callable[[Node, bytes, set[str]], bool]:
+    """Wrap a language ``contains`` helper so an active effects context extends it."""
+
+    def contains(node: Node, source: bytes, names: set[str]) -> bool:
+        fx = _ACTIVE.get()
+        if fx is not None and fx.source is source:
+            return fx.flows(node, names)
+        return base(node, source, names)
+
+    contains.__name__ = getattr(base, "__name__", "contains")
+    contains.base = base  # type: ignore[attr-defined]
+    return contains
