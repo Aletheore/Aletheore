@@ -4188,3 +4188,19 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   literal-and-constant shape; they do not establish general dynamic copy
   safety. The full graph-taint suite passes (**369 passed**); Ruff and
   `git diff --check` pass.
+
+### C# asynchronous SqlCommand flows and C++ reset(nullptr) (2026-12-21)
+
+- C# SQL command sink recognition includes the four asynchronous execution
+  methods. Constructor-taint alias resolution now evaluates an alias at its
+  assignment point, so later reassignment of the original command cannot
+  erase an earlier tainted value or taint an alias that already captured a
+  safe command. Local and parameter shadowing stops class-field fallback.
+- C# taint paths normalize explicit `this.` access with implicit field access;
+  tests cover tainted `this.shared.CommandText`, a safe overwrite through
+  `this.shared`, and a shadowing local. C++ `unique_ptr::reset(nullptr)` now
+  creates a release event, detecting a later use through a stale `.get()` raw
+  pointer while keeping `reset(new T(...))` followed by owner dereference safe.
+- The full graph-taint suite passes (**371 passed**); Ruff and
+  `git diff --check` pass. These remain bounded graph models, not general
+  alias analysis or held-out precision measurements.

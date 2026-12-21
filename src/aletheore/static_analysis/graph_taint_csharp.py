@@ -36,7 +36,10 @@ from aletheore.static_analysis.graph_taint_models import (
 _contains_identifier = fx_contains(_contains_identifier_base)
 _CSHARP_FUNCTIONS = {"method_declaration", "constructor_declaration"}
 _CSHARP_SQL_SINKS = {"ExecuteSqlRaw", "FromSqlRaw", "ExecuteSqlCommand", "ExecuteSqlCommandAsync", "SqlQueryRaw"}
-_CSHARP_SQL_COMMAND_EXECUTION = {"ExecuteNonQuery", "ExecuteScalar", "ExecuteReader", "ExecuteXmlReader"}
+_CSHARP_SQL_COMMAND_EXECUTION = {
+    "ExecuteNonQuery", "ExecuteNonQueryAsync", "ExecuteScalar", "ExecuteScalarAsync",
+    "ExecuteReader", "ExecuteReaderAsync", "ExecuteXmlReader", "ExecuteXmlReaderAsync",
+}
 _CSHARP_HTTP_SINKS = {"GetAsync", "GetStringAsync", "GetByteArrayAsync", "GetStreamAsync", "PostAsync", "PutAsync", "PatchAsync", "DeleteAsync"}
 
 
@@ -307,6 +310,8 @@ def _csharp_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
         member = call.child_by_field_name("function")
         receiver = member.child_by_field_name("expression") if member is not None else None
         receiver_path = _csharp_path(receiver, function.source) if receiver is not None else None
+        if receiver_path is not None:
+            receiver_path = _csharp_canonical_path(receiver_path)
         if receiver is not None and receiver.type == "object_creation_expression":
             command_type = receiver.child_by_field_name("type")
             arguments = _csharp_arguments(receiver)
@@ -352,13 +357,8 @@ def _csharp_is_sql_command_receiver(
         for parameter in params.named_children:
             name = parameter.child_by_field_name("name")
             kind = parameter.child_by_field_name("type")
-            if (
-                name is not None
-                and kind is not None
-                and _text(function.source, name) == receiver_name
-                and _text(function.source, kind).rsplit(".", 1)[-1] == "SqlCommand"
-            ):
-                return True
+            if name is not None and _text(function.source, name) == receiver_name:
+                return bool(kind is not None and _text(function.source, kind).rsplit(".", 1)[-1] == "SqlCommand")
 
     for item in function.assignments:
         if item.start_byte >= before_byte:
@@ -382,6 +382,7 @@ def _csharp_is_sql_command_receiver(
             if value is not None and value.type == "identifier":
                 if _csharp_is_sql_command_receiver(function, _text(function.source, value), item.start_byte, seen):
                     return True
+            return False
 
     owner = function.node.parent
     while owner is not None and owner.type not in _CSHARP_TYPE_NODES:
@@ -419,6 +420,7 @@ def _csharp_sql_command_constructor_is_tainted(
         return False
     seen = seen | {receiver}
     latest_value = None
+    latest_assignment_byte = before_byte
     for item in function.assignments:
         if item.start_byte >= before_byte:
             break
@@ -437,14 +439,15 @@ def _csharp_sql_command_constructor_is_tainted(
             else:
                 name = assignment.child_by_field_name("left")
                 value = assignment.child_by_field_name("right")
-            if name is None or _text(function.source, name) != receiver:
+            if name is None or _csharp_canonical_path(_text(function.source, name)) != _csharp_canonical_path(receiver):
                 continue
             latest_value = value
+            latest_assignment_byte = assignment.start_byte
     if latest_value is None:
         return False
     if latest_value.type == "identifier":
         return _csharp_sql_command_constructor_is_tainted(
-            function, _text(function.source, latest_value), before_byte, tainted, seen,
+            function, _text(function.source, latest_value), latest_assignment_byte, tainted, seen,
         )
     if latest_value.type != "object_creation_expression":
         return False
@@ -480,10 +483,11 @@ def _csharp_sql_command_text_survives_reassignment(function: _Function, receiver
                 left = assignment.child_by_field_name("left")
             if left is None:
                 continue
-            target = _text(function.source, left).strip()
-            if target in {receiver, receiver.removeprefix("this.")}:
+            target = _text(function.source, left).strip().removeprefix("this.")
+            receiver_name = receiver.removeprefix("this.")
+            if target == receiver_name:
                 receiver_write = assignment.start_byte
-            elif target in {f"{receiver}.CommandText", f"{receiver.removeprefix('this.')}.CommandText"}:
+            elif target == f"{receiver_name}.CommandText":
                 command_text_write = assignment.start_byte
     return command_text_write > receiver_write
 
@@ -758,11 +762,16 @@ def _csharp_store_targets(left, source: bytes) -> list[tuple[str, bool]]:
     if left.type == "member_access_expression":
         path = _csharp_path(left, source)
         if path is not None:
-            return [(path, True)]
+            return [(_csharp_canonical_path(path), True)]
     base = _csharp_base(left, source)
     if base:
         return [(base, False)]
     return [(name, False) for name in _csharp_pattern_names(left, source)]
+
+
+def _csharp_canonical_path(path: str) -> str:
+    """Treat explicit and implicit access to the current instance field as one binding."""
+    return path.removeprefix("this.")
 
 
 def _csharp_bindings(function: _Function) -> list[Binding]:

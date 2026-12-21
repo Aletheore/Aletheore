@@ -2274,6 +2274,92 @@ class DbField {
     assert all(finding["path"] == "Db.cs" for finding in findings)
 
 
+def test_csharp_sqlcommand_async_alias_reassignment_shadowing_and_this_fields(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public void Handler([FromRoute] string value) { Db.Run(value); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Db.cs").write_text(
+        """using System.Threading.Tasks;
+class Db {
+    static System.Data.SqlClient.SqlCommand shared;
+    public static async Task Run(string value) {
+        await Async(value);
+        AliasKeepsTainted(value);
+        AliasKeepsSafe(value);
+        AssignedConstructor(value);
+        Shadowed(value);
+        ShadowedParameter(value, "safe");
+        FieldWrite(value);
+        FieldOverwritten(value);
+    }
+    static async Task Async(string value) {
+        var command = new System.Data.SqlClient.SqlCommand("SELECT * FROM T WHERE Id = " + value);
+        await command.ExecuteReaderAsync();
+        await command.ExecuteScalarAsync();
+        await command.ExecuteNonQueryAsync();
+        await command.ExecuteXmlReaderAsync();
+    }
+    static void AliasKeepsTainted(string value) {
+        var command = new System.Data.SqlClient.SqlCommand("SELECT * FROM T WHERE Id = " + value);
+        var alias = command;
+        command = new System.Data.SqlClient.SqlCommand("SELECT 1");
+        alias.ExecuteReader();
+    }
+    static void AliasKeepsSafe(string value) {
+        var command = new System.Data.SqlClient.SqlCommand("SELECT 1");
+        var alias = command;
+        command = new System.Data.SqlClient.SqlCommand("SELECT * FROM T WHERE Id = " + value);
+        alias.ExecuteReader();
+    }
+    static void AssignedConstructor(string value) {
+        System.Data.SqlClient.SqlCommand command;
+        command = new System.Data.SqlClient.SqlCommand("SELECT * FROM T WHERE Id = " + value);
+        command.ExecuteReader();
+    }
+    static void Shadowed(string value) {
+        string shared = "safe";
+        shared.CommandText = "SELECT * FROM T WHERE Id = " + value;
+        shared.ExecuteReader();
+    }
+    static void ShadowedParameter(string value, string shared) {
+        shared.CommandText = "SELECT * FROM T WHERE Id = " + value;
+        shared.ExecuteReader();
+    }
+    static void FieldWrite(string value) {
+        this.shared.CommandText = "SELECT * FROM T WHERE Id = " + value;
+        shared.ExecuteReader();
+    }
+    static void FieldOverwritten(string value) {
+        shared.CommandText = "SELECT * FROM T WHERE Id = " + value;
+        this.shared = new System.Data.SqlClient.SqlCommand("SELECT 1");
+        shared.ExecuteReader();
+    }
+}
+""",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path,
+        build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/items/{value}"}],
+    )
+
+    assert skipped == []
+    db_lines = (tmp_path / "Db.cs").read_text(encoding="utf-8").splitlines()
+    actual = sorted((finding["line"], db_lines[finding["line"] - 1].strip()) for finding in findings)
+    assert actual == [
+        (16, "await command.ExecuteReaderAsync();"),
+        (17, "await command.ExecuteScalarAsync();"),
+        (18, "await command.ExecuteNonQueryAsync();"),
+        (19, "await command.ExecuteXmlReaderAsync();"),
+        (25, "alias.ExecuteReader();"),
+        (36, "command.ExecuteReader();"),
+        (49, "shared.ExecuteReader();"),
+    ], actual
+
+
 def test_csharp_graph_taint_tracks_object_field_alias_to_sql(tmp_path):
     (tmp_path / "Controller.cs").write_text(
         'class Controller { public void Handler([FromRoute] string itemId) { Db.Run(itemId); } }\n', encoding="utf-8"
@@ -5642,6 +5728,24 @@ def test_cpp_graph_memory_candidates_detect_use_after_unique_ptr_reset(tmp_path)
     assert [(finding["path"], finding["line"]) for finding in uaf] == [
         ("main.cpp", 2), ("main.cpp", 3), ("main.cpp", 5),
     ]
+
+
+def test_cpp_unique_ptr_reset_nullptr_releases_stale_raw_alias(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".cpp",
+        "#include <memory>\n"
+        "int unsafe() { std::unique_ptr<int> value = std::make_unique<int>(1); "
+        "int *raw = value.get(); value.reset(nullptr); return *raw; }\n"
+        "int safe() { std::unique_ptr<int> value = std::make_unique<int>(1); "
+        "value.reset(new int(2)); return *value; }\n",
+        "",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+
+    assert skipped == []
+    uaf = [finding for finding in findings if finding["rule_id"] == "c-cpp-graph-use-after-free"]
+    assert [(finding["path"], finding["line"]) for finding in uaf] == [("main.cpp", 2)]
 
 
 def test_cpp_unique_ptr_reset_candidate_is_mapped_into_cli_dataflow(tmp_path):
