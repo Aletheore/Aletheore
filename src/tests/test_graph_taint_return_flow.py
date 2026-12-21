@@ -1262,3 +1262,143 @@ def test_cpp_method_returning_instance_state_gets_no_summary(tmp_path):
     identity = functions[("s.cpp", "S.id")][0]["fn"]
     assert module._c_return_expressions(getter) is None
     assert module._c_return_expressions(identity) is not None
+
+
+# ===================== unresolved and dynamic calls, every language ============
+#
+# A callee the call graph cannot resolve (an unknown library, a dynamic dispatch)
+# has no summary, so the pass falls back to its original conservative rule: a
+# call that mentions a tainted value yields a tainted value. The engine must
+# never turn that into silence.
+
+
+def test_java_unresolved_call_keeps_the_conservative_argument_rule(tmp_path):
+    rules = _java(tmp_path, 'String id = Missing.wrap(request.getParameter("id")); Db.run(id);', "class Util {}\n")
+    assert rules == {JAVA_SQL}
+
+
+def test_kotlin_unresolved_call_keeps_the_conservative_argument_rule(tmp_path):
+    rules = _kotlin(tmp_path, "val id = Missing.wrap(itemId); Db.run(id)", "object Util\n")
+    assert rules == {KT_SQL}
+
+
+def test_csharp_unresolved_call_keeps_the_conservative_argument_rule(tmp_path):
+    rules = _csharp(tmp_path, "var id = Missing.Wrap(itemId); Db.Run(id);", "class Util {}\n")
+    assert rules == {CS_SQL}
+
+
+def test_go_unresolved_call_keeps_the_conservative_argument_rule(tmp_path):
+    rules = _go(tmp_path, "id := missing.Wrap(itemID)\n\tdb.Run(id)", "package util\n\nfunc Pick(v string) string { return v }\n")
+    assert rules == {GO_SQL}
+
+
+def test_php_unresolved_call_keeps_the_conservative_argument_rule(tmp_path):
+    rules = _php(tmp_path, "$id = missing_wrap($itemId); Db::run($id);", "class Util {}\n")
+    assert rules == {PHP_SQL}
+
+
+def test_ruby_unresolved_call_keeps_the_conservative_argument_rule(tmp_path):
+    rules = _ruby(tmp_path, "id = Missing.wrap(item_id)\n    Db.run(id)", "class Util\nend\n")
+    assert rules == {RB_SQL}
+
+
+def test_rust_unresolved_call_keeps_the_conservative_argument_rule(tmp_path):
+    rules = _rust(tmp_path, "let id = missing::wrap(item_id); db::run(id);", "pub fn noop() {}\n")
+    assert rules == {RS_SQL}
+
+
+def test_swift_unresolved_call_keeps_the_conservative_argument_rule(tmp_path):
+    rules = _swift(tmp_path, "let id = Missing.wrap(value: itemId); Db.run(value: id)", "class Util {}\n")
+    assert rules == {SW_SQL}
+
+
+def test_js_unresolved_call_keeps_the_conservative_argument_rule(tmp_path):
+    rules = _js(tmp_path, {
+        "app.js": 'const { runQuery } = require("./db");\n'
+                  "function handler(req) { const id = missing.wrap(req.query.id); runQuery(id); }\n",
+        "db.js": JS_DB,
+    })
+    assert rules == {JS_SQL}
+
+
+def test_c_unresolved_call_keeps_the_conservative_argument_rule(tmp_path):
+    rules = _c(
+        tmp_path,
+        'const char *missing_wrap(const char *); void run(const char *);\n'
+        'int main() { const char *v = missing_wrap(getenv("X")); run(v); return 0; }\n',
+        "void run(const char *c) { system(c); }\n",
+    )
+    assert C_CMD in rules
+
+
+# ============================ summary export (schema) ==========================
+
+
+def _summary(report: dict, name: str, taint_class: str = "general") -> dict:
+    entry, = [item for item in report["functions"] if item["name"] == name]
+    return entry["summaries"][taint_class]
+
+
+def test_export_reports_returned_parameters_sources_and_writes(tmp_path):
+    from aletheore.static_analysis.graph_taint_return_export import SCHEMA, export_return_flow
+
+    repo = _write(tmp_path, {
+        "app.py": "from util import pick, read_id, fill\ndef handler(request):\n    out = []\n    fill(out, pick(read_id(request)))\n",
+        "util.py": "def pick(v):\n    return v.strip()\n"
+                   "def read_id(request):\n    return request.args['id']\n"
+                   "def fill(out, v):\n    out.append(v)\n",
+    })
+    report = export_return_flow(repo, build_call_graph(repo), "python")
+
+    assert report["schema"] == SCHEMA and report["language"] == "python"
+    assert _summary(report, "pick")["returned_parameters"] == ["v"]
+    read_id = _summary(report, "read_id")
+    assert read_id["returns_source"] is True and read_id["source"] == {"file": "util.py", "line": 4}
+    assert _summary(report, "fill")["writes"] == [{"target": "out", "from_parameters": ["v"], "from_source": False}]
+    handler, = [item for item in report["functions"] if item["name"] == "handler"]
+    assert {call["callee"]: call["effect"] for call in handler["calls"]} == {
+        "pick": "summarized", "read_id": "summarized", "fill": "summarized",
+    }
+
+
+def test_export_marks_instance_state_returns_as_conservative_fallback(tmp_path):
+    from aletheore.static_analysis.graph_taint_return_export import export_return_flow
+
+    repo = _write(tmp_path, {
+        "app.py": "class Box:\n    def get(self):\n        return self.q\n"
+                  "def handler(box):\n    return box.get()\n",
+    })
+    report = export_return_flow(repo, build_call_graph(repo), "python")
+    assert _summary(report, "Box.get") is None
+    handler, = [item for item in report["functions"] if item["name"] == "handler"]
+    assert all(call["effect"] == "conservative-fallback" for call in handler["calls"])
+
+
+def test_export_covers_every_supported_language_and_rejects_unknown_ones(tmp_path):
+    import pytest
+    from aletheore.static_analysis.graph_taint_return_export import export_return_flow, supported_languages
+
+    assert supported_languages() == sorted(
+        ["python", "javascript", "java", "kotlin", "csharp", "go", "php", "ruby", "rust", "swift", "c_cpp"]
+    )
+    for language in supported_languages():
+        report = export_return_flow(tmp_path, None, language)
+        assert report["functions"] == [] and report["language"] == language
+    with pytest.raises(ValueError):
+        export_return_flow(tmp_path, None, "cobol")
+
+
+def test_export_rust_and_c_summaries(tmp_path):
+    from aletheore.static_analysis.graph_taint_return_export import export_return_flow
+
+    rust = _write(tmp_path / "rs", {
+        "Cargo.toml": '[package]\nname = "s"\nversion = "0.1.0"\nedition = "2021"\n',
+        "src/lib.rs": "pub fn pick(v: String) -> String { v }\npub fn table(v: String) -> String { String::from(\"t\") }\n",
+    })
+    report = export_return_flow(rust, build_call_graph(rust, ["rust"]), "rust")
+    assert _summary(report, "pick")["returned_parameters"] == ["v"]
+    assert _summary(report, "table")["returned_parameters"] == []
+
+    c = _write(tmp_path / "c", {"a.c": "#include <stdlib.h>\nconst char *env(void) { return getenv(\"X\"); }\n"})
+    report = export_return_flow(c, build_call_graph(c, ["c"]), "c_cpp")
+    assert _summary(report, "env")["returns_source"] is True
