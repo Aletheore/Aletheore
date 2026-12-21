@@ -101,6 +101,14 @@ _PERMISSIVE_MARKERS = (
     # confirmed present verbatim in 4 of the real repos checked during
     # this benchmark run (click, flask, django, gorilla-mux).
     "redistribution and use in source and binary forms",
+    # Widely used permissive SPDX identifiers whose names contain none of
+    # the markers above, so they came back "unknown" (#1976). Full ids,
+    # matched on word boundaries: "bsl-1.0" (Boost) must not match
+    # "BUSL-1.1" (Business Source License, not open source), and it does
+    # not - the boundary before "bsl" fails inside "busl".
+    "bsl-1.0", "postgresql", "x11", "ncsa", "upl-1.0",
+    "unicode-3.0", "unicode-dfs-2016", "curl", "hpnd",
+    "libpng-2.0", "bzip2-1.0.6",
 )
 
 
