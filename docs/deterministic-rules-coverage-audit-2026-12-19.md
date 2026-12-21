@@ -940,6 +940,18 @@ Bounded controls cover Python `decompressobj(..., max_length=...)`, Node's
 archive total/per-entry size controls remain quiet. The complete deterministic
 Semgrep fixture/catalog suite passed (**13 tests**).
 
+The R1 rule now also checks direct Ruby `Zlib::Inflate.inflate` and PHP
+`gzdecode`/`gzinflate`/`gzuncompress` calls without an output-length argument,
+plus Kotlin `transferTo` calls on archive/decompression streams. Ruby's
+instance-based streaming control reads at most the configured output budget
+and probes one additional byte before rejecting; PHP's `max_length` and
+Kotlin's capped read loop are paired quiet controls. The complete rule-catalog
+suite passed after these additions (**13 passed in 38.51s**), including the
+marked positive lines and all three same-language controls. This extends R1
+for three more supported languages; C/C++, C#, Rust, and Swift archive/decode
+APIs remain unmodeled, and arbitrary application-level size checks are not
+proved by this syntax hint.
+
 A fixture review found that the generic rule missed Go's modern `io.ReadAll`
 API even when it read from a zip entry. Added an `io.ReadAll(zipReader)` positive
 case and an `io.ReadAll(io.LimitReader(zipReader, maxEntryBytes))` safe control;
