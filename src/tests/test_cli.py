@@ -1615,12 +1615,13 @@ def test_mcp_install_dry_run_all_targets_writes_nothing(tmp_path, monkeypatch):
     result = runner.invoke(app, ["mcp-install", str(repo), "--dry-run"])
 
     assert result.exit_code == 0, result.output
-    assert "would create" in result.stdout
-    assert ".mcp.json" in result.stdout
-    assert ".cursor/mcp.json" in result.stdout
-    assert ".codex/config.toml" in result.stdout
+    normalized = result.stdout.replace("\\", "/")
+    assert "would create" in normalized
+    assert ".mcp.json" in normalized
+    assert ".cursor/mcp.json" in normalized
+    assert ".codex/config.toml" in normalized
     assert list(repo.iterdir()) == []
-    assert not (tmp_path / "home").exists()
+    assert not (tmp_path / "fake-home").exists()
 
 
 def test_mcp_install_dry_run_reports_create_merge_and_unchanged_without_writing(tmp_path):
