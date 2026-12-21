@@ -681,6 +681,7 @@ def test_query_functions_registry_has_all_kinds_with_correct_requires_target():
         "ownership": False,
         "secrets": True,
         "vulnerabilities": False,
+        "dependencies": False,
         "licenses": False,
         "static-analysis": False,
         "coverage": True,

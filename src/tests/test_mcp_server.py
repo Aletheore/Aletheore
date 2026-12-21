@@ -2737,6 +2737,7 @@ EXEMPT_TOOLS: dict[str, str] = {
     "aletheore_add_custom_skill": "mutating write tool, not a target lookup",
     "aletheore_changes": "repo-wide git diff summary without a target parameter",
     "aletheore_database": "repo-wide database summary without a target parameter",
+    "aletheore_dependencies": "repo-wide dependency inventory without a target parameter",
     "aletheore_dead_code": "repo-wide dead code summary without a target parameter",
     "aletheore_endpoints": "repo-wide endpoint list without a target parameter",
     "aletheore_error_handling": "repo-wide error handling summary without a target parameter",
