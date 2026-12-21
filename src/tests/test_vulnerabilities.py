@@ -1997,7 +1997,7 @@ def test_parse_npm_pins_falls_back_to_package_json_when_the_lockfile_has_no_pins
 
 
 @pytest.mark.parametrize(
-    "lockfile", ["pnpm-lock.yaml", "yarn.lock", "bun.lock", "pubspec.lock"]
+    "lockfile", ["pnpm-lock.yaml", "yarn.lock", "bun.lock", "pubspec.lock", "Manifest.toml"]
 )
 def test_a_directory_with_only_a_lockfile_is_a_manifest_directory(tmp_path, lockfile):
     from aletheore.manifests import (
@@ -2152,6 +2152,86 @@ def test_parse_mix_lock_pins_skips_private_registry_packages(tmp_path):
         ("cowboy", "2.9.0", "Hex"),
         ("ecto", "3.11.0", "Hex"),
     ]
+
+
+def test_parse_julia_manifest_pins_reads_format_2_and_skips_stdlib_and_duplicates(tmp_path):
+    from aletheore.vulnerabilities import collect_pins
+
+    (tmp_path / "Project.toml").write_text('name = "Example"\nuuid = "7876af07-990d-54b4-ab0e-23690620f79a"\n')
+    (tmp_path / "Manifest.toml").write_text(
+        'julia_version = "1.10.4"\n'
+        'manifest_format = "2.0"\n'
+        'project_hash = "abc123"\n'
+        "\n"
+        "[[deps.Dates]]\n"
+        'deps = ["Printf"]\n'
+        'uuid = "ade2ca70-3891-5945-98fb-dc099432e06a"\n'
+        "\n"
+        "[[deps.Example]]\n"
+        'git-tree-sha1 = "deadbeef"\n'
+        'uuid = "7876af07-990d-54b4-ab0e-23690620f79a"\n'
+        'version = "0.5.3"\n'
+        "\n"
+        "[[deps.HTTP]]\n"
+        'git-tree-sha1 = "cafebabe"\n'
+        'uuid = "cd3eb016-35fb-5094-929b-558a96fad6f3"\n'
+        'version = "1.10.1"\n'
+        "\n"
+        "    [deps.HTTP.extensions]\n"
+        '    HTTPTestExt = "Test"\n'
+        "\n"
+        "[[deps.LocalPath]]\n"
+        'path = "../LocalPath"\n'
+        'uuid = "9fa0e1a0-6b7e-4a8d-9d0d-cb6f1e2a3b4c"\n'
+        "\n"
+        "[[deps.Example]]\n"
+        'git-tree-sha1 = "deadbeef"\n'
+        'uuid = "7876af07-990d-54b4-ab0e-23690620f79a"\n'
+        'version = "0.5.3"\n'
+    )
+
+    pins, manifests_by_pin, _ = collect_pins(tmp_path)
+    assert pins == [("Example", "0.5.3", "Julia"), ("HTTP", "1.10.1", "Julia")]
+    assert manifests_by_pin[("HTTP", "1.10.1", "Julia")] == ["."]
+
+
+def test_parse_julia_manifest_pins_reads_legacy_format(tmp_path):
+    from aletheore.vulnerabilities import _parse_julia_manifest_pins
+
+    (tmp_path / "Project.toml").write_text('name = "Example"\n')
+    (tmp_path / "Manifest.toml").write_text(
+        'julia_version = "1.6.7"\n'
+        "\n"
+        "[[Base64]]\n"
+        'uuid = "2a0f44e3-6c83-55bd-87e4-b1978d98bd5f"\n'
+        "\n"
+        "[[Example]]\n"
+        'git-tree-sha1 = "deadbeef"\n'
+        'uuid = "7876af07-990d-54b4-ab0e-23690620f79a"\n'
+        'version = "0.5.3"\n'
+    )
+
+    assert _parse_julia_manifest_pins(tmp_path) == [("Example", "0.5.3", "Julia")]
+
+
+def test_parse_julia_manifest_pins_requires_a_sibling_project_toml(tmp_path):
+    from aletheore.vulnerabilities import _parse_julia_manifest_pins
+
+    (tmp_path / "Manifest.toml").write_text(
+        'manifest_format = "2.0"\n\n[[deps.Example]]\nversion = "0.5.3"\n'
+    )
+    assert _parse_julia_manifest_pins(tmp_path) == []
+
+    (tmp_path / "Project.toml").write_text('name = "Example"\n')
+    assert _parse_julia_manifest_pins(tmp_path) == [("Example", "0.5.3", "Julia")]
+
+
+def test_parse_julia_manifest_pins_malformed_returns_empty(tmp_path):
+    from aletheore.vulnerabilities import _parse_julia_manifest_pins
+
+    (tmp_path / "Project.toml").write_text('name = "Example"\n')
+    (tmp_path / "Manifest.toml").write_text('manifest_format = "2.0"\n[[deps.Example]\nversion = ')
+    assert _parse_julia_manifest_pins(tmp_path) == []
 
 
 def test_a_package_json_with_malformed_dependency_sections_does_not_abort(tmp_path):

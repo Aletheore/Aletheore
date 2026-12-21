@@ -35,6 +35,7 @@ MANIFEST_FILENAMES = frozenset(
         "pubspec.lock",
         "Directory.Packages.props", "packages.lock.json",
         "mix.lock",
+        "Manifest.toml",
     }
 )
 MANIFEST_SUFFIXES = (".csproj", ".gemspec")

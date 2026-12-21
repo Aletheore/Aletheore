@@ -1291,11 +1291,52 @@ def _parse_mix_lock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
+def _parse_julia_manifest_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+    """Parse Julia's `Manifest.toml` for pinned package versions.
+
+    OSV.dev's ecosystem name for Julia packages is `"Julia"`. A
+    `Manifest.toml` is only a Julia manifest when a `Project.toml` sits next
+    to it, so an unrelated file with the same name is not misread. Format
+    2.0 (`manifest_format = "2.0"`) lists packages as `[[deps.NAME]]`;
+    pre-1.7 manifests list them as top-level `[[NAME]]` tables, which this
+    also reads. Standard-library and path entries have no `version` key and
+    are skipped.
+    """
+    manifest = repo_path / "Manifest.toml"
+    if not manifest.exists() or not (repo_path / "Project.toml").exists():
+        return []
+    try:
+        data = tomllib.loads(manifest.read_text(encoding="utf-8", errors="ignore"))
+    except tomllib.TOMLDecodeError:
+        return []
+    if data.get("manifest_format") == "2.0":
+        packages = data.get("deps", {})
+    else:
+        # Older manifests put `[[NAME]]` at the top level next to scalar
+        # metadata (`julia_version`, ...), so keep only the table arrays.
+        packages = {name: entries for name, entries in data.items() if isinstance(entries, list)}
+    if not isinstance(packages, dict):
+        return []
+    pins: list[tuple[str, str, str]] = []
+    seen: set[tuple[str, str, str]] = set()
+    for name, entries in packages.items():
+        for entry in entries if isinstance(entries, list) else [entries]:
+            version = entry.get("version") if isinstance(entry, dict) else None
+            if not name or not isinstance(version, str) or not version.strip():
+                continue
+            pin = (name, version.strip(), "Julia")
+            if pin not in seen:
+                seen.add(pin)
+                pins.append(pin)
+    return pins
+
+
 def _pin_parsers():
     return (
         _parse_python_pins, _parse_npm_pins, _parse_go_pins, _parse_cargo_pins, _parse_maven_pins,
         _parse_gemfile_lock_pins, _parse_composer_pins, _parse_nuget_pins, _parse_gradle_pins,
         _parse_swift_package_resolved_pins, _parse_mix_lock_pins, _parse_pubspec_lock_pins,
+        _parse_julia_manifest_pins,
     )
 
 
