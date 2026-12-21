@@ -13,6 +13,7 @@ from aletheore.call_edges import build_call_graph
 from aletheore.static_analysis.graph_taint import find_python_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_java import find_java_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_javascript import find_javascript_graph_sql_candidates
+from aletheore.static_analysis.graph_taint_kotlin import find_kotlin_graph_sql_candidates
 
 
 def _write(root: Path, files: dict[str, str]) -> Path:
@@ -461,3 +462,96 @@ def test_java_helper_writing_into_a_collection_argument_taints_it(tmp_path):
         "class Util { static void fill(java.util.List<String> out, String v) { out.add(v); } }\n",
     )
     assert rules == {JAVA_SQL}
+
+
+# =============================== Kotlin ========================================
+
+KT_SQL = "kotlin-graph-cross-file-sql-injection"
+KT_XSS = "kotlin-graph-cross-file-reflected-xss"
+KT_DB = (
+    'object Db {\n'
+    '  fun run(value: String) { database.execSQL("SELECT * FROM items WHERE id=" + value) }\n'
+    '  fun render(value: String) { webView.loadData(value, "text/html", "UTF-8") }\n'
+    '}\n'
+)
+
+
+def _kotlin(tmp_path: Path, body: str, util: str, params: str = "itemId: String") -> set[str]:
+    repo = _write(tmp_path, {
+        "Controller.kt": f"class Controller {{ fun handler({params}) {{ {body} }} }}\n",
+        "Util.kt": util,
+        "Db.kt": KT_DB,
+    })
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        repo, build_call_graph(repo, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/items/{itemId}"}],
+    )
+    assert skipped == []
+    return {finding["rule_id"] for finding in findings}
+
+
+def test_kotlin_helper_returning_request_source_taints_the_caller(tmp_path):
+    rules = _kotlin(
+        tmp_path, "val id = Util.readId(call); Db.run(id)",
+        'object Util { fun readId(call: Any): String { return call.request.queryParameters["id"] } }\n',
+        params="call: Any",
+    )
+    assert rules == {KT_SQL}
+
+
+def test_kotlin_expression_body_helper_return_flows(tmp_path):
+    rules = _kotlin(
+        tmp_path, "Db.run(Util.pick(itemId))",
+        "object Util { fun pick(v: String) = v.trim() }\n",
+    )
+    assert rules == {KT_SQL}
+
+
+def test_kotlin_helper_that_ignores_its_argument_stays_clean(tmp_path):
+    rules = _kotlin(
+        tmp_path, "Db.run(Util.table(itemId))",
+        'object Util { fun table(v: String): String { return "items" } }\n',
+    )
+    assert rules == set()
+
+
+def test_kotlin_html_helper_return_is_clean_for_html_not_for_sql(tmp_path):
+    rules = _kotlin(
+        tmp_path, "val v = Util.esc(itemId); Db.render(v); Db.run(v)",
+        "object Util { fun esc(v: String): String { return Jsoup.clean(v, Safelist.none()) } }\n",
+    )
+    assert rules == {KT_SQL}
+
+
+def test_kotlin_property_declarations_chain_taint(tmp_path):
+    rules = _kotlin(
+        tmp_path, "val a = itemId; val b = a + \"x\"; Db.run(b)",
+        "object Util { }\n",
+    )
+    assert rules == {KT_SQL}
+
+
+def test_kotlin_mutable_collection_and_for_loop_aliases(tmp_path):
+    rules = _kotlin(
+        tmp_path,
+        "val ids = mutableListOf<String>(); ids.add(itemId); for (id in ids) { Db.run(id) }",
+        "object Util { }\n",
+    )
+    assert rules == {KT_SQL}
+
+
+def test_kotlin_helper_writing_into_a_collection_argument_taints_it(tmp_path):
+    rules = _kotlin(
+        tmp_path,
+        "val out = mutableListOf<String>(); Util.fill(out, itemId); Db.run(out[0])",
+        "object Util { fun fill(out: MutableList<String>, v: String) { out.add(v) } }\n",
+    )
+    assert rules == {KT_SQL}
+
+
+def test_kotlin_compound_assignment_keeps_taint(tmp_path):
+    rules = _kotlin(
+        tmp_path, 'var q = itemId; q += "x"; Db.run(q)',
+        "object Util { }\n",
+    )
+    assert rules == {KT_SQL}

@@ -16,14 +16,18 @@ from aletheore.static_analysis.graph_taint import (
     _MAX_FLOW_STATES,
     _MAX_PYTHON_FILES,
     _SQL_LITERAL,
-    _contains_identifier,
+    _contains_identifier_base,
     _route_parameter_names,
     _route_functions,
     _text,
     _walk,
 )
+from aletheore.static_analysis.graph_taint_flow import (
+    Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx,
+)
 from aletheore.static_analysis.graph_taint_models import is_html_sanitizer, is_path_sanitizer, request_source_text
 
+_contains_identifier = fx_contains(_contains_identifier_base)
 _KOTLIN_SQL_SINKS = {"execSQL", "rawQuery", "query", "executeQuery", "executeUpdate", "prepareStatement", "exec", "createQuery"}
 _KOTLIN_HTTP_METHODS = {"get", "post", "put", "patch", "delete"}
 
@@ -102,11 +106,27 @@ def _kotlin_arguments(call):
     return list(args.named_children) if args is not None else []
 
 
-def _kotlin_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None) -> set[str]:
+def _kotlin_flows(fx, node, source: bytes, names: set[str]) -> bool:
+    if fx is None:
+        return _kotlin_is_source(node, source) or _contains_identifier_base(node, source, names)
+    return fx.flows(node, names)
+
+
+def _kotlin_compound(assignment, source: bytes) -> bool:
+    """True for ``x += y`` style updates, which can only add taint to ``x``."""
+    left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
+    if left is None or right is None:
+        return False
+    return source[left.end_byte:right.start_byte].decode("utf-8", errors="replace").strip() != "="
+
+
+def _kotlin_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None, fx=None) -> set[str]:
     names = set(seeds)
-    for assignment in function.assignments:
+    for assignment in fx_steps(function, fx):
         if before_byte is not None and assignment.start_byte >= before_byte:
             break
+        if fx_event(assignment, names, fx):
+            continue
         left = assignment.child_by_field_name("left") or assignment.child_by_field_name("name")
         right = assignment.child_by_field_name("right") or assignment.child_by_field_name("value")
         if left is None or right is None:
@@ -116,7 +136,11 @@ def _kotlin_tainted_names_at(function: _Function, seeds: set[str], before_byte: 
         if left is None:
             continue
         name = _text(function.source, left)
-        if _kotlin_is_source(right, function.source) or _contains_identifier(right, function.source, names):
+        if _kotlin_compound(assignment, function.source):
+            if _kotlin_flows(fx, right, function.source, names):
+                names.add(name)
+            continue
+        if _kotlin_flows(fx, right, function.source, names):
             names.add(name)
         else:
             names.discard(name)
@@ -130,11 +154,13 @@ def _kotlin_is_html_sanitized(node, source: bytes) -> bool:
     return function is not None and is_html_sanitizer("kotlin", _text(source, function))
 
 
-def _kotlin_html_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None) -> set[str]:
+def _kotlin_html_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None, fx=None) -> set[str]:
     names = set(seeds)
-    for assignment in function.assignments:
+    for assignment in fx_steps(function, fx):
         if before_byte is not None and assignment.start_byte >= before_byte:
             break
+        if fx_event(assignment, names, fx):
+            continue
         left = assignment.child_by_field_name("left") or assignment.child_by_field_name("name")
         right = assignment.child_by_field_name("right") or assignment.child_by_field_name("value")
         if left is None or right is None:
@@ -144,9 +170,13 @@ def _kotlin_html_tainted_names_at(function: _Function, seeds: set[str], before_b
         if left is None:
             continue
         name = _text(function.source, left)
+        if _kotlin_compound(assignment, function.source):
+            if _kotlin_flows(fx, right, function.source, names):
+                names.add(name)
+            continue
         if _kotlin_is_html_sanitized(right, function.source):
             names.discard(name)
-        elif _kotlin_is_source(right, function.source) or _contains_identifier(right, function.source, names):
+        elif _kotlin_flows(fx, right, function.source, names):
             names.add(name)
         else:
             names.discard(name)
@@ -164,11 +194,13 @@ def _kotlin_is_xss_sink(function: _Function, call, tainted: set[str]) -> bool:
     return _kotlin_is_source(args[0], function.source) or _contains_identifier(args[0], function.source, tainted)
 
 
-def _kotlin_path_tainted_names_at(function: _Function, seeds: set[str], before_byte: int) -> set[str]:
+def _kotlin_path_tainted_names_at(function: _Function, seeds: set[str], before_byte: int, fx=None) -> set[str]:
     names = set(seeds)
-    for assignment in function.assignments:
+    for assignment in fx_steps(function, fx):
         if assignment.start_byte >= before_byte:
             break
+        if fx_event(assignment, names, fx):
+            continue
         left = assignment.child_by_field_name("left") or assignment.child_by_field_name("name")
         right = assignment.child_by_field_name("right") or assignment.child_by_field_name("value")
         if left is None or right is None:
@@ -178,12 +210,16 @@ def _kotlin_path_tainted_names_at(function: _Function, seeds: set[str], before_b
         if left is None:
             continue
         name = _text(function.source, left)
+        if _kotlin_compound(assignment, function.source):
+            if _kotlin_flows(fx, right, function.source, names):
+                names.add(name)
+            continue
         right_text = _text(function.source, right).casefold()
         if right.type == "call_expression" and is_path_sanitizer("kotlin", _kotlin_call_name(right, function.source)):
             names.discard(name)
         elif any(right_text.endswith("." + sanitizer) for sanitizer in {"name"}):
             names.discard(name)
-        elif _kotlin_is_source(right, function.source) or _contains_identifier(right, function.source, names):
+        elif _kotlin_flows(fx, right, function.source, names):
             names.add(name)
         else:
             names.discard(name)
@@ -250,6 +286,186 @@ def _kotlin_is_command_sink(function: _Function, call, tainted: set[str]) -> boo
     return shell is not None and mode is not None and _contains_identifier(call, function.source, tainted)
 
 
+# -- return-value and alias flow adapter ---------------------------------------
+
+_KOTLIN_SCOPE_BOUNDARIES = {
+    "function_declaration", "lambda_literal", "anonymous_function", "class_declaration", "object_declaration",
+    "object_literal", "secondary_constructor",
+}
+_KOTLIN_MUTATORS = frozenset({
+    "add", "addAll", "put", "putAll", "append", "appendLine", "plusAssign", "push", "offer", "set",
+    "setAttribute", "addFirst", "addLast", "insert", "putIfAbsent",
+})
+_kotlin_path = make_path_of({"navigation_expression"}, {"identifier", "this_expression"})
+_kotlin_base = make_base_of(
+    {"identifier", "this_expression"},
+    {"navigation_expression": None, "call_expression": None, "indexing_expression": None,
+     "parenthesized_expression": None, "as_expression": None, "postfix_expression": None},
+)
+
+
+def _walk_kotlin_scope(node):
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        yield current
+        if current is not node and current.type in _KOTLIN_SCOPE_BOUNDARIES:
+            continue
+        stack.extend(reversed(current.named_children))
+
+
+def _kotlin_call_parts(call, source: bytes):
+    if call.type != "call_expression":
+        return "", None
+    function = call.child_by_field_name("function") or (call.named_children[0] if call.named_children else None)
+    if function is None:
+        return "", None
+    if function.type == "navigation_expression" and function.named_children:
+        return _kotlin_call_name(call, source), function.named_children[0]
+    return _kotlin_call_name(call, source), None
+
+
+def _kotlin_function_body(function: _Function):
+    return next((child for child in function.node.children if child.type == "function_body"), None)
+
+
+def _kotlin_return_expressions(function: _Function):
+    body = _kotlin_function_body(function)
+    if body is None or not body.named_children:
+        return None
+    first = body.named_children[0]
+    if first.type != "block":
+        return [first]
+    return [
+        node.named_children[0] for node in _walk_kotlin_scope(first)
+        if node.type == "return_expression" and node.named_children
+    ]
+
+
+def _kotlin_declared_names(node, source: bytes) -> list[str]:
+    if node.type == "identifier":
+        return [_text(source, node)]
+    if node.type in {"variable_declaration", "multi_variable_declaration"}:
+        names: list[str] = []
+        for child in node.named_children:
+            if child.type == "identifier":
+                names.append(_text(source, child))
+                break
+            if child.type in {"variable_declaration", "multi_variable_declaration"}:
+                names.extend(_kotlin_declared_names(child, source))
+        return names
+    return []
+
+
+def _kotlin_store_targets(left, source: bytes) -> list[tuple[str, bool]]:
+    if left.type == "identifier":
+        return [(_text(source, left), False)]
+    if left.type == "navigation_expression":
+        path = _kotlin_path(left, source)
+        if path is not None:
+            return [(path, True)]
+    base = _kotlin_base(left, source)
+    return [(base, False)] if base else []
+
+
+def _kotlin_bindings(function: _Function) -> list[Binding]:
+    body = _kotlin_function_body(function)
+    if body is None:
+        return []
+    source = function.source
+    found: list[Binding] = []
+    for node in _walk_kotlin_scope(body):
+        kind = node.type
+        if kind == "property_declaration":
+            declared = next((c for c in node.named_children if c.type in {"variable_declaration", "multi_variable_declaration"}), None)
+            value = next((c for c in reversed(node.named_children) if c is not declared and c.type not in {"modifiers", "type_constraints", "property_delegate"}), None)
+            delegate = next((c for c in node.named_children if c.type == "property_delegate"), None)
+            value = value if value is not None else (delegate.named_children[0] if delegate is not None and delegate.named_children else None)
+            if declared is None or value is None or value is declared:
+                continue
+            names = _kotlin_declared_names(declared, source)
+            if names:
+                found.append(Binding(node.start_byte, tuple(names), (value,), strong=declared.type == "variable_declaration"))
+        elif kind == "assignment":
+            left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+            if left is None or right is None:
+                continue
+            compound = _kotlin_compound(node, source)
+            if left.type == "identifier" and not compound:
+                continue
+            targets = _kotlin_store_targets(left, source)
+            if targets:
+                found.append(Binding(
+                    node.start_byte, tuple(name for name, _ in targets), (right,),
+                    strong=not compound and all(strong for _, strong in targets),
+                ))
+        elif kind == "for_statement":
+            declared = next((c for c in node.named_children if c.type in {"variable_declaration", "multi_variable_declaration"}), None)
+            iterable = next((c for c in node.named_children if c is not declared and c.type != "block"), None)
+            if declared is not None and iterable is not None:
+                names = _kotlin_declared_names(declared, source)
+                if names:
+                    found.append(Binding(node.start_byte, tuple(names), (iterable,)))
+    return found
+
+
+def _kotlin_resolve(edge: CallEdge, by_key: dict):
+    target = by_key.get((edge.callee_file, edge.callee))
+    if target is None:
+        matches = [item for (path, name), item in by_key.items() if path == edge.callee_file and name.rsplit(".", 1)[-1] == edge.callee.rsplit(".", 1)[-1]]
+        target = matches[0] if len(matches) == 1 else None
+    return target
+
+
+def _kotlin_adapter_arguments(call):
+    """Positional argument expressions and ``name = value`` labels, wrappers removed."""
+    positional, labelled = [], {}
+    for argument in _kotlin_arguments(call):
+        if argument.type != "value_argument" or not argument.named_children:
+            positional.append(argument)
+            continue
+        value = argument.named_children[-1]
+        label = argument.named_children[0] if len(argument.named_children) > 1 and argument.named_children[0].type == "identifier" else None
+        if label is not None:
+            labelled[label.text.decode("utf-8", errors="replace")] = value
+        else:
+            positional.append(value)
+    return positional, labelled
+
+
+_KOTLIN_ADAPTER = LanguageAdapter(
+    language="kotlin",
+    walk_scope=_walk_kotlin_scope,
+    return_expressions=_kotlin_return_expressions,
+    arguments=lambda call, source: _kotlin_adapter_arguments(call),
+    edge_call=lambda function, edge: _kotlin_edge_call(function, edge),
+    bindings=_kotlin_bindings,
+    call_parts=_kotlin_call_parts,
+    path_types=frozenset({"navigation_expression"}),
+    identifier_types=frozenset({"identifier", "this_expression"}),
+    mutators=_KOTLIN_MUTATORS,
+    state_pattern=re.compile(r"\bthis\b"),
+    this_names=frozenset({"this"}),
+    path_of=_kotlin_path,
+    base_of=_kotlin_base,
+    resolve_target=_kotlin_resolve,
+)
+
+
+def _kotlin_path_clean(node, source: bytes) -> bool:
+    if node.type == "navigation_expression":
+        return _text(source, node).casefold().endswith(".name")
+    return node.type == "call_expression" and is_path_sanitizer("kotlin", _kotlin_call_name(node, source))
+
+
+def _kotlin_models() -> dict[str, ClassModel]:
+    return {
+        "general": ClassModel("general", _kotlin_tainted_names_at, _kotlin_is_source, _contains_identifier_base, lambda node, source: False),
+        "html": ClassModel("html", _kotlin_html_tainted_names_at, _kotlin_is_source, _contains_identifier_base, _kotlin_is_html_sanitized),
+        "path": ClassModel("path", _kotlin_path_tainted_names_at, _kotlin_is_source, _contains_identifier_base, _kotlin_path_clean),
+    }
+
+
 def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, endpoints: list[dict]) -> tuple[list[dict], list[dict]]:
     if call_graph is None:
         return [], [{"reason": "Aletheore call graph is unavailable for Kotlin graph-taint analysis"}]
@@ -263,6 +479,8 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
     outgoing: dict[tuple[str, str], list[CallEdge]] = {}
     for edge in edges:
         outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
+    models = _kotlin_models()
+    flow = Flow(_KOTLIN_ADAPTER, unique, outgoing, models)
     findings: list[dict] = []
     seen = set()
     states_seen = set()
@@ -278,28 +496,37 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                 if ident is not None and request_source_text("kotlin", _text(root.source, parameter)):
                     annotated.add(_text(root.source, ident))
         seeds = route_params | annotated
-        if not sources and not seeds:
+        returned_sources = flow.returned_sources(root)
+        if not sources and not seeds and not returned_sources:
             continue
         source_line = min((node.start_point[0] + 1 for node in sources), default=root.line)
+        flow_source_file = root.path
+        if not sources and not seeds and returned_sources:
+            flow_source_file = returned_sources[0].source_file or root.path
+            source_line = returned_sources[0].source_line or root.line
         pending: list[tuple[_Function, frozenset[str], frozenset[str], tuple[dict, ...]]] = [
             (root, frozenset(seeds), frozenset(seeds), ())
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
             current, seed_names, html_seed_names, hops = pending.pop()
+            fx = {name: flow.effects(current, model) for name, model in models.items()}
             state = (current.key, seed_names, html_seed_names, root.path, source_line)
             if state in states_seen:
                 continue
             states_seen.add(state)
             if current.path != root.path or any(hop["file"] != root.path for hop in hops):
                 for sink in current.calls:
-                    tainted = _kotlin_tainted_names_at(current, set(seed_names), sink.start_byte)
-                    html_tainted = _kotlin_html_tainted_names_at(current, set(html_seed_names), sink.start_byte)
-                    sql_flow = _kotlin_is_sql_sink(current, sink, tainted)
-                    ssrf_flow = _kotlin_is_ssrf_sink(current, sink, tainted)
-                    command_flow = _kotlin_is_command_sink(current, sink, tainted)
-                    path_tainted = _kotlin_path_tainted_names_at(current, set(seed_names), sink.start_byte)
-                    path_flow = _kotlin_is_path_sink(current, sink, path_tainted)
-                    xss_flow = _kotlin_is_xss_sink(current, sink, html_tainted)
+                    tainted = _kotlin_tainted_names_at(current, set(seed_names), sink.start_byte, fx["general"])
+                    html_tainted = _kotlin_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"])
+                    with use_fx(fx["general"]):
+                        sql_flow = _kotlin_is_sql_sink(current, sink, tainted)
+                        ssrf_flow = _kotlin_is_ssrf_sink(current, sink, tainted)
+                        command_flow = _kotlin_is_command_sink(current, sink, tainted)
+                    path_tainted = _kotlin_path_tainted_names_at(current, set(seed_names), sink.start_byte, fx["path"])
+                    with use_fx(fx["path"]):
+                        path_flow = _kotlin_is_path_sink(current, sink, path_tainted)
+                    with use_fx(fx["html"]):
+                        xss_flow = _kotlin_is_xss_sink(current, sink, html_tainted)
                     if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow:
                         continue
                     line = sink.start_point[0] + 1
@@ -334,30 +561,19 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                             if path_flow else "Request-derived Kotlin input reaches WebView.loadData or loadDataWithBaseURL through Aletheore's resolved cross-file call graph; HTML-escape or sanitize the value first."
                             if xss_flow else "Request-derived Kotlin input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as SQL parameters."
                         ),
-                        "flow_source": {"file": root.path, "line": source_line}, "flow_hops": list(hops),
+                        "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
                     })
             for edge in outgoing.get(current.key, ()):
-                target = unique.get((edge.callee_file, edge.callee))
-                if target is None:
-                    matches = [item for (path, name), item in unique.items() if path == edge.callee_file and name.rsplit(".", 1)[-1] == edge.callee.rsplit(".", 1)[-1]]
-                    target = matches[0] if len(matches) == 1 else None
+                target = _kotlin_resolve(edge, unique)
                 if target is None or target.line != edge.callee_line:
                     continue
                 call = _kotlin_edge_call(current, edge)
                 if call is None:
                     continue
-                args = _kotlin_arguments(call)
-                tainted = _kotlin_tainted_names_at(current, set(seed_names), call.start_byte)
-                html_tainted = _kotlin_html_tainted_names_at(current, set(html_seed_names), call.start_byte)
-                transferred = {
-                    parameter for index, parameter in enumerate(target.parameters)
-                    if index < len(args) and (_kotlin_is_source(args[index], current.source) or _contains_identifier(args[index], current.source, tainted))
-                }
-                html_transferred = {
-                    parameter for index, parameter in enumerate(target.parameters)
-                    if index < len(args) and not _kotlin_is_html_sanitized(args[index], current.source)
-                    and (_kotlin_is_source(args[index], current.source) or _contains_identifier(args[index], current.source, html_tainted))
-                }
+                tainted = _kotlin_tainted_names_at(current, set(seed_names), call.start_byte, fx["general"])
+                html_tainted = _kotlin_html_tainted_names_at(current, set(html_seed_names), call.start_byte, fx["html"])
+                transferred = flow.transfer(current, call, target, tainted, models["general"])
+                html_transferred = flow.transfer(current, call, target, html_tainted, models["html"])
                 if transferred:
                     pending.append((target, frozenset(transferred), frozenset(html_transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
         if len(states_seen) >= _MAX_FLOW_STATES:

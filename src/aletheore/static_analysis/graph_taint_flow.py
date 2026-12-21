@@ -174,6 +174,8 @@ class LanguageAdapter:
     base_of: Callable[[Node, bytes], str | None] | None = None
     # extra named-argument binding for languages with labels (Swift, Kotlin, ...)
     bind_extra: Callable[[object, Node, object, dict[str, Node]], None] | None = None
+    # (edge, by_key) -> callee function; defaults to an exact (file, name) lookup
+    resolve_target: Callable[[CallEdge, dict], object | None] | None = None
 
 
 def _text(source: bytes, node: Node | None) -> str:
@@ -398,7 +400,8 @@ class CallEffects:
         self._entries = {}
         flow = self.flow
         for edge in flow.outgoing.get(self.function.key, ()):
-            target = flow.by_key.get((edge.callee_file, edge.callee))
+            resolver = flow.adapter.resolve_target
+            target = resolver(edge, flow.by_key) if resolver is not None else flow.by_key.get((edge.callee_file, edge.callee))
             if target is None or target.line != edge.callee_line:
                 continue
             call = flow.adapter.edge_call(self.function, edge)
