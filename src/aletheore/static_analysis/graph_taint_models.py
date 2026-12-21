@@ -98,3 +98,12 @@ def is_ldap_filter_sanitizer(language: str, name: str) -> bool:
         normalized == item.casefold() or normalized.endswith("." + item.casefold())
         for item in models.get("ldap-filter-sanitizers", [])
     )
+
+
+def is_structured_json_source(language: str, text: str) -> bool:
+    """Return whether an expression represents a client-controlled JSON document."""
+    models = _runtime_models().get(_language_key(language), {})
+    return any(
+        re.search(pattern, text, re.IGNORECASE)
+        for pattern in models.get("structured-json-sources", [])
+    )

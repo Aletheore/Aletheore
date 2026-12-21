@@ -1605,6 +1605,36 @@ def test_python_graph_keeps_escaped_ldap_assertion_value_quiet(tmp_path):
     assert not any(finding["cwe"] == ["CWE-90"] for finding in findings)
 
 
+def test_python_graph_follows_structured_json_to_cross_file_nosql_query_and_cli_flow(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.get_json())\n',
+        'def run_query(query):\n    return collection.find(query)\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(evidence, modules, _route(), repo, build_call_graph(repo))
+
+    finding, = [item for item in evidence["findings"] if item["cwe"] == ["CWE-943"]]
+    assert finding["rule_id"] == "python-graph-cross-file-nosql-injection"
+    path, = [item for item in evidence["dataflow_paths"] if item["sink"]["file"] == "db.py"]
+    assert path["category"] == "request-input-to-nosql-injection"
+
+
+def test_python_graph_keeps_scalar_request_value_out_of_nosql_structure_taint(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("name"))\n',
+        'def run_query(name):\n    return collection.find({"name": name})\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert skipped == []
+    assert not any(finding["cwe"] == ["CWE-943"] for finding in findings)
+
+
 def test_java_html_encoding_does_not_hide_separate_cross_file_sql_taint(tmp_path):
     (tmp_path / "Controller.java").write_text(
         'class Controller { void handler(javax.servlet.http.HttpServletRequest request) { Db.run(org.owasp.encoder.Encode.forHtml(request.getParameter("name"))); } }\n',

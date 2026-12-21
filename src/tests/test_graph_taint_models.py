@@ -7,6 +7,7 @@ from aletheore.static_analysis.graph_taint_models import (
     is_path_containment_guard,
     is_path_sanitizer,
     is_sql_output_sanitizer,
+    is_structured_json_source,
     request_source_text,
 )
 
@@ -69,6 +70,15 @@ def test_shared_python_path_sanitizer_models(name):
 @pytest.mark.parametrize("name", ["escape_filter_chars", "ldap.filter.escape_filter_chars"])
 def test_shared_python_ldap_filter_sanitizer_model(name):
     assert is_ldap_filter_sanitizer("python", name)
+
+
+@pytest.mark.parametrize("source", ["request.json", "request.get_json()", "req.get_json(force=True)"])
+def test_shared_structured_json_source_model(source):
+    assert is_structured_json_source("python", source)
+
+
+def test_shared_structured_json_source_model_excludes_scalar_query_values():
+    assert not is_structured_json_source("python", 'request.args.get("name")')
 
 
 def test_unknown_path_helper_is_not_a_sanitizer():

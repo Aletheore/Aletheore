@@ -21,6 +21,7 @@ from aletheore.scanner.graph import _iter_source_files
 from aletheore.static_analysis.graph_taint_models import (
     is_html_sanitizer,
     is_ldap_filter_sanitizer,
+    is_structured_json_source,
     is_numeric_sanitizer,
     is_path_containment_guard,
     is_path_sanitizer,
@@ -674,6 +675,39 @@ def _ldap_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
     )
 
 
+def _structured_json_names_at(function: _Function, seeds: set[str], before_byte: int) -> set[str]:
+    names = set(seeds)
+    for assignment in function.assignments:
+        if assignment.start_byte >= before_byte:
+            break
+        left = assignment.child_by_field_name("left")
+        right = assignment.child_by_field_name("right")
+        if left is None or right is None or left.type != "identifier":
+            continue
+        name = _text(function.source, left)
+        if is_structured_json_source("python", _text(function.source, right)) or _contains_identifier(
+            right, function.source, names,
+        ):
+            names.add(name)
+        else:
+            names.discard(name)
+    return names
+
+
+def _nosql_sink(function: _Function, call: Node, structured_names: set[str]) -> bool:
+    if _call_function_name(call, function.source).casefold() not in {
+        "find", "find_one", "update_one", "update_many", "replace_one", "delete_one", "delete_many", "aggregate",
+    }:
+        return False
+    positional, keywords = _call_arguments(call, function.source)
+    query = positional[0] if positional else keywords.get("filter") or keywords.get("query") or keywords.get("pipeline")
+    if query is None:
+        return False
+    return is_structured_json_source("python", _text(function.source, query)) or _contains_identifier(
+        query, function.source, structured_names,
+    )
+
+
 def find_python_graph_sql_candidates(
     repo_path: Path,
     call_graph: CallGraph | None,
@@ -697,7 +731,7 @@ def find_python_graph_sql_candidates(
 
     findings: list[dict] = []
     seen: set[tuple[str, int, str, int, str]] = set()
-    states_seen: set[tuple[tuple[str, str], frozenset[str], frozenset[str], str, int]] = set()
+    states_seen: set[tuple[tuple[str, str], frozenset[str], frozenset[str], frozenset[str], str, int]] = set()
     for root in _route_functions(functions, endpoints):
         root_body = root.node.child_by_field_name("body")
         route_parameters = _route_parameter_names(root, endpoints)
@@ -713,12 +747,12 @@ def find_python_graph_sql_candidates(
             [node.start_point[0] + 1 for node in root_sources] + parameter_source_lines,
             default=root.line,
         )
-        pending: list[tuple[_Function, frozenset[str], frozenset[str], tuple[dict, ...]]] = [
-            (root, frozenset(route_parameters), frozenset(route_parameters), ())
+        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
+            (root, frozenset(route_parameters), frozenset(route_parameters), frozenset(), ())
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
-            current, current_names_frozen, html_names_frozen, path = pending.pop()
-            state = (current.key, current_names_frozen, html_names_frozen, root.path, source_line)
+            current, current_names_frozen, html_names_frozen, structured_names_frozen, path = pending.pop()
+            state = (current.key, current_names_frozen, html_names_frozen, structured_names_frozen, root.path, source_line)
             if state in states_seen:
                 continue
             states_seen.add(state)
@@ -740,7 +774,9 @@ def find_python_graph_sql_candidates(
                     template_flow = _template_sink(current, sink, sink_names)
                     ldap_names = _ldap_tainted_names_at(current, set(current_names_frozen), sink.start_byte)
                     ldap_flow = _ldap_sink(current, sink, ldap_names)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not xpath_flow and not redirect_flow and not template_flow and not ldap_flow:
+                    structured_names = _structured_json_names_at(current, set(structured_names_frozen), sink.start_byte)
+                    nosql_flow = _nosql_sink(current, sink, structured_names)
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not xpath_flow and not redirect_flow and not template_flow and not ldap_flow and not nosql_flow:
                         continue
                     sink_line = sink.start_point[0] + 1
                     rule_id = (
@@ -752,7 +788,8 @@ def find_python_graph_sql_candidates(
                         if xpath_flow else "python-graph-cross-file-open-redirect"
                         if redirect_flow else "python-graph-cross-file-template-injection"
                         if template_flow else "python-graph-cross-file-ldap-injection"
-                        if ldap_flow else "python-graph-cross-file-sql-injection"
+                        if ldap_flow else "python-graph-cross-file-nosql-injection"
+                        if nosql_flow else "python-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, sink_line, root.path, source_line, rule_id)
                     if identity in seen:
@@ -778,12 +815,14 @@ def find_python_graph_sql_candidates(
                             if template_flow else
                             "Request input may reach an LDAP search filter through a resolved cross-file call path"
                             if ldap_flow else
+                            "Client-controlled JSON structure may reach a document database query through a resolved cross-file call path"
+                            if nosql_flow else
                             "Request input may reach dynamic SQL through a resolved cross-file call path"
                         ),
                         "severity": "info",
                         "type": "vulnerability",
                         "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-643" if xpath_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-90" if ldap_flow else "CWE-89"],
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-643" if xpath_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-90" if ldap_flow else "CWE-943" if nosql_flow else "CWE-89"],
                         "confidence": "LOW",
                         "hint": True,
                         "evidence_type": "internal_graph_taint_candidate",
@@ -807,6 +846,8 @@ def find_python_graph_sql_candidates(
                             if template_flow else
                             "Request-derived Python input reaches an LDAP search filter through Aletheore's resolved cross-file call graph; escape assertion values and keep filter structure server-controlled."
                             if ldap_flow else
+                            "Client-controlled JSON structure reaches a document database query through Aletheore's resolved cross-file call graph; build query operators server-side and validate scalar values."
+                            if nosql_flow else
                             "Request-derived Python input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters."
                         ),
                         "flow_source": {"file": root.path, "line": source_line},
@@ -824,8 +865,10 @@ def find_python_graph_sql_candidates(
                 positional, keywords = _call_arguments(call, current.source)
                 call_names = _tainted_names_at(current, set(current_names_frozen), call.start_byte)
                 html_names = _html_tainted_names_at(current, set(html_names_frozen), call.start_byte)
+                structured_names = _structured_json_names_at(current, set(structured_names_frozen), call.start_byte)
                 transferred = set()
                 html_transferred = set()
+                structured_transferred = set()
                 for index, parameter in enumerate(target.parameters):
                     argument = keywords.get(parameter)
                     if argument is None and index < len(positional):
@@ -838,9 +881,13 @@ def find_python_graph_sql_candidates(
                         _is_request_source(argument, current.source) or _contains_identifier(argument, current.source, html_names)
                     ):
                         html_transferred.add(parameter)
+                    if is_structured_json_source("python", _text(current.source, argument)) or _contains_identifier(
+                        argument, current.source, structured_names,
+                    ):
+                        structured_transferred.add(parameter)
                 if transferred:
                     next_path = (*path, {"file": current.path, "line": edge.line, "callee": edge.callee})
-                    pending.append((target, frozenset(transferred), frozenset(html_transferred), next_path))
+                    pending.append((target, frozenset(transferred), frozenset(html_transferred), frozenset(structured_transferred), next_path))
         if len(states_seen) >= _MAX_FLOW_STATES:
             skips.append({"reason": f"Python graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
             break

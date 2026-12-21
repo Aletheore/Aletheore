@@ -3399,3 +3399,15 @@ symbol or prove that a reachable package call triggers it.
   path. Cross-file positive and escaped-value controls pass. Shared graph/model
   tests passed (**302 passed**); the full deterministic Semgrep catalog passed
   (**13 passed in 42.87 seconds**).
+
+### Aletheore-native Python NoSQL structure flow (2026-12-21)
+
+- Added a shared runtime source model for structured request JSON and keep it
+  separate from scalar query/form sources. The native graph carries that
+  structured-data label through resolved Python helpers into common document
+  database query methods (`find`, `find_one`, update/delete variants, and
+  `aggregate`).
+- Structured JSON reaching a query is reported as CWE-943 and maps into CLI
+  `request-input-to-nosql-injection`; a scalar request value used as an
+  ordinary query field stays quiet. The combined graph/model suite passed
+  (**308 passed**).
