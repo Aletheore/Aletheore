@@ -82,6 +82,8 @@ def test_html_sanitizer_model_is_exact_and_language_scoped():
     assert not is_html_sanitizer("python", "escape")
     assert is_html_sanitizer("php", "htmlspecialchars")
     assert is_html_sanitizer("php", "htmlentities")
+    assert is_html_sanitizer("ruby", "CGI.escapeHTML")
+    assert is_html_sanitizer("ruby", "ERB::Util.html_escape")
 
 
 @pytest.mark.parametrize("name", ["is_relative_to", "commonpath"])

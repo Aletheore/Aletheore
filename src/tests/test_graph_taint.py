@@ -2139,6 +2139,57 @@ def _ruby_repo(tmp_path: Path, handler: str, helper: str) -> Path:
     return tmp_path
 
 
+def test_ruby_graph_taint_follows_route_parameter_to_cross_file_html_safe(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(name)\n    Renderer.show(name)\n  end\nend\n',
+        'class Renderer\n  def self.show(value)\n    value.html_safe\n  end\nend\n',
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/hello/{name}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "ruby-graph-cross-file-reflected-xss"
+    assert finding["cwe"] == ["CWE-79"]
+    assert finding["path"] == "db.rb"
+
+
+def test_ruby_graph_taint_keeps_html_escaped_value_quiet_at_html_safe(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(name)\n    Renderer.show(name)\n  end\nend\n',
+        'class Renderer\n  def self.show(value)\n    CGI.escapeHTML(value).html_safe\n  end\nend\n',
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/hello/{name}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_ruby_graph_xss_is_integrated_into_route_dataflow(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(name)\n    Renderer.show(name)\n  end\nend\n',
+        'class Renderer\n  def self.show(value)\n    value.html_safe\n  end\nend\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "controller.rb", "handler": "Controller.handler", "path": "/hello/{name}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["ruby"]))
+
+    assert evidence["findings"][0]["rule_id"] == "ruby-graph-cross-file-reflected-xss"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-xss"
+
+
 def test_ruby_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     repo = _ruby_repo(
         tmp_path,

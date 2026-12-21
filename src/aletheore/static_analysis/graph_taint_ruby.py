@@ -24,7 +24,7 @@ from aletheore.static_analysis.graph_taint import (
     _text,
     _walk,
 )
-from aletheore.static_analysis.graph_taint_models import is_path_sanitizer, request_source_text
+from aletheore.static_analysis.graph_taint_models import is_html_sanitizer, is_path_sanitizer, request_source_text
 
 _RUBY_FUNCTIONS = {"method", "singleton_method"}
 _RUBY_SQL_SINKS = {"execute", "exec_query", "exec_insert", "exec_update", "exec_delete", "select_all", "find_by_sql"}
@@ -169,6 +169,48 @@ def _ruby_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
     return names
 
 
+def _ruby_is_html_sanitized(node, source: bytes) -> bool:
+    if node.type != "call":
+        return False
+    receiver = node.child_by_field_name("receiver")
+    qualified = _text(source, receiver) + "." if receiver is not None else ""
+    return is_html_sanitizer("ruby", qualified + _ruby_call_name(node, source))
+
+
+def _ruby_html_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None) -> set[str]:
+    names = set(seeds)
+    for assignment in function.assignments:
+        if before_byte is not None and assignment.start_byte >= before_byte:
+            break
+        left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
+        if left is None or right is None or left.type != "identifier":
+            continue
+        name = _text(function.source, left)
+        if _ruby_is_html_sanitized(right, function.source):
+            names.discard(name)
+        elif _ruby_is_source(right, function.source) or _contains_identifier(right, function.source, names):
+            names.add(name)
+        else:
+            names.discard(name)
+    return names
+
+
+def _ruby_is_xss_sink(function: _Function, call, tainted: set[str]) -> bool:
+    method = _ruby_call_name(call, function.source).casefold()
+    receiver = call.child_by_field_name("receiver")
+    args = _ruby_arguments(call)
+    if method == "html_safe" and receiver is not None:
+        return not _ruby_is_html_sanitized(receiver, function.source) and (
+            _ruby_is_source(receiver, function.source) or _contains_identifier(receiver, function.source, tainted)
+        )
+    if method == "raw" and receiver is None and args:
+        value = args[0]
+        return not _ruby_is_html_sanitized(value, function.source) and (
+            _ruby_is_source(value, function.source) or _contains_identifier(value, function.source, tainted)
+        )
+    return False
+
+
 def _ruby_path_tainted_names_at(function: _Function, seeds: set[str], before_byte: int) -> set[str]:
     names = set(seeds)
     for assignment in function.assignments:
@@ -247,28 +289,33 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
         if not sources and not route_params:
             continue
         source_line = min((node.start_point[0] + 1 for node in sources), default=root.line)
-        pending: list[tuple[_Function, frozenset[str], tuple[dict, ...]]] = [(root, frozenset(route_params), ())]
+        pending: list[tuple[_Function, frozenset[str], frozenset[str], tuple[dict, ...]]] = [
+            (root, frozenset(route_params), frozenset(route_params), ())
+        ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
-            current, seed_names, hops = pending.pop()
-            state = (current.key, seed_names, root.path, source_line)
+            current, seed_names, html_seed_names, hops = pending.pop()
+            state = (current.key, seed_names, html_seed_names, root.path, source_line)
             if state in states_seen:
                 continue
             states_seen.add(state)
             if current.path != root.path or any(hop["file"] != root.path for hop in hops):
                 for sink in current.calls:
                     tainted = _ruby_tainted_names_at(current, set(seed_names), sink.start_byte)
+                    html_tainted = _ruby_html_tainted_names_at(current, set(html_seed_names), sink.start_byte)
                     sql_flow = _ruby_is_sql_sink(current, sink, tainted)
                     ssrf_flow = _ruby_is_ssrf_sink(current, sink, tainted)
                     command_flow = _ruby_is_command_sink(current, sink, tainted)
                     path_tainted = _ruby_path_tainted_names_at(current, set(seed_names), sink.start_byte)
                     path_flow = _ruby_is_path_sink(current, sink, path_tainted)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow:
+                    xss_flow = _ruby_is_xss_sink(current, sink, html_tainted)
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow:
                         continue
                     line = sink.start_point[0] + 1
                     rule_id = (
                         "ruby-graph-cross-file-ssrf" if ssrf_flow else
                         "ruby-graph-cross-file-command-injection" if command_flow else
                         "ruby-graph-cross-file-path-traversal" if path_flow else
+                        "ruby-graph-cross-file-reflected-xss" if xss_flow else
                         "ruby-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, line, root.path, source_line, rule_id)
@@ -280,18 +327,20 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         "rule_name": (
                             "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
                             if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
-                            if command_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
-                            if not path_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
+                            if command_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
+                            if path_flow else "Request input may reach unsafe HTML output through a resolved cross-file call path"
+                            if xss_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-89"],
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "message": (
                             "Request-derived Ruby input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
                             if ssrf_flow else "Request-derived Ruby input reaches shell execution through Aletheore's resolved cross-file call graph; use Shellwords escaping or pass validated arguments separately."
-                            if command_flow else "Request-derived Ruby input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
-                            if not path_flow else "Request-derived Ruby input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
+                            if command_flow else "Request-derived Ruby input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
+                            if path_flow else "Request-derived Ruby input reaches html_safe or raw through Aletheore's resolved cross-file call graph; HTML-escape it before marking it safe."
+                            if xss_flow else "Request-derived Ruby input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
                         ),
                         "flow_source": {"file": root.path, "line": source_line}, "flow_hops": list(hops),
                     })
@@ -307,12 +356,18 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     continue
                 args = _ruby_arguments(call)
                 tainted = _ruby_tainted_names_at(current, set(seed_names), call.start_byte)
+                html_tainted = _ruby_html_tainted_names_at(current, set(html_seed_names), call.start_byte)
                 transferred = {
                     parameter for index, parameter in enumerate(target.parameters)
                     if index < len(args) and (_ruby_is_source(args[index], current.source) or _contains_identifier(args[index], current.source, tainted))
                 }
+                html_transferred = {
+                    parameter for index, parameter in enumerate(target.parameters)
+                    if index < len(args) and not _ruby_is_html_sanitized(args[index], current.source)
+                    and (_ruby_is_source(args[index], current.source) or _contains_identifier(args[index], current.source, html_tainted))
+                }
                 if transferred:
-                    pending.append((target, frozenset(transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
+                    pending.append((target, frozenset(transferred), frozenset(html_transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
         if len(states_seen) >= _MAX_FLOW_STATES:
             skipped.append({"reason": f"Ruby graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
             break

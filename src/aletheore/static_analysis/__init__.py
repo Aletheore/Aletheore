@@ -496,6 +496,7 @@ def annotate_route_reachable_findings(
                         if finding.get("rule_id") in {
                             "python-graph-cross-file-reflected-xss",
                             "php-graph-cross-file-reflected-xss",
+                            "ruby-graph-cross-file-reflected-xss",
                             "go-graph-cross-file-reflected-xss",
                         }
                         else "request-input-to-xss"
