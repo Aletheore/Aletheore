@@ -3692,3 +3692,13 @@ symbol or prove that a reachable package call triggers it.
 - The live Semgrep deterministic fixture run passes (**1 passed**). This is
   configuration-pattern coverage; XML parser wrappers and held-out XXE
   precision remain open.
+
+### Cover Java StAX external-entity properties (2026-12-21)
+
+- The Java XML rule now detects StAX `XMLInputFactory` settings that enable
+  external entities or DTD support, both by constants and by their property
+  strings. The fixture includes enabled and disabled forms alongside the
+  existing SAX feature controls.
+- The full live deterministic Semgrep fixture test passes (**1 passed**).
+  This remains configuration-pattern coverage, not a general proof that all
+  XML parsing paths are safe.
