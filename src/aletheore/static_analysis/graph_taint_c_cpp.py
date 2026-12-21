@@ -1058,8 +1058,8 @@ def _constant_string_copy_overflows(function: dict) -> list[dict]:
     return findings
 
 
-def _constant_write_buffer_overflows(function: dict) -> list[dict]:
-    """Find direct bounded input calls whose literal byte cap exceeds a local char array."""
+def _constant_write_buffer_overflows(function: dict, local_api_names: set[str] | None = None) -> list[dict]:
+    """Find bounded write calls whose literal byte cap exceeds a local char array."""
     body = function["node"].child_by_field_name("body")
     if body is None:
         return []
@@ -1084,6 +1084,10 @@ def _constant_write_buffer_overflows(function: dict) -> list[dict]:
     findings = []
     for call in function["calls"]:
         name = _call_name(call, function["source"])
+        function_node = call.child_by_field_name("function")
+        qualified_name = _text(function["source"], function_node).replace(" ", "") if function_node is not None else ""
+        if name in (local_api_names or set()) and not qualified_name.startswith("std::"):
+            continue  # a project definition may replace the standard API semantics
         args = _arguments(call)
         if name in {"read", "pread", "recv", "recvfrom"}:
             destination_index, count_index = 1, 2
@@ -1849,8 +1853,12 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
         constant_copy_findings = _constant_string_copy_overflows(function)
         findings.extend(constant_copy_findings)
         literal_copy_lines = {item["line"] for item in constant_copy_findings}
+        local_api_names = {
+            name for file_path, name in local_definitions_by_name
+            if file_path == function["path"]
+        }
         findings.extend(
-            item for item in _constant_write_buffer_overflows(function)
+            item for item in _constant_write_buffer_overflows(function, local_api_names)
             if item["line"] not in literal_copy_lines
             or item["proof"]["write_api"] not in {"memcpy", "memmove"}
             or not item["proof"]["literal_source"]

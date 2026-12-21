@@ -5650,6 +5650,21 @@ def test_c_cpp_graph_leaves_symbolic_input_caps_unresolved(tmp_path, suffix, lan
 
 
 @pytest.mark.parametrize(("suffix", "language"), [(".c", "c"), (".cpp", "cpp")])
+def test_c_cpp_graph_does_not_assume_custom_read_has_standard_write_semantics(tmp_path, suffix, language):
+    repo = _c_repo(
+        tmp_path, suffix,
+        "void read(int fd, char *buffer, int count) { if (fd && count) buffer[0] = 0; }\n"
+        "int main(void) { char input[8]; read(0, input, 32); return 0; }\n",
+        "void unused(void) {}\n",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert skipped == []
+    assert not any(item["rule_id"] == "c-cpp-graph-constant-write-buffer-overflow" for item in findings)
+
+
+@pytest.mark.parametrize(("suffix", "language"), [(".c", "c"), (".cpp", "cpp")])
 def test_c_cpp_graph_flags_helper_count_divided_by_wrong_element_type_as_hint(suffix, language, tmp_path):
     repo = _c_repo(
         tmp_path,

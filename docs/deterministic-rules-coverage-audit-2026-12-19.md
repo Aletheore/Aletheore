@@ -4319,6 +4319,8 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 - Cases where the API's limit exceeds capacity remain MEDIUM hints because
   actual overflow depends on how many bytes the input supplies. Positive and
   within-capacity controls cover C and C++; dynamic counts and `sizeof`-based
-  expressions stay unresolved rather than guessed. The combined guard,
-  graph-taint, and helper suites pass (**850 passed**) with `PYTHONPATH=src`;
+  expressions stay unresolved rather than guessed. Same-file user-defined
+  functions shadow unqualified standard API names, avoiding false proofs for
+  project helpers such as a custom `read`. The combined guard, graph-taint,
+  and helper suites pass (**852 passed**) with `PYTHONPATH=src`;
   `git diff --check` passes. Ruff is not installed in this worktree.
