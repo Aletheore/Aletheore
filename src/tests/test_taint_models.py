@@ -185,14 +185,32 @@ def test_materializes_shared_sources_and_sanitizers_deterministically(tmp_path):
         encoding="utf-8",
     )
 
-    first = materialize_semgrep_rules(rules_dir, models_path, tmp_path / "out")
-    second = materialize_semgrep_rules(rules_dir, models_path, tmp_path / "out")
+    first = materialize_semgrep_rules(rules_dir, models_path, tmp_path / "out", combined_config=True)
+    second = materialize_semgrep_rules(rules_dir, models_path, tmp_path / "out", combined_config=True)
     compiled = yaml.safe_load((first / "example.yaml").read_text(encoding="utf-8"))["rules"][0]
+    combined = yaml.safe_load(first.with_suffix(".yaml").read_text(encoding="utf-8"))["rules"]
 
     assert first == second
+    assert combined == [compiled]
     assert compiled["pattern-sources"] == [{"pattern": "request.args[...]"}]
     assert compiled["pattern-sanitizers"] == [{"pattern": "int($VALUE)"}]
     assert "taint_source_models" not in compiled["metadata"]
+
+
+def test_combined_semgrep_config_preserves_every_materialized_rule(tmp_path):
+    root = Path(__file__).resolve().parents[1] / "aletheore" / "static_analysis"
+    compiled_dir = materialize_semgrep_rules(
+        root / "semgrep_rules", root / "taint_models.yaml", tmp_path, combined_config=True,
+    )
+    shards = [
+        rule
+        for path in sorted(compiled_dir.glob("*.yaml"))
+        for rule in (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("rules", [])
+    ]
+    combined = yaml.safe_load(compiled_dir.with_suffix(".yaml").read_text(encoding="utf-8")) or {}
+
+    assert combined.get("rules") == shards
+    assert len({rule["id"] for rule in combined["rules"]}) == len(combined["rules"])
 
 
 def test_unknown_taint_model_fails_compilation(tmp_path):

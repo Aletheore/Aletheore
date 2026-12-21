@@ -712,7 +712,7 @@ def _run_incremental_semgrep(binary: str, repo_path: Path, timeout: int, plan: d
         targets = [str(path) for path, _relative in local_targets]
         local_payload, error = _run_semgrep_payload(
             binary,
-            [str(plan.get("custom_rules_dir") or _CUSTOM_RULES_DIR)],
+            [str(plan.get("custom_rules_config") or _CUSTOM_RULES_DIR)],
             targets,
             repo_path,
             remaining,
@@ -761,19 +761,22 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
         from aletheore.static_analysis.taint_models import materialize_semgrep_rules
 
         try:
-            custom_rules_dir = materialize_semgrep_rules(_CUSTOM_RULES_DIR, _TAINT_MODELS_PATH)
+            custom_rules_dir = materialize_semgrep_rules(
+                _CUSTOM_RULES_DIR, _TAINT_MODELS_PATH, combined_config=True,
+            )
         except (OSError, ValueError, yaml.YAMLError) as exc:
             return {
                 "checked": False,
                 "reason": f"Semgrep taint model compilation failed: {exc}",
                 "findings": [],
             }
+    custom_rules_config = custom_rules_dir.with_suffix(".yaml") if has_custom_rules else None
     cache_plan = _prepare_semgrep_cache(repo_path, binary) if has_custom_rules else None
     if cache_plan and cache_plan["incremental"]:
-        cache_plan["custom_rules_dir"] = custom_rules_dir
+        cache_plan["custom_rules_config"] = custom_rules_config
         payload, error = _run_incremental_semgrep(binary, repo_path, timeout, cache_plan)
     else:
-        configs = ["auto", str(custom_rules_dir)] if has_custom_rules else ["auto"]
+        configs = ["auto", str(custom_rules_config)] if has_custom_rules else ["auto"]
         payload, error = _run_semgrep_payload(binary, configs, [str(repo_path)], repo_path, timeout)
     if error:
         return {
