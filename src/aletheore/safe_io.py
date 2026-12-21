@@ -107,7 +107,10 @@ def read_text_or_none(
         if len(raw) > max_bytes:
             record_unreadable(path, f"file exceeds {max_bytes}-byte read limit")
             return None
-        return raw.decode(encoding, errors=errors)
+        # Path.read_text opens in text mode, which turns \r\n and a lone \r into \n; decoding the bytes
+        # ourselves must do the same, or CRLF files (every checkout on Windows with autocrlf) keep a
+        # trailing \r on each line and line-based callers report it in source and search results.
+        return raw.decode(encoding, errors=errors).replace("\r\n", "\n").replace("\r", "\n")
     except OSError as exc:
         record_unreadable(path, f"could not read file: {exc.strerror or exc.__class__.__name__}")
         return None

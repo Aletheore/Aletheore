@@ -126,7 +126,7 @@ def test_many_homoglyph_hits_on_one_huge_line_stay_fast_and_still_report(tmp_pat
     import time
 
     line = "aа " * 400_000  # Latin 'a' next to Cyrillic 'a', repeated on one line
-    (tmp_path / "evil.py").write_text(f"x = '{line}'\n")
+    (tmp_path / "evil.py").write_text(f"x = '{line}'\n", encoding="utf-8")
     started = time.time()
     findings = check_source_integrity(tmp_path)["findings"]
     assert time.time() - started < 15

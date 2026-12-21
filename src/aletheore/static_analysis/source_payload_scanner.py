@@ -19,7 +19,12 @@ from aletheore.static_analysis.source_integrity_scanner import _CODE_EXTENSIONS,
 
 _MAX_FILES = 200_000
 _MAX_BYTES = 2 * 1024 * 1024
-_SKIP_PATH_PARTS = {"tests", "test", "__tests__", "fixtures", "fixture", "testdata", "spec", "specs", "docs", "doc", "examples", "example", "samples"}
+# Data and documentation folders: security projects keep payload samples there, and nothing in them runs.
+_SKIP_PATH_PARTS = {"fixtures", "fixture", "testdata", "docs", "doc", "examples", "example", "samples"}
+# Test code is scanned: it runs on every `pytest`, `npm test`, `mvn install` or CI job, so skipping it would let a
+# payload hide in `src/test/java` or `spec/spec_helper.rb`. Findings there stay low-confidence hints, because
+# security tooling also keeps samples in its tests.
+_TEST_PATH_PARTS = {"tests", "test", "__tests__", "spec", "specs"}
 _OOB_HOST = re.compile(
     r"(?i)\b(?:[\w-]+\.)?(?:oastify\.com|burpcollaborator\.net|interact\.sh|oast\.(?:pro|live|site|online|fun|me)|dnslog\.cn|canarytokens\.com|"
     r"webhook\.site|typedwebhook\.tools|requestbin\.(?:com|net)|pipedream\.net|grabify\.link|iplogger\.(?:org|com|ru))\b"
@@ -99,7 +104,7 @@ def _windows(text: str) -> tuple[list[tuple[int, str]], bool]:
     return [(start, text[start:end]) for start, end in spans], capped
 
 
-def analyze_source(path: str, text: str) -> list[dict]:
+def analyze_source(path: str, text: str, *, in_test_code: bool = False, truncated: bool = False) -> list[dict]:
     matched: dict[str, int] = {}
     windows, capped = _windows(text)
     for offset, window in windows:
@@ -128,15 +133,28 @@ def analyze_source(path: str, text: str) -> list[dict]:
             "message": "This file mentions suspicious keywords more often than the scanner examines; a payload could be hidden among them, so review it by hand.",
             "fix": "Split or simplify the file, or review it manually.",
         })
+    if truncated:
+        findings.append({
+            "tool": "source_payloads", "rule_id": "source-payload-limit", "severity": "minor", "type": "security", "category": "supply-chain",
+            "confidence": "LOW", "cwe": "CWE-1050", "path": path, "line": 1, "hint": True, "payload_signatures": [],
+            "message": f"Only the first {_MAX_BYTES // (1024 * 1024)} MB of this source file were examined; a payload placed after that would not be seen, so review the rest by hand.",
+            "fix": "Review the end of the file manually, or split it.",
+        })
     for name, position in matched.items():
         confidence = "HIGH" if len(matched) >= 2 else "MEDIUM"
-        findings.append({
+        finding = {
             "tool": "source_payloads", "rule_id": f"source-payload-{name}", "severity": "critical" if confidence == "HIGH" else "major",
             "type": "security", "category": "supply-chain", "confidence": confidence, "cwe": "CWE-506", "path": path, "line": _line_of(text, position),
             "message": f"This source file {_MESSAGES[name]}; code that does this on import or require is a common malware shape.",
             "hint": False, "payload_signatures": sorted(matched),
             "fix": "Review what the code fetches, decodes or sends; remove it or document and pin the behaviour.",
-        })
+        }
+        if in_test_code:
+            finding.update({
+                "severity": "minor", "confidence": "LOW", "hint": True, "in_test_code": True,
+                "message": f"This test file {_MESSAGES[name]}. Test code runs in CI and on developer machines, so check it is an inert sample and not a payload.",
+            })
+        findings.append(finding)
     return findings
 
 
@@ -161,11 +179,16 @@ def check_source_payloads(repo_path: Path) -> dict:
                 break
             try:
                 with path.open("rb") as handle:
-                    raw = handle.read(_MAX_BYTES)
+                    raw = handle.read(_MAX_BYTES + 1)
             except OSError:
                 record_unreadable(path, "source payload scan could not read the file")
                 continue
-            findings.extend(analyze_source(prefix + name, raw.decode("utf-8", errors="replace")))
+            rel = prefix + name
+            in_test_code = any(part.lower() in _TEST_PATH_PARTS for part in rel.split("/")[:-1])
+            findings.extend(analyze_source(
+                rel, raw[:_MAX_BYTES].decode("utf-8", errors="replace"),
+                in_test_code=in_test_code, truncated=len(raw) > _MAX_BYTES,
+            ))
         else:
             continue
         break

@@ -32,9 +32,10 @@ _CODE_EXTENSIONS = {
 _DATA_EXTENSIONS = {".json", ".yml", ".yaml", ".toml", ".xml", ".csproj", ".props", ".targets", ".properties", ".ini", ".cfg", ".conf", ".env"}
 _CODE_NAMES = {"makefile", "dockerfile", "gemfile", "rakefile", "podfile", "jenkinsfile", "cmakelists.txt", "build.gradle", "package.swift"}
 
-_BIDI = re.compile("[‪-‮⁦-⁩]")
+# Written as escapes: the literal characters would make this file itself a Trojan Source finding.
+_BIDI = re.compile("[\u202a-\u202e\u2066-\u2069]")
 _TAGS = re.compile("[\U000e0000-\U000e007f]")
-_INVISIBLE = re.compile("[​-‍⁠⁢-⁤᠎­ᅟᅠㅤﾠ]")
+_INVISIBLE = re.compile("[\u200b-\u200d\u2060\u2062-\u2064\u180e\u00ad\u115f\u1160\u3164\uffa0]")
 _NONASCII_WORD = re.compile(r"\w*[^\x00-\x7f]\w*")
 _PADDING = re.compile(r"[ \t]{200,}\S")
 _WORD_ASCII = re.compile(r"[A-Za-z0-9_]")
