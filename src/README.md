@@ -985,6 +985,91 @@ A diff is mapped onto the scanned symbols only when the scan is of the code the 
 at scan time, ends at). Otherwise only the files are listed and the answer says to run `aletheore scan` first. The scan records the
 commit it describes and whether the working tree was dirty (evidence 0.11.0) for this.
 
+### `aletheore explain <symbol> [path] [--json]`
+
+What a symbol is, who calls it, what it calls, the tests that reach it within two calls, and its file's churn and owners.
+Each edge shows its confidence. All three graph commands in this group read only the code graph index,
+`.aletheore/graph.db`, which `aletheore scan` writes; without it they print `error: no code graph index; run 'aletheore scan'
+first` and exit 1. A symbol is a name, `FILE:NAME`, `Class.method` or a full `path::name` id; an unknown one prints
+`error: no symbol matches 'Nope'` and exits 1. `ALETHEORE_NO_CODE_GRAPH_READS=1` makes the commands that can also answer
+from `air.json` (`usages`, `dependents`, `tests-for`, `impact`) ignore the index; it does not change these three, which have
+no other source. `--path` is an alias for the repository path argument.
+
+```bash
+aletheore explain cart_total
+```
+
+```text
+shop/cart.py::cart_total  (function, shop/cart.py:4-5, public)
+
+Callers (1: 1 resolved):
+  shop/checkout.py::checkout  [resolved]  line 5
+
+Callees (2: 2 resolved):
+  shop/prices.py::add_tax  [resolved]  line 5
+  shop/prices.py::SalePrice  [resolved]  line 5
+
+Tests reaching it: tests/test_checkout.py
+File churn: 1 changes; owners: t@example.com
+```
+
+- **`--json`** prints one object: `symbol`, `callers` and `callees` (each with `total`, `by_confidence`, `rows` and
+  `left_out`), `tests`, `signals` (churn and owners), `facts`, `note`, and `referenced_by` and `references`.
+
+### `aletheore path <source> <target> [repo_path] [--any-direction] [--max-hops N] [--references] [--json]`
+
+The chain of calls from one symbol to another, with each hop's confidence and call site, and the weakest hop. It reads the
+same code graph index (`.aletheore/graph.db`) as `explain` above.
+
+```bash
+aletheore path checkout add_tax
+```
+
+```text
+shop/checkout.py::checkout -> shop/prices.py::add_tax: 2 call(s)
+  shop/checkout.py::checkout -> shop/cart.py::cart_total  [resolved]  shop/checkout.py:5
+  shop/cart.py::cart_total -> shop/prices.py::add_tax  [resolved]  shop/cart.py:5
+Weakest hop: shop/checkout.py::checkout -> shop/cart.py::cart_total [resolved] at shop/checkout.py:5
+```
+
+- Calls are followed from caller to callee, so swapping the two finds nothing: `No path from ... within 12 calls`. That is
+  an answer, not an error: exit code 0.
+- **`--any-direction`** also walks calls backwards: it shows the two are related, not that one calls the other.
+- **`--max-hops N`** (default 12): longest chain to look for.
+- **`--references`** also steps through references: base classes, type annotations and functions handed on as values.
+  Example: `aletheore path cart_total Price` finds no path, but with `--references` it goes through `SalePrice`, which
+  inherits from `Price`, and that hop is marked `[resolved inherits]`.
+- **`--json`** prints one object with `found`, `src`, `dst`, `hops` (each with `src`, `dst`, `kind`, `confidence`, `path`,
+  `line`), `weakest` and `searched` (edges searched).
+
+### `aletheore neighbors <symbol> [path] [--depth N] [--up | --down] [--references] [--json]`
+
+The symbols within a few calls of one symbol, grouped by distance. It reads the same code graph index
+(`.aletheore/graph.db`) as `explain` above.
+
+```bash
+aletheore neighbors cart_total
+```
+
+```text
+shop/cart.py::cart_total: both, depth 2
+
+Depth 1 (3):
+  shop/checkout.py::checkout  [resolved]
+  shop/prices.py::SalePrice  [resolved]
+  shop/prices.py::add_tax  [resolved]
+
+Depth 2 (1):
+  tests/test_checkout.py::test_checkout  [resolved]
+```
+
+- **`--depth N`** (default 2): how many calls out to look.
+- **`--up`** only callers, **`--down`** only callees. Default is both.
+- **`--references`** also follows references (same meaning as in `path`), so a base class such as `Price` appears next to
+  `SalePrice`.
+- **`--json`** prints one object with `symbol`, `direction` (`up`, `down` or `both`), `depth` and `levels`; each level has
+  `depth`, `total`, `nodes` (`id` and `confidence`) and `left_out`.
+
 ### `aletheore ingest-traces <files...> [--path <repo>]`
 
 Reads OpenTelemetry traces and records which endpoints and functions real traffic reached, so a question like "is this
