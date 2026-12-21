@@ -241,12 +241,14 @@ def _commands(language: str, files: list[Path], scratch: Path) -> list[tuple[str
             return []
         references = sorted(reference_packs[0].glob("*.dll"))
         response = scratch / "csharp.rsp"
+        # Quoted: the SDK lives under "C:\\Program Files\\dotnet" on Windows, and an unquoted space splits a
+        # reference path in two, so csc failed on missing metadata files and never reached the sources.
         response.write_text(
             "\n".join([
                 "/noconfig", "/nostdlib", "/warn:4", "/target:library",
-                f"/out:{scratch / 'csharp.dll'}",
-                *[f"/reference:{reference}" for reference in references],
-                *paths,
+                f'/out:"{scratch / "csharp.dll"}"',
+                *[f'/reference:"{reference}"' for reference in references],
+                *[f'"{path}"' for path in paths],
             ]),
             encoding="utf-8",
         )
