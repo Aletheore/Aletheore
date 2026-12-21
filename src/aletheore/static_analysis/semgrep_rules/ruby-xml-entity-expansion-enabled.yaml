@@ -15,3 +15,5 @@ rules:
     pattern-either:
       - pattern: Nokogiri::XML::ParseOptions::NOENT
       - pattern: Nokogiri::XML::ParseOptions::DTDLOAD
+      - pattern: Nokogiri::XML::ParseOptions::DTDATTR
+      - pattern: Nokogiri::XML::ParseOptions::DTDVALID

@@ -4053,3 +4053,11 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 - The combined-catalog positive and safe-control replay passed (**1 passed,
   12 deselected**, 27.73 seconds). The rule remains a configuration signal; it
   does not prove that a particular parser receives attacker-controlled XML.
+
+### Ruby Nokogiri external DTD loading (2026-12-21)
+
+- Extended the Ruby XML rule to report Nokogiri `DTDATTR` and `DTDVALID` parse
+  options alongside `NOENT` and `DTDLOAD`, which enable external DTD loading or
+  entity substitution. Added marked positive cases for all four settings and a
+  quiet `STRICT` control. This is a parse-option configuration signal, not proof
+  that the parsed XML is attacker controlled.
