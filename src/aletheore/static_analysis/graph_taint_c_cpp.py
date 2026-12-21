@@ -600,11 +600,14 @@ def _unconditional_top_level_calls(function: dict) -> tuple:
     return tuple(calls)
 
 
+_FreeParameterSummary = tuple[tuple[int, ...], tuple[int, ...], tuple[int, ...]]
+
+
 def _direct_free_parameter_summary(
     function: dict,
     resolved_callees_by_call: dict[int, dict] | None = None,
-    known_summaries: dict[tuple[str, str], tuple[tuple[int, ...], tuple[int, ...]]] | None = None,
-) -> tuple[tuple[int, ...], tuple[int, ...]]:
+    known_summaries: dict[tuple[str, str], _FreeParameterSummary] | None = None,
+) -> _FreeParameterSummary:
     """Summarize formal raw pointers or unique_ptr references released by a helper.
 
     Direct frees and unique_ptr resets must be unconditional top-level
@@ -615,7 +618,7 @@ def _direct_free_parameter_summary(
     parameters = _function_parameters(function["node"], function["source"])
     body = function["node"].child_by_field_name("body")
     if body is None:
-        return (), ()
+        return (), (), ()
     events: list[tuple[int, str, int]] = []
     unconditional_calls = _unconditional_top_level_calls(function)
     unconditional_call_ids = {call.id for call in unconditional_calls}
@@ -631,10 +634,19 @@ def _direct_free_parameter_summary(
     for call in unconditional_calls:
         name, receiver = _c_call_parts(call, function["source"])
         pointer = _decl_identifier(receiver) if receiver is not None else None
-        if name == "reset" and not _arguments(call) and pointer is not None:
+        args = _arguments(call)
+        if name == "reset" and pointer is not None:
             parameter_name = _text(function["source"], pointer)
             if parameter_name in _unique_ptr_reference_names(function) and parameter_name in parameters:
-                events.append((call.end_byte, "free", parameters.index(parameter_name)))
+                null_reset = not args or (
+                    len(args) == 1 and _text(function["source"], args[0]).strip() in {"nullptr", "NULL", "0"}
+                )
+                fresh_reset = len(args) == 1 and args[0].type == "new_expression"
+                if null_reset or fresh_reset:
+                    index = parameters.index(parameter_name)
+                    events.append((call.end_byte, "free", index))
+                    if fresh_reset:
+                        events.append((call.end_byte, "replace", index))
     for call in function["calls"]:
         if call.id not in unconditional_call_ids:
             continue
@@ -643,7 +655,7 @@ def _direct_free_parameter_summary(
         if summary is None:
             continue
         args = _arguments(call)
-        child_freed, child_used_before_free = summary
+        child_freed, child_used_before_free, child_replaced = summary
         for child_index in child_used_before_free:
             if child_index < len(args) and args[child_index].type == "identifier":
                 name = _text(function["source"], args[child_index])
@@ -653,7 +665,10 @@ def _direct_free_parameter_summary(
             if child_index < len(args) and args[child_index].type == "identifier":
                 name = _text(function["source"], args[child_index])
                 if name in parameters:
-                    events.append((call.end_byte, "free", parameters.index(name)))
+                    index = parameters.index(name)
+                    events.append((call.end_byte, "free", index))
+                    if child_index in child_replaced:
+                        events.append((call.end_byte, "replace", index))
     for node in _walk(body):
         if node.type not in {"pointer_expression", "subscript_expression", "field_expression"}:
             continue
@@ -669,6 +684,7 @@ def _direct_free_parameter_summary(
                 events.append((node.start_byte, "use", index))
     freed: list[int] = []
     used_before_free: list[int] = []
+    replaced: list[int] = []
     for index, parameter in enumerate(parameters):
         frees = [position for position, kind, event_index in events if kind == "free" and event_index == index]
         if not frees:
@@ -679,7 +695,14 @@ def _direct_free_parameter_summary(
         freed.append(index)
         if any(position < first_free and kind == "use" and event_index == index for position, kind, event_index in events):
             used_before_free.append(index)
-    return tuple(freed), tuple(used_before_free)
+        final_event = max(
+            ((position, kind) for position, kind, event_index in events
+             if kind in {"free", "replace"} and event_index == index),
+            default=(first_free, "free"),
+        )
+        if final_event[1] == "replace":
+            replaced.append(index)
+    return tuple(freed), tuple(used_before_free), tuple(replaced)
 
 
 def _unique_ptr_names(function: dict) -> set[str]:
@@ -730,7 +753,7 @@ def _use_after_free_candidate(
     function: dict,
     local_definitions_by_name: dict | None = None,
     resolved_callees_by_call: dict[int, dict] | None = None,
-    free_summaries: dict[tuple[str, str], tuple[tuple[int, ...], tuple[int, ...]]] | None = None,
+    free_summaries: dict[tuple[str, str], _FreeParameterSummary] | None = None,
 ) -> dict | None:
     body = function["node"].child_by_field_name("body")
     if body is None:
@@ -781,7 +804,7 @@ def _use_after_free_candidate(
             target = definitions[0] if len(definitions) == 1 else None
         summary = (free_summaries or {}).get((target["path"], target["name"])) if target else None
         if summary is not None:
-            freed_parameters, used_parameters = summary
+            freed_parameters, used_parameters, replaced_parameters = summary
             for index in used_parameters:
                 if index < len(args):
                     pointer = _decl_identifier(args[index])
@@ -791,7 +814,10 @@ def _use_after_free_candidate(
                 if index < len(args):
                     pointer = _decl_identifier(args[index])
                     if pointer is not None:
-                        events.append((call.end_byte, "free", _text(function["source"], pointer), call))
+                        pointer_name = _text(function["source"], pointer)
+                        events.append((call.end_byte, "free", pointer_name, call))
+                        if index in replaced_parameters:
+                            events.append((call.end_byte, "assign", pointer_name, call))
         if name in {"free", "cfree"} and args:
             pointer = _decl_identifier(args[0])
             if pointer is not None:
@@ -1665,7 +1691,7 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
         call = _edge_call(caller, edge)
         if call is not None:
             resolved_callees_by_call.setdefault((caller["path"], caller["name"]), {})[call.start_byte] = target
-    free_summaries: dict[tuple[str, str], tuple[tuple[int, ...], tuple[int, ...]]] = {}
+    free_summaries: dict[tuple[str, str], _FreeParameterSummary] = {}
     for _ in range(len(unique) + 1):
         changed = False
         for key, function in unique.items():

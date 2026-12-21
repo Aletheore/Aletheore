@@ -5778,12 +5778,20 @@ def test_cpp_graph_use_after_unique_ptr_reset_follows_resolved_reference_helper(
         "#include <memory>\n"
         "void reset_value(std::unique_ptr<int>& value);\n"
         "void wrapper(std::unique_ptr<int>& value);\n"
+        "void replace_value(std::unique_ptr<int>& value);\n"
+        "void replace_wrapper(std::unique_ptr<int>& value);\n"
         "int unsafe(std::unique_ptr<int> value) { int *raw = value.get(); reset_value(value); return *raw; }\n"
         "int unsafe_wrapped(std::unique_ptr<int> value) { int *raw = value.get(); wrapper(value); return *raw; }\n"
+        "int unsafe_replaced(std::unique_ptr<int> value) { int *raw = value.get(); replace_value(value); return *raw; }\n"
+        "int safe_replaced(std::unique_ptr<int> value) { replace_value(value); return *value; }\n"
+        "int unsafe_replaced_wrapped(std::unique_ptr<int> value) { int *raw = value.get(); replace_wrapper(value); return *raw; }\n"
+        "int safe_replaced_wrapped(std::unique_ptr<int> value) { replace_wrapper(value); return *value; }\n"
         "int safe(std::unique_ptr<int> value) { reset_value(value); value = std::make_unique<int>(1); return *value; }\n",
         "#include <memory>\n"
         "void reset_value(std::unique_ptr<int>& value) { value.reset(); }\n"
-        "void wrapper(std::unique_ptr<int>& value) { reset_value(value); }\n",
+        "void wrapper(std::unique_ptr<int>& value) { reset_value(value); }\n"
+        "void replace_value(std::unique_ptr<int>& value) { value.reset(new int(2)); }\n"
+        "void replace_wrapper(std::unique_ptr<int>& value) { replace_value(value); }\n",
     )
 
     findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
@@ -5791,7 +5799,7 @@ def test_cpp_graph_use_after_unique_ptr_reset_follows_resolved_reference_helper(
     assert skipped == []
     uaf = [finding for finding in findings if finding["rule_id"] == "c-cpp-graph-use-after-free"]
     assert [(finding["path"], finding["line"]) for finding in uaf] == [
-        ("main.cpp", 4), ("main.cpp", 5),
+        ("main.cpp", 6), ("main.cpp", 7), ("main.cpp", 8), ("main.cpp", 10),
     ]
 
 

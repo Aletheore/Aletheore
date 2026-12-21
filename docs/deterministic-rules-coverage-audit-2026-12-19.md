@@ -4171,8 +4171,10 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 - Resolved unconditional helper calls now carry the reset summary through a
   reference parameter, including one wrapper layer. Tests cover direct reset
   dereference, stale `.get()` aliases, local and parameter declarations,
-  helper/wrapper resets, and reassignment to a fresh allocation. Shared-pointer
-  ownership, moved unique_ptr values, and dynamic aliases remain unresolved.
+  helper/wrapper null and fresh-allocation resets, and reassignment to a fresh
+  allocation. A reset with a new allocation retires the caller's old raw
+  aliases and keeps the owner live. Shared-pointer ownership, moved unique_ptr
+  values, and dynamic aliases remain unresolved.
   The complete graph-taint suite passes (**367 passed**); Ruff and
   `git diff --check` pass.
 
