@@ -3090,5 +3090,9 @@ All native graph-taint language passes now read analyzable source files without
 a per-file byte cap, including C/C++. A Python regression fixture larger than
 the former 2 MiB limit still produces its cross-file SQL candidate. File-count,
 AST-node, call-edge, and flow-state budgets remain explicit and report skips.
-The complete graph-taint suite passes (**212 passed**); Ruff and
+The complete graph-taint suite passes (**217 passed**); Ruff and
 `git diff --check` pass.
+
+The C graph suite also has positive cross-file source cases for `read`,
+`recv`, `fgets`, and `fread` flowing into `strcpy`, plus a no-external-input
+control.

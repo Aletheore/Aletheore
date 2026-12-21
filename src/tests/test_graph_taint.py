@@ -3533,6 +3533,41 @@ def test_c_cpp_memory_candidates_are_emitted_without_route_endpoints(tmp_path):
     assert result["dataflow_paths"][0]["category"] == "request-input-to-buffer"
 
 
+@pytest.mark.parametrize("reader", [
+    'read(0, input, sizeof input);',
+    'recv(0, input, sizeof input, 0);',
+    'fgets(input, sizeof input, stdin);',
+    'fread(input, 1, sizeof input, stdin);',
+])
+def test_c_graph_memory_taint_follows_stream_input_across_resolved_call(reader, tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        f'#include <stdio.h>\n#include <string.h>\n#include <sys/types.h>\n#include <sys/socket.h>\n#include <unistd.h>\nvoid copy(const char *);\nint main() {{ char input[64]; {reader} copy(input); return 0; }}\n',
+        'void copy(const char *value) { char output[8]; strcpy(output, value); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "c-cpp-graph-untrusted-buffer-operation"]
+    assert finding["cwe"] == ["CWE-120"]
+    assert finding["flow_source"] == {"file": "main.c", "line": 7}
+    assert finding["path"] == "helper.c" and finding["line"] == 1
+
+
+def test_c_graph_memory_taint_keeps_local_constant_buffer_copy_quiet(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <string.h>\nint main() { char output[8]; strcpy(output, "fixed"); return 0; }\n',
+        "void unused(void) {}\n",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    assert findings == []
+    assert skipped == []
+
+
 def test_c_graph_memory_candidates_detect_use_after_free_string_read(tmp_path):
     repo = _c_repo(
         tmp_path, ".c",
