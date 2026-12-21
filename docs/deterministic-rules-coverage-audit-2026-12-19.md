@@ -3259,3 +3259,16 @@ symbol or prove that a reachable package call triggers it.
   passed (**227 passed**); Ruff and `git diff --check`
   passed. This is development fixture evidence, not held-out precision; custom
   XPath wrappers and expression-construction aliases remain outside the model.
+
+### Aletheore-native Python cross-file open redirect (2026-12-21)
+
+- The Python graph-taint pass now follows request-derived route input across
+  resolved helper calls into `redirect`, `HttpResponseRedirect`, and
+  `RedirectResponse` destinations. Findings carry CWE-601 and the CLI
+  `request-input-to-open-redirect` flow category. Semgrep's existing rules
+  remain active for single-file syntax forms and additional framework idioms.
+- Fixtures cover all three sink shapes, a fixed local destination control, and
+  CLI dataflow export. The complete graph-taint module passed (**232 passed**);
+  Ruff and `git diff --check` passed. This is fixture evidence, not held-out
+  precision; custom redirect wrappers, aliases, and explicit origin-allowlist
+  proofs remain outside this candidate model.

@@ -929,6 +929,42 @@ def test_python_graph_keeps_xpath_variable_binding_quiet(tmp_path):
     assert skipped == []
 
 
+@pytest.mark.parametrize(
+    "sink_call", [
+        "flask.redirect(destination)",
+        "HttpResponseRedirect(destination)",
+        "RedirectResponse(destination)",
+    ],
+)
+def test_python_graph_follows_request_input_to_cross_file_redirect(tmp_path, sink_call):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("next"))\n',
+        f"def run_query(destination):\n    return {sink_call}\n",
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "python-graph-cross-file-open-redirect"
+    assert finding["cwe"] == ["CWE-601"]
+    assert finding["flow_hops"] == [{"file": "app.py", "line": 3, "callee": "run_query"}]
+
+
+def test_python_graph_keeps_fixed_local_redirect_quiet(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("next"))\n',
+        'def run_query(destination):\n    return redirect("/dashboard")\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert findings == []
+    assert skipped == []
+
+
 def test_python_graph_keeps_html_escaped_value_quiet_at_unsafe_html_marker(tmp_path):
     repo = _repo(
         tmp_path,
@@ -979,6 +1015,26 @@ def test_python_graph_xpath_is_integrated_into_cli_dataflow_paths(tmp_path):
     assert finding["cwe"] == ["CWE-643"]
     path, = evidence["dataflow_paths"]
     assert path["category"] == "request-input-to-xpath-injection"
+
+
+def test_python_graph_open_redirect_is_integrated_into_cli_dataflow_paths(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'from db import run_redirect\ndef handler(request):\n    run_redirect(request.args.get("next"))\n',
+        'def run_redirect(destination):\n    return flask.redirect(destination)\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, _route(), repo, build_call_graph(repo),
+    )
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "python-graph-cross-file-open-redirect"
+    assert finding["cwe"] == ["CWE-601"]
+    path, = evidence["dataflow_paths"]
+    assert path["category"] == "request-input-to-open-redirect"
 
 
 def test_javascript_graph_taint_seeds_express_path_parameter_handler_argument(tmp_path):
