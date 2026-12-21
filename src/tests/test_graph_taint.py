@@ -5151,6 +5151,76 @@ def test_c_graph_memory_taint_keeps_local_constant_buffer_copy_quiet(tmp_path):
     assert skipped == []
 
 
+@pytest.mark.parametrize(
+    ("suffix", "language", "copy_name", "header"),
+    [
+        (".c", "c", "strcpy", "#include <string.h>\n"),
+        (".cpp", "cpp", "std::strcpy", "#include <cstring>\n"),
+    ],
+)
+def test_c_cpp_graph_proves_constant_string_exceeds_fixed_array_capacity(
+    suffix, language, copy_name, header, tmp_path
+):
+    repo = _c_repo(
+        tmp_path,
+        suffix,
+        header
+        + f'''int main() {{
+  char too_small[10];
+  {copy_name}(too_small, "Is_this_too_long_for_this_array_buffer?");
+  char exact[6];
+  {copy_name}(exact, "12345");
+  char roomy[64];
+  {copy_name}(roomy, "Is_this_too_long_for_this_array_buffer?");
+  return 0;
+}}
+void unknown_capacity(char *destination) {{
+  {copy_name}(destination, "Is_this_too_long_for_this_array_buffer?");
+}}
+''',
+        "void unused(void) {}\n",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert skipped == []
+    finding, = [
+        item for item in findings
+        if item["rule_id"] == "c-cpp-graph-constant-buffer-overflow"
+    ]
+    assert finding["path"] == f"main{suffix}"
+    assert finding["line"] == 4
+    assert finding["confidence"] == "HIGH"
+    assert finding["hint"] is False
+    assert finding["proof"] == {
+        "destination": "too_small",
+        "capacity_bytes": 10,
+        "literal_bytes_with_terminator": 40,
+    }
+
+    semgrep_finding = {
+        "tool": "semgrep",
+        "rule_id": "c-memory-unsafe-copy-taint",
+        "severity": "warning",
+        "type": "vulnerability",
+        "category": "security",
+        "cwe": ["CWE-120"],
+        "path": f"main{suffix}",
+        "line": 4,
+        "message": "A copied string may exceed its destination.",
+    }
+    evidence = {"findings": [semgrep_finding], "dataflow_paths": [], "tools_skipped": []}
+    annotate_route_reachable_findings(evidence, [], [], repo, build_call_graph(repo, [language]))
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "c-memory-unsafe-copy-taint"
+    assert finding["also_matched_by"] == ["c-cpp-graph-constant-buffer-overflow"]
+    assert finding["corroborating_evidence"][0]["proof"]["capacity_bytes"] == 10
+    assert finding["confidence"] == "HIGH"
+    assert finding["hint"] is False
+    assert "exceeds the fixed local array capacity" in finding["confidence_basis"]
+    assert evidence["dataflow_paths"][0]["category"] == "constant-to-buffer-copy"
+
+
 def test_c_graph_memory_candidates_detect_use_after_free_string_read(tmp_path):
     repo = _c_repo(
         tmp_path, ".c",

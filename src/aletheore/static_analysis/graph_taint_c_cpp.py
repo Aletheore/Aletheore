@@ -610,6 +610,88 @@ def _walk_c_scope(node):
         stack.extend(reversed(current.named_children))
 
 
+def _constant_string_copy_overflows(function: dict) -> list[dict]:
+    """Prove a direct strcpy into a local char array is too small for an ASCII literal."""
+    body = function["node"].child_by_field_name("body")
+    if body is None:
+        return []
+
+    capacities: dict[str, set[int]] = {}
+    for node in _walk_c_scope(body):
+        if node.type != "array_declarator":
+            continue
+        declarator = node.child_by_field_name("declarator")
+        size = node.child_by_field_name("size")
+        if declarator is None or declarator.type != "identifier" or size is None:
+            continue
+        declaration = node.parent
+        while declaration is not None and declaration.type != "declaration":
+            declaration = declaration.parent
+        kind = declaration.child_by_field_name("type") if declaration is not None else None
+        if kind is None or _text(function["source"], kind).strip() != "char":
+            continue
+        size_text = _text(function["source"], size).strip()
+        if not re.fullmatch(r"(?:0[xX][0-9a-fA-F]+|0[0-7]*|[1-9][0-9]*|0)[uUlL]*", size_text):
+            continue
+        digits = re.sub(r"[uUlL]+$", "", size_text)
+        try:
+            capacity = int(digits, 0)
+        except ValueError:
+            continue
+        if capacity > 0:
+            capacities.setdefault(_text(function["source"], declarator), set()).add(capacity)
+
+    findings = []
+    for call in function["calls"]:
+        if _call_name(call, function["source"]) != "strcpy":
+            continue
+        args = _arguments(call)
+        if len(args) != 2 or args[0].type != "identifier" or args[1].type != "string_literal":
+            continue
+        destination = _text(function["source"], args[0])
+        possible_capacities = capacities.get(destination, set())
+        if len(possible_capacities) != 1:
+            continue
+        literal = _text(function["source"], args[1])
+        if len(literal) < 2 or literal[0] != '"' or literal[-1] != '"':
+            continue
+        contents = literal[1:-1]
+        if any(not (0x20 <= ord(char) <= 0x7E) or char in {'"', "\\"} for char in contents):
+            continue
+        required = len(contents.encode("ascii")) + 1
+        capacity = next(iter(possible_capacities))
+        if required <= capacity:
+            continue
+        literal_line = args[1].start_point[0] + 1
+        findings.append({
+            "tool": "aletheore_graph",
+            "rule_id": "c-cpp-graph-constant-buffer-overflow",
+            "rule_name": "A string literal copied into a fixed C/C++ character array exceeds its capacity",
+            "severity": "error",
+            "type": "vulnerability",
+            "category": "security",
+            "cwe": ["CWE-120"],
+            "confidence": "HIGH",
+            "hint": False,
+            "evidence_type": "confirmed_static_overflow",
+            "request_input_flow": False,
+            "path": function["path"],
+            "line": call.start_point[0] + 1,
+            "message": (
+                f"This string literal needs {required} bytes including its terminator, "
+                f"but {destination} has a fixed capacity of {capacity} bytes."
+            ),
+            "proof": {
+                "destination": destination,
+                "capacity_bytes": capacity,
+                "literal_bytes_with_terminator": required,
+            },
+            "flow_source": {"file": function["path"], "line": literal_line},
+            "flow_hops": [],
+        })
+    return findings
+
+
 def _is_compound(node, source: bytes) -> bool:
     if node.type != "assignment_expression":
         return False
@@ -1008,6 +1090,7 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
         candidate = _use_after_free_candidate(function)
         if candidate is not None:
             findings.append(candidate)
+        findings.extend(_constant_string_copy_overflows(function))
     for (path, _name), roots in unique.items():
         root = roots
         seeds, source_line = _source_buffers(root)

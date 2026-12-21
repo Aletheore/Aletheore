@@ -3848,11 +3848,16 @@ symbol or prove that a reachable package call triggers it.
   positive/safe-control gate passed (**1 passed in 69.05 seconds**); Ruff and
   `git diff --check` passed.
 - The current catalog contains 478 rules. CASTLE observations prompted this
-  targeted gap closure. On the pinned ten-case CWE-787 slice, the unbounded
-  input and unsafe-copy rules together report 4 TP, 0 FP, 2 FN, and 4 TN (100%
-  precision, 66.7% recall). They detect the environment-to-`strcpy` case in
-  addition to three unbounded scanf cases; the misses are an overlong literal
-  copy and an array-length calculation bug. This corpus was inspected during
-  development and is not held-out; this narrow score is not broad C/C++ memory
-  safety recall. Checksums and reproduction details are in
+  targeted gap closure. Aletheore's C/C++ graph now proves direct ASCII string
+  literal copies that exceed an unambiguous local `char` array capacity. It
+  skips escaped/non-ASCII literals, unknown capacities, and ambiguous local
+  declarations; an exact-fit copy remains quiet. Exact same-sink/CWE Semgrep
+  overlaps retain the primary rule row and carry the graph capacity proof as
+  corroborating evidence, promoting that row to HIGH confidence. On the
+  pinned ten-case CWE-787 slice, the Semgrep input/copy rules plus this graph
+  proof reports 5 TP, 0 FP, 1 FN, and 4 TN (100% precision, 83.3% recall). The
+  graph adds the statically provable oversized-literal case; the one remaining
+  miss is an array-length calculation bug. This corpus was inspected during
+  development and is not held-out; this narrow score is not broad C/C++ memory-safety
+  recall. Checksums and reproduction details are in
   `benchmarks/deterministic-sast-corpora/CASTLE_CWE787_2026-12-21.md`.
