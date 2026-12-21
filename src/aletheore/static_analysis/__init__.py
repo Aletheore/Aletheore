@@ -431,7 +431,7 @@ def annotate_route_reachable_findings(
                     "source": finding["flow_source"], "hops": finding["flow_hops"],
                     "sink": {"file": finding["path"], "line": finding["line"]},
                     "evidence_type": finding["evidence_type"],
-                } for finding in memory_candidates)
+                } for finding in memory_candidates if "flow_source" in finding and "flow_hops" in finding)
             refresh_finding_summary(static_analysis)
         if memory_skips:
             skipped = static_analysis.setdefault("tools_skipped", [])

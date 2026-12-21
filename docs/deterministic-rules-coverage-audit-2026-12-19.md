@@ -4113,3 +4113,20 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   coverage remains open until the rule can distinguish SQL text from bind
   arguments. Native graph/model tests pass (**410 passed**) and the complete
   deterministic rule suite passes (**13 passed**).
+
+### C/C++ helper counts divided by a mismatched element type (2026-12-21)
+
+- The native graph now reports a LOW-confidence INFO hint when a resolved helper
+  starts a loop index at zero, increments it by one, and writes
+  `pointer[index]` while it is bounded by its count parameter. The caller must
+  pass `sizeof(array) / sizeof(lower-ranked-floating-type)` for an array that
+  matches the helper's pointer element type. This catches the remaining CASTLE
+  CWE-787 length-calculation shape without promoting it to a proven overflow:
+  C implementations may give the two floating types equal sizes.
+- Cross-file C and C++ regressions cover the mismatched divisor, an exact
+  matching-type control, and a wider divisor that under-counts rather than
+  over-counts. The detector retains the source file and line and marks the
+  finding as a hint with `portable_size_order_proven: false`. This
+  surfaces in CLI findings without inventing a request-to-sink dataflow path.
+  This closes one narrowly modeled development-corpus gap; it is not broad
+  array-bounds or held-out memory-safety coverage.

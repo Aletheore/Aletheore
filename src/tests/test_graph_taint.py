@@ -5351,6 +5351,55 @@ def test_c_graph_memory_taint_keeps_local_constant_buffer_copy_quiet(tmp_path):
     assert skipped == []
 
 
+@pytest.mark.parametrize(("suffix", "language"), [(".c", "c"), (".cpp", "cpp")])
+def test_c_cpp_graph_flags_helper_count_divided_by_wrong_element_type_as_hint(suffix, language, tmp_path):
+    repo = _c_repo(
+        tmp_path,
+        suffix,
+        """int main(void) {
+    double vulnerable[200];
+    fillArray(vulnerable, sizeof(vulnerable) / sizeof(float));
+    double correctly_counted[200];
+    fillArray(correctly_counted, sizeof(correctly_counted) / sizeof(double));
+    double under_counted[200];
+    fillArray(under_counted, sizeof(under_counted) / sizeof(long double));
+    return 0;
+}
+""",
+        """void fillArray(double *arr, int n) {
+    for (int i = 0; i < n; ++i) {
+        arr[i] = 1.0;
+    }
+}
+""",
+    )
+
+    graph = build_call_graph(repo, [language])
+    findings, skipped = find_c_cpp_memory_candidates(repo, graph)
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "c-cpp-graph-array-element-count-mismatch"]
+    assert finding["path"] == f"main{suffix}"
+    assert finding["line"] == 3
+    assert finding["confidence"] == "LOW"
+    assert finding["severity"] == "info"
+    assert finding["hint"] is True
+    assert finding["proof"]["array_element_type"] == "double"
+    assert finding["proof"]["count_divisor_type"] == "float"
+    assert finding["proof"]["portable_size_order_proven"] is False
+
+    result = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    annotate_route_reachable_findings(result, [], [], repo, graph)
+    surfaced, = [
+        item for item in result["findings"]
+        if item["rule_id"] == "c-cpp-graph-array-element-count-mismatch"
+    ]
+    assert surfaced["hint"] is True
+    assert "sizeof(float)" in surfaced["message"]
+    assert result["tier_counts"]["INFO"] == 1
+    assert result["dataflow_paths"] == []
+
+
 @pytest.mark.parametrize(
     ("suffix", "language", "copy_name", "header"),
     [

@@ -938,6 +938,145 @@ def _constant_string_copy_overflows(function: dict) -> list[dict]:
     return findings
 
 
+def _sizeof_element_count_mismatch(caller: dict, call, callee: dict) -> dict | None:
+    """Flag a helper count derived from the wrong floating element type.
+
+    This is deliberately a hint: C implementations may give ``float`` and
+    ``double`` equal storage sizes. The common larger-double ABI makes the
+    mismatch an over-count, so report the source-level defect without claiming
+    a portable proof of an out-of-bounds write.
+    """
+    args = _arguments(call)
+    target_params = _function_parameters(callee["node"], callee["source"])
+    if len(args) < 2 or len(target_params) < 2:
+        return None
+
+    # The helper must write pointer[index] while its loop is bounded by the
+    # second parameter. Restrict the signal to a direct for-loop and a simple
+    # indexed assignment so a helper that merely forwards the count is quiet.
+    body = callee["node"].child_by_field_name("body")
+    if body is None:
+        return None
+    destination_param, count_param = target_params[:2]
+    indexed_write = False
+    for loop in _walk_c_scope(body):
+        if loop.type != "for_statement":
+            continue
+        condition = loop.child_by_field_name("condition")
+        initializer = loop.child_by_field_name("initializer")
+        update = loop.child_by_field_name("update")
+        loop_body = loop.child_by_field_name("body")
+        if condition is None or initializer is None or update is None or loop_body is None:
+            continue
+        condition_text = _text(callee["source"], condition)
+        condition_match = re.fullmatch(
+            rf"\s*([A-Za-z_]\w*)\s*(<|<=)\s*{re.escape(count_param)}\s*", condition_text,
+        )
+        if condition_match is None:
+            continue
+        index = condition_match.group(1)
+        initializer_text = _text(callee["source"], initializer).rstrip("; \t\r\n")
+        update_text = _text(callee["source"], update).strip()
+        if re.fullmatch(rf"(?:(?:int|size_t)\s+)?{re.escape(index)}\s*=\s*0", initializer_text) is None:
+            continue
+        if update_text not in {f"++{index}", f"{index}++", f"{index} += 1", f"{index}+=1"}:
+            continue
+        for assignment in _walk_c_scope(loop_body):
+            if assignment.type != "assignment_expression":
+                continue
+            left = assignment.child_by_field_name("left")
+            if left is None or left.type != "subscript_expression":
+                continue
+            array = left.child_by_field_name("argument")
+            subscript = left.child_by_field_name("index")
+            if subscript is None and len(left.named_children) >= 2:
+                subscript = left.named_children[1]
+            if subscript is not None and subscript.type == "subscript_argument_list":
+                subscript = next(iter(subscript.named_children), None)
+            if (
+                array is not None
+                and _text(callee["source"], array).strip() == destination_param
+                and subscript is not None
+                and _text(callee["source"], subscript).strip() == index
+            ):
+                indexed_write = True
+                break
+        if indexed_write:
+            break
+    if not indexed_write:
+        return None
+
+    parameter_declarator = _function_declarator(callee["node"])
+    parameters = parameter_declarator.child_by_field_name("parameters") if parameter_declarator is not None else None
+    destination_decl = next(
+        (item for item in parameters.named_children if item.type == "parameter_declaration"
+         and (_decl_identifier(item.child_by_field_name("declarator")) is not None)
+         and _text(callee["source"], _decl_identifier(item.child_by_field_name("declarator"))) == destination_param),
+        None,
+    ) if parameters is not None else None
+    destination_type = _text(callee["source"], destination_decl.child_by_field_name("type")).strip() if destination_decl else ""
+    if destination_type not in {"float", "double", "long double"}:
+        return None
+
+    destination_name = _text(caller["source"], args[0]).strip()
+    array_element_types: set[str] = set()
+    for node in _walk_c_scope(caller["node"].child_by_field_name("body")):
+        if node.type != "array_declarator":
+            continue
+        declarator = node.child_by_field_name("declarator")
+        if declarator is None or declarator.type != "identifier" or _text(caller["source"], declarator) != destination_name:
+            continue
+        declaration = node.parent
+        while declaration is not None and declaration.type != "declaration":
+            declaration = declaration.parent
+        kind = declaration.child_by_field_name("type") if declaration is not None else None
+        if kind is not None:
+            array_element_types.add(_text(caller["source"], kind).strip())
+    if array_element_types != {destination_type}:
+        return None
+
+    count_text = _text(caller["source"], args[1]).strip()
+    match = re.fullmatch(
+        r"sizeof\s*\(\s*([A-Za-z_]\w*)\s*\)\s*/\s*sizeof\s*\(\s*(float|double|long\s+double)\s*\)",
+        count_text,
+    )
+    if match is None or match.group(1) != destination_name:
+        return None
+    divisor_type = re.sub(r"\s+", " ", match.group(2))
+    floating_rank = {"float": 0, "double": 1, "long double": 2}
+    if floating_rank[divisor_type] >= floating_rank[destination_type]:
+        return None
+
+    return {
+        "tool": "aletheore_graph",
+        "rule_id": "c-cpp-graph-array-element-count-mismatch",
+        "rule_name": "Array helper count uses a different floating element type",
+        "severity": "info",
+        "type": "vulnerability",
+        "category": "security",
+        "cwe": ["CWE-787"],
+        "confidence": "LOW",
+        "hint": True,
+        "evidence_type": "array_element_count_type_mismatch",
+        "request_input_flow": False,
+        "path": caller["path"],
+        "line": call.start_point[0] + 1,
+        "message": (
+            f"{destination_name} is an array of {destination_type}, but the helper count divides its byte size "
+            f"by sizeof({divisor_type}); this can overstate the number of writable elements."
+        ),
+        "proof": {
+            "array": destination_name,
+            "array_element_type": destination_type,
+            "count_divisor_type": divisor_type,
+            "callee": callee["name"],
+            "indexed_destination_parameter": destination_param,
+            "loop_count_parameter": count_param,
+            "portable_size_order_proven": False,
+        },
+    }
+
+
 def _is_compound(node, source: bytes) -> bool:
     if node.type != "assignment_expression":
         return False
@@ -1472,6 +1611,10 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
         if candidate is not None:
             findings.append(candidate)
         findings.extend(_constant_string_copy_overflows(function))
+        for call in function["calls"]:
+            callee = resolved.get(call.start_byte)
+            if callee is not None and (candidate := _sizeof_element_count_mismatch(function, call, callee)) is not None:
+                findings.append(candidate)
     for (path, _name), roots in unique.items():
         root = roots
         seeds, source_line = _source_buffers(root)
