@@ -28,6 +28,8 @@ prisma.$queryRawUnsafe(`SELECT * FROM accounts WHERE id = ${req.query.id}`);
 prisma.$queryRawUnsafe("SELECT * FROM accounts WHERE id = ?", req.query.id);
 // ok: sql-injection-javascript-hint
 prisma.$queryRaw`SELECT * FROM accounts WHERE id = ${req.query.id}`;
+// ok: sql-injection-javascript-hint
+unrelated.$runSomething(`SELECT * FROM accounts WHERE id = ${req.query.id}`);
 
 
 const safeBigInt = BigInt(req.query.id);

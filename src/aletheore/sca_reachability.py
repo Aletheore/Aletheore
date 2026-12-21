@@ -1301,7 +1301,18 @@ def _nuget_imported_packages(
                                     for element in root.iter()
                                     if element.tag.rsplit("}", 1)[-1] == "OutputType"
                                 ]
-                                if any(element.get("Condition") for element in output_elements):
+                                conditional_property_group = any(
+                                    group.tag.rsplit("}", 1)[-1] == "PropertyGroup"
+                                    and group.get("Condition")
+                                    and any(
+                                        item.tag.rsplit("}", 1)[-1] == "OutputType"
+                                        for item in group.iter()
+                                    )
+                                    for group in root.iter()
+                                )
+                                if conditional_property_group or any(
+                                    element.get("Condition") for element in output_elements
+                                ):
                                     project_output_types[current] = None
                                 else:
                                     output_type = (
@@ -1332,7 +1343,22 @@ def _nuget_imported_packages(
         }
         if "static" not in modifiers:
             return False
-        if method.child_by_field_name("type_parameters") is not None:
+        if any(child.type == "type_parameter_list" for child in method.named_children):
+            return False
+        owner = method.parent
+        found_type_owner = False
+        while owner is not None:
+            if owner.type == "interface_declaration":
+                return False
+            if owner.type in {
+                "class_declaration", "struct_declaration", "record_declaration",
+                "record_struct_declaration",
+            }:
+                found_type_owner = True
+                if any(child.type == "type_parameter_list" for child in owner.named_children):
+                    return False
+            owner = owner.parent
+        if not found_type_owner:
             return False
         return_type = re.sub(r"\s+", "", _text(source, returns)).removeprefix("global::")
         normalized_return = return_type.casefold()
@@ -1783,7 +1809,9 @@ def _ruby_imported_packages(
         current = node
         while current is not root:
             parent = current.parent
-            if parent is None or parent.type in {"method", "singleton_method", "class", "module"}:
+            if parent is None or parent.type in {
+                "method", "singleton_method", "lambda", "block", "do_block",
+            }:
                 return False
             if parent.type == "if":
                 children = parent.named_children
@@ -1892,6 +1920,18 @@ def _ruby_imported_packages(
                 uncertain_packages.add(package)
         uncertain_packages.update(bound_packages - recognized_packages)
     return calls, skips, uncertain_packages, recognized_packages, method_names, cli_entrypoints
+
+
+def _swift_argument_labels(value_arguments: Node | None, source: bytes) -> set[str]:
+    """Return explicit argument labels without assuming the call has arguments."""
+    if value_arguments is None:
+        return set()
+    return {
+        _text(source, label).casefold()
+        for argument in value_arguments.named_children
+        for label in [argument.child_by_field_name("name")]
+        if label is not None
+    }
 
 
 def _swift_imported_packages(
@@ -2031,12 +2071,7 @@ def _swift_imported_packages(
                 value_arguments = next(
                     (child for child in suffix.named_children if child.type == "value_arguments"), None
                 ) if suffix is not None else None
-                labels = {
-                    _text(raw, label).casefold()
-                    for argument in value_arguments.named_children if value_arguments is not None
-                    for label in [argument.child_by_field_name("name")]
-                    if label is not None
-                }
+                labels = _swift_argument_labels(value_arguments, raw)
                 if target_name is not None and (
                     labels & {"exclude", "sources"} or ("path" in labels and "path" not in values)
                 ):

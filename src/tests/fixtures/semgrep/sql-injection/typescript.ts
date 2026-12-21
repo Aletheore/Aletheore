@@ -48,3 +48,5 @@ prisma.$executeRawUnsafe(`UPDATE accounts SET name = '${req.body.name}'`);
 prisma.$executeRawUnsafe("UPDATE accounts SET name = ?", req.body.name);
 // ok: sql-injection-typescript-hint
 prisma.$executeRaw`UPDATE accounts SET name = ${req.body.name}`;
+// ok: sql-injection-typescript-hint
+unrelated.$runSomething(`UPDATE accounts SET name = '${req.body.name}'`);

@@ -9,12 +9,17 @@ from aletheore.sca_reachability import (
     _kotlin_imported_packages,
     _nuget_imported_packages,
     _packagist_imported_packages,
+    _reachable_functions,
     _ruby_imported_packages,
+    _swift_argument_labels,
     _swift_imported_packages,
     annotate_sca_reachability,
-    _reachable_functions,
 )
 from aletheore.vulnerabilities import _go_affected_imports
+
+
+def test_swift_argument_labels_accept_missing_value_arguments():
+    assert _swift_argument_labels(None, b"") == set()
 
 
 def _finding():
@@ -177,6 +182,33 @@ def test_rubygems_call_in_ruby_cli_guard_is_reachable(tmp_path, guard):
     reachability = result["findings"][0]["reachability"]
     assert reachability["status"] == "package_call_reachable", reachability
     assert reachability["calls"] == [{"path": "app.rb", "line": 3}]
+
+
+def test_rubygems_class_body_call_inside_cli_guard_is_immediately_reachable(tmp_path):
+    (tmp_path / "app.rb").write_text(
+        "require 'rack'\nif __FILE__ == $PROGRAM_NAME\n  class Cli\n"
+        "    Rack::Utils.escape_html('<b>x</b>')\n  end\nend\n",
+        encoding="utf-8",
+    )
+    result = {"findings": [{"ecosystem": "RubyGems", "package": "rack", "advisory_id": "GHSA-test"}]}
+
+    annotate_sca_reachability(result, tmp_path, CallGraph())
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "package_call_reachable", reachability
+
+
+def test_rubygems_call_in_uninvoked_cli_lambda_is_not_reachable(tmp_path):
+    (tmp_path / "app.rb").write_text(
+        "require 'rack'\nif __FILE__ == $PROGRAM_NAME\n"
+        "  run = -> { Rack::Utils.escape_html('<b>x</b>') }\nend\n",
+        encoding="utf-8",
+    )
+    result = {"findings": [{"ecosystem": "RubyGems", "package": "rack", "advisory_id": "GHSA-test"}]}
+
+    annotate_sca_reachability(result, tmp_path, CallGraph())
+
+    assert result["findings"][0]["reachability"]["status"] != "package_call_reachable"
 
 
 @pytest.mark.parametrize("source", [
@@ -604,6 +636,8 @@ def test_nuget_supported_async_csharp_main_signatures_are_cli_roots(tmp_path, re
 @pytest.mark.parametrize("project_files", [
     ["<Project><PropertyGroup><OutputType Condition=\"'$(BuildExe)' == 'true'\">Exe</OutputType>"
      "</PropertyGroup></Project>"],
+    ["<Project><PropertyGroup Condition=\"'$(Configuration)' == 'Release'\"><OutputType>Exe</OutputType>"
+     "</PropertyGroup></Project>"],
     ["<Project><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>"
      "<PropertyGroup><OutputType>Library</OutputType></PropertyGroup></Project>"],
     ["<Project><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup></Project>",
@@ -642,6 +676,29 @@ def test_nuget_non_executable_or_ambiguous_or_invalid_main_stays_unresolved(tmp_
         "</PropertyGroup></Project>", encoding="utf-8"
     )
     (tmp_path / "Program.cs").write_text(f"namespace App {{ {' '.join(classes)} }}", encoding="utf-8")
+    result = {"findings": [{"ecosystem": "NuGet", "package": "Newtonsoft.Json", "advisory_id": "GHSA-test"}]}
+
+    annotate_sca_reachability(result, tmp_path, CallGraph())
+
+    assert result["findings"][0]["reachability"]["status"] != "package_call_reachable"
+
+
+@pytest.mark.parametrize("owner", [
+    (
+        'interface IProgram { public static void Main(string[] args) { '
+        'Newtonsoft.Json.JsonConvert.DeserializeObject("{}"); } }'
+    ),
+    (
+        'class Program<T> { public static void Main(string[] args) { '
+        'Newtonsoft.Json.JsonConvert.DeserializeObject("{}"); } }'
+    ),
+])
+def test_nuget_interface_or_generic_type_main_is_not_a_cli_root(tmp_path, owner):
+    (tmp_path / "App.csproj").write_text(
+        "<Project><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup></Project>",
+        encoding="utf-8",
+    )
+    (tmp_path / "Program.cs").write_text(owner, encoding="utf-8")
     result = {"findings": [{"ecosystem": "NuGet", "package": "Newtonsoft.Json", "advisory_id": "GHSA-test"}]}
 
     annotate_sca_reachability(result, tmp_path, CallGraph())

@@ -4057,6 +4057,19 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   explicit framework/API coverage and does not claim complete XPath API or
   held-out repository coverage.
 
+### SCA reachability and Prisma SQL review corrections (2026-12-21)
+
+- Tightened NuGet CLI roots so a conditional parent `PropertyGroup`, a generic
+  containing type, or an interface cannot make calls package-reachable. Ruby
+  CLI detection now excludes deferred lambda/block bodies while following
+  immediate class-body calls under the positive `__FILE__` guard. SwiftPM
+  manifest label extraction safely handles calls without value arguments.
+- Constrained Prisma raw SQL taint sinks to the exact `$queryRawUnsafe` and
+  `$executeRawUnsafe` method names; added safe controls for unrelated methods.
+  The SCA reachability, taint-model, and complete deterministic Semgrep suites
+  pass (**133 passed**), Ruff F checks and `git diff --check` pass. These fixes
+  keep package reachability as evidence only and do not suppress advisories.
+
 ### Java and Kotlin XML external-resource settings (2026-12-21)
 
 - Extended the Java and Kotlin XML entity rules to flag explicit external DTD
