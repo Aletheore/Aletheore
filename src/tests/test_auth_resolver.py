@@ -34,3 +34,29 @@ def test_route_with_named_middleware_gets_resolved_auth(tmp_path):
     assert by_path["/me"]["auth"]["required"] is True
     assert "requireAuth" in by_path["/me"]["auth"]["evidence"][0]
     assert not by_path["/log"].get("auth") or by_path["/log"]["auth"].get("required") is None
+
+
+def test_a_dependency_that_answers_404_is_not_authentication():
+    # Loads the current user's record and answers 404 when it is missing: rejects, but not for lack of credentials.
+    body = "    user = db.get(user_id)\n    if user is None:\n        raise HTTPException(status_code=404, detail='not found')\n    return user\n"
+    assert classify_body("get_user_or_404", body) is None
+    assert classify_body("get_current_user", "    user = decode(token)\n    if user is None:\n        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED)\n") is True
+
+
+def test_gin_abort_needs_an_auth_status():
+    assert classify_body("RequireAuth", "{ token := c.GetHeader(\"Authorization\"); if token == \"\" { c.AbortWithStatus(http.StatusUnauthorized); return } }") is True
+    assert classify_body("LoadUser", "{ user, ok := users[c.Param(\"id\")]; if !ok { c.AbortWithStatus(http.StatusNotFound); return } }") is None
+
+
+def test_resolver_reads_each_file_once(tmp_path, monkeypatch):
+    from pathlib import Path as _Path
+
+    for index in range(3):
+        (tmp_path / f"m{index}.js").write_text(f"function guard{index}(req,res,next){{ if(!req.headers.authorization) return res.status(401).end(); next(); }}\n", encoding="utf-8")
+    reads = []
+    real = _Path.read_text
+    monkeypatch.setattr(_Path, "read_text", lambda self, *a, **k: reads.append(self) or real(self, *a, **k))
+    resolver = AuthResolver(tmp_path, sorted(tmp_path.glob("*.js")))
+    resolver.resolve(["guard0", "guard1"])
+    resolver.resolve(["guard2", "missing"])
+    assert len(reads) == len(set(reads)) == 3

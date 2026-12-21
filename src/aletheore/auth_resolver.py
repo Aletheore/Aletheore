@@ -18,9 +18,11 @@ _MAX_NAMES = 300
 _NOT_AUTH_NAME = re.compile(r"csrf|xsrf|cors|rate|throttl|limit|validat|sanitiz|logg(?:er|ing)|(?<![a-z])logs?(?![a-z])|access_?log|helmet|compress|pars|cache|metric|trace|timeout|sentry|i18n|locale", re.I)
 _OPTIONAL = re.compile(r"optional|anonymous|allowanonymous|guest|public|maybe|try[_-]?auth|soft", re.I)
 _OPTIONAL_BODY = re.compile(r"optional|anonymous|allowanonymous|guest|try[_-]?auth", re.I)  # `public` is a modifier in a body, not a policy
+# A bare `HTTPException` or `AbortWithStatus` is not enough: a dependency that loads a record and answers 404 is not
+# authentication. The status has to be 401 or 403 (the `\b40[13]\b` alternative still covers `HTTPException(401)`).
 _REJECTS = re.compile(
     r"\b40[13]\b|Unauthori[sz]ed|Forbidden|Unauthenticated|NotAuthenticated|AuthenticationFailed|AuthenticationError|PermissionDenied|"
-    r"AbortWithStatus|makeFailedFuture|code\s*:\s*.UNAUTHORIZED.|\breturn\s+(?:Action\.)?LOGIN\b|Results\.Unauthorized|Abort\(\s*\.unauthorized|\.unauthorized\b|HTTPException|SC_UNAUTHORIZED|SC_FORBIDDEN|\babort\(\s*40[13]|\bHttpStatus\.(?:UNAUTHORIZED|FORBIDDEN)|StatusCodes?\.(?:Status40[13]|UNAUTHORIZED|FORBIDDEN)|StatusCode::(?:Unauthorized|Forbidden)")
+    r"\bhttp\.Status(?:Unauthorized|Forbidden)\b|makeFailedFuture|code\s*:\s*.UNAUTHORIZED.|\breturn\s+(?:Action\.)?LOGIN\b|Results\.Unauthorized|Abort\(\s*\.unauthorized|\.unauthorized\b|HTTP_40[13]_|SC_UNAUTHORIZED|SC_FORBIDDEN|\babort\(\s*40[13]|\bHttpStatus\.(?:UNAUTHORIZED|FORBIDDEN)|StatusCodes?\.(?:Status40[13]|UNAUTHORIZED|FORBIDDEN)|StatusCode::(?:Unauthorized|Forbidden)")
 _CREDENTIALS = re.compile(r"authenticat\w*|authorization|bearer|jwt|session|cookie|api[_-]?key|x-auth|auth[_-]?token|access[_-]?token|\btoken\b|credential|principal|current_user|currentUser|\buser\b", re.I)
 # the request is let through when credentials are missing: `if (!token) return next()`
 _MISSING_PASSES = re.compile(r"if\s*\(?\s*(?:!|not\s+)\s*\w*(?:token|auth|header|user|session)\w*\s*\)?\s*:?\s*\{?\s*return\s+(?:next|None|null|true|await next|handler)", re.I)
@@ -124,6 +126,17 @@ class AuthResolver:
         self.repo_path, self.source_paths = repo_path, source_paths
         self.results: dict[str, tuple[bool, str] | None] = {}
         self._depth = 0
+        # Every lookup used to re-read every source file, and resolve() recurses (dependencies, factories,
+        # implementers, aliases), so one repository could be read dozens of times. Read each file once.
+        self._texts: dict[Path, str | None] = {}
+
+    def _text(self, path: Path) -> str | None:
+        if path not in self._texts:
+            try:
+                self._texts[path] = None if path.stat().st_size > _MAX_FILE_BYTES else path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                self._texts[path] = None
+        return self._texts[path]
 
     def resolve(self, names: list[str]) -> dict[str, tuple[bool, str] | None]:
         wanted = {}
@@ -144,11 +157,8 @@ class AuthResolver:
         for path in self.source_paths:
             if path.suffix not in _SOURCE_SUFFIXES:
                 continue
-            try:
-                if path.stat().st_size > _MAX_FILE_BYTES:
-                    continue
-                text = path.read_text(encoding="utf-8", errors="replace")
-            except OSError:
+            text = self._text(path)
+            if text is None:
                 continue
             for leaf in leaves:
                 if leaf not in text:
@@ -217,11 +227,8 @@ class AuthResolver:
         for path in self.source_paths:
             if path.suffix not in (".scala", ".java", ".kt", ".cs", ".php", ".ts"):
                 continue
-            try:
-                if path.stat().st_size > _MAX_FILE_BYTES:
-                    continue
-                text = path.read_text(encoding="utf-8", errors="replace")
-            except OSError:
+            text = self._text(path)
+            if text is None:
                 continue
             if name in text:
                 found.extend(m.group(1) for m in pattern.finditer(text) if m.group(1) != name)
@@ -232,12 +239,10 @@ class AuthResolver:
         for path in self.source_paths:
             if path.suffix not in (".php", ".py"):
                 continue
-            try:
-                if path.stat().st_size > _MAX_FILE_BYTES:
-                    continue
-                match = pattern.search(path.read_text(encoding="utf-8", errors="replace"))
-            except OSError:
+            text = self._text(path)
+            if text is None:
                 continue
+            match = pattern.search(text)
             if match:
                 return match.group(1) or match.group(2)
         return None
