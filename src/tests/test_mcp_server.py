@@ -1897,6 +1897,37 @@ async def test_aletheore_dast_tool_scans_mapped_routes_and_saves_report(tmp_path
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "base_url",
+    ["http://169.254.169.254/latest/meta-data/", "http://10.0.0.5:8080", "https://internal.example.com", "http://[fd00:ec2::254]/"],
+)
+async def test_aletheore_dast_tool_refuses_non_loopback_targets_by_default(tmp_path, monkeypatch, base_url):
+    # Text in a scanned repository can steer an agent; the tool must not reach internal hosts on its say-so.
+    monkeypatch.delenv("ALETHEORE_DAST_ALLOWED_HOSTS", raising=False)
+    repo = make_repo_with_evidence(tmp_path)
+    server = build_server(repo)
+    with patch("aletheore.mcp_server.run_dast") as run_scan:
+        result = await server.call_tool("aletheore_dast", {"base_url": base_url})
+    run_scan.assert_not_called()
+    assert "ALETHEORE_DAST_ALLOWED_HOSTS" in json.dumps(tool_result_body(result))
+
+
+@pytest.mark.asyncio
+async def test_aletheore_dast_tool_accepts_an_operator_allowed_host(tmp_path, monkeypatch):
+    monkeypatch.setenv("ALETHEORE_DAST_ALLOWED_HOSTS", "staging.example.com, 10.0.0.5")
+    repo = make_repo_with_evidence(tmp_path)
+    server = build_server(repo)
+    scan = {"base_url": "https://staging.example.com", "results": [], "findings": []}
+    with (
+        patch("aletheore.mcp_server.run_dast", return_value=scan) as run_scan,
+        patch("aletheore.mcp_server.save_dast", return_value=repo / ".aletheore" / "dast" / "r.json"),
+    ):
+        await server.call_tool("aletheore_dast", {"base_url": "https://staging.example.com"})
+        await server.call_tool("aletheore_dast", {"base_url": "http://10.0.0.5:8080"})
+    assert run_scan.call_count == 2
+
+
+@pytest.mark.asyncio
 async def test_aletheore_dast_tool_requires_network_and_write_effects(tmp_path):
     repo = make_repo_with_evidence(tmp_path)
     for effects in (frozenset({"write"}), frozenset({"network"})):

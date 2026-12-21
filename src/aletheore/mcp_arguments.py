@@ -166,7 +166,7 @@ ARGUMENT_DESCRIPTIONS: dict[str, dict[str, str]] = {
     },
     "aletheore_healthcheck": {"base_url": "Base URL of a running instance, e.g. http://localhost:8000; mapped GET endpoints are requested against it."},
     "aletheore_dast": {
-        "base_url": "Base URL of an app you may test.",
+        "base_url": "Base URL to test; loopback only by default.",
         "crawl": "Follow same-origin links.",
         "render_javascript": "Render pages; needs crawl.",
         "max_pages": "Crawl page limit.",

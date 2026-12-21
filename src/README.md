@@ -920,6 +920,9 @@ counts, planned versus attempted query probes, routes where active checks stoppe
 response, response truncations, write probes, and authorization checks.
 
 The MCP server also exposes `aletheore_dast` when both the `write` and `network` effects are allowed.
+An agent picks the target there, so the tool only accepts loopback hosts (`localhost`, `127.0.0.0/8`, `::1`)
+unless the environment that starts the MCP server sets `ALETHEORE_DAST_ALLOWED_HOSTS` to a comma-separated list
+of host names; the scanned repository cannot change that list. The CLI takes any URL you type.
 It scans mapped routes, optionally crawls same-origin GET pages, and saves the report under
 `.aletheore/dast/`; its MCP interface does not enable mutation probes. Set its
 `render_javascript` argument to discover routes added by client-side scripts.
@@ -1251,7 +1254,7 @@ when started with `--agent`:
   under `aletheore audit` above for why that's a deliberate boundary, not a gap.
 - `aletheore_healthcheck(base_url)` — runs the same GET-only live health check as the CLI and
   persists the result under `.aletheore/healthchecks/`.
-- `aletheore_dast(base_url, ...)` — runs bounded dynamic checks against mapped routes and optionally crawls same-origin pages; persists reports under `.aletheore/dast/`.
+- `aletheore_dast(base_url, ...)` — runs bounded dynamic checks against mapped routes and optionally crawls same-origin pages; persists reports under `.aletheore/dast/`. Loopback targets only unless `ALETHEORE_DAST_ALLOWED_HOSTS` lists the host.
 - `aletheore_index()` — builds the local semantic search index, same as `aletheore index`.
 - `aletheore_search_codebase(query, k=10)` — semantic search over the local code index.
 - `aletheore_managed_audit(token=None)` — **not registered by default** (see below). Runs a full

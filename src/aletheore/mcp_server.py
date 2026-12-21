@@ -30,7 +30,7 @@ from aletheore.evidence import (
     write_evidence,
 )
 from aletheore.healthcheck import run_healthcheck, save_healthcheck
-from aletheore.dast import run_dast, save_dast
+from aletheore.dast import require_agent_dast_target, run_dast, save_dast
 from aletheore.history import compute_diff, list_snapshots, save_snapshot
 from aletheore.mcp_arguments import describe_arguments
 from aletheore.managed_audit_client import run_managed_audit_request
@@ -1930,6 +1930,10 @@ def _register_dast_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
         headers: dict[str, str] | None = None,
     ) -> str:
         """Low-impact DAST of a running app, using mapped routes."""
+        try:
+            require_agent_dast_target(base_url)
+        except ValueError as exc:
+            return _error_result({"error": str(exc)})
         evidence = read_evidence(repo_path)
         endpoints = evidence["repository"].get("api_endpoints", {}).get("endpoints", [])
         try:

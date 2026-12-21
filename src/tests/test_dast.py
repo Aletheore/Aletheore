@@ -1591,3 +1591,32 @@ def test_dast_cli_writes_valid_sarif_output(tmp_path, monkeypatch):
     assert report["version"] == "2.1.0"
     assert report["runs"][0]["results"][0]["ruleId"] == "reflected-input"
     assert report["runs"][0]["properties"]["routesConsidered"] == 1
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["http://localhost:3000", "http://127.0.0.1", "http://127.8.0.2:9", "http://[::1]:8000/app", "http://api.localhost"],
+)
+def test_require_agent_dast_target_allows_loopback(url):
+    from aletheore.dast import require_agent_dast_target
+
+    require_agent_dast_target(url, environ={})
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["http://169.254.169.254/", "http://192.168.1.1", "https://example.com", "http://localhost.evil.com", "http://0.0.0.0:80"],
+)
+def test_require_agent_dast_target_refuses_other_hosts(url):
+    from aletheore.dast import require_agent_dast_target
+
+    with pytest.raises(ValueError, match="ALETHEORE_DAST_ALLOWED_HOSTS"):
+        require_agent_dast_target(url, environ={})
+
+
+def test_require_agent_dast_target_matches_allowed_hosts_case_insensitively():
+    from aletheore.dast import require_agent_dast_target
+
+    require_agent_dast_target("https://Staging.Example.com:8443/x", environ={"ALETHEORE_DAST_ALLOWED_HOSTS": "staging.example.com."})
+    with pytest.raises(ValueError):
+        require_agent_dast_target("https://other.example.com", environ={"ALETHEORE_DAST_ALLOWED_HOSTS": "staging.example.com"})
