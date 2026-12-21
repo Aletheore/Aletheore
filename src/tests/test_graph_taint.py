@@ -53,6 +53,22 @@ def test_internal_graph_taint_follows_request_input_to_cross_file_dynamic_sql(tm
     assert finding["path"] == "db.py" and finding["line"] == 2
 
 
+def test_internal_graph_taint_analyzes_python_source_over_previous_byte_cap(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("id"))\n',
+        '# large source padding\n' * 115_000
+        + '\ndef run_query(value):\n    cursor.execute("SELECT * FROM items WHERE id=" + value)\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "python-graph-cross-file-sql-injection"
+    assert finding["path"] == "db.py"
+
+
 def test_internal_graph_taint_follows_request_input_to_cross_file_http_url(tmp_path):
     repo = _repo(
         tmp_path,

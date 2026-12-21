@@ -3083,3 +3083,12 @@ controls, and CLI dataflow mapping are covered. Alias ownership, branch
 conditions, smart pointers, and benchmark-wide use-after-free precision remain
 open. The combined deterministic Semgrep, shared-model, and graph suite passes
 **255 tests**; Ruff and `git diff --check` pass.
+
+### Uncapped source-file size for native graph taint (2026-12-21)
+
+All native graph-taint language passes now read analyzable source files without
+a per-file byte cap, including C/C++. A Python regression fixture larger than
+the former 2 MiB limit still produces its cross-file SQL candidate. File-count,
+AST-node, call-edge, and flow-state budgets remain explicit and report skips.
+The complete graph-taint suite passes (**212 passed**); Ruff and
+`git diff --check` pass.

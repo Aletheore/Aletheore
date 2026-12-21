@@ -27,7 +27,6 @@ from aletheore.static_analysis.graph_taint_models import (
 )
 
 _MAX_PYTHON_FILES = 5_000
-_MAX_PYTHON_FILE_BYTES = 2 * 1024 * 1024
 _MAX_AST_NODES_PER_FILE = 500_000
 _MAX_CALL_EDGES = 100_000
 _MAX_FLOW_STATES = 100_000
@@ -124,9 +123,9 @@ def _functions(repo_path: Path) -> tuple[dict[tuple[str, str], list[_Function]],
         if files_seen > _MAX_PYTHON_FILES:
             skipped.append({"reason": f"Python graph-taint pass reached its {_MAX_PYTHON_FILES}-file limit"})
             break
-        source = read_bytes_or_none(path, max_bytes=_MAX_PYTHON_FILE_BYTES)
+        source = read_bytes_or_none(path)
         if source is None:
-            skipped.append({"path": relative, "reason": "Python file was unreadable or exceeded the graph-taint size limit"})
+            skipped.append({"path": relative, "reason": "Python file was unreadable"})
             continue
         tree = parser.parse(source)
         if tree.root_node.has_error:

@@ -14,7 +14,6 @@ from aletheore.static_analysis.graph_taint import (
     _MAX_AST_NODES_PER_FILE,
     _MAX_CALL_EDGES,
     _MAX_FLOW_STATES,
-    _MAX_PYTHON_FILE_BYTES,
     _MAX_PYTHON_FILES,
     _SQL_LITERAL,
     _SQL_SINKS,
@@ -109,9 +108,9 @@ def _js_functions(repo_path: Path):
         if files_seen > _MAX_PYTHON_FILES:
             skipped.append({"reason": f"JavaScript/TypeScript graph-taint pass reached its {_MAX_PYTHON_FILES}-file limit"})
             break
-        source = read_bytes_or_none(path, max_bytes=_MAX_PYTHON_FILE_BYTES)
+        source = read_bytes_or_none(path)
         if source is None:
-            skipped.append({"path": relative, "reason": "JavaScript/TypeScript file was unreadable or exceeded the graph-taint size limit"})
+            skipped.append({"path": relative, "reason": "JavaScript/TypeScript file was unreadable"})
             continue
         language = LANGUAGE_BY_EXTENSION[path.suffix][1]
         parser = parser_by_language.setdefault(path.suffix, Parser(language))

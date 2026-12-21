@@ -13,7 +13,6 @@ from aletheore.static_analysis.graph_taint import (
     _MAX_AST_NODES_PER_FILE,
     _MAX_CALL_EDGES,
     _MAX_FLOW_STATES,
-    _MAX_PYTHON_FILE_BYTES,
     _MAX_PYTHON_FILES,
     _text,
     _walk,
@@ -100,9 +99,9 @@ def _functions(repo_path: Path):
         if files_seen > _MAX_PYTHON_FILES:
             skipped.append({"reason": f"C/C++ graph-memory pass reached its {_MAX_PYTHON_FILES}-file limit"})
             break
-        source = read_bytes_or_none(path, max_bytes=_MAX_PYTHON_FILE_BYTES)
+        source = read_bytes_or_none(path)
         if source is None:
-            skipped.append({"path": relative, "reason": "C/C++ file was unreadable or exceeded the graph-memory size limit"})
+            skipped.append({"path": relative, "reason": "C/C++ file was unreadable"})
             continue
         root = parsers[language].parse(source).root_node
         if sum(1 for _ in _walk(root)) > _MAX_AST_NODES_PER_FILE:
