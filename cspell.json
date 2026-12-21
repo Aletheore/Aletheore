@@ -22,6 +22,8 @@
   "words": [
     "Alamofire",
     "clikt",
+    "bidi",
+    "virtualenv",
     "cxxopts",
     "kotlinpoet",
     "nameof",
