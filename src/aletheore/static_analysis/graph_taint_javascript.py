@@ -360,6 +360,18 @@ def _js_open_redirect_sink(function: _Function, node, tainted: set[str]) -> bool
     )
 
 
+def _js_template_sink(function: _Function, call, tainted: set[str]) -> bool:
+    qualified = _text(function.source, call.child_by_field_name("function")).casefold()
+    if qualified not in {"handlebars.compile", "ejs.render", "pug.compile"}:
+        return False
+    positional, keywords = _call_arguments(call, function.source)
+    template = positional[0] if positional else keywords.get("template")
+    return template is not None and (
+        _js_is_source(template, function.source)
+        or _contains_identifier(template, function.source, tainted)
+    )
+
+
 def find_javascript_graph_sql_candidates(
     repo_path: Path,
     call_graph: CallGraph | None,
@@ -424,7 +436,8 @@ def find_javascript_graph_sql_candidates(
                     path_flow = is_call and _js_path_traversal_sink(current, sink, path_tainted)
                     xss_flow = _js_xss_sink(current, sink, html_tainted)
                     redirect_flow = _js_open_redirect_sink(current, sink, tainted)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow:
+                    template_flow = is_call and _js_template_sink(current, sink, tainted)
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow:
                         continue
                     sink_line = sink.start_point[0] + 1
                     rule_id = (
@@ -433,7 +446,8 @@ def find_javascript_graph_sql_candidates(
                         if command_flow else "javascript-graph-cross-file-path-traversal"
                         if path_flow else "javascript-graph-cross-file-reflected-xss"
                         if xss_flow else "javascript-graph-cross-file-open-redirect"
-                        if redirect_flow else "javascript-graph-cross-file-sql-injection"
+                        if redirect_flow else "javascript-graph-cross-file-template-injection"
+                        if template_flow else "javascript-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, sink_line, root.path, source_line, rule_id)
                     if identity in seen:
@@ -447,10 +461,11 @@ def find_javascript_graph_sql_candidates(
                             if command_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
                             if path_flow else "Request input may reach an HTML response through a resolved cross-file call path"
                             if xss_flow else "Request input may reach a redirect destination through a resolved cross-file call path"
-                            if redirect_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                            if redirect_flow else "Request input may reach dynamic template source through a resolved cross-file call path"
+                            if template_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-89"], "confidence": "LOW", "hint": True,
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-89"], "confidence": "LOW", "hint": True,
                         "evidence_type": "internal_graph_taint_candidate", "request_input_flow": True,
                         "path": current.path, "line": sink_line,
                         "message": (
@@ -459,7 +474,8 @@ def find_javascript_graph_sql_candidates(
                             if command_flow else "Request-derived JavaScript/TypeScript input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
                             if path_flow else "Request-derived JavaScript/TypeScript input reaches an HTML response through Aletheore's resolved cross-file call graph; escape for HTML or sanitize markup with a maintained context-aware sanitizer."
                             if xss_flow else "Request-derived JavaScript/TypeScript input reaches a redirect destination through Aletheore's resolved cross-file call graph; accept only local paths or validate against an explicit origin allowlist."
-                            if redirect_flow else "Request-derived JavaScript/TypeScript input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters."
+                            if redirect_flow else "Request-derived JavaScript/TypeScript input reaches dynamic template source through Aletheore's resolved cross-file call graph; keep the template static and pass input as escaped context data."
+                            if template_flow else "Request-derived JavaScript/TypeScript input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters."
                         ),
                         "flow_source": {"file": root.path, "line": source_line}, "flow_hops": list(path),
                     })

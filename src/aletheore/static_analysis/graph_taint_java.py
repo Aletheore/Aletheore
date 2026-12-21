@@ -104,7 +104,7 @@ def _java_functions(repo_path: Path):
                 relative, _java_qualified_name(node, source), node.start_point[0] + 1,
                 node, source, _java_parameters(node, source),
                 tuple(sorted((item for item in scoped if item.type == "local_variable_declaration" or item.type == "assignment_expression"), key=lambda item: item.start_byte)),
-                tuple(sorted((item for item in scoped if item.type == "method_invocation"), key=lambda item: item.start_byte)),
+                tuple(sorted((item for item in scoped if item.type in {"method_invocation", "object_creation_expression"}), key=lambda item: item.start_byte)),
             )
             indexed.setdefault(fn.key, []).append(fn)
     return indexed, skipped
@@ -346,6 +346,18 @@ def _java_open_redirect_sink(function: _Function, call, tainted: set[str]) -> bo
     )
 
 
+def _java_template_sink(function: _Function, node, tainted: set[str]) -> bool:
+    if node.type != "object_creation_expression":
+        return False
+    created_type = _text(function.source, node.child_by_field_name("type")).rsplit(".", 1)[-1]
+    if created_type != "Template":
+        return False
+    arguments = _java_arguments(node, function.source)
+    if len(arguments) < 2 or "StringReader" not in _text(function.source, arguments[1]):
+        return False
+    return _java_is_source(arguments[1], function.source) or _contains_identifier(arguments[1], function.source, tainted)
+
+
 def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, endpoints: list[dict]) -> tuple[list[dict], list[dict]]:
     if call_graph is None:
         return [], [{"reason": "Aletheore call graph is unavailable for Java graph-taint analysis"}]
@@ -397,7 +409,8 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     path_flow = _java_path_traversal_sink(current, sink, path_names)
                     xss_flow = _java_is_xss_sink(current, sink, html_names)
                     redirect_flow = _java_open_redirect_sink(current, sink, names)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow:
+                    template_flow = _java_template_sink(current, sink, names)
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow:
                         continue
                     line = sink.start_point[0] + 1
                     rule_id = (
@@ -406,6 +419,7 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         "java-graph-cross-file-path-traversal" if path_flow else
                         "java-graph-cross-file-reflected-xss" if xss_flow else
                         "java-graph-cross-file-open-redirect" if redirect_flow else
+                        "java-graph-cross-file-template-injection" if template_flow else
                         "java-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, line, root.path, source_line, rule_id)
@@ -420,10 +434,11 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                             if command_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
                             if path_flow else "Request input may reach a raw servlet response writer through a resolved cross-file call path"
                             if xss_flow else "Request input may reach an HTTP redirect destination through a resolved cross-file call path"
-                            if redirect_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                            if redirect_flow else "Request input may reach dynamic template source through a resolved cross-file call path"
+                            if template_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-89"],
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "message": (
@@ -432,7 +447,8 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                             if command_flow else "Request-derived Java input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
                             if path_flow else "Request-derived Java input reaches a raw response writer through Aletheore's resolved cross-file call graph; HTML-encode values before writing into an HTML response."
                             if xss_flow else "Request-derived Java input reaches an HTTP redirect destination through Aletheore's resolved cross-file call graph; accept only local paths or validate against an explicit origin allowlist."
-                            if redirect_flow else "Request-derived Java input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters."
+                            if redirect_flow else "Request-derived Java input reaches dynamic template source through Aletheore's resolved cross-file call graph; keep template source static and pass untrusted values as context data."
+                            if template_flow else "Request-derived Java input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters."
                         ),
                         "flow_source": {"file": root.path, "line": source_line}, "flow_hops": list(hops),
                     })

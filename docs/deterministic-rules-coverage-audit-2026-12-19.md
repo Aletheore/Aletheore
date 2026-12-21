@@ -3361,3 +3361,17 @@ symbol or prove that a reachable package call triggers it.
   passed (**245 passed**); Ruff and `git diff --check` passed. The model is
   intentionally limited to common Python template-source APIs and resolved
   local call edges.
+
+### Aletheore-native template injection across backlog languages (2026-12-21)
+
+- Extended graph-backed source-to-sink candidates to JavaScript/TypeScript
+  (`Handlebars.compile`, `ejs.render`, `pug.compile`), Ruby (`ERB.new`,
+  `Haml::Engine.new`), and Java FreeMarker `Template` constructors that read
+  source through `StringReader`. Python continues to cover Jinja `Template`,
+  `Environment.from_string`, and `render_template_string`.
+- All four languages export CWE-1336 with the CLI
+  `request-input-to-template-injection` category. Cross-file positive tests
+  validate each language; static template source with untrusted context data
+  is quiet for all four. The full graph-taint suite passed (**253 passed**),
+  Ruff passed, and `git diff --check` passed. Framework aliases, other Java
+  template engines, and dynamic render APIs remain outside this bounded model.

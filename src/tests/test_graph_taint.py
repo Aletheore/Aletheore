@@ -872,6 +872,41 @@ def test_javascript_graph_follows_request_input_to_cross_file_open_redirect(tmp_
     assert path["category"] == "request-input-to-open-redirect"
 
 
+@pytest.mark.parametrize("sink", ["Handlebars.compile(source)", "ejs.render(source)", "pug.compile(source)"])
+def test_javascript_graph_follows_request_input_into_cross_file_template_source(tmp_path, sink):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { renderUser } = require("./db");\nfunction handler(req) { renderUser(req.query.template); }\n',
+        f'function renderUser(source) {{ return {sink}; }}\nmodule.exports = {{ renderUser }};\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, [{"file": "app.js", "handler": "handler", "path": "/render"}],
+        repo, build_call_graph(repo, ["javascript"]),
+    )
+
+    finding, = [item for item in evidence["findings"] if item["cwe"] == ["CWE-1336"]]
+    assert finding["rule_id"] == "javascript-graph-cross-file-template-injection"
+    path, = [item for item in evidence["dataflow_paths"] if item["sink"]["file"] == "db.js"]
+    assert path["category"] == "request-input-to-template-injection"
+
+
+def test_javascript_graph_keeps_static_template_source_with_user_context_quiet(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { renderUser } = require("./db");\nfunction handler(req) { renderUser(req.query.name); }\n',
+        'function renderUser(name) { return ejs.render("Hello <%= name %>", { name }); }\nmodule.exports = { renderUser };\n',
+    )
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]), [{"file": "app.js", "handler": "handler", "path": "/render"}],
+    )
+
+    assert skipped == []
+    assert not any(finding["cwe"] == ["CWE-1336"] for finding in findings)
+
+
 def test_javascript_graph_keeps_fixed_local_redirect_quiet(tmp_path):
     repo = _js_repo(
         tmp_path, ".js",
@@ -1180,6 +1215,45 @@ def test_java_graph_follows_route_input_to_cross_file_open_redirect(tmp_path):
     assert finding["rule_id"] == "java-graph-cross-file-open-redirect"
     assert finding["cwe"] == ["CWE-601"]
     assert evidence["dataflow_paths"][0]["category"] == "request-input-to-open-redirect"
+
+
+def test_java_graph_follows_route_input_to_cross_file_template_source_and_cli_flow(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(String source) { Renderer.render(source); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Renderer.java").write_text(
+        'class Renderer { static void render(String source) throws Exception { '
+        'new Template("user", new StringReader(source), configuration); } }\n', encoding="utf-8"
+    )
+    modules, _graph, _warnings = build_module_graph(tmp_path)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.java", "handler": "Controller.handler", "path": "/render/{source}"}]
+
+    annotate_route_reachable_findings(
+        evidence, modules, endpoints, tmp_path, build_call_graph(tmp_path, ["java"]),
+    )
+
+    finding, = [item for item in evidence["findings"] if item["cwe"] == ["CWE-1336"]]
+    assert finding["rule_id"] == "java-graph-cross-file-template-injection"
+    path, = [item for item in evidence["dataflow_paths"] if item["sink"]["file"] == "Renderer.java"]
+    assert path["category"] == "request-input-to-template-injection"
+
+
+def test_java_graph_keeps_static_template_source_with_user_context_quiet(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(String name) { Renderer.render(name); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Renderer.java").write_text(
+        'class Renderer { static void render(String name) throws Exception { '
+        'new Template("user", new StringReader("Hello"), configuration); } }\n', encoding="utf-8"
+    )
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/render/{name}"}],
+    )
+
+    assert skipped == []
+    assert not any(finding["cwe"] == ["CWE-1336"] for finding in findings)
 
 
 def test_java_graph_keeps_fixed_local_redirect_quiet(tmp_path):
@@ -2472,6 +2546,21 @@ def test_ruby_graph_taint_follows_route_parameter_to_cross_file_html_safe(tmp_pa
     assert finding["cwe"] == ["CWE-79"]
 
 
+def test_ruby_graph_keeps_static_erb_source_with_user_context_quiet(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(name)\n    Renderer.render(name)\n  end\nend\n',
+        'class Renderer\n  def self.render(name)\n    ERB.new("Hello").result(binding)\n  end\nend\n',
+    )
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/render/{name}"}],
+    )
+
+    assert skipped == []
+    assert not any(finding["cwe"] == ["CWE-1336"] for finding in findings)
+
+
 def test_ruby_graph_follows_request_input_to_cross_file_open_redirect(tmp_path):
     repo = _ruby_repo(
         tmp_path,
@@ -2488,6 +2577,24 @@ def test_ruby_graph_follows_request_input_to_cross_file_open_redirect(tmp_path):
     assert finding["rule_id"] == "ruby-graph-cross-file-open-redirect"
     assert finding["cwe"] == ["CWE-601"]
     assert evidence["dataflow_paths"][0]["category"] == "request-input-to-open-redirect"
+
+
+def test_ruby_graph_follows_route_input_to_cross_file_erb_source_and_cli_flow(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(source)\n    Renderer.render(source)\n  end\nend\n',
+        'class Renderer\n  def self.render(source)\n    ERB.new(source)\n  end\nend\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "controller.rb", "handler": "Controller.handler", "path": "/render/{source}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["ruby"]))
+
+    finding, = [item for item in evidence["findings"] if item["cwe"] == ["CWE-1336"]]
+    assert finding["rule_id"] == "ruby-graph-cross-file-template-injection"
+    path, = [item for item in evidence["dataflow_paths"] if item["sink"]["file"] == "db.rb"]
+    assert path["category"] == "request-input-to-template-injection"
 
 
 def test_ruby_graph_keeps_fixed_local_redirect_quiet(tmp_path):
