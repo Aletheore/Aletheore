@@ -126,3 +126,22 @@ def test_runtime_error_json_preserves_error_exit_code(repo):
 
     assert out.exit_code == 1
     assert "no stack frames found" in out.output
+
+
+def test_runtime_error_hints_when_stdin_is_a_terminal(repo, monkeypatch):
+    # #1983: run in a terminal with nothing piped in, the command used to
+    # wait silently. It now explains itself on stderr and still reads.
+    monkeypatch.setattr("aletheore.cli._stdin_is_tty", lambda: True)
+    out = runner.invoke(app, ["runtime-error", str(repo)], input=TRACE)
+
+    assert out.exit_code == 0, out.output
+    assert "paste a stack trace" in out.output
+    assert "KeyError: id" in out.output
+
+
+def test_runtime_error_no_hint_when_input_is_piped(repo, monkeypatch):
+    monkeypatch.setattr("aletheore.cli._stdin_is_tty", lambda: False)
+    out = runner.invoke(app, ["runtime-error", str(repo)], input=TRACE)
+
+    assert out.exit_code == 0, out.output
+    assert "paste a stack trace" not in out.output

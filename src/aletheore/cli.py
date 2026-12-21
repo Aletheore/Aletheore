@@ -3804,6 +3804,12 @@ def impact(
         _print_impact(result)
 
 
+def _stdin_is_tty() -> bool:
+    """Whether stdin is an interactive terminal (a seam tests can patch,
+    since the test runner replaces sys.stdin itself)."""
+    return bool(getattr(sys.stdin, "isatty", lambda: False)())
+
+
 @app.command(
     name="runtime-error",
     help=(
@@ -3832,6 +3838,15 @@ def runtime_error(
             print(f"error: could not read {trace_file}: {exc}", file=sys.stderr)
             raise typer.Exit(code=1)
     else:
+        if _stdin_is_tty():
+            # Typed in a terminal with nothing piped in, the read below
+            # waits silently and looks frozen. Say what to do, then keep
+            # reading so a pasted trace still works (#1983).
+            print(
+                "paste a stack trace, then press Ctrl-D "
+                "(Ctrl-Z then Enter on Windows), or use --file",
+                file=sys.stderr,
+            )
         text = sys.stdin.read()
     try:
         result = resolve_runtime_error(evidence, text, commit=commit)
