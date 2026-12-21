@@ -3721,3 +3721,12 @@ symbol or prove that a reachable package call triggers it.
   shared taint-model tests pass (**4 passed**), and Ruff passes. Origin-check
   control-flow is not modeled, so a validated message source can still remain
   a candidate.
+
+### Flag broad HTTPS framing in CSP policies (2026-12-21)
+
+- The CSP hint now flags `frame-ancestors https:` and `frame-ancestors http:`
+  because each permits framing by every origin using that scheme. A
+  `frame-ancestors 'self'` control remains quiet.
+- The full live deterministic Semgrep fixture test passes (**1 passed**).
+  This remains a syntax-level CSP hint; policy composition across multiple
+  headers and meta tags is not evaluated.
