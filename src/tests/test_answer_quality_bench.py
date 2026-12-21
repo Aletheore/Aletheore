@@ -11,13 +11,25 @@ BENCH = Path(__file__).resolve().parents[2] / "benchmarks" / "answer-quality"
 CORPUS_ENV = "ALETHEORE_ANSWER_QUALITY_CORPUS"
 
 
+_BENCH_MODULES = ("score", "build_packs", "validate_questions", "prepare", "run_arm", "make_judging", "digest_prototype", "pack_recall")
+
+
+def _forget_bench_modules():
+    # Other benchmarks also have a top-level `score` module (benchmarks/otel-map): whichever test imported its
+    # own first left it in sys.modules, so the other one got the wrong module under xdist.
+    for name in _BENCH_MODULES:
+        sys.modules.pop(name, None)
+
+
 @pytest.fixture(scope="module")
 def bench():
+    _forget_bench_modules()
     sys.path.insert(0, str(BENCH))
     try:
         yield importlib.import_module("score"), importlib.import_module("build_packs")
     finally:
         sys.path.remove(str(BENCH))
+        _forget_bench_modules()
 
 
 def _questions(include_unverified=True):
@@ -58,6 +70,7 @@ def test_question_pointers_resolve():
     roots = [Path(x) for x in (corpus or "").split(os.pathsep) if x and Path(x).is_dir()]
     if not roots:
         pytest.skip(f"set {CORPUS_ENV} to one or more corpus directories joined by '{os.pathsep}' (see the benchmark README)")
+    _forget_bench_modules()
     sys.path.insert(0, str(BENCH))
     try:
         vq = importlib.import_module("validate_questions")

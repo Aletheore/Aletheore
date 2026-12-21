@@ -67,10 +67,14 @@ def _extract_all(pending: list[tuple]) -> dict[str, tuple[FileFacts | None, str]
 def refresh(repo: Path, graph) -> ScanStats | None:
     """Rebuild the stored facts for `repo` using the scan's call graph. None when disabled or on any failure."""
     if os.environ.get("ALETHEORE_NO_FUNCTION_FACTS") or os.environ.get("ALETHEORE_NO_CODE_GRAPH"):
+        # Facts from an earlier scan would describe code that may have changed since; with the pass off, drop them.
+        store.clear(repo)
         return None
     try:
         return _refresh(repo, graph)
     except Exception:  # noqa: BLE001 - facts must never fail a scan
+        # The same for a failed rebuild: stale facts read as current ones in `facts`, explain and ask packs.
+        store.clear(repo)
         return None
 
 

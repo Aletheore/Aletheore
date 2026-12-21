@@ -34,6 +34,25 @@ def save(repo: Path, files: list[FileFacts], fingerprints: dict[str, str] | None
         conn.close()
 
 
+def clear(repo: Path) -> None:
+    """Drop every stored fact, so a scan that could not rebuild them does not leave the previous scan's facts
+    answering for files that have changed since. Never raises."""
+    db = default_code_graph_path(repo)
+    if not db.exists():
+        return
+    try:
+        conn = sqlite3.connect(db, timeout=30)
+    except sqlite3.Error:
+        return
+    try:
+        with conn:
+            conn.execute("DELETE FROM function_facts")
+    except sqlite3.Error:
+        pass  # no table: nothing stored
+    finally:
+        conn.close()
+
+
 def load(repo: Path, file: str | None = None) -> list[FileFacts]:
     db = default_code_graph_path(repo)
     if not db.exists():

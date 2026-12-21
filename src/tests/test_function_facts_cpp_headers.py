@@ -32,7 +32,7 @@ def _names(files, path):
 
 def test_header_in_a_cpp_repository_is_read_as_cpp(tmp_path: Path):
     (tmp_path / "include").mkdir()
-    (tmp_path / "include" / "base.h").write_text(HEADER)
+    (tmp_path / "include" / "base.h").write_text(HEADER, encoding="utf-8", newline="\n")
     (tmp_path / "src.cc").write_text('#include "include/base.h"\nint main() { return 0; }\n')
     got = extract_repo(tmp_path)
     assert {"is_name_start", "parse_arg_id"} <= {n.split(".")[-1] for n in _names(got, "include/base.h")}
@@ -52,7 +52,7 @@ def test_header_in_a_c_only_repository_stays_c(tmp_path: Path):
 
 def test_scan_reads_the_same_functions(tmp_path: Path):
     (tmp_path / "include").mkdir()
-    (tmp_path / "include" / "base.h").write_text(HEADER)
+    (tmp_path / "include" / "base.h").write_text(HEADER, encoding="utf-8", newline="\n")
     (tmp_path / "src.cc").write_text('#include "include/base.h"\nint main() { return 0; }\n')
     scan.refresh(tmp_path, build_call_graph(tmp_path))
     names = {n.split(".")[-1] for n in _names(store.load(tmp_path), "include/base.h")}
@@ -74,3 +74,11 @@ def test_conditional_block_inside_a_function_does_not_lose_it(tmp_path: Path):
     )
     names = _names(extract_repo(tmp_path), "a.c")
     assert {"f", "g"} <= names
+
+
+def test_crlf_header_keeps_functions_behind_decoration_macros(tmp_path: Path):
+    (tmp_path / "include").mkdir()
+    (tmp_path / "include" / "base.h").write_bytes(HEADER.replace("\n", "\r\n").encode())
+    (tmp_path / "src.cc").write_bytes(b'#include "include/base.h"\r\nint main() { return 0; }\r\n')
+    names = {n.split(".")[-1] for n in _names(extract_repo(tmp_path), "include/base.h")}
+    assert {"is_name_start", "parse_arg_id"} <= names

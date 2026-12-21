@@ -151,3 +151,26 @@ def test_the_facts_pack_is_built_only_by_the_branches_that_use_it(tmp_path: Path
     )
     result = tool_router.answer("how does the user update flow work in this project", None, evidence, tmp_path)
     assert result["answer"] == "PACK" and len(calls) == 1
+
+
+def test_a_failed_rebuild_drops_the_previous_facts_instead_of_serving_them(tmp_path: Path, monkeypatch):
+    repo = _repo(tmp_path)
+    scan.refresh(repo, build_call_graph(repo))
+    assert store.load(repo)
+    (repo / "svc" / "a.py").write_text("def renamed():\n    return 2\n", encoding="utf-8")
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("constant table failed")
+
+    monkeypatch.setattr(scan.constants, "build_constant_table", broken)
+    assert scan.refresh(repo, build_call_graph(repo)) is None
+    assert store.load(repo) == []
+
+
+def test_turning_the_pass_off_drops_facts_from_an_earlier_scan(tmp_path: Path, monkeypatch):
+    repo = _repo(tmp_path)
+    scan.refresh(repo, build_call_graph(repo))
+    assert store.load(repo)
+    monkeypatch.setenv("ALETHEORE_NO_FUNCTION_FACTS", "1")
+    assert scan.refresh(repo, build_call_graph(repo)) is None
+    assert store.load(repo) == []

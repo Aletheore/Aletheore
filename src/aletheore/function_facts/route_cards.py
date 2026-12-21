@@ -356,11 +356,17 @@ def load_cards(repo: Path) -> tuple[list[RouteCard], list[ServiceCard]]:
         return [], []
     files = facts_store.load(repo)
 
+    file_lines: dict[str, list[str]] = {}
+
     def read_lines(rel: str, start: int, end: int) -> list[str]:
-        try:
-            return (repo / rel).read_text(errors="ignore").splitlines()[max(0, start - 1):end]
-        except OSError:
-            return []
+        # One read per file, not one per route card; split on "\n" only, so a \f or \u2028 in a string literal
+        # does not shift every later line the way splitlines() does.
+        if rel not in file_lines:
+            try:
+                file_lines[rel] = (repo / rel).read_text(encoding="utf-8", errors="ignore").split("\n")
+            except OSError:
+                file_lines[rel] = []
+        return file_lines[rel][max(0, start - 1):end]
 
     cards = build_route_cards(endpoints, files, [t for f in files for t in f.tests], read_lines)
     return cards, build_service_cards(sections.get("repository.http_clients") or {}, cards, files)

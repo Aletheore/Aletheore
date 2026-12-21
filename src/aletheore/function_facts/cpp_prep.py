@@ -35,9 +35,19 @@ def build_context(sources) -> Context:
     return frozenset(decoration_macros(sources)), type_parameter_macros(sources)
 
 
+def _lf(source: bytes) -> bytes:
+    """CRLF line ends as a space and a newline: same length and rows, so offsets and line numbers are unchanged.
+
+    The macro routines match `#define NAME` up to the end of a line, and with a trailing \r a decoration macro was
+    not recognised, so on a CRLF checkout (Windows with autocrlf, or a file saved that way) every function behind
+    `FMT_CONSTEXPR` and the like was lost."""
+    return source.replace(b"\r\n", b" \n") if b"\r\n" in source else source
+
+
 def parse(rel: str, source: bytes, spec: LanguageSpec, ctx: Context | None) -> tuple[bytes, Node]:
     """(source as parsed, root). With a context the file is blanked and repaired when that parses with fewer errors; the
     returned source has the same length and rows as the original, so facts keep their line numbers."""
+    source = _lf(source)
     parser = _parser(spec.language_for(rel))
     if ctx is None:
         return source, parser.parse(source).root_node
@@ -56,7 +66,7 @@ def plan(sources: dict[str, bytes]) -> tuple[dict[str, LanguageSpec | None], Con
         if spec is not None and cpp_repo and rel.lower().endswith(".h"):
             spec = spec_named("cpp")
         specs[rel] = spec
-    family = [src for rel, src in sources.items() if rel.lower().endswith(C_FAMILY)]
+    family = [_lf(src) for rel, src in sources.items() if rel.lower().endswith(C_FAMILY)]
     if not family:
         return specs, None, ""
     ctx = build_context(family)
