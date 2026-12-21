@@ -3702,3 +3702,12 @@ symbol or prove that a reachable package call triggers it.
 - The full live deterministic Semgrep fixture test passes (**1 passed**).
   This remains configuration-pattern coverage, not a general proof that all
   XML parsing paths are safe.
+
+### Expand Python XXE parser configuration coverage (2026-12-21)
+
+- The Python XXE rule now flags lxml `load_dtd=True` and Python SAX settings
+  that explicitly enable external general or parameter entities, by constants
+  or standard feature URIs. Disabled parser settings remain quiet.
+- The full live deterministic Semgrep fixture test passes (**1 passed**).
+  Dynamic feature-name construction and custom parser wrappers remain outside
+  the rule's static configuration model.
