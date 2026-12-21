@@ -1242,6 +1242,7 @@ CASES = [
     ("javascript-quadratic-string-building", "quadratic-string-building/javascript.js"),
     ("java-quadratic-string-building", "quadratic-string-building/java.java"),
     ("javascript-unbounded-concurrent-fanout", "unbounded-concurrency/javascript.js"),
+    ("javascript-unbounded-concurrent-fanout", "unbounded-concurrency/typescript.ts"),
     ("python-unbounded-concurrent-fanout", "unbounded-concurrency/python.py"),
     ("go-unbounded-concurrent-fanout", "unbounded-concurrency/go.go"),
     ("raw-html-output", "raw-html-output/javascript.js"),

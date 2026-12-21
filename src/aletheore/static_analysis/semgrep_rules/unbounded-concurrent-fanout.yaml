@@ -1,18 +1,22 @@
 rules:
   - id: javascript-unbounded-concurrent-fanout
-    languages: [javascript]
+    languages: [javascript, typescript]
     severity: INFO
     metadata:
       cwe: "CWE-400"
       category: performance
       confidence: LOW
-      fix: "Promise.all starts every mapped task at once. For large or untrusted collections, use a concurrency-limited worker or mapper."
+      fix: "This Promise combinator starts every mapped task at once. For large or untrusted collections, use a concurrency-limited worker or mapper."
       references:
         - "https://cwe.mitre.org/data/definitions/400.html"
     message: >
-      Promise.all starts every mapped task at once. For large or untrusted
-      collections, use a concurrency-limited worker or mapper.
-    pattern: Promise.all($ITEMS.map($FUNC))
+      This Promise combinator starts every mapped task at once. For large or
+      untrusted collections, use a concurrency-limited worker or mapper.
+    pattern-either:
+      - pattern: Promise.all($ITEMS.map($FUNC))
+      - pattern: Promise.allSettled($ITEMS.map($FUNC))
+      - pattern: Promise.any($ITEMS.map($FUNC))
+      - pattern: Promise.race($ITEMS.map($FUNC))
 
   - id: python-unbounded-concurrent-fanout
     languages: [python]
@@ -21,13 +25,16 @@ rules:
       cwe: "CWE-400"
       category: performance
       confidence: LOW
-      fix: "asyncio.gather schedules every supplied awaitable together. Bound the collection or use a semaphore or worker queue for large inputs."
+      fix: "This asyncio API schedules every supplied awaitable together. Bound the collection or use a semaphore or worker queue for large inputs."
       references:
         - "https://cwe.mitre.org/data/definitions/400.html"
     message: >
-      asyncio.gather schedules every supplied awaitable together. Bound the
+      This asyncio API schedules every supplied awaitable together. Bound the
       collection or use a semaphore or worker queue for large inputs.
-    pattern: asyncio.gather(*$AWAITABLES)
+    pattern-either:
+      - pattern: asyncio.gather(*$AWAITABLES)
+      - pattern: asyncio.wait($AWAITABLES)
+      - pattern: asyncio.as_completed($AWAITABLES)
 
   - id: go-unbounded-concurrent-fanout
     languages: [go]

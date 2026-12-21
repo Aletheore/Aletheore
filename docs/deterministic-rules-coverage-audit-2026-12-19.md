@@ -4373,3 +4373,14 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   test's child-process resource bounds.
 - These are release-regression results on the current development branch; they
   do not replace the missing held-out public-repository precision evaluation.
+
+### Unbounded concurrent fan-out API coverage (2026-12-22)
+
+- The bounded-concurrency hint now recognizes JavaScript and TypeScript
+  `Promise.all`, `allSettled`, `any`, and `race` when used with `.map(...)`, plus
+  Python `asyncio.gather`, `wait`, and `as_completed`. Fixtures exercise each
+  API and retain quiet controls for a concurrency-limited mapper and semaphore.
+- The real Semgrep deterministic-catalog fixture gate passes (**13 passed**).
+  This remains a LOW-confidence hint: it does not prove that the input
+  collection is attacker-controlled or large, and it does not resolve aliases
+  of the scheduling APIs.
