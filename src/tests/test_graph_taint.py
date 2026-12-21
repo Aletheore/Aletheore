@@ -5699,9 +5699,12 @@ def test_cpp_graph_keeps_global_qualified_memcpy_with_same_named_project_helper(
     repo = _c_repo(
         tmp_path, ".cpp",
         "#include <cstring>\n"
-        "namespace project { void memcpy(char *, const char *, int) {} }\n"
+        "namespace project { void memcpy(char *, const char *, int) {} "
+        "void strcpy(char *, const char *) {} }\n"
         "int main() { char input[8]; char source[64]; ::memcpy(input, source, 32); "
-        "project::memcpy(input, source, 32); return 0; }\n",
+        "project::memcpy(input, source, 32); char small[8]; char roomy[64]; "
+        "::strcpy(small, \"this literal is too long\"); "
+        "project::strcpy(roomy, \"this literal is too long\"); return 0; }\n",
         "void unused() {}\n",
     )
 
@@ -5715,6 +5718,12 @@ def test_cpp_graph_keeps_global_qualified_memcpy_with_same_named_project_helper(
     assert len(overflows) == 1
     assert overflows[0]["proof"]["write_api"] == "memcpy"
     assert overflows[0]["proof"]["write_limit_bytes"] == 32
+    string_overflows = [
+        item for item in findings
+        if item["rule_id"] == "c-cpp-graph-constant-buffer-overflow"
+    ]
+    assert len(string_overflows) == 1
+    assert string_overflows[0]["proof"]["destination"] == "small"
 
 
 @pytest.mark.parametrize(("suffix", "language"), [(".c", "c"), (".cpp", "cpp")])
@@ -5763,7 +5772,9 @@ def test_c_cpp_graph_ignores_inner_shadowed_array_for_helper_count_hint(tmp_path
 
 
 @pytest.mark.parametrize(("suffix", "language"), [(".c", "c"), (".cpp", "cpp")])
-def test_c_cpp_graph_flags_helper_count_divided_by_wrong_element_type_as_hint(suffix, language, tmp_path):
+def test_c_cpp_graph_flags_helper_count_divided_by_wrong_element_type_as_hint(suffix, language, tmp_path, monkeypatch):
+    from aletheore.static_analysis import graph_taint_c_cpp
+
     repo = _c_repo(
         tmp_path,
         suffix,
@@ -5785,10 +5796,19 @@ def test_c_cpp_graph_flags_helper_count_divided_by_wrong_element_type_as_hint(su
 """,
     )
 
+    binding_calls = []
+    original_scope_bindings = graph_taint_c_cpp._c_scope_bindings
+
+    def count_scope_bindings(function):
+        binding_calls.append(function["path"])
+        return original_scope_bindings(function)
+
+    monkeypatch.setattr(graph_taint_c_cpp, "_c_scope_bindings", count_scope_bindings)
     graph = build_call_graph(repo, [language])
     findings, skipped = find_c_cpp_memory_candidates(repo, graph)
 
     assert skipped == []
+    assert binding_calls.count(f"main{suffix}") == 1
     finding, = [item for item in findings if item["rule_id"] == "c-cpp-graph-array-element-count-mismatch"]
     assert finding["path"] == f"main{suffix}"
     assert finding["line"] == 3
