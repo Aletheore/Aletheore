@@ -3730,3 +3730,27 @@ symbol or prove that a reachable package call triggers it.
 - The full live deterministic Semgrep fixture test passes (**1 passed**).
   This remains a syntax-level CSP hint; policy composition across multiple
   headers and meta tags is not evaluated.
+
+### Shared cross-file return and alias summaries (2026-12-21)
+
+- Integrated the shared graph-return-flow engine from PR #1960 into the latest
+  #1942 graph code. It summarizes returned request sources and parameters,
+  sanitizer returns, caller-visible parameter/field/container writes, and
+  receiver field reads/clears across Python, JavaScript/TypeScript, Java,
+  Kotlin, C#, Go, PHP, Ruby, Rust, Swift, C, and C++.
+- Kept the later framework and security models active, including NestJS
+  decorated parameters, Java LDAP filter flow, and C/C++ call-site-scoped
+  numeric validator proofs. A regression uncovered that writes through an
+  object parameter were being treated as local rebinding; summaries now
+  preserve the caller-side access path and keep simple parameter rebinding
+  local.
+- The return/alias and graph-model batch passed (**582 passed, 17 skipped**).
+  The scanner/CLI/Semgrep batch passed (**495 passed**); its uncapped-file
+  integration test also passes when given the system certificate bundle.
+  Ruff and `git diff --check` pass. These are fixture and integration results,
+  not held-out precision evidence.
+- Remaining graph precision work includes path-sensitive proof that a check
+  dominates the sink, more framework source/sanitizer validation on held-out
+  repositories, and real-repository false-positive measurement. The
+  repository-wide local pytest run remains in progress and has no final result
+  yet.
