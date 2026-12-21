@@ -11,6 +11,7 @@ from pathlib import Path
 
 from aletheore.call_edges import build_call_graph
 from aletheore.static_analysis.graph_taint import find_python_graph_sql_candidates
+from aletheore.static_analysis.graph_taint_java import find_java_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_javascript import find_javascript_graph_sql_candidates
 
 
@@ -356,3 +357,107 @@ def test_ts_typed_helper_return_flow(tmp_path):
         "db.js": 'export function runQuery(value: string) { db.query("SELECT * FROM items WHERE id=" + value); }\n',
     }, ".ts")
     assert rules == {JS_SQL}
+
+
+# =============================== Java ==========================================
+
+JAVA_SQL = "java-graph-cross-file-sql-injection"
+JAVA_XSS = "java-graph-cross-file-reflected-xss"
+JAVA_REQ = "javax.servlet.http.HttpServletRequest request"
+JAVA_RESP = "javax.servlet.http.HttpServletResponse response"
+JAVA_DB = (
+    'class Db { static void run(String value) throws Exception { '
+    'java.sql.Statement st = null; st.executeQuery("SELECT * FROM items WHERE id=" + value); } '
+    'static void show(String value, ' + JAVA_RESP + ') throws Exception { response.getWriter().write("<p>" + value + "</p>"); } }\n'
+)
+
+
+def _java(tmp_path: Path, body: str, util: str) -> set[str]:
+    repo = _write(tmp_path, {
+        "Controller.java": f"class Controller {{ void handler({JAVA_REQ}, {JAVA_RESP}) throws Exception {{ {body} }} }}\n",
+        "Util.java": util,
+        "Db.java": JAVA_DB,
+    })
+    findings, skipped = find_java_graph_sql_candidates(
+        repo, build_call_graph(repo, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/items"}],
+    )
+    assert skipped == []
+    return {finding["rule_id"] for finding in findings}
+
+
+def test_java_helper_returning_request_source_taints_the_caller(tmp_path):
+    rules = _java(
+        tmp_path, "String id = Util.readId(request); Db.run(id);",
+        "class Util { static String readId(" + JAVA_REQ + ") { return request.getParameter(\"id\"); } }\n",
+    )
+    assert rules == {JAVA_SQL}
+
+
+def test_java_returned_parameter_flows_through_a_helper_chain(tmp_path):
+    rules = _java(
+        tmp_path, 'Db.run(Util.outer(request.getParameter("id")));',
+        "class Util { static String inner(String v) { return v.trim(); } static String outer(String v) { return inner(v); } }\n",
+    )
+    assert rules == {JAVA_SQL}
+
+
+def test_java_numeric_helper_return_is_a_sql_sanitizer(tmp_path):
+    rules = _java(
+        tmp_path, 'Db.run(Util.toId(request.getParameter("id")));',
+        "class Util { static String toId(String v) { return String.valueOf(Integer.parseInt(v)); } }\n",
+    )
+    assert rules == set()
+
+
+def test_java_html_helper_return_is_clean_for_html_not_for_sql(tmp_path):
+    rules = _java(
+        tmp_path, 'String v = Util.esc(request.getParameter("id")); Db.show(v, response); Db.run(v);',
+        "class Util { static String esc(String v) { return org.owasp.encoder.Encode.forHtml(v); } }\n",
+    )
+    assert rules == {JAVA_SQL}
+
+
+def test_java_helper_that_ignores_its_argument_stays_clean(tmp_path):
+    rules = _java(
+        tmp_path, 'Db.run(Util.table(request.getParameter("id")));',
+        'class Util { static String table(String v) { return "items"; } }\n',
+    )
+    assert rules == set()
+
+
+def test_java_string_builder_and_collection_aliases(tmp_path):
+    rules = _java(
+        tmp_path,
+        'StringBuilder sb = new StringBuilder(); sb.append(request.getParameter("id")); Db.run(sb.toString());',
+        "class Util { }\n",
+    )
+    assert rules == {JAVA_SQL}
+
+
+def test_java_compound_assignment_keeps_taint_through_a_clean_suffix(tmp_path):
+    rules = _java(
+        tmp_path,
+        'String q = request.getParameter("id"); q += "x"; Db.run(q);',
+        "class Util { }\n",
+    )
+    assert rules == {JAVA_SQL}
+
+
+def test_java_field_store_and_enhanced_for_aliases(tmp_path):
+    rules = _java(
+        tmp_path,
+        'java.util.List<String> ids = new java.util.ArrayList<>(); ids.add(request.getParameter("id")); '
+        "for (String id : ids) { Db.run(id); }",
+        "class Util { }\n",
+    )
+    assert rules == {JAVA_SQL}
+
+
+def test_java_helper_writing_into_a_collection_argument_taints_it(tmp_path):
+    rules = _java(
+        tmp_path,
+        'java.util.List<String> out = new java.util.ArrayList<>(); Util.fill(out, request.getParameter("id")); Db.run(out.get(0));',
+        "class Util { static void fill(java.util.List<String> out, String v) { out.add(v); } }\n",
+    )
+    assert rules == {JAVA_SQL}

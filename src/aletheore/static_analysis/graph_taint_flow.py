@@ -447,6 +447,10 @@ class CallEffects:
             summary = entry.summary
             if summary.returns_source:
                 return True
+            receiver = self.flow.adapter.call_parts(entry.call, self.source)[1]
+            # a tainted receiver object may hand back state the summary cannot see
+            if receiver is not None and self.flows(receiver, names):
+                return True
             for parameter in summary.params:
                 argument = entry.bindings.get(parameter)
                 if argument is not None and self.flows(argument, names):
