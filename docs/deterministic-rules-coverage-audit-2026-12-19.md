@@ -4200,8 +4200,9 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   tests cover tainted `this.shared.CommandText`, a safe overwrite through
   `this.shared`, and a shadowing local. C++ `unique_ptr::reset(nullptr)` now
   creates a release event for `nullptr`, `NULL`, and `0`, detecting later uses
-  through stale `.get()` raw pointers while keeping `reset(new T(...))`
-  followed by owner dereference safe.
+  through stale `.get()` raw pointers. For `reset(new T(...))`, it retires the
+  old pointee identity and assigns a fresh live owner identity, so stale raw
+  aliases are flagged while dereferencing the reset owner stays quiet.
 - The full graph-taint suite passes (**371 passed**); Ruff and
   `git diff --check` pass. These remain bounded graph models, not general
   alias analysis or held-out precision measurements.

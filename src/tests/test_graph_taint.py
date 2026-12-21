@@ -5730,7 +5730,7 @@ def test_cpp_graph_memory_candidates_detect_use_after_unique_ptr_reset(tmp_path)
     ]
 
 
-def test_cpp_unique_ptr_reset_nullptr_releases_stale_raw_alias(tmp_path):
+def test_cpp_unique_ptr_reset_releases_stale_raw_alias(tmp_path):
     repo = _c_repo(
         tmp_path, ".cpp",
         "#include <memory>\n"
@@ -5740,6 +5740,8 @@ def test_cpp_unique_ptr_reset_nullptr_releases_stale_raw_alias(tmp_path):
         "int *raw = value.get(); value.reset(NULL); return *raw; }\n"
         "int unsafe_zero() { std::unique_ptr<int> value = std::make_unique<int>(1); "
         "int *raw = value.get(); value.reset(0); return *raw; }\n"
+        "int unsafe_replace() { std::unique_ptr<int> value = std::make_unique<int>(1); "
+        "int *raw = value.get(); value.reset(new int(2)); return *raw; }\n"
         "int safe() { std::unique_ptr<int> value = std::make_unique<int>(1); "
         "value.reset(new int(2)); return *value; }\n",
         "",
@@ -5750,7 +5752,7 @@ def test_cpp_unique_ptr_reset_nullptr_releases_stale_raw_alias(tmp_path):
     assert skipped == []
     uaf = [finding for finding in findings if finding["rule_id"] == "c-cpp-graph-use-after-free"]
     assert [(finding["path"], finding["line"]) for finding in uaf] == [
-        ("main.cpp", 2), ("main.cpp", 3), ("main.cpp", 4),
+        ("main.cpp", 2), ("main.cpp", 3), ("main.cpp", 4), ("main.cpp", 5),
     ]
 
 

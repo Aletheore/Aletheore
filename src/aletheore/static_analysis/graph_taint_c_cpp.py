@@ -760,13 +760,21 @@ def _use_after_free_candidate(
         name = _call_name(call, function["source"])
         args = _arguments(call)
         reset_name, reset_receiver = _c_call_parts(call, function["source"])
-        resets_to_null = not args or (
-            len(args) == 1 and _text(function["source"], args[0]).strip() in {"nullptr", "NULL", "0"}
-        )
-        if reset_name == "reset" and resets_to_null and reset_receiver is not None:
+        if reset_name == "reset" and reset_receiver is not None:
             receiver = _decl_identifier(reset_receiver)
-            if receiver is not None and _text(function["source"], receiver) in unique_ptr_names:
-                events.append((call.end_byte, "free", _text(function["source"], receiver), call))
+            receiver_name = _text(function["source"], receiver) if receiver is not None else None
+            if receiver_name in unique_ptr_names:
+                null_reset = not args or (
+                    len(args) == 1 and _text(function["source"], args[0]).strip() in {"nullptr", "NULL", "0"}
+                )
+                fresh_reset = len(args) == 1 and args[0].type == "new_expression"
+                if null_reset or fresh_reset:
+                    events.append((call.end_byte, "free", receiver_name, call))
+                    if fresh_reset:
+                        # `reset(new T(...))` frees the old pointee and installs
+                        # a distinct live one. Raw `.get()` aliases retain the
+                        # old identity; direct owner uses see the new identity.
+                        events.append((call.end_byte, "assign", receiver_name, call))
         target = (resolved_callees_by_call or {}).get(call.start_byte)
         if target is None:
             definitions = (local_definitions_by_name or {}).get((function["path"], name), ())
