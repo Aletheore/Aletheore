@@ -24,6 +24,7 @@ A summary therefore only ever sharpens a decision the engine fully understands.
 from __future__ import annotations
 
 import re
+from collections import deque
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -433,16 +434,28 @@ class Flow:
         return found
 
     def returned_source_hops(self, function, source_file: str) -> tuple[dict, ...]:
-        """Return resolved route-call evidence for helpers that return a request source."""
-        for edge in self.outgoing.get(function.key, ()):
-            target = self.by_key.get((edge.callee_file, edge.callee))
-            if target is None or target.line != edge.callee_line or target.path != source_file:
-                continue
-            if any(
-                (summary := self.summary(target, model)) is not None and summary.returns_source
-                for model in self.models.values()
-            ):
-                return ({"file": function.path, "line": edge.line, "callee": edge.callee},)
+        """Return a resolved call path to a helper that returns a request source."""
+        pending = deque([(function, ())])
+        seen = {function.key}
+        while pending:
+            current, hops = pending.popleft()
+            for edge in self.outgoing.get(current.key, ()):
+                target = self.by_key.get((edge.callee_file, edge.callee))
+                if target is None or target.line != edge.callee_line or target.key in seen:
+                    continue
+                returns_source = any(
+                    (summary := self.summary(target, model)) is not None
+                    and summary.returns_source
+                    and summary.source_file == source_file
+                    for model in self.models.values()
+                )
+                if not returns_source:
+                    continue
+                next_hops = (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})
+                if target.path == source_file:
+                    return next_hops
+                seen.add(target.key)
+                pending.append((target, next_hops))
         return ()
 
     def transfer(self, function, call: Node, target, names: set[str], model: ClassModel) -> frozenset[str]:

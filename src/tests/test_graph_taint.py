@@ -1598,6 +1598,32 @@ def test_java_graph_taint_follows_helper_return_to_route_local_sql_sink(tmp_path
     assert finding["path"] == "Controller.java"
 
 
+def test_java_graph_taint_traces_nested_helper_return_to_route_local_sql_sink(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(javax.servlet.http.HttpServletRequest request) { '
+        'String id = InputFacade.read(request); stmt.executeQuery("SELECT * FROM items WHERE id=" + id); } '
+        'static java.sql.Statement stmt; }\n', encoding="utf-8",
+    )
+    (tmp_path / "InputFacade.java").write_text(
+        'class InputFacade { static String read(javax.servlet.http.HttpServletRequest request) { '
+        'return Input.read(request); } }\n', encoding="utf-8",
+    )
+    (tmp_path / "Input.java").write_text(
+        'class Input { static String read(javax.servlet.http.HttpServletRequest request) { '
+        'return request.getParameter("id"); } }\n', encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/items"}],
+    )
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "java-graph-cross-file-sql-injection"]
+    assert finding["flow_source"] == {"file": "InputFacade.java", "line": 1}
+    assert finding["flow_hops"] == [{"file": "Controller.java", "line": 1, "callee": "InputFacade.read"}]
+
+
 def test_java_graph_taint_keeps_helper_return_to_parameterized_route_local_sql_quiet(tmp_path):
     (tmp_path / "Controller.java").write_text(
         'class Controller { void handler(javax.servlet.http.HttpServletRequest request) throws Exception { '
