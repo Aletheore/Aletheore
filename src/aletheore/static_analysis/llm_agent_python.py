@@ -35,7 +35,7 @@ from __future__ import annotations
 
 import ast
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import ClassVar
 
 # --------------------------------------------------------------------------
@@ -401,6 +401,7 @@ _CONFIRM_CALLS = frozenset(
         "getpass.getpass",
     }
 )
+_SHELL_PROGRAMS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish", "cmd", "powershell", "pwsh"})
 _EXIT_CALLS = frozenset({"sys.exit", "exit", "quit", "os._exit", "st.stop", "streamlit.stop", "abort", "flask.abort"})
 # Streamlit/Gradio controls: a sink under "if st.button(...)" runs only after a
 # person pressed it, so a value shown before the press was reviewed.
@@ -426,6 +427,10 @@ class Origin:
     line: int
     detail: str
     param: int = -1  # parameter position for kind == "param"
+    field: str = ""  # arguments["shell"] -> ".shell": a check on one field isn't a check on another
+
+    def base(self) -> Origin:
+        return replace(self, field="") if self.field else self
 
 
 @dataclass
@@ -509,6 +514,10 @@ def _const_str(node: ast.expr | None) -> str | None:
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return node.value
     return None
+
+
+def _with_field(taint: frozenset, key: str) -> frozenset:
+    return frozenset(replace(o, field=f"{o.field}.{key}") for o in taint)
 
 
 def _splits_text(call: ast.expr) -> bool:
@@ -1260,6 +1269,10 @@ class _FunctionPass:
         self.fixed_argv: set[str] = set()
         self.argv_from_call: set[str] = set()  # argv built by a helper we can't see into
         self.pending_lookups: dict[str, set[str]] = {}  # cursor -> values bound in a lookup query
+        # Containers filled entry by entry (state["k"] = v): base -> key text -> taint
+        self.keyed: dict[str, dict[str, frozenset]] = {}
+        self.dict_literals: dict[str, ast.Dict] = {}
+        self.list_literals: dict[str, ast.List | ast.Tuple] = {}
         self.confirmed = False
         self.returns: set[Origin] = set()
         self.summary = FuncSummary()
@@ -1336,7 +1349,13 @@ class _FunctionPass:
         taint = self.taint(value) if value is not None else _EMPTY
         # err = self._check_command(cmd); if err: return  -> cmd is checked
         checked: set[str] = set()
-        if isinstance(value, (ast.Call, ast.Await, ast.UnaryOp, ast.Compare, ast.BoolOp)):
+        if self._is_lookup(value):
+            # state = PENDING.get(pid); if not state: return  -> pid was looked up
+            key = value.args[0] if isinstance(value, ast.Call) else value.slice  # type: ignore[union-attr]
+            checked = self._tainted_names_in(key)
+            if isinstance(value, ast.Subscript):
+                self._mark_checked(checked)  # TABLE[pid] raises on an unknown key
+        elif isinstance(value, (ast.Call, ast.Await, ast.UnaryOp, ast.Compare, ast.BoolOp)):
             checked = self._guard_names(value, enclosing=False)
             if isinstance(value, (ast.Call, ast.Await)) and not self._is_check_call(value):
                 checked = set()
@@ -1350,10 +1369,29 @@ class _FunctionPass:
             names = _target_names(target)
             if isinstance(target, ast.Subscript):
                 base = _dotted(target.value)
-                if base and taint:
-                    self.env[base] = self.env.get(base, _EMPTY) | taint
+                if base:
+                    # Track the entry by its key, so state["report"] = model
+                    # output doesn't make state["report_time"] model output.
+                    key = ast.unparse(target.slice)
+                    if base not in self.env or base in self.keyed:
+                        entries = self.keyed.setdefault(base, {})
+                        if taint:
+                            entries[key] = taint
+                        else:
+                            entries.pop(key, None)
+                    if taint:
+                        self.env[base] = self.env.get(base, _EMPTY) | taint
                 continue
             for name in names:
+                self.keyed.pop(name, None)
+                if isinstance(value, ast.Dict):
+                    self.dict_literals[name] = value
+                else:
+                    self.dict_literals.pop(name, None)
+                if isinstance(value, (ast.List, ast.Tuple)):
+                    self.list_literals[name] = value
+                elif not isinstance(target, ast.Subscript):
+                    self.list_literals.pop(name, None)
                 if taint:
                     self.env[name] = taint
                     self.via[name] = self._via_of(value) + (line,)
@@ -1441,10 +1479,13 @@ class _FunctionPass:
         elif isinstance(stmt, ast.If):
             self._scan_expr(stmt.test)
             self._guarded_block(stmt.test, stmt.body)
-            # The else branch runs when the check failed: an allowlist test
-            # guards the body only, but a negated test (if x not in ok:
-            # raise ...) guards what follows, handled by the early exit.
-            self._block(stmt.orelse)
+            # "if x not in ALLOWED: refuse  else: run(x)": the else branch is
+            # checked by the same test, so it runs under it too. (An
+            # allowlist-shaped test only ever suppresses; it never adds.)
+            if stmt.orelse and not (len(stmt.orelse) == 1 and isinstance(stmt.orelse[0], ast.If)):
+                self._guarded_block(stmt.test, stmt.orelse)
+            else:
+                self._block(stmt.orelse)
             if self._exits(stmt.body):
                 names = self._guard_names(stmt.test, enclosing=False)
                 for sub in ast.walk(stmt.test):
@@ -1668,7 +1709,7 @@ class _FunctionPass:
         sink_origins = set(self.taint(sink_expr))
         if used & self.guarded_names:
             return True
-        if sink_origins & self.guarded_origins:
+        if self._origins_checked(sink_origins, self.guarded_origins):
             return True
         for test in self.guard_stack:
             names = self._guard_names(test, enclosing=True)
@@ -1683,8 +1724,24 @@ class _FunctionPass:
             test_origins: set[Origin] = set()
             for name in self._guard_names(test, enclosing=True, dispatch_ok=False):
                 test_origins |= set(self.env.get(name, _EMPTY))
-            if test_origins & sink_origins:
+            if self._origins_checked(sink_origins, test_origins):
                 return True
+        return False
+
+    @staticmethod
+    def _origins_checked(sink: set[Origin], checked: set[Origin]) -> bool:
+        """A check on arguments covers arguments["x"]; one on arguments["a"]
+        doesn't cover arguments["b"]."""
+        if not checked:
+            return False
+        for o in sink:
+            if o in checked or o.base() in checked:
+                return True
+            if o.field:
+                parts = o.field.split(".")
+                for i in range(1, len(parts)):
+                    if replace(o, field=".".join(parts[:i])) in checked:
+                        return True
         return False
 
     # ---------------------------------------------------------------- taint
@@ -1708,7 +1765,12 @@ class _FunctionPass:
         if isinstance(expr, ast.Subscript):
             if isinstance(expr.slice, ast.Constant) and expr.slice.value in _METADATA_FIELDS:
                 return _EMPTY
-            return self.taint(expr.value)
+            base = _dotted(expr.value)
+            if base in self.keyed:
+                return self.keyed[base].get(ast.unparse(expr.slice), _EMPTY)
+            inner = self.taint(expr.value)
+            key = _const_str(expr.slice)
+            return _with_field(inner, key) if key and inner else inner
         if isinstance(expr, ast.JoinedStr):
             out = _EMPTY
             for value in expr.values:
@@ -1799,6 +1861,11 @@ class _FunctionPass:
                 return _EMPTY
             if method == "join":
                 return recv | args_taint
+            base = _dotted(call.func.value)
+            if method in {"get", "pop"} and base in self.keyed and call.args:
+                return self.keyed[base].get(ast.unparse(call.args[0]), _EMPTY)
+            if method in {"get", "pop"} and recv and call.args and _const_str(call.args[0]):
+                return _with_field(recv, _const_str(call.args[0]) or "")
             if recv and (method in _STR_METHODS or method.startswith(("strip", "parse"))):
                 return recv
             # "sep".join(tainted) / "{}".format(tainted)
@@ -1930,6 +1997,8 @@ class _FunctionPass:
                 return
             if _is_true(_kw(call, "shell")):
                 self._emit("llm-output-to-shell", call, f"{callee}(shell=True)", cmd)
+            elif (payload := self._shell_c_payload(cmd)) is not None and self.taint(payload):
+                self._emit("llm-output-to-shell", call, f"{callee} (shell -c)", payload)
             elif isinstance(cmd, (ast.List, ast.Tuple)) and cmd.elts:
                 # The model choosing the program is command execution; the
                 # model choosing later arguments is argument injection, which
@@ -1959,7 +2028,19 @@ class _FunctionPass:
                 self._emit("llm-output-to-shell", call, f"{callee} (argv)", cmd)
             return
         if callee in _EXEC_PROGRAM and args:
-            self._emit("llm-output-to-shell", call, callee, args[0])
+            payload = self._shell_c_payload(args[0] if isinstance(args[0], ast.Starred) else ast.List(elts=list(args), ctx=ast.Load()))
+            if payload is not None and self.taint(payload):
+                self._emit("llm-output-to-shell", call, f"{callee} (shell -c)", payload)
+                return
+            first = args[0]
+            inner = first.value if isinstance(first, ast.Starred) else None
+            if inner is not None and (
+                (isinstance(inner, ast.Call) and not _splits_text(inner))
+                or (isinstance(inner, ast.Name) and (inner.id in self.argv_from_call or inner.id in self.fixed_argv))
+            ):
+                self._emit("llm-output-to-command-args", call, f"{callee} (argv from a helper)", inner, "hint")
+            else:
+                self._emit("llm-output-to-shell", call, callee, inner if inner is not None else first)
             return
         if isinstance(call.func, ast.Attribute) and call.func.attr == "exec_command" and args and "paramiko" in self.a.ctx.imported_roots:
             self._emit("llm-output-to-shell", call, "paramiko exec_command", args[0])
@@ -1968,7 +2049,11 @@ class _FunctionPass:
         # --- code execution --------------------------------------------
         if isinstance(call.func, ast.Name) and call.func.id in _CODE_EXEC and call.func.id not in self.a.ctx.aliases and args:
             if call.func.id not in self.a.by_simple:
-                self._emit("llm-output-to-code-exec", call, _CODE_EXEC[call.func.id], args[0])
+                # exec(code, {"__builtins__": {...}}): a restricted namespace
+                # is an attempt at a sandbox (a weak one), so the "nothing in
+                # between" claim doesn't hold; report it as a hint.
+                confidence = "hint" if self._restricts_builtins(call) else "high"
+                self._emit("llm-output-to-code-exec", call, _CODE_EXEC[call.func.id], args[0], confidence)
             return
         if callee in {"builtins.eval", "builtins.exec"} and args:
             self._emit("llm-output-to-code-exec", call, callee, args[0])
@@ -2030,6 +2115,68 @@ class _FunctionPass:
         # --- hints: requests to a model-chosen URL -------------------------
         if callee in {"requests.get", "requests.post", "httpx.get", "httpx.post", "urllib.request.urlopen"} and args:
             self._emit("llm-output-to-url", call, callee, args[0], "hint")
+
+    def _is_lookup(self, value: ast.expr | None) -> bool:
+        """MAPPING.get(tainted) or MAPPING[tainted] on a mapping the model
+        doesn't control."""
+        if isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute) and value.func.attr == "get" and value.args:
+            container, key = value.func.value, value.args[0]
+        elif isinstance(value, ast.Subscript):
+            container, key = value.value, value.slice
+        else:
+            return False
+        if not isinstance(container, (ast.Name, ast.Attribute)) or self.taint(container):
+            return False
+        return bool(self.taint(key))
+
+    def _shell_c_payload(self, argv: ast.expr | None) -> ast.expr | None:
+        """["bash", "-c", cmd] / [shell_path, "/c", cmd]: the element after the
+        shell's command flag is run as a shell command line."""
+        if isinstance(argv, ast.Starred):
+            argv = argv.value
+        if isinstance(argv, ast.Name):
+            argv = self.list_literals.get(argv.id)
+        if not isinstance(argv, (ast.List, ast.Tuple)) or len(argv.elts) < 3:
+            return None
+        program = argv.elts[0]
+        prog = _const_str(program)
+        prog_name = (prog or _dotted(program) or "").replace("\\", "/").split("/")[-1].lower()
+        is_shell = prog_name in _SHELL_PROGRAMS or prog_name.removesuffix(".exe") in _SHELL_PROGRAMS or (
+            prog is None and "shell" in prog_name
+        )
+        if not is_shell:
+            return None
+        for i, elt in enumerate(argv.elts[1:-1], start=1):
+            if (_const_str(elt) or "") in {"-c", "/c", "/C", "-Command", "-command", "-lc", "-ic"}:
+                return argv.elts[i + 1]
+        return None
+
+    def _restricts_builtins(self, call: ast.Call) -> bool:
+        globals_arg = call.args[1] if len(call.args) > 1 else _kw(call, "globals")
+        if globals_arg is None:
+            return False
+        if isinstance(globals_arg, ast.Name):
+            name = globals_arg.id
+            for node in ast.walk(self.info.node):  # ns["__builtins__"] = {...}
+                if isinstance(node, ast.Assign):
+                    for t in node.targets:
+                        if (
+                            isinstance(t, ast.Subscript)
+                            and isinstance(t.value, ast.Name)
+                            and t.value.id == name
+                            and _const_str(t.slice) == "__builtins__"
+                        ):
+                            return (_dotted(node.value) or "") not in {"__builtins__", "builtins"}
+            value = self.dict_literals.get(name)
+            if value is None:
+                return False
+            globals_arg = value
+        if isinstance(globals_arg, ast.Dict):
+            for k, v in zip(globals_arg.keys, globals_arg.values):
+                if _const_str(k) == "__builtins__":
+                    full = (_dotted(v) or "") in {"__builtins__", "builtins", "builtins.__dict__", "__builtins__.__dict__"}
+                    return not full
+        return False
 
     def _is_path_name(self, recv: ast.expr) -> bool:
         d = (_dotted(recv) or "").split(".")[-1].lower()

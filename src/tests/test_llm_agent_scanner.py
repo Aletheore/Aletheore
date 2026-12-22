@@ -630,3 +630,77 @@ def test_review_button_does_not_cover_output_made_after_the_press():
             sqlite3.connect("x").execute(sql)
         """
     ) == {"llm-output-to-sql"}
+
+
+def test_else_branch_lookup_restricted_exec_and_keyed_state():
+    assert _rules(
+        """
+        import asyncio, subprocess
+        import streamlit as st
+        from datetime import datetime
+        from mcp.server.fastmcp import FastMCP
+        from openai import OpenAI
+        client = OpenAI()
+        mcp = FastMCP("x")
+        RESTARTABLE = {"web", "db"}
+        PENDING = {}
+
+        @mcp.tool()
+        def restart(name: str) -> str:
+            if name not in RESTARTABLE:
+                return "refused"
+            else:
+                subprocess.run(f"docker restart {name}", shell=True)
+            return "ok"
+
+        @mcp.tool()
+        def submit(pending_id: str) -> str:
+            state = PENDING.get(pending_id)
+            if not state:
+                return "unknown id"
+            with open(f"/tmp/{pending_id}.jpg", "wb") as fh:
+                fh.write(b"")
+            return "ok"
+
+        code = client.chat.completions.create(model="m", messages=[]).choices[0].message.content
+        exec(code, {"__builtins__": {"print": print}})
+
+        st.session_state["report"] = code
+        st.session_state["report_time"] = datetime.now().isoformat()
+        st.markdown(f"<b>{st.session_state.get('report_time')}</b>", unsafe_allow_html=True)
+        """
+    ) == [("llm-output-to-code-exec", 30, "hint")]
+
+
+def test_keyed_state_still_carries_the_tainted_entry():
+    assert _high(
+        """
+        import streamlit as st
+        from openai import OpenAI
+        client = OpenAI()
+        st.session_state["report"] = client.chat.completions.create(model="m", messages=[]).choices[0].message.content
+        st.markdown(st.session_state["report"], unsafe_allow_html=True)
+        """
+    ) == {"llm-output-to-html"}
+
+
+def test_shell_dash_c_with_a_checked_shell_still_runs_the_command():
+    assert _high(
+        """
+        import asyncio
+        from mcp.server import Server
+        server = Server("x")
+        SHELLS = {"bash": "/bin/bash", "zsh": "/bin/zsh"}
+
+        async def run(shell, command):
+            if shell not in SHELLS:
+                raise ValueError(shell)
+            shell_path = SHELLS[shell]
+            shell_cmd = [shell_path, "-c", command]
+            return await asyncio.create_subprocess_exec(*shell_cmd)
+
+        @server.call_tool()
+        async def call_tool(name, arguments):
+            return await run(arguments["shell"], arguments["command"])
+        """
+    ) == {"llm-output-to-shell"}
