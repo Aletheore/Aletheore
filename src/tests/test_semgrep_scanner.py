@@ -619,6 +619,26 @@ def test_javascript_html_comment_regex_normalization_preserves_offsets_and_non_c
     assert b'input.replace(/\\x3c!--[^]*?-->/g, " ")' in normalized
 
 
+def test_typescript_variance_normalization_preserves_offsets_and_parses():
+    from tree_sitter import Parser
+
+    from aletheore.scanner.graph import TS_LANGUAGE
+    from aletheore.static_analysis.source_normalization import mask_typescript_variance_annotations
+
+    source = (
+        b"export interface Box<\n"
+        b"  /** variance annotation */\n"
+        b"  out T extends object,\n"
+        b"  in I = never\n"
+        b"> { value: T; accept(value: I): void }\n"
+    )
+    normalized = mask_typescript_variance_annotations(source)
+
+    assert len(normalized) == len(source)
+    assert normalized.count(b"\n") == source.count(b"\n")
+    assert not Parser(TS_LANGUAGE).parse(normalized).root_node.has_error
+
+
 def test_real_semgrep_recovers_javascript_html_comment_regex_with_same_line_mapping(tmp_path):
     import shutil
 

@@ -19,6 +19,7 @@ from aletheore.safe_io import read_bytes_or_none
 from aletheore.static_analysis.source_normalization import (
     mask_javascript_html_comment_dotall_regexes,
     mask_typescript_type_star_exports,
+    mask_typescript_variance_annotations,
 )
 
 # Matches the real, live-verified invocation from tonight's evaluation
@@ -952,7 +953,9 @@ def _retry_normalized_javascript_partials(
         source = read_bytes_or_none(source_path)
         if source is None:
             continue
-        normalized = mask_typescript_type_star_exports(source) if suffix in {".ts", ".tsx", ".mts", ".cts"} else source
+        normalized = mask_typescript_variance_annotations(source) if suffix in {".ts", ".tsx", ".mts", ".cts"} else source
+        if suffix in {".ts", ".tsx", ".mts", ".cts"}:
+            normalized = mask_typescript_type_star_exports(normalized)
         normalized = mask_javascript_html_comment_dotall_regexes(normalized)
         if normalized != source:
             partials.append((error, relative, relative_path, normalized))

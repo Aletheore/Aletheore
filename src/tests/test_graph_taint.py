@@ -739,6 +739,28 @@ def test_typescript_type_star_reexports_do_not_hide_runtime_graph_functions(tmp_
     assert ("barrel.ts", "handler") in functions
 
 
+def test_typescript_graph_taint_parses_type_only_variance_annotations(tmp_path):
+    repo = _js_repo(
+        tmp_path,
+        ".ts",
+        'import { runQuery } from "./db";\n'
+        'interface RequestEnvelope<out T> { body: T }\n'
+        'function handler(c: HonoContext) { runQuery(c.req.query("id")); }\n',
+        'export function runQuery(value: string) { db.query("SELECT * FROM items WHERE id = " + value); }\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo,
+        build_call_graph(repo, ["typescript"]),
+        [{"file": "app.ts", "handler": "handler", "path": "/items", "framework": "hono"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "javascript-graph-cross-file-sql-injection"
+    assert finding["path"] == "db.ts"
+
+
 def test_javascript_graph_taint_seeds_nest_query_parameter_to_cross_file_sql(tmp_path):
     repo = _js_repo(
         tmp_path,

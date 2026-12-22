@@ -39,7 +39,10 @@ from aletheore.static_analysis.graph_taint_models import (
     is_structured_json_source,
     request_source_text,
 )
-from aletheore.static_analysis.source_normalization import mask_typescript_type_star_exports
+from aletheore.static_analysis.source_normalization import (
+    mask_typescript_type_star_exports,
+    mask_typescript_variance_annotations,
+)
 
 _contains_identifier = fx_contains(_contains_identifier_base)
 _JS_EXTENSIONS = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"}
@@ -156,8 +159,9 @@ def _js_functions(repo_path: Path):
         language = LANGUAGE_BY_EXTENSION[path.suffix][1]
         parser = parser_by_language.setdefault(path.suffix, Parser(language))
         tree = parser.parse(source)
-        if tree.root_node.has_error and path.suffix in {".ts", ".mts", ".cts"}:
-            normalized_source = mask_typescript_type_star_exports(source)
+        if tree.root_node.has_error and path.suffix in {".ts", ".tsx", ".mts", ".cts"}:
+            normalized_source = mask_typescript_variance_annotations(source)
+            normalized_source = mask_typescript_type_star_exports(normalized_source)
             if normalized_source != source:
                 normalized_tree = parser.parse(normalized_source)
                 if not normalized_tree.root_node.has_error:

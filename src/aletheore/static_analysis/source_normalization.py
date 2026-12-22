@@ -9,6 +9,19 @@ _TS_TYPE_STAR_EXPORT = re.compile(
     rb"from[ \t]*(['\"]).*?\1[ \t]*;?[ \t]*(?=\r?$)",
     re.MULTILINE,
 )
+_TS_VARIANCE_ANNOTATION = re.compile(
+    rb"(?m)^[ \t]*(?:in|out)(?=[ \t]+[A-Za-z_$])|(?<=[<,])[ \t]*(?:in|out)(?=[ \t]+[A-Za-z_$])"
+)
+
+
+def mask_typescript_variance_annotations(source: bytes) -> bytes:
+    """Blank TS generic variance modifiers unsupported by the pinned grammar.
+
+    TypeScript ``in``/``out`` annotations affect only compile-time variance.
+    Removing the modifier for graph parsing leaves the type parameter and all
+    runtime code intact, and preserves every source byte offset.
+    """
+    return _TS_VARIANCE_ANNOTATION.sub(lambda match: b" " * len(match.group(0)), source)
 
 
 def mask_typescript_type_star_exports(source: bytes) -> bytes:
