@@ -4743,6 +4743,59 @@ def test_rust_graph_taint_seeds_actix_path_extractor_parameter(tmp_path):
     assert skipped == []
 
 
+@pytest.mark.parametrize("handler,tainted", [
+    (
+        'use axum::{extract::Query, routing::get};\n'
+        'pub fn handler(Query(value): Query<String>) { db::run(value); }\n',
+        True,
+    ),
+    (
+        'use axum::{\n    extract::{\n        Path, // id\n        State,\n    },\n    Router,\n};\n'
+        'pub fn handler(Path(value): Path<String>) { db::run(value); }\n',
+        True,
+    ),
+    ('use axum::extract::*;\npub fn handler(Query(value): Query<String>) { db::run(value); }\n', True),
+    (
+        'use actix_web::{web::Query, App};\n'
+        'pub async fn handler(value: Query<String>) { db::run(value.into_inner()); }\n',
+        True,
+    ),
+    (
+        'use actix_web::{get, web, App};\n'
+        'pub async fn handler(value: web::Path<String>) { db::run(value.into_inner()); }\n',
+        True,
+    ),
+    (
+        'use actix_web::{get, web, App};\npub struct Path<T>(pub T);\n'
+        'pub async fn handler(value: Path<String>) { db::run(value.0); }\n',
+        False,
+    ),
+    (
+        'use axum::{extract::State, Router};\npub struct Path<T>(pub T);\n'
+        'pub fn handler(value: Path<String>) { db::run(value.0); }\n',
+        False,
+    ),
+    (
+        '// use axum::extract::Query;\npub struct Query<T>(pub T);\n'
+        'pub fn handler(value: Query<String>) { db::run(value.0); }\n',
+        False,
+    ),
+])
+def test_rust_graph_taint_reads_grouped_and_glob_extractor_imports(tmp_path, handler, tainted):
+    repo = _rust_repo(
+        tmp_path, handler,
+        'pub fn run(value: String) { conn.query(&format!("SELECT * FROM items WHERE id = {}", value)); }\n',
+    )
+
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/items/{id}"}],
+    )
+
+    assert [item["rule_id"] for item in findings] == (["rust-graph-cross-file-sql-injection"] if tainted else [])
+    assert skipped == []
+
+
 def test_rust_graph_taint_follows_route_parameter_to_cross_file_ssrf(tmp_path):
     repo = _rust_repo(
         tmp_path,

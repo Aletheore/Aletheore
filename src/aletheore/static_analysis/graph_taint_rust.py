@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import replace
+from functools import lru_cache
 from pathlib import Path
 
 from tree_sitter import Parser
@@ -108,25 +109,96 @@ def _rust_scope_key(repo_path: Path, path: Path) -> str:
         current = current.parent
 
 
+# Extractor types and the modules that export them, per framework crate.
+_RUST_EXTRACTORS = r"(?:Query|Path|Form)"
+_RUST_EXTRACTOR_MODULES = {"axum": ("axum", ("extract",)), "actix": ("actix_web", ("web", "extract"))}
+_RUST_USE = re.compile(rb"\buse\s+(?:::)?([^;]+);")
+_RUST_COMMENT = re.compile(rb"//[^\n]*|/\*.*?\*/", re.DOTALL)
+
+
+def _rust_use_paths(tree: str, prefix: tuple[str, ...] = ()) -> list[tuple[str, ...]]:
+    """Flatten a ``use`` tree such as ``axum::{extract::{Path, Query}, Router}``."""
+    paths: list[tuple[str, ...]] = []
+    depth = 0
+    start = 0
+    parts: list[str] = []
+    for index, char in enumerate(tree + ","):
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+        elif char == "," and depth == 0:
+            parts.append(tree[start:index])
+            start = index + 1
+    for part in parts:
+        part = part.strip()
+        if not part:
+            continue
+        if "{" in part:
+            head, _, rest = part.partition("{")
+            segments = tuple(item.strip() for item in head.split("::") if item.strip())
+            paths.extend(_rust_use_paths(rest.rsplit("}", 1)[0], prefix + segments))
+            continue
+        part = re.split(r"\s+as\s+", part)[0]
+        segments = tuple(item.strip() for item in part.split("::") if item.strip())
+        if segments and segments[-1] == "self":
+            segments = segments[:-1]
+        if prefix + segments:
+            paths.append(prefix + segments)
+    return paths
+
+
+@lru_cache(maxsize=256)
+def _rust_extractor_imports(source: bytes) -> tuple[frozenset[str], tuple[tuple[str, tuple[str, ...]], ...]]:
+    """Return frameworks whose extractors a file imports, and those it reaches only by module.
+
+    An extractor or a glob imported from ``axum::extract`` or ``actix_web::web``
+    counts for every parameter, as does a fully qualified extractor path. A file
+    that imports only the module, as in ``use actix_web::{web, App}``, counts
+    only for a parameter written ``web::Query<...>``.
+    """
+    text = _RUST_COMMENT.sub(b" ", source)
+    paths = [
+        tuple(_rust_use_paths(match.group(1).decode("utf-8", errors="replace")))
+        for match in _RUST_USE.finditer(text)
+    ]
+    flat = [path for group in paths for path in group]
+    decoded = text.decode("utf-8", errors="replace")
+    imported: set[str] = set()
+    qualified: dict[str, tuple[str, ...]] = {}
+    for framework, (crate, modules) in _RUST_EXTRACTOR_MODULES.items():
+        module_pattern = "|".join(modules)
+        if re.search(rf"\b{crate}\s*::\s*(?:{module_pattern})\s*::\s*{_RUST_EXTRACTORS}\b", decoded):
+            imported.add(framework)
+            continue
+        for path in flat:
+            if len(path) < 2 or path[0] != crate or path[1] not in modules:
+                continue
+            if len(path) == 2:
+                qualified[framework] = modules
+            elif path[2] == "*" or re.fullmatch(_RUST_EXTRACTORS, path[2]):
+                imported.add(framework)
+    return frozenset(imported), tuple(qualified.items())
+
+
 def _rust_request_parameter_sources(function: _Function) -> tuple[set[str], list[int]]:
     params = function.node.child_by_field_name("parameters")
     if params is None:
         return set(), []
     sources: set[str] = set()
     lines: list[int] = []
-    source = function.source.decode("utf-8", errors="replace")
-    frameworks = []
-    extractor_names = r"(?:Query|Path|Form)"
-    if re.search(rf"\baxum::extract::(?:{extractor_names}\b|\{{[^}}]*\b{extractor_names}\b)", source):
-        frameworks.append("axum")
-    if re.search(rf"\bactix_web::(?:web|extract)::(?:{extractor_names}\b|\{{[^}}]*\b{extractor_names}\b)", source):
-        frameworks.append("actix")
+    imported, qualified = _rust_extractor_imports(function.source)
     for parameter in params.named_children:
         pattern = parameter.child_by_field_name("pattern")
         if parameter.type != "parameter" or pattern is None:
             continue
         parameter_text = _text(function.source, parameter)
-        if not any(request_source_text("rust", parameter_text, framework) for framework in frameworks):
+        frameworks = set(imported)
+        frameworks.update(
+            framework for framework, modules in qualified
+            if re.search(rf"\b(?:{'|'.join(modules)})::{_RUST_EXTRACTORS}\b", parameter_text)
+        )
+        if not any(request_source_text("rust", parameter_text, framework) for framework in sorted(frameworks)):
             continue
         bindings = set(_rust_pattern_bindings(pattern, function.source))
         if bindings:
