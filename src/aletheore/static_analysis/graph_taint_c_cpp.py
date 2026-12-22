@@ -63,6 +63,7 @@ def _c_input_output_index(call, source: bytes) -> int | None:
     if name in {"scanf", "fscanf", "sscanf"} and qualified.startswith("std::"):
         if qualified != f"std::{name}":
             return None
+        return {"scanf": 1, "fscanf": 2, "sscanf": 2}[name]
     if "." in qualified or "->" in qualified:
         return None
     if "::" in qualified and not qualified.startswith("::"):

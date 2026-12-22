@@ -4735,9 +4735,11 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   both the shared Semgrep model and native graph taint. The graph binder keeps
   these methods distinct from POSIX `read(fd, buffer, size)` and ignores
   project-defined `reader.read` methods instead of tainting their size argument
-  as input.
-- A cross-file SQL regression confirms standard-stream input reaches the sink;
-  a same-named project-method control stays quiet. The graph-taint and shared
-  model suites passed (**543 passed**), as did the complete deterministic
-  Semgrep marked-line gate (**1 passed**), Ruff, and `git diff --check`. These
-  are fixture results, not held-out precision measurements.
+  as input. The shared classifier also retains C++ `std::scanf`, `std::fscanf`,
+  and `std::sscanf` buffer positions.
+- Cross-file SQL regressions confirm standard-stream and namespaced scanf input
+  reaches the sink; a same-named project-method control stays quiet. The
+  graph-taint and shared-model suites passed (**545 passed**), as did the
+  complete deterministic Semgrep marked-line gate (**1 passed**), Ruff, and
+  `git diff --check`. These are fixture results, not held-out precision
+  measurements.

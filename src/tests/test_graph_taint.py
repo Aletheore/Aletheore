@@ -6099,6 +6099,8 @@ def test_c_cpp_graph_taint_tracks_object_field_alias_to_sql(tmp_path, suffix, la
     'std::string input; std::getline(std::cin, input); run_query(input.c_str());',
     'char input[128]; std::cin.getline(input, sizeof(input)); run_query(input);',
     'char input[128]; std::cin.read(input, sizeof(input)); run_query(input);',
+    'char input[128]; std::scanf("%127s", input); run_query(input);',
+    'char input[128]; std::fscanf(stdin, "%127s", input); run_query(input);',
 ])
 def test_cpp_graph_taint_follows_stream_input_to_cross_file_sql_text(tmp_path, read_line):
     repo = _c_repo(
