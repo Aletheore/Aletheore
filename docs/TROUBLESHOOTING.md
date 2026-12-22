@@ -218,10 +218,9 @@ reason and continues. Common causes are:
 
 - No internet connection, a firewall, or a proxy blocking `api.osv.dev`.
 - A corporate proxy that re-signs HTTPS traffic with a private CA.
-  `_tls_context()` explicitly calls
-  `ssl.create_default_context(cafile=certifi.where())`, so it uses `certifi`'s
-  CA bundle instead of the system trust store. Setting `SSL_CERT_FILE` does not
-  override that call.
+  `_tls_context()` explicitly supplies `certifi`'s CA bundle when creating its
+  TLS context, so it uses that bundle instead of the system trust store.
+  Setting `SSL_CERT_FILE` does not override it.
 
 Separately, passing `--no-check-vulnerabilities` skips the check intentionally
 and records a different reason in `evidence.py`:
@@ -251,6 +250,7 @@ whole check as skipped.)
   `--no-check-vulnerabilities`. Remember that `aletheore diff
   --fail-on-new-vulnerabilities` only enforces when both snapshots ran the
   check.
+
 ## Semantic search index errors
 
 `aletheore index` builds the local semantic search index used by
@@ -326,9 +326,9 @@ and rerun `aletheore index`.
 ... An OPENAI_API_KEY is configured and could be used as a fallback, but this isn't an interactive terminal, so Aletheore won't send code to OpenAI without being asked - run this from a real terminal to be prompted.
 ```
 
-**Why:** `OPENAI_API_KEY` is set, but Ollama is unreachable and stdin is not an
-interactive terminal (`sys.stdin.isatty()` is false). Aletheore refuses to send
-repository code to OpenAI's embeddings API without explicit confirmation.
+**Why:** `OPENAI_API_KEY` is set, but Ollama is unreachable and stdin is not
+interactive. Aletheore refuses to send repository code to OpenAI's embeddings
+API without explicit confirmation.
 
 **Fix:** either start local Ollama so nothing leaves your machine, or rerun
 `aletheore index` from an interactive terminal to confirm (or decline) the
