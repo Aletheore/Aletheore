@@ -6,6 +6,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 ## Unreleased
 
 - Added: the vulnerability check reads PEP 735 `[dependency-groups]` from `pyproject.toml`, the table `uv add --dev` writes, and uv's older `[tool.uv] dev-dependencies` list ([#2021](https://github.com/Aletheore/Aletheore/issues/2021)).
+- Fixed: a Rust workspace's own crates, path and git dependencies and private-registry crates in `Cargo.lock` are no longer looked up on crates.io, where a published crate with the same name gave them advisories that do not apply.
 - Added: the vulnerability check reads `renv.lock`, so R projects are checked on their pinned CRAN packages. GitHub, local, Bioconductor and other non-CRAN sources are skipped ([#1978](https://github.com/Aletheore/Aletheore/issues/1978)).
 - Added: a static analysis rule for Kotlin `ObjectInputStream` reading a Ktor or Spring request body or upload (`kotlin-object-input-stream-untrusted`, [#1922](https://github.com/Aletheore/Aletheore/issues/1922)).
 - Added: a static analysis rule for Ruby request data flowing into `constantize`, `safe_constantize`, or `const_get` (`ruby-constantize-request`).

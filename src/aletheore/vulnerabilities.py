@@ -663,6 +663,12 @@ def _parse_go_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
+_CRATES_IO_SOURCES = frozenset({
+    "registry+https://github.com/rust-lang/crates.io-index",
+    "sparse+https://index.crates.io/",
+})
+
+
 def _parse_cargo_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     cargo_lock = repo_path / "Cargo.lock"
     if cargo_lock.exists():
@@ -670,13 +676,17 @@ def _parse_cargo_pins(repo_path: Path) -> list[tuple[str, str, str]]:
             data = tomllib.loads(cargo_lock.read_text(encoding="utf-8", errors="ignore"))
         except tomllib.TOMLDecodeError:
             data = {}
-        pins = [
-            (pkg["name"], pkg["version"], "crates.io")
-            for pkg in data.get("package", [])
-            if "name" in pkg and "version" in pkg
-        ]
-        if pins:
-            return pins
+        packages = data.get("package", [])
+        if packages:
+            # Only crates.io packages may be queried as crates.io. Cargo writes no
+            # source for the workspace's own crates and path dependencies, and
+            # git+... or another registry for the rest: a private crate that shares
+            # its name with a published one would get that crate's advisories.
+            return [
+                (pkg["name"], pkg["version"], "crates.io")
+                for pkg in packages
+                if "name" in pkg and "version" in pkg and pkg.get("source") in _CRATES_IO_SOURCES
+            ]
 
     cargo_toml = repo_path / "Cargo.toml"
     if not cargo_toml.exists():
