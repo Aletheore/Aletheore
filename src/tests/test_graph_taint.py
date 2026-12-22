@@ -5706,6 +5706,20 @@ def test_cpp_graph_memory_taint_follows_getenv_to_cross_file_sprintf(tmp_path):
     assert finding["cwe"] == ["CWE-120"]
 
 
+def test_cpp_graph_memory_taint_ignores_forward_declarations_without_bodies(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".cpp",
+        '#include <iostream>\nvoid copy_input(const char *); void declared(std::istream&); '
+        'int main() { char input[32]; std::cin >> input; copy_input(input); return 0; }\n',
+        '#include <cstring>\nvoid copy_input(const char *value) { char output[8]; strcpy(output, value); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+
+    assert skipped == []
+    assert any(item["cwe"] == ["CWE-120"] for item in findings)
+
+
 @pytest.mark.parametrize(
     "reader",
     [
