@@ -49,11 +49,12 @@ def _method_name(source: bytes, method) -> tuple[int, str] | None:
 
 
 def _has_set_cycle_guard(source: bytes, method, call_offset: int) -> bool:
-    """Recognize a Set.add guard that blocks repeated visits before recursion."""
+    """Recognize cycle guards only for finite Java class-metadata traversal."""
     parameters = method.child_by_field_name("parameters")
     if parameters is None:
         return False
     set_names = set()
+    class_names = set()
     for parameter in parameters.named_children:
         if parameter.type not in {"formal_parameter", "spread_parameter"}:
             continue
@@ -62,9 +63,15 @@ def _has_set_cycle_guard(source: bytes, method, call_offset: int) -> bool:
         if type_node is None or name_node is None:
             continue
         type_text = source[type_node.start_byte:type_node.end_byte].decode("utf-8", errors="replace")
-        if "Set<" in type_text or type_text.endswith("Set"):
+        normalized_type = re.sub(r"\s+", "", type_text)
+        if re.search(r"\bSet<(?:java\.lang\.)?Class<", normalized_type):
             set_names.add(source[name_node.start_byte:name_node.end_byte].decode("utf-8", errors="replace"))
-    if not set_names:
+        elif re.search(r"\bClass<", normalized_type):
+            class_names.add(source[name_node.start_byte:name_node.end_byte].decode("utf-8", errors="replace"))
+    # A visited set alone does not cap a long acyclic input chain. Only
+    # suppress the common reflection walkers whose nodes are loaded Java
+    # Class objects and whose repeated visits are explicitly blocked.
+    if not set_names or not class_names:
         return False
 
     stack = [method]

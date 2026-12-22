@@ -10,7 +10,7 @@ def _result(path, source, line, needle):
     }
 
 
-def test_java_recursion_filter_drops_overload_and_visited_set_recursion(tmp_path):
+def test_java_recursion_filter_drops_overload_and_finite_type_graph_walks(tmp_path):
     source = """class Sample {
     static int read() { return 0; }
     static int read(int[] values) {
@@ -20,6 +20,10 @@ def test_java_recursion_filter_drops_overload_and_visited_set_recursion(tmp_path
     static void guarded(Node node, java.util.Set<Node> visited) {
         if (node == null || !visited.add(node)) return;
         guarded(node.parent, visited);
+    }
+    static void typeWalk(Class<?> type, java.util.Set<Class<?>> visited) {
+        if (!visited.add(type)) return;
+        for (Class<?> iface : type.getInterfaces()) typeWalk(iface, visited);
     }
     static Node walk(Node node) {
         if (node == null) return null;
@@ -31,11 +35,12 @@ def test_java_recursion_filter_drops_overload_and_visited_set_recursion(tmp_path
     path.write_text(source, encoding="utf-8")
     overload = _result(path, source, 4, "read()")
     guarded = _result(path, source, 9, "guarded(")
-    recursive = _result(path, source, 13, "walk(")
+    type_walk = _result(path, source, 13, "typeWalk(")
+    recursive = _result(path, source, 17, "walk(")
 
-    results = filter_proven_java_overload_recursion([overload, guarded, recursive], tmp_path)
+    results = filter_proven_java_overload_recursion([overload, guarded, type_walk, recursive], tmp_path)
 
-    assert results == [recursive]
+    assert results == [guarded, recursive]
 
 
 def test_java_recursion_filter_fails_open_when_graph_evidence_is_ambiguous(tmp_path, monkeypatch):
