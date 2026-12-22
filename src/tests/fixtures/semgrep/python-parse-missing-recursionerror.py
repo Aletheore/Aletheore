@@ -39,3 +39,27 @@ def vulnerable_yaml_full_load(raw):
         return walk(value)
     except (ValueError, TypeError):
         return None
+
+
+def catches_only_json_syntax_errors(raw):
+    try:  # ruleid: python-parse-missing-recursionerror
+        value = json.loads(raw)
+        return value
+    except json.JSONDecodeError:
+        return None
+
+
+def catches_only_yaml_errors(raw):
+    try:  # ruleid: python-parse-missing-recursionerror
+        value = yaml.safe_load(raw)
+        return value
+    except yaml.YAMLError:
+        return None
+
+
+def catches_all_errors(raw):
+    try:  # ok: python-parse-missing-recursionerror
+        value = json.loads(raw)
+        return value
+    except Exception:
+        return None
