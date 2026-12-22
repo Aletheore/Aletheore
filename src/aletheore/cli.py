@@ -4455,10 +4455,17 @@ def messaging(
     if as_json:
         typer.echo(json.dumps(rows, ensure_ascii=False))
         return
+    if rows.get("checked") is not True:
+        typer.echo("event messaging was not checked in this scan; run 'aletheore scan' again")
+        return
     links = rows.get("links") or []
     typer.echo(f"{len(links)} statically matched producer/consumer destination(s)")
     for row in links:
         typer.echo(f"{row['broker']}:{row['destination']} ({len(row['producers'])} producer(s), {len(row['consumers'])} consumer(s))")
+        for role, key in (("producer", "producers"), ("consumer", "consumers")):
+            for site in row.get(key) or []:
+                symbol = f" ({site['symbol']})" if site.get("symbol") else ""
+                typer.echo(f"  {role} {site.get('file')}:{site.get('line')}{symbol}")
 
 
 def _with_live_file_intent(repo: Path, evidence: dict, data: dict, target: str) -> dict:

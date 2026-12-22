@@ -91,3 +91,105 @@ async fn f(environment: Environment) {
 }
 ''')
     assert all(op not in {"name", "expect", "set_consumer_tag"} for _, op in cons)
+
+
+def _event_messaging(*, checked: bool, links: list) -> dict:
+    return {
+        "checked": checked,
+        "brokers": [],
+        "producers": [],
+        "consumers": [],
+        "links": links,
+        "asyncapi_contracts": [],
+        "contract_links": [],
+        "asyncapi_coverage": {},
+        "coverage": {},
+    }
+
+
+def _write_air_json(repo, repository):
+    import json
+
+    from tests.air_fixtures import minimal_air_evidence
+
+    evidence = minimal_air_evidence()
+    evidence["repository"] = {**evidence["repository"], **repository}
+    meta = repo / ".aletheore"
+    meta.mkdir(parents=True, exist_ok=True)
+    (meta / "air.json").write_text(json.dumps(evidence))
+
+
+def test_messaging_cli_lists_producer_and_consumer_locations(tmp_path):
+    from typer.testing import CliRunner
+
+    from aletheore.cli import app
+
+    _write_air_json(
+        tmp_path,
+        {
+            "event_messaging": _event_messaging(
+                checked=True,
+                links=[
+                    {
+                        "broker": "kafka",
+                        "destination": "orders",
+                        "producers": [
+                            {"file": "src/orders.py", "line": 42, "symbol": "publish_order"},
+                            {"file": "src/orders.py", "line": 58, "symbol": ""},
+                        ],
+                        "consumers": [
+                            {"file": "src/worker.py", "line": 17, "symbol": None},
+                        ],
+                    }
+                ],
+            )
+        },
+    )
+    result = CliRunner().invoke(app, ["messaging", str(tmp_path)])
+    assert result.exit_code == 0, result.output
+    assert result.stdout.splitlines() == [
+        "1 statically matched producer/consumer destination(s)",
+        "kafka:orders (2 producer(s), 1 consumer(s))",
+        "  producer src/orders.py:42 (publish_order)",
+        "  producer src/orders.py:58",
+        "  consumer src/worker.py:17",
+    ]
+
+
+def test_messaging_cli_reports_unchecked_when_missing_or_false(tmp_path):
+    from typer.testing import CliRunner
+
+    from aletheore.cli import app
+
+    runner = CliRunner()
+    for repository in ({}, {"event_messaging": _event_messaging(checked=False, links=[])}):
+        _write_air_json(tmp_path, repository)
+        result = runner.invoke(app, ["messaging", str(tmp_path)])
+        assert result.exit_code == 0, result.output
+        assert "not checked" in result.stdout
+        assert "aletheore scan" in result.stdout
+        assert "destination(s)" not in result.stdout
+
+
+def test_messaging_cli_json_output_unchanged(tmp_path):
+    import json
+
+    from typer.testing import CliRunner
+
+    from aletheore.cli import app
+
+    event_messaging = _event_messaging(
+        checked=True,
+        links=[
+            {
+                "broker": "kafka",
+                "destination": "orders",
+                "producers": [{"file": "src/orders.py", "line": 42, "symbol": "publish_order"}],
+                "consumers": [{"file": "src/worker.py", "line": 17, "symbol": None}],
+            }
+        ],
+    )
+    _write_air_json(tmp_path, {"event_messaging": event_messaging})
+    result = CliRunner().invoke(app, ["messaging", str(tmp_path), "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout) == event_messaging
