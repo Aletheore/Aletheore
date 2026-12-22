@@ -2,10 +2,11 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from tree_sitter import Parser
 
 from aletheore.call_edges import build_call_graph
 from aletheore.call_edges.model import CallEdge, CallGraph
-from aletheore.scanner.graph import build_module_graph
+from aletheore.scanner.graph import SWIFT_LANGUAGE, build_module_graph
 from aletheore.scip.merge import merge_scip
 from aletheore.scip.reader import ROLE_DEFINITION, ROLE_IMPORT
 from aletheore.static_analysis import annotate_route_reachable_findings
@@ -18,7 +19,7 @@ from aletheore.static_analysis.graph_taint_php import find_php_graph_sql_candida
 from aletheore.static_analysis.graph_taint_ruby import find_ruby_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_rust import find_rust_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_kotlin import find_kotlin_graph_sql_candidates
-from aletheore.static_analysis.graph_taint_swift import find_swift_graph_sql_candidates
+from aletheore.static_analysis.graph_taint_swift import find_swift_graph_sql_candidates, _parse_source, _swift_functions
 from aletheore.static_analysis.graph_taint_c_cpp import find_c_cpp_memory_candidates
 import aletheore.static_analysis.graph_taint as graph_taint
 from tests.scip_fixture import doc, encode_index, occ, sym
@@ -5452,6 +5453,19 @@ def test_swift_graph_taint_follows_route_parameter_to_cross_file_webkit_html(tmp
     assert finding["rule_id"] == "swift-graph-cross-file-reflected-xss"
     assert finding["cwe"] == ["CWE-79"]
     assert finding["path"] == "Db.swift"
+
+
+def test_swift_graph_taint_parses_empty_tuple_values_without_offset_drift(tmp_path):
+    source = b"func validate() { return .success(()); sink() }\n"
+    (tmp_path / "Validation.swift").write_bytes(source)
+
+    functions, skipped = _swift_functions(tmp_path)
+    tree = _parse_source(Parser(SWIFT_LANGUAGE), source)
+    sink = next(node for node in graph_taint._walk(tree.root_node) if source[node.start_byte:node.end_byte] == b"sink")
+
+    assert any(function.name == "validate" for items in functions.values() for function in items)
+    assert skipped == []
+    assert sink.start_byte == source.index(b"sink")
 
 
 def test_swift_graph_taint_parses_compile_time_error_directive(tmp_path):

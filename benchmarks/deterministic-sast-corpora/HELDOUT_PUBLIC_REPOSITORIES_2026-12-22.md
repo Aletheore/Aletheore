@@ -78,8 +78,8 @@ Environment and scanner:
 | C | cJSON | 16 | 4 | 77 | 0 |
 | C++ | fmt | 103 | 16 | 142 | 0 |
 | Kotlin | kotlinpoet | 45 | 2 | 86 | 0 |
-| Swift | Alamofire | 124 | 12 | 230 | 4 |
-| **Total** | **13 repositories** | **1,745** | **113** | **8,004** | **7** |
+| Swift | Alamofire | 124 | 12 | 230 | 0 |
+| **Total** | **13 repositories** | **1,745** | **113** | **8,004** | **3** |
 
 The final table uses post-fix scans for AutoMapper and Zod. Their initial local
 catalog counts were 441 and 289, with 584 and 693 full static findings. A
@@ -114,9 +114,12 @@ all four native graph skips in Zod and reduced its Semgrep partial parses from
 5 to 1. The Go graph-taint parser now uses the Go 1.27 grammar: it indexes all
 three functions in the held-out CLI test file that the older grammar rejected
 and reports no native graph skip there. A full deterministic rescan retained
-390 static findings. Native graph parsing still skips seven files across PHP,
-Rust, and Swift. These remaining language files need follow-up parser work
-before claiming complete parsing coverage.
+390 static findings. Swift graph taint now also masks the exact empty tuple
+spans where the grammar inserts a missing `!`, preserving byte offsets; this
+cleared all four native Swift skips, and a full rescan retained 230 static
+findings. Native graph parsing still skips three files across PHP and Rust.
+These remaining language files need follow-up parser work before claiming
+complete parsing coverage.
 
 The complete JSON output for each run is retained outside the repository under
 `/private/tmp/aletheore-sast-heldout-2026-12-22/results/`; these large generated

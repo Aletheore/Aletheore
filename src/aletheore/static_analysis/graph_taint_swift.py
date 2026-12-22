@@ -44,7 +44,27 @@ def _parse_source(parser: Parser, source: bytes):
         lambda match: b" " * len(match.group(0)),
         source,
     )
-    return parser.parse(masked)
+    tree = parser.parse(masked)
+    if not tree.root_node.has_error:
+        return tree
+
+    # tree-sitter-swift currently inserts a missing `!` into valid empty tuple
+    # values such as `.success(())`. Replace only those parser-proven spans
+    # with same-length inert expressions so node offsets remain exact.
+    adjusted = bytearray(masked)
+    changed = False
+    for node in _walk(tree.root_node):
+        if node.type != "tuple_expression":
+            continue
+        missing_bang = any(
+            child.type == "bang" and any(grandchild.is_missing for grandchild in child.children)
+            for child in node.children
+        )
+        start, end = node.start_byte, node.end_byte
+        if missing_bang and adjusted[start:end] == b"()":
+            adjusted[start:end] = b"0 "
+            changed = True
+    return parser.parse(bytes(adjusted)) if changed else tree
 
 
 def _swift_functions(repo_path: Path):
