@@ -573,3 +573,60 @@ def test_validator_calls_and_lookups_count_as_checks():
             return str(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone())
         """
     ) == []
+
+
+def test_streamlit_review_exit_and_validated_results():
+    assert _rules(
+        """
+        import sqlite3
+        import streamlit as st
+        from openai import OpenAI
+        client = OpenAI()
+
+        def is_safe_query(q):
+            return q.upper().startswith("SELECT")
+
+        def generate(question):
+            sql = client.chat.completions.create(model="m", messages=[]).choices[0].message.content
+            if not is_safe_query(sql):
+                return "ERROR"
+            return sql
+
+        def validate_sql(q):
+            return q.upper().startswith("SELECT"), "ok"
+
+        conn = sqlite3.connect("x")
+        sql = generate(st.text_input("q"))
+        conn.execute(sql)
+
+        sql2 = client.chat.completions.create(model="m", messages=[]).choices[0].message.content
+        ok, msg = validate_sql(sql2)
+        if ok:
+            conn.execute(sql2)
+
+        sql3 = client.chat.completions.create(model="m", messages=[]).choices[0].message.content
+        result = validate_sql(sql3)
+        if not result[0]:
+            st.stop()
+        conn.execute(sql3)
+
+        sql4 = client.chat.completions.create(model="m", messages=[]).choices[0].message.content
+        st.code(sql4)
+        if st.button("Run this query"):
+            conn.execute(sql4)
+        """
+    ) == []
+
+
+def test_review_button_does_not_cover_output_made_after_the_press():
+    assert _high(
+        """
+        import sqlite3
+        import streamlit as st
+        from openai import OpenAI
+        client = OpenAI()
+        if st.button("Generate and run"):
+            sql = client.chat.completions.create(model="m", messages=[]).choices[0].message.content
+            sqlite3.connect("x").execute(sql)
+        """
+    ) == {"llm-output-to-sql"}

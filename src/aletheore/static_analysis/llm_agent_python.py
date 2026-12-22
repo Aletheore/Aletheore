@@ -352,7 +352,43 @@ _SANITIZER_METHODS = frozenset(
 
 # A call in an if-test that takes the tainted value counts as a check unless
 # it is one of these (they say nothing about what the value contains).
-_NON_GUARD_CALLS = frozenset({"isinstance", "len", "hasattr", "type", "bool", "str", "callable", "print", "id"})
+_NON_GUARD_CALLS = frozenset(
+    {
+        "isinstance",
+        "len",
+        "hasattr",
+        "type",
+        "bool",
+        "str",
+        "callable",
+        "print",
+        "id",
+        # existence and type-of-path tests say nothing about where a path points
+        "exists",
+        "lexists",
+        "isfile",
+        "isdir",
+        "is_file",
+        "is_dir",
+        "isabs",
+        "is_absolute",
+        "getsize",
+        "makedirs",
+        "mkdir",
+        # logging the value is not checking it
+        "info",
+        "debug",
+        "warning",
+        "error",
+        "log",
+        "log_info",
+        "log_debug",
+        "write",
+        "append",
+        "code",
+        "markdown",
+    }
+)
 _CONFIRM_CALLS = frozenset(
     {
         "input",
@@ -365,6 +401,10 @@ _CONFIRM_CALLS = frozenset(
         "getpass.getpass",
     }
 )
+_EXIT_CALLS = frozenset({"sys.exit", "exit", "quit", "os._exit", "st.stop", "streamlit.stop", "abort", "flask.abort"})
+# Streamlit/Gradio controls: a sink under "if st.button(...)" runs only after a
+# person pressed it, so a value shown before the press was reviewed.
+_REVIEW_CALL_RE = re.compile(r"^(st|streamlit|gr|gradio)\.(button|form_submit_button|checkbox|toggle)$|\.form_submit_button$")
 # A helper that returns the value it validated: its result is clean.
 _VALIDATOR_RESULT_RE = re.compile(r"(?i)^_*(validate|validated|sanitize|sanitise|ensure_safe|safe_|check_and)")
 # A helper named like this, called on the value before the sink, is a check.
@@ -1430,7 +1470,10 @@ class _FunctionPass:
         elif isinstance(stmt, ast.Return):
             if stmt.value is not None:
                 self._scan_expr(stmt.value)
-                self.returns |= set(self.taint(stmt.value))
+                # A value returned after a check (if not is_safe(sql): return
+                # ...) reaches callers checked.
+                if not self._is_guarded(stmt.value):
+                    self.returns |= set(self.taint(stmt.value))
         elif isinstance(stmt, ast.Assert):
             self._scan_expr(stmt.test)
             self._mark_checked(self._guard_names(stmt.test, enclosing=False))
@@ -1467,14 +1510,34 @@ class _FunctionPass:
 
     def _guarded_block(self, test: ast.expr, body: list[ast.stmt]) -> None:
         self.guard_stack.append(test)
+        reviewed: set[Origin] = set()
+        if any(
+            isinstance(n, ast.Call) and _REVIEW_CALL_RE.search(_dotted(n.func) or "") for n in ast.walk(test)
+        ):
+            # Values that exist before the press were on screen to review;
+            # model output produced inside the branch was not.
+            for taint in self.env.values():
+                reviewed |= set(taint)
+            reviewed -= self.guarded_origins
+        self.guarded_origins |= reviewed
         try:
             self._block(body)
         finally:
             self.guard_stack.pop()
+            self.guarded_origins -= reviewed
 
     @staticmethod
     def _exits(body: list[ast.stmt]) -> bool:
-        return bool(body) and isinstance(body[-1], (ast.Return, ast.Raise, ast.Continue, ast.Break))
+        if not body:
+            return False
+        last = body[-1]
+        if isinstance(last, (ast.Return, ast.Raise, ast.Continue, ast.Break)):
+            return True
+        # st.stop(), sys.exit(1), abort(400): the rest of the function doesn't run
+        if isinstance(last, ast.Expr) and isinstance(last.value, ast.Call):
+            name = _dotted(last.value.func) or ""
+            return name in _EXIT_CALLS
+        return False
 
     # --------------------------------------------------------------- guards
 
@@ -1609,6 +1672,9 @@ class _FunctionPass:
             return True
         for test in self.guard_stack:
             names = self._guard_names(test, enclosing=True)
+            for sub in ast.walk(test):
+                if isinstance(sub, ast.Name) and sub.id in self.check_results:
+                    names |= self.check_results[sub.id]
             if used & names:
                 return True
             # A check on another value from the same source (parts[0] in
@@ -1919,7 +1985,7 @@ class _FunctionPass:
             if isinstance(query, ast.Call) and (self.a.ctx.qualify(query.func) or "").split(".")[-1] == "text" and query.args:
                 query = query.args[0]
             db_file = bool(self.a.ctx.imported_roots & _DB_PACKAGES)
-            db_recv = bool(_SQL_RECEIVER_RE.match(recv)) or recv.endswith("cursor()")
+            db_recv = bool(_SQL_RECEIVER_RE.match(recv)) or recv.endswith("cursor()") or ".connect(" in recv
             confidence = "high" if db_file and db_recv else "hint"
             self._emit("llm-output-to-sql", call, f"{recv}.{call.func.attr}", query, confidence)
             return
