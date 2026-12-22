@@ -1997,7 +1997,8 @@ def test_parse_npm_pins_falls_back_to_package_json_when_the_lockfile_has_no_pins
 
 
 @pytest.mark.parametrize(
-    "lockfile", ["pnpm-lock.yaml", "yarn.lock", "bun.lock", "pubspec.lock", "Manifest.toml", "renv.lock"]
+    "lockfile",
+    ["pnpm-lock.yaml", "yarn.lock", "bun.lock", "deno.lock", "pubspec.lock", "Manifest.toml", "renv.lock"],
 )
 def test_a_directory_with_only_a_lockfile_is_a_manifest_directory(tmp_path, lockfile):
     from aletheore.manifests import (
@@ -2054,6 +2055,87 @@ def test_parse_bun_lock_prefers_lockfile_and_handles_malformed_and_lockb(tmp_pat
     # Falls back to package.json when bun.lock is malformed, and ignores binary bun.lockb.
     (repo / "bun.lockb").write_bytes(b"\x00\x01\x02binary-bun-lockb")
     assert _parse_npm_pins(repo) == [("left-pad", "1.0.0", "npm")]
+
+
+def test_parse_deno_lock_pins_reads_v4_npm_object(tmp_path):
+    from aletheore.vulnerabilities import _parse_deno_lock_pins, _parse_npm_pins, collect_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "deno.lock").write_text(
+        json.dumps(
+            {
+                "version": "4",
+                "specifiers": {"npm:chalk@5": "5.3.0"},
+                "jsr": {"@std/path@1.0.8": {"integrity": "sha256-abc"}},
+                "npm": {
+                    "chalk@5.3.0": {"integrity": "sha512-abc"},
+                    "@tanstack/react-query@5.0.0_react@18.2.0": {
+                        "integrity": "sha512-def",
+                        "dependencies": ["react"],
+                    },
+                    "react@18.2.0": {"integrity": "sha512-ghi"},
+                    "react@18.2.0_react-dom@18.2.0": {"integrity": "sha512-jkl"},
+                },
+            }
+        )
+    )
+
+    expected = [
+        ("chalk", "5.3.0", "npm"),
+        ("@tanstack/react-query", "5.0.0", "npm"),
+        ("react", "18.2.0", "npm"),
+    ]
+    assert _parse_deno_lock_pins(repo / "deno.lock") == expected
+    assert _parse_npm_pins(repo) == expected
+    pins, _, _ = collect_pins(repo)
+    assert pins == expected
+
+
+def test_parse_deno_lock_pins_reads_v3_packages_npm(tmp_path):
+    from aletheore.vulnerabilities import _parse_deno_lock_pins
+
+    lock = tmp_path / "deno.lock"
+    lock.write_text(
+        json.dumps(
+            {
+                "version": "3",
+                "packages": {
+                    "specifiers": {"jsr:@std/path@1": "1.0.8"},
+                    "jsr": {"@std/path@1.0.8": {"integrity": "sha256-abc"}},
+                    "npm": {
+                        "@scope/pkg@1.2.3": {"integrity": "sha512-def"},
+                        "left-pad@1.3.0": {"integrity": "sha512-ghi"},
+                    },
+                },
+            }
+        )
+    )
+
+    assert _parse_deno_lock_pins(lock) == [
+        ("@scope/pkg", "1.2.3", "npm"),
+        ("left-pad", "1.3.0", "npm"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "",
+        "{not json",
+        "[]",
+        '{"npm": []}',
+        '{"packages": {"npm": "not an object"}}',
+        '{"jsr": {"@std/path@1.0.8": {}}, "npm": {"no-version-here": {}}}',
+    ],
+)
+def test_parse_deno_lock_pins_malformed_returns_empty(tmp_path, content):
+    from aletheore.vulnerabilities import _parse_deno_lock_pins
+
+    lock = tmp_path / "deno.lock"
+    lock.write_text(content)
+
+    assert _parse_deno_lock_pins(lock) == []
 
 
 def test_parse_maven_pins_resolves_property_defined_via_another_property(tmp_path):
