@@ -34,20 +34,22 @@ reviewed hits for that individual rule and at least 80% confirmed precision.
 This is a coverage run, not an overall precision estimate. The 400
 Trojan-source hits discussed below were individually explained by their BOM or
 ZWNJ characters; the remaining findings do not have manual dispositions yet.
-The 8,007 static findings must not be presented as confirmed vulnerabilities.
+The 8,004 static findings must not be presented as confirmed vulnerabilities.
 The projects were pinned before this catalog scan.
 The C++ crash fix was made after `fmt` exposed it; it did not change SAST
 rules. The catalog was then reviewed against the findings, which exposed two
 locale-related false-positive classes in the Trojan-source rule. AutoMapper
 and Zod are now consumed tuning projects and must not be reused as a blind
-precision cohort. The other 11 projects have not been used for rule tuning.
+precision cohort. The cookie-rule review also consumed axios, Sinatra,
+Symfony HttpFoundation, and Alamofire for that rule. The remaining seven
+projects have not been used for rule tuning.
 
 Environment and scanner:
 
 - Aletheore `0.25.0`, CLI `0.18.1`, Semgrep `1.177.0`.
 - Final YAML catalog digest (SHA-256 over sorted repo-relative YAML paths,
   each followed by NUL, then that file's bytes and NUL):
-  `11397db04adc8809a14fd7d06c1814c1118cef6e9ceb1ac033f45c48948f4b21`.
+  `64e348d824a8b2b49ca14c30d59eaa307bde3d52401616325b17e11c51eb2178`.
 - Semgrep registry auto-config was unavailable in this environment because
   metrics were disabled and no explicit registry configuration was supplied.
   The reported Semgrep population is local-catalog-only.
@@ -65,14 +67,14 @@ Environment and scanner:
 | Go | cli | 42 | 8 | 390 | 1 |
 | Java | commons-io | 120 | 0 | 1,996 | 0 |
 | Ruby | sinatra | 115 | 0 | 2,062 | 0 |
-| PHP | symfony-http-foundation | 82 | 1 | 147 | 1 |
+| PHP | symfony-http-foundation | 82 | 1 | 144 | 1 |
 | C# | AutoMapper | 54 | 67 | 197 | 2 |
 | Rust | anyhow | 30 | 2 | 58 | 2 |
 | C | cJSON | 16 | 4 | 77 | 0 |
 | C++ | fmt | 103 | 16 | 142 | 0 |
 | Kotlin | kotlinpoet | 45 | 2 | 86 | 0 |
 | Swift | Alamofire | 124 | 12 | 230 | 5 |
-| **Total** | **13 repositories** | **1,748** | **117** | **8,007** | **15** |
+| **Total** | **13 repositories** | **1,745** | **117** | **8,004** | **15** |
 
 The final table uses post-fix scans for AutoMapper and Zod. Their initial local
 catalog counts were 441 and 289, with 584 and 693 full static findings. A
@@ -81,6 +83,19 @@ and 13 Zod hits on U+200C ZERO WIDTH NON-JOINER in Persian/Kannada locale
 strings. Both are valid text. The rule now excludes file BOMs and linguistically
 meaningful ZWNJ/ZWJ; safe fixtures cover both. The local catalog reruns now
 report 54 and 276 findings, with zero Trojan-source hits in either repository.
+
+The `cookie-flags-missing-hint` rule had 56 hits in the initial cohort scan. A
+deterministic 50-hit sample was selected by sorting SHA-256 keys built from
+`rule_id`, repository, path, and line (each NUL-separated). Dispositions were
+42 contextual test/spec/example hits, 5 unconfirmed production call sites,
+and 3 confirmed pattern false positives (a header read, a documentation
+comment, and a test assertion). Per-hit notes are in
+[`reviews/cookie-flags-missing-2026-12-22.csv`](reviews/cookie-flags-missing-2026-12-22.csv).
+The rule now restricts raw `Set-Cookie:` matches to header-writing calls and
+requires arguments for cookie setter calls; C and C++ `printf` positives
+remain covered. Four affected projects were rescanned, and Symfony's local
+catalog count fell from 30 to 27 cookie hints. This sample has no confirmed
+vulnerabilities, so the rule does not meet the 80% promotion gate.
 
 The full static finding count combines rule families and confidence levels; it
 is not the Semgrep hit count and is not deduplicated into a precision
