@@ -7,18 +7,23 @@ rules:
       category: security
       confidence: MEDIUM
       cwe: "CWE-134"
+      taint_source_models:
+        - c.external_input
+        - cpp.external_input
       references:
         - https://cwe.mitre.org/data/definitions/134.html
         - https://owasp.org/www-community/attacks/Format_string_attack
       fix: "Use a constant format string such as printf(\"%s\", value) and pass untrusted data only as a value argument."
-    message: Untrusted command-line data reaches a printf-style format string; keep the format constant and pass data separately.
-    pattern-sources:
-      - pattern: $ARGV[$INDEX]
+    message: Untrusted input reaches a printf-style format string; keep the format constant and pass data separately.
     pattern-sinks:
       - patterns:
           - pattern-either:
               - pattern: printf($FORMAT, ...)
+              - pattern: std::printf($FORMAT, ...)
               - pattern: fprintf($STREAM, $FORMAT, ...)
+              - pattern: std::fprintf($STREAM, $FORMAT, ...)
               - pattern: sprintf($DEST, $FORMAT, ...)
+              - pattern: std::sprintf($DEST, $FORMAT, ...)
               - pattern: snprintf($DEST, $SIZE, $FORMAT, ...)
+              - pattern: std::snprintf($DEST, $SIZE, $FORMAT, ...)
           - focus-metavariable: $FORMAT

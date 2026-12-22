@@ -4743,3 +4743,9 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   complete deterministic Semgrep marked-line gate (**1 passed**), Ruff, and
   `git diff --check`. These are fixture results, not held-out precision
   measurements.
+
+### C/C++ format-string taint sources and qualified sinks (2026-12-22)
+
+- The deterministic format-string rule now reuses the shared C and C++ external-input models, including stream and buffer reads, instead of recognizing only direct `argv` expressions.
+- C++ `std::printf`, `std::fprintf`, `std::sprintf`, and `std::snprintf` sinks are modeled alongside their C spellings. C `fgets` and C++ `std::cin.read` positives have constant-format controls.
+- The full deterministic Semgrep marked-line gate passed (**1 passed**), including all positive and safe-control fixtures. The new tests check that the rule stays quiet on `printf("%s", input)`.
