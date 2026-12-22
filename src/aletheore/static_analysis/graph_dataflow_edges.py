@@ -615,11 +615,6 @@ def _pick_overloads(group: str, flow, caller, call: Node, edge: CallEdge, target
     single overload the arguments fit wins; when several fit, the call graph's own line stands only for a proven edge,
     and an inferred edge keeps every fitting overload, which reads as ambiguous dispatch.
     """
-    from aletheore.static_analysis.graph_dataflow_binding import (
-        bind_call,
-        parameter_specs,
-    )
-
     functions = getattr(flow, "functions_index", None) or {}
     items = functions.get((edge.callee_file, edge.callee)) or functions.get((edge.callee_file, edge.callee.replace("::", ".")))
     if not items:
@@ -636,11 +631,7 @@ def _pick_overloads(group: str, flow, caller, call: Node, edge: CallEdge, target
             continue
         if _identity(item) not in params_cache:
             params_cache[_identity(item)] = parameter_specs(group, item)
-        try:
-            binding = bind_call(group, caller, call, item, flow.adapter.call_parts, params_cache[_identity(item)])
-        except Exception:  # noqa: BLE001, S112 -- an overload the binder cannot read is simply not a fit
-            continue
-        if binding.complete:
+        if _fits(group, caller, call, item, flow.adapter.call_parts, params_cache[_identity(item)]):
             fitting.append(item)
     if len(fitting) == 1:
         return fitting
@@ -724,6 +715,14 @@ def _parse(path: Path):
     if entry is None or source is None:
         return None
     return Parser(entry[1]).parse(source).root_node, source
+
+
+def _fits(group: str, caller, call: Node, target, call_parts, params) -> bool:
+    """Whether the written arguments bind completely to ``target``; an overload the binder cannot read is no fit."""
+    try:
+        return bind_call(group, caller, call, target, call_parts, params).complete
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _declared_at(function, line: int) -> bool:
