@@ -13,3 +13,6 @@ rules:
       varies and can make repository scans behave differently across hosts.
     patterns:
       - pattern: $PATH.read_text()
+      - metavariable-regex:
+          metavariable: $PATH
+          regex: '^[A-Za-z_][A-Za-z0-9_]*$'

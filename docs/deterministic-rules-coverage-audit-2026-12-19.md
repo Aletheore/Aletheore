@@ -4479,6 +4479,7 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   `python-text-read-no-encoding`. The read-specific rule now covers variable
   receiver `path.read_text()` calls only; the broader rule retains `open()`
   and literal `Path(...).read_text()` coverage. The read fixture confirms an
-  unconfigured variable receiver is reported while explicit UTF-8 and binary
-  reads stay quiet. The deterministic catalog fixture gate passes (**13
-  passed**).
+  unconfigured variable receiver is reported while explicit UTF-8, literal
+  `Path(...)` receivers, and binary reads stay quiet. A metavariable regex
+  enforces that the specific rule's receiver is a bare identifier. The
+  deterministic catalog fixture gate passes (**13 passed**).
