@@ -4620,10 +4620,12 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   read-only calls such as `toString()` and `stream()` retain the tracked
   collection contents. Callback or method-reference use invalidates precise
   contents when the callback can mutate the collection, while a print-only
-  callback retains safe contents.
+  callback retains safe contents; a lambda that only reads values preserves
+  tracked indexes and keys, while callback aliases or nested mutators remain
+  conservative.
 - Focused collection and parameter-map regressions cover the three review
   findings plus positive and safe flows. The complete native graph-taint,
-  returned-source, and dataflow-edge suites passed (**679 passed**); Ruff and
+  returned-source, and dataflow-edge suites passed (**684 passed**); Ruff and
   `git diff --check` passed. This is fixture
   evidence for the native graph candidate layer, not held-out precision data.
 
