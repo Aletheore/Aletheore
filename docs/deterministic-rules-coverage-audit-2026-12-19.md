@@ -4619,6 +4619,6 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   updates such as `addAll()` invalidate the precise index model.
 - Focused collection and parameter-map regressions cover the three review
   findings plus positive and safe flows. The complete native graph-taint,
-  returned-source, and dataflow-edge suites passed **660 tests before the last
-  three regressions**; Ruff and `git diff --check` passed. This is fixture
+  returned-source, and dataflow-edge suites passed (**672 passed**); Ruff and
+  `git diff --check` passed. This is fixture
   evidence for the native graph candidate layer, not held-out precision data.
