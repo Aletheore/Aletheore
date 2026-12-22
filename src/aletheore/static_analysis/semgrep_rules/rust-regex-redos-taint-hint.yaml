@@ -1,0 +1,44 @@
+rules:
+  - id: rust-regex-redos-taint-hint
+    languages: [rust]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      cwe: "CWE-1333"
+      hint: true
+      taint_source_models: [rust.cli_and_query_input]
+      references:
+        - https://cwe.mitre.org/data/definitions/1333.html
+        - https://owasp.org/www-community/attacks/Regular_expression_Denial_of_Service_-_ReDoS
+      fix: "Avoid nested or overlapping quantifiers in expressions applied to external input; bound input length and prefer Rust's linear-time regex crate unless backtracking features are required."
+    message: External input is matched against a nested-quantifier regex using the Rust fancy_regex backtracking engine; simplify the expression or use the linear-time regex crate.
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: fancy_regex::Regex::new($PATTERN).unwrap().is_match($VALUE)
+              - pattern: fancy_regex::Regex::new($PATTERN)?.is_match($VALUE)
+              - pattern: fancy_regex::Regex::new($PATTERN).unwrap().find($VALUE)
+              - pattern: fancy_regex::Regex::new($PATTERN)?.find($VALUE)
+              - pattern: fancy_regex::Regex::new($PATTERN).unwrap().captures($VALUE)
+              - pattern: fancy_regex::Regex::new($PATTERN)?.captures($VALUE)
+          - metavariable-regex:
+              metavariable: $PATTERN
+              regex: '.*\([^()]*[+*][^()]*\)[+*{].*'
+          - focus-metavariable: $VALUE
+      - patterns:
+          - pattern-either:
+              - pattern: Regex::new($PATTERN).unwrap().is_match($VALUE)
+              - pattern: Regex::new($PATTERN)?.is_match($VALUE)
+              - pattern: Regex::new($PATTERN).unwrap().find($VALUE)
+              - pattern: Regex::new($PATTERN)?.find($VALUE)
+              - pattern: Regex::new($PATTERN).unwrap().captures($VALUE)
+              - pattern: Regex::new($PATTERN)?.captures($VALUE)
+          - pattern-inside: |
+              use fancy_regex::Regex;
+              ...
+          - metavariable-regex:
+              metavariable: $PATTERN
+              regex: '.*\([^()]*[+*][^()]*\)[+*{].*'
+          - focus-metavariable: $VALUE
