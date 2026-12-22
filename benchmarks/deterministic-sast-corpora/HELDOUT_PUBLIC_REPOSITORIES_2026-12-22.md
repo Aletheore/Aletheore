@@ -117,9 +117,12 @@ and reports no native graph skip there. A full deterministic rescan retained
 390 static findings. Swift graph taint now also masks the exact empty tuple
 spans where the grammar inserts a missing `!`, preserving byte offsets; this
 cleared all four native Swift skips, and a full rescan retained 230 static
-findings. Native graph parsing still skips three files across PHP and Rust.
-These remaining language files need follow-up parser work before claiming
-complete parsing coverage.
+findings. Native graph parsing now records three partial exclusions: the PHP
+method containing literal NUL bytes and two Rust macro definitions whose token
+syntax the parser cannot model. Clean functions in those files are still
+indexed, while the Rust crate scope remains marked uncertain for macro-based
+exit behavior. These specific constructs need follow-up parser support before
+claiming complete parsing coverage.
 
 The complete JSON output for each run is retained outside the repository under
 `/private/tmp/aletheore-sast-heldout-2026-12-22/results/`; these large generated

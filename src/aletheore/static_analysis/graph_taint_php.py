@@ -94,14 +94,28 @@ def _php_functions(repo_path: Path):
             skipped.append({"path": relative, "reason": "PHP file was unreadable"})
             continue
         tree = parser.parse(source)
-        if tree.root_node.has_error:
-            skipped.append({"path": relative, "reason": "PHP file did not parse cleanly for graph-taint analysis"})
-            continue
         if sum(1 for _ in _walk(tree.root_node)) > _MAX_AST_NODES_PER_FILE:
             skipped.append({"path": relative, "reason": f"PHP AST exceeded its {_MAX_AST_NODES_PER_FILE}-node graph-taint limit"})
             continue
-        for node in _walk(tree.root_node):
+        nodes = tuple(_walk(tree.root_node))
+        function_nodes = tuple(node for node in nodes if node.type in _PHP_FUNCTIONS)
+        if tree.root_node.has_error and any(
+            not any(function.start_byte <= error.start_byte and error.end_byte <= function.end_byte for function in function_nodes)
+            for error in nodes if error.type == "ERROR" or error.is_missing
+        ):
+            skipped.append({
+                "path": relative,
+                "reason": "PHP file has syntax errors outside modeled functions; clean functions are still analyzed",
+            })
+        for node in nodes:
             if node.type not in _PHP_FUNCTIONS:
+                continue
+            if node.has_error:
+                skipped.append({
+                    "path": relative,
+                    "line": node.start_point[0] + 1,
+                    "reason": "PHP function did not parse cleanly for graph-taint analysis",
+                })
                 continue
             body = node.child_by_field_name("body")
             scoped = tuple(_walk(body)) if body is not None else ()

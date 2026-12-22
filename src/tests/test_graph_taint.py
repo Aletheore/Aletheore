@@ -15,9 +15,9 @@ from aletheore.static_analysis.graph_taint_javascript import find_javascript_gra
 from aletheore.static_analysis.graph_taint_java import find_java_graph_sql_candidates, _java_standard_collection_kind
 from aletheore.static_analysis.graph_taint_csharp import find_csharp_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_go import find_go_graph_sql_candidates, _go_functions
-from aletheore.static_analysis.graph_taint_php import find_php_graph_sql_candidates
+from aletheore.static_analysis.graph_taint_php import find_php_graph_sql_candidates, _php_functions
 from aletheore.static_analysis.graph_taint_ruby import find_ruby_graph_sql_candidates
-from aletheore.static_analysis.graph_taint_rust import find_rust_graph_sql_candidates
+from aletheore.static_analysis.graph_taint_rust import find_rust_graph_sql_candidates, _rust_functions
 from aletheore.static_analysis.graph_taint_kotlin import find_kotlin_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_swift import find_swift_graph_sql_candidates, _parse_source, _swift_functions
 from aletheore.static_analysis.graph_taint_c_cpp import find_c_cpp_memory_candidates
@@ -3915,6 +3915,22 @@ def _php_repo(tmp_path: Path, handler: str, helper: str) -> Path:
     return tmp_path
 
 
+def test_php_graph_taint_keeps_clean_methods_when_sibling_contains_nul(tmp_path):
+    (tmp_path / "test.php").write_bytes(
+        b"<?php\nfunction clean() {}\nfunction broken() { $x = '\x00'; }\n"
+    )
+
+    functions, skipped = _php_functions(tmp_path)
+
+    assert any(function.name == "clean" for items in functions.values() for function in items)
+    assert not any(function.name == "broken" for items in functions.values() for function in items)
+    assert skipped == [{
+        "path": "test.php",
+        "line": 3,
+        "reason": "PHP function did not parse cleanly for graph-taint analysis",
+    }]
+
+
 def test_php_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     repo = _php_repo(
         tmp_path,
@@ -4655,6 +4671,23 @@ def _rust_repo(tmp_path: Path, handler: str, helper: str) -> Path:
     (tmp_path / "src" / "lib.rs").write_text("pub mod db;\n" + handler, encoding="utf-8")
     (tmp_path / "src" / "db.rs").write_text(helper, encoding="utf-8")
     return tmp_path
+
+
+def test_rust_graph_taint_keeps_functions_when_macro_syntax_is_unparsed(tmp_path):
+    (tmp_path / "lib.rs").write_text(
+        "macro_rules! broken { () => { ~~~~~~~~~~~~ }; }\nfn clean() {}\n",
+        encoding="utf-8",
+    )
+
+    functions, skipped = _rust_functions(tmp_path)
+
+    clean, = [function for items in functions.values() for function in items if function.name == "clean"]
+    assert clean.rust_exit_macro_scope_uncertain
+    assert skipped == [{
+        "path": "lib.rs",
+        "line": 1,
+        "reason": "Rust macro syntax could not be parsed for graph-taint analysis",
+    }]
 
 
 def test_rust_graph_taint_follows_route_parameter_to_html_response_wrapper(tmp_path):

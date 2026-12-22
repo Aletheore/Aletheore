@@ -278,14 +278,28 @@ def _rust_functions(repo_path: Path):
             continue
         tree = parser.parse(source)
         if tree.root_node.has_error:
-            skipped.append({"path": relative, "reason": "Rust file did not parse cleanly for graph-taint analysis"})
             macro_uncertain_scopes.add(scope_key)
-            continue
         if sum(1 for _ in _walk(tree.root_node)) > _MAX_AST_NODES_PER_FILE:
             skipped.append({"path": relative, "reason": f"Rust AST exceeded its {_MAX_AST_NODES_PER_FILE}-node graph-taint limit"})
             macro_uncertain_scopes.add(scope_key)
             continue
         nodes = tuple(_walk(tree.root_node))
+        if tree.root_node.has_error:
+            macro_lines = sorted({
+                node.start_point[0] + 1
+                for node in nodes
+                if node.type in {"macro_definition", "macro_invocation"} and node.has_error
+            })
+            skipped.extend({
+                "path": relative,
+                "line": line,
+                "reason": "Rust macro syntax could not be parsed for graph-taint analysis",
+            } for line in macro_lines)
+            if not macro_lines:
+                skipped.append({
+                    "path": relative,
+                    "reason": "Rust file has syntax errors outside modeled macros; clean functions are still analyzed",
+                })
         if re.search(rb"#\s*\[\s*macro_use(?:\s*\([^]]*\))?\s*\]", source) or any(
             (node.type == "macro_definition" and any(
                 _text(source, child) in {"panic", "unreachable"} for child in node.named_children[:1]
@@ -295,6 +309,13 @@ def _rust_functions(repo_path: Path):
             macro_uncertain_scopes.add(scope_key)
         for node in nodes:
             if node.type not in _RUST_FUNCTIONS:
+                continue
+            if node.has_error:
+                skipped.append({
+                    "path": relative,
+                    "line": node.start_point[0] + 1,
+                    "reason": "Rust function did not parse cleanly for graph-taint analysis",
+                })
                 continue
             body = node.child_by_field_name("body")
             scoped = tuple(_walk_rust_scope(body)) if body is not None else ()
