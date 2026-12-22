@@ -68,7 +68,7 @@ No argument or return edge is ever asserted for an ambiguous call. A parameter l
 
 ## Guard facts
 
-Guard facts (`docs/graph-guard-facts.md`) carry a check from a caller to a callee's parameter only through a binding this module proves `exact`: a value that reaches a parameter through a spread, a keyword splat, a variadic element or an arity mismatch inherits no check, so an uncertain binding can only leave a finding a candidate. Each guard block lists `hop_bindings`, one entry per hop of the reported path with each argument, its parameter, status and rule, and the scan copies them onto the hops of `static_analysis.dataflow_paths` (`bindings`, `bindings_complete`). `aletheore query-dataflow` prints each hop's bindings under the path, as `service.py:6 binds raw -> query [exact]`.
+Guard facts (`docs/graph-guard-facts.md`) carry a check from a caller to a callee's parameter only through a binding this module proves `exact`: a value that reaches a parameter through a spread, a keyword splat, a variadic element or an arity mismatch inherits no check, so an uncertain binding can only leave a finding a candidate. Each guard block lists `hop_bindings`, one entry per hop of the reported path with each argument, its parameter, status and rule, and the scan copies them onto the hops of `static_analysis.dataflow_paths` (`bindings`, `bindings_complete`). Cross-file graph-taint transfer uses the same exact binder whenever it accounts for all arguments, including named arguments and labels. Incomplete calls retain the taint engine's conservative mapping, so uncertain syntax cannot erase a possible source-to-sink flow. `aletheore query-dataflow` prints each hop's bindings under the path, as `service.py:6 binds raw -> query [exact]`.
 
 ## Limits
 
