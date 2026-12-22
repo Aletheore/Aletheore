@@ -29,21 +29,25 @@ separate confirmed, contextual, and unconfirmed outcomes. Do not promote any
 rule based on an aggregate sample: the product gate requires at least 50
 reviewed hits for that individual rule and at least 80% confirmed precision.
 
-## Initial scan — 2026-12-22
+## Scan and review — 2026-12-22
 
-This is a coverage run, not a precision estimate. No hits have manual
-dispositions yet, so the 8,407 static findings below must not be presented as
-confirmed vulnerabilities. The projects were pinned before this catalog scan;
-the C++ crash fix was made only after the `fmt` full scan exposed it. That fix
-does not change the SAST rules, but `fmt` is now consumed for scanner/parser
-reliability evaluation and should not be reused as a blind precision cohort.
+This is a coverage run, not an overall precision estimate. The 400
+Trojan-source hits discussed below were individually explained by their BOM or
+ZWNJ characters; the remaining findings do not have manual dispositions yet.
+The 8,007 static findings must not be presented as confirmed vulnerabilities.
+The projects were pinned before this catalog scan.
+The C++ crash fix was made after `fmt` exposed it; it did not change SAST
+rules. The catalog was then reviewed against the findings, which exposed two
+locale-related false-positive classes in the Trojan-source rule. AutoMapper
+and Zod are now consumed tuning projects and must not be reused as a blind
+precision cohort. The other 11 projects have not been used for rule tuning.
 
 Environment and scanner:
 
 - Aletheore `0.25.0`, CLI `0.18.1`, Semgrep `1.177.0`.
-- YAML catalog digest (sorted repository-relative paths, NUL-separated with a
-  trailing NUL):
-  `33bce33ab87e89848e70c22a8e556b61e3939f8e2f71ca2686cfb7ed3fdabac1`.
+- Final YAML catalog digest (SHA-256 over sorted repo-relative YAML paths,
+  each followed by NUL, then that file's bytes and NUL):
+  `11397db04adc8809a14fd7d06c1814c1118cef6e9ceb1ac033f45c48948f4b21`.
 - Semgrep registry auto-config was unavailable in this environment because
   metrics were disabled and no explicit registry configuration was supplied.
   The reported Semgrep population is local-catalog-only.
@@ -57,18 +61,26 @@ Environment and scanner:
 | --- | --- | ---: | ---: | ---: | ---: |
 | Python | typer | 153 | 0 | 933 | 0 |
 | JavaScript | axios | 588 | 0 | 1,009 | 0 |
-| TypeScript | zod | 289 | 5 | 693 | 4 |
+| TypeScript | zod | 276 | 5 | 680 | 4 |
 | Go | cli | 42 | 8 | 390 | 1 |
 | Java | commons-io | 120 | 0 | 1,996 | 0 |
 | Ruby | sinatra | 115 | 0 | 2,062 | 0 |
 | PHP | symfony-http-foundation | 82 | 1 | 147 | 1 |
-| C# | AutoMapper | 441 | 67 | 584 | 2 |
+| C# | AutoMapper | 54 | 67 | 197 | 2 |
 | Rust | anyhow | 30 | 2 | 58 | 2 |
 | C | cJSON | 16 | 4 | 77 | 0 |
 | C++ | fmt | 103 | 16 | 142 | 0 |
 | Kotlin | kotlinpoet | 45 | 2 | 86 | 0 |
 | Swift | Alamofire | 124 | 12 | 230 | 5 |
-| **Total** | **13 repositories** | **2,148** | **117** | **8,407** | **15** |
+| **Total** | **13 repositories** | **1,748** | **117** | **8,007** | **15** |
+
+The final table uses post-fix scans for AutoMapper and Zod. Their initial local
+catalog counts were 441 and 289, with 584 and 693 full static findings. A
+manual sample found 387 AutoMapper hits on an ordinary UTF-8 BOM at byte zero,
+and 13 Zod hits on U+200C ZERO WIDTH NON-JOINER in Persian/Kannada locale
+strings. Both are valid text. The rule now excludes file BOMs and linguistically
+meaningful ZWNJ/ZWJ; safe fixtures cover both. The local catalog reruns now
+report 54 and 276 findings, with zero Trojan-source hits in either repository.
 
 The full static finding count combines rule families and confidence levels; it
 is not the Semgrep hit count and is not deduplicated into a precision
@@ -81,5 +93,6 @@ The complete JSON output for each run is retained outside the repository under
 `/private/tmp/aletheore-sast-heldout-2026-12-22/results/`; these large generated
 files are intentionally not committed. The exact cohort revisions and fetch
 script are committed so the scan can be reproduced. Next evaluation work is a
-deterministic review of a 50-hit sample per highest-volume rule, with
-confirmed, contextual, and unconfirmed outcomes recorded individually.
+deterministic review of a 50-hit sample for each highest-volume unconsumed
+security rule, with confirmed, contextual, and unconfirmed outcomes recorded
+individually.

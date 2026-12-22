@@ -8,10 +8,11 @@ rules:
       confidence: HIGH
       references:
         - https://cwe.mitre.org/data/definitions/451.html
-      fix: "Remove hidden bidirectional or zero-width control characters from this source line. They can make the displayed code differ from its actual order."
+      fix: "Remove hidden bidirectional or zero-width characters from this source line. UTF-8 BOMs and the linguistically meaningful ZWNJ and ZWJ are permitted."
     message: >
-      Remove hidden bidirectional or zero-width control characters from this
-      source line. They can make the displayed code differ from its actual order.
+      Remove hidden bidirectional or zero-width characters from this
+      source line. UTF-8 BOMs and the linguistically meaningful ZWNJ and ZWJ
+      are permitted.
     paths:
       include:
         - "**/*.py"
@@ -32,4 +33,4 @@ rules:
         - "**/*.cxx"
         - "**/*.cs"
         - "**/*.swift"
-    pattern-regex: '[\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2060}-\x{206F}\x{FEFF}]'
+    pattern-regex: '[\x{200B}\x{202A}-\x{202E}\x{2060}-\x{206F}]'

@@ -1005,6 +1005,8 @@ CASES = [
     ("trojan-source-control-character", "trojan-source-safe/c.c"),
     ("trojan-source-control-character", "trojan-source-safe/cpp.cpp"),
     ("trojan-source-control-character", "trojan-source-safe/csharp.cs"),
+    ("trojan-source-control-character", "trojan-source-safe/bom.cs"),
+    ("trojan-source-control-character", "trojan-source-safe/zwnj.ts"),
     ("trojan-source-control-character", "trojan-source-safe/go.go"),
     ("trojan-source-control-character", "trojan-source-safe/java.java"),
     ("trojan-source-control-character", "trojan-source-safe/javascript.js"),
