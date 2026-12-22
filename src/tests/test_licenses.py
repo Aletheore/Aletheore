@@ -177,6 +177,63 @@ def test_detect_repo_license_from_pyproject_toml_table_field(tmp_path):
     assert result["category"] == "permissive"
 
 
+def test_detect_repo_license_from_pyproject_toml_poetry_field(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pyproject.toml").write_text(
+        '[tool.poetry]\nname = "x"\nlicense = "MIT"\n'
+    )
+
+    result = detect_repo_license(repo)
+
+    assert result == {"category": "permissive", "detected_from": "pyproject.toml: MIT"}
+
+
+def test_detect_repo_license_prefers_project_over_poetry_in_pyproject_toml(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pyproject.toml").write_text(
+        '[project]\nname = "x"\nlicense = "Apache-2.0"\n'
+        '[tool.poetry]\nname = "x"\nlicense = "GPL-3.0"\n'
+    )
+
+    result = detect_repo_license(repo)
+
+    assert result == {"category": "permissive", "detected_from": "pyproject.toml: Apache-2.0"}
+
+
+def test_detect_repo_license_from_setup_cfg_license(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "setup.cfg").write_text("[metadata]\nname = x\nlicense = BSD-3-Clause\n")
+
+    result = detect_repo_license(repo)
+
+    assert result == {"category": "permissive", "detected_from": "setup.cfg: BSD-3-Clause"}
+
+
+def test_detect_repo_license_from_setup_cfg_license_expression(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "setup.cfg").write_text(
+        "[metadata]\nname = x\nlicense_expression = Apache-2.0\n"
+    )
+
+    result = detect_repo_license(repo)
+
+    assert result == {"category": "permissive", "detected_from": "setup.cfg: Apache-2.0"}
+
+
+def test_detect_repo_license_skips_malformed_setup_cfg(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "setup.cfg").write_text("not a valid ini header\nlicense = MIT\n")
+
+    result = detect_repo_license(repo)
+
+    assert result == {"category": "unknown", "detected_from": None}
+
+
 def test_detect_repo_license_from_package_json(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()

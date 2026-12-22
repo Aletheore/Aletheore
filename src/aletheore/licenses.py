@@ -1,3 +1,4 @@
+import configparser
 import json
 import re
 import ssl
@@ -237,6 +238,29 @@ def detect_repo_license(repo_path: Path) -> dict:
                 "category": categorize_license(license_field["text"]),
                 "detected_from": f"pyproject.toml: {license_field['text']}",
             }
+        poetry_license = data.get("tool", {}).get("poetry", {}).get("license")
+        if isinstance(poetry_license, str) and poetry_license.strip():
+            value = poetry_license.strip()
+            return {
+                "category": categorize_license(value),
+                "detected_from": f"pyproject.toml: {value}",
+            }
+
+    setup_cfg = repo_path / "setup.cfg"
+    if setup_cfg.exists():
+        parser = configparser.ConfigParser(interpolation=None)
+        try:
+            parser.read_string(setup_cfg.read_text(encoding="utf-8", errors="ignore"))
+        except configparser.Error:
+            parser = None
+        if parser is not None and parser.has_section("metadata"):
+            for option in ("license", "license_expression"):
+                value = parser.get("metadata", option, fallback="").strip()
+                if value:
+                    return {
+                        "category": categorize_license(value),
+                        "detected_from": f"setup.cfg: {value}",
+                    }
 
     package_json = repo_path / "package.json"
     if package_json.exists():
