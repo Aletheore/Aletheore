@@ -1011,7 +1011,7 @@ def find_python_graph_sql_candidates(
             first = returned_sources[0]
             flow_source_file, source_line = first.source_file or root.path, first.source_line or root.line
         pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
-            (root, frozenset(route_parameters), frozenset(route_parameters), frozenset(), ())
+            (root, frozenset(route_parameters), frozenset(route_parameters), frozenset(), flow.returned_source_hops(root, flow_source_file))
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
             current, current_names_frozen, html_names_frozen, structured_names_frozen, path = pending.pop()
@@ -1019,7 +1019,7 @@ def find_python_graph_sql_candidates(
             if state in states_seen:
                 continue
             states_seen.add(state)
-            cross_file = any(item["file"] != root.path for item in path) or current.path != root.path
+            cross_file = flow_source_file != root.path or any(item["file"] != root.path for item in path) or current.path != root.path
             fx = {name: flow.effects(current, model) for name, model in models.items()}
             if cross_file:
                 for sink in _call_nodes(current):

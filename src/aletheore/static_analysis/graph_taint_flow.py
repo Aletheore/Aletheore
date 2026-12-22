@@ -432,6 +432,19 @@ class Flow:
                     found.append(entry.summary)
         return found
 
+    def returned_source_hops(self, function, source_file: str) -> tuple[dict, ...]:
+        """Return resolved route-call evidence for helpers that return a request source."""
+        for edge in self.outgoing.get(function.key, ()):
+            target = self.by_key.get((edge.callee_file, edge.callee))
+            if target is None or target.line != edge.callee_line or target.path != source_file:
+                continue
+            if any(
+                (summary := self.summary(target, model)) is not None and summary.returns_source
+                for model in self.models.values()
+            ):
+                return ({"file": function.path, "line": edge.line, "callee": edge.callee},)
+        return ()
+
     def transfer(self, function, call: Node, target, names: set[str], model: ClassModel) -> frozenset[str]:
         """Callee seed names (parameters and carried access paths) for one resolved call."""
         fx = self.effects(function, model)

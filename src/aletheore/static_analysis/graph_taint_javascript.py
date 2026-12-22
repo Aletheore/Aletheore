@@ -729,7 +729,7 @@ def find_javascript_graph_sql_candidates(
             flow_source_file = returned_sources[0].source_file or root.path
             source_line = returned_sources[0].source_line or root.line
         pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
-            (root, frozenset(seeds), frozenset(seeds), frozenset(), ())
+            (root, frozenset(seeds), frozenset(seeds), frozenset(), flow.returned_source_hops(root, flow_source_file))
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
             current, seeds, html_seeds, structured_seeds, path = pending.pop()
@@ -738,7 +738,7 @@ def find_javascript_graph_sql_candidates(
             if state in states_seen:
                 continue
             states_seen.add(state)
-            cross_file = current.path != root.path or any(item["file"] != root.path for item in path)
+            cross_file = flow_source_file != root.path or current.path != root.path or any(item["file"] != root.path for item in path)
             if cross_file:
                 sink_nodes = [*current.calls, *(item for item in current.assignments if item.type == "assignment_expression")]
                 for sink in sink_nodes:

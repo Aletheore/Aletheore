@@ -675,7 +675,7 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
             flow_source_file = returned_sources[0].source_file or root.path
             source_line = returned_sources[0].source_line or root.line
         pending: list[tuple[_Function, frozenset[str], frozenset[str], tuple[dict, ...]]] = [
-            (root, frozenset(seeds), frozenset(seeds), ())
+            (root, frozenset(seeds), frozenset(seeds), flow.returned_source_hops(root, flow_source_file))
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
             current, seed_names, html_seed_names, hops = pending.pop()
@@ -684,7 +684,7 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
             if state in states_seen:
                 continue
             states_seen.add(state)
-            if current.path != root.path or any(hop["file"] != root.path for hop in hops):
+            if flow_source_file != root.path or current.path != root.path or any(hop["file"] != root.path for hop in hops):
                 for sink in current.calls:
                     tainted = _rust_tainted_names_at(current, set(seed_names), sink.start_byte, fx["general"])
                     html_tainted = _rust_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"])
