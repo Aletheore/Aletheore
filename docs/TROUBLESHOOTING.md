@@ -297,9 +297,22 @@ reads:
 could not reach embedding model 'hf.co/ggml-org/jina-embeddings-v2-base-code-Q8_0-GGUF:latest' at http://127.0.0.1:11434/v1 (<ExceptionType>) - try 'ollama pull hf.co/ggml-org/jina-embeddings-v2-base-code-Q8_0-GGUF:latest' and confirm ollama is running
 ```
 
-**Why:** on first use, Aletheore automatically runs `ollama pull <model>` when
-the `ollama` binary is on `PATH`. If Ollama is not installed, not running, or
-the pull fails, indexing cannot embed the repository locally.
+**Why:** when Ollama is installed (`ollama` is on `PATH`) but its server is not
+running, Aletheore first tries to start it automatically via
+`_try_auto_start_ollama_server`, printing:
+
+```text
+aletheore: Ollama is installed but its server isn't running - starting 'ollama serve' now...
+```
+
+If spawning fails or the server does not come up in time, it prints
+`aletheore: could not start 'ollama serve' (<ExceptionType>); continuing without it`
+or
+`aletheore: 'ollama serve' didn't respond within 30s - continuing without it`
+before showing the setup instructions above. On first use, Aletheore also
+automatically runs `ollama pull <model>` when the `ollama` binary is on `PATH`.
+If Ollama is not installed, fails to start, or the pull fails, indexing cannot
+embed the repository locally.
 
 **Fix:** install Ollama, start it with `ollama serve` (or open the Ollama app),
 run `ollama pull hf.co/ggml-org/jina-embeddings-v2-base-code-Q8_0-GGUF:latest`,
