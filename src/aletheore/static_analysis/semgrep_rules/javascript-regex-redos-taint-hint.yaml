@@ -1,0 +1,36 @@
+rules:
+  - id: javascript-regex-redos-taint-hint
+    languages: [javascript, typescript]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      cwe: "CWE-1333"
+      hint: true
+      taint_source_models:
+        - javascript.web_request_fields
+      references:
+        - https://cwe.mitre.org/data/definitions/1333.html
+        - https://owasp.org/www-community/attacks/Regular_expression_Denial_of_Service_-_ReDoS
+      fix: "Avoid nested or overlapping quantifiers in expressions applied to request data; bound input length and use a linear-time regex engine where possible."
+    message: Request data is matched against a nested-quantifier regular expression that may take exponential time; simplify the expression or use a linear-time engine.
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: new RegExp($PATTERN).test($VALUE)
+              - pattern: new RegExp($PATTERN).exec($VALUE)
+              - pattern: $VALUE.match($PATTERN)
+              - pattern: $VALUE.search($PATTERN)
+          - metavariable-regex:
+              metavariable: $PATTERN
+              regex: '.*\([^()]*[+*][^()]*\)[+*{].*'
+          - focus-metavariable: $VALUE
+      - patterns:
+          - pattern-either:
+              - pattern: $REGEX.test($VALUE)
+              - pattern: $REGEX.exec($VALUE)
+          - metavariable-regex:
+              metavariable: $REGEX
+              regex: '.*\([^()]*[+*][^()]*\)[+*{].*/[a-z]*'
+          - focus-metavariable: $VALUE

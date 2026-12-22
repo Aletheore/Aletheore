@@ -283,6 +283,38 @@ def test_check_semgrep_collapses_overlapping_registry_and_custom_sink_hits(tmp_p
     assert result["findings"][0]["also_matched_by"] == ["c-buffer-overflow-taint"]
 
 
+def test_check_semgrep_collapses_overlapping_redos_hint_and_taint_finding(tmp_path):
+    line = 'return re.search(r"(a+)+$", request.args.get("value", ""))'
+    payload = {"results": [
+        {
+            "check_id": "local.regex-catastrophic-backtracking",
+            "path": str(tmp_path / "app.py"),
+            "start": {"line": 4, "col": 9, "offset": 8},
+            "end": {"line": 4, "col": 29, "offset": 28},
+            "extra": {"severity": "INFO", "message": "Regex pattern may backtrack.", "lines": line,
+                      "metadata": {"category": "security", "cwe": "CWE-1333", "hint": True}},
+        },
+        {
+            "check_id": "local.python-regex-redos-taint-hint",
+            "path": str(tmp_path / "app.py"),
+            "start": {"line": 4, "col": 18, "offset": 17},
+            "end": {"line": 4, "col": 49, "offset": 48},
+            "extra": {"severity": "WARNING", "message": "Request data reaches a nested-quantifier regex.",
+                      "lines": line,
+                      "metadata": {"category": "security", "cwe": "CWE-1333", "confidence": "MEDIUM"}},
+        },
+    ]}
+    with patch("aletheore.static_analysis.semgrep_scanner.shutil.which", return_value="/usr/bin/semgrep"), \
+         patch("aletheore.static_analysis.semgrep_scanner.subprocess.run",
+               return_value=_mock_run(0, stdout=json.dumps(payload))):
+        result = check_semgrep(tmp_path)
+
+    assert len(result["findings"]) == 1
+    assert {result["findings"][0]["rule_id"], *result["findings"][0].get("also_matched_by", [])} == {
+        "regex-catastrophic-backtracking", "python-regex-redos-taint-hint",
+    }
+
+
 def test_check_semgrep_keeps_distinct_same_line_sinks(tmp_path):
     payload = {"results": [
         {

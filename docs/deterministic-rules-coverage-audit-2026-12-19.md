@@ -4755,3 +4755,5 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 
 - Added an Aletheore taint hint for Flask, Django, and FastAPI input reaching Python regex calls whose literal pattern has a nested quantified group (for example, `(a+)+`). Ordinary repeated character classes stay quiet in the paired control.
 - This is a focused candidate rule: it does not attempt to infer catastrophic behavior from arbitrary regex syntax, compiled pattern aliases, or dynamic patterns. The full deterministic Semgrep marked-line gate passed (**1 passed**).
+- JavaScript/TypeScript and Java now have matching taint hints for direct regex execution (`RegExp.test`/`exec`, string match/search, and `Pattern` matcher APIs). Request sources use the existing framework models; nested-quantifier positives and ordinary-regex safe controls pass the same full catalog gate.
+- The existing language-agnostic regex-shape hint can overlap these flow findings at the same sink. A scanner regression confirms overlapping same-CWE spans collapse to one result while retaining both rule IDs.
