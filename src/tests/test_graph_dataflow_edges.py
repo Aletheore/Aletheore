@@ -607,3 +607,51 @@ def test_python_class_call_binds_to_init_after_self(tmp_path):
     }, "python")
     assert _args_into(document, "__init__") == {"value": ("exact", "raw")}
     assert not [r for r in document["edges"] if r["kind"] == "receiver"]
+
+
+def test_declared_at_accepts_a_holding_type_but_not_the_file_root(tmp_path):
+    from types import SimpleNamespace
+
+    from aletheore.static_analysis.graph_dataflow_edges import _declared_at, _parse
+
+    path = tmp_path / "box.py"
+    path.write_text("import os\n\nclass Box:\n    def put(self, value):\n        return value\n", encoding="utf-8")
+    root, _source = _parse(path)
+    method = next(node for node in _walk(root) if node.type == "function_definition")
+    function = SimpleNamespace(node=method)
+    assert _declared_at(function, 4) and _declared_at(function, 5)
+    assert _declared_at(function, 3)  # the class line, which call graphs give a constructor
+    assert not _declared_at(function, 1)  # the file root starts here, but it is not a type
+
+    swift = tmp_path / "Done.swift"
+    swift.write_text("import Foundation\n@available(macOS 10.15, *)\nfinal class Done {\n  init(count: Int) {}\n}\n",
+                     encoding="utf-8")
+    root, _source = _parse(swift)
+    init = next(node for node in _walk(root) if node.type == "init_declaration")
+    assert _declared_at(SimpleNamespace(node=init), 3)  # the name line after an attribute
+    assert not _declared_at(SimpleNamespace(node=init), 1)
+
+
+def _walk(node):
+    yield node
+    for child in node.children:
+        yield from _walk(child)
+
+
+def test_record_limit_counts_only_the_requested_languages(tmp_path):
+    files = {
+        "app.c": "#include \"util.h\"\nint handler(int raw) {\n  return clean(raw);\n}\n",
+        "util.c": "int clean(int value) { return value; }\n",
+        "util.h": "int clean(int value);\n",
+        "big.cpp": "int twice(int v) { return v * 2; }\nint many(int a) {\n"
+                   + "".join(f"  int x{i} = twice(a);\n" for i in range(20)) + "  return a;\n}\n",
+    }
+    repo = _write(tmp_path, files)
+    graph = build_call_graph(repo, ["c", "cpp"])
+    full = export_dataflow_edges(repo, graph, ["c"])
+    wanted = len(full["edges"]) + len(full["unknown"])
+    assert wanted and all(r["language"] == "c" for r in full["edges"] + full["unknown"])
+    limited = export_dataflow_edges(repo, graph, ["c"], limit=wanted)
+    assert limited["coverage"]["truncated"] is False
+    assert limited["edges"] == full["edges"] and limited["unknown"] == full["unknown"]
+    assert set(limited["coverage"]["by_language"]) <= {"c"}

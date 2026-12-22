@@ -272,10 +272,12 @@ def _assignment_targets(parent: Node, value: Node, source: bytes) -> list[str] |
 
 
 class _Collector:
-    def __init__(self, limit: int) -> None:
+    def __init__(self, limit: int, languages: set[str] | None = None) -> None:
         self.edges: list[dict] = []
         self.unknown: list[dict] = []
         self.limit = limit
+        # a group can cover more languages than were asked for (c_cpp is C and C++): their records take no room
+        self.languages = languages
         self.truncated = False
         self.stats: dict[str, dict] = {}
 
@@ -287,6 +289,8 @@ class _Collector:
         })
 
     def add(self, record: dict, bucket: str) -> None:
+        if self.languages is not None and record["language"] not in self.languages:
+            return
         stat = self.stat(record["language"])
         if bucket == "unknown":
             stat["unknown"][record["reason"]] = stat["unknown"].get(record["reason"], 0) + 1
@@ -728,11 +732,26 @@ def _declared_at(function, line: int) -> bool:
     node = function.node
     if node.start_point[0] + 1 <= line <= node.end_point[0] + 1:
         return True
-    while node is not None:
-        if node.start_point[0] + 1 == line:
+    node = node.parent
+    # only a type declaration counts: the file root and a namespace or module also start on some line, but a call
+    # graph never names a callee by them
+    while node is not None and node.parent is not None:
+        if (any(word in node.type for word in _TYPE_DECLARATION_WORDS) and not node.type.endswith(("body", "list"))
+                and line in {node.start_point[0] + 1, _name_line(node)}):
             return True
         node = node.parent
     return False
+
+
+def _name_line(node) -> int | None:
+    """The line of a declaration's name, which a call graph gives when attributes or annotations come first."""
+    name = node.child_by_field_name("name") or next(
+        (child for child in node.children if child.type.endswith("identifier")), None)
+    return name.start_point[0] + 1 if name is not None else None
+
+
+_TYPE_DECLARATION_WORDS = ("class", "struct", "object", "record", "enum", "interface", "protocol", "trait", "impl",
+                           "extension")
 
 
 def _encloses(function, edge: CallEdge) -> bool:
@@ -924,7 +943,7 @@ def export_dataflow_edges(
         from aletheore.call_edges import build_call_graph
 
         call_graph = build_call_graph(repo, sorted(wanted_languages))
-    collector = _Collector(limit)
+    collector = _Collector(limit, wanted_languages)
     skipped: list[dict] = []
     failed: list[str] = []
     for group, covered in GROUPS.items():
