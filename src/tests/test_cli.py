@@ -3408,6 +3408,7 @@ def test_init_writes_aletheore_json_with_defaults(tmp_path):
     result = runner.invoke(app, ["init", str(tmp_path)])
 
     assert result.exit_code == 0
+    assert "exact_edges" in result.output
     config_path = tmp_path / ".aletheore.json"
     assert config_path.exists()
     data = json.loads(config_path.read_text())
@@ -3419,7 +3420,24 @@ def test_init_writes_aletheore_json_with_defaults(tmp_path):
         "ignored_paths": [],
         "disabled_checks": [],
         "severity_threshold": None,
+        "exact_edges": {"index": [], "mode": "all"},
     }
+
+
+def test_init_config_loads_without_warnings_and_matches_empty(tmp_path):
+    from aletheore.repo_config import DEFAULT_CONFIG, load_repo_config, load_repo_config_warnings
+
+    scaffolded = tmp_path / "scaffolded"
+    empty = tmp_path / "empty"
+    scaffolded.mkdir()
+    empty.mkdir()
+
+    result = runner.invoke(app, ["init", str(scaffolded)])
+
+    assert result.exit_code == 0
+    assert load_repo_config_warnings(scaffolded) == []
+    assert load_repo_config(scaffolded) == load_repo_config(empty)
+    assert load_repo_config(scaffolded) == DEFAULT_CONFIG
 
 
 def test_init_refuses_to_overwrite_existing_config(tmp_path):
