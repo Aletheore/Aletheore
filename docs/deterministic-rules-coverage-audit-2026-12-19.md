@@ -4892,3 +4892,8 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   passed (**28 passed**, 206 unrelated tests deselected). These checks validate
   this focused surface; they do not represent the full test suite or prove
   external CI success.
+- Native graph flow CLI, AIR persistence/output hardening, and exact-edge
+  integration suites passed (**76 passed** across `test_code_graph_cli.py`,
+  `test_dataflow_hardening.py`, and `test_graph_dataflow_edges.py`). These
+  checks exercise the graph data-flow feature through the user-facing CLI as
+  well as its edge representation.
