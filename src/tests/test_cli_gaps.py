@@ -58,6 +58,21 @@ def test_scan_summary_surfaces_graph_backed_sca_reachability_counts():
     )
 
 
+def test_scan_summary_surfaces_static_tiers_and_rule_level_skips():
+    lines = cli._static_analysis_result_lines({
+        "security": {"static_analysis": {
+            "checked": True,
+            "tier_counts": {"HIGH": 2, "MEDIUM": 3, "INFO": 4},
+            "tools_skipped": [{"tool": "semgrep", "reason": "rule go-ssrf timed out on handler.go"}],
+        }},
+    })
+
+    assert lines == [
+        "Static analysis: 2 HIGH, 3 MEDIUM, 4 INFO; 1 scanner skip(s)",
+        "Skipped: semgrep: rule go-ssrf timed out on handler.go",
+    ]
+
+
 @pytest.mark.parametrize("cmd", [["scan"], ["init"], ["watch"], ["mcp-install"], ["index"], ["dashboard"]])
 def test_missing_path_is_a_clean_error(cmd, tmp_path):
     result = runner.invoke(cli.app, [*cmd, str(tmp_path / "nope")])

@@ -177,8 +177,10 @@ names; each path retains an origin (`scan_graph` or `sarif_import`) and can be
 filtered by file or exact line (so `file.py:7` does not match line 70). Native
 cross-file taint paths also carry the graph's sanitizer guard proof when
 available, and text output shows its `proven`, `unguarded`, or `unknown`
-status. The focused data-flow and graph mapping tests passed, and Ruff passed
-for the changed Python files.
+status. The normal scan CLI also prints HIGH/MEDIUM/INFO totals and surfaces
+the first three concrete scanner skip reasons, with larger skip lists linked
+to the full AIR report. The focused data-flow, graph mapping, and scan-summary
+tests passed, and Ruff passed for the changed Python files.
 
 ### Go SSRF and header/log precision on a pinned public project
 

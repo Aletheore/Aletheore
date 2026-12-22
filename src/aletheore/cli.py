@@ -803,6 +803,7 @@ def _scan(
     reachability_line = _sca_reachability_summary(evidence)
     if reachability_line:
         result_lines.append(reachability_line)
+    result_lines.extend(_static_analysis_result_lines(evidence))
     if evidence.get("security", {}).get("secrets", {}).get("history_scan_timed_out"):
         result_lines.append(
             "[yellow]Warning: secrets history scan timed out - findings reflect a partial scan[/yellow]"
@@ -909,6 +910,41 @@ def _sca_reachability_summary(evidence: dict) -> str | None:
         if unknown:
             parts.append(f"{ecosystem} {unknown} unknown (no reachability adapter)")
     return f"SCA reachability: {'; '.join(parts)} (advisory findings retained)"
+
+
+def _static_analysis_result_lines(evidence: dict) -> list[str]:
+    """Show finding tiers and concrete scanner omissions in the normal scan CLI."""
+    security = evidence.get("security") if isinstance(evidence, dict) else None
+    static = security.get("static_analysis") if isinstance(security, dict) else None
+    if not isinstance(static, dict) or static.get("checked") is not True:
+        return []
+    tier_counts = static.get("tier_counts")
+    tier_counts = tier_counts if isinstance(tier_counts, dict) else {}
+    counts = {
+        tier: value if type(value) is int and value >= 0 else 0
+        for tier, value in (
+            ("HIGH", tier_counts.get("HIGH")),
+            ("MEDIUM", tier_counts.get("MEDIUM")),
+            ("INFO", tier_counts.get("INFO")),
+        )
+    }
+    raw_skipped = static.get("tools_skipped")
+    skipped = raw_skipped if isinstance(raw_skipped, list) else []
+    skip_label = f"; {len(skipped)} scanner skip(s)" if skipped else ""
+    lines = [
+        f"Static analysis: {counts['HIGH']} HIGH, {counts['MEDIUM']} MEDIUM, "
+        f"{counts['INFO']} INFO{skip_label}"
+    ]
+    for item in skipped[:3]:
+        if isinstance(item, dict):
+            tool = str(item.get("tool") or "scanner")[:80]
+            reason = str(item.get("reason") or "coverage unavailable")[:300]
+            lines.append(f"Skipped: {tool}: {reason}")
+        else:
+            lines.append(f"Skipped: {str(item)[:300]}")
+    if len(skipped) > 3:
+        lines.append(f"{len(skipped) - 3} more scanner skip(s); see .aletheore/air.json")
+    return lines
 
 
 def _run_scip_indexers(repo: Path, out_dir: Path, scip_auto: bool | None) -> tuple[list[Path], list[str]]:
