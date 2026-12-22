@@ -3508,19 +3508,32 @@ def test_go_graph_taint_keeps_clean_functions_when_sibling_has_parse_errors(tmp_
     (tmp_path / "partial.go").write_text(
         "package sample\n"
         "func Clean() { query := \"select 1\"; _ = query }\n"
-        "func NewPointerSyntax() { value := new(0); _ = value }\n",
+        "func BrokenSyntax() { value := new(0; _ = value }\n",
         encoding="utf-8",
     )
 
     functions, skipped = _go_functions(tmp_path)
 
     assert any(function.name == "Clean" for items in functions.values() for function in items)
-    assert not any(function.name == "NewPointerSyntax" for items in functions.values() for function in items)
+    assert not any(function.name == "BrokenSyntax" for items in functions.values() for function in items)
     assert skipped == [{
         "path": "partial.go",
         "line": 3,
         "reason": "Go function did not parse cleanly for graph-taint analysis",
     }]
+
+
+def test_go_graph_taint_parses_go_126_new_expression(tmp_path):
+    (tmp_path / "modern.go").write_text(
+        "package sample\n"
+        "func NewPointerSyntax() { value := new(0); _ = value }\n",
+        encoding="utf-8",
+    )
+
+    functions, skipped = _go_functions(tmp_path)
+
+    assert any(function.name == "NewPointerSyntax" for items in functions.values() for function in items)
+    assert skipped == []
 
 
 def test_go_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):

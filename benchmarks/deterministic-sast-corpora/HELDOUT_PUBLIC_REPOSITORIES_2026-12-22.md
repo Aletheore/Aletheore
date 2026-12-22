@@ -49,6 +49,9 @@ Environment and scanner:
 - Aletheore `0.25.0`, CLI `0.18.1`, Semgrep `1.177.0`.
 - Native C# graph parsing uses `tree-sitter-c-sharp 0.25.0` (the project
   dependency now requires `>=0.25,<0.26`).
+- Native Go graph-taint parsing uses `tree-sitter-golang 1.27.0`, which accepts
+  Go 1.26's `new(expr)` syntax. Other Go graph consumers retain the existing
+  grammar pending a separate compatibility migration.
 - Final YAML catalog digest (SHA-256 over sorted repo-relative YAML paths,
   each followed by NUL, then that file's bytes and NUL):
   `64e348d824a8b2b49ca14c30d59eaa307bde3d52401616325b17e11c51eb2178`.
@@ -66,7 +69,7 @@ Environment and scanner:
 | Python | typer | 153 | 0 | 933 | 0 |
 | JavaScript | axios | 588 | 0 | 1,009 | 0 |
 | TypeScript | zod | 276 | 1 | 680 | 0 |
-| Go | cli | 42 | 8 | 390 | 1 |
+| Go | cli | 42 | 8 | 390 | 0 |
 | Java | commons-io | 120 | 0 | 1,996 | 0 |
 | Ruby | sinatra | 115 | 0 | 2,062 | 0 |
 | PHP | symfony-http-foundation | 82 | 1 | 144 | 1 |
@@ -76,7 +79,7 @@ Environment and scanner:
 | C++ | fmt | 103 | 16 | 142 | 0 |
 | Kotlin | kotlinpoet | 45 | 2 | 86 | 0 |
 | Swift | Alamofire | 124 | 12 | 230 | 4 |
-| **Total** | **13 repositories** | **1,745** | **113** | **8,004** | **8** |
+| **Total** | **13 repositories** | **1,745** | **113** | **8,004** | **7** |
 
 The final table uses post-fix scans for AutoMapper and Zod. Their initial local
 catalog counts were 441 and 289, with 584 and 693 full static findings. A
@@ -101,16 +104,19 @@ vulnerabilities, so the rule does not meet the 80% promotion gate.
 
 The full static finding count combines rule families and confidence levels; it
 is not the Semgrep hit count and is not deduplicated into a precision
-denominator. The 117 Semgrep partial parses show substantial remaining parser
+denominator. The 113 Semgrep partial parses show substantial remaining parser
 coverage gaps, especially in C# (67 files), C++ (16), Swift (12), and Go (8).
 The updated native C# grammar parses all 67 of those C# files and reduced C#
 graph skips from 2 to 0. A valid Swift `#error` directive was masked without
 shifting byte offsets, reducing Swift graph skips from 5 to 4. TypeScript
 variance annotations are also masked without shifting offsets; this cleared
 all four native graph skips in Zod and reduced its Semgrep partial parses from
-5 to 1. The native graph pass now skips 8 files across Go, PHP, Rust, and
-Swift. These remaining language files need follow-up parser work before
-claiming complete parsing coverage.
+5 to 1. The Go graph-taint parser now uses the Go 1.27 grammar: it indexes all
+three functions in the held-out CLI test file that the older grammar rejected
+and reports no native graph skip there. A full deterministic rescan retained
+390 static findings. Native graph parsing still skips seven files across PHP,
+Rust, and Swift. These remaining language files need follow-up parser work
+before claiming complete parsing coverage.
 
 The complete JSON output for each run is retained outside the repository under
 `/private/tmp/aletheore-sast-heldout-2026-12-22/results/`; these large generated

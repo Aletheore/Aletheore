@@ -6,11 +6,13 @@ import re
 from dataclasses import replace
 from pathlib import Path
 
-from tree_sitter import Parser
+# This grammar includes Go 1.26's new(expr) syntax, which appears in real repos.
+import tree_sitter_golang as go
+from tree_sitter import Language, Parser
 
 from aletheore.call_edges.model import CallEdge, CallGraph
 from aletheore.safe_io import read_bytes_or_none
-from aletheore.scanner.graph import GO_LANGUAGE, _iter_source_files
+from aletheore.scanner.graph import _iter_source_files
 from aletheore.static_analysis.graph_taint import (
     trusted_call_edges,
     _taint_binding_name,
@@ -82,7 +84,7 @@ def _go_functions(repo_path: Path):
     skipped: list[dict] = []
     package_scopes: dict[tuple[str, str], set[str]] = {}
     package_for_path: dict[str, tuple[str, str]] = {}
-    parser = Parser(GO_LANGUAGE)
+    parser = Parser(Language(go.language()))
     files_seen = 0
     for path in _iter_source_files(repo_path):
         if path.suffix != ".go":
@@ -514,7 +516,7 @@ def _go_bindings(function: _Function) -> list[Binding]:
             if fields and variable:
                 for field, value in fields.items():
                     found.append(Binding(node.start_byte, (f"{variable}.{field}",), (value,), strong=True))
-        if kind == "assignment_statement":
+        if kind in {"assignment", "assignment_statement"}:
             left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
             if left is None or right is None:
                 continue
