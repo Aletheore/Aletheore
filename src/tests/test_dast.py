@@ -190,27 +190,42 @@ def test_crawler_discovers_post_forms_only_when_write_form_opt_in_is_enabled(mon
     assert write_routes["requests_attempted"] == write_routes["pages_visited"]
 
 
-def test_javascript_crawler_finds_client_rendered_routes_and_filters_browser_requests(monkeypatch):
-    import aletheore.dast as dast
-
-    monkeypatch.setattr(dast, "MAX_DAST_BROWSER_REQUESTS", 5)
+def _fake_browser(monkeypatch, pages, *, redirects=None, subresources=()):
+    """Stand in for Playwright. Returns the (url, method, action) decisions and the (url, headers) actually requested."""
+    redirects = redirects or {}
     decisions = []
 
+    fetched_headers = []
+
     class BrowserRequest:
-        def __init__(self, url, method="GET"):
+        frame = types.SimpleNamespace(parent_frame=None)
+
+        def __init__(self, url, method="GET", page=False):
             self.url = url
             self.method = method
+            self.headers = {"accept": "*/*", "user-agent": "browser"}
+            self.page = page
+
+        def is_navigation_request(self):
+            return self.page
 
     class BrowserRoute:
-        def __init__(self, url, method="GET"):
-            self.request = BrowserRequest(url, method)
+        def __init__(self, url, method="GET", page=False):
+            self.request = BrowserRequest(url, method, page)
             self.action = None
 
-        def continue_(self):
+        def fetch(self, *, url, headers, max_redirects, timeout):
+            assert max_redirects == 0
+            fetched_headers.append((url, headers))
+            target = redirects.get(urlsplit(url).path)
+            return types.SimpleNamespace(status=302 if target else 200, headers={"location": target} if target else {})
+
+        def fulfill(self, *, response):
             self.action = "continue"
             decisions.append((self.request.url, self.request.method, self.action))
 
-        def abort(self):
+        def abort(self, error_code):
+            assert error_code == "aborted"
             self.action = "abort"
             decisions.append((self.request.url, self.request.method, self.action))
 
@@ -230,7 +245,12 @@ def test_javascript_crawler_finds_client_rendered_routes_and_filters_browser_req
         def goto(self, url, wait_until):
             assert wait_until == "domcontentloaded"
             self.current_url = url
-            self.route_handler(BrowserRoute(url))
+            document = BrowserRoute(url, page=True)
+            self.route_handler(document)
+            if document.action == "abort":
+                raise RuntimeError("net::ERR_ABORTED")
+            for subresource in subresources:
+                self.route_handler(BrowserRoute(subresource))
             self.route_handler(BrowserRoute("https://cdn.example.test/app.js"))
             self.route_handler(BrowserRoute("http://example.test/outside"))
             self.route_handler(BrowserRoute("http://example.test/app/api", "POST"))
@@ -241,9 +261,7 @@ def test_javascript_crawler_finds_client_rendered_routes_and_filters_browser_req
             pass
 
         def content(self):
-            if urlsplit(self.current_url).path == "/app":
-                return '<html><body><a href="/app/client?from=render">loaded by JS</a></body></html>'
-            return "<html><body>client page</body></html>"
+            return pages.get(urlsplit(self.current_url).path, "<html><body>page</body></html>")
 
     class BrowserContext:
         def route(self, _pattern, handler):
@@ -256,7 +274,9 @@ def test_javascript_crawler_finds_client_rendered_routes_and_filters_browser_req
 
     class Browser:
         def new_context(self, **kwargs):
-            assert kwargs["extra_http_headers"]["user-agent"] == "Aletheore-DAST/1"
+            assert "extra_http_headers" not in kwargs  # they would follow a redirect to another origin
+            assert kwargs["user_agent"] == "Aletheore-DAST/1"
+            assert kwargs["service_workers"] == "block"
             self.context = BrowserContext()
             return self.context
 
@@ -286,6 +306,16 @@ def test_javascript_crawler_finds_client_rendered_routes_and_filters_browser_req
     fake_sync_api.sync_playwright = PlaywrightContext
     monkeypatch.setitem(sys.modules, "playwright", fake_playwright)
     monkeypatch.setitem(sys.modules, "playwright.sync_api", fake_sync_api)
+    return decisions, fetched_headers
+
+
+def test_javascript_crawler_finds_client_rendered_routes_and_filters_browser_requests(monkeypatch):
+    import aletheore.dast as dast
+
+    monkeypatch.setattr(dast, "MAX_DAST_BROWSER_REQUESTS", 5)
+    decisions, fetched = _fake_browser(
+        monkeypatch, {"/app": '<html><body><a href="/app/client?from=render">loaded by JS</a></body></html>'},
+    )
 
     discovery = dast.discover_web_routes(
         "http://example.test/app", render_javascript=True, max_pages=5,
@@ -302,6 +332,74 @@ def test_javascript_crawler_finds_client_rendered_routes_and_filters_browser_req
     assert ("http://example.test/app/client?from=render", "GET", "abort") in decisions
     assert discovery["browser_requests_truncated"] is True
     assert discovery["truncated"] is True
+    assert {url for url, _headers in fetched} == {"http://example.test/app", "http://example.test/app/assets/app.js"}
+
+
+def test_javascript_crawler_keeps_credentials_on_the_target_origin_across_redirects(monkeypatch):
+    import aletheore.dast as dast
+
+    decisions, fetched = _fake_browser(
+        monkeypatch,
+        {"/app": '<a href="/app/go">1</a><a href="/app/old">2</a>', "/app/new/": '<a href="relative">r</a>'},
+        redirects={
+            "/app/go": "http://other.test/app", "/app/pixel": "//other.test/pixel", "/app/old": "/app/new/",
+            "/app/malformed": "http://[bad",
+        },
+        subresources=("http://example.test/app/pixel", "http://example.test/app/malformed"),
+    )
+    discovery = dast.discover_web_routes(
+        "http://example.test/app", render_javascript=True, headers={"Authorization": "Bearer test-only"},
+    )
+
+    assert fetched and all(url.startswith("http://example.test/app") for url, _headers in fetched)
+    assert all(headers["Authorization"] == "Bearer test-only" for _url, headers in fetched)
+    assert ("http://example.test/app/go", "GET", "abort") in decisions
+    assert ("http://example.test/app/pixel", "GET", "abort") in decisions
+    assert ("http://example.test/app/malformed", "GET", "abort") in decisions
+    # a same-origin redirect is followed, and relative links resolve against the page it led to
+    assert "/new/relative" in {endpoint["path"] for endpoint in discovery["endpoints"]}
+
+
+def test_javascript_crawler_does_not_send_a_state_changing_request_a_page_script_makes(monkeypatch):
+    import aletheore.dast as dast
+
+    _decisions, fetched = _fake_browser(
+        monkeypatch, {"/app": "<p>x</p>"}, redirects={"/app/leave": "/app/logout"},
+        subresources=("http://example.test/app/signout", "http://example.test/app/leave"),
+    )
+    discovery = dast.discover_web_routes("http://example.test/app", render_javascript=True)
+
+    assert {urlsplit(url).path for url, _headers in fetched} == {"/app", "/app/leave", "/app/assets/app.js"}
+    assert discovery["state_changing_links_skipped"] == ["/logout", "/signout"]
+
+
+@pytest.mark.parametrize("path,query,expected", [
+    ("/logout", "", True), ("/log-out", "", True), ("/auth/signOut", "", True), ("/items/1/delete", "", True),
+    ("/deleteUser", "", True), ("/items", "action=remove", True), ("/items", "_method=DELETE", True),
+    ("/unsubscribe", "u=1", True), ("/", "", False), ("/deleted-items", "", False), ("/catalogout", "", False),
+    ("/search", "q=delete", False), ("/assets/remove.js", "", False), ("/items/1", "", False),
+])
+def test_links_that_end_the_session_or_destroy_data_are_recognised(path, query, expected):
+    from aletheore.dast import _link_changes_state
+
+    assert _link_changes_state(path, query) is expected
+
+
+def test_crawler_neither_requests_nor_returns_state_changing_links(monkeypatch):
+    import aletheore.dast as dast
+
+    requested = []
+
+    def fake_open(request, _timeout):
+        requested.append(urlsplit(request.full_url).path)
+        return 200, {"Content-Type": "text/html"}, b'<a href="/logout">o</a><a href="/items/1/delete">d</a><a href="/ok">k</a>', False
+
+    monkeypatch.setattr(dast, "_open", fake_open)
+    discovery = dast.discover_web_routes("http://example.test")
+
+    assert requested == ["/", "/ok"]
+    assert {endpoint["path"] for endpoint in discovery["endpoints"]} == {"/", "/ok"}
+    assert discovery["state_changing_links_skipped"] == ["/items/1/delete", "/logout"]
 
 
 def test_javascript_crawler_reports_missing_chromium_and_stops_playwright(monkeypatch):
@@ -451,6 +549,7 @@ def test_run_dast_includes_crawled_routes_in_security_checks(monkeypatch):
         "enabled": True, "pages_visited": 4, "javascript_rendering": False,
         "truncated": False, "response_truncations": 0,
         "browser_requests_truncated": False,
+        "state_changing_links_skipped": [],
     }
     assert all(request.get_method() != "POST" for request in opener.requests)
 
