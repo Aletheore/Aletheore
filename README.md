@@ -278,7 +278,7 @@ Council has not had an independent security review yet, so treat its encryption 
 | Local dashboard | Explore dependency and cluster graphs and scan history | `aletheore dashboard .` |
 | MCP server | Let a coding agent query repository evidence | `aletheore mcp-install --help` |
 | AI audit | Generate a report using a configured coding-agent CLI or API provider | `aletheore audit --help` |
-| Hallbook | Search the bundled coding-agent skill catalog | `aletheore hallbook search "code review"` |
+| [Hallbook](src/README.md#aletheore-hallbook-subcommand) | Search the bundled coding-agent skill catalog | `aletheore hallbook search "code review"` |
 | Shield | Check and undo what a coding agent changes in a Git repository | `aletheore shield` |
 | Council | A sealed room where people and their coding agents work together | `aletheore council` |
 | Agent context tools | Inspect tool overhead and local context savings | `aletheore tokens meter` |
