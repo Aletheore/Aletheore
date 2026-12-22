@@ -44,7 +44,7 @@ from aletheore.static_analysis.graph_taint_models import (
 )
 def test_shared_framework_models_recognize_request_sources(language, framework, source):
     assert request_source_text(language, source, framework)
-    if framework != "fastapi":
+    if framework not in {"fastapi", "axum"}:
         assert request_source_text(language, source)
 
 
@@ -52,6 +52,13 @@ def test_fastapi_parameter_factories_are_not_generic_python_sources():
     assert request_source_text("python", "item: str = Path(...) ", "fastapi")
     assert not request_source_text("python", "item: str = Path(...) ")
     assert not request_source_text("python", 'Path("/srv/items").resolve()')
+
+
+def test_rust_framework_extractors_are_not_generic_rust_sources():
+    assert request_source_text("rust", "value: Path<String>", "actix")
+    assert request_source_text("rust", "Query(query)", "axum")
+    assert not request_source_text("rust", "value: Path<String>")
+    assert not request_source_text("rust", "Query(query)")
 
 
 @pytest.mark.parametrize(

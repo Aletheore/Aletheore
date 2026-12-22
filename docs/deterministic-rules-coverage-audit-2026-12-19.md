@@ -4675,3 +4675,17 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   framework-source check also passed (**1 passed**); Ruff and `git diff
   --check` passed. These are targeted fixture results, not held-out precision
   measurements.
+
+### Scope Rust extractor types to framework parameter contexts (2026-12-22)
+
+- Axum and Actix `Query`, `Path`, and `Form` extractor patterns now live in
+  framework parameter models. Generic Rust source matching excludes those
+  type names, avoiding false request-source seeds for user-defined types such
+  as `Path<T>`. The Rust graph pass enables extractor models only when the
+  handler's file imports or fully qualifies a matching framework extractor;
+  importing an unrelated type from that framework is insufficient.
+- Positive cross-file SQL flows pass for Axum and Actix path/query extractors;
+  a custom generic `Path<T>` parameter stays quiet. The complete graph-taint,
+  shared-model, path-containment, and Semgrep taint-model suites pass (**548
+  passed**); Ruff and `git diff --check` pass. These are fixture results, not
+  held-out precision measurements.

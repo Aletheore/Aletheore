@@ -114,11 +114,19 @@ def _rust_request_parameter_sources(function: _Function) -> tuple[set[str], list
         return set(), []
     sources: set[str] = set()
     lines: list[int] = []
+    source = function.source.decode("utf-8", errors="replace")
+    frameworks = []
+    extractor_names = r"(?:Query|Path|Form)"
+    if re.search(rf"\baxum::extract::(?:{extractor_names}\b|\{{[^}}]*\b{extractor_names}\b)", source):
+        frameworks.append("axum")
+    if re.search(rf"\bactix_web::(?:web|extract)::(?:{extractor_names}\b|\{{[^}}]*\b{extractor_names}\b)", source):
+        frameworks.append("actix")
     for parameter in params.named_children:
         pattern = parameter.child_by_field_name("pattern")
         if parameter.type != "parameter" or pattern is None:
             continue
-        if not request_source_text("rust", _text(function.source, parameter)):
+        parameter_text = _text(function.source, parameter)
+        if not any(request_source_text("rust", parameter_text, framework) for framework in frameworks):
             continue
         bindings = set(_rust_pattern_bindings(pattern, function.source))
         if bindings:

@@ -4707,6 +4707,42 @@ def test_rust_graph_taint_seeds_axum_extractor_parameter_to_cross_file_sql(tmp_p
     assert finding["path"] == "src/db.rs"
 
 
+def test_rust_graph_taint_does_not_treat_custom_path_type_as_request_input(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'use axum::extract::State;\n'
+        'pub struct Path<T>(pub T);\n'
+        'pub fn handler(value: Path<String>) { db::run(value.0); }\n',
+        'pub fn run(value: String) { conn.query(&format!("SELECT * FROM items WHERE id = {}", value)); }\n',
+    )
+
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/items"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_rust_graph_taint_seeds_actix_path_extractor_parameter(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'use actix_web::web::Path;\n'
+        'pub async fn handler(value: Path<String>) { db::run(value.into_inner()); }\n',
+        'pub fn run(value: String) { conn.query(&format!("SELECT * FROM items WHERE id = {}", value)); }\n',
+    )
+
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/items/{id}"}],
+    )
+
+    finding, = findings
+    assert finding["rule_id"] == "rust-graph-cross-file-sql-injection"
+    assert skipped == []
+
+
 def test_rust_graph_taint_follows_route_parameter_to_cross_file_ssrf(tmp_path):
     repo = _rust_repo(
         tmp_path,
