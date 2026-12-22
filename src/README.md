@@ -761,6 +761,25 @@ room, make an invitation and define an area but cannot approve anyone. **All Cou
 commands are in **All commands → Agents and skills → council**. The `council` command alone does the same job as
 `aletheore council`. Council has not had an independent security review yet; see `council/docs/security-model.md`.
 
+### `aletheore hallbook <subcommand>`
+
+Browse, search, inspect and manage Aletheore Hallbook, the bundled library of vetted coding-agent skills and your own custom skills.
+
+- **`list [--category CATEGORY] [--json]`** — list curated and custom skills, optionally filtered to one category.
+- **`get <skill_id>`** — print a skill's markdown content.
+- **`categories [--json]`** — show the shelves and categories with skill counts.
+- **`search <query...> [--category CATEGORY] [--limit N] [--json]`** — find skills by what you are about to do (for example `aletheore hallbook search "flaky test"`); `--limit` accepts `1` to `50` (default `10`).
+- **`snippet`** — print the short instruction to paste into `AGENTS.md` or `CLAUDE.md` so your coding agent uses Hallbook.
+- **`suggest [--mode hint|inject]`** — read a `UserPromptSubmit` hook JSON payload from stdin and suggest a matching skill (`--mode` defaults to `hint`). Intended for a coding agent's `UserPromptSubmit` hook rather than typing by hand.
+- **`hook [--mode hint|inject]`** — print the Claude Code `UserPromptSubmit` settings JSON snippet to paste into `.claude/settings.json` or `~/.claude/settings.json` (`--mode` defaults to `hint`). Intended for setting up a coding agent's `UserPromptSubmit` hook rather than typing by hand.
+- **`files <skill_id> [--json]`** — list a skill's companion files (references, scripts and templates).
+- **`get-file <skill_id> <path>`** — print one companion file of a skill.
+- **`info [skill] [--licence | --license] [--json]`** — show a skill's licence, copyright holder and source (or, with no argument, the catalogue summary in numbers). Pass `--licence` (alias `--license`) with a skill id or unambiguous bare name to print its full licence text; `--json` cannot be combined with `--licence`.
+- **`add <name> <file>`** — add a custom skill from a local UTF-8 markdown file (up to 1 MB; front matter optional), stored as `custom/<name>` (letters, digits, `-` and `_`, up to 64 characters).
+- **`remove <name>`** — remove a custom skill (`custom/<name>`).
+
+Five subcommands accept `--json` for machine-readable output: `list`, `categories`, `search`, `files` and `info`. `suggest` and `hook` exist to wire Hallbook into a coding agent's `UserPromptSubmit` hook (for example Claude Code's settings file) rather than for everyday interactive use.
+
 ### `aletheore query <kind> [target]`
 
 Answers one targeted question from an existing `air.json`, without re-scanning or an LLM
