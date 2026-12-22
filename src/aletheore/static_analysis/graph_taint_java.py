@@ -277,6 +277,35 @@ def _java_reconcile_collection_call(
             lists.pop(collection_path, None)
 
 
+def _java_callback_touches_collections(
+    fx,
+    arguments: list,
+    source: bytes,
+    kinds: dict[str, str],
+    maps: dict[str, dict[str, bool]],
+    lists: dict[str, list[bool]],
+    tainted: set[str],
+) -> None:
+    """Stop tracking a collection that a lambda or method reference argument uses.
+
+    A callback such as ``list.forEach(x -> list.add(value))`` can change the
+    collection while the call runs, and its body is not walked in order, so the
+    contents become unknown. When the callback can carry taint, the collection
+    name is tainted so that later reads stay reported.
+    """
+    for argument in arguments:
+        for node in _walk(argument):
+            if node.type not in {"lambda_expression", "method_reference"}:
+                continue
+            for collection_path in list(kinds):
+                if not _contains_identifier_base(node, source, {collection_path}):
+                    continue
+                maps.pop(collection_path, None)
+                lists.pop(collection_path, None)
+                if _java_flows(fx, node, source, tainted):
+                    tainted.add(collection_path)
+
+
 def _java_reset_reassigned_collection(
     assignment,
     source: bytes,
@@ -326,6 +355,7 @@ def _java_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
                 path = _java_path(receiver, function.source) if receiver is not None else None
                 arguments = _java_arguments(call, function.source)
                 _java_reconcile_collection_call(path, call_name, arguments, function.source, kinds, maps, lists)
+                _java_callback_touches_collections(fx, arguments, function.source, kinds, maps, lists, tainted)
                 if path in maps and call_name == "put" and len(arguments) >= 2:
                     collection_calls_seen.add(call.start_byte)
                     key = _java_constant_key(arguments[0], function.source)
@@ -405,6 +435,7 @@ def _java_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
             if fx is not None and path in kinds and call_name in {"put", "add", "remove", "set"}:
                 continue  # CallEffects contributes one ordered Step for collection mutators.
             _java_reconcile_collection_call(path, call_name, arguments, function.source, kinds, maps, lists)
+            _java_callback_touches_collections(fx, arguments, function.source, kinds, maps, lists, tainted)
             if path in maps and call_name == "put" and len(arguments) >= 2:
                 collection_calls_seen.add(call.start_byte)
                 handled_collection_call = True

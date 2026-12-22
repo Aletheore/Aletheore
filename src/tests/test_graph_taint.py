@@ -1838,6 +1838,30 @@ def test_java_graph_taint_keeps_list_contents_across_read_only_calls(tmp_path, r
     assert [item["rule_id"] for item in findings] == (["java-graph-route-sql-injection"] if tainted else [])
 
 
+@pytest.mark.parametrize("callback_call,tainted", [
+    ("values.forEach(item -> values.add(input));", True),
+    ("values.stream().forEach(item -> values.add(input));", True),
+    ("values.forEach(item -> System.out.println(item));", False),
+])
+def test_java_graph_taint_treats_collection_used_in_a_callback_as_changed(tmp_path, callback_call, tainted):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { static java.sql.Statement stmt; '
+        'void handler(javax.servlet.http.HttpServletRequest request) { '
+        'String input = request.getParameter("id"); '
+        'java.util.ArrayList<String> values = new java.util.ArrayList<>(); values.add("safe"); '
+        f'{callback_call} String item = values.get(0); '
+        'stmt.execute("SELECT * FROM items WHERE id=" + item); } }\n', encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/items"}],
+    )
+
+    assert skipped == []
+    assert [item["rule_id"] for item in findings] == (["java-graph-route-sql-injection"] if tainted else [])
+
+
 def test_java_graph_taint_keeps_collection_copied_from_tainted_source(tmp_path):
     (tmp_path / "Controller.java").write_text(
         'class Controller { static java.sql.Statement stmt; '
