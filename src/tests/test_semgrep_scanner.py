@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from aletheore.static_analysis.go_ssrf_filter import filter_go_ssrf_non_http_get_findings
 from aletheore.static_analysis.semgrep_scanner import (
     _CUSTOM_RULES_DIR,
     _scaled_timeout,
@@ -337,6 +338,43 @@ def test_python_path_filter_removes_only_resolved_containment_sink(tmp_path):
     filtered = _filter_proven_python_path_containment_findings(results, tmp_path)
 
     assert [item["start"]["line"] for item in filtered] == [unsafe_line]
+
+
+def test_go_ssrf_filter_removes_request_and_response_getters_but_keeps_http_clients(tmp_path):
+    source = '''package p
+import "net/http"
+func f(r *http.Request, resp *http.Response, client *CustomClient) {
+    r.URL.Query().Get("name")
+    resp.Header.Get("Content-Type")
+    query := r.URL.Query()
+    query.Get("name")
+    headers := resp.Header
+    headers.Get("Content-Type")
+    _ = fmt.Sprintf("name=%s", r.URL.Query().Get("name"))
+    http.Get(r.URL.Query().Get("url"))
+    client.Get(r.URL.Query().Get("url"))
+    {
+        query := &http.Client{}
+        query.Get("shadowed")
+    }
+}
+'''
+    path = tmp_path / "handler.go"
+    path.write_text(source, encoding="utf-8")
+    lines = source.splitlines()
+    result_lines = [
+        index for index, line in enumerate(lines, 1)
+        if 'Get("name")' in line or 'Get("Content-Type")' in line
+        or 'http.Get(' in line or 'client.Get(' in line or 'Get("shadowed")' in line
+    ]
+    results = [
+        {"check_id": "local.ssrf-go-hint", "path": str(path), "start": {"line": line}}
+        for line in result_lines
+    ]
+
+    filtered = filter_go_ssrf_non_http_get_findings(results, tmp_path)
+
+    assert [item["start"]["line"] for item in filtered] == [11, 12, 15]
 
 
 def test_check_semgrep_preserves_rule_confidence_and_reports_partial_skips(tmp_path):

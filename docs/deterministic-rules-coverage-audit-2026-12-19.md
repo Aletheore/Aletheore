@@ -168,6 +168,31 @@ Flask/Django, Express, Spring MVC, Rails and Gin request sources.
 
 ## External evaluation limits
 
+### Go SSRF and header/log precision on a pinned public project
+
+Replayed the Semgrep catalog on `projectdiscovery/nuclei` at
+`a8c88feb4a1c8e961b7902534ce3af97e9d524a4` with Semgrep 1.177.0. The initial
+full scanner run took 293.86 seconds and emitted 1,385 findings across scanner
+stages. The local Semgrep catalog produced 20 `ssrf-go-hint` findings and 28
+`header-log-injection-go-hint` findings; the latter mostly came from ordinary
+formatting and non-logging methods. The logger rule now limits method-shaped
+matches to common logging methods. A conservative Go AST post-filter removes
+only SSRF-hint matches whose `Get` calls are resolved to request query or
+response header accessors; ambiguous clients, direct HTTP calls, parse
+uncertainty, and shadowed aliases remain findings. The replay after these
+changes produced 954 local Semgrep findings, 3 SSRF hints, and 0 header/log
+hints. The isolated archive rule completed on a previously implicated large Go
+file in 10.8 seconds with no Semgrep errors. Full-catalog scans still surfaced
+timeouts (including archive traversal and open redirect on other files), so
+timeouts are not considered fixed. Registry rules were unavailable in this
+environment and are excluded from these numbers. Nuclei was supplied as a
+candidate corpus and its findings were inspected during development; this is
+not held-out precision evidence and the count reduction does not establish
+true/false positive rates. Regression fixtures cover HTTP clients, query and
+header getters, aliases and shadowing, plus ordinary format calls. The focused
+Semgrep/taint regression gate passed 19 tests; Ruff passed on the changed
+Python files.
+
 `benchmarks/deterministic-sast-corpora/` records pinned OWASP Java Benchmark
 runs and one CWE-Bench Java vulnerable/fixed path-traversal pair. The historical
 409-rule snapshot reports 59.7% unique-pair agreement on 211 CWE-comparable

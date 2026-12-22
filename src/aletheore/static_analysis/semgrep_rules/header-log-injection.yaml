@@ -119,7 +119,11 @@ rules:
           - pattern: $WRITER.Header().Set($KEY, $VALUE)
           - pattern: $WRITER.Header().Add($KEY, $VALUE)
           - pattern: log.Printf($FORMAT, $VALUE, ...)
+      - patterns:
           - pattern: $LOGGER.$METHOD(..., $VALUE, ...)
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: '^(Debug|Info|Warn|Warning|Error|Fatal|Panic|Trace|Critical)$'
 
   - id: header-log-injection-rust-hint
     languages: [rust]

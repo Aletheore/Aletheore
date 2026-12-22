@@ -528,7 +528,15 @@ models:
           - pattern: html.EscapeString(...)
   archive.go_member_name:
     pattern-sources:
-      - pattern: $HEADER.Name
+      # Restrict `.Name` to archive member types. A generic field-name source
+      # treated every documentation/model field named Name as tainted input
+      # and caused avoidable Go taint fixpoint timeouts in generated docs.
+      - pattern-either:
+          - pattern: "($HEADER : *tar.Header).Name"
+          - pattern: "($HEADER : tar.Header).Name"
+          - pattern: "($HEADER : *zip.FileHeader).Name"
+          - pattern: "($HEADER : zip.FileHeader).Name"
+          - pattern: "($HEADER : *zip.File).Name"
   archive.go_member_basename:
     pattern-sanitizers:
       - pattern: filepath.Base(...)
