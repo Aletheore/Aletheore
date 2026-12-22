@@ -308,9 +308,12 @@ models:
       - patterns:
           - pattern-either:
               - pattern: recv(..., $BUFFER, ...)
+              - pattern: recvfrom(..., $BUFFER, ...)
               - pattern: read(..., $BUFFER, ...)
+              - pattern: pread(..., $BUFFER, ...)
               - pattern: fgets($BUFFER, ...)
               - pattern: fread($BUFFER, ...)
+              - pattern: gets($BUFFER)
               - pattern: scanf($FORMAT, $BUFFER, ...)
               - pattern: fscanf($STREAM, $FORMAT, $BUFFER, ...)
               - pattern: sscanf($INPUT, $FORMAT, $BUFFER, ...)
@@ -449,9 +452,12 @@ models:
       - patterns:
           - pattern-either:
               - pattern: recv(..., $BUFFER, ...)
+              - pattern: recvfrom(..., $BUFFER, ...)
               - pattern: read(..., $BUFFER, ...)
+              - pattern: pread(..., $BUFFER, ...)
               - pattern: fgets($BUFFER, ...)
               - pattern: fread($BUFFER, ...)
+              - pattern: gets($BUFFER)
               - pattern: std::scanf($FORMAT, $BUFFER, ...)
               - pattern: std::fscanf($STREAM, $FORMAT, $BUFFER, ...)
               - pattern: std::sscanf($INPUT, $FORMAT, $BUFFER, ...)

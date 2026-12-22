@@ -4717,3 +4717,14 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   Axum cases. The complete graph-taint and shared-model suites passed
   (**541 passed**); Ruff and `git diff --check` passed. These are fixture
   results, not held-out precision measurements.
+
+### Align C and C++ Semgrep input sources with graph taint (2026-12-22)
+
+- The shared C/C++ taint models now treat `pread`, `recvfrom`, and `gets` as
+  external input sources, matching the native graph taint source inventory.
+  These output-buffer APIs previously could feed an unsafe append without
+  seeding the Semgrep buffer-overflow rule.
+- Added marked C and C++ fixtures for all three APIs. The complete deterministic
+  Semgrep marked-line gate passed (**1 passed**), proving the positives and
+  existing safe controls across the catalog. This remains fixture evidence,
+  not held-out precision data.
