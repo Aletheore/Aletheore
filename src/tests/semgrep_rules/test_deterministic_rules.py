@@ -1035,6 +1035,7 @@ CASES = [
     ("javascript-uncapped-parent-walk", "javascript-uncapped-parent-walk.ts"),
     ("go-uncapped-parent-walk", "go-uncapped-parent-walk.go"),
     ("python-file-read-in-loop", "python-file-read-in-loop.py"),
+    ("ruby-file-read-in-loop", "ruby-file-read-in-loop.rb"),
     ("javascript-file-read-in-loop", "javascript-file-read-in-loop.js"),
     ("javascript-file-read-in-loop", "javascript-file-read-in-loop.ts"),
     ("go-file-read-in-loop", "go-file-read-in-loop.go"),
