@@ -367,6 +367,21 @@ def _path_traversal_sink(function: _Function, call: Node, tainted: set[str]) -> 
     return _is_request_source(path, function.source) or _contains_identifier(path, function.source, tainted)
 
 
+def _python_assignment_is_unconditional(function: _Function, assignment: Node) -> bool:
+    body = function.node.child_by_field_name("body")
+    current = assignment.parent
+    conditional = {
+        "if_statement", "for_statement", "async_for_statement", "while_statement",
+        "try_statement", "with_statement", "async_with_statement", "match_statement",
+        "conditional_expression",
+    }
+    while current is not None and current != body:
+        if current.type in conditional:
+            return False
+        current = current.parent
+    return current == body
+
+
 def _python_path_is_guarded(function: _Function, sink: Node, tainted: set[str]) -> bool:
     """Suppress path flow only inside a branch proving canonical containment."""
     sink_function = _text(function.source, sink.child_by_field_name("function")).casefold()
@@ -385,17 +400,39 @@ def _python_path_is_guarded(function: _Function, sink: Node, tainted: set[str]) 
     if not sink_names:
         return False
     canonical_names: set[str] = set()
+    trusted_canonical_names: set[str] = set()
+    untrusted_names = set(function.parameters)
     for assignment in function.assignments:
         if assignment.start_byte >= sink.start_byte:
             break
         left = assignment.child_by_field_name("left")
         right = assignment.child_by_field_name("right")
         if left is not None and left.type == "identifier" and right is not None:
+            name = _text(function.source, left)
+            if not _python_assignment_is_unconditional(function, assignment):
+                canonical_names.discard(name)
+                trusted_canonical_names.discard(name)
+                untrusted_names.add(name)
+                continue
+            untrusted = _is_request_source(right, function.source) or _contains_identifier(
+                right, function.source, untrusted_names,
+            )
             if any(
                 item.type == "call" and _call_function_name(item, function.source) in {"realpath", "resolve"}
                 for item in _walk(right)
             ):
-                canonical_names.add(_text(function.source, left))
+                canonical_names.add(name)
+                if not untrusted:
+                    trusted_canonical_names.add(name)
+                else:
+                    trusted_canonical_names.discard(name)
+            else:
+                canonical_names.discard(name)
+                trusted_canonical_names.discard(name)
+            if untrusted:
+                untrusted_names.add(name)
+            else:
+                untrusted_names.discard(name)
     sink_is_canonical = bool(sink_names.intersection(canonical_names)) or any(
         item.type == "call" and _call_function_name(item, function.source) == "resolve"
         for item in _walk(sink_path)
@@ -409,6 +446,12 @@ def _python_path_is_guarded(function: _Function, sink: Node, tainted: set[str]) 
         body = ancestor.child_by_field_name("consequence")
         if condition is None or body is None or not (body.start_byte <= sink.start_byte < body.end_byte):
             continue
+        # A containment comparison nested under ``not``, ``or`` or another
+        # expression does not prove that the protected branch is contained.
+        # Until the condition is evaluated path-sensitively, accept only a
+        # direct guard whose truth means the candidate is under its root.
+        if condition.type not in {"comparison_operator", "call"}:
+            continue
         for candidate in _walk(condition):
             if candidate.type == "call":
                 function_node = candidate.child_by_field_name("function")
@@ -417,12 +460,18 @@ def _python_path_is_guarded(function: _Function, sink: Node, tainted: set[str]) 
                     receiver = function_node.child_by_field_name("object") if function_node is not None else None
                     call_args = _call_arguments(candidate, function.source)[0]
                     canonical_receiver = bool(sink_names.intersection(canonical_names))
+                    root_is_untrusted = any(
+                        _contains_identifier(arg, function.source, untrusted_names)
+                        or _is_request_source(arg, function.source)
+                        for arg in call_args
+                    )
                     canonical_root = any(
-                        item.type == "identifier" and _text(function.source, item) in canonical_names
+                        item.type == "identifier" and _text(function.source, item) in trusted_canonical_names
                         for arg in call_args for item in _walk(arg)
                     )
                     if (
                         receiver is not None
+                        and not root_is_untrusted
                         and _contains_identifier(receiver, function.source, sink_names)
                         and (
                             sum(1 for item in _walk(condition) if item.type == "call" and _call_function_name(item, function.source) == "resolve") >= 2
@@ -434,14 +483,22 @@ def _python_path_is_guarded(function: _Function, sink: Node, tainted: set[str]) 
                 operands = [item for item in candidate.named_children if item.type != "operator"]
                 if len(operands) != 2:
                     continue
+                operator = function.source[operands[0].end_byte:operands[1].start_byte].decode("utf-8", errors="replace").strip()
+                if operator not in {"==", "is"}:
+                    continue
                 for checked, root in (operands, operands[::-1]):
                     if checked.type != "call":
                         continue
                     if _call_function_name(checked, function.source) != "commonpath":
                         continue
+                    if (
+                        _contains_identifier(root, function.source, untrusted_names)
+                        or _is_request_source(root, function.source)
+                    ):
+                        continue
                     root_is_canonical = (
                         root.type == "call" and _call_function_name(root, function.source) == "realpath"
-                    ) or (root.type == "identifier" and _text(function.source, root) in canonical_names)
+                    ) or (root.type == "identifier" and _text(function.source, root) in trusted_canonical_names)
                     if not root_is_canonical:
                         continue
                     direct_realpaths = sum(

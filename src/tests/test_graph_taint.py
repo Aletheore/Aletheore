@@ -191,6 +191,71 @@ def test_python_graph_taint_keeps_realpath_commonpath_guard_quiet(tmp_path):
     assert skipped == []
 
 
+def test_python_graph_taint_does_not_trust_request_controlled_commonpath_root(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("root"), request.args.get("name"))\n',
+        'import os\n'
+        'def run_query(requested_root, name):\n'
+        '    root = os.path.realpath("/srv/items")\n'
+        '    root = os.path.realpath(requested_root)\n'
+        '    candidate = os.path.realpath(name)\n'
+        '    if os.path.commonpath([root, candidate]) == root:\n'
+        '        return open(candidate).read()\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    finding, = [item for item in findings if item["rule_id"] == "python-graph-cross-file-path-traversal"]
+    assert finding["path"] == "db.py"
+    assert skipped == []
+
+
+def test_python_graph_taint_does_not_trust_conditionally_overwritten_root(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("root"), request.args.get("name"))\n',
+        'import os\n'
+        'def run_query(requested_root, name):\n'
+        '    root = os.path.realpath(requested_root)\n'
+        '    if name:\n'
+        '        root = os.path.realpath("/srv/items")\n'
+        '    candidate = os.path.realpath(name)\n'
+        '    if os.path.commonpath([root, candidate]) == root:\n'
+        '        return open(candidate).read()\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    finding, = [item for item in findings if item["rule_id"] == "python-graph-cross-file-path-traversal"]
+    assert finding["path"] == "db.py"
+    assert skipped == []
+
+
+@pytest.mark.parametrize("condition", [
+    'os.path.commonpath([root, candidate]) != root',
+    'os.path.commonpath([root, candidate]) == root or candidate == "/public"',
+    'not os.path.commonpath([root, candidate]) == root',
+])
+def test_python_graph_taint_does_not_treat_non_proving_branch_as_containment(tmp_path, condition):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("name"))\n',
+        'import os\n'
+        'def run_query(name):\n'
+        '    root = os.path.realpath("/srv/items")\n'
+        '    candidate = os.path.realpath(name)\n'
+        f'    if {condition}:\n'
+        '        return open(candidate).read()\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    finding, = [item for item in findings if item["rule_id"] == "python-graph-cross-file-path-traversal"]
+    assert finding["path"] == "db.py"
+    assert skipped == []
+
+
 def test_python_graph_taint_does_not_trust_unresolved_commonpath_check(tmp_path):
     repo = _repo(
         tmp_path,

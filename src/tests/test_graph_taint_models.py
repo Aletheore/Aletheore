@@ -44,7 +44,14 @@ from aletheore.static_analysis.graph_taint_models import (
 )
 def test_shared_framework_models_recognize_request_sources(language, framework, source):
     assert request_source_text(language, source, framework)
-    assert request_source_text(language, source)
+    if framework != "fastapi":
+        assert request_source_text(language, source)
+
+
+def test_fastapi_parameter_factories_are_not_generic_python_sources():
+    assert request_source_text("python", "item: str = Path(...) ", "fastapi")
+    assert not request_source_text("python", "item: str = Path(...) ")
+    assert not request_source_text("python", 'Path("/srv/items").resolve()')
 
 
 @pytest.mark.parametrize(

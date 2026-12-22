@@ -4654,3 +4654,24 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   The complete Java graph-taint file passed (**470 passed**); Ruff and
   `git diff --check` passed. This is fixture evidence, not held-out precision
   data.
+
+### Keep Python path containment proofs tied to a trusted root (2026-12-22)
+
+- A cross-file regression exposed a false negative: the graph path guard
+  accepted a `commonpath` comparison against a request-controlled root. It
+  now tracks whether the canonical root was derived from untrusted parameters
+  or request sources, and invalidates canonical-root facts after direct or
+  conditional overwrites.
+  A containment check suppresses a path candidate only for a direct positive
+  equality/identity or `is_relative_to` condition whose root is trusted.
+  Inverted, negated, and `or`-combined branches stay findings.
+- The shared Python source registry also no longer treats generic FastAPI
+  parameter factories such as `Path(...)` as request data in arbitrary code.
+  These factories are modeled separately and only included when the caller
+  supplies FastAPI framework context. This prevented `pathlib.Path(...)` from
+  contaminating path-sanitizer analysis.
+- Graph-taint, shared-model, Python path-containment, and Semgrep taint-model
+  suites passed together (**545 passed**). The high-traffic Semgrep
+  framework-source check also passed (**1 passed**); Ruff and `git diff
+  --check` passed. These are targeted fixture results, not held-out precision
+  measurements.
