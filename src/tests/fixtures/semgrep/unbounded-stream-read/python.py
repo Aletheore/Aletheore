@@ -1,4 +1,4 @@
 request = get_request()
-body = request.stream.read()  # ruleid: unbounded-request-stream-read
-safe_body = request.stream.read(1024)  # ok: unbounded-request-stream-read
-body_data = request.get_data(cache=False)  # ruleid: unbounded-request-stream-read
+body = request.stream.read()  # ruleid: python-unbounded-request-body-read
+safe_body = request.stream.read(1024)  # ok: python-unbounded-request-body-read
+body_data = request.get_data(cache=False)  # ruleid: python-unbounded-request-body-read

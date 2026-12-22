@@ -54,6 +54,8 @@ AUDITED_SECURITY_RULE_PATTERNS = (
     "bind-all-interfaces",
     "sensitive-value-in-logs",
     "unbounded-request-stream-read",
+    "ruby-unbounded-request-stream-read",
+    "csharp-unbounded-request-stream-read",
     "unbounded-archive-extraction",
     "github-event-script-injection",
     "github-self-hosted-runner-on-pr",
@@ -1148,11 +1150,17 @@ CASES = [
     ("java-swallowed-exception", "java-swallowed-exception.java"),
     ("java-return-in-finally", "java-return-in-finally.java"),
     ("csharp-swallowed-exception", "csharp-swallowed-exception.cs"),
-    ("unbounded-request-stream-read", "unbounded-stream-read/python.py"),
+    ("python-unbounded-request-body-read", "unbounded-stream-read/python.py"),
     ("unbounded-request-stream-read", "unbounded-stream-read/javascript.js"),
     ("unbounded-request-stream-read", "unbounded-stream-read/typescript.ts"),
     ("unbounded-request-stream-read", "unbounded-stream-read/go.go"),
     ("unbounded-request-stream-read", "unbounded-stream-read/java.java"),
+    ("ruby-unbounded-request-stream-read", "unbounded-stream-read/ruby.rb"),
+    ("unbounded-request-stream-read", "unbounded-stream-read/php.php"),
+    ("csharp-unbounded-request-stream-read", "unbounded-stream-read/csharp.cs"),
+    ("unbounded-request-stream-read", "unbounded-stream-read/kotlin.kt"),
+    ("unbounded-request-stream-read", "unbounded-stream-read/rust.rs"),
+    ("unbounded-request-stream-read", "unbounded-stream-read/swift.swift"),
     ("python-unbounded-request-body-read", "unbounded-stream-read/python-request-body.py"),
     ("unbounded-archive-extraction", "decompression-bomb/python.py"),
     ("unbounded-archive-extraction", "decompression-bomb/javascript.js"),
@@ -2014,7 +2022,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 482
+    assert len(rules) == 484
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")
