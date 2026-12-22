@@ -951,9 +951,14 @@ def _parse_gemfile_lock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
             continue
         if not in_gem_specs:
             continue
-        match = re.match(r"^ {4}(\S+) \(([^)]+)\)$", line)
+        # A precompiled gem adds its platform, "nokogiri (1.15.4-x86_64-linux)",
+        # and has one line per platform. A gem version never holds a hyphen
+        # itself, and one left in reads as a pre-release, older than 1.15.4.
+        match = re.match(r"^ {4}(\S+) \(([^)-]+)(?:-[^)]+)?\)$", line)
         if match:
-            pins.append((match.group(1), match.group(2), "RubyGems"))
+            pin = (match.group(1), match.group(2), "RubyGems")
+            if pin not in pins:
+                pins.append(pin)
     return pins
 
 
