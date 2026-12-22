@@ -4681,6 +4681,18 @@ def query_dataflow(
         guard = row.get("guard")
         if isinstance(guard, dict) and isinstance(guard.get("status"), str):
             typer.echo(f"   Guard proof: {guard['status']}")
+        for hop in row.get("hops") or []:
+            bindings = hop.get("bindings") if isinstance(hop, dict) else None
+            if not isinstance(bindings, list) or not bindings:
+                continue
+            parts = []
+            for item in bindings[:8]:
+                if not isinstance(item, dict):
+                    continue
+                parameter = item.get("parameter") or "(no parameter)"
+                parts.append(f"{str(item.get('argument') or '?')[:60]} -> {str(parameter)[:60]} [{item.get('status') or 'unknown'}]")
+            complete = "" if hop.get("bindings_complete") else " (incomplete)"
+            typer.echo(f"   {hop.get('file')}:{hop.get('line') or '?'} binds {', '.join(parts)}{complete}")
 
 
 @app.command("dataflow-edges", help="show argument-to-parameter and return-to-caller edges across resolved calls")
