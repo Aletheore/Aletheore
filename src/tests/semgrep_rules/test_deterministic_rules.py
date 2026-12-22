@@ -1442,6 +1442,18 @@ CASES = [
     ("javascript-regex-redos-taint-hint", "redos/safe-typescript.ts"),
     ("java-regex-redos-taint-hint", "redos/unsafe-java.java"),
     ("java-regex-redos-taint-hint", "redos/safe-java.java"),
+    ("cpp-regex-redos-taint-hint", "redos/unsafe-cpp.cpp"),
+    ("cpp-regex-redos-taint-hint", "redos/safe-cpp.cpp"),
+    ("csharp-regex-redos-taint-hint", "redos/unsafe-csharp.cs"),
+    ("csharp-regex-redos-taint-hint", "redos/safe-csharp.cs"),
+    ("kotlin-regex-redos-taint-hint", "redos/unsafe-kotlin.kt"),
+    ("kotlin-regex-redos-taint-hint", "redos/safe-kotlin.kt"),
+    ("php-regex-redos-taint-hint", "redos/unsafe-php.php"),
+    ("php-regex-redos-taint-hint", "redos/safe-php.php"),
+    ("ruby-regex-redos-taint-hint", "redos/unsafe-ruby.rb"),
+    ("ruby-regex-redos-taint-hint", "redos/safe-ruby.rb"),
+    ("swift-regex-redos-taint-hint", "redos/unsafe-swift.swift"),
+    ("swift-regex-redos-taint-hint", "redos/safe-swift.swift"),
     ("command-injection-java-taint-hint", "command-injection-flow/java.java"),
     ("command-injection-go-hint", "command-injection-flow/go.go"),
     ("command-injection-go-hint", "command-injection-flow/go-numeric-safe.go"),
@@ -2038,7 +2050,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 487
+    assert len(rules) == 493
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")
