@@ -449,6 +449,27 @@ class Flow:
     def bind(self, function, call: Node, target) -> dict[str, Node]:
         """Map callee parameter names to the caller's argument nodes for one call."""
         adapter = self.adapter
+        # Native taint adapters predate the shared graph binder. Several flatten
+        # named arguments into a positional list (notably C# and Swift), which can
+        # move taint to the wrong parameter. Use exact graph bindings when every
+        # argument is accounted for. For spreads, variadics, malformed arity, and
+        # other uncertain shapes retain conservative propagation so a possible
+        # security flow is not silently dropped.
+        from aletheore.static_analysis.graph_dataflow_binding import bind_call
+
+        exact = bind_call(adapter.language, function, call, target, adapter.call_parts)
+        if exact.complete and not any(item.element for item in exact.bindings):
+            bound = exact.exact()
+            if exact.receiver is not None:
+                parameter, receiver, _rule = exact.receiver
+                if receiver is not None:
+                    names = {parameter.name} if parameter is not None else adapter.this_names
+                    for name in names:
+                        bound.setdefault(name, receiver)
+            if adapter.bind_extra is not None:
+                adapter.bind_extra(function, call, target, bound)
+            return bound
+
         positional, keywords = adapter.arguments(call, function.source)
         skip = adapter.receiver_parameters(target)
         parameters = [name for name in target.parameters if name not in skip]
