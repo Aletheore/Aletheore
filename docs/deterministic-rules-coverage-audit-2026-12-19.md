@@ -4750,3 +4750,8 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 - C++ `std::printf`, `std::fprintf`, `std::sprintf`, and `std::snprintf` sinks are modeled alongside their C spellings. C `fgets` and C++ `std::cin.read` positives have constant-format controls.
 - The variadic `vprintf`, `vfprintf`, `vsprintf`, and `vsnprintf` families are covered in both namespace spellings; new `vprintf` and `std::vprintf` fixtures keep tainted and literal format cases separate.
 - The full deterministic Semgrep marked-line gate passed (**1 passed**), including all positive and safe-control fixtures. The new tests check that the rule stays quiet on `printf("%s", input)`.
+
+### Python request-to-regex ReDoS candidate (2026-12-22)
+
+- Added an Aletheore taint hint for Flask, Django, and FastAPI input reaching Python regex calls whose literal pattern has a nested quantified group (for example, `(a+)+`). Ordinary repeated character classes stay quiet in the paired control.
+- This is a focused candidate rule: it does not attempt to infer catastrophic behavior from arbitrary regex syntax, compiled pattern aliases, or dynamic patterns. The full deterministic Semgrep marked-line gate passed (**1 passed**).

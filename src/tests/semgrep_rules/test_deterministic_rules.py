@@ -1435,6 +1435,8 @@ CASES = [
     ("c-format-string-taint", "format-string/safe-read.cpp"),
     ("c-format-string-taint", "format-string/unsafe-vformat.c"),
     ("c-format-string-taint", "format-string/safe-vformat.cpp"),
+    ("python-regex-redos-taint-hint", "redos/unsafe-python.py"),
+    ("python-regex-redos-taint-hint", "redos/safe-python.py"),
     ("command-injection-java-taint-hint", "command-injection-flow/java.java"),
     ("command-injection-go-hint", "command-injection-flow/go.go"),
     ("command-injection-go-hint", "command-injection-flow/go-numeric-safe.go"),
@@ -2031,7 +2033,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 484
+    assert len(rules) == 485
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")
