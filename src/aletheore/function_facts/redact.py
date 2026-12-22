@@ -1,0 +1,117 @@
+"""Keep credentials out of the stored facts and out of everything rendered from source.
+
+A fact quotes source: a default, an argument, a condition, a short body. Where that source holds a hard-coded credential,
+the fact would copy it into graph.db and into answers handed to an agent, so the value is replaced and its name and line
+are kept. "What secret does the config use" is then answered with where it is set, not what it is.
+
+A string is taken for a credential when the thing it is assigned to is named like one (`db_password`, `jwt.secret`,
+`API_TOKEN`), or when it matches one of the token shapes the secrets check knows."""
+from __future__ import annotations
+
+import re
+from dataclasses import fields, is_dataclass, replace
+
+from aletheore.secrets import SECRET_PATTERNS
+
+from .model import Call, FieldFacts, FileFacts
+
+REDACTED = "[redacted]"
+
+_WORD = (r"(?:password|passwd|passphrase|pwd|secret|token|credentials?"
+         r"|(?:api|secret|access|private|signing|encryption|auth|client|jwt|master|service)[_-]?key)")
+_QUOTED = r"""(?P<q>["'`])(?P<val>(?:\\.|(?!(?P=q))[^\\])+)(?P=q)"""
+# What may stand between a credential's name and its value: `= "x"`, `: "x"`, `"]= "x"`, `: str = "x"`, `[] = "x"`,
+# `== "x"`, `|| "x"`, `("DB_PASSWORD", "x")` and the setter form `setPassword("x")`.
+_NAMED = re.compile(
+    rf"""(?ix) (?:
+        {_WORD} (?![a-z0-9_-]) ["'`]? \]? (?:\[\w*\])? \s*
+            (?: (?::\s*[\w.\[\]<>?|&]{{1,40}}\s*)? (?:=>|[=!]==?|:=|=) | : | \|\| | \?\? | \?: | \bor\b ) \s* [bfru&]{{0,2}}
+      | (?:env|environ\.get|fetch) \( \s* ["'][\w.-]{{0,60}}?{_WORD}["'] \s* , \s*
+      | \b(?:set|with)_?\w{{0,20}}?{_WORD} \( \s*
+    ) {_QUOTED}""",
+)
+_NAME = re.compile(rf"(?i){_WORD}$")
+_QUOTED_VALUE = re.compile(rf"(?s)[bfru&]{{0,2}}{_QUOTED}")
+_MAYBE = re.compile(rf"(?i){_WORD}|bearer|://")
+_URL_PASSWORD = re.compile(r"(://[^\s:/@\"']{0,80}:)([^\s@/\"'${<%][^\s@/\"']{0,200})(?=@)")
+_BEARER = re.compile(r"(?i)(\bbearer\s+)([a-z0-9._~+/-]{16,}=*)")
+_SHAPES = [(p, g) for name, p, g in SECRET_PATTERNS if name != "generic_credential_assignment"]
+_ANY_SHAPE = re.compile("|".join(f"(?:{p.pattern})" for p, _g in _SHAPES))
+_SETTER = re.compile(rf"(?i)\b(?:set|with)_?\w{{0,20}}?{_WORD}$")
+# `INVALID_TOKEN = "Token has expired"` and `RESET_PASSWORD = "/auth/reset"` name a message or a route, not a credential.
+_ABOUT = re.compile(r"(?i)invalid|incorrect|wrong|missing|expired|bad|error|err_|msg|message|forgot|reset|require|change|no_")
+_REFERENCE = re.compile(r"\$?\{[^}]*\}|<[^>]*>|%\(?\w*\)?s|\[redacted\]")
+_LEXER = re.compile(r"(?i)^token(?:\[\w*\])?\s*[=!]==?\s*$")
+_TRAILING_NAME = re.compile(r"[\w.-]{0,60}$")
+
+
+def _is_plain(name: str, value: str) -> bool:
+    """Whether `value` is visibly not a credential although `name` reads like one."""
+    if _REFERENCE.fullmatch(value) or not re.search(r"[^\W_]", value) or re.match(r"--?[a-z]", value):
+        return True             # `${DB_PASSWORD}`; a parser's `token == "("` or `token == "--port"`
+    if value.count(" ") >= 4 and value[0].isupper():
+        return True             # a sentence: `api_token: "Optional API token; by default ..."`
+    letters = re.sub(r"[^a-z]", "", value.lower())
+    if len(letters) >= 4 and value.isidentifier() and re.sub(r"[^a-z]", "", name.lower()).endswith(letters):
+        return True             # a field name such as `PASSWORD = "password"`
+    return bool(_ABOUT.search(name)) and (" " in value or re.fullmatch(r"[a-z/][a-z_./{}:-]*", value) is not None)
+
+
+def _named(match: re.Match) -> str:
+    before = _TRAILING_NAME.search(match.string[max(0, match.start() - 60):match.start()]).group()
+    head = match.string[match.start():match.start("q")]
+    value = match.group("val")
+    if _is_plain(before + head, value):
+        return match.group()
+    if _LEXER.search(head) and not before.strip(" ([.") and not re.search(r"\d", value):
+        return match.group()    # `token == "fragment"`, `token[0] == "schema"`: a word being parsed
+    if match.group("q") == "`" and head.rstrip().endswith(":"):
+        return match.group()    # prose in a comment: "the secret: `claim_key` is checked"
+    return f"{head}{match.group('q')}{REDACTED}{match.group('q')}"
+
+
+def redact_text(text: str) -> str:
+    """`text` with each credential value in it replaced."""
+    if _MAYBE.search(text):
+        text = _NAMED.sub(_named, text)
+        text = _URL_PASSWORD.sub(rf"\1{REDACTED}", text)
+        text = _BEARER.sub(rf"\1{REDACTED}", text)
+    for pattern, group in _SHAPES if len(text) >= 16 and _ANY_SHAPE.search(text) else ():
+        text = pattern.sub(lambda m, g=group: m.group().replace(m.group(g), REDACTED), text)
+    return text
+
+
+def redact_value(name: str, value: str) -> str:
+    """The source text of what `name` is set to, with any credential in it replaced."""
+    if _NAME.search(name):
+        m = _QUOTED_VALUE.match(value.strip())
+        if m and not _is_plain(name, m.group("val")):
+            return f"{m.group('q')}{REDACTED}{m.group('q')}"
+    return redact_text(value)
+
+
+def _walk(item):
+    if isinstance(item, str):
+        return redact_text(item)
+    if isinstance(item, tuple):
+        new = tuple(_walk(x) for x in item)
+        return item if all(a is b for a, b in zip(item, new)) else new
+    if not is_dataclass(item):
+        return item
+    changes = {}
+    for f in fields(item):
+        old = getattr(item, f.name)
+        if isinstance(item, FieldFacts) and f.name == "default" and old is not None:
+            new = redact_value(item.name, old)
+        elif isinstance(item, Call) and f.name == "args_text" and _SETTER.search(item.callee_text):
+            new = _QUOTED_VALUE.sub(lambda m: f"{m.group('q')}{REDACTED}{m.group('q')}", old)
+        else:
+            new = _walk(old)
+        if new is not old and new != old:
+            changes[f.name] = new
+    return replace(item, **changes) if changes else item
+
+
+def redact_facts(facts: FileFacts) -> FileFacts:
+    """`facts` (or any fact record, or a tuple of them) with credential values replaced; the file path, names and lines are untouched unless they hold one."""
+    return _walk(facts)

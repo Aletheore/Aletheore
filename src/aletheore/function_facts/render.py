@@ -7,6 +7,7 @@ import json
 import re
 
 from .model import FunctionFacts
+from .redact import redact_text
 
 
 def _call(c) -> str:
@@ -118,7 +119,7 @@ def _short_body(repo, fn: FunctionFacts, max_lines: int = 30, cap: int = 1500) -
     for n, row in enumerate(rows, fn.start_line):
         text = row.strip()
         if text and not text.startswith(("//", "#", "/*", "*", "--")):
-            kept.append(f"    L{n} {text}")
+            kept.append(f"    L{n} {redact_text(text)}")
     out = "  body as written:\n" + "\n".join(kept)
     return out if len(out) <= cap else out[:cap].rsplit("\n", 1)[0] + "\n    …"
 
@@ -298,7 +299,7 @@ def render_pack(question: str, repo, budget_tokens: int = 5000) -> str:
     if shown < len(found):
         lines.append(f"…({len(found) - shown} more matching functions not shown)")
     lines.append("Not checked: runtime values, dynamic dispatch, and any code the scan did not index.")
-    return "\n".join(lines)
+    return redact_text("\n".join(lines))  # the stored facts are clean already; route cards and bodies are read from source
 
 
 def render_type(t, budget_chars: int = 1800) -> str:

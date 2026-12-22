@@ -10,6 +10,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .model import FileFacts, FunctionFacts
+from .redact import redact_value
 
 MAX_DEPTH = 4
 
@@ -104,7 +105,8 @@ def _scan(rel: str, text: str, table: ConstantTable) -> None:
 
 
 def _add(table: ConstantTable, rel: str, cls: str | None, name: str, raw: str, line: int = 0) -> None:
-    raw = raw.strip().rstrip(";").strip()
+    # Redacted here because a folded constant is put into other facts without its name.
+    raw = redact_value(name, raw.strip().rstrip(";").strip())
     if cls is None:
         if name not in table.by_file.get(rel, {}):
             table.lines[(rel, name)] = line

@@ -13,6 +13,7 @@ from .build import MAX_FILE_BYTES, _skip
 from .datamodel import extract_types
 from .engine import EXTRACTOR_VERSION, extract_file
 from .model import FileFacts
+from .redact import redact_facts
 from .spec import _REGISTRY, spec_for, spec_named
 
 
@@ -45,7 +46,7 @@ def _extract_one(job: tuple) -> tuple[str, FileFacts | None, str]:
     try:
         src, root = cpp_prep.parse(rel, source, spec, ctx)
         facts = extract_file(rel, src, spec, root)
-        return rel, replace(facts, types=tuple(extract_types(rel, src, spec, root))), spec.name
+        return rel, redact_facts(replace(facts, types=tuple(extract_types(rel, src, spec, root)))), spec.name
     except Exception:  # noqa: BLE001 - one file or language failing must not block the rest
         return rel, None, spec_name
 
@@ -127,6 +128,8 @@ def _refresh(repo: Path, graph) -> ScanStats:
             files.append(facts)
             stats.parsed += 1
     files = assertions.attach_tests(resolve.attach_callees(files, graph), sources)
+    # Extraction redacted each file's own facts and the constant table redacts its values; test routes are read here.
+    files = [replace(f, tests=redact_facts(f.tests)) for f in files]
     table = constants.build_constant_table(repo, files, sources)
     files = constants.attach_constant_cards(constants.apply_to_facts(files, table), table)
     store.save(repo, files, shas)
