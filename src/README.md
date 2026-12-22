@@ -146,6 +146,7 @@ doesn't break reproducibility: same repo content in, same evidence out).
 
 ```json
 {
+  "$schema": "https://raw.githubusercontent.com/Aletheore/Aletheore/master/schemas/aletheore-config.schema.json",
   "layer_markers": { "biz": 1 },
   "cluster_resolution": 1.5,
   "dead_code_entry_points": ["scripts/migrate.py"],
@@ -158,6 +159,10 @@ doesn't break reproducibility: same repo content in, same evidence out).
   "exact_edges": { "index": [], "mode": "all" }
 }
 ```
+
+A [JSON Schema](https://github.com/Aletheore/Aletheore/blob/master/schemas/aletheore-config.schema.json)
+(`schemas/aletheore-config.schema.json`) is published for editor autocomplete and validation;
+add the `"$schema"` line above to catch typos like `"ignore_paths"` while editing.
 
 `aletheore init [path]` scaffolds this file with all eight keys present (empty/default), plus
 a one-line explanation of each printed to the console.
