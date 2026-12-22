@@ -180,18 +180,26 @@ matches to common logging methods. A conservative Go AST post-filter removes
 only SSRF-hint matches whose `Get` calls are resolved to request query or
 response header accessors; ambiguous clients, direct HTTP calls, parse
 uncertainty, and shadowed aliases remain findings. The replay after these
-changes produced 954 local Semgrep findings, 3 SSRF hints, and 0 header/log
-hints. The isolated archive rule completed on a previously implicated large Go
-file in 10.8 seconds with no Semgrep errors. Full-catalog scans still surfaced
-timeouts (including archive traversal and open redirect on other files), so
-timeouts are not considered fixed. Registry rules were unavailable in this
-environment and are excluded from these numbers. Nuclei was supplied as a
-candidate corpus and its findings were inspected during development; this is
-not held-out precision evidence and the count reduction does not establish
-true/false positive rates. Regression fixtures cover HTTP clients, query and
-header getters, aliases and shadowing, plus ordinary format calls. The focused
-Semgrep/taint regression gate passed 19 tests; Ruff passed on the changed
-Python files.
+changes produced 954 local Semgrep findings, 3 SSRF hints after Aletheore's Go
+AST post-filter, and 0 header/log hints. The isolated archive rule completed
+on a previously implicated large Go file in 10.8 seconds with no Semgrep
+errors. A later one-pass local-catalog replay recorded one grouped fixpoint
+timeout on `pkg/templates/templates_doc.go` (six taint rules, first reported as
+archive traversal). Retrying the full local catalog on that file alone
+completed in a total of 177.59 seconds, replaced the file's partial local
+results, and cleared all retryable timeout errors; the result had 956 raw local
+Semgrep findings. Its Go target counts before the AST post-filter were 20 SSRF
+hints, 0 header/log hints, 0 archive traversal hints, and 1 open-redirect hint.
+A previous broad replay without targeted recovery also reported archive and
+open-redirect timeouts; the recovery pass cleared both affected-file omissions.
+Registry rules were unavailable in this environment and are excluded from
+these numbers. Nuclei was supplied as a candidate corpus and its findings were
+inspected during development; this is not held-out precision evidence and the
+count reduction does not establish true/false positive rates. Regression
+fixtures cover HTTP clients, query and header getters, aliases and shadowing,
+plus ordinary format calls. Timeout recovery tests, the Semgrep scanner,
+deterministic-rule and taint-model regression suites (79 tests), Ruff, and
+`git diff --check` passed.
 
 `benchmarks/deterministic-sast-corpora/` records pinned OWASP Java Benchmark
 runs and one CWE-Bench Java vulnerable/fixed path-traversal pair. The historical

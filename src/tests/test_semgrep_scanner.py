@@ -742,6 +742,66 @@ def test_check_semgrep_reports_fixpoint_timeouts_and_marks_the_file_incomplete(t
     assert "3 taint rules hit a fixpoint timeout" in result["tools_skipped"][0]
 
 
+def test_fixpoint_timeout_retry_replaces_partial_local_results_and_clears_recovered_timeout(tmp_path):
+    from aletheore.static_analysis.semgrep_scanner import _retry_local_fixpoint_timeout_files
+
+    source = tmp_path / "pkg" / "view.py"
+    source.parent.mkdir()
+    source.write_text("VALUE = 1\n", encoding="utf-8")
+    retry_finding = {
+        "check_id": "local.python-xss-taint", "path": str(source), "start": {"line": 1},
+        "extra": {"severity": "WARNING", "message": "Recovered finding", "metadata": {}},
+    }
+    registry_timeout = {
+        "type": "Timeout", "rule_id": "registry.rule", "path": str(source),
+        "message": "registry timeout stays visible",
+    }
+    payload = {
+        "results": [{
+            "check_id": "local.python-xss-taint", "path": str(source), "start": {"line": 2},
+            "extra": {"severity": "WARNING", "message": "Partial finding", "metadata": {}},
+        }],
+        "errors": [{
+            "type": "Timeout", "rule_id": "local.python-xss-taint", "path": str(source),
+            "message": "fixpoint timed out",
+        }, registry_timeout],
+        "paths": {"scanned": []},
+    }
+    retry_payload = {"results": [retry_finding], "errors": [], "paths": {"scanned": [str(source)]}}
+    with patch("aletheore.static_analysis.semgrep_scanner._run_semgrep_payload",
+               return_value=(retry_payload, None)) as run:
+        recovered = _retry_local_fixpoint_timeout_files(
+            "/usr/bin/semgrep", tmp_path / "rules.yaml", tmp_path, 30,
+            payload, {"python-xss-taint"},
+        )
+
+    assert run.call_args.args == (
+        "/usr/bin/semgrep", [str(tmp_path / "rules.yaml")], [str(source)], tmp_path, 30,
+    )
+    assert recovered["results"] == [retry_finding]
+    assert recovered["errors"] == [registry_timeout]
+    assert recovered["paths"]["scanned"] == [str(source)]
+
+
+def test_fixpoint_timeout_retry_keeps_retry_timeout_visible(tmp_path):
+    from aletheore.static_analysis.semgrep_scanner import _retry_local_fixpoint_timeout_files
+
+    source = tmp_path / "view.py"
+    payload = {
+        "results": [],
+        "errors": [{"type": "Timeout", "rule_id": "local.python-xss-taint", "path": str(source)}],
+    }
+    retry_error = {"type": "Timeout", "rule_id": "local.python-xss-taint", "path": str(source)}
+    with patch("aletheore.static_analysis.semgrep_scanner._run_semgrep_payload",
+               return_value=({"results": [], "errors": [retry_error]}, None)):
+        recovered = _retry_local_fixpoint_timeout_files(
+            "/usr/bin/semgrep", tmp_path / "rules.yaml", tmp_path, 30,
+            payload, {"python-xss-taint"},
+        )
+
+    assert recovered["errors"] == [retry_error]
+
+
 def test_fixpoint_timeout_file_is_not_written_to_local_semgrep_cache(tmp_path):
     from aletheore.file_cache import _hash_one, open_cache
     from aletheore.static_analysis.semgrep_scanner import (

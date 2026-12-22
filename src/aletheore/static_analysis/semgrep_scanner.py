@@ -697,6 +697,113 @@ def _run_semgrep_payload(
     return payload, None
 
 
+def _retry_local_fixpoint_timeout_files(
+    binary: str,
+    custom_rules_config: Path,
+    repo_path: Path,
+    timeout: int,
+    payload: dict,
+    custom_rule_ids: set[str],
+) -> dict:
+    """Retry locally incomplete files without unrelated rules competing for time.
+
+    Semgrep can exhaust taint fixpoint work on a file during a broad parallel
+    catalog pass even though the same file and rules finish when isolated. A
+    targeted full-local-catalog retry recovers those findings while retaining
+    any errors the retry itself cannot resolve.
+    """
+    errors = payload.get("errors")
+    if not isinstance(errors, list):
+        return payload
+    timed_out_paths: set[str] = set()
+    for error in errors:
+        if not isinstance(error, dict) or _semgrep_error_type(error) != "timeout":
+            continue
+        rule_id = str(error.get("rule_id") or "").rsplit(".", 1)[-1]
+        raw_path = error.get("path")
+        if rule_id not in custom_rule_ids or not isinstance(raw_path, str) or not raw_path:
+            continue
+        candidate = Path(raw_path)
+        if not candidate.is_absolute():
+            candidate = repo_path / candidate
+        try:
+            resolved = candidate.resolve()
+            resolved.relative_to(repo_path.resolve())
+        except (OSError, ValueError):
+            continue
+        timed_out_paths.add(str(resolved))
+
+    if not timed_out_paths:
+        return payload
+
+    results = payload.get("results")
+    if not isinstance(results, list):
+        results = []
+    retry_errors: list[dict] = []
+    retried: set[str] = set()
+    scanned = {
+        item for item in ((payload.get("paths") or {}).get("scanned") or [])
+        if isinstance(item, str)
+    }
+    for raw_path in sorted(timed_out_paths):
+        retry_payload, retry_error = _run_semgrep_payload(
+            binary, [str(custom_rules_config)], [raw_path], repo_path, timeout,
+        )
+        if retry_error or retry_payload is None:
+            retry_errors.append({
+                "type": "Timeout",
+                "path": raw_path,
+                "rule_id": "local-catalog-retry",
+                "message": retry_error or "Semgrep produced no retry payload",
+            })
+            continue
+
+        retried.add(raw_path)
+        retry_results = retry_payload.get("results") or []
+        retry_errors.extend(retry_payload.get("errors") or [])
+        scanned.update((retry_payload.get("paths") or {}).get("scanned") or [])
+        retry_relative_path = _relative_path(raw_path, repo_path)
+        results = [
+            item for item in results
+            if not (
+                isinstance(item, dict)
+                and str(item.get("check_id") or "").rsplit(".", 1)[-1] in custom_rule_ids
+                and isinstance(item.get("path"), str)
+                and _relative_path(item["path"], repo_path) == retry_relative_path
+            )
+        ]
+        results.extend(
+            item for item in retry_results
+            if isinstance(item, dict)
+            and str(item.get("check_id") or "").rsplit(".", 1)[-1] in custom_rule_ids
+        )
+
+    remaining_errors = []
+    for error in errors:
+        if not isinstance(error, dict) or _semgrep_error_type(error) != "timeout":
+            remaining_errors.append(error)
+            continue
+        rule_id = str(error.get("rule_id") or "").rsplit(".", 1)[-1]
+        if rule_id not in custom_rule_ids:
+            remaining_errors.append(error)
+            continue
+        raw_path = error.get("path")
+        candidate = Path(raw_path) if isinstance(raw_path, str) else None
+        if candidate is not None and not candidate.is_absolute():
+            candidate = repo_path / candidate
+        try:
+            resolved = str(candidate.resolve()) if candidate is not None else ""
+        except OSError:
+            resolved = ""
+        if resolved not in retried:
+            remaining_errors.append(error)
+    payload["results"] = results
+    payload["errors"] = remaining_errors + retry_errors
+    if isinstance(payload.get("paths"), dict):
+        payload["paths"]["scanned"] = sorted(scanned)
+    return payload
+
+
 def _semgrep_error_type(error: dict) -> str:
     value = error.get("type")
     if isinstance(value, list) and value:
@@ -1042,6 +1149,11 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
         }
     if payload is None:
         return {"checked": False, "reason": "semgrep produced no result payload", "findings": []}
+
+    if has_custom_rules and custom_rules_config:
+        payload = _retry_local_fixpoint_timeout_files(
+            binary, custom_rules_config, repo_path, timeout, payload, custom_rule_ids,
+        )
 
     normalized_retry_reason = None
     if has_custom_rules and custom_rules_config:
