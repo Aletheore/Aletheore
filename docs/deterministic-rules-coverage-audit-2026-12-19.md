@@ -4508,3 +4508,18 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   passed on rerun with local-network permission, and the DAST loopback
   end-to-end test passed separately. The merge now includes the current base
   head and GitHub reports #1962 as mergeable.
+
+### Retain compound Python text-read receivers without duplicate findings (2026-12-22)
+
+- The Python read-specific encoding hint no longer limits its receiver to a
+  bare identifier. It excludes direct `Path(...).read_text()` and
+  `pathlib.Path(...).read_text()` expressions already covered by the broader
+  encoding rule, while keeping attribute, subscript, and call receivers.
+- The shared real-Semgrep fixture now runs both rules against the same file:
+  direct `Path(...)` is reported only by the broader rule; `self.path`,
+  `config.file`, `paths[0]`, and `get_path()` are reported by the read-specific
+  rule; an explicit UTF-8 attribute read stays quiet for both.
+- The complete deterministic Semgrep fixture/catalog gate passes (**13
+  passed**). The corresponding #1962 review thread is resolved. This remains a
+  portability hint and does not prove the runtime encoding requirement of a
+  particular file format.
