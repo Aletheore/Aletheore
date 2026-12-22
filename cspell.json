@@ -406,6 +406,7 @@
     "renv",
     "CRAN",
     "Bioconductor",
-    "callees"
+    "callees",
+    "Junie"
   ]
 }
