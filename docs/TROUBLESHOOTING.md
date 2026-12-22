@@ -222,7 +222,10 @@ reason and continues. Common causes are:
   `ssl.create_default_context(cafile=certifi.where())`, so it uses `certifi`'s
   CA bundle instead of the system trust store. Setting `SSL_CERT_FILE` does not
   override that call.
-- Passing `--no-check-vulnerabilities`, which skips the check intentionally.
+
+Separately, passing `--no-check-vulnerabilities` skips the check intentionally
+and records a different reason in `evidence.py`:
+`skipped (--no-check-vulnerabilities)` (not `OSV.dev unreachable or timed out`).
 
 Results for looked-up packages are cached for 24 hours in
 `~/.cache/aletheore/vulnerability-cache.json`. Because only uncached or expired
@@ -240,7 +243,10 @@ whole check as skipped.)
 - If you are behind a TLS-inspecting proxy and see certificate verification
   errors, `SSL_CERT_FILE` will not take effect because `_tls_context()` pins
   `certifi.where()` directly. Either bypass TLS inspection for `api.osv.dev` or
-  update the `certifi` bundle (`certifi.where()`) in your environment.
+  append your proxy's CA certificate (PEM) to the file printed by
+  `python -c "import certifi; print(certifi.where())"` in the same Python
+  environment Aletheore runs in. Note that upgrading `certifi` overwrites that
+  file, so you will need to re-append the CA certificate after an upgrade.
 - If you intentionally want an offline scan without vulnerability lookups, pass
   `--no-check-vulnerabilities`. Remember that `aletheore diff
   --fail-on-new-vulnerabilities` only enforces when both snapshots ran the
