@@ -219,6 +219,51 @@ def _java_collection_lookup(node, source: bytes, kinds: dict[str, str], maps: di
     return None
 
 
+def _java_references_collection(node, source: bytes, path: str) -> bool:
+    """True when ``path`` appears other than as the receiver of a method call.
+
+    A read such as ``list.get(0)`` is already reconciled by the collection call
+    handling, so only an alias, an argument or another bare use loses tracking.
+    """
+    for current in _walk(node):
+        if current.type != "identifier" or _text(source, current) != path:
+            continue
+        parent = current.parent
+        if parent is not None and parent.type == "method_invocation" and parent.child_by_field_name("object") == current:
+            continue
+        return True
+    return False
+
+
+def _java_reset_reassigned_collection(
+    assignment,
+    source: bytes,
+    kinds: dict[str, str],
+    maps: dict[str, dict[str, bool]],
+    lists: dict[str, list[bool]],
+) -> None:
+    """Give a tracked collection fresh contents when it is reassigned."""
+    left = assignment.child_by_field_name("left")
+    right = assignment.child_by_field_name("right")
+    if left is None or right is None:
+        return
+    name = _text(source, left)
+    kind = kinds.get(name)
+    if kind is None:
+        return
+    maps.pop(name, None)
+    lists.pop(name, None)
+    if (
+        right.type == "object_creation_expression"
+        and not _java_compound(assignment, source)
+        and all(_java_int_literal(argument, source) is not None for argument in _java_arguments(right, source))
+    ):
+        if kind == "map":
+            maps[name] = {}
+        else:
+            lists[name] = []
+
+
 def _java_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None, fx=None) -> set[str]:
     tainted = set(seeds)
     kinds: dict[str, str] = {}
@@ -286,6 +331,8 @@ def _java_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
                         maps[name] = {}
                     else:
                         lists[name] = []
+        if getattr(declaration, "type", None) == "assignment_expression":
+            _java_reset_reassigned_collection(declaration, function.source, kinds, maps, lists)
         calls = [
             call for start, matching in calls_at.items()
             if start == declaration.start_byte or (
@@ -364,7 +411,10 @@ def _java_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
             collection_assignments.append(item)
         if collection_assignments:
             continue
-        if handled_collection_call:
+        if handled_collection_call and not any(
+            (item.child_by_field_name("right") if item.type == "assignment_expression" else item.child_by_field_name("value")) is not None
+            for item in declarators
+        ):
             continue
         if fx_event(declaration, tainted, fx):
             continue
@@ -376,7 +426,7 @@ def _java_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
                 continue
             name = _text(function.source, left)
             for collection_path in list(kinds):
-                if name != collection_path and _contains_identifier(right, function.source, {collection_path}):
+                if name != collection_path and _java_references_collection(right, function.source, collection_path):
                     maps.pop(collection_path, None)
                     lists.pop(collection_path, None)
             if _java_compound(assignment, function.source):
