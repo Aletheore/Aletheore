@@ -482,23 +482,44 @@ def test_detect_repo_license_skips_a_directory_named_like_a_license_file(tmp_pat
     assert result["detected_from"] == "LICENCE text match"
 
 
-def test_detect_repo_license_falls_back_to_case_variant_candidates(tmp_path):
+def test_detect_repo_license_falls_back_to_case_variant_candidates(tmp_path, monkeypatch):
+    # Simulate case-only collisions because Windows and default macOS filesystems
+    # cannot create these entries side by side on disk.
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    original_iterdir = Path.iterdir
+
+    class Entry:
+        def __init__(self, name, is_file, content=""):
+            self.name = name
+            self._is_file = is_file
+            self.content = content
+
+        def is_file(self):
+            return self._is_file
+
+        def read_text(self, encoding=None, errors=None):
+            return self.content
+
+    def run(entries):
+        def iterdir(path):
+            if path == repo:
+                return iter(entries)
+            return original_iterdir(path)
+
+        monkeypatch.setattr(Path, "iterdir", iterdir)
+        return detect_repo_license(repo)
+
     # An exact-case directory must not shadow a readable lower-case file.
-    directory_collision = tmp_path / "directory_collision"
-    directory_collision.mkdir()
-    (directory_collision / "LICENSE").mkdir()
-    (directory_collision / "license").write_text("MIT License")
-    result = detect_repo_license(directory_collision)
+    result = run([Entry("LICENSE", False), Entry("license", True, "MIT License")])
     assert result["category"] == "permissive"
     assert result["detected_from"] == "license text match"
 
     # Nor should an exact-case but unrecognized file prevent trying a
     # differently-cased file that contains a recognized license.
-    content_collision = tmp_path / "content_collision"
-    content_collision.mkdir()
-    (content_collision / "LICENSE").write_text("unrecognized license text")
-    (content_collision / "license").write_text("MIT License")
-    result = detect_repo_license(content_collision)
+    result = run(
+        [Entry("LICENSE", True, "unrecognized license text"), Entry("license", True, "MIT License")]
+    )
     assert result["category"] == "permissive"
     assert result["detected_from"] == "license text match"
 
