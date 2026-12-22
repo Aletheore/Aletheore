@@ -10,8 +10,8 @@ _TS_TYPE_STAR_EXPORT = re.compile(
     re.MULTILINE,
 )
 _TS_GENERIC_DECLARATION = re.compile(
-    rb"(?m)^[ \t]*(?:(?:export|declare|abstract|default)\s+)*(?:interface|class|type)"
-    rb"\s+[A-Za-z_$][A-Za-z0-9_$]*\s*<"
+    rb"(?:(?:export|declare|abstract|default)[ \t\r\n]+)*(?:interface|class|type)"
+    rb"[ \t\r\n]+[A-Za-z_$][A-Za-z0-9_$]*[ \t\r\n]*<"
 )
 
 
@@ -23,7 +23,7 @@ def mask_typescript_variance_annotations(source: bytes) -> bytes:
     runtime code intact, and preserves every source byte offset.
     """
     output = bytearray(source)
-    for declaration in _TS_GENERIC_DECLARATION.finditer(source):
+    for declaration in _typescript_generic_declarations(source):
         depth = 1
         segment_start = declaration.end()
         index = segment_start
@@ -80,6 +80,44 @@ def mask_typescript_variance_annotations(source: bytes) -> bytes:
                 _mask_variance_marker(output, segment_start, index)
             index += 1
     return bytes(output)
+
+
+def _typescript_generic_declarations(source: bytes) -> list[re.Match[bytes]]:
+    """Find generic declarations in code, including namespace and inline forms."""
+    declarations = []
+    index = 0
+    while index < len(source):
+        current = source[index]
+        following = source[index + 1] if index + 1 < len(source) else None
+        if current == ord("/") and following == ord("/"):
+            newline = source.find(b"\n", index + 2)
+            index = len(source) if newline < 0 else newline + 1
+        elif current == ord("/") and following == ord("*"):
+            close = source.find(b"*/", index + 2)
+            index = len(source) if close < 0 else close + 2
+        elif current in (ord("'"), ord('"'), ord("`")):
+            quote = current
+            index += 1
+            while index < len(source):
+                if source[index] == ord("\\"):
+                    index += 2
+                elif source[index] == quote:
+                    index += 1
+                    break
+                else:
+                    index += 1
+        elif current in b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$":
+            declaration = _TS_GENERIC_DECLARATION.match(source, index)
+            if declaration:
+                declarations.append(declaration)
+                index = declaration.end()
+            else:
+                index += 1
+                while index < len(source) and source[index] in b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_$":
+                    index += 1
+        else:
+            index += 1
+    return declarations
 
 
 def _mask_variance_marker(output: bytearray, start: int, end: int) -> None:

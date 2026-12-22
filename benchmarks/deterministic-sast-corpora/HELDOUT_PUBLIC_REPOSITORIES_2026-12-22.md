@@ -114,9 +114,10 @@ graph skips from 2 to 0. A valid Swift `#error` directive was masked without
 shifting byte offsets, reducing Swift graph skips from 5 to 4. TypeScript
 variance annotations are also masked without shifting offsets; this cleared
 all four native graph skips in Zod and reduced its Semgrep partial parses from
-5 to 1. The masking is restricted to generic type-parameter declarations, so
-runtime expressions using the identifier `out` remain unchanged. The Go
-graph-taint parser now uses the Go 1.27 grammar: it indexes all
+5 to 1. The masking is restricted to generic type-parameter declarations,
+including inline and namespace declarations, so runtime expressions using the
+identifier `out` remain unchanged. The Go graph-taint parser now uses the Go
+1.27 grammar: it indexes all
 three functions in the held-out CLI test file that the older grammar rejected
 and reports no native graph skip there. A full deterministic rescan retained
 390 static findings. Swift graph taint now also masks the exact empty tuple

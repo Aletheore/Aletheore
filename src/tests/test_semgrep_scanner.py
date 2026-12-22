@@ -658,6 +658,28 @@ def test_typescript_variance_normalization_does_not_mask_runtime_out_identifier(
     assert b"out instanceof Other" in normalized
 
 
+def test_typescript_variance_normalization_finds_inline_and_namespace_declarations():
+    from tree_sitter import Parser
+
+    from aletheore.scanner.graph import TS_LANGUAGE
+    from aletheore.static_analysis.source_normalization import mask_typescript_variance_annotations
+
+    source = (
+        b"interface A<in T> {}; export interface B<out U> {};\n"
+        b"namespace N { export interface Foo<in V> {} }\n"
+        b'const documentation = "interface Ignored<out X>";\n'
+    )
+
+    normalized = mask_typescript_variance_annotations(source)
+
+    assert len(normalized) == len(source)
+    assert b"interface A<   T>" in normalized
+    assert b"interface B<    U>" in normalized
+    assert b"interface Foo<   V>" in normalized
+    assert b'"interface Ignored<out X>"' in normalized
+    assert not Parser(TS_LANGUAGE).parse(normalized).root_node.has_error
+
+
 def test_real_semgrep_recovers_javascript_html_comment_regex_with_same_line_mapping(tmp_path):
     import shutil
 
