@@ -1706,6 +1706,36 @@ def test_java_graph_taint_keeps_untainted_collection_lookup_quiet(tmp_path, coll
     assert findings == []
 
 
+@pytest.mark.parametrize("collection_setup,lookup", [
+    (
+        'java.util.HashMap<String, Object> values = new java.util.HashMap<>(); '
+        'values.put("id", request.getParameter("id"));',
+        'String item = (String) values.get("id");',
+    ),
+    (
+        'java.util.ArrayList<String> values = new java.util.ArrayList<>(); '
+        'values.add("safe"); values.add(request.getParameter("id"));',
+        'String item = values.get(1);',
+    ),
+])
+def test_java_graph_taint_follows_tainted_collection_lookup(tmp_path, collection_setup, lookup):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { static java.sql.Statement stmt; '
+        'void handler(javax.servlet.http.HttpServletRequest request) { '
+        f'{collection_setup} {lookup} '
+        'stmt.execute("SELECT * FROM items WHERE id=" + item); } }\n', encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/items"}],
+    )
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "java-graph-route-sql-injection"]
+    assert finding["path"] == "Controller.java"
+
+
 def test_java_graph_taint_keeps_local_request_parameterized_sql_quiet(tmp_path):
     (tmp_path / "Controller.java").write_text(
         'class Controller { static java.sql.Connection connection; '
