@@ -22,3 +22,4 @@ rules:
           - pattern: File.read($PATH, ...)
           - pattern: File.binread($PATH, ...)
           - pattern: File.open($PATH, ...).read(...)
+          - pattern: require_relative($PATH)
