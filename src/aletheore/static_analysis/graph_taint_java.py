@@ -177,6 +177,26 @@ def _java_collection_kind(type_text: str) -> str | None:
     return None
 
 
+def _java_standard_collection_kind(type_text: str, source: bytes) -> str | None:
+    """Return a collection kind only when the constructed type is java.util.
+
+    A user collection can override ``get`` or mutation methods, so the local
+    constant-key/index model is sound only for the standard implementations.
+    Resolve simple names through explicit or wildcard java.util imports.
+    """
+    raw = type_text.split("<", 1)[0].strip()
+    simple = raw.rsplit(".", 1)[-1]
+    if raw.startswith("java.util."):
+        return _java_collection_kind(raw)
+    imports = source.decode("utf-8", errors="replace")
+    explicit_import = re.search(rf"(?m)^\s*import\s+([\w.]+\.{re.escape(simple)})\s*;", imports)
+    explicitly_imported = explicit_import is not None and explicit_import.group(1) == f"java.util.{simple}"
+    wildcard_imported = re.search(r"(?m)^\s*import\s+java\.util\.\*\s*;", imports)
+    if explicitly_imported or (wildcard_imported and explicit_import is None):
+        return _java_collection_kind(simple)
+    return None
+
+
 def _java_int_literal(node, source: bytes) -> int | None:
     if node.type != "decimal_integer_literal":
         return None
@@ -382,6 +402,9 @@ def _java_reset_reassigned_collection(
         and not _java_compound(assignment, source)
         and all(_java_int_literal(argument, source) is not None for argument in _java_arguments(right, source))
     ):
+        created_type = right.child_by_field_name("type")
+        if created_type is None or _java_standard_collection_kind(_text(source, created_type), source) != kind:
+            return
         if kind == "map":
             maps[name] = {}
         else:
@@ -461,6 +484,9 @@ def _java_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
                         continue
                     value = item.child_by_field_name("value")
                     if value is None or value.type != "object_creation_expression":
+                        continue
+                    created_type = value.child_by_field_name("type")
+                    if created_type is None or _java_standard_collection_kind(_text(function.source, created_type), function.source) != kind:
                         continue
                     name = _text(function.source, item.child_by_field_name("name"))
                     kinds[name] = kind
@@ -544,7 +570,7 @@ def _java_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
                 if right.type == "object_creation_expression":
                     created_type = right.child_by_field_name("type")
                     if created_type is not None:
-                        replacement_kind = _java_collection_kind(_text(function.source, created_type))
+                        replacement_kind = _java_standard_collection_kind(_text(function.source, created_type), function.source)
                 if replacement_kind is None:
                     kinds.pop(assigned_name, None)
                     maps.pop(assigned_name, None)

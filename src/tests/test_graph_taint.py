@@ -11,7 +11,7 @@ from aletheore.scip.reader import ROLE_DEFINITION, ROLE_IMPORT
 from aletheore.static_analysis import annotate_route_reachable_findings
 from aletheore.static_analysis.graph_taint import find_python_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_javascript import find_javascript_graph_sql_candidates, _js_functions, _js_ssrf_sink
-from aletheore.static_analysis.graph_taint_java import find_java_graph_sql_candidates
+from aletheore.static_analysis.graph_taint_java import find_java_graph_sql_candidates, _java_standard_collection_kind
 from aletheore.static_analysis.graph_taint_csharp import find_csharp_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_go import find_go_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_php import find_php_graph_sql_candidates
@@ -1675,6 +1675,15 @@ def test_java_graph_taint_tracks_parameter_map_and_array_to_route_local_sql_sink
     assert skipped == []
     finding, = [item for item in findings if item["rule_id"] == "java-graph-route-sql-injection"]
     assert finding["path"] == "Controller.java"
+
+
+def test_java_collection_precision_model_only_accepts_standard_implementations():
+    assert _java_standard_collection_kind("java.util.HashMap<String, String>", b"") == "map"
+    assert _java_standard_collection_kind("ArrayList<String>", b"import java.util.ArrayList;\n") == "list"
+    assert _java_standard_collection_kind("List<String>", b"import java.util.*;\n") == "list"
+    assert _java_standard_collection_kind("CustomMap<String, String>", b"import java.util.Map;\n") is None
+    assert _java_standard_collection_kind("HashMap<String, String>", b"import com.example.HashMap;\n") is None
+    assert _java_standard_collection_kind("HashMap<String, String>", b"import com.example.HashMap;\nimport java.util.*;\n") is None
 
 
 @pytest.mark.parametrize("collection_setup,lookup", [

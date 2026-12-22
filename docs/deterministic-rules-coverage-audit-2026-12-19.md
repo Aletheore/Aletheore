@@ -4641,3 +4641,16 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   positive and safe CSP cases (**1 passed**); Ruff and `git diff --check`
   passed. This remains a LOW-confidence policy hint, not proof of exploitability
   or held-out precision.
+
+### Restrict Java collection proofs to standard implementations (2026-12-22)
+
+- The Java route-local SQL lookup model now tracks collection contents only
+  when the constructed type is a recognized `java.util` implementation, proven
+  by its qualified name or import. Custom implementations can override lookup
+  and mutation semantics, so they no longer receive constant-key/index safety
+  proofs. Reassignment applies the same restriction.
+- Regression coverage verifies qualified names, explicit and wildcard imports,
+  custom implementations, and explicit imports that shadow a wildcard import.
+  The complete Java graph-taint file passed (**470 passed**); Ruff and
+  `git diff --check` passed. This is fixture evidence, not held-out precision
+  data.
