@@ -4616,10 +4616,12 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   map keys and list indexes are also confirmed to reach the SQL sink. Composite
   lookups retain taint from other request-derived operands, replacing a map
   resets its old keys, `clear()` empties tracked state, and unknown bulk list
-  updates such as `addAll()` invalidate the precise index model.
+  updates such as `addAll()` invalidate the precise index model. Known
+  read-only calls such as `toString()` and `stream()` retain the tracked
+  collection contents.
 - Focused collection and parameter-map regressions cover the three review
   findings plus positive and safe flows. The complete native graph-taint,
-  returned-source, and dataflow-edge suites passed (**672 passed**); Ruff and
+  returned-source, and dataflow-edge suites passed (**676 passed**); Ruff and
   `git diff --check` passed. This is fixture
   evidence for the native graph candidate layer, not held-out precision data.
 
