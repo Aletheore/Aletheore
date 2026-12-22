@@ -35,8 +35,19 @@ def _cases(rng: random.Random) -> dict[str, tuple[list[str], list[str]]]:
             ],
         ),
         "sentry_token": (
-            ["".join(("sntr", "yu_")) + _r(rng, 64, _HEX), "".join(("sntr", "ys_eyJ")) + _r(rng, 60, _B64)],
-            ["".join(("sntr", "yu_")) + _r(rng, 63, _HEX), "".join(("sntr", "yu_")) + _r(rng, 65, _HEX)],
+            [
+                "".join(("sntr", "yu_")) + _r(rng, 64, _HEX),
+                "".join(("sntr", "ys_eyJ")) + _r(rng, 120, _B64) + "_" + _r(rng, 43, _B64),
+                "".join(("sntr", "ys_eyJ")) + _r(rng, 119, _B64) + "==_" + _r(rng, 43, _B64),
+            ],
+            [
+                "".join(("sntr", "yu_")) + _r(rng, 63, _HEX),
+                "".join(("sntr", "yu_")) + _r(rng, 65, _HEX),
+                # the payload without its signature, and a signature one character short or long
+                "".join(("sntr", "ys_eyJ")) + _r(rng, 120, _B64),
+                "".join(("sntr", "ys_eyJ")) + _r(rng, 120, _B64) + "_" + _r(rng, 42, _B64),
+                "".join(("sntr", "ys_eyJ")) + _r(rng, 120, _B64) + "_" + _r(rng, 44, _B64),
+            ],
         ),
         "planetscale_token": (
             [
@@ -54,6 +65,10 @@ def _cases(rng: random.Random) -> dict[str, tuple[list[str], list[str]]]:
             [
                 "https://hooks.slack.com/services/T" + _r(rng, 8, _UPPER_DIGITS) + "/B" + _r(rng, 10, _UPPER_DIGITS)
                 + "/" + _r(rng, 24, _ALNUM),
+                "https://hooks.slack.com/workflows/T" + _r(rng, 10, _UPPER_DIGITS) + "/A" + _r(rng, 10, _UPPER_DIGITS)
+                + "/" + _r(rng, 18, string.digits) + "/" + _r(rng, 24, _ALNUM),
+                "https://hooks.slack.com/triggers/T" + _r(rng, 10, _UPPER_DIGITS) + "/" + _r(rng, 13, string.digits)
+                + "/" + _r(rng, 32, _HEX),
             ],
             [
                 "https://hooks.slack.com/services/T" + _r(rng, 8, _UPPER_DIGITS) + "/B" + _r(rng, 10, _UPPER_DIGITS)

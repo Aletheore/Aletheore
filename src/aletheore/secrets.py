@@ -174,10 +174,14 @@ _VENDOR_TOKEN_PATTERNS = [
     ("prefect_token", re.compile(rf"{_EDGE_LEFT}pnu_[A-Za-z0-9]{{36}}{_EDGE_RIGHT}"), 0),
     ("shippo_token", re.compile(rf"{_EDGE_LEFT}shippo_(?:live|test)_[a-fA-F0-9]{{40}}{_EDGE_RIGHT}"), 0),
     ("scalingo_token", re.compile(rf"{_EDGE_LEFT}tk-us-[A-Za-z0-9_-]{{48}}{_EDGE_RIGHT}"), 0),
-    # sentry-user-token, sentry-org-token
+    # sentry-user-token, sentry-org-token. An org token is a base64 payload, "_", then a
+    # 43-character base64 signature; the payload on its own is not a credential.
     (
         "sentry_token",
-        re.compile(rf"{_EDGE_LEFT}(?:sntryu_[a-f0-9]{{64}}|sntrys_eyJ[A-Za-z0-9+/]{{20,400}}={{0,2}}){_EDGE_RIGHT}"),
+        re.compile(
+            rf"{_EDGE_LEFT}(?:sntryu_[a-f0-9]{{64}}{_EDGE_RIGHT}"
+            r"|sntrys_eyJ[A-Za-z0-9+/]{20,500}={0,2}_[A-Za-z0-9+/]{43}(?![A-Za-z0-9+/_-]))"
+        ),
         0,
     ),
     # planetscale-api-token, planetscale-oauth-token, planetscale-password
@@ -212,10 +216,12 @@ _VENDOR_TOKEN_PATTERNS = [
     ),
     ("atlassian_token", re.compile(rf"{_EDGE_LEFT}ATATT3[A-Za-z0-9_=-]{{186}}{_EDGE_RIGHT}"), 0),
     ("artifactory_key", re.compile(rf"{_EDGE_LEFT}AKCp[A-Za-z0-9]{{69}}{_EDGE_RIGHT}"), 0),
-    # slack-webhook-url, slack-app-token: a webhook URL is itself the credential
+    # slack-webhook-url, slack-app-token: a webhook URL is itself the credential. The upper
+    # bound leaves room for workflow and trigger URLs, whose paths are longer than a
+    # services URL's 46 or so characters.
     (
         "slack_webhook_url",
-        re.compile(r"https?://hooks\.slack\.com/(?:services|workflows|triggers)/[A-Za-z0-9+/]{43,56}(?![A-Za-z0-9+/])"),
+        re.compile(r"https?://hooks\.slack\.com/(?:services|workflows|triggers)/[A-Za-z0-9+/]{43,100}(?![A-Za-z0-9+/])"),
         0,
     ),
     ("slack_app_token", re.compile(rf"{_EDGE_LEFT}xapp-\d-[A-Z0-9]+-\d+-[a-z0-9]+{_EDGE_RIGHT}"), 0),
