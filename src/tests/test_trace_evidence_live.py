@@ -237,6 +237,15 @@ def test_a_flush_interval_of_zero_is_refused(tmp_path):
     assert out.exit_code == 1 and "greater than zero" in out.output
 
 
+@pytest.mark.parametrize("port", ["-1", "70000"])
+def test_out_of_range_listen_port_is_refused(tmp_path, port):
+    repo = _scanned_repo(tmp_path)
+    out = CliRunner().invoke(app, ["ingest-traces", "--listen", port, "--path", str(repo)])
+    assert out.exit_code == 1
+    assert isinstance(out.exception, SystemExit)
+    assert "error: --listen must be between 0 and 65535" in out.output
+
+
 def test_refusals_after_the_last_save_still_reach_the_stored_count(tmp_path):
     from aletheore.cli import _load_evidence_or_exit
 

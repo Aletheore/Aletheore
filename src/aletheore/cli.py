@@ -4042,6 +4042,9 @@ def ingest_traces(
 
     repo = Path(_resolve_path(".", path_option)).resolve()
     if listen is not None:
+        if not 0 <= listen <= 65535:
+            print(f"error: --listen must be between 0 and 65535 (got {listen})", file=sys.stderr)
+            raise typer.Exit(code=1)
         if as_json:
             print("error: --json cannot be used with --listen", file=sys.stderr)
             raise typer.Exit(code=1)
