@@ -37,6 +37,7 @@ MANIFEST_FILENAMES = frozenset(
         "mix.lock",
         "rebar.lock",
         "Manifest.toml",
+        "manifest.toml",
         "renv.lock",
         "cabal.project.freeze",
     }

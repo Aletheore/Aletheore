@@ -2037,7 +2037,10 @@ def test_parse_npm_pins_falls_back_to_package_json_when_the_lockfile_has_no_pins
 
 @pytest.mark.parametrize(
     "lockfile",
-    ["pnpm-lock.yaml", "yarn.lock", "bun.lock", "deno.lock", "pubspec.lock", "Manifest.toml", "renv.lock", "rebar.lock"],
+    [
+        "pnpm-lock.yaml", "yarn.lock", "bun.lock", "deno.lock", "pubspec.lock",
+        "Manifest.toml", "manifest.toml", "renv.lock", "rebar.lock",
+    ],
 )
 def test_a_directory_with_only_a_lockfile_is_a_manifest_directory(tmp_path, lockfile):
     from aletheore.manifests import (
@@ -2493,6 +2496,114 @@ def test_parse_rebar_lock_pins_malformed_returns_empty(tmp_path, content):
 
     (tmp_path / "rebar.lock").write_text(content)
     assert _parse_rebar_lock_pins(tmp_path) == []
+
+
+def test_parse_gleam_manifest_pins_reads_hex_and_skips_non_hex_and_duplicates(tmp_path):
+    from aletheore.vulnerabilities import collect_pins
+
+    (tmp_path / "gleam.toml").write_text('name = "my_app"\nversion = "1.0.0"\n')
+    (tmp_path / "manifest.toml").write_text(
+        "packages = [\n"
+        '  { name = "gleam_stdlib", version = "0.34.0", build_tools = ["gleam"], '
+        'requirements = [], otp_app = "gleam_stdlib", source = "hex", outer_checksum = "abc" },\n'
+        '  { name = "gleam_http", version = "3.6.0", build_tools = ["gleam"], '
+        'requirements = ["gleam_stdlib"], otp_app = "gleam_http", source = "hex", outer_checksum = "def" },\n'
+        '  { name = "gleam_stdlib", version = "0.34.0", build_tools = ["gleam"], '
+        'requirements = [], otp_app = "gleam_stdlib", source = "hex", outer_checksum = "abc" },\n'
+        '  { name = "my_lib", version = "1.0.0", build_tools = ["gleam"], '
+        'requirements = [], source = "local", path = "../my_lib" },\n'
+        '  { name = "git_lib", version = "0.2.0", build_tools = ["gleam"], '
+        'requirements = [], source = "git", repo = "https://github.com/example/git_lib", commit = "deadbeef" },\n'
+        "]\n"
+    )
+
+    pins, manifests_by_pin, _ = collect_pins(tmp_path)
+    assert pins == [
+        ("gleam_stdlib", "0.34.0", "Hex"),
+        ("gleam_http", "3.6.0", "Hex"),
+    ]
+    assert manifests_by_pin[("gleam_stdlib", "0.34.0", "Hex")] == ["."]
+
+
+def test_parse_gleam_manifest_pins_requires_a_sibling_gleam_toml(tmp_path):
+    from aletheore.vulnerabilities import _parse_gleam_manifest_pins
+
+    (tmp_path / "manifest.toml").write_text(
+        'packages = [{ name = "gleam_stdlib", version = "0.34.0", source = "hex" }]\n'
+    )
+    assert _parse_gleam_manifest_pins(tmp_path) == []
+
+    (tmp_path / "gleam.toml").write_text('name = "my_app"\n')
+    assert _parse_gleam_manifest_pins(tmp_path) == [("gleam_stdlib", "0.34.0", "Hex")]
+
+
+def test_julia_and_gleam_manifests_do_not_cross_read(tmp_path):
+    from aletheore.manifests import clear_manifest_cache
+    from aletheore.vulnerabilities import (
+        _parse_gleam_manifest_pins,
+        _parse_julia_manifest_pins,
+        collect_pins,
+    )
+
+    julia_dir = tmp_path / "julia_project"
+    julia_dir.mkdir()
+    (julia_dir / "Project.toml").write_text('name = "Example"\n')
+    (julia_dir / "Manifest.toml").write_text(
+        'manifest_format = "2.0"\n\n[[deps.Example]]\nversion = "0.5.3"\n'
+    )
+
+    gleam_dir = tmp_path / "gleam_project"
+    gleam_dir.mkdir()
+    (gleam_dir / "gleam.toml").write_text('name = "my_app"\n')
+    (gleam_dir / "manifest.toml").write_text(
+        'packages = [{ name = "gleam_stdlib", version = "0.34.0", source = "hex" }]\n'
+    )
+
+    # Also test the case-insensitive filesystem scenario explicitly on Linux:
+    # a lowercase manifest.toml next to Project.toml must not be read as Gleam,
+    # and an uppercase Manifest.toml next to gleam.toml must not be read as Julia.
+    case_julia_dir = tmp_path / "case_julia"
+    case_julia_dir.mkdir()
+    (case_julia_dir / "Project.toml").write_text('name = "Example"\n')
+    (case_julia_dir / "manifest.toml").write_text(
+        'packages = [{ name = "gleam_stdlib", version = "0.34.0", source = "hex" }]\n'
+    )
+
+    case_gleam_dir = tmp_path / "case_gleam"
+    case_gleam_dir.mkdir()
+    (case_gleam_dir / "gleam.toml").write_text('name = "my_app"\n')
+    (case_gleam_dir / "Manifest.toml").write_text(
+        'manifest_format = "2.0"\n\n[[deps.Example]]\nversion = "0.5.3"\n'
+    )
+
+    assert _parse_julia_manifest_pins(julia_dir) == [("Example", "0.5.3", "Julia")]
+    assert _parse_gleam_manifest_pins(julia_dir) == []
+    assert _parse_gleam_manifest_pins(gleam_dir) == [("gleam_stdlib", "0.34.0", "Hex")]
+    assert _parse_julia_manifest_pins(gleam_dir) == []
+    assert _parse_gleam_manifest_pins(case_julia_dir) == []
+    assert _parse_julia_manifest_pins(case_gleam_dir) == []
+
+    clear_manifest_cache()
+    assert collect_pins(julia_dir)[0] == [("Example", "0.5.3", "Julia")]
+    clear_manifest_cache()
+    assert collect_pins(gleam_dir)[0] == [("gleam_stdlib", "0.34.0", "Hex")]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "packages = [not valid toml",
+        'packages = "not-a-list"\n',
+        'packages = ["not-a-table"]\n',
+        'packages = [{ name = "gleam_stdlib", source = "hex" }]\n',
+    ],
+)
+def test_parse_gleam_manifest_pins_malformed_returns_empty(tmp_path, content):
+    from aletheore.vulnerabilities import _parse_gleam_manifest_pins
+
+    (tmp_path / "gleam.toml").write_text('name = "my_app"\n')
+    (tmp_path / "manifest.toml").write_text(content)
+    assert _parse_gleam_manifest_pins(tmp_path) == []
 
 
 def test_a_package_json_with_malformed_dependency_sections_does_not_abort(tmp_path):

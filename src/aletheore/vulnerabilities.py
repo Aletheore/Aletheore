@@ -1515,6 +1515,47 @@ def _parse_rebar_lock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
+def _parse_gleam_manifest_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+    """Parse Gleam's `manifest.toml` for Hex package pins.
+
+    OSV.dev's ecosystem name for Gleam/Hex packages is `"Hex"`. A
+    `manifest.toml` is only a Gleam manifest when a `gleam.toml` sits next
+    to it, so an unrelated file (or a Julia `Manifest.toml` on a
+    case-insensitive filesystem) is not misread. Entries with
+    `source = "hex"` are returned; git, local and other non-Hex sources
+    are skipped.
+    """
+    manifest = repo_path / "manifest.toml"
+    if not manifest.exists() or not (repo_path / "gleam.toml").exists():
+        return []
+    try:
+        data = tomllib.loads(manifest.read_text(encoding="utf-8", errors="ignore"))
+    except tomllib.TOMLDecodeError:
+        return []
+    packages = data.get("packages")
+    if not isinstance(packages, list):
+        return []
+    pins: list[tuple[str, str, str]] = []
+    seen: set[tuple[str, str, str]] = set()
+    for entry in packages:
+        if not isinstance(entry, dict) or entry.get("source") != "hex":
+            continue
+        name = entry.get("name")
+        version = entry.get("version")
+        if (
+            not isinstance(name, str)
+            or not name.strip()
+            or not isinstance(version, str)
+            or not version.strip()
+        ):
+            continue
+        pin = (name.strip(), version.strip(), "Hex")
+        if pin not in seen:
+            seen.add(pin)
+            pins.append(pin)
+    return pins
+
+
 def _pin_parsers():
     return (
         _parse_python_pins, _parse_npm_pins, _parse_go_pins, _parse_cargo_pins, _parse_maven_pins,
@@ -1522,6 +1563,7 @@ def _pin_parsers():
         _parse_swift_package_resolved_pins, _parse_mix_lock_pins, _parse_rebar_lock_pins,
         _parse_pubspec_lock_pins,
         _parse_julia_manifest_pins,
+        _parse_gleam_manifest_pins,
         _parse_renv_lock_pins,
         _parse_cabal_project_freeze_pins,
     )
