@@ -413,7 +413,7 @@ def test_semgrep_retries_typescript_type_star_partial_and_maps_findings(tmp_path
         }, None
 
     monkeypatch.setattr(semgrep_scanner, "_run_semgrep_payload", run_payload)
-    retried, reason = semgrep_scanner._retry_typescript_type_star_partials(
+    retried, reason = semgrep_scanner._retry_normalized_javascript_partials(
         "/usr/bin/semgrep", [str(config)], tmp_path, 30, payload,
     )
 
@@ -453,7 +453,7 @@ def test_semgrep_retry_keeps_one_mapped_partial_error_when_normalization_is_insu
         }, None
 
     monkeypatch.setattr(semgrep_scanner, "_run_semgrep_payload", run_payload)
-    retried, reason = semgrep_scanner._retry_typescript_type_star_partials(
+    retried, reason = semgrep_scanner._retry_normalized_javascript_partials(
         "/usr/bin/semgrep", ["/tmp/rules.yaml"], tmp_path, 30, payload,
     )
 
@@ -517,7 +517,75 @@ def test_real_semgrep_recovers_typescript_type_star_export_with_same_line_mappin
         for item in payload.get("errors", [])
     ), payload
 
-    recovered, retry_error = semgrep_scanner._retry_typescript_type_star_partials(
+    recovered, retry_error = semgrep_scanner._retry_normalized_javascript_partials(
+        binary, [str(config)], tmp_path, 180, payload,
+    )
+
+    assert retry_error is None
+    assert not any(
+        isinstance(item, dict) and semgrep_scanner._semgrep_error_type(item) == "partialparsing"
+        for item in recovered.get("errors", [])
+    )
+    assert len(recovered["results"]) == 1
+    finding, = recovered["results"]
+    assert Path(finding["path"]).resolve() == source_path.resolve()
+    assert finding["start"]["line"] == 2
+
+
+def test_javascript_html_comment_regex_normalization_preserves_offsets_and_non_code_text():
+    from aletheore.static_analysis.source_normalization import mask_javascript_html_comment_dotall_regexes
+
+    source = (
+        b'// /<!--[\\s\\S]*?-->/g must stay a comment\n'
+        b'const example = "/<!--[\\s\\S]*?-->/g";\n'
+        b'const result = input.replace(/<!--[\\s\\S]*?-->/g, " ");\n'
+    )
+
+    normalized = mask_javascript_html_comment_dotall_regexes(source)
+
+    assert len(normalized) == len(source)
+    assert b'// /<!--[\\s\\S]*?-->/g must stay a comment' in normalized
+    assert b'const example = "/<!--[\\s\\S]*?-->/g";' in normalized
+    assert b'input.replace(/\\x3c!--[^]*?-->/g, " ")' in normalized
+
+
+def test_real_semgrep_recovers_javascript_html_comment_regex_with_same_line_mapping(tmp_path):
+    import shutil
+
+    from aletheore.static_analysis import semgrep_scanner
+
+    binary = shutil.which("semgrep")
+    if binary is None:
+        pytest.skip("real Semgrep is not installed")
+    source_path = tmp_path / "scripts" / "sanitize.mjs"
+    source_path.parent.mkdir(parents=True)
+    source_path.write_text(
+        'const cleaned = html.replace(/<!--[\\s\\S]*?-->/g, " ");\n'
+        'console.log("html-comment-regex-marker");\n',
+        encoding="utf-8",
+    )
+    config = tmp_path / "rules.yaml"
+    config.write_text(
+        "rules:\n"
+        "  - id: html-comment-regex-marker\n"
+        "    languages: [javascript]\n"
+        "    severity: WARNING\n"
+        "    message: marker\n"
+        '    pattern: console.log("html-comment-regex-marker")\n',
+        encoding="utf-8",
+    )
+
+    payload = {
+        "results": [],
+        "errors": [{
+            "type": ["PartialParsing", []],
+            "path": str(source_path),
+            "message": "Semgrep parser rejected the HTML-comment regex literal",
+        }],
+        "paths": {"scanned": []},
+    }
+
+    recovered, retry_error = semgrep_scanner._retry_normalized_javascript_partials(
         binary, [str(config)], tmp_path, 180, payload,
     )
 
@@ -963,8 +1031,8 @@ def test_check_semgrep_treats_a_fatal_exit_code_as_a_real_failure(tmp_path):
     # Real bug found live: --config=auto combined with --metrics=off is a
     # hard Semgrep error (exit 2, empty stdout) - json.loads("{}") on the
     # empty fallback would silently report "checked: True, zero findings"
-    # for a scan that never actually ran. Any returncode outside {0, 1}
-    # must surface as a real failure instead.
+    # for a scan that never actually ran. Exit 2 with no structured error must
+    # surface as a real failure instead.
     mock_result = _mock_run(2, stdout="", stderr="fatal config error")
 
     with patch("aletheore.static_analysis.semgrep_scanner.shutil.which", return_value="/usr/bin/semgrep"), \
@@ -973,6 +1041,28 @@ def test_check_semgrep_treats_a_fatal_exit_code_as_a_real_failure(tmp_path):
 
     assert result["checked"] is False
     assert "fatal config error" in result["reason"]
+
+
+def test_run_semgrep_payload_retains_structured_partial_parse_from_exit_two(tmp_path, monkeypatch):
+    from aletheore.static_analysis import semgrep_scanner
+
+    payload = {
+        "results": [],
+        "errors": [{"type": ["PartialParsing", []], "path": str(tmp_path / "partial.mjs")}],
+        "paths": {"scanned": []},
+    }
+    monkeypatch.setattr(
+        semgrep_scanner.subprocess,
+        "run",
+        lambda *_args, **_kwargs: _mock_run(2, stdout=json.dumps(payload)),
+    )
+
+    actual, error = semgrep_scanner._run_semgrep_payload(
+        "/usr/bin/semgrep", ["rules.yaml"], ["partial.mjs"], tmp_path, 30,
+    )
+
+    assert error is None
+    assert actual == payload
 
 
 def test_check_semgrep_falls_back_to_local_rules_when_registry_config_fails(tmp_path):

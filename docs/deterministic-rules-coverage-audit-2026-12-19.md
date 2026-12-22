@@ -4437,3 +4437,20 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   verification reports each Python fixture sink once, keeps positive CSV and
   whole-file mmap cases, and has zero rule errors. The deterministic catalog
   fixture gate passes (**13 passed**).
+
+### Preserve partial Semgrep payloads and retry parser-hostile JavaScript (2026-12-22)
+
+- Semgrep can exit with status 2 while still emitting valid JSON containing
+  partial-parse diagnostics and useful findings. The scanner now retains that
+  payload when structured errors explain the status; an exit 2 without such
+  errors remains a failed scan. This lets the existing visible-skip and
+  normalized-retry paths run instead of losing the entire payload.
+- Added a byte-length-preserving JavaScript normalization for the common
+  `/<!--[\\s\\S]*?-->/g` regex, using an equivalent literal that avoids the
+  parser's HTML-comment token confusion. The real combined custom-rule config
+  was replayed on the eight files from the uncapped dogfood parse-error list:
+  partial errors fell from **8 to 2** with all **73 findings** retained. The
+  two remaining errors are a raw-ampersand JSX URL and the shorter `/<!--/`
+  pattern; both continue to be reported as coverage gaps. Real Semgrep retry,
+  same-line finding mapping, source-preservation and exit-code regressions are
+  covered in `test_semgrep_scanner.py`.

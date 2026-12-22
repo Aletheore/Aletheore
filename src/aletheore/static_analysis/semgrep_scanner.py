@@ -16,7 +16,10 @@ import yaml
 from aletheore.subprocess_utils import command_argv
 from aletheore.static_analysis._exclusions import count_real_files, excluded_dir_names, filter_findings
 from aletheore.safe_io import read_bytes_or_none
-from aletheore.static_analysis.source_normalization import mask_typescript_type_star_exports
+from aletheore.static_analysis.source_normalization import (
+    mask_javascript_html_comment_dotall_regexes,
+    mask_typescript_type_star_exports,
+)
 
 # Matches the real, live-verified invocation from tonight's evaluation
 # (docs/audits/deterministic_scanner_evaluation.md): `--config=auto` pulls
@@ -677,7 +680,7 @@ def _run_semgrep_payload(
         return None, f"semgrep timed out after {timeout}s"
     except OSError as exc:
         return None, f"semgrep failed to run: {exc}"
-    if result.returncode not in (0, 1):
+    if result.returncode not in (0, 1, 2):
         return None, f"semgrep exited {result.returncode}: {(result.stderr or result.stdout)[-500:]}"
     if not result.stdout.strip():
         return None, f"semgrep exited {result.returncode} without any output: {(result.stderr or '')[-500:]}"
@@ -687,6 +690,9 @@ def _run_semgrep_payload(
         return None, f"semgrep produced unparseable output: {(result.stderr or '')[:300]}"
     if not isinstance(payload, dict):
         return None, "semgrep produced a JSON payload with an unexpected shape"
+    errors = payload.get("errors")
+    if result.returncode == 2 and (not isinstance(errors, list) or not errors):
+        return None, f"semgrep exited 2 without structured scan errors: {(result.stderr or result.stdout)[-500:]}"
     _include_fixpoint_timeouts_as_errors(payload)
     return payload, None
 
@@ -756,15 +762,17 @@ def _semgrep_error_identity(error: dict, repo_path: Path) -> tuple | None:
     return error_type, _relative_path(raw_path, repo_path), code, line, column, message
 
 
-def _retry_typescript_type_star_partials(
+def _retry_normalized_javascript_partials(
     binary: str, configs: list[str], repo_path: Path, timeout: int, payload: dict,
 ) -> tuple[dict, str | None]:
-    """Retry parser-skipped TypeScript files after masking only TS5 type exports.
+    """Retry parser-skipped JavaScript/TypeScript after safe source normalization.
 
     Semgrep's parser has rejected TypeScript's non-runtime ``export type *``
-    syntax in otherwise useful files. Stage normalized copies outside the
-    repository, retain their original relative paths for rule path filters,
-    then map result paths and offsets back to the untouched source.
+    syntax in otherwise useful files, and can mistake the common HTML-comment
+    sanitizing regex literal for an HTML comment. Normalize only those known
+    equivalent forms. Stage normalized copies outside the repository, retain
+    their original relative paths for rule path filters, then map result paths
+    and offsets back to the untouched source.
     """
     errors = payload.get("errors") or []
     partials: list[tuple[dict, str, Path, bytes]] = []
@@ -779,7 +787,10 @@ def _retry_typescript_type_star_partials(
             continue
         relative = _relative_path(raw_path, repo_path)
         relative_path = Path(relative)
-        if relative_path.is_absolute() or ".." in relative_path.parts or relative_path.suffix.casefold() not in {".ts", ".tsx", ".mts", ".cts"}:
+        suffix = relative_path.suffix.casefold()
+        if relative_path.is_absolute() or ".." in relative_path.parts or suffix not in {
+            ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts",
+        }:
             continue
         source_path = root / relative_path
         try:
@@ -790,7 +801,8 @@ def _retry_typescript_type_star_partials(
         source = read_bytes_or_none(source_path)
         if source is None:
             continue
-        normalized = mask_typescript_type_star_exports(source)
+        normalized = mask_typescript_type_star_exports(source) if suffix in {".ts", ".tsx", ".mts", ".cts"} else source
+        normalized = mask_javascript_html_comment_dotall_regexes(normalized)
         if normalized != source:
             partials.append((error, relative, relative_path, normalized))
     if not partials:
@@ -1033,7 +1045,7 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
 
     normalized_retry_reason = None
     if has_custom_rules and custom_rules_config:
-        payload, normalized_retry_reason = _retry_typescript_type_star_partials(
+        payload, normalized_retry_reason = _retry_normalized_javascript_partials(
             binary, active_configs, repo_path, timeout, payload,
         )
 
