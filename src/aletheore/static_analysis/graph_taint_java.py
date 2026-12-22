@@ -277,8 +277,30 @@ def _java_reconcile_collection_call(
             lists.pop(collection_path, None)
 
 
+def _java_callback_may_change_collection(callback, source: bytes, path: str, kind: str) -> bool:
+    """True when a callback uses ``path`` other than through a read-only call.
+
+    ``list.forEach(x -> list.size())`` only reads the list, so its contents stay
+    known. A mutator, a bare use or a method reference to a mutator can change it.
+    """
+    reads = _JAVA_MAP_READS if kind == "map" else _JAVA_LIST_READS
+    for current in _walk(callback):
+        if current.type != "identifier" or _text(source, current) != path:
+            continue
+        parent = current.parent
+        method = None
+        if parent is not None and parent.type == "method_invocation" and parent.child_by_field_name("object") == current:
+            method = parent.child_by_field_name("name")
+        elif parent is not None and parent.type == "method_reference" and parent.named_children[0] == current:
+            method = parent.named_children[-1]
+        if method is None or _text(source, method) not in reads:
+            return True
+    return False
+
+
 def _java_callback_touches_collections(
     fx,
+    receiver,
     arguments: list,
     source: bytes,
     kinds: dict[str, str],
@@ -290,19 +312,21 @@ def _java_callback_touches_collections(
 
     A callback such as ``list.forEach(x -> list.add(value))`` can change the
     collection while the call runs, and its body is not walked in order, so the
-    contents become unknown. When the callback can carry taint, the collection
-    name is tainted so that later reads stay reported.
+    contents become unknown. When the callback, or the receiver whose elements it
+    is handed, can carry taint, the collection name is tainted so that later
+    reads stay reported.
     """
+    receiver_flows = receiver is not None and _java_flows(fx, receiver, source, tainted)
     for argument in arguments:
         for node in _walk(argument):
             if node.type not in {"lambda_expression", "method_reference"}:
                 continue
             for collection_path in list(kinds):
-                if not _contains_identifier_base(node, source, {collection_path}):
+                if not _java_callback_may_change_collection(node, source, collection_path, kinds[collection_path]):
                     continue
                 maps.pop(collection_path, None)
                 lists.pop(collection_path, None)
-                if _java_flows(fx, node, source, tainted):
+                if receiver_flows or _java_flows(fx, node, source, tainted):
                     tainted.add(collection_path)
 
 
@@ -355,7 +379,7 @@ def _java_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
                 path = _java_path(receiver, function.source) if receiver is not None else None
                 arguments = _java_arguments(call, function.source)
                 _java_reconcile_collection_call(path, call_name, arguments, function.source, kinds, maps, lists)
-                _java_callback_touches_collections(fx, arguments, function.source, kinds, maps, lists, tainted)
+                _java_callback_touches_collections(fx, receiver, arguments, function.source, kinds, maps, lists, tainted)
                 if path in maps and call_name == "put" and len(arguments) >= 2:
                     collection_calls_seen.add(call.start_byte)
                     key = _java_constant_key(arguments[0], function.source)
@@ -435,7 +459,7 @@ def _java_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
             if fx is not None and path in kinds and call_name in {"put", "add", "remove", "set"}:
                 continue  # CallEffects contributes one ordered Step for collection mutators.
             _java_reconcile_collection_call(path, call_name, arguments, function.source, kinds, maps, lists)
-            _java_callback_touches_collections(fx, arguments, function.source, kinds, maps, lists, tainted)
+            _java_callback_touches_collections(fx, receiver, arguments, function.source, kinds, maps, lists, tainted)
             if path in maps and call_name == "put" and len(arguments) >= 2:
                 collection_calls_seen.add(call.start_byte)
                 handled_collection_call = True

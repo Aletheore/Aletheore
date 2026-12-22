@@ -1862,6 +1862,62 @@ def test_java_graph_taint_treats_collection_used_in_a_callback_as_changed(tmp_pa
     assert [item["rule_id"] for item in findings] == (["java-graph-route-sql-injection"] if tainted else [])
 
 
+@pytest.mark.parametrize("collection_setup,callback_call,lookup,tainted", [
+    (
+        'java.util.ArrayList<String> values = new java.util.ArrayList<>(); '
+        'values.add("safe"); values.add(request.getParameter("id"));',
+        'values.forEach(x -> values.contains(x));',
+        'String item = values.get(0);',
+        False,
+    ),
+    (
+        'java.util.ArrayList<String> values = new java.util.ArrayList<>(); '
+        'values.add("safe"); values.add(request.getParameter("id"));',
+        'values.stream().anyMatch(x -> values.size() > 1);',
+        'String item = values.get(1);',
+        True,
+    ),
+    (
+        'java.util.HashMap<String, String> values = new java.util.HashMap<>(); '
+        'values.put("a", "safe"); values.put("b", request.getParameter("id"));',
+        'values.forEach((k, v) -> values.get(k));',
+        'String item = values.get("a");',
+        False,
+    ),
+    (
+        'java.util.ArrayList<String> source = new java.util.ArrayList<>(); source.add(request.getParameter("id")); '
+        'java.util.ArrayList<String> values = new java.util.ArrayList<>(); values.add("safe");',
+        'source.forEach(values::add);',
+        'String item = values.get(1);',
+        True,
+    ),
+    (
+        'java.util.ArrayList<String> source = new java.util.ArrayList<>(); source.add("clean"); '
+        'java.util.ArrayList<String> values = new java.util.ArrayList<>(); values.add("safe");',
+        'source.forEach(values::add);',
+        'String item = values.get(1);',
+        False,
+    ),
+])
+def test_java_graph_taint_keeps_collection_read_inside_a_callback(
+    tmp_path, collection_setup, callback_call, lookup, tainted,
+):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { static java.sql.Statement stmt; '
+        'void handler(javax.servlet.http.HttpServletRequest request) { '
+        f'{collection_setup} {callback_call} {lookup} '
+        'stmt.execute("SELECT * FROM items WHERE id=" + item); } }\n', encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/items"}],
+    )
+
+    assert skipped == []
+    assert [item["rule_id"] for item in findings] == (["java-graph-route-sql-injection"] if tainted else [])
+
+
 def test_java_graph_taint_keeps_collection_copied_from_tainted_source(tmp_path):
     (tmp_path / "Controller.java").write_text(
         'class Controller { static java.sql.Statement stmt; '
