@@ -63,3 +63,19 @@ def catches_all_errors(raw):
         return value
     except Exception:
         return None
+
+
+def catches_all_errors_with_alias(raw):
+    try:  # ok: python-parse-missing-recursionerror
+        value = json.loads(raw)
+        return value
+    except Exception as error:
+        return None
+
+
+def catches_base_exceptions_in_tuple(raw):
+    try:  # ok: python-parse-missing-recursionerror
+        value = json.loads(raw)
+        return value
+    except (TypeError, BaseException):
+        return None
