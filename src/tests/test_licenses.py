@@ -412,6 +412,65 @@ def test_detect_repo_license_from_license_rst_file(tmp_path):
     assert result["detected_from"] == "LICENSE.rst text match"
 
 
+def test_detect_repo_license_reads_licence_and_lower_case_filenames(tmp_path):
+    # #2026: LICENCE (British spelling), COPYING variants, and
+    # lower-case names are real conventions this list used to miss
+    # entirely, so a repo licensed only under one of those names
+    # reported "unknown". Each name gets its own directory so the
+    # lower-case cases stay meaningful on case-insensitive filesystems.
+    for index, filename in enumerate(
+        (
+            "LICENCE", "LICENCE.md", "LICENCE.txt", "LICENCE.rst",
+            "COPYING.md", "COPYING.txt",
+            "license", "license.md", "licence", "licence.txt", "copying",
+        )
+    ):
+        repo = tmp_path / f"repo{index}"
+        repo.mkdir()
+        (repo / filename).write_text("MIT License")
+        result = detect_repo_license(repo)
+        assert result["category"] == "permissive", filename
+        assert result["detected_from"] == f"{filename} text match"
+
+
+def test_detect_repo_license_reads_rust_dual_license_files(tmp_path):
+    # #2026: the Rust dual-license convention ships LICENSE-MIT and
+    # LICENSE-APACHE side by side with no plain LICENSE at all.
+    mit_only = tmp_path / "mit_only"
+    mit_only.mkdir()
+    (mit_only / "LICENSE-MIT").write_text("MIT License")
+    result = detect_repo_license(mit_only)
+    assert result["category"] == "permissive"
+    assert result["detected_from"] == "LICENSE-MIT text match"
+
+    apache_only = tmp_path / "apache_only"
+    apache_only.mkdir()
+    (apache_only / "LICENSE-APACHE").write_text(_REAL_APACHE_2_0_TEXT)
+    result = detect_repo_license(apache_only)
+    assert result["category"] == "permissive"
+    assert result["detected_from"] == "LICENSE-APACHE text match"
+
+    both = tmp_path / "both"
+    both.mkdir()
+    (both / "LICENSE-MIT").write_text("MIT License")
+    (both / "LICENSE-APACHE").write_text(_REAL_APACHE_2_0_TEXT)
+    result = detect_repo_license(both)
+    assert result["category"] == "permissive"
+
+
+def test_detect_repo_license_skips_a_directory_named_like_a_license_file(tmp_path):
+    # A scanned repo is untrusted input: a directory (or FIFO/device)
+    # carrying a license filename must be skipped, not opened -
+    # read_text() on a directory raises, and on a FIFO it blocks.
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "LICENSE").mkdir()
+    (repo / "LICENCE").write_text("MIT License")
+    result = detect_repo_license(repo)
+    assert result["category"] == "permissive"
+    assert result["detected_from"] == "LICENCE text match"
+
+
 def test_detect_repo_license_from_mit_license_file_text(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
