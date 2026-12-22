@@ -4881,3 +4881,14 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   100,000-file repository and its malformed, oversized, mutating, symlink,
   deep-tree, large-line, and call-graph inputs within the child limits; it is
   still one generated corpus, not a universal resource guarantee.
+
+### Current DAST and SCA integration verification (2026-12-22)
+
+- `tests/test_dast.py`, `tests/test_dependency_lockfile_scanner.py`, and
+  `tests/test_sca_reachability.py` passed together (**275 passed**), including
+  a loopback HTTP application exercising the bounded DAST engine. The run
+  required local-network permission for its test server to bind `127.0.0.1`.
+- DAST report import, CLI, MCP target guard, and dashboard integration checks
+  passed (**28 passed**, 206 unrelated tests deselected). These checks validate
+  this focused surface; they do not represent the full test suite or prove
+  external CI success.
