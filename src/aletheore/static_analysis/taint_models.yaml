@@ -331,6 +331,13 @@ models:
       - pattern-either:
           - pattern: $REQ.body
           - pattern: $REQ.query
+  javascript.ldap_filter_escape:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: escapeFilterValue(...)
+          - pattern: ldap.escapeFilterValue(...)
+          - pattern: Filter.escape(...)
+          - pattern: ldap.Filter.escape(...)
   javascript.path_containment:
     pattern-sanitizers:
       - patterns:

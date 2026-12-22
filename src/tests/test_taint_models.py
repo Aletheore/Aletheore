@@ -19,6 +19,7 @@ def test_high_traffic_security_rules_use_shared_source_sanitizer_models():
         "ruby-nosql-injection": ("ruby.rails_request_params",),
         "rust-nosql-injection": ("rust.cli_and_query_input",),
         "swift-nosql-injection": ("swift.external_input",),
+        "javascript-ldap-injection": ("javascript.web_request_fields", "javascript.ldap_filter_escape"),
         "c-ldap-injection": ("c.command_line_environment",),
         "cpp-ldap-injection": ("cpp.command_line_environment",),
         "csharp-ldap-injection": ("csharp.aspnet_request",),
