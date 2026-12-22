@@ -21,7 +21,7 @@ from aletheore.static_analysis.graph_taint import (
     _MAX_PYTHON_FILES,
     _SQL_LITERAL,
     _contains_identifier_base,
-    _route_parameter_names,
+    _route_parameter_names, _route_endpoint_index,
     _route_functions,
     _text,
     _walk,
@@ -721,10 +721,11 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
     findings: list[dict] = []
     seen = set()
     states_seen = set()
+    route_endpoints = _route_endpoint_index(endpoints)
     for root in _route_functions(functions, endpoints):
         body = root.node.child_by_field_name("body")
         sources = [node for node in _walk(body) if node.type in {"call_expression", "selector_expression", "index_expression"} and _go_is_source(node, root.source)] if body is not None else []
-        route_params = _route_parameter_names(root, endpoints)
+        route_params = _route_parameter_names(root, route_endpoints)
         returned_sources = flow.returned_sources(root)
         if not sources and not route_params and not returned_sources:
             continue

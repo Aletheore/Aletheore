@@ -20,7 +20,7 @@ from aletheore.static_analysis.graph_taint import (
     _MAX_PYTHON_FILES,
     _SQL_LITERAL,
     _contains_identifier_base,
-    _route_parameter_names,
+    _route_parameter_names, _route_endpoint_index,
     _route_functions,
     _text,
     _walk,
@@ -32,6 +32,7 @@ from aletheore.static_analysis.graph_taint_flow import (
 from aletheore.static_analysis.graph_taint_models import (
     is_html_sanitizer, is_ldap_filter_sanitizer, is_numeric_sanitizer, is_path_sanitizer, request_source_text,
 )
+from aletheore.static_analysis.java_constant_branch import finding_uses_only_proven_dead_java_input
 
 _contains_identifier = fx_contains(_contains_identifier_base)
 _JAVA_FUNCTIONS = {"method_declaration", "constructor_declaration"}
@@ -116,7 +117,7 @@ def _java_functions(repo_path: Path):
             fn = _Function(
                 relative, qualified, node.start_point[0] + 1,
                 node, source, _java_parameters(node, source),
-                tuple(sorted((item for item in scoped if item.type == "local_variable_declaration" or item.type == "assignment_expression"), key=lambda item: item.start_byte)),
+                tuple(sorted((item for item in scoped if item.type in {"local_variable_declaration", "assignment_expression", "expression_statement"}), key=lambda item: item.start_byte)),
                 tuple(sorted((item for item in scoped if item.type in {"method_invocation", "object_creation_expression"}), key=lambda item: item.start_byte)),
             )
             indexed.setdefault(fn.key, []).append(fn)
@@ -167,14 +168,206 @@ def _java_compound(assignment, source: bytes) -> bool:
     return operator is not None and _text(source, operator) != "="
 
 
+def _java_collection_kind(type_text: str) -> str | None:
+    name = type_text.split("<", 1)[0].rsplit(".", 1)[-1]
+    if name in {"Map", "HashMap", "LinkedHashMap", "TreeMap", "ConcurrentHashMap", "Hashtable"}:
+        return "map"
+    if name in {"List", "ArrayList", "LinkedList", "Vector", "Deque", "ArrayDeque"}:
+        return "list"
+    return None
+
+
+def _java_int_literal(node, source: bytes) -> int | None:
+    if node.type != "decimal_integer_literal":
+        return None
+    raw = _text(source, node).replace("_", "").removesuffix("L").removesuffix("l")
+    try:
+        return int(raw, 0)
+    except ValueError:
+        return None
+
+
+def _java_constant_key(node, source: bytes) -> str | None:
+    if node.type != "string_literal":
+        return None
+    raw = _text(source, node)
+    return raw[1:-1] if len(raw) >= 2 else None
+
+
+def _java_collection_lookup(node, source: bytes, kinds: dict[str, str], maps: dict[str, dict[str, bool]], lists: dict[str, list[bool]]) -> bool | None:
+    """Resolve a constant-key lookup only for a locally constructed collection."""
+    current = node
+    while current.type in {"cast_expression", "parenthesized_expression"} and current.named_children:
+        current = current.named_children[-1]
+    if current.type != "method_invocation" or _java_name(current, source) != "get":
+        return None
+    receiver = current.child_by_field_name("object")
+    path = _java_path(receiver, source) if receiver is not None else None
+    if path is None or path not in kinds:
+        return None
+    arguments = _java_arguments(current, source)
+    if len(arguments) != 1:
+        return None
+    if kinds[path] == "map" and path in maps:
+        key = _java_constant_key(arguments[0], source)
+        if key is not None:
+            return maps[path].get(key, False)
+    if kinds[path] == "list" and path in lists:
+        index = _java_int_literal(arguments[0], source)
+        if index is not None and 0 <= index < len(lists[path]):
+            return lists[path][index]
+    return None
+
+
 def _java_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None, fx=None) -> set[str]:
     tainted = set(seeds)
+    kinds: dict[str, str] = {}
+    maps: dict[str, dict[str, bool]] = {}
+    lists: dict[str, list[bool]] = {}
+    collection_calls_seen: set[int] = set()
+    calls_at: dict[int, list] = {}
+    for call in function.calls:
+        calls_at.setdefault(call.start_byte, []).append(call)
     for declaration in fx_steps(function, fx):
         if before_byte is not None and declaration.start_byte >= before_byte:
             break
+        if not hasattr(declaration, "type"):
+            calls = calls_at.get(declaration.start_byte, ())
+            for call in calls:
+                call_name = _java_name(call, function.source)
+                receiver = call.child_by_field_name("object")
+                path = _java_path(receiver, function.source) if receiver is not None else None
+                arguments = _java_arguments(call, function.source)
+                if path in maps and call_name == "put" and len(arguments) >= 2:
+                    collection_calls_seen.add(call.start_byte)
+                    key = _java_constant_key(arguments[0], function.source)
+                    if key is None:
+                        maps.pop(path, None)
+                    else:
+                        maps[path][key] = _java_flows(fx, arguments[1], function.source, tainted)
+                    continue
+                if path in lists:
+                    collection_calls_seen.add(call.start_byte)
+                    items = lists[path]
+                    if call_name == "add" and len(arguments) == 1:
+                        items.append(_java_flows(fx, arguments[0], function.source, tainted))
+                    elif call_name in {"add", "set"} and len(arguments) == 2:
+                        index = _java_int_literal(arguments[0], function.source)
+                        if index is None or index < 0 or index > len(items) or (call_name == "set" and index >= len(items)):
+                            lists.pop(path, None)
+                        else:
+                            value_is_tainted = _java_flows(fx, arguments[1], function.source, tainted)
+                            if call_name == "add":
+                                items.insert(index, value_is_tainted)
+                            else:
+                                items[index] = value_is_tainted
+                    elif call_name == "remove" and len(arguments) == 1:
+                        index = _java_int_literal(arguments[0], function.source)
+                        if index is None or index < 0 or index >= len(items):
+                            lists.pop(path, None)
+                        else:
+                            items.pop(index)
+                    continue
+            fx_event(declaration, tainted, fx)
+            continue
+        if getattr(declaration, "type", None) == "local_variable_declaration":
+            type_node = declaration.child_by_field_name("type")
+            kind = _java_collection_kind(_text(function.source, type_node)) if type_node is not None else None
+            if kind is not None:
+                for item in _walk(declaration):
+                    if item.type != "variable_declarator":
+                        continue
+                    value = item.child_by_field_name("value")
+                    if value is None or value.type != "object_creation_expression":
+                        continue
+                    name = _text(function.source, item.child_by_field_name("name"))
+                    kinds[name] = kind
+                    if kind == "map":
+                        maps[name] = {}
+                    else:
+                        lists[name] = []
+        calls = [
+            call for start, matching in calls_at.items()
+            if start == declaration.start_byte or (
+                declaration.start_byte <= start < getattr(declaration, "end_byte", declaration.start_byte)
+            )
+            for call in matching
+        ]
+        handled_collection_call = False
+        for call in calls:
+            if call.start_byte in collection_calls_seen:
+                continue
+            call_name = _java_name(call, function.source)
+            receiver = call.child_by_field_name("object")
+            path = _java_path(receiver, function.source) if receiver is not None else None
+            arguments = _java_arguments(call, function.source)
+            if fx is not None and path in kinds and call_name in {"put", "add", "remove", "set"}:
+                continue  # CallEffects contributes one ordered Step for collection mutators.
+            for collection_path, kind in list(kinds.items()):
+                allowed = (
+                    {"get", "put", "containsKey", "containsValue", "size", "isEmpty"}
+                    if kind == "map" else
+                    {"get", "add", "remove", "set", "size", "isEmpty", "contains", "indexOf", "lastIndexOf"}
+                )
+                referenced = any(_contains_identifier(arg, function.source, {collection_path}) for arg in arguments)
+                if referenced and (path != collection_path or call_name not in allowed):
+                    maps.pop(collection_path, None)
+                    lists.pop(collection_path, None)
+                elif path == collection_path and call_name not in allowed:
+                    maps.pop(collection_path, None)
+                    lists.pop(collection_path, None)
+            if path in maps and call_name == "put" and len(arguments) >= 2:
+                collection_calls_seen.add(call.start_byte)
+                handled_collection_call = True
+                key = _java_constant_key(arguments[0], function.source)
+                if key is None:
+                    maps.pop(path, None)
+                else:
+                    maps[path][key] = _java_flows(fx, arguments[1], function.source, tainted)
+            elif path in lists:
+                collection_calls_seen.add(call.start_byte)
+                handled_collection_call = True
+                items = lists[path]
+                if call_name == "add" and len(arguments) == 1:
+                    items.append(_java_flows(fx, arguments[0], function.source, tainted))
+                elif call_name in {"add", "set"} and len(arguments) == 2:
+                    index = _java_int_literal(arguments[0], function.source)
+                    if index is None or index < 0 or index > len(items) or call_name == "set" and index >= len(items):
+                        lists.pop(path, None)
+                    else:
+                        value_is_tainted = _java_flows(fx, arguments[1], function.source, tainted)
+                        if call_name == "add":
+                            items.insert(index, value_is_tainted)
+                        else:
+                            items[index] = value_is_tainted
+                elif call_name == "remove" and len(arguments) == 1:
+                    index = _java_int_literal(arguments[0], function.source)
+                    if index is None or index < 0 or index >= len(items):
+                        lists.pop(path, None)
+                    else:
+                        items.pop(index)
+        declarators = [declaration] if declaration.type == "assignment_expression" else [n for n in _walk(declaration) if n.type == "variable_declarator"]
+        collection_assignments = []
+        for item in declarators:
+            right = item.child_by_field_name("right") if item.type == "assignment_expression" else item.child_by_field_name("value")
+            left = item.child_by_field_name("left") if item.type == "assignment_expression" else item.child_by_field_name("name")
+            if right is None or left is None:
+                continue
+            collection_value = _java_collection_lookup(right, function.source, kinds, maps, lists)
+            if collection_value is None:
+                continue
+            name = _text(function.source, left)
+            if collection_value:
+                tainted.add(name)
+            else:
+                tainted.discard(name)
+            collection_assignments.append(item)
+        if collection_assignments:
+            continue
+        if handled_collection_call:
+            continue
         if fx_event(declaration, tainted, fx):
             continue
-        declarators = [declaration] if declaration.type == "assignment_expression" else [n for n in _walk(declaration) if n.type == "variable_declarator"]
         for assignment in declarators:
             left = assignment.child_by_field_name("left") if assignment.type == "assignment_expression" else assignment.child_by_field_name("name")
             right = assignment.child_by_field_name("right") if assignment.type == "assignment_expression" else assignment.child_by_field_name("value")
@@ -182,11 +375,21 @@ def _java_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
             if name is None or right is None:
                 continue
             name = _text(function.source, left)
+            for collection_path in list(kinds):
+                if name != collection_path and _contains_identifier(right, function.source, {collection_path}):
+                    maps.pop(collection_path, None)
+                    lists.pop(collection_path, None)
             if _java_compound(assignment, function.source):
                 if _java_flows(fx, right, function.source, tainted):
                     tainted.add(name)
                 continue
-            if _java_is_sanitized(right, function.source):
+            collection_value = _java_collection_lookup(right, function.source, kinds, maps, lists)
+            if collection_value is not None:
+                if collection_value:
+                    tainted.add(name)
+                else:
+                    tainted.discard(name)
+            elif _java_is_sanitized(right, function.source):
                 tainted.discard(name)
             elif _java_flows(fx, right, function.source, tainted):
                 tainted.add(name)
@@ -338,12 +541,19 @@ def _java_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
     for assignment in function.assignments:
         if assignment.start_byte >= call.start_byte:
             continue
-        for item in _walk(assignment):
-            right = item.child_by_field_name("right")
-            left = item.child_by_field_name("left")
+        declarators = (
+            [assignment] if assignment.type == "assignment_expression"
+            else [node for node in _walk(assignment) if node.type == "variable_declarator"]
+        )
+        for declarator in declarators:
+            left = declarator.child_by_field_name("left") if declarator.type == "assignment_expression" else declarator.child_by_field_name("name")
+            right = declarator.child_by_field_name("right") if declarator.type == "assignment_expression" else declarator.child_by_field_name("value")
             if left is None or right is None or left.type != "identifier" or _text(function.source, left) not in tainted:
                 continue
-            if any(n.type in {"string_literal", "string_fragment"} and _SQL_LITERAL.search(_text(function.source, n)) for n in _walk(right)):
+            if any(
+                node.type in {"string_literal", "string_fragment"} and _SQL_LITERAL.search(_text(function.source, node))
+                for node in _walk(right)
+            ):
                 return True
     return False
 
@@ -428,7 +638,8 @@ def _java_jndi_sink(function: _Function, call, tainted: set[str]) -> bool:
 
 _JAVA_MUTATORS = frozenset({
     "append", "insert", "add", "addAll", "put", "putAll", "push", "offer", "set", "setAttribute",
-    "addFirst", "addLast", "putIfAbsent", "setLength",
+    "addFirst", "addLast", "putIfAbsent", "setLength", "remove", "clear", "removeIf", "retainAll",
+    "replace", "replaceAll", "compute", "computeIfAbsent", "computeIfPresent", "merge", "sort",
 })
 _java_path = make_path_of({"field_access"}, {"identifier", "this"})
 _java_base = make_base_of(
@@ -708,6 +919,7 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
     findings: list[dict] = []
     seen: set[tuple[str, int, str, int, str]] = set()
     states_seen = set()
+    route_endpoints = _route_endpoint_index(endpoints)
     for root in _route_functions(functions, endpoints):
         annotated_sources = set()
         params_node = root.node.child_by_field_name("parameters")
@@ -716,7 +928,7 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                 name = parameter.child_by_field_name("name")
                 if name is not None and request_source_text("java", _text(root.source, parameter)):
                     annotated_sources.add(_text(root.source, name))
-        route_params = _route_parameter_names(root, endpoints)
+        route_params = _route_parameter_names(root, route_endpoints)
         body = root.node.child_by_field_name("body")
         sources = [node for node in _walk_java_scope(body) if node.type in {"method_invocation", "field_access", "array_access"} and _java_is_source(node, root.source)] if body is not None else []
         seeds = annotated_sources | route_params
@@ -739,8 +951,11 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
             if state in states_seen:
                 continue
             states_seen.add(state)
-            if flow_source_file != root.path or current.path != root.path or any(hop["file"] != root.path for hop in hops):
-                for sink in current.calls:
+            flow_crosses_file = (
+                flow_source_file != root.path or current.path != root.path
+                or any(hop["file"] != root.path for hop in hops)
+            )
+            for sink in current.calls:
                     names = _java_tainted_names_at(current, set(seed_names), sink.start_byte, fx["general"])
                     html_names = _java_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"])
                     with use_fx(fx["general"]):
@@ -761,16 +976,19 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow and not jndi_flow and not ldap_flow:
                         continue
                     line = sink.start_point[0] + 1
+                    if sql_flow and finding_uses_only_proven_dead_java_input(repo_path / current.path, line):
+                        continue
+                    flow_prefix = "java-graph-cross-file-" if flow_crosses_file else "java-graph-route-"
                     rule_id = (
-                        "java-graph-cross-file-ssrf" if ssrf_flow else
-                        "java-graph-cross-file-command-injection" if command_flow else
-                        "java-graph-cross-file-path-traversal" if path_flow else
-                        "java-graph-cross-file-reflected-xss" if xss_flow else
-                        "java-graph-cross-file-open-redirect" if redirect_flow else
-                        "java-graph-cross-file-template-injection" if template_flow else
-                        "java-graph-cross-file-jndi-injection" if jndi_flow else
-                        "java-graph-cross-file-ldap-injection" if ldap_flow else
-                        "java-graph-cross-file-sql-injection"
+                        flow_prefix + "ssrf" if ssrf_flow else
+                        flow_prefix + "command-injection" if command_flow else
+                        flow_prefix + "path-traversal" if path_flow else
+                        flow_prefix + "reflected-xss" if xss_flow else
+                        flow_prefix + "open-redirect" if redirect_flow else
+                        flow_prefix + "template-injection" if template_flow else
+                        flow_prefix + "jndi-injection" if jndi_flow else
+                        flow_prefix + "ldap-injection" if ldap_flow else
+                        flow_prefix + "sql-injection"
                     )
                     identity = (current.path, line, root.path, source_line, rule_id)
                     if identity in seen:
@@ -780,30 +998,30 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     findings.append({
                         "tool": "aletheore_graph", "rule_id": rule_id,
                         "rule_name": (
-                            "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
-                            if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
-                            if command_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
-                            if path_flow else "Request input may reach a raw servlet response writer through a resolved cross-file call path"
-                            if xss_flow else "Request input may reach an HTTP redirect destination through a resolved cross-file call path"
-                            if redirect_flow else "Request input may reach dynamic template source through a resolved cross-file call path"
-                            if template_flow else "Request input may reach a JNDI lookup name through a resolved cross-file call path"
-                            if jndi_flow else "Request input may reach an LDAP search filter through a resolved cross-file call path"
-                            if ldap_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                            "Request input may reach an outbound HTTP URL through Aletheore's resolved route call graph"
+                            if ssrf_flow else "Request input may reach shell execution through Aletheore's resolved route call graph"
+                            if command_flow else "Request input may reach a filesystem operation through Aletheore's resolved route call graph"
+                            if path_flow else "Request input may reach a raw servlet response writer through Aletheore's resolved route call graph"
+                            if xss_flow else "Request input may reach an HTTP redirect destination through Aletheore's resolved route call graph"
+                            if redirect_flow else "Request input may reach dynamic template source through Aletheore's resolved route call graph"
+                            if template_flow else "Request input may reach a JNDI lookup name through Aletheore's resolved route call graph"
+                            if jndi_flow else "Request input may reach an LDAP search filter through Aletheore's resolved route call graph"
+                            if ldap_flow else "Request input may reach dynamic SQL through Aletheore's resolved route call graph"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
                         "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-90" if jndi_flow or ldap_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "message": (
-                            "Request-derived Java input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
-                            if ssrf_flow else "Request-derived Java input reaches shell execution through Aletheore's resolved cross-file call graph; avoid shell interpreters or use a strict allowlist."
-                            if command_flow else "Request-derived Java input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
-                            if path_flow else "Request-derived Java input reaches a raw response writer through Aletheore's resolved cross-file call graph; HTML-encode values before writing into an HTML response."
-                            if xss_flow else "Request-derived Java input reaches an HTTP redirect destination through Aletheore's resolved cross-file call graph; accept only local paths or validate against an explicit origin allowlist."
-                            if redirect_flow else "Request-derived Java input reaches dynamic template source through Aletheore's resolved cross-file call graph; keep template source static and pass untrusted values as context data."
-                            if template_flow else "Request-derived Java input reaches a JNDI lookup name through Aletheore's resolved cross-file call graph; resolve only server-owned names or allowlisted identifiers."
-                            if jndi_flow else "Request-derived Java input reaches an LDAP search filter through Aletheore's resolved cross-file call graph; escape assertion values and keep filter structure server-controlled."
-                            if ldap_flow else "Request-derived Java input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters."
+                            "Request-derived Java input reaches an outbound HTTP URL through Aletheore's resolved route call graph; validate the destination against an explicit allowlist."
+                            if ssrf_flow else "Request-derived Java input reaches shell execution through Aletheore's resolved route call graph; avoid shell interpreters or use a strict allowlist."
+                            if command_flow else "Request-derived Java input reaches a filesystem operation through Aletheore's resolved route call graph; constrain it to an approved base directory."
+                            if path_flow else "Request-derived Java input reaches a raw response writer through Aletheore's resolved route call graph; HTML-encode values before writing into an HTML response."
+                            if xss_flow else "Request-derived Java input reaches an HTTP redirect destination through Aletheore's resolved route call graph; accept only local paths or validate against an explicit origin allowlist."
+                            if redirect_flow else "Request-derived Java input reaches dynamic template source through Aletheore's resolved route call graph; keep template source static and pass untrusted values as context data."
+                            if template_flow else "Request-derived Java input reaches a JNDI lookup name through Aletheore's resolved route call graph; resolve only server-owned names or allowlisted identifiers."
+                            if jndi_flow else "Request-derived Java input reaches an LDAP search filter through Aletheore's resolved route call graph; escape assertion values and keep filter structure server-controlled."
+                            if ldap_flow else "Request-derived Java input reaches dynamic SQL through Aletheore's resolved route call graph; bind values as parameters."
                         ),
                         "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
                     })

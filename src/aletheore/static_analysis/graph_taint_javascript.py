@@ -23,7 +23,7 @@ from aletheore.static_analysis.graph_taint import (
     _call_function_name,
     _contains_identifier_base,
     _edge_call,
-    _route_parameter_names,
+    _route_parameter_names, _route_endpoint_index,
     _route_functions,
     _text,
     _walk,
@@ -106,13 +106,16 @@ def _js_parameters(node, source: bytes) -> tuple[str, ...]:
     return tuple(names)
 
 
-def _js_framework_parameter_sources(function: _Function, endpoints: list[dict]) -> tuple[set[str], list[int]]:
+def _js_framework_parameter_sources(
+    function: _Function, endpoints: list[dict] | dict[str, list[dict]],
+) -> tuple[set[str], list[int]]:
     parameters = function.node.child_by_field_name("parameters")
     if parameters is None:
         return set(), []
     sources: set[str] = set()
     lines: list[int] = []
-    for endpoint in endpoints:
+    route_entries = endpoints.get(function.path, []) if isinstance(endpoints, dict) else endpoints
+    for endpoint in route_entries:
         if not isinstance(endpoint, dict) or endpoint.get("file") != function.path:
             continue
         handler = endpoint.get("handler")
@@ -697,6 +700,7 @@ def find_javascript_graph_sql_candidates(
     findings: list[dict] = []
     states_seen = set()
     seen = set()
+    route_endpoints = _route_endpoint_index(endpoints)
     roots = _route_functions(functions, endpoints)
     root_keys = {root.key for root in roots}
     for key, candidates_for_key in functions.items():
@@ -713,8 +717,8 @@ def find_javascript_graph_sql_candidates(
             root_keys.add(key)
     for root in roots:
         root_body = root.node.child_by_field_name("body")
-        route_parameters = _route_parameter_names(root, endpoints)
-        framework_parameters, framework_source_lines = _js_framework_parameter_sources(root, endpoints)
+        route_parameters = _route_parameter_names(root, route_endpoints)
+        framework_parameters, framework_source_lines = _js_framework_parameter_sources(root, route_endpoints)
         seeds = route_parameters | framework_parameters
         sources = [node for node in _walk_js_scope(root_body) if node.type in {"call_expression", "member_expression", "subscript_expression"} and _js_is_source(node, root.source)] if root_body is not None else []
         returned_sources = flow.returned_sources(root)

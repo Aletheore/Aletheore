@@ -337,6 +337,11 @@ class Flow:
     ) -> None:
         self.adapter = adapter
         self.by_key = by_key
+        self.by_owner_and_name: dict[tuple[str, str], list[object]] = {}
+        for (_file, qualified), function in by_key.items():
+            parts = re.split(r"\.|::", qualified)
+            if len(parts) >= 2:
+                self.by_owner_and_name.setdefault((parts[-2], parts[-1]), []).append(function)
         self.outgoing = outgoing
         self.models = models
         self._summaries: dict[tuple[tuple[str, str], str], ReturnSummary | None] = {}
@@ -862,10 +867,7 @@ class CallEffects:
             owner = types.get(path or "")
             if not name or owner is None:
                 continue
-            matches = [
-                item for (_file, qualified), item in flow.by_key.items()
-                if re.split(r"\.|::", qualified)[-2:] == [owner, name]
-            ]
+            matches = flow.by_owner_and_name.get((owner, name), [])
             if len(matches) != 1:
                 continue
             summary = flow.summary(matches[0], self.model)

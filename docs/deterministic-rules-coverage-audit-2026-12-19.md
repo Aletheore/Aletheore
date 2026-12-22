@@ -4600,3 +4600,20 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   SQL parameter control stays quiet. Existing cross-language graph-taint tests
   remain in the verification set. This is graph-based candidate coverage, not
   held-out precision evidence.
+
+### Java route-local SQL and collection lookup precision (2026-12-22)
+
+- Java's native route graph now checks route-local sinks alongside cross-file
+  sinks. It follows servlet parameter-map/array values and constant-key or
+  constant-index lookups in locally constructed maps and lists. List updates
+  (`add`, indexed `add`/`set`, and `remove`) are processed once in source order;
+  unknown keys, indexes, and escapes do not receive a safety proof.
+- Constant-branch SQL flows proven unreachable by the existing Java control
+  proof are removed from these native candidates. A local request parameter
+  concatenated into SQL is detected; prepared SQL remains quiet. Mismatched map
+  keys and list indexes after removal stay quiet, including when the same
+  collection mutators also appear as graph call-effect events.
+- The focused collection and parameter-map regressions passed (**3 passed**).
+  The complete native graph-taint, returned-source, and dataflow-edge suites
+  passed (**658 passed**); Ruff and `git diff --check` passed. This is fixture
+  evidence for the native graph candidate layer, not held-out precision data.

@@ -538,28 +538,36 @@ def _edge_call(function: _Function, edge: CallEdge) -> Node | None:
 def _route_functions(
     functions: dict[tuple[str, str], list[_Function]], endpoints: list[dict]
 ) -> list[_Function]:
+    routes_by_file = _route_endpoint_index(endpoints)
+    functions_by_file_and_name: dict[tuple[str, str], list[_Function]] = {}
+    for (file_path, name), values in functions.items():
+        terminal = re.split(r"[.#:\\\\]", name)[-1]
+        functions_by_file_and_name.setdefault((file_path, terminal), []).extend(values)
     roots: list[_Function] = []
-    for endpoint in endpoints:
-        if not isinstance(endpoint, dict):
-            continue
-        path, handler = endpoint.get("file"), endpoint.get("handler")
-        if not isinstance(path, str) or not isinstance(handler, str):
-            continue
-        terminal = re.split(r"[.#:\\\\]", handler)[-1]
-        matches = [
-            item for (file_path, name), values in functions.items()
-            if file_path == path and re.split(r"[.#:\\\\]", name)[-1] == terminal
-            for item in values
-        ]
-        if len(matches) == 1:
-            roots.append(matches[0])
+    for routes in routes_by_file.values():
+        for endpoint in routes:
+            path, handler = endpoint["file"], endpoint["handler"]
+            terminal = re.split(r"[.#:\\\\]", handler)[-1]
+            matches = functions_by_file_and_name.get((path, terminal), [])
+            if len(matches) == 1:
+                roots.append(matches[0])
     return roots
 
 
-def _route_parameter_names(function: _Function, endpoints: list[dict]) -> set[str]:
+def _route_endpoint_index(endpoints: list[dict]) -> dict[str, list[dict]]:
+    """Group route evidence once so repeated per-handler lookups stay linear."""
+    routes_by_file: dict[str, list[dict]] = {}
+    for endpoint in endpoints:
+        if isinstance(endpoint, dict) and isinstance(endpoint.get("file"), str) and isinstance(endpoint.get("handler"), str):
+            routes_by_file.setdefault(endpoint["file"], []).append(endpoint)
+    return routes_by_file
+
+
+def _route_parameter_names(function: _Function, endpoints: list[dict] | dict[str, list[dict]]) -> set[str]:
     """Return handler arguments named by matched route-template parameters."""
     names: set[str] = set()
-    for endpoint in endpoints:
+    route_entries = endpoints.get(function.path, []) if isinstance(endpoints, dict) else endpoints
+    for endpoint in route_entries:
         if not isinstance(endpoint, dict) or endpoint.get("file") != function.path:
             continue
         handler = endpoint.get("handler")
@@ -576,7 +584,7 @@ def _route_parameter_names(function: _Function, endpoints: list[dict]) -> set[st
     return names
 
 
-def _framework_parameter_sources(function: _Function, endpoints: list[dict]) -> tuple[set[str], list[int]]:
+def _framework_parameter_sources(function: _Function, endpoints: list[dict] | dict[str, list[dict]]) -> tuple[set[str], list[int]]:
     """Find handler parameters explicitly modeled as request input by a framework."""
     parameters = function.node.child_by_field_name("parameters")
     if parameters is None:
@@ -584,7 +592,8 @@ def _framework_parameter_sources(function: _Function, endpoints: list[dict]) -> 
     names = set(function.parameters)
     sources: set[str] = set()
     lines: list[int] = []
-    for endpoint in endpoints:
+    route_entries = endpoints.get(function.path, []) if isinstance(endpoints, dict) else endpoints
+    for endpoint in route_entries:
         if not isinstance(endpoint, dict) or endpoint.get("file") != function.path:
             continue
         handler = endpoint.get("handler")
@@ -990,10 +999,11 @@ def find_python_graph_sql_candidates(
     findings: list[dict] = []
     seen: set[tuple[str, int, str, int, str]] = set()
     states_seen: set[tuple[tuple[str, str], frozenset[str], frozenset[str], frozenset[str], str, int]] = set()
+    route_endpoints = _route_endpoint_index(endpoints)
     for root in _route_functions(functions, endpoints):
         root_body = root.node.child_by_field_name("body")
-        route_parameters = _route_parameter_names(root, endpoints)
-        framework_parameters, parameter_source_lines = _framework_parameter_sources(root, endpoints)
+        route_parameters = _route_parameter_names(root, route_endpoints)
+        framework_parameters, parameter_source_lines = _framework_parameter_sources(root, route_endpoints)
         route_parameters.update(framework_parameters)
         root_sources = [
             node for node in _walk_scope(root_body)
