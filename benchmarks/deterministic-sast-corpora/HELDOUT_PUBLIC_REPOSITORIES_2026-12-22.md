@@ -47,6 +47,8 @@ projects have not been used for rule tuning.
 Environment and scanner:
 
 - Aletheore `0.25.0`, CLI `0.18.1`, Semgrep `1.177.0`.
+- Native C# graph parsing uses `tree-sitter-c-sharp 0.25.0` (the project
+  dependency now requires `>=0.25,<0.26`).
 - Final YAML catalog digest (SHA-256 over sorted repo-relative YAML paths,
   each followed by NUL, then that file's bytes and NUL):
   `64e348d824a8b2b49ca14c30d59eaa307bde3d52401616325b17e11c51eb2178`.
@@ -68,13 +70,13 @@ Environment and scanner:
 | Java | commons-io | 120 | 0 | 1,996 | 0 |
 | Ruby | sinatra | 115 | 0 | 2,062 | 0 |
 | PHP | symfony-http-foundation | 82 | 1 | 144 | 1 |
-| C# | AutoMapper | 54 | 67 | 197 | 2 |
+| C# | AutoMapper | 54 | 67 | 197 | 0 |
 | Rust | anyhow | 30 | 2 | 58 | 2 |
 | C | cJSON | 16 | 4 | 77 | 0 |
 | C++ | fmt | 103 | 16 | 142 | 0 |
 | Kotlin | kotlinpoet | 45 | 2 | 86 | 0 |
 | Swift | Alamofire | 124 | 12 | 230 | 5 |
-| **Total** | **13 repositories** | **1,745** | **117** | **8,004** | **15** |
+| **Total** | **13 repositories** | **1,745** | **117** | **8,004** | **13** |
 
 The final table uses post-fix scans for AutoMapper and Zod. Their initial local
 catalog counts were 441 and 289, with 584 and 693 full static findings. A
@@ -101,8 +103,10 @@ The full static finding count combines rule families and confidence levels; it
 is not the Semgrep hit count and is not deduplicated into a precision
 denominator. The 117 Semgrep partial parses show substantial remaining parser
 coverage gaps, especially in C# (67 files), C++ (16), Swift (12), and Go (8).
-The native graph pass skipped 15 files across TypeScript, Go, PHP, C#, Rust,
-and Swift. Fix and remeasure these before claiming complete parsing coverage.
+The updated native C# grammar parses all 67 of those C# files and reduced C#
+graph skips from 2 to 0. The native graph pass now skips 13 files across
+TypeScript, Go, PHP, Rust, and Swift. These remaining language files need
+follow-up parser work before claiming complete parsing coverage.
 
 The complete JSON output for each run is retained outside the repository under
 `/private/tmp/aletheore-sast-heldout-2026-12-22/results/`; these large generated

@@ -2882,6 +2882,29 @@ def test_csharp_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     assert finding["path"] == "Db.cs"
 
 
+def test_csharp_graph_taint_parses_primary_constructor_project_syntax(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller(string prefix) { public void Handler([FromRoute] string itemId) { Db.Run(itemId); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Db.cs").write_text(
+        'class Db { public static void Run(string value) { '
+        'context.Database.ExecuteSqlRaw("SELECT * FROM Items WHERE Id = " + value); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path,
+        build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/items/{itemId}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "csharp-graph-cross-file-sql-injection"
+    assert finding["path"] == "Db.cs"
+
+
 def test_csharp_graph_taint_uses_named_argument_binding_for_sql(tmp_path):
     (tmp_path / "Controller.cs").write_text(
         'class Controller { public void Handler([FromRoute] string itemId) { '
