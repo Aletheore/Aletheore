@@ -295,11 +295,24 @@ def _rust_functions(repo_path: Path):
                 "line": line,
                 "reason": "Rust macro syntax could not be parsed for graph-taint analysis",
             } for line in macro_lines)
-            if not macro_lines:
-                skipped.append({
-                    "path": relative,
-                    "reason": "Rust file has syntax errors outside modeled macros; clean functions are still analyzed",
-                })
+            unmodeled_syntax_lines = set()
+            for node in nodes:
+                if node.type != "ERROR" and not node.is_missing:
+                    continue
+                parent = node
+                inside_modeled_construct = False
+                while parent is not None and parent is not tree.root_node:
+                    if parent.type in _RUST_FUNCTIONS or parent.type in {"macro_definition", "macro_invocation"}:
+                        inside_modeled_construct = True
+                        break
+                    parent = parent.parent
+                if not inside_modeled_construct:
+                    unmodeled_syntax_lines.add(node.start_point[0] + 1)
+            skipped.extend({
+                "path": relative,
+                "line": line,
+                "reason": "Rust syntax outside functions and macros could not be parsed for graph-taint analysis",
+            } for line in sorted(unmodeled_syntax_lines))
         if re.search(rb"#\s*\[\s*macro_use(?:\s*\([^]]*\))?\s*\]", source) or any(
             (node.type == "macro_definition" and any(
                 _text(source, child) in {"panic", "unreachable"} for child in node.named_children[:1]

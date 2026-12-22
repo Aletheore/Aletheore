@@ -350,6 +350,42 @@ def test_conditional_alias_reassignment_is_not_used_as_global_lock_identity(tmp_
     assert find_lock_order_inversions(tmp_path)["findings"] == []
 
 
+def test_conditional_non_alias_write_invalidates_prior_lock_identity(tmp_path):
+    (tmp_path / "conditional_non_alias.py").write_text(
+        "def first():\n"
+        "    selected = lock_a\n"
+        "    if condition:\n"
+        "        selected = make_lock()\n"
+        "    with selected:\n"
+        "        work()\n"
+        "def second():\n"
+        "    selected = lock_b\n"
+        "    if condition:\n"
+        "        selected = make_lock()\n"
+        "    with selected:\n"
+        "        work()\n"
+    )
+
+    assert find_lock_order_inversions(tmp_path)["findings"] == []
+
+
+def test_short_circuit_alias_assignment_is_not_used_as_global_lock_identity(tmp_path):
+    (tmp_path / "short_circuit_alias.py").write_text(
+        "def first():\n"
+        "    selected = lock_a\n"
+        "    condition and (selected := lock_b)\n"
+        "    with selected:\n"
+        "        work()\n"
+        "def second():\n"
+        "    selected = lock_b\n"
+        "    condition and (selected := lock_a)\n"
+        "    with selected:\n"
+        "        work()\n"
+    )
+
+    assert find_lock_order_inversions(tmp_path)["findings"] == []
+
+
 def test_conditional_alias_reassignment_is_not_instantiated_at_helper_call(tmp_path):
     (tmp_path / "helpers.py").write_text(
         "def acquire_pair(first, second):\n"

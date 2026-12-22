@@ -4690,6 +4690,32 @@ def test_rust_graph_taint_keeps_functions_when_macro_syntax_is_unparsed(tmp_path
     }]
 
 
+def test_rust_graph_taint_reports_top_level_syntax_errors_alongside_macro_errors(tmp_path):
+    (tmp_path / "lib.rs").write_text(
+        "macro_rules! broken { () => { ~~~~~~~~~~~~ }; }\n"
+        "struct Broken { field: }\n"
+        "fn clean() {}\n",
+        encoding="utf-8",
+    )
+
+    functions, skipped = _rust_functions(tmp_path)
+
+    clean, = [function for items in functions.values() for function in items if function.name == "clean"]
+    assert clean.rust_exit_macro_scope_uncertain
+    assert skipped == [
+        {
+            "path": "lib.rs",
+            "line": 1,
+            "reason": "Rust macro syntax could not be parsed for graph-taint analysis",
+        },
+        {
+            "path": "lib.rs",
+            "line": 2,
+            "reason": "Rust syntax outside functions and macros could not be parsed for graph-taint analysis",
+        },
+    ]
+
+
 def test_rust_graph_taint_follows_route_parameter_to_html_response_wrapper(tmp_path):
     repo = _rust_repo(
         tmp_path,

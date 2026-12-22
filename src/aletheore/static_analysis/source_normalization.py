@@ -9,8 +9,9 @@ _TS_TYPE_STAR_EXPORT = re.compile(
     rb"from[ \t]*(['\"]).*?\1[ \t]*;?[ \t]*(?=\r?$)",
     re.MULTILINE,
 )
-_TS_VARIANCE_ANNOTATION = re.compile(
-    rb"(?m)^[ \t]*(?:in|out)(?=[ \t]+[A-Za-z_$])|(?<=[<,])[ \t]*(?:in|out)(?=[ \t]+[A-Za-z_$])"
+_TS_GENERIC_DECLARATION = re.compile(
+    rb"(?m)^[ \t]*(?:(?:export|declare|abstract|default)\s+)*(?:interface|class|type)"
+    rb"\s+[A-Za-z_$][A-Za-z0-9_$]*\s*<"
 )
 
 
@@ -21,7 +22,88 @@ def mask_typescript_variance_annotations(source: bytes) -> bytes:
     Removing the modifier for graph parsing leaves the type parameter and all
     runtime code intact, and preserves every source byte offset.
     """
-    return _TS_VARIANCE_ANNOTATION.sub(lambda match: b" " * len(match.group(0)), source)
+    output = bytearray(source)
+    for declaration in _TS_GENERIC_DECLARATION.finditer(source):
+        depth = 1
+        segment_start = declaration.end()
+        index = segment_start
+        paren_depth = bracket_depth = brace_depth = 0
+        quote: int | None = None
+        line_comment = block_comment = False
+        while index < len(source) and depth:
+            current = source[index]
+            following = source[index + 1] if index + 1 < len(source) else None
+            if line_comment:
+                if current in (10, 13):
+                    line_comment = False
+            elif block_comment:
+                if current == ord("*") and following == ord("/"):
+                    block_comment = False
+                    index += 1
+            elif quote is not None:
+                if current == ord("\\"):
+                    index += 1
+                elif current == quote:
+                    quote = None
+            elif current == ord("/") and following == ord("/"):
+                line_comment = True
+                index += 1
+            elif current == ord("/") and following == ord("*"):
+                block_comment = True
+                index += 1
+            elif current in (ord("'"), ord('"'), ord("`")):
+                quote = current
+            elif current == ord("("):
+                paren_depth += 1
+            elif current == ord(")"):
+                paren_depth = max(paren_depth - 1, 0)
+            elif current == ord("["):
+                bracket_depth += 1
+            elif current == ord("]"):
+                bracket_depth = max(bracket_depth - 1, 0)
+            elif current == ord("{"):
+                brace_depth += 1
+            elif current == ord("}"):
+                brace_depth = max(brace_depth - 1, 0)
+            elif current == ord("<"):
+                depth += 1
+            elif current == ord(">") and following != ord("="):
+                depth -= 1
+            elif (
+                current == ord(",")
+                and depth == 1
+                and paren_depth == bracket_depth == brace_depth == 0
+            ):
+                _mask_variance_marker(output, segment_start, index)
+                segment_start = index + 1
+            if depth == 0:
+                _mask_variance_marker(output, segment_start, index)
+            index += 1
+    return bytes(output)
+
+
+def _mask_variance_marker(output: bytearray, start: int, end: int) -> None:
+    """Blank a leading in/out token in one generic type-parameter segment."""
+    index = start
+    while index < end:
+        if output[index] in b" \t\r\n":
+            index += 1
+        elif output[index:index + 2] == b"/*":
+            close = output.find(b"*/", index + 2, end)
+            if close < 0:
+                return
+            index = close + 2
+        elif output[index:index + 2] == b"//":
+            newline = output.find(b"\n", index + 2, end)
+            if newline < 0:
+                return
+            index = newline + 1
+        else:
+            break
+    for marker in (b"in", b"out"):
+        if output[index:index + len(marker)] == marker and index + len(marker) < end and output[index + len(marker)] in b" \t\r\n":
+            output[index:index + len(marker)] = b" " * len(marker)
+            return
 
 
 def mask_typescript_type_star_exports(source: bytes) -> bytes:

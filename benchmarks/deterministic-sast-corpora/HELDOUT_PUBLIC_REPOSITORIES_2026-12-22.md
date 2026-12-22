@@ -88,6 +88,9 @@ and 13 Zod hits on U+200C ZERO WIDTH NON-JOINER in Persian/Kannada locale
 strings. Both are valid text. The rule now excludes file BOMs and linguistically
 meaningful ZWNJ/ZWJ; safe fixtures cover both. The local catalog reruns now
 report 54 and 276 findings, with zero Trojan-source hits in either repository.
+The character rule also retains U+200E/U+200F bidi marks as findings while
+continuing to allow U+200C/U+200D, verified with real Semgrep against positive
+and safe-control fixtures.
 
 The `cookie-flags-missing-hint` rule had 56 hits in the initial cohort scan. A
 deterministic 50-hit sample was selected by sorting SHA-256 keys built from
@@ -111,7 +114,9 @@ graph skips from 2 to 0. A valid Swift `#error` directive was masked without
 shifting byte offsets, reducing Swift graph skips from 5 to 4. TypeScript
 variance annotations are also masked without shifting offsets; this cleared
 all four native graph skips in Zod and reduced its Semgrep partial parses from
-5 to 1. The Go graph-taint parser now uses the Go 1.27 grammar: it indexes all
+5 to 1. The masking is restricted to generic type-parameter declarations, so
+runtime expressions using the identifier `out` remain unchanged. The Go
+graph-taint parser now uses the Go 1.27 grammar: it indexes all
 three functions in the held-out CLI test file that the older grammar rejected
 and reports no native graph skip there. A full deterministic rescan retained
 390 static findings. Swift graph taint now also masks the exact empty tuple
@@ -121,8 +126,10 @@ findings. Native graph parsing now records three partial exclusions: the PHP
 method containing literal NUL bytes and two Rust macro definitions whose token
 syntax the parser cannot model. Clean functions in those files are still
 indexed, while the Rust crate scope remains marked uncertain for macro-based
-exit behavior. These specific constructs need follow-up parser support before
-claiming complete parsing coverage.
+exit behavior. A follow-up parser diagnostic now also reports top-level syntax
+errors when they occur in the same file as a macro parse error, rather than
+silently hiding one behind the other. These specific constructs need follow-up
+parser support before claiming complete parsing coverage.
 
 The complete JSON output for each run is retained outside the repository under
 `/private/tmp/aletheore-sast-heldout-2026-12-22/results/`; these large generated

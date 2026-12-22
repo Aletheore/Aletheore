@@ -639,6 +639,25 @@ def test_typescript_variance_normalization_preserves_offsets_and_parses():
     assert not Parser(TS_LANGUAGE).parse(normalized).root_node.has_error
 
 
+def test_typescript_variance_normalization_does_not_mask_runtime_out_identifier():
+    from aletheore.static_analysis.source_normalization import mask_typescript_variance_annotations
+
+    source = (
+        b"interface Box<out T> { value: T }\n"
+        b"out in objectValue;\n"
+        b"const text = out as string;\n"
+        b"const matched = f(value, out instanceof Other);\n"
+    )
+
+    normalized = mask_typescript_variance_annotations(source)
+
+    assert len(normalized) == len(source)
+    assert b"interface Box<    T>" in normalized
+    assert b"out in objectValue;" in normalized
+    assert b"const text = out as string;" in normalized
+    assert b"out instanceof Other" in normalized
+
+
 def test_real_semgrep_recovers_javascript_html_comment_regex_with_same_line_mapping(tmp_path):
     import shutil
 

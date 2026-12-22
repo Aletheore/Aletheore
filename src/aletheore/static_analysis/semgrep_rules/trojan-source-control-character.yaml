@@ -33,4 +33,4 @@ rules:
         - "**/*.cxx"
         - "**/*.cs"
         - "**/*.swift"
-    pattern-regex: '[\x{200B}\x{202A}-\x{202E}\x{2060}-\x{206F}]'
+    pattern-regex: '[\x{200B}\x{200E}-\x{200F}\x{202A}-\x{202E}\x{2060}-\x{206F}]'
