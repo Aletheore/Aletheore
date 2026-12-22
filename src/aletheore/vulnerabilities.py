@@ -770,13 +770,18 @@ def _swift_package_url_to_osv_name(location: str) -> str | None:
     the live API - "SwiftPM" is not a valid ecosystem name there, despite
     being the more obvious guess) identifies a package by its normalized
     source URL, not a short name - e.g. "github.com/apple/swift-nio", not
-    "swift-nio". Strips the scheme and a trailing ".git", the only two
+    "swift-nio". Strips the scheme, an SSH user and a trailing ".git", the
     things Package.resolved's "location" field carries that OSV's own
     package.name values never do (confirmed by querying a real published
     advisory for apple/swift-nio and matching its exact "name" field).
     """
     url = location.strip()
-    url = re.sub(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", "", url)
+    url, had_scheme = re.subn(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", "", url)
+    # SSH remotes name a user, and the scp form separates the host with a colon:
+    # ssh://git@github.com/apple/swift-nio, git@github.com:apple/swift-nio.
+    url, had_user = re.subn(r"^[^@/]+@", "", url)
+    if had_user and not had_scheme:
+        url = url.replace(":", "/", 1)
     url = url.rstrip("/")
     if url.endswith(".git"):
         url = url[: -len(".git")]
@@ -793,13 +798,13 @@ def _parse_swift_package_resolved_pins(repo_path: Path) -> list[tuple[str, str, 
         return []
     # Schema v1 (older toolchains) nests pins under "object"; v2+ (current)
     # has them at the top level - confirmed against a real, current
-    # Package.resolved (vapor/penny-bot, schema v3).
+    # Package.resolved (vapor/penny-bot, schema v3). v1 also names a pin with
+    # "package" instead of "identity"; the location is what identifies it.
     raw_pins = data.get("pins")
     if raw_pins is None:
         raw_pins = data.get("object", {}).get("pins", [])
     pins = []
     for pin in raw_pins:
-        identity = pin.get("identity")
         location = pin.get("location") or pin.get("repositoryURL")
         state = pin.get("state") or {}
         version = state.get("version")
@@ -807,7 +812,7 @@ def _parse_swift_package_resolved_pins(repo_path: Path) -> list[tuple[str, str, 
         # DiscordBM tracking "main" in penny-bot's own real Package.resolved)
         # has nothing a CVE advisory's SEMVER range could ever match against
         # - skipped rather than guessed at.
-        if not identity or not location or not version:
+        if not location or not version:
             continue
         osv_name = _swift_package_url_to_osv_name(location)
         if osv_name:

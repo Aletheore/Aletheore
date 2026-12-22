@@ -9,6 +9,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 - Added: the vulnerability check reads `renv.lock`, so R projects are checked on their pinned CRAN packages. GitHub, local, Bioconductor and other non-CRAN sources are skipped ([#1978](https://github.com/Aletheore/Aletheore/issues/1978)).
 - Added: a static analysis rule for Kotlin `ObjectInputStream` reading a Ktor or Spring request body or upload (`kotlin-object-input-stream-untrusted`, [#1922](https://github.com/Aletheore/Aletheore/issues/1922)).
 - Added: a static analysis rule for Ruby request data flowing into `constantize`, `safe_constantize`, or `const_get` (`ruby-constantize-request`).
+- Fixed: the vulnerability and license checks read a version 1 `Package.resolved`, which Swift 5.5 and earlier write; every pin in it was skipped. Packages added by SSH URL (`git@github.com:apple/swift-nio.git`) are now looked up by the right name too.
 - Added: a static analysis rule for PHP request data from superglobals (`$_GET`, `$_POST`, `$_REQUEST`, `$_COOKIE`) flowing into `mysqli_query`, `mysql_query`, or PDO `query`/`exec` SQL calls (`php-sql-user-input`).
 - Added: the vulnerability check reads Julia's `Manifest.toml` next to a `Project.toml`, so pinned Julia packages are checked for known vulnerabilities. Standard-library and path entries are skipped ([#1980](https://github.com/Aletheore/Aletheore/issues/1980)).
 
