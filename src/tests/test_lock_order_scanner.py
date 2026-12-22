@@ -329,6 +329,51 @@ def test_alias_names_do_not_create_false_inversion_when_identity_order_matches(t
     assert find_lock_order_inversions(tmp_path)["findings"] == []
 
 
+def test_conditional_alias_reassignment_is_not_used_as_global_lock_identity(tmp_path):
+    (tmp_path / "conditional_aliases.py").write_text(
+        "def first():\n"
+        "    selected = lock_a\n"
+        "    if condition:\n"
+        "        selected = lock_b\n"
+        "    with selected:\n"
+        "        work()\n"
+        "def second():\n"
+        "    selected = lock_b\n"
+        "    if condition:\n"
+        "        selected = lock_a\n"
+        "    with selected:\n"
+        "        work()\n"
+    )
+
+    # Neither post-branch lock identity is proven: the branch may or may not
+    # overwrite the alias, so the two scopes must not form a fabricated cycle.
+    assert find_lock_order_inversions(tmp_path)["findings"] == []
+
+
+def test_conditional_alias_reassignment_is_not_instantiated_at_helper_call(tmp_path):
+    (tmp_path / "helpers.py").write_text(
+        "def acquire_pair(first, second):\n"
+        "    with first:\n"
+        "        with second:\n"
+        "            work()\n"
+    )
+    (tmp_path / "callers.py").write_text(
+        "from helpers import acquire_pair\n"
+        "def forward():\n"
+        "    first = lock_a\n"
+        "    second = lock_b\n"
+        "    if condition: first = lock_b\n"
+        "    acquire_pair(first, second)\n"
+        "def reverse():\n"
+        "    first = lock_b\n"
+        "    second = lock_a\n"
+        "    if condition: first = lock_a\n"
+        "    acquire_pair(first, second)\n"
+    )
+
+    assert find_lock_order_inversions(tmp_path)["findings"] == []
+
+
 @pytest.mark.parametrize("extension", sorted(_HELPER_LOCK_ORDER))
 def test_instantiates_same_file_helper_lock_order_at_call_sites(tmp_path, extension):
     (tmp_path / f"helpers{extension}").write_text(_HELPER_LOCK_ORDER[extension])

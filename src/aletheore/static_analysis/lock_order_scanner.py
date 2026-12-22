@@ -39,6 +39,13 @@ _ASSIGNMENT_NODES = {
     "short_var_declaration", "init_declarator", "let_declaration",
     "property_declaration",
 }
+_CONTROL_FLOW_NODES = {
+    "if_statement", "if_expression", "conditional_expression", "conditional",
+    "switch_statement", "switch_expression", "match_expression", "match_statement",
+    "case_statement", "case_expression", "for_statement", "for_in_statement",
+    "while_statement", "do_statement", "try_statement", "catch_clause",
+    "when_expression",
+}
 _ACQUIRE = {"acquire", "acquirelock", "lock", "lockinterruptibly"}
 _RELEASE = {"release", "releaselock", "unlock"}
 _IDENTIFIER = re.compile(r"^[\w$]+(?:\s*(?:\.|->|::)\s*[\w$]+)*$", re.UNICODE)
@@ -114,7 +121,20 @@ def _alias_assignment(node, source: bytes) -> tuple[str, str] | None:
     return None
 
 
-def _body_alias_assignments(body, source: bytes) -> list[tuple[int, str, str]]:
+def _conditional_alias_name(node, body, source: bytes) -> str | None:
+    """Return an alias assigned below control flow, where lexical order is unsafe."""
+    alias = _alias_assignment(node, source)
+    if alias is None:
+        return None
+    parent = node.parent
+    while parent is not None and parent is not body:
+        if parent.type in _CONTROL_FLOW_NODES:
+            return alias[0]
+        parent = parent.parent
+    return None
+
+
+def _body_alias_assignments(body, source: bytes) -> list[tuple[int, str, str | None]]:
     assignments = []
     stack = [body]
     while stack:
@@ -122,7 +142,12 @@ def _body_alias_assignments(body, source: bytes) -> list[tuple[int, str, str]]:
         if node is not body and node.type in _FUNCTION_NODES:
             continue
         alias = _alias_assignment(node, source)
-        if alias:
+        conditional_name = _conditional_alias_name(node, body, source)
+        if conditional_name:
+            # Forget any prior identity after this conditional write. Applying
+            # the branch-local value globally would invent a lock identity.
+            assignments.append((node.start_byte, conditional_name, None))
+        elif alias:
             assignments.append((node.start_byte, *alias))
         stack.extend(reversed(node.named_children))
     return sorted(assignments)
@@ -155,7 +180,9 @@ def _instantiated_helper_edges(
     for node in sorted(calls, key=lambda call_node: call_node.start_byte):
         while assignment_index < len(assignments) and assignments[assignment_index][0] < node.start_byte:
             _position, alias_name, target = assignments[assignment_index]
-            if alias_name != target:
+            if target is None:
+                aliases.pop(alias_name, None)
+            elif alias_name != target:
                 aliases[alias_name] = _resolve_alias(target, aliases)
             else:
                 aliases.pop(alias_name, None)
@@ -344,6 +371,7 @@ def _body_lock_order(body, source: bytes) -> set[tuple[str, str]]:
     events: list[tuple[int, str, bool]] = []
     scopes: list[tuple[object, str, list[str]]] = []
     aliases: list[tuple[int, str, str]] = []
+    conditional_aliases: list[tuple[int, str]] = []
     stack = [(body, False)]
     while stack:
         node, inside_structured_lock = stack.pop()
@@ -352,7 +380,10 @@ def _body_lock_order(body, source: bytes) -> set[tuple[str, str]]:
         if node.type in _LAMBDA_NODES and not inside_structured_lock:
             continue
         alias = _alias_assignment(node, source)
-        if alias:
+        conditional_name = _conditional_alias_name(node, body, source)
+        if conditional_name:
+            conditional_aliases.append((node.start_byte, conditional_name))
+        elif alias:
             aliases.append((node.start_byte, *alias))
         critical = _critical_scope(node, source)
         if critical:
@@ -379,6 +410,10 @@ def _body_lock_order(body, source: bytes) -> set[tuple[str, str]]:
         (position, 1, "event", lock, acquire)
         for position, lock, acquire in events
     )
+    timeline.extend(
+        (position, 0, "invalidate", name, "")
+        for position, name in conditional_aliases
+    )
     for node, lock, names in scopes:
         timeline.append((node.start_byte, 1, "scope", node, lock, names))
     current_aliases: dict[str, str] = {}
@@ -390,6 +425,9 @@ def _body_lock_order(body, source: bytes) -> set[tuple[str, str]]:
                 current_aliases[name] = _resolve_alias(target, current_aliases)
             else:
                 current_aliases.pop(name, None)
+        elif kind == "invalidate":
+            _position, _order, _kind, name, _unused = item
+            current_aliases.pop(name, None)
         elif kind == "event":
             position, _order, _kind, lock, acquire = item
             resolved_events.append((position, _resolve_alias(lock, current_aliases), acquire))
@@ -547,7 +585,9 @@ def find_lock_order_inversions(repo_path: Path) -> dict:
             for node in sorted(calls, key=lambda call_node: call_node.start_byte):
                 while assignment_index < len(assignments) and assignments[assignment_index][0] < node.start_byte:
                     _position, alias_name, target = assignments[assignment_index]
-                    if alias_name != target:
+                    if target is None:
+                        aliases.pop(alias_name, None)
+                    elif alias_name != target:
                         aliases[alias_name] = _resolve_alias(target, aliases)
                     else:
                         aliases.pop(alias_name, None)
