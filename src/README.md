@@ -159,8 +159,8 @@ doesn't break reproducibility: same repo content in, same evidence out).
 }
 ```
 
-`aletheore init [path]` scaffolds this file with seven of the eight keys present (all but
-`exact_edges`, empty/default), plus a one-line explanation of each printed to the console.
+`aletheore init [path]` scaffolds this file with all eight keys present (empty/default), plus
+a one-line explanation of each printed to the console.
 
 - `layer_markers` — extends/overrides the built-in folder-name -> layer-rank table used by
   layer-violation detection (e.g. a repo using a `biz/` folder that isn't one of the built-in
@@ -228,8 +228,8 @@ Normal CLI crash-reporting preferences still apply.
 
 ### `aletheore init [path]`
 
-Scaffolds a `.aletheore.json` at the repository root with seven of the eight Configuration
-keys above present (all but `exact_edges`, empty/default), refusing to overwrite an
+Scaffolds a `.aletheore.json` at the repository root with all eight Configuration keys above
+present (empty/default), refusing to overwrite an
 existing one. Entirely optional - `scan`/
 `audit` work identically with no config file at all.
 

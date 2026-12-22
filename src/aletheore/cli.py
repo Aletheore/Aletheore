@@ -3539,6 +3539,7 @@ def init(
         "ignored_paths": [],
         "disabled_checks": [],
         "severity_threshold": None,
+        "exact_edges": {"index": [], "mode": "all"},
     }
     try:
         config_path.write_text(json.dumps(default_config, indent=2) + "\n", encoding="utf-8")
@@ -3576,6 +3577,10 @@ def init(
         "  severity_threshold",
         "critical/high/medium/low - filters dependency-vulnerability findings in PR "
         "comments only (air.json always keeps everything)",
+    )
+    keys.add_row(
+        "  exact_edges",
+        "index lists exact-edges index files; mode is all, safe or off (default all)",
     )
     console.print(keys)
 
