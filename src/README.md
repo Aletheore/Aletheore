@@ -1251,9 +1251,40 @@ A scan matches HTTP calls with literal or partly resolved paths in JavaScript/Ty
 
 These are static path matches: they do not establish a service's identity or that a call runs. Absolute origins and partly resolved URL prefixes yield inferred candidates. Dynamic segments may match fixed route segments; case, trailing slash and negative integer handling can vary by framework, so those uncertain links are inferred. Some configured base URLs, dynamic methods, aliases and dynamic path fragments remain unresolved; catch-all routes are inferred candidates and can represent error handlers. A missing link is not proof that no client exists; route mapping must be enabled.
 
-### Cross-repository service candidates
+### `aletheore service-graph <repo> <repo> [<repo> ...] [--json]`
 
-Run `aletheore scan` in each repository, then run `aletheore service-graph path/to/frontend path/to/backend --json`. The graph uses each scan's HTTP call and route evidence and preserves source locations and scan revisions. Links are inferred candidates: method and path alone do not establish the destination service. The output includes scan coverage, calls without a cross-repository candidate, ambiguous matches, and a comparison of scan and current Git states; a clean matching commit does not establish freshness for ignored files or external configuration. Unmatched calls may be local, external, or outside the available route coverage.
+Map cross-repository service candidates between repositories that have each been scanned. Run `aletheore scan` in every repository first, then pass two or more distinct paths:
+
+```bash
+aletheore scan path/to/frontend
+aletheore scan path/to/backend
+aletheore service-graph path/to/frontend path/to/backend
+```
+
+The graph uses each scan's HTTP call and route evidence and preserves source locations and scan revisions. Links are inferred candidates: method and path alone do not establish the destination service. The output includes scan coverage, calls without a cross-repository candidate, ambiguous matches, and a comparison of scan and current Git states; a clean matching commit does not establish freshness for ignored files or external configuration. Unmatched calls may be local, external, or outside the available route coverage.
+
+Example output (trimmed, paths shortened), where the frontend calls `GET /api/users` and `POST /api/orders` and the backend only serves the first:
+
+```text
+2 repositories, 1 cross-repository dependency candidates:
+  /work/frontend/app.js:2 -> /work/backend/app.py:4 GET /api/users [inferred]
+  1 call sites without cross-repository candidates (see --json for details)
+```
+
+Markers in the text output:
+
+- `[inferred]`: a candidate from static evidence, not proof of a call.
+- `[contract]`: the match comes from a contract definition, such as a Protocol Buffer or GraphQL schema.
+- `[ambiguous]`: more than one target matches the same source.
+- `[matched]`: an event producer and consumer use the same literal destination.
+
+A `scan freshness` note appears when a repository's scan is not from the same clean commit as its current state: `different commit`, `uncommitted changes` or `unknown`.
+
+Exit codes:
+
+- `0`: success.
+- `1`: a path does not exist, is not a directory, or has no usable scan.
+- `2`: fewer than two repositories were given, or the same repository was given twice.
 
 ### Configuration evidence
 
