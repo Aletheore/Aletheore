@@ -1482,11 +1482,45 @@ def _parse_cabal_project_freeze_pins(repo_path: Path) -> list[tuple[str, str, st
     return pins
 
 
+_REBAR_LOCK_PKG_RE = re.compile(
+    r'\{\s*pkg\s*,\s*<<"([^"\r\n]+)">>\s*,\s*<<"([^"\r\n]+)">>\s*(?:,|\})'
+)
+
+
+def _parse_rebar_lock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+    """Parse Erlang rebar3's `rebar.lock` for Hex package pins.
+
+    Handles both the versioned format (`{"1.2.0", [...]}.`) and the older
+    bare-list format (`[...].`). Uses the package name inside the
+    `{pkg, <<"package">>, <<"version">>}` tuple rather than the application
+    name, since the two can differ. Non-`pkg` entries (`{git, ...}`, etc.)
+    and malformed files are skipped. OSV.dev's ecosystem name for Hex
+    packages is `"Hex"`.
+    """
+    lock_file = repo_path / "rebar.lock"
+    if not lock_file.exists():
+        return []
+    content = lock_file.read_text(encoding="utf-8", errors="ignore")
+    pins: list[tuple[str, str, str]] = []
+    seen: set[tuple[str, str, str]] = set()
+    for match in _REBAR_LOCK_PKG_RE.finditer(content):
+        name = match.group(1).strip()
+        version = match.group(2).strip()
+        if not name or not version:
+            continue
+        pin = (name, version, "Hex")
+        if pin not in seen:
+            seen.add(pin)
+            pins.append(pin)
+    return pins
+
+
 def _pin_parsers():
     return (
         _parse_python_pins, _parse_npm_pins, _parse_go_pins, _parse_cargo_pins, _parse_maven_pins,
         _parse_gemfile_lock_pins, _parse_composer_pins, _parse_nuget_pins, _parse_gradle_pins,
-        _parse_swift_package_resolved_pins, _parse_mix_lock_pins, _parse_pubspec_lock_pins,
+        _parse_swift_package_resolved_pins, _parse_mix_lock_pins, _parse_rebar_lock_pins,
+        _parse_pubspec_lock_pins,
         _parse_julia_manifest_pins,
         _parse_renv_lock_pins,
         _parse_cabal_project_freeze_pins,
