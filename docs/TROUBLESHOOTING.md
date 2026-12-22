@@ -218,10 +218,9 @@ reason and continues. Common causes are:
 
 - No internet connection, a firewall, or a proxy blocking `api.osv.dev`.
 - A corporate proxy that re-signs HTTPS traffic with a private CA.
-  `_tls_context()` explicitly calls
-  `ssl.create_default_context(cafile=certifi.where())`, so it uses `certifi`'s
-  CA bundle instead of the system trust store. Setting `SSL_CERT_FILE` does not
-  override that call.
+  `_tls_context()` explicitly supplies `certifi`'s CA bundle when creating its
+  TLS context, so it uses that bundle instead of the system trust store.
+  Setting `SSL_CERT_FILE` does not override it.
 
 Separately, passing `--no-check-vulnerabilities` skips the check intentionally
 and records a different reason in `evidence.py`:
@@ -251,3 +250,105 @@ whole check as skipped.)
   `--no-check-vulnerabilities`. Remember that `aletheore diff
   --fail-on-new-vulnerabilities` only enforces when both snapshots ran the
   check.
+
+## Semantic search index errors
+
+`aletheore index` builds the local semantic search index used by
+`aletheore query search-codebase`, `aletheore query answer`, and the matching
+MCP tools. It defaults to a local Ollama server with
+`hf.co/ggml-org/jina-embeddings-v2-base-code-Q8_0-GGUF:latest`.
+
+### No index found
+
+**Example message** (paths vary):
+
+```text
+no index found at /tmp/project/.aletheore/index - run 'aletheore index /tmp/project' first
+```
+
+**Why:** `query search-codebase` or `query answer` was run before an index was
+built for that project.
+
+**Fix:** run `aletheore index ./my-project` (or `aletheore index` from inside
+the project directory), then rerun the query.
+
+### Ollama not running or embedding model missing
+
+**Example messages:**
+
+```text
+aletheore: local embedding model 'hf.co/ggml-org/jina-embeddings-v2-base-code-Q8_0-GGUF:latest' isn't pulled yet - running 'ollama pull hf.co/ggml-org/jina-embeddings-v2-base-code-Q8_0-GGUF:latest' now (this only happens once)...
+```
+
+```text
+could not reach a local embedding model at http://127.0.0.1:11434/v1 - Ollama doesn't appear to be running.
+
+To use local, private embeddings (nothing leaves your machine):
+  1. Install Ollama: https://ollama.com/download
+  2. Start it (it usually starts automatically after install; if not, run 'ollama serve')
+  3. Pull the embedding model: 'ollama pull hf.co/ggml-org/jina-embeddings-v2-base-code-Q8_0-GGUF:latest'
+  4. Run 'aletheore index' again
+```
+
+If Ollama answers with something other than a connection error, the message
+reads:
+
+```text
+could not reach embedding model 'hf.co/ggml-org/jina-embeddings-v2-base-code-Q8_0-GGUF:latest' at http://127.0.0.1:11434/v1 (<ExceptionType>) - try 'ollama pull hf.co/ggml-org/jina-embeddings-v2-base-code-Q8_0-GGUF:latest' and confirm ollama is running
+```
+
+**Why:** when Ollama is installed (`ollama` is on `PATH`) but its server is not
+running, Aletheore first tries to start it automatically via
+`_try_auto_start_ollama_server`, printing:
+
+```text
+aletheore: Ollama is installed but its server isn't running - starting 'ollama serve' now...
+```
+
+If spawning fails or the server does not come up in time, it prints
+`aletheore: could not start 'ollama serve' (<ExceptionType>); continuing without it`
+or
+`aletheore: 'ollama serve' didn't respond within 30s - continuing without it`
+before showing the setup instructions above. On first use, Aletheore also
+automatically runs `ollama pull <model>` when the `ollama` binary is on `PATH`.
+If Ollama is not installed, fails to start, or the pull fails, indexing cannot
+embed the repository locally.
+
+**Fix:** install Ollama, start it with `ollama serve` (or open the Ollama app),
+run `ollama pull hf.co/ggml-org/jina-embeddings-v2-base-code-Q8_0-GGUF:latest`,
+and rerun `aletheore index`.
+
+### OpenAI fallback refused in a non-interactive terminal
+
+**Message** (prefixed by the Ollama hint above):
+
+```text
+... An OPENAI_API_KEY is configured and could be used as a fallback, but this isn't an interactive terminal, so Aletheore won't send code to OpenAI without being asked - run this from a real terminal to be prompted.
+```
+
+**Why:** `OPENAI_API_KEY` is set, but Ollama is unreachable and stdin is not
+interactive. Aletheore refuses to send repository code to OpenAI's embeddings
+API without explicit confirmation.
+
+**Fix:** either start local Ollama so nothing leaves your machine, or rerun
+`aletheore index` from an interactive terminal to confirm (or decline) the
+OpenAI fallback.
+
+### Index dimension or embedder mismatch
+
+**Example messages** (paths, dimensions, and model names vary):
+
+```text
+the index at /tmp/project/.aletheore/index holds 768-dimension vectors but the query embedded to 1536 dimensions - the embedding provider available now differs from the one used to build this index. Re-run 'aletheore index /tmp/project' to rebuild it with the provider currently available
+```
+
+```text
+the index at /tmp/project/.aletheore/index was built with 'hosted:...' embeddings but this query embedded with 'local:...' - both happen to produce 768-dimension vectors, so without this check the search would silently rank against an unrelated vector space instead of failing loudly. Re-run 'aletheore index /tmp/project' to rebuild it with the provider currently available
+```
+
+**Why:** the existing index was built with a different embedding provider or
+model than the one available for the query. Even when two models both output
+768-dimension vectors, their vector spaces are incompatible.
+
+**Fix:** rebuild the index with `aletheore index ./my-project` so stored
+vectors and query vectors come from the same embedder, then rerun the query.
