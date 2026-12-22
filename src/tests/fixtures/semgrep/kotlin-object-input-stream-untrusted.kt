@@ -240,6 +240,72 @@ fun valUseFilterRestored(request: HttpServletRequest, filter: ObjectInputFilter)
     }
 }
 
+fun filterRestoredNamedInUse(request: HttpServletRequest, filter: ObjectInputFilter): Any {
+    // ok: kotlin-object-input-stream-untrusted
+    return ObjectInputStream(request.inputStream).use { stream ->
+        stream.objectInputFilter = filter
+        stream.objectInputFilter = null
+        stream.objectInputFilter = filter
+        stream.readObject()
+    }
+}
+
+fun valUseFilterRestoredSameSetter(request: HttpServletRequest, filter: ObjectInputFilter): Any {
+    val input = ObjectInputStream(request.inputStream)
+    // ok: kotlin-object-input-stream-untrusted
+    return input.use {
+        it.setObjectInputFilter(filter)
+        it.setObjectInputFilter(null)
+        it.setObjectInputFilter(filter)
+        it.readObject()
+    }
+}
+
+fun valUseFilterRestoredNamed(request: HttpServletRequest, filter: ObjectInputFilter): Any {
+    val input = ObjectInputStream(request.inputStream)
+    // ok: kotlin-object-input-stream-untrusted
+    return input.use { stream ->
+        stream.setObjectInputFilter(filter)
+        stream.setObjectInputFilter(null)
+        stream.setObjectInputFilter(filter)
+        stream.readObject()
+    }
+}
+
+fun nullFilterNullFilterInUse(request: HttpServletRequest, filter: ObjectInputFilter): Any {
+    // ok: kotlin-object-input-stream-untrusted
+    return ObjectInputStream(request.inputStream).use {
+        it.setObjectInputFilter(null)
+        it.setObjectInputFilter(filter)
+        it.setObjectInputFilter(null)
+        it.setObjectInputFilter(filter)
+        it.readObject()
+    }
+}
+
+fun filterRestoredThenNullInUse(request: HttpServletRequest, filter: ObjectInputFilter): Any {
+    // ruleid: kotlin-object-input-stream-untrusted
+    return ObjectInputStream(request.inputStream).use {
+        it.setObjectInputFilter(filter)
+        it.setObjectInputFilter(null)
+        it.setObjectInputFilter(filter)
+        it.setObjectInputFilter(null)
+        it.readObject()
+    }
+}
+
+fun valUseFilterRestoredThenNull(request: HttpServletRequest, filter: ObjectInputFilter): Any {
+    val input = ObjectInputStream(request.inputStream)
+    // ruleid: kotlin-object-input-stream-untrusted
+    return input.use { stream ->
+        stream.setObjectInputFilter(filter)
+        stream.objectInputFilter = null
+        stream.setObjectInputFilter(filter)
+        stream.setObjectInputFilter(null)
+        stream.readObject()
+    }
+}
+
 fun filterRestored(request: HttpServletRequest, filter: ObjectInputFilter): Any {
     val input = ObjectInputStream(request.inputStream)
     input.setObjectInputFilter(filter)
