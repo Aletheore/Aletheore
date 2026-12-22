@@ -191,6 +191,22 @@ def _parse_pip_pins(repo_path: Path) -> list[tuple[str, str, str]]:
                 if pin:
                     pins.append(pin)
 
+    # PEP 735 [dependency-groups] (what `uv add --dev` writes) and uv's older
+    # [tool.uv] dev-dependencies list. An {include-group = "..."} table is
+    # skipped because the group it names is read on its own.
+    dependency_groups = data.get("dependency-groups", {})
+    groups = list(dependency_groups.values()) if isinstance(dependency_groups, dict) else []
+    groups.append(data.get("tool", {}).get("uv", {}).get("dev-dependencies", []))
+    for group in groups:
+        if not isinstance(group, list):
+            continue
+        for dependency in group:
+            if not isinstance(dependency, str):
+                continue
+            pin = _parse_pep508_dependency(dependency)
+            if pin:
+                pins.append(pin)
+
     poetry_deps = data.get("tool", {}).get("poetry", {}).get("dependencies", {})
     for name, value in poetry_deps.items():
         if name.lower() == "python":

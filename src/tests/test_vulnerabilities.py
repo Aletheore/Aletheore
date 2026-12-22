@@ -707,6 +707,45 @@ def test_parse_pip_pins_reads_pep621_optional_dependencies(tmp_path):
     assert ("black", "20.8b0", "PyPI") in pins
 
 
+def test_parse_pip_pins_reads_pep735_dependency_groups(tmp_path):
+    from aletheore.vulnerabilities import _parse_pip_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pyproject.toml").write_text(
+        "[dependency-groups]\n"
+        'lint = ["ruff"]\n'
+        'dev = ["pytest==7.0.0", {include-group = "lint"}]\n'
+        'broken = "black==20.8b0"\n'
+    )
+
+    # ruff appears once: the include-group table is skipped because the lint
+    # group is read on its own. The group that is not a list is skipped too.
+    assert _parse_pip_pins(repo) == [("ruff", "*", "PyPI"), ("pytest", "7.0.0", "PyPI")]
+
+
+def test_parse_pip_pins_skips_dependency_groups_when_not_a_table(tmp_path):
+    from aletheore.vulnerabilities import _parse_pip_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pyproject.toml").write_text(
+        'dependency-groups = ["pytest==7.0.0"]\n\n[project]\ndependencies = ["requests==2.32.3"]\n'
+    )
+
+    assert _parse_pip_pins(repo) == [("requests", "2.32.3", "PyPI")]
+
+
+def test_parse_pip_pins_reads_legacy_uv_dev_dependencies(tmp_path):
+    from aletheore.vulnerabilities import _parse_pip_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pyproject.toml").write_text('[tool.uv]\ndev-dependencies = ["pytest==7.0.0", "ruff"]\n')
+
+    assert _parse_pip_pins(repo) == [("pytest", "7.0.0", "PyPI"), ("ruff", "*", "PyPI")]
+
+
 def test_parse_pip_pins_reads_poetry_dependency_groups_and_legacy_dev_dependencies(tmp_path):
     # Same gap, Poetry's own two forms of the same thing: [tool.poetry.
     # group.<name>.dependencies] (1.2+) and [tool.poetry.dev-dependencies]
