@@ -174,8 +174,9 @@ Flask/Django, Express, Spring MVC, Rails and Gin request sources.
 AIR by Aletheore's graph scanners with optional imported SARIF paths. Both JSON
 and text output identify the product as Aletheore rather than exposing engine
 names; each path retains an origin (`scan_graph` or `sarif_import`) and can be
-filtered by file or line. The focused data-flow hardening and CLI test file
-passed 8 tests, and Ruff passed for the changed Python files.
+filtered by file or exact line (so `file.py:7` does not match line 70). The
+focused data-flow hardening and CLI test file passed 8 tests, and Ruff passed
+for the changed Python files.
 
 ### Go SSRF and header/log precision on a pinned public project
 

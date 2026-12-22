@@ -80,7 +80,11 @@ def test_query_dataflow_combines_native_scan_graph_and_sarif_paths_without_engin
         "hops": [{"file": "service.py", "line": 6}], "sink": {"file": "db.py", "line": 7},
         "evidence_type": "graph_taint",
     }
-    evidence = {"security": {"static_analysis": {"dataflow_paths": [graph_path]}}}
+    similar_line_path = {
+        **graph_path, "rule_id": "python-graph-cross-file-sql-line-70",
+        "sink": {"file": "db.py", "line": 70},
+    }
+    evidence = {"security": {"static_analysis": {"dataflow_paths": [graph_path, similar_line_path]}}}
     with patch("aletheore.evidence.load_evidence", return_value=evidence):
         result = query_dataflow(repo)
         filtered = query_dataflow(repo, "db.py:7")
@@ -91,7 +95,7 @@ def test_query_dataflow_combines_native_scan_graph_and_sarif_paths_without_engin
 
     assert result["tools"] == ["Aletheore"]
     assert result["origins"] == ["scan_graph", "sarif_import"]
-    assert result["coverage"]["scan_graph_paths"] == 1
+    assert result["coverage"]["scan_graph_paths"] == 2
     assert result["coverage"]["sarif_paths"] == 1
     assert {path["origin"] for path in result["paths"]} == {"scan_graph", "sarif_import"}
     assert {path["tool"] for path in result["paths"]} == {"Aletheore"}

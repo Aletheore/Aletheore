@@ -218,7 +218,20 @@ def query_dataflow(repo: str | Path, target: str | None = None) -> dict:
     if not target:
         return data
     needle = target.replace("\\", "/").casefold()
-    matches = [row for row in data["paths"] if any(
-        needle in (loc.get("file", "") + (":" + str(loc["line"]) if loc.get("line") else "")).casefold()
-        for loc in [row.get("source", {}), *row.get("hops", []), row.get("sink", {})])]
+    file_needle, separator, line_text = needle.rpartition(":")
+    line_number = int(line_text) if separator and line_text.isdigit() else None
+    file_needle = file_needle if line_number is not None else needle
+
+    def location_matches(location: dict) -> bool:
+        path = location.get("file", "").replace("\\", "/").casefold()
+        if file_needle not in path:
+            return False
+        return line_number is None or location.get("line") == line_number
+
+    def row_matches(row: dict) -> bool:
+        hops = row.get("hops") if isinstance(row.get("hops"), list) else []
+        locations = [row.get("source"), *hops, row.get("sink")]
+        return any(location_matches(loc) for loc in locations if isinstance(loc, dict))
+
+    matches = [row for row in data["paths"] if isinstance(row, dict) and row_matches(row)]
     return {**data, "paths": matches, "query": target}
