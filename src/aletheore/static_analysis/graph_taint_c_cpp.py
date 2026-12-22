@@ -1778,7 +1778,9 @@ def _c_html_response_header_before(function: dict, sink) -> bool:
         declaration = _text(source, args[0])
         if "Content-Type:" not in declaration:
             continue
-        html_response = "text/html" in declaration.casefold()
+        html_response = bool(
+            re.search(r"Content-Type:[ \t]*text/html(?=$|[\\\";\s])", declaration, re.IGNORECASE)
+        )
     return html_response
 
 

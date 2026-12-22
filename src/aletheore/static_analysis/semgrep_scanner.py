@@ -177,8 +177,6 @@ def _semgrep_cache_version(binary: str, repo_path: Path) -> str | None:
             if Path(path[1]).name not in config_names and path[1] != ".aletheore.json":
                 continue
             candidate = path[0]
-            if candidate.stat().st_size > 1024 * 1024:
-                return None
             hasher.update(path[1].encode("utf-8"))
             hasher.update(candidate.read_bytes())
     except OSError:

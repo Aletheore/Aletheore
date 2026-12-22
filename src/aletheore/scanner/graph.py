@@ -98,21 +98,16 @@ KNOWN_SOURCE_EXTENSIONS_WITHOUT_GRAMMAR = {
     ".hs", ".clj", ".cljs", ".cljc", ".erl", ".jl",
 }
 
-MAX_SOURCE_FILE_BYTES = 2 * 1024 * 1024
 
 
 class FileTooLargeError(OSError):
     """A repository-controlled file exceeded its per-file read budget."""
 
 
-def _read_bytes_bounded(path: Path, limit: int = MAX_SOURCE_FILE_BYTES) -> bytes:
-    """Read at most ``limit`` bytes, detecting growth during the read.
-
-    A preceding ``stat()`` is useful to avoid opening obviously oversized
-    files, but it cannot enforce a limit when a hostile or concurrently
-    modified repository changes the file after that check. Reading one byte
-    beyond the budget is enough to reject it without allocating the rest.
-    """
+def _read_bytes_bounded(path: Path, limit: int | None = None) -> bytes:
+    """Read a file, optionally enforcing an explicit byte limit."""
+    if limit is None:
+        return path.read_bytes()
     with path.open("rb") as source_file:
         data = source_file.read(limit + 1)
     if len(data) > limit:
@@ -1129,7 +1124,7 @@ def _load_go_module_prefix(repo_path: Path) -> str | None:
     go_mod = repo_path / "go.mod"
     if not go_mod.exists():
         return None
-    for line in read_text_lenient(go_mod, max_bytes=MAX_SOURCE_FILE_BYTES).splitlines():
+    for line in read_text_lenient(go_mod).splitlines():
         line = line.strip()
         if line.startswith("module "):
             return line[len("module "):].strip()
@@ -1208,7 +1203,7 @@ def _load_go_modules(repo_path: Path) -> tuple[tuple, ...]:
 
     for rel_dir, name in list(go_files):
         directory = repo_path if rel_dir == "." else repo_path / rel_dir
-        text = read_text_lenient(directory / name, max_bytes=MAX_SOURCE_FILE_BYTES)
+        text = read_text_lenient(directory / name)
         if name == "go.work":
             for tokens in _go_directives(text, "use"):
                 used = _go_local_dir(repo_path, rel_dir, tokens[0]) if tokens else None
@@ -2879,7 +2874,7 @@ def _parse_swift_package_manifest(repo_path: Path) -> dict[str, str]:
     if not manifest.is_file():
         return {}
     try:
-        source = read_bytes_or_none(manifest, max_bytes=MAX_SOURCE_FILE_BYTES)
+        source = read_bytes_or_none(manifest)
     except OSError:
         return {}
     if source is None:
@@ -2986,7 +2981,6 @@ def _parse_pbxproj(pbxproj_path: Path) -> dict | None:
             pbxproj_path,
             encoding="utf-8",
             errors="ignore",
-            max_bytes=MAX_SOURCE_FILE_BYTES,
         )
         tokens = _tokenize_pbxproj(text)
         data, _ = _parse_pbxproj_tokens(tokens, 0)
@@ -5131,7 +5125,7 @@ def _load_js_workspaces(repo_path: Path) -> dict[str, str]:
         if rel_dir == "." or "package.json" not in discovery["files"][rel_dir]:
             continue
         try:
-            data = json.loads(read_text_lenient(repo_path / rel_dir / "package.json", max_bytes=MAX_SOURCE_FILE_BYTES))
+            data = json.loads(read_text_lenient(repo_path / rel_dir / "package.json"))
         except (json.JSONDecodeError, RecursionError):
             continue
         name = data.get("name") if isinstance(data, dict) else None
@@ -5202,7 +5196,7 @@ def _strip_jsonc(text: str) -> str:
 
 def _read_tsconfig(path: Path) -> dict | None:
     try:
-        data = json.loads(_strip_jsonc(read_text_lenient(path, max_bytes=MAX_SOURCE_FILE_BYTES)))
+        data = json.loads(_strip_jsonc(read_text_lenient(path)))
     except ValueError:
         return None
     return data if isinstance(data, dict) else None
@@ -5393,7 +5387,7 @@ def _resolve_js_workspace_import(
     subpath = spec[len(name):].lstrip("/")
 
     try:
-        manifest = json.loads(read_text_lenient(package_dir / "package.json", max_bytes=MAX_SOURCE_FILE_BYTES))
+        manifest = json.loads(read_text_lenient(package_dir / "package.json"))
     except (json.JSONDecodeError, RecursionError):
         manifest = {}
     if not isinstance(manifest, dict):
@@ -5907,7 +5901,7 @@ def _csharp_blank_header_directives(source: bytes) -> bytes:
 
 def _read_and_parse(path: Path, parser: Parser, ts_language: Language) -> tuple[bytes, Tree]:
     parser.language = ts_language
-    source = _read_bytes_bounded(path, MAX_SOURCE_FILE_BYTES)
+    source = _read_bytes_bounded(path)
 
     if path.suffix == ".cs":
         source = _csharp_blank_header_directives(source)
@@ -6309,7 +6303,6 @@ def _add_php_implicit_edges(repo_path: Path, modules: list[dict], php_psr4_map: 
                 repo_path / module["path"],
                 encoding="utf-8",
                 errors="ignore",
-                max_bytes=MAX_SOURCE_FILE_BYTES,
             )
         except OSError:
             continue
@@ -6522,8 +6515,6 @@ def _add_ruby_constant_edges(repo_path: Path, modules: list[dict]) -> None:
     for module in ruby_modules:
         file_path = repo_path / module["path"]
         try:
-            if file_path.stat().st_size > MAX_SOURCE_FILE_BYTES:
-                continue
             defs, refs, autoloads = _ruby_constant_facts(_read_bytes_bounded(file_path), parser)
         except OSError:
             continue
@@ -6745,8 +6736,6 @@ def _add_swift_type_edges(repo_path: Path, modules: list[dict], swift_target_fil
             continue
         try:
             file_path = repo_path / rel
-            if file_path.stat().st_size > MAX_SOURCE_FILE_BYTES:
-                continue
             data = file_path.read_bytes()
             tree_root = parser.parse(data).root_node
             facts[rel] = _swift_type_facts(tree_root, data)
@@ -6760,18 +6749,6 @@ def _add_swift_type_edges(repo_path: Path, modules: list[dict], swift_target_fil
             member_owners.setdefault(target, {}).setdefault(name, set()).add(rel)
         for key in nested_facts[rel][0]:
             nested_owners.setdefault(target, {}).setdefault(key, set()).add(rel)
-    # A file too large to parse never becomes a module, but it is still part of its target: its type names are read from
-    # the text so a same-named type in another file is not mistaken for the only owner of that name.
-    for rel, target in target_of.items():
-        if rel in facts:
-            continue
-        try:
-            file_path = repo_path / rel
-            if file_path.stat().st_size > MAX_SOURCE_FILE_BYTES:
-                for name in _SWIFT_TYPE_DECLARATION.findall(file_path.read_text(encoding="utf-8", errors="ignore")):
-                    owners.setdefault(target, {}).setdefault(name, set()).add(rel)
-        except OSError:
-            continue
     for module in swift_modules:
         rel = module["path"]
         entry = facts.get(rel)
@@ -6968,7 +6945,6 @@ def _add_c_include_edges(repo_path: Path, modules: list[dict]) -> None:
                 repo_path / includer,
                 encoding="utf-8",
                 errors="ignore",
-                max_bytes=MAX_SOURCE_FILE_BYTES,
             )
         except OSError:
             continue
@@ -7063,7 +7039,7 @@ def _config_file_hashes(repo_path: Path) -> dict[str, list]:
     hashes: dict[str, str] = {}
     for rel_path in sorted(found):
         try:
-            data = read_bytes_or_none(repo_path / rel_path, max_bytes=MAX_SOURCE_FILE_BYTES)
+            data = read_bytes_or_none(repo_path / rel_path)
             if data is None:
                 continue
             hashes[rel_path] = hashlib.blake2b(data, digest_size=8).hexdigest()
@@ -7242,7 +7218,6 @@ def build_module_graph(
     # package -> top-level type name -> declaring files, for same-package references (no import needed).
     java_package_types: dict[str, dict[str, list[Path]]] = {}
     java_root_sizes: dict[Path, int] = {}  # files per source root: the larger set is the primary one on a tie
-    oversized_paths: set[Path] = set()
     # Every .java file's (source, Tree) used to be kept alive here for the
     # main loop below to reuse, parsing each file once per scan instead of
     # twice - real, but the wrong trade for a hosted worker: it means every
@@ -7263,21 +7238,14 @@ def build_module_graph(
         if path.suffix != ".java":
             continue
         try:
-            if path.stat().st_size > MAX_SOURCE_FILE_BYTES:
-                oversized_paths.add(path)
-                unparseable.append({"path": _rel(repo_path, path), "reason": "file exceeds size limit"})
-                continue
             pre_source = _read_bytes_bounded(path)
         except OSError as exc:
             # A per-file OSError here (permission denied, a race with the
             # file being removed mid-scan, or - the real, reported trigger -
             # a path exceeding Windows' legacy MAX_PATH limit) used to
             # propagate uncaught and crash the entire scan on one
-            # unreadable file, unlike every other per-file failure class in
-            # this function (size limit, missing grammar), which already
-            # degrades to an unparseable-files entry instead.
-            if isinstance(exc, FileTooLargeError):
-                oversized_paths.add(path)
+            # unreadable file, unlike missing-grammar cases elsewhere in
+            # this function, which degrade to an unparseable-files entry.
             unparseable.append({"path": _rel(repo_path, path), "reason": _source_read_error_reason(exc)})
             continue
         tree = pre_parser.parse(pre_source)
@@ -7311,15 +7279,9 @@ def build_module_graph(
         if path.suffix not in (".kt", ".kts"):
             continue
         try:
-            if path.stat().st_size > MAX_SOURCE_FILE_BYTES:
-                oversized_paths.add(path)
-                unparseable.append({"path": _rel(repo_path, path), "reason": "file exceeds size limit"})
-                continue
             pre_source = _read_bytes_bounded(path)
         except OSError as exc:
             # Same reasoning as the Java pre-pass above.
-            if isinstance(exc, FileTooLargeError):
-                oversized_paths.add(path)
             unparseable.append({"path": _rel(repo_path, path), "reason": _source_read_error_reason(exc)})
             continue
         tree = kotlin_pre_parser.parse(pre_source)
@@ -7352,17 +7314,11 @@ def build_module_graph(
         if path.suffix != ".cs":
             continue
         try:
-            if path.stat().st_size > MAX_SOURCE_FILE_BYTES:
-                oversized_paths.add(path)
-                unparseable.append({"path": _rel(repo_path, path), "reason": "file exceeds size limit"})
-                continue
             pre_source = _csharp_blank_header_directives(path.read_bytes())
         except OSError as exc:
             # Same reasoning as the Java pre-pass above. Not added to
             # csharp_source_paths below - _load_csharp_implicit_usings only
             # needs paths it can actually read.
-            if isinstance(exc, FileTooLargeError):
-                oversized_paths.add(path)
             unparseable.append({"path": _rel(repo_path, path), "reason": _source_read_error_reason(exc)})
             continue
         csharp_source_paths.append(path)
@@ -7437,14 +7393,7 @@ def build_module_graph(
             continue
 
         language_name, ts_language = language_info
-        if path in oversized_paths:
-            continue
         try:
-            if path.stat().st_size > MAX_SOURCE_FILE_BYTES:
-                oversized_paths.add(path)
-                unparseable.append({"path": rel_path, "reason": "file exceeds size limit"})
-                continue
-
             if language_name in ("java", "kotlin", "csharp", "swift"):
                 # Re-parsed here rather than reusing a tree the pre-pass above
                 # held onto - see that pre-pass's own comment (audit finding
@@ -7472,8 +7421,6 @@ def build_module_graph(
             # OSError (permission denied, a mid-scan race, or a path
             # exceeding Windows' legacy MAX_PATH limit) must degrade to an
             # unparseable-files entry, not crash the whole scan.
-            if isinstance(exc, FileTooLargeError):
-                oversized_paths.add(path)
             unparseable.append({"path": rel_path, "reason": _source_read_error_reason(exc)})
             continue
 
@@ -7731,8 +7678,6 @@ def _add_kotlin_name_edges(repo_path: Path, modules: list[dict]) -> None:
         rel = module["path"]
         try:
             file_path = repo_path / rel
-            if file_path.stat().st_size > MAX_SOURCE_FILE_BYTES:
-                continue
             data = file_path.read_bytes()
         except OSError:
             continue

@@ -264,9 +264,9 @@ module_paths = {module.get("path") for module in modules}
 unparseable = repository.get("unparseable_files") or []
 unparseable_paths = {item.get("path") for item in unparseable if isinstance(item, dict)}
 unreadable = repository.get("unreadable_files") or []
-# A successful exit alone can hide an accidental blanket skip. Require both
-# ordinary files to reach the module graph and deliberately hostile source
-# files to be represented there or explicitly reported as unparseable.
+# A successful exit alone can hide an accidental blanket skip. Require the
+# large and ordinary source files to reach the module graph; malformed and
+# inaccessible files still need explicit skip evidence.
 expected_paths = {
     "src/large-line.py",
     "src/invalid-utf8.py",
@@ -285,20 +285,12 @@ expected_paths = {
 }
 missing = expected_paths - (module_paths | unparseable_paths)
 assert not missing, f"hostile source files vanished from scan evidence: {sorted(missing)!r}"
-assert "src/large-line.py" in unparseable_paths, "oversized source file was not explicitly skipped"
-large_line_result = next(
-    item for item in unparseable
-    if isinstance(item, dict) and item.get("path") == "src/large-line.py"
-)
-assert "size limit" in large_line_result.get("reason", ""), large_line_result
+assert "src/large-line.py" in module_paths, "large source file was excluded from analysis"
 assert "src/crlf.py" in module_paths, "ordinary source file was not analyzed"
 assert "src/many-calls.py" in module_paths, "high-call-count source file was not analyzed"
-oversized_manifest = next(
-    (item for item in unreadable if item.get("path") == "package.json"),
-    None,
+assert not any(item.get("path") == "package.json" for item in unreadable), (
+    "large repository manifest should be read without a per-file size cap"
 )
-assert oversized_manifest is not None, "oversized repository manifest was not reported as skipped"
-assert "read limit" in oversized_manifest.get("reason", ""), oversized_manifest
 for reason in validation_skips:
     print("VALIDATION SKIPPED:", reason)
 '''

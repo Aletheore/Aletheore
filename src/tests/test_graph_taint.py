@@ -5988,6 +5988,7 @@ def test_c_cpp_graph_taint_requires_html_header_before_separate_body_output(
         ('{puts}("Content-Type: text/html\\r\\n\\r\\n");', True),
         ('{fputs}("Content-Type: text/html\\r\\n\\r\\n", stdout);', True),
         ('{fputs}("Content-Type: text/html\\r\\n\\r\\n", stderr);', False),
+        ('{puts}("Content-Type: text/plain\\r\\nX-Note: text/html\\r\\n\\r\\n");', False),
     ],
 )
 def test_c_cpp_graph_xss_tracks_only_response_header_writers(

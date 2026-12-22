@@ -192,20 +192,16 @@ def test_search_ast_pattern_typescript_covers_both_ts_and_tsx_grammars(tmp_path)
     assert matched_files == {"plain.ts", "component.tsx"}
 
 
-def test_search_ast_pattern_skips_a_file_over_the_size_cap(tmp_path):
-    # Real MAX_SOURCE_FILE_BYTES (2MB), not a monkeypatched constant - the
-    # actual parse-and-query work now runs inside a subprocess (see
-    # ast_pattern.py's module docstring), which does its own fresh import
-    # and never sees a patch applied to this test's own process.
-    from aletheore.scanner.graph import MAX_SOURCE_FILE_BYTES
-
+def test_search_ast_pattern_matches_in_a_file_above_old_size_cap(tmp_path):
     (tmp_path / "app.py").write_text(
-        "def f():\n    pass\n" + ("# padding\n" * (MAX_SOURCE_FILE_BYTES // 10))
+        "def large_file_match():\n    pass\n" + ("#" * (2 * 1024 * 1024))
     )
 
     result = search_ast_pattern(tmp_path, "python", "(function_definition) @f")
 
-    assert result["matches"] == []
+    assert [match["captures"]["f"][0]["text"] for match in result["matches"]] == [
+        "def large_file_match():\n    pass"
+    ]
 
 
 @pytest.mark.skipif(

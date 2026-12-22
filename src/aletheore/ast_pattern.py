@@ -91,7 +91,6 @@ from tree_sitter import Parser, Query, QueryCursor, QueryError
 
 from aletheore.scanner.graph import (
     LANGUAGE_BY_EXTENSION,
-    MAX_SOURCE_FILE_BYTES,
     _iter_source_files,
     _read_and_parse,
 )
@@ -195,8 +194,6 @@ def _search_file_batch(
         if ts_language is None:
             continue
         try:
-            if path.stat().st_size > MAX_SOURCE_FILE_BYTES:
-                continue
             _, tree = _read_and_parse(path, parser, ts_language)
         except OSError:
             # See search_ast_pattern's own history: a file vanishing or

@@ -3,9 +3,7 @@ from pathlib import Path
 import pytest
 
 from aletheore.scanner.graph import (
-    MAX_SOURCE_FILE_BYTES,
     PY_LANGUAGE,
-    FileTooLargeError,
     _is_public_symbol,
     _read_and_parse,
     build_module_graph,
@@ -15,26 +13,27 @@ from conftest import symbol_names
 from tests.symlinks import symlink_or_skip
 
 
-def test_build_module_graph_records_oversized_source_without_parsing(tmp_path):
+def test_build_module_graph_parses_source_above_old_size_cap(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
-    (repo / "large.py").write_bytes(b"x = 1\n" + b"#" * MAX_SOURCE_FILE_BYTES)
+    source = b"def large_file_finding():\n    return 7\n" + b"#" * (2 * 1024 * 1024)
+    (repo / "large.py").write_bytes(source)
 
     modules, _graph, unparseable = build_module_graph(repo)
 
-    assert modules == []
-    assert unparseable == [{"path": "large.py", "reason": "file exceeds size limit"}]
+    assert [module["path"] for module in modules] == ["large.py"]
+    assert unparseable == []
 
 
-def test_parser_read_boundary_rejects_a_file_over_limit(tmp_path):
-    # The module graph checks stat() before reading, but an untrusted file can
-    # grow after that check. The actual parser boundary must enforce the same
-    # budget while reading, even when called directly.
-    path = tmp_path / "growing.py"
-    path.write_bytes(b"x" * (MAX_SOURCE_FILE_BYTES + 1))
+def test_parser_reads_a_file_above_old_size_cap(tmp_path):
+    path = tmp_path / "large.py"
+    expected = b"def parsed_large_file():\n    return 1\n" + b"#" * (2 * 1024 * 1024)
+    path.write_bytes(expected)
 
-    with pytest.raises(FileTooLargeError, match="read limit"):
-        _read_and_parse(path, Parser(), PY_LANGUAGE)
+    source, tree = _read_and_parse(path, Parser(), PY_LANGUAGE)
+
+    assert source == expected
+    assert tree.root_node.has_error is False
 
 
 def test_build_module_graph_walks_the_repo_tree_only_once(tmp_path, monkeypatch):
@@ -1259,8 +1258,6 @@ def test_exact_case_check_falls_back_to_a_live_listing_when_the_cache_key_did_no
     # an add. On a coarse-granularity filesystem it sometimes doesn't within the same tick - simulated
     # here by forcing stat() to keep reporting the pre-add mtime even after a new file lands, so the
     # lru_cache would reuse the stale listing without the live os.listdir fallback this test covers.
-    import os
-
     import aletheore.scanner.graph as graph
 
     repo = tmp_path / "repo"
