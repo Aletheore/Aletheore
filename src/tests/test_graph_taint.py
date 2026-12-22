@@ -13,7 +13,7 @@ from aletheore.static_analysis.graph_taint import find_python_graph_sql_candidat
 from aletheore.static_analysis.graph_taint_javascript import find_javascript_graph_sql_candidates, _js_functions, _js_ssrf_sink
 from aletheore.static_analysis.graph_taint_java import find_java_graph_sql_candidates, _java_standard_collection_kind
 from aletheore.static_analysis.graph_taint_csharp import find_csharp_graph_sql_candidates
-from aletheore.static_analysis.graph_taint_go import find_go_graph_sql_candidates
+from aletheore.static_analysis.graph_taint_go import find_go_graph_sql_candidates, _go_functions
 from aletheore.static_analysis.graph_taint_php import find_php_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_ruby import find_ruby_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_rust import find_rust_graph_sql_candidates
@@ -3502,6 +3502,25 @@ def _go_repo(tmp_path: Path, handler: str, helper: str) -> Path:
     (tmp_path / "db").mkdir()
     (tmp_path / "db" / "db.go").write_text("package db\n" + helper, encoding="utf-8")
     return tmp_path
+
+
+def test_go_graph_taint_keeps_clean_functions_when_sibling_has_parse_errors(tmp_path):
+    (tmp_path / "partial.go").write_text(
+        "package sample\n"
+        "func Clean() { query := \"select 1\"; _ = query }\n"
+        "func NewPointerSyntax() { value := new(0); _ = value }\n",
+        encoding="utf-8",
+    )
+
+    functions, skipped = _go_functions(tmp_path)
+
+    assert any(function.name == "Clean" for items in functions.values() for function in items)
+    assert not any(function.name == "NewPointerSyntax" for items in functions.values() for function in items)
+    assert skipped == [{
+        "path": "partial.go",
+        "line": 3,
+        "reason": "Go function did not parse cleanly for graph-taint analysis",
+    }]
 
 
 def test_go_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):

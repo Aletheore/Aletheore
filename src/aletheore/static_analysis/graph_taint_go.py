@@ -97,9 +97,6 @@ def _go_functions(repo_path: Path):
             skipped.append({"path": relative, "reason": "Go file was unreadable"})
             continue
         tree = parser.parse(source)
-        if tree.root_node.has_error:
-            skipped.append({"path": relative, "reason": "Go file did not parse cleanly for graph-taint analysis"})
-            continue
         if sum(1 for _ in _walk(tree.root_node)) > _MAX_AST_NODES_PER_FILE:
             skipped.append({"path": relative, "reason": f"Go AST exceeded its {_MAX_AST_NODES_PER_FILE}-node graph-taint limit"})
             continue
@@ -110,6 +107,8 @@ def _go_functions(repo_path: Path):
         package_names = package_scopes.setdefault(package_key, set())
         for declaration in tree.root_node.named_children:
             if declaration.type == "function_declaration":
+                if declaration.has_error:
+                    continue
                 declared = declaration.child_by_field_name("name")
                 if declared is not None:
                     package_names.add(_text(source, declared))
@@ -138,6 +137,13 @@ def _go_functions(repo_path: Path):
                                 package_names.add("panic")
         for node in _walk(tree.root_node):
             if node.type not in _GO_FUNCTIONS:
+                continue
+            if node.has_error:
+                skipped.append({
+                    "path": relative,
+                    "line": node.start_point[0] + 1,
+                    "reason": "Go function did not parse cleanly for graph-taint analysis",
+                })
                 continue
             body = node.child_by_field_name("body")
             scoped = tuple(_walk(body)) if body is not None else ()
