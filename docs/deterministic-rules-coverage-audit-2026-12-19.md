@@ -4612,8 +4612,9 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   proof are removed from these native candidates. A local request parameter
   concatenated into SQL is detected; prepared SQL remains quiet. Mismatched map
   keys and list indexes after removal stay quiet, including when the same
-  collection mutators also appear as graph call-effect events.
-- The focused collection and parameter-map regressions passed (**3 passed**).
+  collection mutators also appear as graph call-effect events. Matching tainted
+  map keys and list indexes are also confirmed to reach the SQL sink.
+- The focused collection and parameter-map regressions passed (**5 passed**).
   The complete native graph-taint, returned-source, and dataflow-edge suites
-  passed (**658 passed**); Ruff and `git diff --check` passed. This is fixture
+  passed (**660 passed**); Ruff and `git diff --check` passed. This is fixture
   evidence for the native graph candidate layer, not held-out precision data.
