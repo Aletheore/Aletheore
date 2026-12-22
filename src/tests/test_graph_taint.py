@@ -1862,6 +1862,69 @@ def test_java_graph_taint_follows_tainted_collection_lookup(tmp_path, collection
     assert finding["path"] == "Controller.java"
 
 
+def test_java_graph_taint_keeps_composite_collection_lookup_and_request_flow(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { static java.sql.Statement stmt; '
+        'void handler(javax.servlet.http.HttpServletRequest request) { '
+        'java.util.ArrayList<String> values = new java.util.ArrayList<>(); values.add("safe"); '
+        'String item = values.get(0) + request.getParameter("extra"); '
+        'stmt.execute("SELECT * FROM items WHERE id=" + item); } }\n', encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/items"}],
+    )
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "java-graph-route-sql-injection"]
+    assert finding["path"] == "Controller.java"
+
+
+@pytest.mark.parametrize("reset", [
+    'values = new java.util.HashMap<>();',
+    'values.clear();',
+])
+def test_java_graph_taint_resets_map_state_after_replacement_or_clear(tmp_path, reset):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { static java.sql.Statement stmt; '
+        'void handler(javax.servlet.http.HttpServletRequest request) { '
+        'java.util.HashMap<String, Object> values = new java.util.HashMap<>(); '
+        'values.put("id", request.getParameter("id")); '
+        f'{reset} String item = (String) values.get("id"); '
+        'stmt.execute("SELECT * FROM items WHERE id=" + item); } }\n', encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/items"}],
+    )
+
+    assert skipped == []
+    assert findings == []
+
+
+def test_java_graph_taint_does_not_assume_add_all_preserves_list_indexes(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { static java.sql.Statement stmt; '
+        'void handler(javax.servlet.http.HttpServletRequest request) { '
+        'java.util.ArrayList<String> values = new java.util.ArrayList<>(); values.add("safe"); '
+        'java.util.ArrayList<String> extra = new java.util.ArrayList<>(); '
+        'extra.add(request.getParameter("id")); values.addAll(extra); '
+        'String item = values.get(1); stmt.execute("SELECT * FROM items WHERE id=" + item); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/items"}],
+    )
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "java-graph-route-sql-injection"]
+    assert finding["path"] == "Controller.java"
+
+
 def test_java_graph_taint_keeps_local_request_parameterized_sql_quiet(tmp_path):
     (tmp_path / "Controller.java").write_text(
         'class Controller { static java.sql.Connection connection; '

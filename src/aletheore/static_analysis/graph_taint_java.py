@@ -327,10 +327,19 @@ def _java_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
                     else:
                         maps[path][key] = _java_flows(fx, arguments[1], function.source, tainted)
                     continue
+                if path in maps:
+                    collection_calls_seen.add(call.start_byte)
+                    if call_name == "clear":
+                        maps[path] = {}
+                    elif call_name not in {"get", "containsKey", "containsValue", "size", "isEmpty"}:
+                        maps.pop(path, None)
+                    continue
                 if path in lists:
                     collection_calls_seen.add(call.start_byte)
                     items = lists[path]
-                    if call_name == "add" and len(arguments) == 1:
+                    if call_name == "clear":
+                        lists[path] = []
+                    elif call_name == "add" and len(arguments) == 1:
                         items.append(_java_flows(fx, arguments[0], function.source, tainted))
                     elif call_name in {"add", "set"} and len(arguments) == 2:
                         index = _java_int_literal(arguments[0], function.source)
@@ -348,6 +357,8 @@ def _java_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
                             lists.pop(path, None)
                         else:
                             items.pop(index)
+                    elif call_name not in {"get", "size", "isEmpty", "contains", "indexOf", "lastIndexOf"}:
+                        lists.pop(path, None)
                     continue
             fx_event(declaration, tainted, fx)
             continue
@@ -395,13 +406,23 @@ def _java_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
                     maps.pop(path, None)
                 else:
                     maps[path][key] = _java_flows(fx, arguments[1], function.source, tainted)
-            elif path in lists:
+            elif path in maps and call_name == "clear":
                 collection_calls_seen.add(call.start_byte)
                 handled_collection_call = True
+                maps[path] = {}
+            elif path in lists:
                 items = lists[path]
-                if call_name == "add" and len(arguments) == 1:
+                if call_name == "clear":
+                    collection_calls_seen.add(call.start_byte)
+                    handled_collection_call = True
+                    lists[path] = []
+                elif call_name == "add" and len(arguments) == 1:
+                    collection_calls_seen.add(call.start_byte)
+                    handled_collection_call = True
                     items.append(_java_flows(fx, arguments[0], function.source, tainted))
                 elif call_name in {"add", "set"} and len(arguments) == 2:
+                    collection_calls_seen.add(call.start_byte)
+                    handled_collection_call = True
                     index = _java_int_literal(arguments[0], function.source)
                     if index is None or index < 0 or index > len(items) or call_name == "set" and index >= len(items):
                         lists.pop(path, None)
@@ -412,6 +433,8 @@ def _java_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
                         else:
                             items[index] = value_is_tainted
                 elif call_name == "remove" and len(arguments) == 1:
+                    collection_calls_seen.add(call.start_byte)
+                    handled_collection_call = True
                     index = _java_int_literal(arguments[0], function.source)
                     if index is None or index < 0 or index >= len(items):
                         lists.pop(path, None)
@@ -424,6 +447,26 @@ def _java_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
             left = item.child_by_field_name("left") if item.type == "assignment_expression" else item.child_by_field_name("name")
             if right is None or left is None:
                 continue
+            assigned_name = _text(function.source, left)
+            if assigned_name in kinds:
+                replacement_kind = None
+                if right.type == "object_creation_expression":
+                    created_type = right.child_by_field_name("type")
+                    if created_type is not None:
+                        replacement_kind = _java_collection_kind(_text(function.source, created_type))
+                if replacement_kind is None:
+                    kinds.pop(assigned_name, None)
+                    maps.pop(assigned_name, None)
+                    lists.pop(assigned_name, None)
+                else:
+                    kinds[assigned_name] = replacement_kind
+                    if replacement_kind == "map":
+                        maps[assigned_name] = {}
+                        lists.pop(assigned_name, None)
+                    else:
+                        lists[assigned_name] = []
+                        maps.pop(assigned_name, None)
+                    tainted.discard(assigned_name)
             collection_value = _java_collection_lookup(right, function.source, kinds, maps, lists)
             if collection_value is None:
                 continue

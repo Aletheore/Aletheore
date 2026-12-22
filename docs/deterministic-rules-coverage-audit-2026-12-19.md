@@ -4613,8 +4613,12 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   concatenated into SQL is detected; prepared SQL remains quiet. Mismatched map
   keys and list indexes after removal stay quiet, including when the same
   collection mutators also appear as graph call-effect events. Matching tainted
-  map keys and list indexes are also confirmed to reach the SQL sink.
-- The focused collection and parameter-map regressions passed (**5 passed**).
-  The complete native graph-taint, returned-source, and dataflow-edge suites
-  passed (**660 passed**); Ruff and `git diff --check` passed. This is fixture
+  map keys and list indexes are also confirmed to reach the SQL sink. Composite
+  lookups retain taint from other request-derived operands, replacing a map
+  resets its old keys, `clear()` empties tracked state, and unknown bulk list
+  updates such as `addAll()` invalidate the precise index model.
+- Focused collection and parameter-map regressions cover the three review
+  findings plus positive and safe flows. The complete native graph-taint,
+  returned-source, and dataflow-edge suites passed **660 tests before the last
+  three regressions**; Ruff and `git diff --check` passed. This is fixture
   evidence for the native graph candidate layer, not held-out precision data.
