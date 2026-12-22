@@ -235,6 +235,13 @@ def _java_references_collection(node, source: bytes, path: str) -> bool:
     return False
 
 
+# Calls that read a collection without changing what it holds. Views such as
+# iterator() or keySet() are left out because they can remove elements.
+_JAVA_COLLECTION_READS = frozenset({"size", "isEmpty", "toString", "equals", "hashCode", "stream", "forEach"})
+_JAVA_MAP_READS = _JAVA_COLLECTION_READS | {"get", "getOrDefault", "containsKey", "containsValue"}
+_JAVA_LIST_READS = _JAVA_COLLECTION_READS | {"get", "contains", "containsAll", "indexOf", "lastIndexOf"}
+
+
 def _java_reconcile_collection_call(
     path: str | None,
     call_name: str,
@@ -252,9 +259,9 @@ def _java_reconcile_collection_call(
     """
     for collection_path, kind in list(kinds.items()):
         allowed = (
-            {"get", "put", "containsKey", "containsValue", "size", "isEmpty"}
+            _JAVA_MAP_READS | {"put"}
             if kind == "map" else
-            {"get", "add", "remove", "set", "size", "isEmpty", "contains", "indexOf", "lastIndexOf"}
+            _JAVA_LIST_READS | {"add", "remove", "set"}
         )
         referenced = any(_contains_identifier(arg, source, {collection_path}) for arg in arguments)
         if referenced and (path != collection_path or call_name not in allowed):
@@ -331,7 +338,7 @@ def _java_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
                     collection_calls_seen.add(call.start_byte)
                     if call_name == "clear":
                         maps[path] = {}
-                    elif call_name not in {"get", "containsKey", "containsValue", "size", "isEmpty"}:
+                    elif call_name not in _JAVA_MAP_READS:
                         maps.pop(path, None)
                     continue
                 if path in lists:
@@ -357,7 +364,7 @@ def _java_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
                             lists.pop(path, None)
                         else:
                             items.pop(index)
-                    elif call_name not in {"get", "size", "isEmpty", "contains", "indexOf", "lastIndexOf"}:
+                    elif call_name not in _JAVA_LIST_READS:
                         lists.pop(path, None)
                     continue
             fx_event(declaration, tainted, fx)
