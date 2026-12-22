@@ -2244,7 +2244,7 @@ def test_parse_julia_manifest_pins_malformed_returns_empty(tmp_path):
     assert _parse_julia_manifest_pins(tmp_path) == []
 
 
-def test_parse_renv_lock_pins_reads_cran_and_skips_other_sources(tmp_path):
+def test_parse_renv_lock_pins_reads_cran_and_bioconductor_and_skips_other_sources(tmp_path):
     from aletheore.vulnerabilities import collect_pins
 
     (tmp_path / "renv.lock").write_text(
@@ -2261,6 +2261,13 @@ def test_parse_renv_lock_pins_reads_cran_and_skips_other_sources(tmp_path):
                     },
                     "mypkg": {"Package": "mypkg", "Version": "0.1.0", "Source": "GitHub", "RemoteUsername": "me"},
                     "localpkg": {"Package": "localpkg", "Version": "0.0.1", "Source": "Local"},
+                    "limma": {
+                        "Package": "limma",
+                        "Version": "3.58.1",
+                        "Source": "Bioconductor",
+                        "git_url": "https://git.bioconductor.org/packages/limma",
+                        "git_branch": "RELEASE_3_18",
+                    },
                     "BiocGenerics": {"Package": "BiocGenerics", "Version": "0.50.0", "Source": "Bioconductor"},
                     "internal": {"Package": "internal", "Version": "1.0.0", "Source": "Repository", "Repository": "MyRepo"},
                 },
@@ -2269,11 +2276,23 @@ def test_parse_renv_lock_pins_reads_cran_and_skips_other_sources(tmp_path):
     )
 
     pins, _, _ = collect_pins(tmp_path)
-    assert pins == [("R6", "2.5.1", "CRAN"), ("jsonlite", "1.8.8", "CRAN")]
+    assert pins == [
+        ("R6", "2.5.1", "CRAN"),
+        ("jsonlite", "1.8.8", "CRAN"),
+        ("limma", "3.58.1", "Bioconductor"),
+        ("BiocGenerics", "0.50.0", "Bioconductor"),
+    ]
 
 
 @pytest.mark.parametrize(
-    "content", ["not json {", "[]", '{"Packages": []}', '{"Packages": {"R6": "2.5.1"}}']
+    "content",
+    [
+        "not json {",
+        "[]",
+        '{"Packages": []}',
+        '{"Packages": {"R6": "2.5.1"}}',
+        '{"Packages": {"limma": {"Package": "limma", "Source": "Bioconductor"}}}',
+    ],
 )
 def test_parse_renv_lock_pins_malformed_returns_empty(tmp_path, content):
     from aletheore.vulnerabilities import _parse_renv_lock_pins

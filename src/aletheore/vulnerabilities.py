@@ -1353,12 +1353,12 @@ def _parse_julia_manifest_pins(repo_path: Path) -> list[tuple[str, str, str]]:
 
 
 def _parse_renv_lock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
-    """Read CRAN package pins from an R project's ``renv.lock``.
+    """Read CRAN and Bioconductor package pins from an R project's ``renv.lock``.
 
-    OSV.dev's ecosystem name for R packages from CRAN is ``"CRAN"``. Only
-    packages installed from the CRAN repository are returned: GitHub, local
-    and other remote sources have no CRAN version to look up, and
-    Bioconductor is a separate OSV ecosystem, so those are skipped for now.
+    OSV.dev's ecosystem names are ``"CRAN"`` for packages installed from the
+    CRAN repository and ``"Bioconductor"`` for packages whose ``Source`` is
+    ``"Bioconductor"``. GitHub, local and other remote sources have no
+    matching OSV version to look up, so they are skipped.
     """
     lock_file = repo_path / "renv.lock"
     if not lock_file.exists():
@@ -1375,18 +1375,23 @@ def _parse_renv_lock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     for package in packages.values():
         if not isinstance(package, dict):
             continue
+        source = package.get("Source")
+        if source == "Repository" and package.get("Repository") == "CRAN":
+            ecosystem = "CRAN"
+        elif source == "Bioconductor":
+            ecosystem = "Bioconductor"
+        else:
+            continue
         name = package.get("Package")
         version = package.get("Version")
         if (
-            package.get("Source") != "Repository"
-            or package.get("Repository") != "CRAN"
-            or not isinstance(name, str)
+            not isinstance(name, str)
             or not name
             or not isinstance(version, str)
             or not version
         ):
             continue
-        pin = (name, version, "CRAN")
+        pin = (name, version, ecosystem)
         if pin not in seen:
             seen.add(pin)
             pins.append(pin)
