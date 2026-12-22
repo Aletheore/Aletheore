@@ -1433,6 +1433,8 @@ CASES = [
     ("c-format-string-taint", "format-string/safe-read.c"),
     ("c-format-string-taint", "format-string/unsafe-read.cpp"),
     ("c-format-string-taint", "format-string/safe-read.cpp"),
+    ("c-format-string-taint", "format-string/unsafe-vformat.c"),
+    ("c-format-string-taint", "format-string/safe-vformat.cpp"),
     ("command-injection-java-taint-hint", "command-injection-flow/java.java"),
     ("command-injection-go-hint", "command-injection-flow/go.go"),
     ("command-injection-go-hint", "command-injection-flow/go-numeric-safe.go"),
