@@ -4587,3 +4587,16 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   cross-language guard-facts and graph-taint suites (**698 passed**). All five
   corresponding review threads were resolved after verification; all 60 PR
   review threads are currently resolved.
+
+### Helper-returned request values reaching route-local sinks (2026-12-22)
+
+- Native graph taint now inspects sinks in a route handler when its request
+  value arrives through a resolved helper return, even if the source and sink
+  are in different files while the sink stays in the handler file. The shared
+  call-path evidence follows direct and wrapped source-returning helpers.
+- Python, JavaScript/TypeScript, Go, C#, Java, Kotlin, PHP, Ruby, Rust, and
+  Swift route analyzers use the shared behavior. Positive local-sink regressions
+  cover Python, JavaScript, and Java, including a wrapped Java helper; a bound
+  SQL parameter control stays quiet. Existing cross-language graph-taint tests
+  remain in the verification set. This is graph-based candidate coverage, not
+  held-out precision evidence.

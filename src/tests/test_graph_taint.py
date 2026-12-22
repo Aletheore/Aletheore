@@ -57,6 +57,27 @@ def test_internal_graph_taint_follows_request_input_to_cross_file_dynamic_sql(tm
     assert finding["path"] == "db.py" and finding["line"] == 2
 
 
+def test_python_graph_taint_follows_helper_return_to_route_local_sql_sink(tmp_path):
+    (tmp_path / "app.py").write_text(
+        "from input_values import read_value\n"
+        'def handler(request):\n    item_id = read_value(request)\n'
+        '    cursor.execute("SELECT * FROM items WHERE id=" + item_id)\n', encoding="utf-8",
+    )
+    (tmp_path / "input_values.py").write_text(
+        'def read_value(request):\n    return request.args.get("id")\n', encoding="utf-8",
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path), _route(),
+    )
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "python-graph-cross-file-sql-injection"]
+    assert finding["flow_source"]["file"] == "input_values.py"
+    assert finding["flow_hops"] == [{"file": "app.py", "line": 3, "callee": "read_value"}]
+    assert finding["path"] == "app.py"
+
+
 def test_internal_graph_taint_analyzes_python_source_over_previous_byte_cap(tmp_path):
     repo = _repo(
         tmp_path,
@@ -698,6 +719,26 @@ def test_javascript_graph_taint_follows_request_input_to_cross_file_dynamic_sql(
     assert finding["rule_id"] == "javascript-graph-cross-file-sql-injection"
     assert finding["flow_source"] == {"file": "app.js", "line": 2}
     assert finding["path"] == "db.js" and finding["line"] == 1
+
+
+def test_javascript_graph_taint_follows_helper_return_to_route_local_sql_sink(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { readValue } = require("./db");\n'
+        'function handler(req) { const id = readValue(req); db.query("SELECT * FROM items WHERE id=" + id); }\n',
+        'function readValue(req) { return req.query.id; }\nmodule.exports = { readValue };\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/items"}],
+    )
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "javascript-graph-cross-file-sql-injection"]
+    assert finding["flow_source"]["file"] == "db.js"
+    assert finding["flow_hops"] == [{"file": "app.js", "line": 2, "callee": "readValue"}]
+    assert finding["path"] == "app.js"
 
 
 def test_javascript_graph_taint_recognizes_prisma_unsafe_raw_query_and_keeps_bound_values_quiet(tmp_path):
