@@ -1028,6 +1028,7 @@ CASES = [
     ("agent-instruction-hidden-content", "agent-instructions/safe/AGENTS.md"),
     ("python-none-and-literal-identity", "python-none-and-literal-identity.py"),
     ("python-text-read-no-encoding", "python-text-read-no-encoding.py"),
+    ("python-implicit-text-encoding", "python-text-read-no-encoding.py"),
     ("javascript-uncapped-parent-walk", "javascript-uncapped-parent-walk.js"),
     ("javascript-uncapped-parent-walk", "javascript-uncapped-parent-walk.ts"),
     ("go-uncapped-parent-walk", "go-uncapped-parent-walk.go"),

@@ -13,6 +13,8 @@ rules:
       varies and can make repository scans behave differently across hosts.
     patterns:
       - pattern: $PATH.read_text()
-      - metavariable-regex:
-          metavariable: $PATH
-          regex: '^[A-Za-z_][A-Za-z0-9_]*$'
+      # The broader python-implicit-text-encoding rule already owns direct
+      # pathlib constructors. Exclude those exact forms while retaining common
+      # compound receivers such as self.path, config.file, and paths[0].
+      - pattern-not: Path(...).read_text()
+      - pattern-not: pathlib.Path(...).read_text()
