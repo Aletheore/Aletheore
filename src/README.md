@@ -494,9 +494,12 @@ managed-audit token is saved - who it's logged in as and which plan that install
 
 Reports what Aletheore can find on this machine: the Python version, git, each agent CLI
 (`claude`, `opencode`, `codex`, `mistral-vibe`, `grok-build`, `gemini-cli`) and each optional scanner
-(the static-analysis scanners and their helpers), with the resolved path of what was
-found and an install hint for each missing scanner. It only locates executables: nothing is run, no
-network calls are made, and the exit code is always 0. `--json` prints the same report as JSON.
+(the static-analysis scanners and their helpers), plus the Ollama CLI used for the semantic search
+index. It shows the resolved path of each tool found and an install hint for missing scanners
+or Ollama. The semantic index check only locates the executable; it does not check the Ollama
+server or whether an embedding model is installed. `aletheore index` falls back to OpenAI when
+Ollama is unavailable. Nothing is run, no network calls are made, and the exit code is always 0.
+`--json` prints the same report as JSON, with Ollama in the separate `semantic_index` key.
 
 ### Crash reporting
 
