@@ -401,6 +401,13 @@ _CONFIRM_CALLS = frozenset(
         "getpass.getpass",
     }
 )
+_GUARD_DECORATOR_RE = re.compile(
+    r"(?i)(airlock|sandbox|guard|polic|permission|approv|confirm|secure|safe|allow|restrict|authori[sz]|human)"
+)
+# Agent setups that put a check in front of every tool call: LangChain agent
+# middleware, LangGraph interrupt_before, tool guardrails.
+_AGENT_GATE_KWARGS = frozenset({"interrupt_before", "interrupt_on", "tool_input_guardrails", "approval_func"})
+_ARGV_PARAM_RULE = "argv-param"  # internal: a parameter used as a whole argv
 _SHELL_PROGRAMS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish", "cmd", "powershell", "pwsh"})
 _EXIT_CALLS = frozenset({"sys.exit", "exit", "quit", "os._exit", "st.stop", "streamlit.stop", "abort", "flask.abort"})
 # Streamlit/Gradio controls: a sink under "if st.button(...)" runs only after a
@@ -517,7 +524,14 @@ def _const_str(node: ast.expr | None) -> str | None:
 
 
 def _with_field(taint: frozenset, key: str) -> frozenset:
-    return frozenset(replace(o, field=f"{o.field}.{key}") for o in taint)
+    # One level is enough to tell arguments["shell"] from arguments["command"];
+    # deeper paths (node = node["children"] in a loop) would only grow.
+    if len(taint) > _MAX_ORIGINS:
+        return taint
+    return frozenset(o if o.field else replace(o, field=f".{key}") for o in taint)
+
+
+_MAX_ORIGINS = 64
 
 
 def _splits_text(call: ast.expr) -> bool:
@@ -727,6 +741,7 @@ class PythonFileAnalyzer:
         self.class_bases: dict[str, list[str]] = {}
         self.class_llm_attrs: dict[str, set[str]] = {}
         self.class_approval: set[str] = set()
+        self.file_gated = False
         self.module_llm_names: set[str] = set()
         self.summaries: dict[str, FuncSummary] = {}
         self._in_progress: set[str] = set()
@@ -778,6 +793,7 @@ class PythonFileAnalyzer:
         visit_body(self.tree.body, "", None)
         self._mark_class_tools()
         self._mark_registered_tools()
+        self._mark_file_gate()
         self._collect_llm_objects()
 
     _SOURCE_HINT_ATTRS = frozenset(
@@ -877,6 +893,13 @@ class PythonFileAnalyzer:
             if isinstance(dec, ast.Call) and _call_requests_approval(dec):
                 info.approval = True
             target = dec.func if isinstance(dec, ast.Call) else dec
+            # @Airlock(sandbox=True), @requires_permission(...), @guarded:
+            # a wrapper that may check or sandbox the call.
+            dec_name = (_dotted(target) or "").split(".")[-1]
+            if _GUARD_DECORATOR_RE.search(dec_name) or (
+                isinstance(dec, ast.Call) and any(k.arg and "sandbox" in k.arg.lower() for k in dec.keywords)
+            ):
+                info.approval = True
             qualified = self.ctx.qualify(target) or ""
             parts, _ = _attr_chain(target)
             last = parts[-1] if parts else ""
@@ -915,6 +938,26 @@ class PythonFileAnalyzer:
                 for name in names:
                     info = self.functions[methods[name]]
                     info.is_tool, info.tool_reason = True, f"{name} of {cls}({simple})"
+
+    def _mark_file_gate(self) -> None:
+        """An agent in this file built with a per-tool-call check (middleware
+        named like a guard, interrupt_before, tool guardrails): its tools
+        are checked before they run, so none of this file's tools is
+        reported as unchecked."""
+        if not self.ctx.has_tool_framework:
+            return
+        for call in self._calls:
+            for kw in call.keywords:
+                if kw.arg in _AGENT_GATE_KWARGS and not _is_empty_const(kw.value):
+                    self.file_gated = True
+                if kw.arg == "middleware" and isinstance(kw.value, (ast.List, ast.Tuple)):
+                    text = ast.unparse(kw.value)
+                    if _GUARD_DECORATOR_RE.search(text) or "HumanInTheLoop" in text:
+                        self.file_gated = True
+        if self.file_gated:
+            for info in self.functions.values():
+                if info.is_tool:
+                    info.approval = True
 
     def _mark_registered_tools(self) -> None:
         """Tool(func=f), StructuredTool.from_function(f), FunctionTool(f),
@@ -1273,6 +1316,7 @@ class _FunctionPass:
         self.keyed: dict[str, dict[str, frozenset]] = {}
         self.dict_literals: dict[str, ast.Dict] = {}
         self.list_literals: dict[str, ast.List | ast.Tuple] = {}
+        self.argv_exprs: dict[str, ast.expr] = {}  # name -> list or list concatenation it was built from
         self.confirmed = False
         self.returns: set[Origin] = set()
         self.summary = FuncSummary()
@@ -1355,10 +1399,11 @@ class _FunctionPass:
             checked = self._tainted_names_in(key)
             if isinstance(value, ast.Subscript):
                 self._mark_checked(checked)  # TABLE[pid] raises on an unknown key
-        elif isinstance(value, (ast.Call, ast.Await, ast.UnaryOp, ast.Compare, ast.BoolOp)):
+        elif isinstance(value, (ast.Call, ast.Await)):
+            if self._is_check_call(value):
+                checked = self._guard_names(value, enclosing=False)
+        elif isinstance(value, (ast.UnaryOp, ast.Compare, ast.BoolOp)):
             checked = self._guard_names(value, enclosing=False)
-            if isinstance(value, (ast.Call, ast.Await)) and not self._is_check_call(value):
-                checked = set()
         elif isinstance(value, (ast.ListComp, ast.SetComp, ast.GeneratorExp)):
             # unknown = [t for t in wanted if t not in names]; if unknown: return
             conds = [c for comp in value.generators for c in comp.ifs]
@@ -1392,6 +1437,10 @@ class _FunctionPass:
                     self.list_literals[name] = value
                 elif not isinstance(target, ast.Subscript):
                     self.list_literals.pop(name, None)
+                if isinstance(value, (ast.List, ast.Tuple, ast.BinOp)):
+                    self.argv_exprs[name] = value
+                else:
+                    self.argv_exprs.pop(name, None)
                 if taint:
                     self.env[name] = taint
                     self.via[name] = self._via_of(value) + (line,)
@@ -1610,6 +1659,22 @@ class _FunctionPass:
             self.env = saved
 
     def _guard_names_inner(self, test: ast.expr, enclosing: bool, dispatch_ok: bool = True) -> set[str]:
+        memo: dict[int, frozenset] = {}
+        real_taint = self.taint
+
+        def taint(node: ast.expr) -> frozenset:
+            key = id(node)
+            if key not in memo:
+                memo[key] = real_taint(node)
+            return memo[key]
+
+        self.taint = taint  # type: ignore[method-assign]
+        try:
+            return self._guard_names_body(test, enclosing, dispatch_ok)
+        finally:
+            del self.taint
+
+    def _guard_names_body(self, test: ast.expr, enclosing: bool, dispatch_ok: bool = True) -> set[str]:
         """Tainted names whose content the test checks.
 
         Only operands that are tainted themselves count, so a test on a
@@ -1959,6 +2024,9 @@ class _FunctionPass:
                     if arg is None or i not in ext.summary.param_sinks:
                         continue
                     for rule, line, sink_name, confidence in ext.summary.param_sinks[i]:
+                        rule, confidence = self._resolve_argv_rule(rule, confidence, arg)
+                        if rule is None:
+                            continue
                         fake = ast.Call(func=call.func, args=[], keywords=[])
                         fake.lineno, fake.col_offset = call.lineno, call.col_offset
                         self._emit(rule, fake, f"{sink_name} in {ext.path} line {line}", arg, confidence)
@@ -1973,6 +2041,9 @@ class _FunctionPass:
             if arg is None or i not in summary.param_sinks:
                 continue
             for rule, line, sink_name, confidence in summary.param_sinks[i]:
+                rule, confidence = self._resolve_argv_rule(rule, confidence, arg)
+                if rule is None:
+                    continue
                 fake = ast.Call(func=call.func, args=[], keywords=[])
                 fake.lineno, fake.col_offset = call.lineno, call.col_offset
                 before = len(self.a.findings)
@@ -1999,33 +2070,8 @@ class _FunctionPass:
                 self._emit("llm-output-to-shell", call, f"{callee}(shell=True)", cmd)
             elif (payload := self._shell_c_payload(cmd)) is not None and self.taint(payload):
                 self._emit("llm-output-to-shell", call, f"{callee} (shell -c)", payload)
-            elif isinstance(cmd, (ast.List, ast.Tuple)) and cmd.elts:
-                # The model choosing the program is command execution; the
-                # model choosing later arguments is argument injection, which
-                # depends on the program, so it is only a hint.
-                first = cmd.elts[0]
-                if not isinstance(first, ast.Starred):
-                    if self.taint(first):
-                        self._emit("llm-output-to-shell", call, f"{callee} (program)", first)
-                    else:
-                        rest = ast.List(elts=list(cmd.elts[1:]), ctx=ast.Load())
-                        self._emit("llm-output-to-command-args", call, f"{callee} (arguments)", rest, "hint")
-            elif isinstance(cmd, ast.Name) and cmd.id in self.fixed_argv:
-                self._emit("llm-output-to-command-args", call, f"{callee} (arguments)", cmd, "hint")
-            elif (isinstance(cmd, ast.Call) and not _splits_text(cmd)) or (
-                isinstance(cmd, ast.Name) and cmd.id in self.argv_from_call
-            ):
-                # build_cmd(args) may put a fixed program first: we can't
-                # tell which position the model's value lands in.
-                self._emit("llm-output-to-command-args", call, f"{callee} (argv from a helper)", cmd, "hint")
-            elif isinstance(cmd, ast.BinOp) and isinstance(cmd.left, (ast.List, ast.Tuple)) and cmd.left.elts:
-                first = cmd.left.elts[0]
-                if self.taint(first):
-                    self._emit("llm-output-to-shell", call, f"{callee} (program)", first)
-                else:
-                    self._emit("llm-output-to-command-args", call, f"{callee} (arguments)", cmd, "hint")
             else:
-                self._emit("llm-output-to-shell", call, f"{callee} (argv)", cmd)
+                self._argv_sink(call, callee, cmd)
             return
         if callee in _EXEC_PROGRAM and args:
             payload = self._shell_c_payload(args[0] if isinstance(args[0], ast.Starred) else ast.List(elts=list(args), ctx=ast.Load()))
@@ -2033,14 +2079,8 @@ class _FunctionPass:
                 self._emit("llm-output-to-shell", call, f"{callee} (shell -c)", payload)
                 return
             first = args[0]
-            inner = first.value if isinstance(first, ast.Starred) else None
-            if inner is not None and (
-                (isinstance(inner, ast.Call) and not _splits_text(inner))
-                or (isinstance(inner, ast.Name) and (inner.id in self.argv_from_call or inner.id in self.fixed_argv))
-            ):
-                self._emit("llm-output-to-command-args", call, f"{callee} (argv from a helper)", inner, "hint")
-            else:
-                self._emit("llm-output-to-shell", call, callee, inner if inner is not None else first)
+            argv = first if isinstance(first, ast.Starred) else ast.List(elts=list(args), ctx=ast.Load())
+            self._argv_sink(call, callee, argv)
             return
         if isinstance(call.func, ast.Attribute) and call.func.attr == "exec_command" and args and "paramiko" in self.a.ctx.imported_roots:
             self._emit("llm-output-to-shell", call, "paramiko exec_command", args[0])
@@ -2128,6 +2168,80 @@ class _FunctionPass:
         if not isinstance(container, (ast.Name, ast.Attribute)) or self.taint(container):
             return False
         return bool(self.taint(key))
+
+    def _argv_role(self, argv: ast.expr, _depth: int = 0) -> str:
+        """Where the model's value sits in an argv: "program" (it picks what
+        runs), "args" (arguments of a fixed program), "unknown" (built by a
+        helper or passed in), or "" (no model value)."""
+        if isinstance(argv, ast.Starred):
+            argv = argv.value
+        if not self.taint(argv):
+            return ""
+        if isinstance(argv, (ast.List, ast.Tuple)):
+            if not argv.elts:
+                return ""
+            first = argv.elts[0]
+            if isinstance(first, ast.Starred):
+                return self._argv_role(first.value) or "args"
+            return "program" if self.taint(first) else "args"
+        if isinstance(argv, ast.BinOp) and isinstance(argv.op, ast.Add):
+            left = self._argv_role(argv.left, _depth + 1)
+            if left == "program":
+                return "program"
+            if isinstance(argv.left, (ast.List, ast.Tuple)) or (isinstance(argv.left, ast.Name) and argv.left.id in self.fixed_argv):
+                return "args"
+            return left or "unknown"
+        if isinstance(argv, ast.Name):
+            built = self.argv_exprs.get(argv.id)
+            if isinstance(built, ast.BinOp) and _depth < 8:
+                return self._argv_role(built, _depth + 1) or "args"
+            if argv.id in self.list_literals:
+                literal = self.list_literals[argv.id]
+                if literal.elts and not isinstance(literal.elts[0], ast.Starred):
+                    return "program" if self.taint(literal.elts[0]) else "args"
+            if argv.id in self.fixed_argv:
+                return "args"
+            if argv.id in self.argv_from_call:
+                return "unknown"
+            taint = self.env.get(argv.id, _EMPTY)
+            if taint and all(o.kind == "param" for o in taint):
+                return "unknown"  # a parameter: the caller decides
+            return "program"
+        if isinstance(argv, ast.Call):
+            return "program" if _splits_text(argv) else "unknown"
+        if isinstance(argv, (ast.BoolOp, ast.IfExp)):
+            parts = argv.values if isinstance(argv, ast.BoolOp) else [argv.body, argv.orelse]
+            roles = {self._argv_role(p, _depth + 1) for p in parts} - {""}
+            if "program" in roles:
+                return "program"
+            return "args" if roles == {"args"} else "unknown"
+        return "program"
+
+    def _resolve_argv_rule(self, rule: str, confidence: str, arg: ast.expr) -> tuple[str | None, str]:
+        if rule != _ARGV_PARAM_RULE:
+            return rule, confidence
+        role = self._argv_role(arg)
+        if role == "program":
+            return "llm-output-to-shell", confidence
+        if role in {"args", "unknown"}:
+            if self.mode == "summary" and role == "unknown":
+                return _ARGV_PARAM_RULE, confidence
+            return "llm-output-to-command-args", "hint"
+        return None, confidence
+
+    def _argv_sink(self, call: ast.Call, callee: str, argv: ast.expr) -> None:
+        role = self._argv_role(argv)
+        if role == "program":
+            self._emit("llm-output-to-shell", call, f"{callee} (program)", argv)
+        elif role == "args":
+            self._emit("llm-output-to-command-args", call, f"{callee} (arguments)", argv, "hint")
+        elif role == "unknown":
+            bare = argv.value if isinstance(argv, ast.Starred) else argv
+            if self.mode == "summary" and isinstance(bare, ast.Name) and bare.id in self.info.params and bare.id not in self.argv_exprs:
+                # Decided at the call site, where the argv's shape is known.
+                self._emit(_ARGV_PARAM_RULE, call, f"{callee} (argv)", argv)
+            else:
+                self._emit("llm-output-to-command-args", call, f"{callee} (argv from a helper)", argv, "hint")
 
     def _shell_c_payload(self, argv: ast.expr | None) -> ast.expr | None:
         """["bash", "-c", cmd] / [shell_path, "/c", cmd]: the element after the

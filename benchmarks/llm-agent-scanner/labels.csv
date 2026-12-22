@@ -1,0 +1,127 @@
+set,repo,path,line,rule,source,label,reason
+B,MiiKiyoshi/mcp-tmux-injector,mcp_tmux_injector/server.py,309,llm-output-to-shell,tool_arg,wrong,"argv built by a helper puts tmux first; the model value is an argument, not the program"
+B,MiiKiyoshi/mcp-tmux-injector,mcp_tmux_injector/server.py,311,llm-output-to-shell,tool_arg,wrong,"argv built by a helper puts tmux first; the model value is an argument, not the program"
+B,MiiKiyoshi/mcp-tmux-injector,mcp_tmux_injector/server.py,313,llm-output-to-shell,tool_arg,wrong,"argv built by a helper puts tmux first; the model value is an argument, not the program"
+B,MiiKiyoshi/mcp-tmux-injector,mcp_tmux_injector/server.py,449,llm-output-to-shell,tool_arg,wrong,"argv built by a helper puts tmux first; the model value is an argument, not the program"
+B,MiiKiyoshi/mcp-tmux-injector,mcp_tmux_injector/server.py,456,llm-output-to-shell,tool_arg,wrong,"argv built by a helper puts tmux first; the model value is an argument, not the program"
+B,MiiKiyoshi/mcp-tmux-injector,mcp_tmux_injector/server.py,459,llm-output-to-shell,tool_arg,wrong,"argv built by a helper puts tmux first; the model value is an argument, not the program"
+B,MiiKiyoshi/mcp-tmux-injector,mcp_tmux_injector/server.py,495,llm-output-to-shell,tool_arg,wrong,"argv built by a helper puts tmux first; the model value is an argument, not the program"
+B,MiiKiyoshi/mcp-tmux-injector,mcp_tmux_injector/server.py,497,llm-output-to-shell,tool_arg,wrong,"argv built by a helper puts tmux first; the model value is an argument, not the program"
+B,MiiKiyoshi/mcp-tmux-injector,mcp_tmux_injector/server.py,498,llm-output-to-shell,tool_arg,wrong,"argv built by a helper puts tmux first; the model value is an argument, not the program"
+B,MiiKiyoshi/mcp-tmux-injector,mcp_tmux_injector/server.py,517,llm-output-to-shell,tool_arg,wrong,"argv built by a helper puts tmux first; the model value is an argument, not the program"
+B,MiiKiyoshi/mcp-tmux-injector,mcp_tmux_injector/server.py,519,llm-output-to-shell,tool_arg,wrong,"argv built by a helper puts tmux first; the model value is an argument, not the program"
+B,MiiKiyoshi/mcp-tmux-injector,mcp_tmux_injector/server.py,768,llm-output-to-shell,tool_arg,wrong,"argv built by a helper puts tmux first; the model value is an argument, not the program"
+B,MiiKiyoshi/mcp-tmux-injector,mcp_tmux_injector/server.py,816,llm-output-to-shell,tool_arg,wrong,"argv built by a helper puts tmux first; the model value is an argument, not the program"
+B,MiiKiyoshi/mcp-tmux-injector,mcp_tmux_injector/server.py,833,llm-output-to-shell,tool_arg,wrong,"argv built by a helper puts tmux first; the model value is an argument, not the program"
+B,MiiKiyoshi/mcp-tmux-injector,mcp_tmux_injector/server.py,864,llm-output-to-shell,tool_arg,wrong,"argv built by a helper puts tmux first; the model value is an argument, not the program"
+B,MiiKiyoshi/mcp-tmux-injector,mcp_tmux_injector/server.py,889,llm-output-to-shell,tool_arg,wrong,"argv built by a helper puts tmux first; the model value is an argument, not the program"
+B,MiiKiyoshi/mcp-tmux-injector,mcp_tmux_injector/server.py,908,llm-output-to-shell,tool_arg,wrong,"argv built by a helper puts tmux first; the model value is an argument, not the program"
+B,MiiKiyoshi/mcp-tmux-injector,mcp_tmux_injector/server.py,910,llm-output-to-shell,tool_arg,wrong,"argv built by a helper puts tmux first; the model value is an argument, not the program"
+B,MiiKiyoshi/mcp-tmux-injector,mcp_tmux_injector/server.py,919,llm-output-to-shell,tool_arg,wrong,"argv built by a helper puts tmux first; the model value is an argument, not the program"
+B,MiiKiyoshi/mcp-tmux-injector,mcp_tmux_injector/server.py,936,llm-output-to-shell,tool_arg,wrong,"argv built by a helper puts tmux first; the model value is an argument, not the program"
+B,MiiKiyoshi/mcp-tmux-injector,mcp_tmux_injector/server.py,937,llm-output-to-shell,tool_arg,wrong,"argv built by a helper puts tmux first; the model value is an argument, not the program"
+B,MiiKiyoshi/mcp-tmux-injector,mcp_tmux_injector/server.py,939,llm-output-to-shell,tool_arg,wrong,"argv built by a helper puts tmux first; the model value is an argument, not the program"
+B,MiiKiyoshi/mcp-tmux-injector,mcp_tmux_injector/server.py,947,llm-output-to-shell,tool_arg,wrong,"argv built by a helper puts tmux first; the model value is an argument, not the program"
+B,MiiKiyoshi/mcp-tmux-injector,mcp_tmux_injector/server.py,949,llm-output-to-shell,tool_arg,wrong,"argv built by a helper puts tmux first; the model value is an argument, not the program"
+B,MiiKiyoshi/mcp-tmux-injector,mcp_tmux_injector/server.py,951,llm-output-to-shell,tool_arg,wrong,"argv built by a helper puts tmux first; the model value is an argument, not the program"
+B,MiiKiyoshi/mcp-tmux-injector,mcp_tmux_injector/server.py,965,llm-output-to-shell,tool_arg,wrong,"argv built by a helper puts tmux first; the model value is an argument, not the program"
+B,MiiKiyoshi/mcp-tmux-injector,mcp_tmux_injector/server.py,967,llm-output-to-shell,tool_arg,wrong,"argv built by a helper puts tmux first; the model value is an argument, not the program"
+B,Root1V/AgentLangChainCodex,model/app.py,126,agent-unsandboxed-code-execution,config,correct,
+B,ashishsinha1602/schemagate,benchmarks/bird_minidev_2026.py,73,llm-output-to-sql,model,correct,
+B,ashishsinha1602/schemagate,benchmarks/bird_minidev_2026.py,87,llm-output-to-sql,model,correct,
+B,ashishsinha1602/schemagate,src/schemagate/integrations/langchain.py,115,llm-output-to-sql,tool_arg,wrong,SQL passed through check_read_only first
+B,ashishsinha1602/schemagate,src/schemagate/integrations/langchain.py,122,llm-output-to-sql,tool_arg,wrong,SQL passed through check_read_only first
+B,blazickjp/shell-mcp-server,src/shell_mcp_server/server.py,88,llm-output-to-shell,tool_arg,correct,
+B,hannesrudolph/sqlite-explorer-fastmcp-mcp-server,sqlite_explorer.py,158,llm-output-to-sql,tool_arg,wrong,table name checked by a lookup query before use
+B,pamelafox/mcp-for-postgres-db-demo,servers/level1_freeform.py,51,llm-output-to-sql,tool_arg,correct,
+B,pamelafox/mcp-for-postgres-db-demo,servers/level1b_discovery.py,94,llm-output-to-sql,tool_arg,correct,
+B,pamelafox/mcp-for-postgres-db-demo,servers/level2_readonly.py,85,llm-output-to-sql,tool_arg,wrong,SQL passed through _validate_readonly_sql first
+B,pamelafox/mcp-for-postgres-db-demo,servers/level3_scoped.py,47,llm-output-to-sql,tool_arg,correct,
+B,smakubi/text-to-sql,src/llm_agent.py,114,agent-unsandboxed-code-execution,config,correct,
+B,subhamoy-burman/agent-code-interpreter,main.py,34,agent-unsandboxed-code-execution,config,correct,
+C,DrowLink/langgraph-agents,agent/tools.py,78,llm-output-to-file-write,tool_arg,correct,
+C,KaveriPolepaka/sql-query-generator,streamlit_app.py,87,llm-output-to-sql,model,correct,
+C,NoseaInC/Ecommerce-Data-Agent,v2_multi_agent_framework/skills/ml_analysis_skill.py,43,llm-output-to-sql,model,correct,
+C,NoseaInC/Ecommerce-Data-Agent,v3_neuro_symbolic_hitl/skills/ml_analysis_skill.py,43,llm-output-to-sql,model,correct,
+C,Sahana-Surimutt/NLP-to-SQL-query-generator,sql_app.py,168,llm-output-to-sql,model,wrong,"is_safe_query check before return, and a review button"
+C,aleksakarac/obsidian-mcp,src/server.py,3139,llm-output-to-file-write,tool_arg,correct,
+C,build-on-aws/amazon-bedrock-custom-langchain-agent,agent_aws.py,79,llm-output-to-file-write,tool_arg,correct,
+C,build-on-aws/amazon-bedrock-custom-langchain-agent,agent_aws.py,83,llm-output-to-file-write,tool_arg,correct,
+C,buildwithabid/codecrafters-claude-code-python,app/main.py,219,llm-output-to-file-write,model,correct,
+C,buildwithabid/codecrafters-claude-code-python,app/main.py,221,llm-output-to-file-write,model,correct,
+C,buildwithabid/codecrafters-claude-code-python,app/main.py,228,llm-output-to-shell,model,correct,
+C,ghaihitasha/llm-sql-query-generator,src/app.py,53,llm-output-to-sql,model,wrong,validated and run only after the user presses Validate & Execute
+C,ghaihitasha/llm-sql-query-generator,src/query_generator_with_validation.py,56,llm-output-to-sql,model,correct,
+C,hoangsonww/Agentic-AI-Pipeline,src/agentic_ai/tools/ops.py,21,llm-output-to-code-exec,tool_arg,wrong,eval with __builtins__ emptied: an attempted sandbox
+C,psasikumar972004-debug/ai-sql-query-generator,app.py,114,llm-output-to-sql,model,wrong,validate_sql then st.stop() on failure
+C,psasikumar972004-debug/ai-sql-query-generator,app.py,139,llm-output-to-sql,model,wrong,validate_sql then st.stop() on failure
+C,suhani17-cpu/AI-Data-Analysis-Agent,app.py,294,llm-output-to-html,model,correct,
+C,suhani17-cpu/AI-Data-Analysis-Agent,app.py,230,agent-unsandboxed-code-execution,config,correct,
+C,xanjay/Chat-SQL,src/chat_sql/tools.py,59,llm-output-to-code-exec,tool_arg,correct,
+D,AKHIL572/Data-Intelligence-Lab,app.py,628,llm-output-to-code-exec,model,wrong,exec in a restricted namespace with an import blocker
+D,AKHIL572/Data-Intelligence-Lab,pages/2_Chat.py,369,llm-output-to-code-exec,model,wrong,exec in a restricted namespace with an import blocker
+D,BaesTheorem/exobrain-harness,mykcmo/server.py,534,llm-output-to-file-write,tool_arg,wrong,pending_id must be a key of the pending map
+D,BitwiseThought-net/the-architect,ai_layer/crewai.py,47,llm-output-to-shell,tool_arg,correct,
+D,ForetSereine/foret-homelab,foret_homelab/serveur.py,126,llm-output-to-shell,tool_arg,wrong,container name checked against an allowlist (else branch)
+D,Niya3-Navya/Multi-Tool-Autonomus-AI-Agent,agent.py,174,agent-unsandboxed-code-execution,config,correct,
+D,alihaidar-ah/pompano-realty-chatbot-sqlite,chatbot.py,67,llm-output-to-sql,model,correct,
+D,arslanahmedbhutto/analysis_agent,agent.py,268,llm-output-to-code-exec,model,correct,
+D,botextractai/ai-langchain-react-agent,ai-langchain-react-agent.py,26,agent-unsandboxed-code-execution,config,correct,
+D,fjacquet/crewai-custom-tools,src/crewai_custom_tools/reporting/report_writers.py,64,llm-output-to-html,tool_arg,correct,
+D,fjacquet/crewai-custom-tools,src/crewai_custom_tools/reporting/report_writers.py,69,llm-output-to-file-write,tool_arg,correct,
+D,fjacquet/crewai-custom-tools,src/crewai_custom_tools/reporting/report_writers.py,98,llm-output-to-html,tool_arg,correct,
+D,fjacquet/crewai-custom-tools,src/crewai_custom_tools/tools/web/rss_aggregator.py,268,llm-output-to-file-write,tool_arg,correct,
+D,fjacquet/crewai-custom-tools,src/crewai_custom_tools/tools/web/rss_aggregator.py,278,llm-output-to-file-write,tool_arg,correct,
+D,harsh-budi/CFO-copilot,scripts/text_to_sql.py,84,llm-output-to-sql,model,correct,
+D,harshbhanushali26/hArI,ui/handlers.py,303,llm-output-to-sql,model,correct,
+D,hasannader/azure-db-chatbot,chat_db_gemini.py,88,llm-output-to-sql,model,correct,
+D,hasannader/azure-db-chatbot,chat_db_oai.py,124,llm-output-to-sql,model,correct,
+D,hasannader/azure-db-chatbot,chat_db_oai.py,297,llm-output-to-sql,model,correct,
+D,house-intellect/smolagent,smolagent.py,798,llm-output-to-shell,tool_arg,correct,
+D,m-peker/agentic-finance-assistant,text2sql_agent.py,677,llm-output-to-code-exec,model,correct,
+D,satyanarayana51115/crewai-calculator-tool,app.py,19,llm-output-to-code-exec,tool_arg,correct,
+D,umiiwarraich1122/autonomous-ai-software-team,tools/file_tools.py,26,llm-output-to-file-write,tool_arg,correct,
+D,zaichen123/TeddyCup2026-B,src/text2sql/sql_generator.py,125,llm-output-to-sql,model,correct,
+D,zsq330/smart-data-platform,app.py,913,llm-output-to-html,model,wrong,"the HTML holds a timestamp and a role, not the model report"
+E,AIYantra/extra,src/extra/mcp/server.py,4123,llm-output-to-shell,tool_arg,wrong,"model value is an argument of a resolved harness, not the program"
+E,AIYantra/extra,src/extra/mcp/server.py,4182,llm-output-to-shell,tool_arg,wrong,"model value is an argument of a resolved harness, not the program"
+E,Ayush038/Hr-Management,Server/graphs/nodes/onboarding.py,58,llm-output-to-code-exec,model,correct,
+E,CCking2022/NL2SQL,app.py,32,llm-output-to-sql,model,correct,
+E,EyalSec/langchain-eyalsec,examples/python_repl_agent.py,32,llm-output-to-code-exec,tool_arg,wrong,agent runs tools through a guard middleware
+E,EyalSec/langchain-eyalsec,examples/shell_tool_agent.py,39,llm-output-to-shell,tool_arg,wrong,agent runs tools through a guard middleware
+E,Kartikey-2004/multi-llm-chatbot,src/tools/file_tool.py,68,llm-output-to-file-write,tool_arg,correct,
+E,Kartikey-2004/multi-llm-chatbot,src/tools/file_tool.py,80,llm-output-to-file-write,tool_arg,correct,
+E,Pakawat-Dev/Simple_coding_agent,simple_coding_agent.py,47,agent-unsandboxed-code-execution,config,correct,
+E,TheLearningHubOrg/learn-autogen,solutions/stage4_approval_gate.py,87,agent-unsandboxed-code-execution,config,correct,
+E,ThePrakashV/AutoGen-Real-Time-Multi-Agent-Automation-System,agents/execution_agent.py,25,agent-unsandboxed-code-execution,config,correct,
+E,Vedline2547/Agentic-AI,main.py,11,agent-unsandboxed-code-execution,config,correct,
+E,Vladimir-1909/autogen_telegram_bot,src/core/agent_system.py,53,agent-unsandboxed-code-execution,config,correct,
+E,Vladimir-1909/autogen_telegram_bot,src/core/agent_system.py,178,agent-unsandboxed-code-execution,config,correct,
+E,aanjaneymishra7/Minimal-Coding-Agent,tools.py,238,llm-output-to-shell,tool_arg,correct,
+E,jms-dcksn/uipath-file-analyzer-agent,main.py,53,llm-output-to-file-write,tool_arg,correct,
+E,juniorcoderr/AutoGen2-Demo-Application,main.py,65,agent-unsandboxed-code-execution,config,correct,
+E,maceip/agent-code-execution-demos,crewai_code_agent.py,47,agent-unsandboxed-code-execution,config,correct,
+E,parvbajaj10/llm-security-semgrep,rules/python/agent-capabilities.py,11,agent-unsandboxed-code-execution,config,correct,
+E,parvbajaj10/llm-security-semgrep,rules/python/agent-capabilities.py,22,agent-unsandboxed-code-execution,config,correct,
+E,parvbajaj10/llm-security-semgrep,rules/python/agent-capabilities.py,24,agent-unsandboxed-code-execution,config,correct,
+E,parvbajaj10/llm-security-semgrep,rules/python/llm-output-handling.py,16,llm-output-to-code-exec,model,correct,
+E,parvbajaj10/llm-security-semgrep,rules/python/llm-output-handling.py,23,llm-output-to-code-exec,model,correct,
+E,parvbajaj10/llm-security-semgrep,rules/python/llm-output-handling.py,30,llm-output-to-shell,model,correct,
+E,parvbajaj10/llm-security-semgrep,rules/python/llm-output-handling.py,32,llm-output-to-shell,model,correct,
+E,parvbajaj10/llm-security-semgrep,rules/python/llm-output-handling.py,84,llm-output-to-html,model,correct,
+E,parvbajaj10/llm-security-semgrep,rules/python/llm-output-handling.py,86,llm-output-to-html,model,correct,
+E,parvbajaj10/llm-security-semgrep,rules/python/mcp-server.py,17,llm-output-to-shell,tool_arg,correct,
+E,parvbajaj10/llm-security-semgrep,rules/python/mcp-server.py,23,llm-output-to-shell,tool_arg,correct,
+E,sattyamjjain/agent-airlock,examples/crewai_integration.py,206,llm-output-to-code-exec,tool_arg,wrong,tool wrapped in @Airlock(sandbox=True): runs in a sandbox
+E,sattyamjjain/agent-airlock,examples/fastmcp_integration.py,249,llm-output-to-code-exec,tool_arg,wrong,tool wrapped in @Airlock(sandbox=True): runs in a sandbox
+E,sattyamjjain/agent-airlock,examples/langchain_integration.py,226,llm-output-to-code-exec,tool_arg,wrong,tool wrapped in @Airlock(sandbox=True): runs in a sandbox
+E,sattyamjjain/agent-airlock,examples/langgraph_integration.py,199,llm-output-to-code-exec,tool_arg,wrong,tool wrapped in @Airlock(sandbox=True): runs in a sandbox
+E,sattyamjjain/agent-airlock,examples/llamaindex_integration.py,225,llm-output-to-code-exec,tool_arg,wrong,tool wrapped in @Airlock(sandbox=True): runs in a sandbox
+E,sattyamjjain/agent-airlock,examples/openai_agents_sdk_integration.py,198,llm-output-to-code-exec,tool_arg,wrong,tool wrapped in @Airlock(sandbox=True): runs in a sandbox
+E,sattyamjjain/agent-airlock,examples/pydanticai_integration.py,334,llm-output-to-code-exec,tool_arg,wrong,tool wrapped in @Airlock(sandbox=True): runs in a sandbox
+E,sattyamjjain/agent-airlock,examples/smolagents_integration.py,242,llm-output-to-code-exec,tool_arg,wrong,tool wrapped in @Airlock(sandbox=True): runs in a sandbox
+E,shreyas03/pitwall-ai,pitwall.py,18,agent-unsandboxed-code-execution,config,correct,
+E,umer-jamshed993/OpenAI-Agents-sdk,multiple-function-tools.py,23,llm-output-to-file-write,tool_arg,correct,
+E,work-ai-llm/agno-pentest-agents,tools/nmap_tools.py,214,llm-output-to-shell,tool_arg,wrong,nmap is the program; the target is an argument
+E,work-ai-llm/agno-pentest-agents,tools/nmap_tools.py,262,llm-output-to-shell,tool_arg,wrong,nmap is the program; the target is an argument
+E,work-ai-llm/agno-pentest-agents,tools/pentest_shell.py,34,llm-output-to-shell,tool_arg,correct,

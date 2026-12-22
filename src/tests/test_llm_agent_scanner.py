@@ -704,3 +704,58 @@ def test_shell_dash_c_with_a_checked_shell_still_runs_the_command():
             return await run(arguments["shell"], arguments["command"])
         """
     ) == {"llm-output-to-shell"}
+
+
+def test_guard_decorators_and_agent_gates():
+    assert _rules(
+        """
+        import subprocess
+        from langchain.agents import create_agent
+        from langchain_core.tools import tool
+        from airlock import Airlock
+
+        @tool
+        @Airlock(sandbox=True)
+        def run_python(code: str) -> str:
+            "x"
+            exec(code)
+            return "ok"
+        """
+    ) == []
+    assert _rules(
+        """
+        import subprocess
+        from langchain.agents import create_agent
+        from langchain_core.tools import tool
+
+        @tool
+        def terminal(command: str) -> str:
+            "x"
+            return subprocess.run(command, shell=True).stdout
+
+        agent = create_agent("m", tools=[terminal], middleware=[ShellGuardMiddleware()])
+        """
+    ) == []
+
+
+def test_argv_passed_to_a_helper_is_judged_at_the_call():
+    found = _rules(
+        """
+        import subprocess
+        from agno.tools import Toolkit
+
+        class Scan(Toolkit):
+            def run_nmap(self, target: str) -> str:
+                cmd = ["nmap", "-sV"] + [target]
+                return self._run(cmd)
+
+            def run_any(self, args: list) -> str:
+                return self._run(args)
+
+            def _run(self, cmd):
+                return subprocess.run(cmd, capture_output=True, text=True).stdout
+        """
+    )
+    assert ("llm-output-to-shell", 14, "high") in found
+    assert ("llm-output-to-shell", 14, "high") == [f for f in found if f[2] == "high"][0]
+    assert all(c == "hint" for r, _, c in found if r != "llm-output-to-shell")
