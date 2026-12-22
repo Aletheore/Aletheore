@@ -436,6 +436,20 @@ def test_filter_and_trace_follow_values_across_two_hops(tmp_path):
         trace(document, "app.py")
 
 
+def test_trace_reports_an_unknown_call_that_receives_the_carried_value(tmp_path):
+    repo = _write(tmp_path, {
+        "app.py": "from service import process\n\ndef handler(store, raw):\n    process(raw, store)\n",
+        "service.py": "def process(value, store):\n    store.save(value)\n",
+        "file_store.py": "class FileStore:\n    def save(self, value):\n        return value\n",
+        "db_store.py": "class DbStore:\n    def save(self, value):\n        return value\n",
+    })
+    document = export_dataflow_edges(repo, build_call_graph(repo, ["python"]), ["python"])
+    result = trace(document, "app.py:4")
+    assert result["paths"]
+    assert any(stop["unknown"]["reason"] == "ambiguous_dispatch" and
+               stop["unknown"]["call"]["file"] == "service.py" for stop in result["stops"]), result
+
+
 def test_cli_dataflow_edges_json_and_text(tmp_path):
     from aletheore.cli import app
 
