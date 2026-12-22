@@ -15,3 +15,5 @@ rules:
     pattern-either:
       - pattern: 'yaml.load($DATA, { ..., maxAliasCount: -1, ... })'
       - pattern: 'yaml.load($DATA, { ..., maxAliasCount: 0, ... })'
+      - pattern: 'yaml.loadAll($DATA, { ..., maxAliasCount: -1, ... })'
+      - pattern: 'yaml.loadAll($DATA, { ..., maxAliasCount: 0, ... })'
