@@ -4483,3 +4483,20 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   `Path(...)` receivers, and binary reads stay quiet. A metavariable regex
   enforces that the specific rule's receiver is a bare identifier. The
   deterministic catalog fixture gate passes (**13 passed**).
+
+### Integrate bounded DAST MCP safety fixes into PR #1962 (2026-12-22)
+
+- Carried the latest DAST MCP registration and target-safety fixes into the
+  graph-guard PR while retaining the existing DAST engine. The MCP tool accepts
+  loopback targets by default; an operator can allow additional exact hostnames
+  through `ALETHEORE_DAST_ALLOWED_HOSTS` set in the MCP server environment.
+  The CLI remains operator-directed. The operator allow-list is not read from
+  scanned repository content.
+- Restored the DAST CLI documentation in the current branch, updated MCP
+  argument descriptions, and retained the stronger existing crawl-query
+  redaction fixture while adding host allow/deny cases.
+- Focused DAST, MCP DAST tool, and dashboard coverage passed (**146 passed,
+  1 deselected**); the loopback HTTP end-to-end DAST test passed separately
+  (**1 passed**). The unfiltered combined command hit a sandbox loopback bind
+  denial and later a native watchdog teardown segfault in an unrelated MCP
+  watcher test, so it is not counted as a clean combined-suite pass.
