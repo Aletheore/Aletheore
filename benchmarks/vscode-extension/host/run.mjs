@@ -88,9 +88,8 @@ export function parseArgs(argv) {
  * entry point, `activationEvents: []`. Only `out/` is linked; the bundle is
  * self-contained, so the copy needs no `node_modules`.
  */
-function prepareExtension() {
+export function prepareExtension(target = resolve(here, '.build', 'extension')) {
   const manifest = JSON.parse(readFileSync(resolve(EXTENSION_DIR, 'package.json'), 'utf8'));
-  const target = resolve(here, '.build', 'extension');
   rmSync(target, { recursive: true, force: true });
   mkdirSync(target, { recursive: true });
   writeFileSync(
