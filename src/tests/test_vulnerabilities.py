@@ -1998,7 +1998,7 @@ def test_parse_npm_pins_falls_back_to_package_json_when_the_lockfile_has_no_pins
 
 @pytest.mark.parametrize(
     "lockfile",
-    ["pnpm-lock.yaml", "yarn.lock", "bun.lock", "deno.lock", "pubspec.lock", "Manifest.toml", "renv.lock"],
+    ["pnpm-lock.yaml", "yarn.lock", "bun.lock", "deno.lock", "pubspec.lock", "Manifest.toml", "renv.lock", "rebar.lock"],
 )
 def test_a_directory_with_only_a_lockfile_is_a_manifest_directory(tmp_path, lockfile):
     from aletheore.manifests import (
@@ -2392,6 +2392,68 @@ def test_parse_cabal_project_freeze_pins_malformed_returns_empty(tmp_path):
 
     (tmp_path / "cabal.project.freeze").write_text("constraints: not a constraint\n")
     assert _parse_cabal_project_freeze_pins(tmp_path) == []
+
+
+def test_parse_rebar_lock_pins_reads_versioned_layout_and_uses_pkg_name(tmp_path):
+    from aletheore.vulnerabilities import collect_pins
+
+    (tmp_path / "rebar.lock").write_text(
+        '{"1.2.0",\n'
+        '[{<<"cowboy">>,{pkg,<<"cowboy">>,<<"2.10.0">>},0},\n'
+        ' {<<"uuid_app">>,\n'
+        '  {pkg, <<"uuid_erl">>,\n'
+        '   <<"2.0.5">>}, 1},\n'
+        ' {<<"dup_cowboy">>,{pkg,<<"cowboy">>,<<"2.10.0">>},1},\n'
+        ' {<<"jsx">>,{git,"https://github.com/talentdeficit/jsx.git",{ref,"deadbeef"}},0},\n'
+        ' {<<"hg_dep">>,{hg,"https://example.com/repo",{ref,"1234"}},0}]}.\n'
+        "[\n"
+        '{pkg_hash,[{<<"cowboy">>, <<"abc123">>},{<<"uuid_app">>, <<"def456">>}]},\n'
+        '{pkg_hash_ext,[{<<"cowboy">>, <<"789abc">>}]}\n'
+        "].\n"
+    )
+
+    pins, manifests_by_pin, _ = collect_pins(tmp_path)
+    assert pins == [
+        ("cowboy", "2.10.0", "Hex"),
+        ("uuid_erl", "2.0.5", "Hex"),
+    ]
+    assert manifests_by_pin[("cowboy", "2.10.0", "Hex")] == ["."]
+
+
+def test_parse_rebar_lock_pins_reads_bare_list_layout_and_nested_dir(tmp_path):
+    from aletheore.manifests import clear_manifest_cache
+    from aletheore.vulnerabilities import collect_pins
+
+    app_dir = tmp_path / "apps" / "worker"
+    app_dir.mkdir(parents=True)
+    (app_dir / "rebar.lock").write_text(
+        '[{<<"ranch">>,{pkg,<<"ranch">>,<<"1.8.0">>},0},\n'
+        ' {<<"cowlib_alias">>,{pkg,<<"cowlib">>,<<"2.12.1">>},1},\n'
+        ' {<<"jsx">>,{git,"https://github.com/talentdeficit/jsx.git",{ref,"abc"}},0}].\n'
+    )
+    clear_manifest_cache()
+
+    pins, manifests_by_pin, _ = collect_pins(tmp_path)
+    assert pins == [
+        ("ranch", "1.8.0", "Hex"),
+        ("cowlib", "2.12.1", "Hex"),
+    ]
+    assert manifests_by_pin[("ranch", "1.8.0", "Hex")] == ["apps/worker"]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "not a rebar lockfile {{{ invalid",
+        '{"1.2.0", [{<<"broken">>, {pkg, <<"cowboy">>, <<"2.10.0"',
+        '{"1.2.0", [{<<"empty">>, {pkg, <<"">>, <<"1.0.0">>}, 0}]}.',
+    ],
+)
+def test_parse_rebar_lock_pins_malformed_returns_empty(tmp_path, content):
+    from aletheore.vulnerabilities import _parse_rebar_lock_pins
+
+    (tmp_path / "rebar.lock").write_text(content)
+    assert _parse_rebar_lock_pins(tmp_path) == []
 
 
 def test_a_package_json_with_malformed_dependency_sections_does_not_abort(tmp_path):
