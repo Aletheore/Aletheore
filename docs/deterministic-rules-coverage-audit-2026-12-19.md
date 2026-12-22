@@ -10,14 +10,14 @@ Measured from `src/aletheore/static_analysis/semgrep_rules/*.yaml`:
 
 | Measure | Current count |
 | --- | ---: |
-| Rules | 506 |
-| Security category | 300 |
-| Canonical CWE metadata | 447 |
-| Security rules with canonical CWE metadata | 299 of 300 (one documented broad-hint exception) |
+| Rules | 507 |
+| Security category | 301 |
+| Canonical CWE metadata | 448 |
+| Security rules with canonical CWE metadata | 300 of 301 (one documented broad-hint exception) |
 | Taint-mode rules | 165 |
 | Generic-language rules | 106 |
-| Confidence: HIGH / MEDIUM / LOW | 51 / 214 / 241 |
-| Severity: ERROR / WARNING / INFO | 16 / 230 / 260 |
+| Confidence: HIGH / MEDIUM / LOW | 51 / 214 / 242 |
+| Severity: ERROR / WARNING / INFO | 16 / 230 / 261 |
 
 The earlier PR counts (369 rules, 12 CWE-tagged, 84 taint rules) are stale for
 this branch. Most syntax-only rules remain hints; the scanner must not present
@@ -4842,3 +4842,25 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   unavailable in this environment; the local catalog completed and the skip
   was reported in each result. These raw counts are not precision or recall
   measurements, and the replay cohort is not held out.
+
+### Revalidate path-sensitive guard and cross-file graph taint (2026-12-22)
+
+- The integrated path-sensitive guard engine tracks checked value identity,
+  branch dominance, reassignment, helper summaries, and sink-specific
+  containment. Its regression suite includes JavaScript `res.sendStatus(400)`
+  and `.next()` calls as non-exits, plus multiline regex flags as weak checks.
+- On the current PR #2041 head, `tests/test_graph_guard_facts.py` passed (**274
+  passed**) and the native graph taint, model, and return-flow suites passed
+  (**731 passed**). These results verify the graph behavior and its explicit
+  controls; they do not establish held-out precision across real repositories.
+
+### SAML signature-failure handling hint (2026-12-22)
+
+- Added a Ruby-specific LOW-confidence INFO hint for ruby-saml's explicit
+  `security[:soft] = true` setting, which suppresses exceptions from failed
+  signature or certificate validation. The rule does not infer authentication
+  reachability or whether the caller separately rejects invalid responses.
+- Positive `true` forms and safe `false`/signed-assertion controls are included.
+  The complete deterministic catalog fixture and taint-model suites passed
+  (**18 passed**), including the marked-line and safe-control gate. This is a
+  library-specific candidate, not broad SAML coverage or held-out precision.

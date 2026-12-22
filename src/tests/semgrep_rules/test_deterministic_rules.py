@@ -1653,6 +1653,8 @@ CASES = [
     ("ruby-yaml-unsafe-load-untrusted", "ruby-yaml-unsafe-load-untrusted.rb"),
     ("rust-command-shell-c-nonliteral", "rust-command-shell-c-nonliteral.rs"),
     ("swift-unarchive-object-insecure", "swift-unarchive-object-insecure.swift"),
+    ("ruby-saml-soft-signature-validation", "saml/unsafe-ruby.rb"),
+    ("ruby-saml-soft-signature-validation", "saml/safe-ruby.rb"),
 ]
 MARKER_FREE_EXPECTED_LINES = {
     ("vcpkg-floating-dependency-version", "floating-dependency-versions/vcpkg.json"): {8},
@@ -2078,7 +2080,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 506
+    assert len(rules) == 507
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")
