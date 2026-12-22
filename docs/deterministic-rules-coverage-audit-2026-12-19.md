@@ -4523,3 +4523,16 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   passed**). The corresponding #1962 review thread is resolved. This remains a
   portability hint and does not prove the runtime encoding requirement of a
   particular file format.
+
+### Revalidate remaining guard and native graph review fixes (2026-12-22)
+
+- Rechecked the C# SQL graph's asynchronous `SqlCommand` execution sinks,
+  alias assignment-position handling, and local/parameter shadowing controls;
+  the current regression fixture covers all three findings and their quiet
+  controls. Rechecked global-qualified C++ `::memcpy` handling alongside a
+  same-named project helper, plus Python `from os import abort` import and
+  shadowing behavior.
+- The focused review regressions passed (**9 passed**), followed by the full
+  cross-language guard-facts and graph-taint suites (**698 passed**). All five
+  corresponding review threads were resolved after verification; all 60 PR
+  review threads are currently resolved.
