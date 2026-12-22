@@ -76,6 +76,33 @@ def test_internal_graph_candidate_merges_with_semgrep_in_either_order():
         assert finding["guard"] == graph["guard"]
 
 
+def test_joern_and_internal_graph_candidates_on_one_sink_become_one_finding():
+    joern = {
+        "tool": "joern", "rule_id": "python-cross-file-sql-injection", "path": "app.py", "line": 18,
+        "category": "security", "cwe": ["CWE-89"], "confidence": "LOW",
+        "evidence_type": "cross_file_candidate", "flow_source": {"file": "route.py", "line": 9},
+    }
+    graph = {
+        "tool": "aletheore_graph", "rule_id": "python-graph-cross-file-sql-injection", "path": "app.py",
+        "line": 18, "category": "security", "cwe": ["CWE-89"], "confidence": "LOW",
+        "evidence_type": "internal_graph_taint_candidate", "flow_source": {"file": "route.py", "line": 9},
+    }
+    for first, second in ((joern, graph), (graph, joern)):
+        finding, = _deduplicate_graph_candidates([deepcopy(first), deepcopy(second)])
+        assert finding["tool"] == first["tool"]
+        assert finding["also_matched_by"] == [second["rule_id"]]
+        assert [item["tool"] for item in finding["corroborating_evidence"]] == [second["tool"]]
+
+
+def test_two_candidates_from_one_graph_engine_on_one_sink_stay_separate():
+    graph = {
+        "tool": "aletheore_graph", "rule_id": "python-graph-cross-file-sql-injection", "path": "app.py",
+        "line": 18, "category": "security", "cwe": ["CWE-89"], "evidence_type": "internal_graph_taint_candidate",
+    }
+    other = {**graph, "rule_id": "python-graph-cross-file-sql-injection-2"}
+    assert len(_deduplicate_graph_candidates([graph, other])) == 2
+
+
 def test_cross_engine_dedup_keeps_distinct_locations_and_cwes():
     base = {
         "tool": "semgrep", "rule_id": "sql-rule", "path": "app.py", "line": 18,

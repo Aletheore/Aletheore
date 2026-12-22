@@ -1943,7 +1943,7 @@ def _register_dast_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
         max_depth: int = 2,
         headers: dict[str, str] | None = None,
     ) -> str:
-        """Low-impact DAST of a running app, using mapped routes."""
+        """Run low-impact DAST checks against an authorized running app using mapped routes."""
         try:
             require_agent_dast_target(base_url)
         except ValueError as exc:

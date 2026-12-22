@@ -168,7 +168,7 @@ ARGUMENT_DESCRIPTIONS: dict[str, dict[str, str]] = {
     },
     "aletheore_healthcheck": {"base_url": "Base URL of a running instance, e.g. http://localhost:8000; mapped GET endpoints are requested against it."},
     "aletheore_dast": {
-        "base_url": "HTTP(S) base URL to test; loopback only by default, or a host listed in ALETHEORE_DAST_ALLOWED_HOSTS; no credentials, query, or fragment.",
+        "base_url": "HTTP(S) base URL of an application you are authorized to assess; loopback only by default, or a host listed in ALETHEORE_DAST_ALLOWED_HOSTS set by the operator; no credentials, query, or fragment.",
         "crawl": "Discover same-origin pages under the base path using bounded GET requests.",
         "render_javascript": "Run page scripts only for same-origin discovery; requires crawl and optional Playwright/Chromium.",
         "max_pages": "Maximum pages to visit when crawling (1–200).",

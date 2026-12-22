@@ -15,7 +15,8 @@ import shutil
 import subprocess  # nosec B404 - only invokes explicitly located language checkers with shell=False
 import tempfile
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION
 from aletheore.static_analysis._exclusions import excluded_dir_names
@@ -161,12 +162,14 @@ def _commands(language: str, files: list[Path], scratch: Path) -> list[tuple[str
             return []
         references = sorted(reference_packs[0].glob("*.dll"))
         response = scratch / "csharp.rsp"
+        # Quoted: the SDK lives under "C:\\Program Files\\dotnet" on Windows, and an unquoted space splits a
+        # reference path in two, so csc failed on missing metadata files and never reached the sources.
         response.write_text(
             "\n".join([
                 "/noconfig", "/nostdlib", "/warn:4", "/target:library",
-                f"/out:{scratch / 'csharp.dll'}",
-                *[f"/reference:{reference}" for reference in references],
-                *paths,
+                f'/out:"{scratch / "csharp.dll"}"',
+                *[f'/reference:"{reference}"' for reference in references],
+                *[f'"{path}"' for path in paths],
             ]),
             encoding="utf-8",
         )
@@ -334,7 +337,9 @@ def _parse_diagnostics(text: str, repo: Path, command_name: str, base_dir: Path 
             if kotlin_match:
                 raw_path = kotlin_match.group("path")
                 if raw_path.startswith("file:"):
-                    raw_path = unquote(urlsplit(raw_path).path)
+                    # url2pathname, not the bare URL path: on Windows file:///C:/x/Main.kt has the path
+                    # /C:/x/Main.kt, which is not a usable Windows path; url2pathname also unquotes.
+                    raw_path = url2pathname(urlsplit(raw_path).path)
                 finding = _finding(
                     repo, raw_path, int(kotlin_match.group("line")),
                     kotlin_match.group("severity"), kotlin_match.group("message"),

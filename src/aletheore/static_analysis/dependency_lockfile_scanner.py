@@ -7,6 +7,7 @@ it runs over the manifest inventory instead of Semgrep's individual targets.
 from __future__ import annotations
 
 import json
+import os
 import re
 import ssl
 import tomllib
@@ -1169,9 +1170,20 @@ def _duplicate_major_findings(rel_dir: str, directory: Path, filenames: list[str
     return findings
 
 
+DEPENDENCY_CONFUSION_ENV = "ALETHEORE_CHECK_DEPENDENCY_CONFUSION"
+
+
+def _dependency_confusion_enabled() -> bool:
+    """The public-registry lookup is opt-in: it sends the names this scan judges private (a scoped npm
+    package served from a private registry, a project-prefixed Python package) to registry.npmjs.org and pypi.org,
+    which tells those registries, and anyone who can read their logs, the internal package names worth squatting."""
+    return os.environ.get(DEPENDENCY_CONFUSION_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 def check_dependency_lockfiles(repo_path: Path) -> dict:
     """Report known dependency manifests with declared dependencies but no lockfile."""
     repo_path = Path(repo_path).resolve()
+    confusion_enabled = _dependency_confusion_enabled()
     discovery = discover_manifests(repo_path)
     findings = []
     registry_unavailable = 0
@@ -1180,10 +1192,13 @@ def check_dependency_lockfiles(repo_path: Path) -> dict:
     for rel_dir, filenames in discovery["files"].items():
         directory = repo_path if rel_dir == "." else repo_path / rel_dir
         findings.extend(_typosquat_findings(directory, rel_dir, filenames))
-        confusion_findings, unavailable, checked, truncated = _dependency_confusion_findings(
-            repo_path, directory, rel_dir, filenames,
-            max(0, _PUBLIC_REGISTRY_MAX_NAMES - registry_names_checked),
-        )
+        if confusion_enabled:
+            confusion_findings, unavailable, checked, truncated = _dependency_confusion_findings(
+                repo_path, directory, rel_dir, filenames,
+                max(0, _PUBLIC_REGISTRY_MAX_NAMES - registry_names_checked),
+            )
+        else:
+            confusion_findings, unavailable, checked, truncated = [], 0, 0, False
         findings.extend(confusion_findings)
         registry_unavailable += unavailable
         registry_names_checked += checked
@@ -1207,6 +1222,11 @@ def check_dependency_lockfiles(repo_path: Path) -> dict:
                 }
             )
     result = {"checked": True, "reason": None, "findings": findings}
+    if not confusion_enabled:
+        result["tools_skipped"] = [
+            f"dependency-confusion public-registry lookups (opt-in - set {DEPENDENCY_CONFUSION_ENV}=1; "
+            "it sends names that look private to npm and PyPI)"
+        ]
     notes = []
     if registry_unavailable:
         notes.append(
