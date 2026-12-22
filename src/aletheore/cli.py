@@ -1815,6 +1815,12 @@ _MCP_CLIENT_CONFIGS: dict[str, tuple[str, str, Callable[[Path], dict]]] = {
     # project settings live at .qwen/settings.json under "mcpServers" with stdio
     # entries shaped {"command", "args"} (no "type" field), matching Gemini CLI.
     "qwen-code": (".qwen/settings.json", "mcpServers", lambda p: _stdio_entry(p, include_type=False)),
+    # Verified against JetBrains Junie's own docs
+    # (https://junie.jetbrains.com/docs/junie-cli-mcp-configuration.html):
+    # project-level MCP config lives at .junie/mcp/mcp.json under "mcpServers",
+    # with stdio entries shaped {"command", "args"} (no "type" field) - same
+    # shape as Cursor's entry.
+    "junie": (".junie/mcp/mcp.json", "mcpServers", lambda p: _stdio_entry(p, include_type=False)),
 }
 
 
