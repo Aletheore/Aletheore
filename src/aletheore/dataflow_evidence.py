@@ -178,7 +178,43 @@ def load_dataflow(repo: str | Path) -> dict:
 
 
 def query_dataflow(repo: str | Path, target: str | None = None) -> dict:
-    data = load_dataflow(repo)
+    repo = Path(repo).resolve()
+    imported = load_dataflow(repo)
+    imported_paths = imported.get("paths") if isinstance(imported.get("paths"), list) else []
+    native_paths = []
+    evidence_path = repo / ".aletheore" / "air.json"
+    if evidence_path.exists():
+        try:
+            from aletheore.evidence import load_evidence
+
+            evidence = load_evidence(repo)
+        except (OSError, ValueError, TypeError, RecursionError) as exc:
+            raise DataflowError(f"cannot read scan data-flow evidence: {exc}") from exc
+        static = ((evidence.get("security") or {}).get("static_analysis") or {})
+        candidates = static.get("dataflow_paths") if isinstance(static, dict) else None
+        if isinstance(candidates, list):
+            native_paths = [
+                {**row, "tool": "Aletheore", "origin": "scan_graph"}
+                for row in candidates if isinstance(row, dict)
+            ]
+    imported_paths = [
+        {**row, "tool": "Aletheore", "origin": "sarif_import"}
+        for row in imported_paths if isinstance(row, dict)
+    ]
+    data = {
+        **imported,
+        "tools": ["Aletheore"] if native_paths or imported_paths else [],
+        "origins": [
+            *(["scan_graph"] if native_paths else []),
+            *(["sarif_import"] if imported_paths else []),
+        ],
+        "coverage": {
+            **(imported.get("coverage") if isinstance(imported.get("coverage"), dict) else {}),
+            "scan_graph_paths": len(native_paths),
+            "sarif_paths": len(imported_paths),
+        },
+        "paths": [*native_paths, *imported_paths],
+    }
     if not target:
         return data
     needle = target.replace("\\", "/").casefold()

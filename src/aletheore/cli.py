@@ -499,7 +499,7 @@ _PICKER_ONLY_SUMMARIES = [
     ("config", "manage local CLI preferences, such as crash reporting"),
     ("skill-hub", "alias for the Hallbook skills command group"),
     ("ingest-sarif", "import source-to-sink paths from a SARIF 2.1.0 report"),
-    ("query-dataflow", "show imported source-to-sink paths, optionally filtered by file or line"),
+    ("query-dataflow", "show scan-graph and imported source-to-sink paths, optionally filtered by file or line"),
     ("intent", "show blame-linked commit and ADR context for current symbols"),
     ("messaging", "show statically matched message producer and consumer destinations"),
     ("service-graph", "map dependencies between already-scanned repositories"),
@@ -4618,7 +4618,7 @@ def ingest_sarif(
                            "stored": ".aletheore/dataflow.json"}, ensure_ascii=False))
 
 
-@app.command(help="show imported source-to-sink paths, optionally filtered by file or line")
+@app.command(help="show scan-graph and imported source-to-sink paths, optionally filtered by file or line")
 def query_dataflow(
     target: Optional[str] = typer.Argument(None, help="file path or file:line to match"),
     path: str = typer.Option(".", "--path", help="repository path"),

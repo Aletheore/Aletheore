@@ -1,9 +1,10 @@
 import json
 import os
+from unittest.mock import patch
 
 import pytest
 
-from aletheore.dataflow_evidence import DataflowError, import_sarif
+from aletheore.dataflow_evidence import DataflowError, import_sarif, query_dataflow
 
 
 def _log(tmp_path, body):
@@ -58,3 +59,43 @@ def test_a_symlinked_output_file_is_not_replaced(tmp_path):
     with pytest.raises(DataflowError):
         import_sarif(_log(tmp_path, {"version": "2.1.0", "runs": []}), repo)
     assert victim.read_text() == "keep"
+
+
+def test_query_dataflow_combines_native_scan_graph_and_sarif_paths_without_engine_labels(tmp_path):
+    repo = tmp_path / "repo"
+    store = repo / ".aletheore"
+    store.mkdir(parents=True)
+    imported_path = {
+        "tool": "Semgrep", "rule_id": "sql-injection", "source": {"file": "web.py", "line": 4},
+        "hops": [], "sink": {"file": "db.py", "line": 9}, "evidence_type": "static",
+    }
+    (store / "dataflow.json").write_text(json.dumps({
+        "schema_version": 1, "tools": ["Semgrep"], "paths": [imported_path],
+        "coverage": {"paths_imported": 1},
+    }), encoding="utf-8")
+    (store / "air.json").write_text("{}", encoding="utf-8")
+    graph_path = {
+        "tool": "internal_graph", "rule_id": "python-graph-cross-file-sql-injection",
+        "category": "request-input-to-sql", "source": {"file": "routes.py", "line": 2},
+        "hops": [{"file": "service.py", "line": 6}], "sink": {"file": "db.py", "line": 7},
+        "evidence_type": "graph_taint",
+    }
+    evidence = {"security": {"static_analysis": {"dataflow_paths": [graph_path]}}}
+    with patch("aletheore.evidence.load_evidence", return_value=evidence):
+        result = query_dataflow(repo)
+        filtered = query_dataflow(repo, "db.py:7")
+        from typer.testing import CliRunner
+        from aletheore.cli import app
+
+        cli_result = CliRunner().invoke(app, ["query-dataflow", "--path", str(repo)])
+
+    assert result["tools"] == ["Aletheore"]
+    assert result["origins"] == ["scan_graph", "sarif_import"]
+    assert result["coverage"]["scan_graph_paths"] == 1
+    assert result["coverage"]["sarif_paths"] == 1
+    assert {path["origin"] for path in result["paths"]} == {"scan_graph", "sarif_import"}
+    assert {path["tool"] for path in result["paths"]} == {"Aletheore"}
+    assert [path["rule_id"] for path in filtered["paths"]] == [graph_path["rule_id"]]
+    assert cli_result.exit_code == 0
+    assert "Aletheore:python-graph-cross-file-sql-injection" in cli_result.output
+    assert "Semgrep" not in cli_result.output
