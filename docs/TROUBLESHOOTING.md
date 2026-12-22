@@ -251,3 +251,91 @@ whole check as skipped.)
   `--no-check-vulnerabilities`. Remember that `aletheore diff
   --fail-on-new-vulnerabilities` only enforces when both snapshots ran the
   check.
+## Semantic search index errors
+
+`aletheore index` builds the local semantic search index used by
+`aletheore query search-codebase`, `aletheore query answer`, and the matching
+MCP tools. It defaults to a local Ollama server with
+`hf.co/ggml-org/jina-embeddings-v2-base-code-Q8_0-GGUF:latest`.
+
+### No index found
+
+**Example message** (paths vary):
+
+```text
+no index found at /tmp/project/.aletheore/index - run 'aletheore index /tmp/project' first
+```
+
+**Why:** `query search-codebase` or `query answer` was run before an index was
+built for that project.
+
+**Fix:** run `aletheore index ./my-project` (or `aletheore index` from inside
+the project directory), then rerun the query.
+
+### Ollama not running or embedding model missing
+
+**Example messages:**
+
+```text
+aletheore: local embedding model 'hf.co/ggml-org/jina-embeddings-v2-base-code-Q8_0-GGUF:latest' isn't pulled yet - running 'ollama pull hf.co/ggml-org/jina-embeddings-v2-base-code-Q8_0-GGUF:latest' now (this only happens once)...
+```
+
+```text
+could not reach a local embedding model at http://127.0.0.1:11434/v1 - Ollama doesn't appear to be running.
+
+To use local, private embeddings (nothing leaves your machine):
+  1. Install Ollama: https://ollama.com/download
+  2. Start it (it usually starts automatically after install; if not, run 'ollama serve')
+  3. Pull the embedding model: 'ollama pull hf.co/ggml-org/jina-embeddings-v2-base-code-Q8_0-GGUF:latest'
+  4. Run 'aletheore index' again
+```
+
+If Ollama answers with something other than a connection error, the message
+reads:
+
+```text
+could not reach embedding model 'hf.co/ggml-org/jina-embeddings-v2-base-code-Q8_0-GGUF:latest' at http://127.0.0.1:11434/v1 (<ExceptionType>) - try 'ollama pull hf.co/ggml-org/jina-embeddings-v2-base-code-Q8_0-GGUF:latest' and confirm ollama is running
+```
+
+**Why:** on first use, Aletheore automatically runs `ollama pull <model>` when
+the `ollama` binary is on `PATH`. If Ollama is not installed, not running, or
+the pull fails, indexing cannot embed the repository locally.
+
+**Fix:** install Ollama, start it with `ollama serve` (or open the Ollama app),
+run `ollama pull hf.co/ggml-org/jina-embeddings-v2-base-code-Q8_0-GGUF:latest`,
+and rerun `aletheore index`.
+
+### OpenAI fallback refused in a non-interactive terminal
+
+**Message** (prefixed by the Ollama hint above):
+
+```text
+... An OPENAI_API_KEY is configured and could be used as a fallback, but this isn't an interactive terminal, so Aletheore won't send code to OpenAI without being asked - run this from a real terminal to be prompted.
+```
+
+**Why:** `OPENAI_API_KEY` is set, but Ollama is unreachable and stdin is not an
+interactive terminal (`sys.stdin.isatty()` is false). Aletheore refuses to send
+repository code to OpenAI's embeddings API without explicit confirmation.
+
+**Fix:** either start local Ollama so nothing leaves your machine, or rerun
+`aletheore index` from an interactive terminal to confirm (or decline) the
+OpenAI fallback.
+
+### Index dimension or embedder mismatch
+
+**Example messages** (paths, dimensions, and model names vary):
+
+```text
+the index at /tmp/project/.aletheore/index holds 768-dimension vectors but the query embedded to 1536 dimensions - the embedding provider available now differs from the one used to build this index. Re-run 'aletheore index /tmp/project' to rebuild it with the provider currently available
+```
+
+```text
+the index at /tmp/project/.aletheore/index was built with 'hosted:...' embeddings but this query embedded with 'local:...' - both happen to produce 768-dimension vectors, so without this check the search would silently rank against an unrelated vector space instead of failing loudly. Re-run 'aletheore index /tmp/project' to rebuild it with the provider currently available
+```
+
+**Why:** the existing index was built with a different embedding provider or
+model than the one available for the query. Even when two models both output
+768-dimension vectors, their vector spaces are incompatible.
+
+**Fix:** rebuild the index with `aletheore index ./my-project` so stored
+vectors and query vectors come from the same embedder, then rerun the query.
