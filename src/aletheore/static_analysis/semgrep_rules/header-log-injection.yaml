@@ -123,7 +123,7 @@ rules:
           - pattern: $LOGGER.$METHOD(..., $VALUE, ...)
           - metavariable-regex:
               metavariable: $METHOD
-              regex: '^(Debug|Info|Warn|Warning|Error|Fatal|Panic|Trace|Critical)$'
+              regex: '^(Debug|Info|Warn|Warning|Error|Fatal|Panic|Trace|Critical)(f|ln)?$'
 
   - id: header-log-injection-rust-hint
     languages: [rust]

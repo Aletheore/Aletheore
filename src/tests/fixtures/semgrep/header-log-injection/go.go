@@ -18,3 +18,8 @@ func structuredRequestValueLogged(r *http.Request, logger *slog.Logger) {
     // ruleid-next-line: header-log-injection-go-hint
     logger.Error("request name", "name", r.URL.Query().Get("name"))
 }
+
+func formattedRequestValueLogged(r *http.Request, logger *logrus.Logger) {
+    // ruleid-next-line: header-log-injection-go-hint
+    logger.Errorf("request name=%s", r.URL.Query().Get("name"))
+}
