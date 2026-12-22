@@ -4689,3 +4689,17 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   shared-model, path-containment, and Semgrep taint-model suites pass (**548
   passed**); Ruff and `git diff --check` pass. These are fixture results, not
   held-out precision measurements.
+
+### Scope Swift route property wrappers to Vapor files (2026-12-22)
+
+- Swift's generic runtime source model no longer treats `@Query`, `@Path`,
+  `@Body`, or `@Header` as HTTP input in every Swift file. Such annotations
+  are considered only for route parameters in files importing Vapor; generic
+  request accessors remain available across frameworks. This avoids
+  conflating app-level query property wrappers with client-controlled HTTP
+  values.
+- Shared-model coverage verifies the wrappers are sources with Vapor context
+  and quiet without it. The Swift graph-taint cases passed (**15 passed**),
+  and the full shared taint-model suite passed (**52 passed**); Ruff and
+  `git diff --check` passed. This is model/fixture evidence, not held-out
+  precision data.

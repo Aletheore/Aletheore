@@ -644,9 +644,17 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
         sources = [node for node in _walk(body) if node.type in {"call_expression", "navigation_expression", "simple_identifier"} and _swift_is_source(node, root.source)] if body is not None else []
         route_params = _route_parameter_names(root, route_endpoints)
         annotated = set()
+        source_text = root.source.decode("utf-8", errors="replace")
+        frameworks = [
+            framework for framework, module in (("vapor", "Vapor"), ("kitura", "Kitura"))
+            if re.search(rf"(?m)^\s*import\s+{module}\b", source_text)
+        ]
         for parameter in (child for child in root.node.children if child.type == "parameter"):
             name = parameter.child_by_field_name("name")
-            if name is not None and request_source_text("swift", _text(root.source, parameter)):
+            if name is not None and any(
+                request_source_text("swift", _text(root.source, parameter), framework)
+                for framework in frameworks
+            ):
                 annotated.add(_text(root.source, name))
         seeds = route_params | annotated
         returned_sources = flow.returned_sources(root)

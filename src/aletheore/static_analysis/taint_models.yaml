@@ -1252,9 +1252,10 @@ runtime_models:
     path-sanitizers: [name]
     html-sanitizers: [Jsoup.clean, org.jsoup.Jsoup.clean]
   swift:
-    common: ['\b(?:request|req)\s*\.\s*(?:url|query|httpBody|allHTTPHeaderFields)\b', '\b(?:queryItems|pathParameters|routeParameters)\b', '@(?:Query|Path|Body|Header)\b']
+    common: ['\b(?:request|req)\s*\.\s*(?:url|query|httpBody|allHTTPHeaderFields)\b', '\b(?:queryItems|pathParameters|routeParameters)\b']
     kitura: ['\brequest\s*\.\s*(?:queryParameters|urlParameters|body)\b']
     vapor: ['\b(?:req|request)\s*\.\s*(?:query|parameters|content)\b']
+    vapor-parameters: ['@(?:Query|Path|Body|Header)\b']
     path-sanitizers: [lastPathComponent]
     html-sanitizers: [SwiftSoup.clean]
   c_cpp:

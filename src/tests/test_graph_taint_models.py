@@ -34,7 +34,7 @@ from aletheore.static_analysis.graph_taint_models import (
         ("rust", "axum", "Query(id): Query<Item>"),
         ("kotlin", "ktor", "call.request.queryParameters"),
         ("swift", "vapor", "req.query"),
-        ("swift", "common", "@Query(\"id\") var id: String"),
+        ("swift", "vapor", "@Query(\"id\") var id: String"),
         ("c", "common", "recv(fd, buffer, size, 0)"),
         ("cpp", "common", "std::getenv(\"INPUT\")"),
         ("cpp", "common", "std::getline(std::cin, input)"),
@@ -44,7 +44,7 @@ from aletheore.static_analysis.graph_taint_models import (
 )
 def test_shared_framework_models_recognize_request_sources(language, framework, source):
     assert request_source_text(language, source, framework)
-    if framework not in {"fastapi", "axum"}:
+    if framework not in {"fastapi", "axum", "vapor"}:
         assert request_source_text(language, source)
 
 
@@ -59,6 +59,11 @@ def test_rust_framework_extractors_are_not_generic_rust_sources():
     assert request_source_text("rust", "Query(query)", "axum")
     assert not request_source_text("rust", "value: Path<String>")
     assert not request_source_text("rust", "Query(query)")
+
+
+def test_vapor_parameter_wrappers_are_not_generic_swift_sources():
+    assert request_source_text("swift", '@Query("id") var id: String', "vapor")
+    assert not request_source_text("swift", '@Query("id") var id: String')
 
 
 @pytest.mark.parametrize(
