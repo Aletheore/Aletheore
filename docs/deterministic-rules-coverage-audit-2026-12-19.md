@@ -875,13 +875,15 @@ safe-control, and full marked-line Semgrep fixture tests passed (3 tests).
 
 ### OpenAPI traversal error reporting
 
-The OpenAPI inventory now supplies an `os.walk` error callback so inaccessible
-directories produce a per-path skip reason instead of being silently omitted.
-It also reports `RecursionError` from Python 3.11's recursive `os.walk` on
-hostile deep trees instead of crashing. This complements the `ENAMETOOLONG`
-handling for path-based symlink checks. Regression coverage verifies all three
+The shared repository walker now stays iterative outside cached scan scopes, so
+direct scanner calls also handle trees deeper than Python's recursion limit.
+The OpenAPI inventory supplies an `os.walk` error callback for inaccessible
+directories and reports `RecursionError` from Python 3.11's recursive walk
+instead of crashing. These protections complement the `ENAMETOOLONG` handling
+for path-based symlink checks. Regression coverage verifies all three OpenAPI
 failure paths while preserving discovery of a valid root-level spec. The
-OpenAPI suite passes **22 tests**; the full hostile
+OpenAPI suite passes **22 tests**; the shared walker suite passes **11 tests on
+Python 3.11 and 3.12**; the full hostile
 repository corpus passes **1 test in 70.30 seconds on macOS** after these
 changes. The local run is bounded by wall-clock and CPU limits; Linux memory
 limits remain a CI-only check.
