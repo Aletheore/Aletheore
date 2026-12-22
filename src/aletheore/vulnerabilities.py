@@ -427,6 +427,7 @@ def _parse_npm_pins(repo_path: Path) -> list[tuple[str, str, str]]:
         ("pnpm-lock.yaml", _parse_pnpm_lock_pins),
         ("yarn.lock", _parse_yarn_lock_pins),
         ("bun.lock", _parse_bun_lock_pins),
+        ("deno.lock", _parse_deno_lock_pins),
     ):
         lock_path = repo_path / lockfile
         if lock_path.exists():
@@ -566,6 +567,41 @@ def _parse_bun_lock_pins(lock_path: Path) -> list[tuple[str, str, str]]:
         if not isinstance(details, list) or not details or not isinstance(details[0], str):
             continue
         name, version = _split_npm_lock_spec(details[0])
+        if name and _NPM_LOCK_VERSION_RE.match(version) and (name, version) not in seen:
+            seen.add((name, version))
+            pins.append((name, version, "npm"))
+    return pins
+
+
+def _parse_deno_lock_pins(lock_path: Path) -> list[tuple[str, str, str]]:
+    """Read npm pins from a Deno project's ``deno.lock``.
+
+    Deno imports npm packages through ``npm:`` specifiers, and the lock file
+    pins every resolved one. Lock file version 4 and later hold them in a
+    top-level ``"npm"`` object; version 3 nests that object under
+    ``"packages"``. JSR packages are skipped on purpose: OSV.dev has no JSR
+    ecosystem to look them up in.
+    """
+    try:
+        data = json.loads(lock_path.read_text(encoding="utf-8", errors="ignore"))
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(data, dict):
+        return []
+    npm = data.get("npm")
+    if not isinstance(npm, dict):
+        packages = data.get("packages")
+        npm = packages.get("npm") if isinstance(packages, dict) else None
+    if not isinstance(npm, dict):
+        return []
+    pins: list[tuple[str, str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    # Keys are "name@version", the name optionally scoped ("@scope/name"),
+    # with an optional peer-dependency suffix after the version
+    # ("@tanstack/react-query@5.0.0_react@18.2.0").
+    for spec in npm:
+        name, version = _split_npm_lock_spec(spec)
+        version = version.split("_", 1)[0]
         if name and _NPM_LOCK_VERSION_RE.match(version) and (name, version) not in seen:
             seen.add((name, version))
             pins.append((name, version, "npm"))
