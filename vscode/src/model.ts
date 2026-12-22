@@ -246,10 +246,12 @@ export function formatUsages(payload: UsagesPayload | undefined): string[] {
   } else {
     let totalResolved = 0;
     let totalRefs = 0;
+    let hasUnavailableGroup = false;
     for (const group of groups) {
       const def = group.definition;
       const head = `${shortLabel(def.path)}:${def.line} (${def.kind})`;
       if (group.call_graph !== 'ok') {
+        hasUnavailableGroup = true;
         lines.push(`${head} — call graph unavailable (${group.reason || group.call_graph || 'unknown'})`);
         continue;
       }
@@ -297,7 +299,11 @@ export function formatUsages(payload: UsagesPayload | undefined): string[] {
     }
 
     if (totalResolved === 0 && totalRefs === 0 && remainderTotal === 0) {
-      lines.push('No usages found outside its definition.');
+      if (hasUnavailableGroup) {
+        lines.push('Usage results are inconclusive because call graph data was unavailable for one or more definitions.');
+      } else {
+        lines.push('No usages found outside its definition.');
+      }
     }
   }
 

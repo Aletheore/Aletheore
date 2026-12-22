@@ -187,6 +187,25 @@ test('formatUsages handles call graph unavailable, zero usages, and missing payl
   );
 });
 
+test('formatUsages suppresses no-usages claim when a call-graph group is skipped', () => {
+  const lines = model.formatUsages({
+    symbol: 'mystery_fn',
+    definitions: [{ path: 'src/a.py', line: 10, kind: 'function' }],
+    groups: [
+      {
+        definition: { path: 'src/a.py', line: 10, kind: 'function' },
+        call_graph: 'skipped',
+        reason: 'unsupported language',
+      },
+    ],
+    remainder: { hits: [], total: 0, truncated: 0 },
+    coverage: { call_graph: { used: true } },
+  });
+  assert.ok(lines.some((line) => line.includes('call graph unavailable (unsupported language)')));
+  assert.ok(lines.some((line) => line.includes('inconclusive')));
+  assert.ok(!lines.some((line) => line.includes('No usages found')));
+});
+
 test('a save refreshes findings only when allowed, trusted and scanned', () => {
   const allowed = { findingsOnSave: true, trusted: true, hasScan: true, scanInFlight: false };
   assert.equal(model.shouldRefreshOnSave(allowed), true);
