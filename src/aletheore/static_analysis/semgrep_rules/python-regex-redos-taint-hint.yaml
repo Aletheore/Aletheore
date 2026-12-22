@@ -27,5 +27,5 @@ rules:
               - pattern: re.finditer($PATTERN, $VALUE, ...)
           - metavariable-regex:
               metavariable: $PATTERN
-              regex: '.*\([^()]*[+*][^()]*\)[+*{].*'
+              regex: '.*\(.+[+*].*\)[+*{].*'
           - focus-metavariable: $VALUE

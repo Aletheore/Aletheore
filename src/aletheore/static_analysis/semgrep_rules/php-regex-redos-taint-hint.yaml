@@ -22,5 +22,5 @@ rules:
               - pattern: preg_replace($PATTERN, ..., $VALUE, ...)
           - metavariable-regex:
               metavariable: $PATTERN
-              regex: '.*\([^()]*[+*][^()]*\)[+*{].*'
+              regex: '.*\(.+[+*].*\)[+*{].*'
           - focus-metavariable: $VALUE

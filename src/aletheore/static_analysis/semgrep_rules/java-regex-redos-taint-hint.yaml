@@ -24,5 +24,5 @@ rules:
               - pattern: Pattern.compile($PATTERN).matcher($VALUE).lookingAt()
           - metavariable-regex:
               metavariable: $PATTERN
-              regex: '.*\([^()]*[+*][^()]*\)[+*{].*'
+              regex: '.*\(.+[+*].*\)[+*{].*'
           - focus-metavariable: $VALUE

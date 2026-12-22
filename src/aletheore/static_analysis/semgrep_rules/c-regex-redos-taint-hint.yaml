@@ -22,5 +22,5 @@ rules:
               ...
           - metavariable-regex:
               metavariable: $PATTERN
-              regex: '.*\([^()]*[+*][^()]*\)[+*{].*'
+              regex: '.*\(.+[+*].*\)[+*{].*'
           - focus-metavariable: $VALUE

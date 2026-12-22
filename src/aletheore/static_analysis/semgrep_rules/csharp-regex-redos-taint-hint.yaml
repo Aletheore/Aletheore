@@ -20,9 +20,9 @@ rules:
               - pattern: Regex.IsMatch($VALUE, $PATTERN, ...)
               - pattern: Regex.Match($VALUE, $PATTERN, ...)
               - pattern: Regex.Replace($VALUE, $PATTERN, ...)
-              - pattern: new Regex($PATTERN).IsMatch($VALUE, ...)
-              - pattern: new Regex($PATTERN).Match($VALUE, ...)
+              - pattern: new Regex($PATTERN, ...).IsMatch($VALUE, ...)
+              - pattern: new Regex($PATTERN, ...).Match($VALUE, ...)
           - metavariable-regex:
               metavariable: $PATTERN
-              regex: '.*\([^()]*[+*][^()]*\)[+*{].*'
+              regex: '.*\(.+[+*].*\)[+*{].*'
           - focus-metavariable: $VALUE

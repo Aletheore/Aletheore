@@ -17,11 +17,11 @@ rules:
     pattern-sinks:
       - patterns:
           - pattern-either:
-              - pattern: Regexp.new($PATTERN).match($VALUE)
-              - pattern: Regexp.new($PATTERN).match?($VALUE)
-              - pattern: $VALUE.match(Regexp.new($PATTERN))
+              - pattern: Regexp.new($PATTERN, ...).match($VALUE)
+              - pattern: Regexp.new($PATTERN, ...).match?($VALUE)
+              - pattern: $VALUE.match(Regexp.new($PATTERN, ...))
               - pattern: $VALUE.match?($PATTERN)
           - metavariable-regex:
               metavariable: $PATTERN
-              regex: '.*\([^()]*[+*][^()]*\)[+*{].*'
+              regex: '.*\(.+[+*].*\)[+*{].*'
           - focus-metavariable: $VALUE

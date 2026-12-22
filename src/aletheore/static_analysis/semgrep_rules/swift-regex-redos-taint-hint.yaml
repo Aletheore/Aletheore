@@ -17,13 +17,13 @@ rules:
     pattern-sinks:
       - patterns:
           - pattern-either:
-              - pattern: 'NSRegularExpression(pattern: $PATTERN).firstMatch(in: $VALUE, ...)'
-              - pattern: 'NSRegularExpression(pattern: $PATTERN).matches(in: $VALUE, ...)'
-              - pattern: 'NSRegularExpression(pattern: $PATTERN).numberOfMatches(in: $VALUE, ...)'
-              - pattern: 'try NSRegularExpression(pattern: $PATTERN).firstMatch(in: $VALUE, ...)'
-              - pattern: 'try NSRegularExpression(pattern: $PATTERN).matches(in: $VALUE, ...)'
-              - pattern: 'try NSRegularExpression(pattern: $PATTERN).numberOfMatches(in: $VALUE, ...)'
+              - pattern: 'NSRegularExpression(pattern: $PATTERN, ...).firstMatch(in: $VALUE, ...)'
+              - pattern: 'NSRegularExpression(pattern: $PATTERN, ...).matches(in: $VALUE, ...)'
+              - pattern: 'NSRegularExpression(pattern: $PATTERN, ...).numberOfMatches(in: $VALUE, ...)'
+              - pattern: 'try NSRegularExpression(pattern: $PATTERN, ...).firstMatch(in: $VALUE, ...)'
+              - pattern: 'try NSRegularExpression(pattern: $PATTERN, ...).matches(in: $VALUE, ...)'
+              - pattern: 'try NSRegularExpression(pattern: $PATTERN, ...).numberOfMatches(in: $VALUE, ...)'
           - metavariable-regex:
               metavariable: $PATTERN
-              regex: '.*\([^()]*[+*][^()]*\)[+*{].*'
+              regex: '.*\(.+[+*].*\)[+*{].*'
           - focus-metavariable: $VALUE

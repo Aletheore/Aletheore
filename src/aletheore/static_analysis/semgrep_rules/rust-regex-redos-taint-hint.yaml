@@ -25,7 +25,7 @@ rules:
               - pattern: fancy_regex::Regex::new($PATTERN)?.captures($VALUE)
           - metavariable-regex:
               metavariable: $PATTERN
-              regex: '.*\([^()]*[+*][^()]*\)[+*{].*'
+              regex: '.*\(.+[+*].*\)[+*{].*'
           - focus-metavariable: $VALUE
       - patterns:
           - pattern-either:
@@ -40,5 +40,5 @@ rules:
               ...
           - metavariable-regex:
               metavariable: $PATTERN
-              regex: '.*\([^()]*[+*][^()]*\)[+*{].*'
+              regex: '.*\(.+[+*].*\)[+*{].*'
           - focus-metavariable: $VALUE

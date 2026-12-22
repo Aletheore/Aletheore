@@ -52,7 +52,7 @@ def _c_input_output_index(call, source: bytes) -> int | None:
     """Return the buffer argument for a recognized C/C++ input API call."""
     name = _call_name(call, source)
     function = call.child_by_field_name("function")
-    qualified = re.sub(r"\s+", "", _text(source, function))
+    qualified = re.sub(r"\s+", "", _text(source, function)).removeprefix("::")
     if name == "read" and qualified in {"std::cin.read", "std::wcin.read"}:
         return 0
     if name == "getline":
@@ -64,6 +64,8 @@ def _c_input_output_index(call, source: bytes) -> int | None:
         if qualified != f"std::{name}":
             return None
         return {"scanf": 1, "fscanf": 2, "sscanf": 2}[name]
+    if name in {"fgets", "fread", "gets"} and qualified == f"std::{name}":
+        return {"fgets": 0, "fread": 0, "gets": 0}[name]
     if "." in qualified or "->" in qualified:
         return None
     if "::" in qualified and not qualified.startswith("::"):

@@ -17,10 +17,10 @@ rules:
     pattern-sinks:
       - patterns:
           - pattern-either:
-              - pattern: std::regex_match($VALUE, std::regex($PATTERN), ...)
-              - pattern: std::regex_search($VALUE, std::regex($PATTERN), ...)
-              - pattern: std::regex_replace($VALUE, std::regex($PATTERN), ...)
+              - pattern: std::regex_match($VALUE, std::regex($PATTERN, ...), ...)
+              - pattern: std::regex_search($VALUE, std::regex($PATTERN, ...), ...)
+              - pattern: std::regex_replace($VALUE, std::regex($PATTERN, ...), ...)
           - metavariable-regex:
               metavariable: $PATTERN
-              regex: '.*\([^()]*[+*][^()]*\)[+*{].*'
+              regex: '.*\(.+[+*].*\)[+*{].*'
           - focus-metavariable: $VALUE

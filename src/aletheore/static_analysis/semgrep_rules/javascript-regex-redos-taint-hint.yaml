@@ -24,7 +24,7 @@ rules:
               - pattern: $VALUE.search($PATTERN)
           - metavariable-regex:
               metavariable: $PATTERN
-              regex: '.*\([^()]*[+*][^()]*\)[+*{].*'
+              regex: '.*\(.+[+*].*\)[+*{].*'
           - focus-metavariable: $VALUE
       - patterns:
           - pattern-either:
@@ -32,5 +32,5 @@ rules:
               - pattern: $REGEX.exec($VALUE)
           - metavariable-regex:
               metavariable: $REGEX
-              regex: '.*\([^()]*[+*][^()]*\)[+*{].*/[a-z]*'
+              regex: '.*\(.+[+*].*\)[+*{].*'
           - focus-metavariable: $VALUE
