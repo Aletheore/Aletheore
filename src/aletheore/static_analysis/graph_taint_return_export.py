@@ -61,6 +61,10 @@ def build_flow(repo_path: Path, call_graph: CallGraph | None, language: str):
         caller = edge.caller.replace("::", ".") if language == "c_cpp" else edge.caller
         bucket.setdefault((edge.caller_file, caller), []).append(edge)
     flow = Flow(getattr(module, adapter_name), unique, resolved, models)
+    # every indexed definition, overloads and same-named functions included, for consumers that place a call by line
+    flow.functions_index = {
+        key: [value["fn"] if language == "c_cpp" else value for value in values] for key, values in functions.items()
+    }
     if call_graph is not None:
         from aletheore.static_analysis.graph_guard_facts import attach_inferred
         attach_inferred(flow, call_graph, (lambda caller: caller.replace("::", ".")) if language == "c_cpp" else None)

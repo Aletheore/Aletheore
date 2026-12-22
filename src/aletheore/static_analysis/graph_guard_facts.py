@@ -2345,7 +2345,7 @@ def summaries_for(language: str, flow, function):
         merged = _merge(found)
         if not all(trusted for _target, trusted in candidates):
             merged = _weaken(merged)
-        return merged, flow.bind(function, call, candidates[0][0])
+        return merged, _exact_bind(language, flow, function, call, candidates[0][0])
 
     method_names = {key[1] for key in flow.by_key if "." in key[1]}
 
@@ -2404,6 +2404,18 @@ def summaries_for(language: str, flow, function):
     return resolve
 
 
+def _exact_bind(language: str, flow, caller, call: Node, target) -> dict[str, Node]:
+    """Only the argument-to-parameter bindings the data-flow binder proves exact (see ``graph_dataflow_binding``).
+
+    A spread, keyword splat, variadic element or arity mismatch binds nothing here, so a check never crosses a call
+    through a parameter the argument might not reach.
+    """
+    from aletheore.static_analysis.graph_dataflow_binding import exact_parameter_map
+
+    adapter = flow.adapter
+    return exact_parameter_map(adapter.language, caller, call, target, adapter.call_parts, adapter.this_names)
+
+
 def _unknown(sink: Node, rule_id: str, reason: str) -> dict:
     return {
         "schema": SCHEMA, "status": "unknown", "sink_line": sink.start_point[0] + 1,
@@ -2421,7 +2433,7 @@ def hop_entry(language: str, flow, caller, call: Node, target, caller_entry: "di
     if state is None:
         return None
     given: dict[str, EntryParam] = {}
-    for parameter, argument in flow.bind(caller, call, target).items():
+    for parameter, argument in _exact_bind(language, flow, caller, call, target).items():
         path = analysis._path(analysis._unwrap(argument) or argument)
         if not path or path not in state.bind:
             continue
@@ -2453,6 +2465,7 @@ def guard_annotation(language: str, flow, root, hops, current, sink: Node, taint
         adapter = flow.adapter
         entry: dict[str, EntryParam] = {}
         function = root
+        hop_evidence: list[dict] = []
         for hop in hops:
             edge = next((item for item in flow.outgoing.get(function.key, ())
                          if item.line == hop.get("line") and item.callee == hop.get("callee")), None)
@@ -2463,6 +2476,7 @@ def guard_annotation(language: str, flow, root, hops, current, sink: Node, taint
             call = adapter.edge_call(function, edge)
             if target is None or call is None:
                 return _unknown(sink, rule_id, "a call on the reported path could not be resolved to its callee")
+            hop_evidence.append(_hop_evidence(flow, function, call, target, edge))
             next_entry = hop_entry(language, flow, function, call, target, entry)
             if next_entry is None:
                 return _unknown(sink, rule_id, f"the call at line {call.start_point[0] + 1} is not reachable in the modelled control flow")
@@ -2473,7 +2487,19 @@ def guard_annotation(language: str, flow, root, hops, current, sink: Node, taint
     except Exception as error:  # the scan must not fail because a guard proof could not be built
         return _unknown(sink, rule_id, f"guard analysis did not complete: {type(error).__name__}")
     block["schema"] = SCHEMA
+    block["hop_bindings"] = hop_evidence
     return block
+
+
+def _hop_evidence(flow, caller, call: Node, target, edge) -> dict:
+    """Which argument reached which parameter at one hop of the reported path, with its status."""
+    from aletheore.static_analysis.graph_dataflow_edges import hop_bindings
+
+    try:
+        return {"line": call.start_point[0] + 1, **hop_bindings(flow.adapter.language, flow, caller, call, target, edge)}
+    except Exception as error:  # noqa: BLE001 - evidence must not fail the guard proof
+        return {"line": call.start_point[0] + 1, "complete": False, "bindings": [],
+                "reason": f"binding evidence could not be built: {type(error).__name__}"}
 
 
 def split_by_guard(findings: list[dict]) -> tuple[list[dict], list[dict]]:

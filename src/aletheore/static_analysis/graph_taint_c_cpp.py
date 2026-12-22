@@ -95,6 +95,25 @@ def _function_parameters(node, source: bytes) -> tuple[str, ...]:
     return tuple(names)
 
 
+def _error_count(root) -> int:
+    return sum(1 for item in _walk(root) if item.type == "ERROR" or item.is_missing) if root.has_error else 0
+
+
+def _parse_header(parsers: dict, source: bytes):
+    """A ``.h`` file is C or C++: the C grammar unless it misreads the file and the C++ grammar reads it better
+    (templates, namespaces, trailing return types), which is how the C++ call graph already reads headers."""
+    c_root = parsers["c"].parse(source).root_node
+    if not c_root.has_error:
+        return "c", c_root
+    cpp_root = parsers["cpp"].parse(source).root_node
+    return ("cpp", cpp_root) if _error_count(cpp_root) < _error_count(c_root) else ("c", c_root)
+
+
+def header_language(source: bytes) -> str:
+    """``"c"`` or ``"cpp"``: the grammar the function index reads a ``.h`` file with."""
+    return _parse_header({"c": Parser(C_LANGUAGE), "cpp": Parser(CPP_LANGUAGE)}, source)[0]
+
+
 def _functions(repo_path: Path):
     indexed: dict[tuple[str, str], list[dict]] = {}
     skipped: list[dict] = []
@@ -114,7 +133,10 @@ def _functions(repo_path: Path):
         if source is None:
             skipped.append({"path": relative, "reason": "C/C++ file was unreadable"})
             continue
-        root = parsers[language].parse(source).root_node
+        if path.suffix == ".h":
+            language, root = _parse_header(parsers, source)
+        else:
+            root = parsers[language].parse(source).root_node
         if sum(1 for _ in _walk(root)) > _MAX_AST_NODES_PER_FILE:
             skipped.append({"path": relative, "reason": f"C/C++ AST exceeded its {_MAX_AST_NODES_PER_FILE}-node graph-memory limit"})
             continue
@@ -1405,13 +1427,15 @@ def _c_return_expressions(function: _Function):
     ]
     if "." in function.name:
         known = _c_declared_names(function) | _c_implicit_fields(function)
+        # tree-sitter hands out a new wrapper per visit, so a node is compared by its span, never by id()
         call_names = {
-            id(item) for expression in expressions for call in _walk(expression) if call.type == "call_expression"
-            for item in _walk(call.child_by_field_name("function") or call)
+            (item.start_byte, item.end_byte) for expression in expressions for call in _walk(expression)
+            if call.type == "call_expression" for item in _walk(call.child_by_field_name("function") or call)
         }
         for expression in expressions:
             for item in _walk(expression):
-                if item.type == "identifier" and id(item) not in call_names and _text(function.source, item) not in known:
+                if (item.type == "identifier" and (item.start_byte, item.end_byte) not in call_names
+                        and _text(function.source, item) not in known):
                     return None  # an unqualified member of the instance: stay on the conservative rule
     return expressions
 

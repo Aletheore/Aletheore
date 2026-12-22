@@ -122,6 +122,16 @@ _OPTIONAL_SCANNERS = (
 )
 
 
+def _hops_with_bindings(finding: dict) -> list:
+    """The finding's call hops, each with the argument-to-parameter bindings its guard proof recorded for it."""
+    hops = finding.get("flow_hops") or []
+    evidence = ((finding.get("guard") or {}).get("hop_bindings")) or []
+    if len(evidence) != len(hops):
+        return hops
+    return [{**hop, "bindings": item.get("bindings", []), "bindings_complete": bool(item.get("complete"))}
+            if isinstance(hop, dict) else hop for hop, item in zip(hops, evidence)]
+
+
 def _run_scanner_safely(name: str, scanner, *args, **kwargs) -> dict:
     """Real bug found via audit (2026-09-21): every scanner here already
     self-skips gracefully ({"checked": False, "reason": ...}) for its own
@@ -436,7 +446,7 @@ def annotate_route_reachable_findings(
                         if finding.get("rule_id") == "c-cpp-graph-constant-write-buffer-overflow"
                         else "request-input-to-buffer"
                     ),
-                    "source": finding["flow_source"], "hops": finding["flow_hops"],
+                    "source": finding["flow_source"], "hops": _hops_with_bindings(finding),
                     "sink": {"file": finding["path"], "line": finding["line"]},
                     "evidence_type": finding["evidence_type"],
                     **({"guard": finding["guard"]} if isinstance(finding.get("guard"), dict) else {}),
@@ -567,7 +577,7 @@ def annotate_route_reachable_findings(
                         else "request-input-to-sql"
                     ),
                     "source": finding["flow_source"],
-                    "hops": finding["flow_hops"],
+                    "hops": _hops_with_bindings(finding),
                     "sink": {"file": finding["path"], "line": finding["line"]},
                     "evidence_type": finding["evidence_type"],
                     **({"guard": finding["guard"]} if isinstance(finding.get("guard"), dict) else {}),
