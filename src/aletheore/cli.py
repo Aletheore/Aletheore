@@ -2531,7 +2531,7 @@ def _watch(repo_path: str, debounce: float) -> int:
                 " The OS file-watch limit was reached; raise fs.inotify.max_user_watches "
                 "(Linux) or point 'aletheore watch' at a smaller directory."
             )
-        console.print(_markup('[bold red]error:[/bold red] could not watch {}: {}.{}', repo, exc, hint))
+        _stderr_console.print(_markup('[bold red]error:[/bold red] could not watch {}: {}.{}', repo, exc, hint))
         return 1
     except KeyboardInterrupt:
         # Ctrl-C is how this command is meant to end, so it exits 0 with a
@@ -2576,10 +2576,10 @@ def _dashboard(repo_path: str, port: int) -> int:
     # not hypothetical: this exact sequence was hit against a real stale
     # process on the default port.
     if not 1 <= port <= 65535:
-        console.print(_markup('[bold red]error:[/bold red] --port must be between 1 and 65535 (got {}).', port))
+        _stderr_console.print(_markup('[bold red]error:[/bold red] --port must be between 1 and 65535 (got {}).', port))
         return 1
     if not _port_is_available(host, port):
-        console.print(
+        _stderr_console.print(
             _markup("[bold red]error:[/bold red] port {} is already in use - probably another aletheore dashboard (or something else) is already bound to it.\nPass --port to use a different one, or stop whatever's using {}.", port, port)
         )
         return 1
@@ -3528,7 +3528,7 @@ def init(
     _workspace_guard(path, yes)
     config_path = Path(path) / ".aletheore.json"
     if config_path.exists():
-        console.print(_markup('[bold red]error:[/bold red] {} already exists - not overwriting it.', config_path))
+        _stderr_console.print(_markup('[bold red]error:[/bold red] {} already exists - not overwriting it.', config_path))
         raise typer.Exit(code=1)
 
     default_config = {
@@ -4713,7 +4713,7 @@ def dashboard(
         try:
             written = export_html(Path(path).resolve(), Path(export), include_source=not no_source)
         except RuntimeError as exc:
-            console.print(_markup("[bold red]error:[/bold red] {}", str(exc)))
+            _stderr_console.print(_markup("[bold red]error:[/bold red] {}", str(exc)))
             raise typer.Exit(code=1)
         console.print(_markup("Wrote {} ({} KB). Open it in any browser; it needs no server.", str(written), written.stat().st_size // 1024))
         raise typer.Exit(code=0)
@@ -4810,7 +4810,7 @@ def hook_evidence_snippet(
     import json as _json
 
     if mode not in ("inject", "pointer"):
-        console.print(_markup('[bold red]error:[/bold red] unknown mode {}; choose inject or pointer', repr(mode)))
+        _stderr_console.print(_markup('[bold red]error:[/bold red] unknown mode {}; choose inject or pointer', repr(mode)))
         raise typer.Exit(code=2)
     entry = lambda matcher: [{"matcher": matcher, "hooks": [python_hook("aletheore.evidence_hook", "--mode", mode)]}]  # noqa: E731
     typer.echo(
@@ -4930,7 +4930,7 @@ def config_crash_reporting(
 
     normalized = state.strip().lower()
     if normalized not in ("on", "off"):
-        console.print(_markup("[bold red]error:[/bold red] expected 'on' or 'off', got '{}'", state))
+        _stderr_console.print(_markup("[bold red]error:[/bold red] expected 'on' or 'off', got '{}'", state))
         raise typer.Exit(code=1)
 
     if not set_crash_reporting_enabled(normalized == "on"):
@@ -4993,7 +4993,7 @@ app.add_typer(skill_hub_app, name="skill-hub", hidden=True)
 def _hallbook_error(message: str) -> None:
     """Print `error: ...` the way every other command does (text escaped, never wrapped) and exit 1."""
 
-    console.print(_markup('[bold red]error:[/bold red] {}', message), soft_wrap=True)
+    _stderr_console.print(_markup('[bold red]error:[/bold red] {}', message), soft_wrap=True)
     raise typer.Exit(code=1)
 
 
@@ -5146,7 +5146,7 @@ def skill_hub_hook(
     mode: str = typer.Option("hint", "--mode", help="hint or inject"),
 ) -> None:
     if mode not in skill_hub.HOOK_MODES:
-        console.print(
+        _stderr_console.print(
             _markup("[bold red]error:[/bold red] unknown mode '{}'; use one of: {}", mode, ', '.join(skill_hub.HOOK_MODES)),
             soft_wrap=True,
         )

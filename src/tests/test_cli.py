@@ -2841,6 +2841,14 @@ def test_main_dashboard_threads_custom_port(tmp_path):
     mock_dashboard.assert_called_once_with(str(tmp_path), 9000)
 
 
+def test_dashboard_with_an_invalid_port_prints_the_error_to_stderr(tmp_path):
+    result = runner.invoke(app, ["dashboard", str(tmp_path), "--port", "70000"])
+
+    assert result.exit_code == 1
+    assert "--port must be between 1 and 65535 (got 70000)." in result.stderr
+    assert "--port must be between" not in result.stdout
+
+
 def test_dashboard_refuses_to_start_when_port_already_bound(tmp_path, capsys):
     import socket
 
@@ -2860,7 +2868,7 @@ def test_dashboard_refuses_to_start_when_port_already_bound(tmp_path, capsys):
     assert exit_code == 1
     mock_open.assert_not_called()
     captured = capsys.readouterr()
-    assert "already in use" in captured.out
+    assert "already in use" in captured.err
     assert "Dashboard running at" not in captured.out
 
 
@@ -3448,6 +3456,17 @@ def test_init_refuses_to_overwrite_existing_config(tmp_path):
 
     assert result.exit_code == 1
     assert json.loads(config_path.read_text()) == {"cluster_resolution": 2.0}
+
+
+def test_init_on_an_existing_config_prints_the_error_to_stderr(tmp_path):
+    (tmp_path / ".aletheore.json").write_text("{}")
+
+    result = runner.invoke(app, ["init", str(tmp_path)])
+
+    assert result.exit_code == 1
+    # Joined back up because a long tmp_path can wrap the message onto another line.
+    assert "already exists - not overwriting it." in " ".join(result.stderr.split())
+    assert "already exists" not in " ".join(result.stdout.split())
 
 
 def test_check_for_update_reports_up_to_date():
