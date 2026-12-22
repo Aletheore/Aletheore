@@ -152,11 +152,28 @@ rules:
         - "https://cwe.mitre.org/data/definitions/674.html"
     message: Add an explicit recursion-depth bound when processing user-controlled nested data.
     patterns:
-      - pattern: |
-          $RET $FUNC(...) {
-            ...
-            $FUNC(...)
-          }
+      # Keep this Java hint to recursive calls guarded by traversal control
+      # flow. Name-only matching otherwise mistakes many overload adapters
+      # (for example `isFileNewer(file, date.toInstant())`) for recursion.
+      - pattern: $FUNC(...)
+      - pattern-inside: |
+          $RET $FUNC(...) { ... }
+      - pattern-either:
+          - pattern-inside: |
+              if (...) { ... }
+          # Base cases are often written as a one-line early return before
+          # the recursive step, without braces.
+          - pattern-inside: |
+              $RET $FUNC(...) {
+                if (...) return;
+                ...
+              }
+          - pattern-inside: |
+              for (...) { ... }
+          - pattern-inside: |
+              while (...) { ... }
+          - pattern-inside: |
+              do { ... } while (...);
       - pattern-not-inside: |
           $RET $FUNC(..., int depth, ...) { ... }
       - pattern-not-inside: |
