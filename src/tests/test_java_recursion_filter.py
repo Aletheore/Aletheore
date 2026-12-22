@@ -10,12 +10,16 @@ def _result(path, source, line, needle):
     }
 
 
-def test_java_recursion_filter_drops_resolved_overload_and_keeps_true_recursion(tmp_path):
+def test_java_recursion_filter_drops_overload_and_visited_set_recursion(tmp_path):
     source = """class Sample {
     static int read() { return 0; }
     static int read(int[] values) {
         if (values.length > 0) return read();
         return 0;
+    }
+    static void guarded(Node node, java.util.Set<Node> visited) {
+        if (node == null || !visited.add(node)) return;
+        guarded(node.parent, visited);
     }
     static Node walk(Node node) {
         if (node == null) return null;
@@ -26,9 +30,10 @@ def test_java_recursion_filter_drops_resolved_overload_and_keeps_true_recursion(
     path = tmp_path / "Sample.java"
     path.write_text(source, encoding="utf-8")
     overload = _result(path, source, 4, "read()")
-    recursive = _result(path, source, 9, "walk(")
+    guarded = _result(path, source, 9, "guarded(")
+    recursive = _result(path, source, 13, "walk(")
 
-    results = filter_proven_java_overload_recursion([overload, recursive], tmp_path)
+    results = filter_proven_java_overload_recursion([overload, guarded, recursive], tmp_path)
 
     assert results == [recursive]
 

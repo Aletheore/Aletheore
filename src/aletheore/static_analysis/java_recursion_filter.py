@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import tree_sitter_java
@@ -11,31 +12,89 @@ from tree_sitter import Language, Parser
 _RULE_ID = "java-unbounded-recursion"
 
 
-def _enclosing_method(source: bytes, line: int, column: int) -> tuple[int, str] | None:
-    """Return the declaration line and name of the method containing a call."""
+def _java_methods(source: bytes):
+    """Parse Java method declarations once; parse errors fail open."""
+    tree = Parser(Language(tree_sitter_java.language())).parse(source)
+    if tree.root_node.has_error:
+        return None
+    methods = []
+    stack = [tree.root_node]
+    while stack:
+        node = stack.pop()
+        if node.type == "method_declaration":
+            methods.append(node)
+        stack.extend(node.named_children)
+    return methods
+
+
+def _method_at(source: bytes, methods, line: int, column: int):
+    """Return the smallest Java method declaration containing a call site."""
     lines = source.splitlines(keepends=True)
     if line < 1 or line > len(lines):
         return None
     offset = sum(len(item) for item in lines[: line - 1]) + max(column - 1, 0)
-    tree = Parser(Language(tree_sitter_java.language())).parse(source)
-    if tree.root_node.has_error:
-        return None
-    candidates = []
-    stack = [tree.root_node]
-    while stack:
-        node = stack.pop()
-        if node.type == "method_declaration" and node.start_byte <= offset <= node.end_byte:
-            candidates.append(node)
-        stack.extend(node.named_children)
+    candidates = [node for node in methods if node.start_byte <= offset <= node.end_byte]
     if not candidates:
         return None
-    method = min(candidates, key=lambda node: node.end_byte - node.start_byte)
+    return min(candidates, key=lambda node: node.end_byte - node.start_byte)
+
+
+def _method_name(source: bytes, method) -> tuple[int, str] | None:
     name = method.child_by_field_name("name")
     if name is None:
         return None
     # Call-graph callee_line points at the method identifier, which can be
     # below an annotation such as @Override at the start of this AST node.
     return name.start_point[0] + 1, source[name.start_byte:name.end_byte].decode("utf-8", errors="replace")
+
+
+def _has_set_cycle_guard(source: bytes, method, call_offset: int) -> bool:
+    """Recognize a Set.add guard that blocks repeated visits before recursion."""
+    parameters = method.child_by_field_name("parameters")
+    if parameters is None:
+        return False
+    set_names = set()
+    for parameter in parameters.named_children:
+        if parameter.type not in {"formal_parameter", "spread_parameter"}:
+            continue
+        type_node = parameter.child_by_field_name("type")
+        name_node = parameter.child_by_field_name("name")
+        if type_node is None or name_node is None:
+            continue
+        type_text = source[type_node.start_byte:type_node.end_byte].decode("utf-8", errors="replace")
+        if "Set<" in type_text or type_text.endswith("Set"):
+            set_names.add(source[name_node.start_byte:name_node.end_byte].decode("utf-8", errors="replace"))
+    if not set_names:
+        return False
+
+    stack = [method]
+    while stack:
+        node = stack.pop()
+        if node is not method and node.type in {"method_declaration", "lambda_expression"}:
+            continue
+        if node.type == "if_statement":
+            condition = node.child_by_field_name("condition")
+            consequence = node.child_by_field_name("consequence")
+            if condition is not None:
+                condition_text = source[condition.start_byte:condition.end_byte].decode("utf-8", errors="replace")
+                guarded_names = {
+                    name for name in set_names
+                    if re.search(rf"\b{re.escape(name)}\s*\.\s*add\s*\(", condition_text)
+                }
+                if guarded_names:
+                    recursive_call_inside = consequence is not None and consequence.start_byte <= call_offset <= consequence.end_byte
+                    if recursive_call_inside:
+                        return True
+                    # A failed add means this object was already visited; the
+                    # return guard protects the fall-through recursive path.
+                    negated_add = any(
+                        re.search(rf"!\s*{re.escape(name)}\s*\.\s*add\s*\(", condition_text)
+                        for name in guarded_names
+                    )
+                    if negated_add and consequence is not None and b"return" in source[consequence.start_byte:consequence.end_byte] and node.end_byte <= call_offset:
+                        return True
+        stack.extend(reversed(node.named_children))
+    return False
 
 
 def filter_proven_java_overload_recursion(results: list[dict], repo_path: Path) -> list[dict]:
@@ -70,7 +129,7 @@ def filter_proven_java_overload_recursion(results: list[dict], repo_path: Path) 
         edges_by_site.setdefault((edge.caller_file, edge.line, edge.col), []).append(edge)
 
     root = repo_path.resolve()
-    sources: dict[str, bytes | None] = {}
+    sources: dict[str, tuple[bytes | None, list | None]] = {}
     filtered = []
     for item in results:
         if not isinstance(item, dict) or str(item.get("check_id") or "").rsplit(".", 1)[-1] != _RULE_ID:
@@ -97,17 +156,27 @@ def filter_proven_java_overload_recursion(results: list[dict], repo_path: Path) 
             continue
         if relative not in sources:
             try:
-                sources[relative] = candidate.read_bytes()
+                source = candidate.read_bytes()
+                sources[relative] = (source, _java_methods(source))
             except OSError:
-                sources[relative] = None
-        source = sources[relative]
-        enclosing = _enclosing_method(source, line, column) if source is not None else None
-        if enclosing is None:
+                sources[relative] = (None, None)
+        source, methods = sources[relative]
+        method = _method_at(source, methods, line, column) if source is not None and methods is not None else None
+        enclosing = _method_name(source, method) if source is not None and method is not None else None
+        if enclosing is None or method is None or source is None:
             filtered.append(item)
             continue
         method_line, method_name = enclosing
         method_edges = [edge for edge in matching if edge.caller.rsplit(".", 1)[-1] == method_name]
-        if not method_edges or any(edge.callee_line == method_line for edge in method_edges):
+        offset = sum(len(item) for item in source.splitlines(keepends=True)[: line - 1]) + column - 1
+        if not method_edges:
+            filtered.append(item)
+        elif all(edge.callee_line != method_line for edge in method_edges):
+            # A name-resolved edge to a different overload is not recursion.
+            continue
+        elif _has_set_cycle_guard(source, method, offset):
+            continue
+        else:
             filtered.append(item)
 
     return filtered
