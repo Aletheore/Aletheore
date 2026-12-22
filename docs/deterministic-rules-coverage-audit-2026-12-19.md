@@ -4622,3 +4622,15 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   returned-source, and dataflow-edge suites passed (**672 passed**); Ruff and
   `git diff --check` passed. This is fixture
   evidence for the native graph candidate layer, not held-out precision data.
+
+### Scope CSP warnings to relevant directives (2026-12-22)
+
+- The CSP hint now inspects `script-src` and `default-src` for wildcard or
+  unsafe script sources and `frame-ancestors` for wildcard or web-scheme
+  sources. A wildcard in an unrelated `img-src` directive no longer warns
+  when `script-src` stays restricted. Scheme-only `script-src https:` remains
+  a warning, while a host-pinned HTTPS script origin is a safe control.
+- The real Semgrep deterministic-catalog marked-line test passed with both
+  positive and safe CSP cases (**1 passed**); Ruff and `git diff --check`
+  passed. This remains a LOW-confidence policy hint, not proof of exploitability
+  or held-out precision.
