@@ -36,6 +36,23 @@ def test_parser_reads_a_file_above_old_size_cap(tmp_path):
     assert tree.root_node.has_error is False
 
 
+@pytest.mark.parametrize(
+    "extension",
+    [".py", ".js", ".ts", ".java", ".kt", ".cs", ".go", ".php", ".rb", ".rs", ".swift", ".c", ".cpp"],
+)
+def test_every_supported_graph_language_reads_source_above_old_size_cap(tmp_path, extension):
+    from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION
+
+    path = tmp_path / f"large{extension}"
+    expected = b" " * (2 * 1024 * 1024 + 1)
+    path.write_bytes(expected)
+
+    source, tree = _read_and_parse(path, Parser(), LANGUAGE_BY_EXTENSION[extension][1])
+
+    assert len(source) == len(expected)
+    assert tree.root_node.has_error is False
+
+
 def test_build_module_graph_walks_the_repo_tree_only_once(tmp_path, monkeypatch):
     # Real perf bug found via audit: the Java, Kotlin and C# pre-passes
     # each called _iter_source_files(repo_path, ignored_paths) again -
