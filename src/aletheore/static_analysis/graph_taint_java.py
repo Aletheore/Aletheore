@@ -298,6 +298,32 @@ def _java_callback_may_change_collection(callback, source: bytes, path: str, kin
     return False
 
 
+def _java_callback_may_taint_collection(fx, callback, source: bytes, path: str, kind: str, tainted: set[str]) -> bool:
+    """True when taint inside a callback can reach ``path``.
+
+    Only the arguments of a mutator called on the collection count, so
+    ``list.forEach(x -> { log(value); list.add("safe"); })`` leaves the list
+    clean. A local declaration, an assignment or a bare use of the collection
+    inside the callback is not followed, so the whole callback is checked then.
+    """
+    reads = _JAVA_MAP_READS if kind == "map" else _JAVA_LIST_READS
+    if any(node.type in {"local_variable_declaration", "assignment_expression"} for node in _walk(callback)):
+        return _java_flows(fx, callback, source, tainted)
+    for current in _walk(callback):
+        if current.type != "identifier" or _text(source, current) != path:
+            continue
+        parent = current.parent
+        if parent is not None and parent.type == "method_reference" and parent.named_children[0] == current:
+            continue  # Its elements come from the call's receiver or arguments.
+        if parent is None or parent.type != "method_invocation" or parent.child_by_field_name("object") != current:
+            return _java_flows(fx, callback, source, tainted)
+        if _text(source, parent.child_by_field_name("name")) in reads:
+            continue
+        if any(_java_flows(fx, argument, source, tainted) for argument in _java_arguments(parent, source)):
+            return True
+    return False
+
+
 def _java_callback_touches_collections(
     fx,
     receiver,
@@ -312,21 +338,24 @@ def _java_callback_touches_collections(
 
     A callback such as ``list.forEach(x -> list.add(value))`` can change the
     collection while the call runs, and its body is not walked in order, so the
-    contents become unknown. When the callback, or the receiver whose elements it
-    is handed, can carry taint, the collection name is tainted so that later
-    reads stay reported.
+    contents become unknown. When the receiver or another argument that feeds the
+    callback can carry taint, or a mutator inside it is handed taint, the
+    collection name is tainted so that later reads stay reported.
     """
-    receiver_flows = receiver is not None and _java_flows(fx, receiver, source, tainted)
+    callbacks = {"lambda_expression", "method_reference"}
+    elements_flow = (receiver is not None and _java_flows(fx, receiver, source, tainted)) or any(
+        argument.type not in callbacks and _java_flows(fx, argument, source, tainted) for argument in arguments
+    )
     for argument in arguments:
         for node in _walk(argument):
-            if node.type not in {"lambda_expression", "method_reference"}:
+            if node.type not in callbacks:
                 continue
-            for collection_path in list(kinds):
-                if not _java_callback_may_change_collection(node, source, collection_path, kinds[collection_path]):
+            for collection_path, kind in list(kinds.items()):
+                if not _java_callback_may_change_collection(node, source, collection_path, kind):
                     continue
                 maps.pop(collection_path, None)
                 lists.pop(collection_path, None)
-                if receiver_flows or _java_flows(fx, node, source, tainted):
+                if elements_flow or _java_callback_may_taint_collection(fx, node, source, collection_path, kind, tainted):
                     tainted.add(collection_path)
 
 
