@@ -4500,3 +4500,11 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   (**1 passed**). The unfiltered combined command hit a sandbox loopback bind
   denial and later a native watchdog teardown segfault in an unrelated MCP
   watcher test, so it is not counted as a clean combined-suite pass.
+- Merged the three newer base-branch commits into #1962, including the SCA
+  privacy change that makes public npm/PyPI dependency-confusion lookups opt-in
+  and reports them as skipped by default. The post-merge affected-subsystem
+  run had **607 passed** and one deliberately deselected loopback test; the
+  three dashboard tests that initially failed under sandbox socket limits
+  passed on rerun with local-network permission, and the DAST loopback
+  end-to-end test passed separately. The merge now includes the current base
+  head and GitHub reports #1962 as mergeable.
