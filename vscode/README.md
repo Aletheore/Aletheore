@@ -11,13 +11,14 @@ analysis.
 | Callers of the symbol under the cursor | `Aletheore: Show Callers of Symbol Under Cursor` | MCP `aletheore_calls` |
 | Callees of the symbol under the cursor | `Aletheore: Show Callees of Symbol Under Cursor` | MCP `aletheore_calls` |
 | Usages of the symbol under the cursor | `Aletheore: Show Usages of Symbol Under Cursor` | CLI `aletheore usages --json` |
+| Explain the symbol under the cursor | `Aletheore: Explain Symbol Under Cursor` | MCP `aletheore_explain` |
 | Findings for this file | `Aletheore: Refresh Findings for This File` (also on save) | MCP `aletheore_static_analysis` + `aletheore_secrets` |
 
-Why MCP for four of the six: the server returns structured answers (path
-lists, call edges with `from`/`to`/`confidence`, findings with severity and
-line), so nothing parses the CLI's human-readable text. `tests-for` and `usages`
-have no MCP tool yet, and their `--json` output is the same data the text
-reports render from.
+Why MCP for five of the seven: the server returns structured answers (path
+lists, call edges with `from`/`to`/`confidence`, symbol explanations with
+callers/callees/tests, findings with severity and line), so nothing parses the
+CLI's human-readable text. `tests-for` and `usages` have no MCP tool yet, and
+their `--json` output is the same data the text reports render from.
 
 `tests-for --json` requires Aletheore **0.18.0** or newer. A CLI without
 the flag gets "update Aletheore" instead of a parse error. The command costs
@@ -39,6 +40,10 @@ reference implementation (`@toon-format/toon`) instead of a local parser.
   scan command. A save says the same once per repository and session, and never
   starts a scan. A scan that scan-on-open starts refreshes the active file's findings when
   it finishes.
+- `Aletheore: Explain Symbol Under Cursor` reads the code graph index built by
+  `aletheore scan`. With no code graph index (or an empty one), the server's
+  error reaches you as a readable message offering **Scan now**, never a stack
+  trace.
 
 Findings are those of the last `aletheore scan`, not of the text you are
 editing. After each refresh the Aletheore output channel gives the time of that

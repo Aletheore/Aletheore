@@ -36,3 +36,12 @@ test('contributes.commands includes showUsages', () => {
     title: 'Aletheore: Show Usages of Symbol Under Cursor',
   });
 });
+
+test('contributes.commands includes explainSymbol', () => {
+  const commands: Array<{ command?: string; title?: string }> = manifest?.contributes?.commands ?? [];
+  const explainSymbol = commands.find((item) => item.command === 'aletheore.explainSymbol');
+  assert.deepEqual(explainSymbol, {
+    command: 'aletheore.explainSymbol',
+    title: 'Aletheore: Explain Symbol Under Cursor',
+  });
+});

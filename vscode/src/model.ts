@@ -7,6 +7,7 @@
  * aletheore 0.15.0):
  *   aletheore_imported_by   -> string[]
  *   aletheore_calls         -> { target?, callers: CallEdge[], callees: CallEdge[], note? }
+ *   aletheore_explain       -> { symbol, callers, callees, tests[], signals, facts, note, referenced_by, references, stale?, stale_reason? } | { definitions[], note, freshness }
  *   aletheore_static_analysis -> { checked, tools_run, tools_skipped, findings: Finding[] }
  *   aletheore_secrets       -> SecretFinding[] (per file)
  *   tests-for --json        -> { target, likely[], transitive_only[], all[], signals, coverage, not_covered[] }
@@ -30,6 +31,77 @@ export interface CallsPayload {
   total_callees?: number;
   truncated?: boolean;
   note?: string;
+}
+
+export interface ExplainSymbolInfo {
+  id: string;
+  kind: string;
+  path: string;
+  start_line: number;
+  end_line: number;
+  public?: boolean;
+}
+
+export interface ExplainEdgeRow {
+  id?: string | null;
+  path?: string;
+  name?: string;
+  confidence?: string;
+  line?: number;
+  kind?: string;
+}
+
+export interface ExplainEdgeSummary {
+  total?: number;
+  by_confidence?: Record<string, number>;
+  by_kind?: Record<string, number>;
+  rows?: ExplainEdgeRow[];
+  left_out?: number;
+}
+
+export interface ExplainSignals {
+  churn_count?: number;
+  owners?: Array<{ email?: string; commit_count?: number }>;
+}
+
+export interface ExplainFactRow {
+  kind: string;
+  line: number;
+  name?: string;
+}
+
+export interface ExplainFacts {
+  total?: number;
+  by_kind?: Record<string, number>;
+  rows?: ExplainFactRow[];
+  left_out?: number;
+}
+
+export interface ExplainCandidate {
+  id: string;
+  kind: string;
+  line: number;
+}
+
+export interface ExplainFreshness {
+  stale?: boolean;
+  reason?: string | null;
+}
+
+export interface ExplainPayload {
+  symbol?: ExplainSymbolInfo;
+  callers?: ExplainEdgeSummary;
+  callees?: ExplainEdgeSummary;
+  tests?: string[];
+  signals?: ExplainSignals | null;
+  facts?: ExplainFacts;
+  note?: string | null;
+  referenced_by?: ExplainEdgeSummary;
+  references?: ExplainEdgeSummary;
+  stale?: boolean;
+  stale_reason?: string | null;
+  definitions?: ExplainCandidate[];
+  freshness?: ExplainFreshness;
 }
 
 export interface Finding {
@@ -182,6 +254,132 @@ export function formatCalls(payload: CallsPayload | undefined, direction: 'calle
   const total = direction === 'callers' ? payload?.total_callers : payload?.total_callees;
   const cap = typeof total === 'number' && total > edges.length ? ` (showing ${edges.length} of ${total})` : '';
   return [`${header}${cap}`, ...edges.map((edge) => edgeLine(edge, direction === 'callers' ? 'caller' : 'callee'))];
+}
+
+function formatExplainBreakdown(counts: Record<string, number> | undefined): string {
+  if (!counts) {
+    return '';
+  }
+  return Object.entries(counts)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, value]) => `${value} ${key}`)
+    .join(', ');
+}
+
+function formatExplainEdgeRow(row: ExplainEdgeRow, includeKind: boolean): string {
+  const target = row.id || `${shortLabel(row.path || '(unknown)')}::${row.name || '(anonymous)'} (unresolved)`;
+  const conf = row.confidence ? ` [${row.confidence}]` : '';
+  const line = typeof row.line === 'number' ? ` line ${row.line}` : '';
+  const kind = includeKind && row.kind ? ` (${row.kind})` : '';
+  return `  ${target}${conf}${line}${kind}`;
+}
+
+function appendExplainEdgeSection(
+  lines: string[],
+  label: string,
+  summary: ExplainEdgeSummary | undefined,
+  options: { includeKind: boolean; showEmpty: boolean },
+): void {
+  const rows = summary?.rows || [];
+  const total = summary?.total ?? rows.length;
+  if (!options.showEmpty && total === 0 && rows.length === 0) {
+    return;
+  }
+  const counts = options.includeKind ? summary?.by_kind : summary?.by_confidence;
+  const breakdown = formatExplainBreakdown(counts);
+  lines.push(`${label} (${total}${breakdown ? `: ${breakdown}` : ''}):`);
+  if (rows.length === 0) {
+    lines.push('  none');
+  } else {
+    for (const row of rows) {
+      lines.push(formatExplainEdgeRow(row, options.includeKind));
+    }
+    if ((summary?.left_out ?? 0) > 0) {
+      lines.push(`  ... ${summary?.left_out} more`);
+    }
+  }
+}
+
+function staleIndexWarning(reason?: string | null): string {
+  const detail = reason ? ` (${reason})` : '';
+  return `Warning: code graph index may be stale${detail}. Run "Aletheore: Scan This Repository" to update it.`;
+}
+
+export function formatExplain(payload: ExplainPayload | undefined): string[] {
+  if (!payload) {
+    return ['No explanation returned.'];
+  }
+  if (!payload.symbol && payload.definitions) {
+    const lines: string[] = [`Multiple definitions found (${payload.definitions.length}):`];
+    for (const def of payload.definitions) {
+      lines.push(`  ${def.id} (${def.kind}, line ${def.line})`);
+    }
+    if (payload.note) {
+      lines.push(payload.note);
+    }
+    if (payload.freshness?.stale) {
+      lines.push(staleIndexWarning(payload.freshness.reason));
+    }
+    return lines;
+  }
+
+  const lines: string[] = [];
+  if (payload.symbol) {
+    const sy = payload.symbol;
+    const visibility = sy.public === undefined ? '' : `, ${sy.public ? 'public' : 'not public'}`;
+    lines.push(`${sy.id} (${sy.kind}, ${shortLabel(sy.path)}:${sy.start_line}-${sy.end_line}${visibility})`);
+  }
+
+  appendExplainEdgeSection(lines, 'Callers', payload.callers, { includeKind: false, showEmpty: true });
+  appendExplainEdgeSection(lines, 'Callees', payload.callees, { includeKind: false, showEmpty: true });
+
+  const tests = (payload.tests || []).filter((item) => typeof item === 'string' && item.length > 0);
+  if (tests.length > 0) {
+    lines.push(`Tests reaching it (${tests.length}): ${tests.map(shortLabel).join(', ')}`);
+  } else {
+    lines.push('Tests reaching it: none found within two calls.');
+  }
+
+  if (payload.signals) {
+    const churn = payload.signals.churn_count ?? 0;
+    const owners = (payload.signals.owners || [])
+      .slice(0, 3)
+      .map((owner) => owner.email)
+      .filter((email): email is string => Boolean(email));
+    const ownerSuffix = owners.length > 0 ? `; owners: ${owners.join(', ')}` : '';
+    lines.push(`File churn: ${churn} change(s)${ownerSuffix}`);
+  }
+
+  const factRows = payload.facts?.rows || [];
+  const factTotal = payload.facts?.total ?? factRows.length;
+  if (factTotal > 0 || factRows.length > 0) {
+    lines.push(`Recorded inside it (${factTotal}):`);
+    for (const row of factRows) {
+      const shortKind = row.kind.includes('.') ? row.kind.split('.').slice(1).join('.') : row.kind;
+      const name = row.name ? ` ${row.name}` : '';
+      lines.push(`  ${shortKind} line ${row.line}${name}`);
+    }
+    if ((payload.facts?.left_out ?? 0) > 0) {
+      lines.push(`  ... ${payload.facts?.left_out} more`);
+    }
+  }
+
+  appendExplainEdgeSection(lines, 'Referenced by, without a call', payload.referenced_by, {
+    includeKind: true,
+    showEmpty: false,
+  });
+  appendExplainEdgeSection(lines, 'References, without a call', payload.references, {
+    includeKind: true,
+    showEmpty: false,
+  });
+
+  if (payload.note) {
+    lines.push(`Note: ${payload.note}`);
+  }
+  if (payload.stale) {
+    lines.push(staleIndexWarning(payload.stale_reason));
+  }
+  return lines;
 }
 
 export function formatTestsFor(payload: TestsForPayload): string[] {
@@ -465,6 +663,9 @@ export function skippedToolsNote(payload: StaticAnalysisPayload | undefined): st
 
 export const NO_SCAN_MESSAGE =
   'No Aletheore scan for this repository yet. Run "Aletheore: Scan This Repository" (a scan of a large repository takes tens of seconds).';
+
+export const NO_INDEX_MESSAGE =
+  'No Aletheore code graph index for this repository yet. Run "Aletheore: Scan This Repository" to build it.';
 
 /** Everything the save handler needs before it asks for findings. */
 export interface SaveState {

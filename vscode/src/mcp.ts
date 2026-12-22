@@ -21,6 +21,9 @@ export class AletheoreNotFoundError extends Error {
 /** Machine-readable error code the server returns when `.aletheore/air.json` is absent. */
 export const NO_SCAN_ERROR_CODE = 'no_scan';
 
+/** Machine-readable error code the server returns when the code graph index is absent or empty. */
+export const NO_INDEX_ERROR_CODE = 'no_index';
+
 /** Exact message prefix from `read_evidence()` for servers predating `code: "no_scan"`. */
 export const NO_SCAN_ERROR_PREFIX = 'no evidence found at ';
 
@@ -128,6 +131,14 @@ export function isNoScanToolError(error: unknown): boolean {
     return error.code === NO_SCAN_ERROR_CODE;
   }
   return error.message.startsWith(NO_SCAN_ERROR_PREFIX);
+}
+
+/** True when the server reported that the repository has no code graph index yet. */
+export function isNoIndexToolError(error: unknown): boolean {
+  if (!(error instanceof McpToolError) || error instanceof McpTransportError) {
+    return false;
+  }
+  return error.code === NO_INDEX_ERROR_CODE;
 }
 
 export interface McpClientLike {
