@@ -5634,15 +5634,19 @@ def _doctor_report() -> dict:
         if not item["found"]:
             item["install_hint"] = hint
         scanners.append(item)
+    ollama = _doctor_item("ollama", shutil.which("ollama"))
+    if not ollama["found"]:
+        ollama["install_hint"] = "see https://ollama.com/download"
     return {
         "python": {"name": "python", "found": True, "path": sys.executable, "version": platform.python_version()},
         "git": _doctor_item("git", git_path),
         "agents": agents,
         "scanners": scanners,
+        "semantic_index": ollama,
     }
 
 
-@app.command(help="report which agent CLIs and optional scanners are installed")
+@app.command(help="report which agent CLIs, optional scanners, and Ollama are installed")
 def doctor(
     as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
 ) -> None:
@@ -5670,6 +5674,8 @@ def doctor(
     typer.echo("Optional scanners")
     for item in report["scanners"]:
         typer.echo(_line(item))
+    typer.echo("Semantic index (aletheore index falls back to OpenAI if Ollama is unavailable)")
+    typer.echo(_line(report["semantic_index"]))
 
 
 @app.command(help="show installed version, update availability, and login state")
