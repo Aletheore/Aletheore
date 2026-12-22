@@ -422,7 +422,7 @@ def test_detect_repo_license_reads_licence_and_lower_case_filenames(tmp_path):
         (
             "LICENCE", "LICENCE.md", "LICENCE.txt", "LICENCE.rst",
             "COPYING.md", "COPYING.txt",
-            "license", "license.md", "licence", "licence.txt", "copying",
+            "license", "license.md", "License.txt", "licence", "licence.txt", "copying",
         )
     ):
         repo = tmp_path / f"repo{index}"
@@ -456,6 +456,17 @@ def test_detect_repo_license_reads_rust_dual_license_files(tmp_path):
     (both / "LICENSE-APACHE").write_text(_REAL_APACHE_2_0_TEXT)
     result = detect_repo_license(both)
     assert result["category"] == "permissive"
+    assert result["detected_from"] == "LICENSE-MIT, LICENSE-APACHE text match"
+
+    # The pair is a choice, so the more permissive of the two contents
+    # wins even when it is not the first file checked.
+    mixed = tmp_path / "mixed"
+    mixed.mkdir()
+    (mixed / "LICENSE-MIT").write_text("GNU GENERAL PUBLIC LICENSE")
+    (mixed / "LICENSE-APACHE").write_text(_REAL_APACHE_2_0_TEXT)
+    result = detect_repo_license(mixed)
+    assert result["category"] == "permissive"
+    assert result["detected_from"] == "LICENSE-MIT, LICENSE-APACHE text match"
 
 
 def test_detect_repo_license_skips_a_directory_named_like_a_license_file(tmp_path):
