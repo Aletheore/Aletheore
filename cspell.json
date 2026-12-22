@@ -536,6 +536,14 @@
     "mmap",
     "hostnames",
     "recognised",
-    "unmodelled"
+    "unmodelled",
+    "memberwise",
+    "splat",
+    "splats",
+    "knowable",
+    "labelled",
+    "defaulted",
+    "variadic",
+    "arity"
   ]
 }
