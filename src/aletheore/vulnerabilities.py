@@ -877,7 +877,13 @@ def _parse_pubspec_lock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
-def _parse_maven_pom(pom: Path, seen: set[Path]) -> list[tuple[str, str, str]]:
+def _parse_maven_pom(
+    pom: Path,
+    seen: set[Path],
+    parent: tuple[str | None, dict[str, str], dict[tuple[str, str], str]] | None = None,
+) -> list[tuple[str, str, str]]:
+    """`parent` is the POM that lists this one as a module: its artifactId, properties
+    and managed versions. A module that names it as its <parent> inherits both."""
     if not pom.exists():
         return []
     pom = pom.resolve()
@@ -889,21 +895,23 @@ def _parse_maven_pom(pom: Path, seen: set[Path]) -> list[tuple[str, str, str]]:
     except ElementTree.ParseError:
         return []
     root = _strip_xml_namespace_prefixes(root)
-    properties = {
-        child.tag: child.text.strip()
+    properties: dict[str, str] = {}
+    managed_versions: dict[tuple[str, str], str] = {}
+    if parent is not None and parent[0] and _maven_text(root.find("parent/artifactId")) == parent[0]:
+        properties.update(parent[1])
+        managed_versions.update(parent[2])
+    properties.update(
+        (child.tag, child.text.strip())
         for child in root.findall("properties/*")
         if child.text and child.text.strip()
-    }
-    managed_versions = {}
+    )
     management = root.find("dependencyManagement/dependencies")
     if management is not None:
         for dep in management.findall("dependency"):
             group = _maven_text(_maven_child(dep, "groupId"))
             artifact = _maven_text(_maven_child(dep, "artifactId"))
-            version = _maven_resolve_property(
-                _maven_text(_maven_child(dep, "version")),
-                properties,
-            )
+            # Resolved where it is used: a module may set the property again.
+            version = _maven_text(_maven_child(dep, "version"))
             if group and artifact and version:
                 managed_versions[(group, artifact)] = version
 
@@ -918,17 +926,18 @@ def _parse_maven_pom(pom: Path, seen: set[Path]) -> list[tuple[str, str, str]]:
             version = _maven_resolve_property(
                 _maven_text(_maven_child(dep, "version")),
                 properties,
-            ) or managed_versions.get((group, artifact))
+            ) or _maven_resolve_property(managed_versions.get((group, artifact)), properties)
             if version:
                 pins.append((f"{group}:{artifact}", version, "Maven"))
 
+    inherited = (_maven_text(root.find("artifactId")), properties, managed_versions)
     modules = root.find("modules")
     if modules is not None:
         for module in modules.findall("module"):
             module_name = _maven_text(module)
             if not module_name:
                 continue
-            pins.extend(_parse_maven_pom(pom.parent / module_name / "pom.xml", seen))
+            pins.extend(_parse_maven_pom(pom.parent / module_name / "pom.xml", seen, inherited))
     return pins
 
 
