@@ -189,6 +189,16 @@ rules:
           $RET $FUNC(...) {
             $FUNC(...);
           }
+      # Exclude type-dispatch overloads such as clear(Buffer), which call a
+      # more specific overload after an instanceof check. They look recursive
+      # by name but terminate at the typed implementation.
+      - pattern-not-inside: |
+          $RET $FUNC(...) {
+            if ($ARG instanceof $TYPE) {
+              return $FUNC(($CAST) $ARG);
+            }
+            ...
+          }
       # Common typed overload adapters appear recursive to the name-only
       # matcher but delegate to a different overload after conversion.
       - pattern-not-inside: |
