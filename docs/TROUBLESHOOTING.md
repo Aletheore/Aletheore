@@ -185,3 +185,69 @@ Use these flags only when the omitted coverage is acceptable. To report a scan
 that is still slow, use the [bug report template](../.github/ISSUE_TEMPLATE/bug-report.md)
 and include the repository size, language mix, elapsed time, Aletheore version,
 and exact `aletheore scan` command with its flags.
+
+## Vulnerability check was skipped
+
+**Example output** (`aletheore query vulnerabilities`):
+
+```json
+{
+  "checked": false,
+  "reason": "OSV.dev unreachable or timed out: <urlopen error ...>",
+  "findings": []
+}
+```
+
+The dashboard shows `Not checked` with the same `reason` string. If you compare
+two snapshots where either one skipped the check, `aletheore diff
+--fail-on-new-vulnerabilities` prints to stderr and does not enforce the gate:
+
+```text
+note: --fail-on-new-vulnerabilities not enforced: the vulnerability check was skipped in the new snapshot. Diff two scans that both ran it (no --no-check-vulnerabilities).
+```
+
+(The message names `the old`, `the new`, or `the old and the new` snapshot.)
+
+**Why:** `check_vulnerabilities` in
+[`aletheore/vulnerabilities.py`](../src/aletheore/vulnerabilities.py) posts
+uncached dependency pins to `https://api.osv.dev/v1/querybatch` with a
+10-second timeout (`DEFAULT_TIMEOUT_SECONDS`). Rather than failing the whole
+scan when that request raises a network, timeout, or OS error, Aletheore
+records `checked: false` with the `OSV.dev unreachable or timed out: ...`
+reason and continues. Common causes are:
+
+- No internet connection, a firewall, or a proxy blocking `api.osv.dev`.
+- A corporate proxy that re-signs HTTPS traffic with a private CA.
+  `_tls_context()` explicitly calls
+  `ssl.create_default_context(cafile=certifi.where())`, so it uses `certifi`'s
+  CA bundle instead of the system trust store. Setting `SSL_CERT_FILE` does not
+  override that call.
+
+Separately, passing `--no-check-vulnerabilities` skips the check intentionally
+and records a different reason in `evidence.py`:
+`skipped (--no-check-vulnerabilities)` (not `OSV.dev unreachable or timed out`).
+
+Results for looked-up packages are cached for 24 hours in
+`~/.cache/aletheore/vulnerability-cache.json`. Because only uncached or expired
+pins trigger a request, a second scan can still report `checked: true` offline
+if every dependency pin in the project is already in that cache. (If an
+individual advisory detail lookup fails after the batch query succeeds, the
+finding is still kept with an empty summary and severity instead of marking the
+whole check as skipped.)
+
+**Fix:**
+
+- Restore network access to `https://api.osv.dev` (or configure your shell's
+  standard `HTTPS_PROXY` / `HTTP_PROXY` environment variables for
+  `urllib.request` if required by your network), then rerun `aletheore scan`.
+- If you are behind a TLS-inspecting proxy and see certificate verification
+  errors, `SSL_CERT_FILE` will not take effect because `_tls_context()` pins
+  `certifi.where()` directly. Either bypass TLS inspection for `api.osv.dev` or
+  append your proxy's CA certificate (PEM) to the file printed by
+  `python -c "import certifi; print(certifi.where())"` in the same Python
+  environment Aletheore runs in. Note that upgrading `certifi` overwrites that
+  file, so you will need to re-append the CA certificate after an upgrade.
+- If you intentionally want an offline scan without vulnerability lookups, pass
+  `--no-check-vulnerabilities`. Remember that `aletheore diff
+  --fail-on-new-vulnerabilities` only enforces when both snapshots ran the
+  check.
