@@ -2696,6 +2696,22 @@ def test_parse_pip_pins_follows_requirements_includes(tmp_path):
     assert "ignored-pkg" not in names
 
 
+def test_parse_pip_pins_skips_bare_urls_and_paths(tmp_path):
+    from aletheore.vulnerabilities import _parse_pip_pins
+
+    (tmp_path / "requirements.txt").write_text(
+        "git+https://github.com/acme/tool.git@v1.0\n"
+        "https://example.test/acme-1.0-py3-none-any.whl\n"
+        ".\n"
+        "./local\n"
+        "vendor/pkg\n"
+        "requests==2.31.0\n"
+        "acme @ git+https://github.com/acme/acme.git\n"
+    )
+
+    assert _parse_pip_pins(tmp_path) == [("requests", "2.31.0", "PyPI"), ("acme", "*", "PyPI")]
+
+
 def test_parse_pip_pins_handles_include_cycles_and_outside_repo(tmp_path):
     from aletheore.vulnerabilities import _parse_pip_pins
 
