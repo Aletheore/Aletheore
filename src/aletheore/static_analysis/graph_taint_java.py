@@ -235,6 +235,41 @@ def _java_references_collection(node, source: bytes, path: str) -> bool:
     return False
 
 
+def _java_reconcile_collection_call(
+    path: str | None,
+    call_name: str,
+    arguments: list,
+    source: bytes,
+    kinds: dict[str, str],
+    maps: dict[str, dict[str, bool]],
+    lists: dict[str, list[bool]],
+) -> None:
+    """Empty or stop tracking collections that a call changes in an unmodelled way.
+
+    ``clear()`` leaves the collection empty. Any other call that is not a modelled
+    read or mutator, and any call that receives the collection as an argument,
+    makes its contents unknown.
+    """
+    for collection_path, kind in list(kinds.items()):
+        allowed = (
+            {"get", "put", "containsKey", "containsValue", "size", "isEmpty"}
+            if kind == "map" else
+            {"get", "add", "remove", "set", "size", "isEmpty", "contains", "indexOf", "lastIndexOf"}
+        )
+        referenced = any(_contains_identifier(arg, source, {collection_path}) for arg in arguments)
+        if referenced and (path != collection_path or call_name not in allowed):
+            maps.pop(collection_path, None)
+            lists.pop(collection_path, None)
+        elif path == collection_path and call_name == "clear" and not arguments:
+            if kind == "map":
+                maps[collection_path] = {}
+            else:
+                lists[collection_path] = []
+        elif path == collection_path and call_name not in allowed:
+            maps.pop(collection_path, None)
+            lists.pop(collection_path, None)
+
+
 def _java_reset_reassigned_collection(
     assignment,
     source: bytes,
@@ -283,6 +318,7 @@ def _java_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
                 receiver = call.child_by_field_name("object")
                 path = _java_path(receiver, function.source) if receiver is not None else None
                 arguments = _java_arguments(call, function.source)
+                _java_reconcile_collection_call(path, call_name, arguments, function.source, kinds, maps, lists)
                 if path in maps and call_name == "put" and len(arguments) >= 2:
                     collection_calls_seen.add(call.start_byte)
                     key = _java_constant_key(arguments[0], function.source)
@@ -350,19 +386,7 @@ def _java_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
             arguments = _java_arguments(call, function.source)
             if fx is not None and path in kinds and call_name in {"put", "add", "remove", "set"}:
                 continue  # CallEffects contributes one ordered Step for collection mutators.
-            for collection_path, kind in list(kinds.items()):
-                allowed = (
-                    {"get", "put", "containsKey", "containsValue", "size", "isEmpty"}
-                    if kind == "map" else
-                    {"get", "add", "remove", "set", "size", "isEmpty", "contains", "indexOf", "lastIndexOf"}
-                )
-                referenced = any(_contains_identifier(arg, function.source, {collection_path}) for arg in arguments)
-                if referenced and (path != collection_path or call_name not in allowed):
-                    maps.pop(collection_path, None)
-                    lists.pop(collection_path, None)
-                elif path == collection_path and call_name not in allowed:
-                    maps.pop(collection_path, None)
-                    lists.pop(collection_path, None)
+            _java_reconcile_collection_call(path, call_name, arguments, function.source, kinds, maps, lists)
             if path in maps and call_name == "put" and len(arguments) >= 2:
                 collection_calls_seen.add(call.start_byte)
                 handled_collection_call = True

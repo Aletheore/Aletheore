@@ -1754,6 +1754,65 @@ def test_java_graph_taint_forgets_collection_contents_after_reassignment(tmp_pat
     assert findings == []
 
 
+@pytest.mark.parametrize("collection_setup,lookup", [
+    (
+        'java.util.HashMap<String, String> values = new java.util.HashMap<>(); '
+        'values.put("k", request.getParameter("id")); values.clear();',
+        'String item = values.get("k");',
+    ),
+    (
+        'java.util.ArrayList<String> values = new java.util.ArrayList<>(); '
+        'values.add(request.getParameter("id")); values.clear(); values.add("safe");',
+        'String item = values.get(0);',
+    ),
+])
+def test_java_graph_taint_forgets_collection_contents_after_clear(tmp_path, collection_setup, lookup):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { static java.sql.Statement stmt; '
+        'void handler(javax.servlet.http.HttpServletRequest request) { '
+        f'{collection_setup} {lookup} '
+        'stmt.execute("SELECT * FROM items WHERE id=" + item); } }\n', encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/items"}],
+    )
+
+    assert skipped == []
+    assert findings == []
+
+
+@pytest.mark.parametrize("collection_setup,lookup", [
+    (
+        'java.util.HashMap<String, String> source = new java.util.HashMap<>(); '
+        'source.put("k", request.getParameter("id")); '
+        'java.util.HashMap<String, String> values = new java.util.HashMap<>(); values.putAll(source);',
+        'String item = values.get("k");',
+    ),
+    (
+        'java.util.ArrayList<String> source = new java.util.ArrayList<>(); source.add(request.getParameter("id")); '
+        'java.util.ArrayList<String> values = new java.util.ArrayList<>(); values.addAll(source);',
+        'String item = values.get(0);',
+    ),
+])
+def test_java_graph_taint_keeps_collection_filled_from_tainted_collection(tmp_path, collection_setup, lookup):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { static java.sql.Statement stmt; '
+        'void handler(javax.servlet.http.HttpServletRequest request) { '
+        f'{collection_setup} {lookup} '
+        'stmt.execute("SELECT * FROM items WHERE id=" + item); } }\n', encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/items"}],
+    )
+
+    assert skipped == []
+    assert [item["rule_id"] for item in findings] == ["java-graph-route-sql-injection"]
+
+
 def test_java_graph_taint_keeps_collection_copied_from_tainted_source(tmp_path):
     (tmp_path / "Controller.java").write_text(
         'class Controller { static java.sql.Statement stmt; '
