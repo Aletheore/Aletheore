@@ -1025,6 +1025,18 @@ def _xml_descendants(element: ElementTree.Element, name: str) -> list[ElementTre
     return [child for child in element.iter() if _xml_local_name(child.tag) == name]
 
 
+def _nuget_reference_version(package: ElementTree.Element) -> str | None:
+    """The version a PackageReference or PackageVersion gives itself. MSBuild reads
+    item metadata from an attribute and from a child element alike, and a
+    VersionOverride wins over the version set in Directory.Packages.props."""
+    for name in ("VersionOverride", "Version"):
+        values = [package.attrib.get(name), *(child.text for child in _xml_children(package, name))]
+        for value in values:
+            if value and value.strip():
+                return value.strip()
+    return None
+
+
 def _parse_directory_package_versions(repo_path: Path) -> dict[str, str]:
     props = repo_path / "Directory.Packages.props"
     if not props.exists():
@@ -1036,7 +1048,7 @@ def _parse_directory_package_versions(repo_path: Path) -> dict[str, str]:
     versions = {}
     for package in _xml_descendants(root, "PackageVersion"):
         name = package.attrib.get("Include") or package.attrib.get("Update")
-        version = package.attrib.get("Version")
+        version = _nuget_reference_version(package)
         if name and version:
             versions[name] = version
     return versions
@@ -1067,7 +1079,7 @@ def _parse_nuget_pins(repo_path: Path) -> list[tuple[str, str, str]]:
             continue
         for package in _xml_descendants(root, "PackageReference"):
             name = package.attrib.get("Include") or package.attrib.get("Update")
-            version = package.attrib.get("Version") or central_versions.get(name)
+            version = _nuget_reference_version(package) or central_versions.get(name)
             if name and version:
                 pins.append((name, version, "NuGet"))
     return pins

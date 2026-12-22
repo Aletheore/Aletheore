@@ -1359,6 +1359,30 @@ def test_parse_nuget_pins_reads_central_package_management_versions(tmp_path):
     assert _parse_nuget_pins(repo) == [("Newtonsoft.Json", "13.0.3", "NuGet")]
 
 
+def test_parse_nuget_pins_reads_version_elements_and_overrides(tmp_path):
+    from aletheore.vulnerabilities import _parse_nuget_pins
+
+    (tmp_path / "Directory.Packages.props").write_text(
+        "<Project><ItemGroup>"
+        '<PackageVersion Include="Serilog"><Version>3.1.0</Version></PackageVersion>'
+        '<PackageVersion Include="Dapper" Version="2.1.0" />'
+        "</ItemGroup></Project>"
+    )
+    (tmp_path / "App.csproj").write_text(
+        "<Project><ItemGroup>"
+        '<PackageReference Include="Newtonsoft.Json">\n  <Version>12.0.1</Version>\n</PackageReference>'
+        '<PackageReference Include="Serilog" />'
+        '<PackageReference Include="Dapper" VersionOverride="2.0.0" />'
+        "</ItemGroup></Project>"
+    )
+
+    assert _parse_nuget_pins(tmp_path) == [
+        ("Newtonsoft.Json", "12.0.1", "NuGet"),
+        ("Serilog", "3.1.0", "NuGet"),
+        ("Dapper", "2.0.0", "NuGet"),
+    ]
+
+
 def test_parse_nuget_pins_prefers_lockfile_over_project_files(tmp_path):
     from aletheore.vulnerabilities import _parse_nuget_pins
 
