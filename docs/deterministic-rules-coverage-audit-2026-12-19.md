@@ -4454,3 +4454,14 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   pattern; both continue to be reported as coverage gaps. Real Semgrep retry,
   same-line finding mapping, source-preservation and exit-code regressions are
   covered in `test_semgrep_scanner.py`.
+
+### Deduplicate Python default-encoding read findings (2026-12-22)
+
+- The uncapped dogfood output contained **61 exact path-and-line overlaps**
+  between `python-implicit-text-encoding` and
+  `python-text-read-no-encoding`. The read-specific rule now covers variable
+  receiver `path.read_text()` calls only; the broader rule retains `open()`
+  and literal `Path(...).read_text()` coverage. The read fixture confirms an
+  unconfigured variable receiver is reported while explicit UTF-8 and binary
+  reads stay quiet. The deterministic catalog fixture gate passes (**13
+  passed**).
