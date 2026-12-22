@@ -733,8 +733,16 @@ def _scan_file_for_secrets(job: tuple[Path, str]) -> list[dict]:
     # on \v, \f, \x1c-\x1e, NEL, LS, and PS, none of which count as a line boundary
     # here, so a file containing one earlier would shift every subsequent match's
     # reported "line" off from its real \n-based line number.
-    lines = text.split("\n")
-    for line_no, line in enumerate(lines, start=1):
+    return _scan_lines_for_secrets(text.split("\n"), rel_path)
+
+
+def _scan_lines_for_secrets(
+    lines: list[str], rel_path: str, first_line: int = 1, emit_until: int | None = None,
+) -> list[dict]:
+    """Findings for lines[:emit_until]; later lines are only lookahead context."""
+    findings: list[dict] = []
+    for index, line in enumerate(lines[:emit_until]):
+        line_no = first_line + index
         claimed_spans: list[tuple[int, int]] = []
         for pattern_name, pattern, value_group in SECRET_PATTERNS:
             for match in pattern.finditer(line):
@@ -764,7 +772,7 @@ def _scan_file_for_secrets(job: tuple[Path, str]) -> list[dict]:
                 if (
                     not likely_placeholder
                     and pattern_name == "private_key_header"
-                    and _private_key_header_has_no_body(lines, line_no)
+                    and _private_key_header_has_no_body(lines, index + 1)
                 ):
                     likely_placeholder = True
                 findings.append(
@@ -781,6 +789,9 @@ def _scan_file_for_secrets(job: tuple[Path, str]) -> list[dict]:
                 )
 
     return findings
+
+
+_TRACKED_EXTRA_FILE_LIMIT = 50_000
 
 
 def find_secrets(repo_path: Path, baseline: list[dict] | None = None) -> dict:
