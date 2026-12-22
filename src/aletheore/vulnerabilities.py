@@ -426,9 +426,11 @@ def _parse_npm_pins(repo_path: Path) -> list[tuple[str, str, str]]:
             # path ("node_modules/a/node_modules/lodash"); the package name is
             # only the segment after the LAST "node_modules/". Otherwise OSV
             # is queried with a bogus name and the vulnerable copy is invisible.
-            name = path.rsplit("node_modules/", 1)[1]
+            # An alias ("old": "npm:lodash@4.17.20") is installed under the alias,
+            # and npm records the real name in the entry's own "name".
+            name = details.get("name") or path.rsplit("node_modules/", 1)[1]
             version = details.get("version")
-            if name and version:
+            if name and version and not _is_npm_non_registry_source(details.get("resolved")):
                 pins.append((name, version, "npm"))
         if not pins:
             # lockfileVersion 1 (npm < 7) has no "packages" map, only a nested
@@ -624,6 +626,12 @@ def _parse_deno_lock_pins(lock_path: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
+def _is_npm_non_registry_source(resolved) -> bool:
+    """True for a git checkout or local file, which carries its own package.json
+    version: looking that up on npm by name would report advisories that do not apply."""
+    return isinstance(resolved, str) and resolved.startswith(("git+", "git:", "file:"))
+
+
 def _walk_npm_v1_dependencies(tree) -> list[tuple[str, str, str]]:
     pins: list[tuple[str, str, str]] = []
     if not isinstance(tree, dict):
@@ -632,7 +640,11 @@ def _walk_npm_v1_dependencies(tree) -> list[tuple[str, str, str]]:
         if not isinstance(details, dict):
             continue
         version = details.get("version")
-        if name and isinstance(version, str) and version:
+        if isinstance(version, str) and version.startswith("npm:"):
+            # An alias: the version field holds "npm:real@1.2.3".
+            name, version = _split_npm_lock_spec(version[len("npm:"):])
+        # A git, file or tarball dependency has its URL here instead of a version.
+        if name and isinstance(version, str) and _NPM_LOCK_VERSION_RE.match(version):
             pins.append((name, version, "npm"))
         pins.extend(_walk_npm_v1_dependencies(details.get("dependencies")))
     return pins
