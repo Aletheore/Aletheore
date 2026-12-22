@@ -933,7 +933,13 @@ browser intercepts requests and allows only same-origin GET/HEAD/OPTIONS paths b
 base path; it blocks external resources and all other methods. It also caps intercepted browser
 requests at 2,000 per scan, aborts excess requests, and marks the crawl as truncated in its report.
 Page scripts still execute, so use an authorized test instance. External CDN assets will not load
-during this mode.
+during this mode. Headers passed with `--header` are attached only to requests that stay on the
+target origin and base path; a redirect elsewhere is not followed.
+
+Neither crawler follows links that look like sign-out or delete actions (`/logout`, `/items/1/delete`,
+`?action=remove`). They are listed in the report under `state_changing_links_skipped` and are not
+scanned. The check goes by name, so an action behind another name can still be requested, as can a
+sign-out or delete route that comes from the scan evidence or an OpenAPI spec.
 
 ```bash
 pip install 'aletheore[dast-browser]'

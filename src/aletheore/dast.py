@@ -47,6 +47,7 @@ MAX_DAST_CRAWL_PAGES = 200
 MAX_DAST_CRAWL_DEPTH = 5
 MAX_DAST_CRAWL_LINKS = 1_000
 MAX_DAST_BROWSER_REQUESTS = 2_000
+MAX_DAST_BROWSER_REDIRECTS = 10
 _HEADER_NAME_RE = re.compile(r"^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
 _FORBIDDEN_REQUEST_HEADERS = {
     "host", "content-length", "connection", "transfer-encoding", "content-type",
@@ -476,6 +477,33 @@ def _add_crawl_route(endpoints: dict[str, dict], path: str, query: str, *, metho
     return endpoint
 
 
+_STATE_CHANGING_VERBS = {
+    "delete", "destroy", "remove", "unsubscribe", "revoke", "deactivate", "cancel", "logout", "signout", "logoff", "signoff",
+}
+_STATIC_ASSET_SUFFIXES = (".css", ".js", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".woff", ".woff2", ".ico")
+_ACTION_PARAMETERS = {"action", "cmd", "do", "method", "op", "operation", "_method"}
+
+
+def _names_state_change(value: str) -> bool:
+    """Whether one path segment or action value names a sign-out or destructive action (`log-out`, `deleteUser`, `item_remove`)."""
+    words = re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+", urllib.parse.unquote(value))
+    words = [word.lower() for word in words]
+    return bool(words) and ("".join(words) in _STATE_CHANGING_VERBS or words[0] in _STATE_CHANGING_VERBS or words[-1] in _STATE_CHANGING_VERBS)
+
+
+def _link_changes_state(path: str, query: str) -> bool:
+    """A GET link that would end the session or destroy data if the crawler followed it. Judged by name, so a page
+    that only mentions such a word is skipped too; the crawl reports what it skipped."""
+    if path.lower().endswith(_STATIC_ASSET_SUFFIXES):
+        return False
+    if any(_names_state_change(segment) for segment in path.split("/") if segment):
+        return True
+    return any(
+        name.lower() in _ACTION_PARAMETERS and _names_state_change(value)
+        for name, value in urllib.parse.parse_qsl(query, keep_blank_values=True)
+    )
+
+
 def _path_is_within_base(target_path: str, base_path: str) -> bool:
     if not base_path:
         return True
@@ -539,6 +567,8 @@ def discover_web_routes(
     response_truncations = 0
     requests_attempted = 0
     browser_requests_truncated = False
+    state_changing_links: set[str] = set()
+    page_redirect: str | None = None
     request_headers = dict(headers or {})
     request_headers.setdefault("user-agent", "Aletheore-DAST/1")
     browser_manager = None
@@ -563,27 +593,68 @@ def discover_web_routes(
         try:
             browser_manager = sync_playwright().start()
             browser = browser_manager.chromium.launch(headless=True)
-            browser_context = browser.new_context(extra_http_headers=request_headers)
+            # The caller's headers can carry credentials, so they are never set on the browser context: Chromium
+            # would add them to every request, including a redirect to another origin, which no route handler
+            # sees. route_browser_request attaches them to in-scope requests only.
+            browser_context = browser.new_context(
+                user_agent=next(value for name, value in request_headers.items() if name.lower() == "user-agent"),
+                service_workers="block",  # a service worker's own requests would bypass the route handler
+            )
 
-            def route_browser_request(route) -> None:
-                nonlocal requests_attempted, browser_requests_truncated
-                requests_attempted += 1
-                request = route.request
-                request_parts = urllib.parse.urlsplit(request.url)
-                allowed = (
-                    requests_attempted <= MAX_DAST_BROWSER_REQUESTS
-                    and request.method.upper() in {"GET", "HEAD", "OPTIONS"}
-                    and _origin(request_parts) == root_origin
-                    and request_parts.username is None
-                    and request_parts.password is None
-                    and _path_is_within_base(request_parts.path or "/", base_path)
+            def in_scope(url: str) -> bool:
+                parts = urllib.parse.urlsplit(url)
+                return (
+                    _origin(parts) == root_origin
+                    and parts.username is None
+                    and parts.password is None
+                    and _path_is_within_base(parts.path or "/", base_path)
                 )
-                if requests_attempted > MAX_DAST_BROWSER_REQUESTS:
-                    browser_requests_truncated = True
-                if allowed:
-                    route.continue_()
-                else:
-                    route.abort()
+
+            # Always abort with "aborted": the default error puts the page on Chromium's error page, and that late
+            # navigation cancels the crawl's next one.
+            def route_browser_request(route) -> None:
+                nonlocal requests_attempted, browser_requests_truncated, page_redirect
+                request = route.request
+                url = request.url
+                if request.method.upper() not in {"GET", "HEAD", "OPTIONS"}:
+                    requests_attempted += 1
+                    route.abort("aborted")
+                    return
+                overridden = {name.lower() for name in request_headers}
+                headers = {name: value for name, value in request.headers.items() if name.lower() not in overridden}
+                headers.update(request_headers)
+                is_page = request.is_navigation_request() and request.frame.parent_frame is None
+                # Redirects are followed here, one hop at a time, so each target is checked before it is requested.
+                for _hop in range(MAX_DAST_BROWSER_REDIRECTS + 1):
+                    requests_attempted += 1
+                    if requests_attempted > MAX_DAST_BROWSER_REQUESTS:
+                        browser_requests_truncated = True
+                        break
+                    if not in_scope(url):
+                        break
+                    parts = urllib.parse.urlsplit(url)
+                    if _link_changes_state(parts.path[len(base_path):], parts.query):
+                        state_changing_links.add(parts.path[len(base_path):])
+                        break
+                    try:
+                        response = route.fetch(url=url, headers=headers, max_redirects=0, timeout=max(1, int(timeout * 1000)))
+                    except PlaywrightError:
+                        break
+                    location = next((value for name, value in response.headers.items() if name.lower() == "location"), None)
+                    if response.status not in {301, 302, 303, 307, 308} or not location:
+                        route.fulfill(response=response)
+                        return
+                    try:
+                        url = urllib.parse.urljoin(url, location)
+                        urllib.parse.urlsplit(url)
+                    except ValueError:  # a malformed Location header
+                        break
+                    if is_page:
+                        # Fulfilling with the target's body would leave the page on the old URL and resolve its
+                        # relative links wrongly, so the crawl loop navigates to the target instead.
+                        page_redirect = url
+                        break
+                route.abort("aborted")
 
             browser_context.route("**/*", route_browser_request)
             browser_page = browser_context.new_page()
@@ -603,6 +674,7 @@ def discover_web_routes(
             if page_url in visited_urls:
                 continue
             visited_urls.add(page_url)
+            document_url = page_url
             page_parts = urllib.parse.urlsplit(page_url)
             page_path = page_parts.path or "/"
             page_route = page_path[len(base_path):] or "/" if base_path and page_path.startswith(base_path) else page_path
@@ -613,7 +685,15 @@ def discover_web_routes(
                     request = urllib.request.Request(page_url, headers=request_headers, method="GET")
                     status, response_headers, body, response_truncated = _open(request, timeout)
                 else:
-                    response = browser_page.goto(page_url, wait_until="domcontentloaded")
+                    for _hop in range(MAX_DAST_BROWSER_REDIRECTS + 1):
+                        page_redirect = None
+                        try:
+                            response = browser_page.goto(document_url, wait_until="domcontentloaded")
+                            break
+                        except PlaywrightError:
+                            if page_redirect is None or _hop == MAX_DAST_BROWSER_REDIRECTS:
+                                raise
+                            document_url = page_redirect
                     if response is None:
                         continue
                     status = response.status
@@ -643,7 +723,7 @@ def discover_web_routes(
                 links_seen += 1
                 if method == "POST" and not include_write_forms:
                     continue
-                target = urllib.parse.urljoin(page_url, href)
+                target = urllib.parse.urljoin(document_url, href)
                 parts = urllib.parse.urlsplit(target)
                 if _origin(parts) != root_origin or parts.username is not None or parts.password is not None:
                     continue
@@ -654,9 +734,11 @@ def discover_web_routes(
                     route_path = target_path[len(base_path):] or "/"
                 else:
                     route_path = target_path
-                if route_path.lower().endswith(
-                    (".css", ".js", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".woff", ".woff2", ".ico")
-                ):
+                if route_path.lower().endswith(_STATIC_ASSET_SUFFIXES):
+                    continue
+                if method == "GET" and _link_changes_state(route_path, parts.query):
+                    # Not requested and not returned as a route, because the scan requests every route it returns.
+                    state_changing_links.add(route_path)
                     continue
                 endpoint = _add_crawl_route(endpoints, route_path, parts.query, method=method)
                 if method == "POST":
@@ -691,6 +773,7 @@ def discover_web_routes(
         ),
         "browser_requests_truncated": browser_requests_truncated,
         "response_truncations": response_truncations,
+        "state_changing_links_skipped": sorted(state_changing_links),
     }
 
 
@@ -1354,6 +1437,7 @@ def run_dast(
                 "truncated": crawl_result["truncated"],
                 "response_truncations": crawl_result["response_truncations"],
                 "browser_requests_truncated": crawl_result.get("browser_requests_truncated", False),
+                "state_changing_links_skipped": crawl_result.get("state_changing_links_skipped", []),
             }
             if crawl_result is not None
             else {
@@ -1362,6 +1446,7 @@ def run_dast(
                 "javascript_rendering": False,
                 "truncated": False,
                 "browser_requests_truncated": False,
+                "state_changing_links_skipped": [],
             }
         ),
     }

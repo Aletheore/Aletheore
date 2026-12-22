@@ -1758,6 +1758,8 @@ def _dast(
             print("Crawl stopped at a configured page, link, or browser-request limit.")
         if result["crawl"].get("browser_requests_truncated"):
             print("Rendered browser request limit reached.")
+        if result["crawl"].get("state_changing_links_skipped"):
+            print(f"Did not follow {len(result['crawl']['state_changing_links_skipped'])} link(s) that look like sign-out or delete actions.")
         if result["crawl"].get("response_truncations"):
             print(f"{result['crawl']['response_truncations']} page response(s) were capped at 64 KiB.")
     if not result["results"]:
