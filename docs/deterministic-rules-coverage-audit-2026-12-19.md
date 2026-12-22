@@ -4810,7 +4810,8 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 - The graph builder records oversized source files as unparseable. AST pattern
   search keeps matches from other files and returns each skipped path with its
   reason. Swift/Kotlin signature scans and Rust/Kotlin/PHP helper reads use the
-  same budget; `package.json` keeps its stricter 1,000,000-byte limit.
+  same budget. Repository configuration parsing, including `package.json`, now
+  uses the same 64 MiB cap instead of its previous 2 MiB config-specific cap.
 - Regression tests cover exact-limit reads, a simulated file growing during
   read, graph reporting, and AST search continuing past an oversized source.
   Targeted source I/O, AST-pattern, and module-graph suites passed (**116
@@ -4864,3 +4865,19 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   The complete deterministic catalog fixture and taint-model suites passed
   (**18 passed**), including the marked-line and safe-control gate. This is a
   library-specific candidate, not broad SAML coverage or held-out precision.
+
+### Align config parsing with large-source and hostile-corpus bounds (2026-12-22)
+
+- The opt-in 100,000-file hostile corpus exposed a stale 2 MiB config cap on
+  repository manifests: its 5 MiB valid `package.json` was skipped even though
+  source and AST scans now accept files up to 64 MiB. Config readers now use the
+  shared 64 MiB limit, retaining a bounded `limit + 1` read and explicit skip
+  evidence above that threshold. The corpus assertion now requires the 5 MiB
+  manifest to be readable under the shared cap.
+- The first stress run therefore failed on an assertion that encoded the old
+  config cap. After sharing the 64 MiB bounded reader, the large-manifest unit
+  regression passed (**1 passed**) and the full opt-in hostile-repository
+  corpus passed (**2 passed in 242.43s**). The result covers the generated
+  100,000-file repository and its malformed, oversized, mutating, symlink,
+  deep-tree, large-line, and call-graph inputs within the child limits; it is
+  still one generated corpus, not a universal resource guarantee.

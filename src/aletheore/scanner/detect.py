@@ -13,9 +13,10 @@ import yaml
 from aletheore import safe_yaml, tree_walk
 from aletheore.safe_io import read_bytes_or_none, read_text_lenient
 from aletheore.repo_config import is_ignored
+from aletheore.source_io import MAX_SOURCE_FILE_BYTES
 
 logger = logging.getLogger(__name__)
-MAX_CONFIG_FILE_BYTES = 2 * 1024 * 1024
+MAX_CONFIG_FILE_BYTES = MAX_SOURCE_FILE_BYTES
 
 # libyaml's C loader when PyYAML was built with it (same safe constructors,
 # several times faster on big YAML), pure-Python SafeLoader otherwise.

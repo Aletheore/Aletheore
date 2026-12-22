@@ -289,7 +289,7 @@ assert "src/large-line.py" in module_paths, "large source file was excluded from
 assert "src/crlf.py" in module_paths, "ordinary source file was not analyzed"
 assert "src/many-calls.py" in module_paths, "high-call-count source file was not analyzed"
 assert not any(item.get("path") == "package.json" for item in unreadable), (
-    "large repository manifest should be read without a per-file size cap"
+    "large repository manifest under the shared source cap should be readable"
 )
 for reason in validation_skips:
     print("VALIDATION SKIPPED:", reason)

@@ -183,6 +183,20 @@ def test_match_dependency_markers_matches_pip_and_npm():
     assert names == {"sqlalchemy", "prisma"}
 
 
+def test_npm_manifest_above_old_config_cap_is_still_read(tmp_path):
+    from aletheore.scanner.detect import _npm_dependencies
+
+    manifest = tmp_path / "package.json"
+    manifest.write_text(
+        '{"name":"large-workspace","metadata":"'
+        + "x" * (3 * 1024 * 1024)
+        + '","dependencies":{"express":"5.0.0"}}',
+        encoding="utf-8",
+    )
+
+    assert _npm_dependencies(tmp_path) == {"express": "5.0.0"}
+
+
 def test_detect_build_tools_finds_dockerfile(tmp_path):
     repo = make_repo(tmp_path)
     (repo / "Dockerfile").write_text("FROM python:3.11\n")
