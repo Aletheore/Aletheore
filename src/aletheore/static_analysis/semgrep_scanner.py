@@ -1220,6 +1220,9 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
 
     payload["results"] = _filter_proven_dead_java_sql_findings(payload.get("results") or [], repo_path)
     payload["results"] = _filter_proven_python_path_containment_findings(payload.get("results") or [], repo_path)
+    from aletheore.static_analysis.java_recursion_filter import filter_proven_java_overload_recursion
+
+    payload["results"] = filter_proven_java_overload_recursion(payload.get("results") or [], repo_path)
     from aletheore.static_analysis.go_ssrf_filter import filter_go_ssrf_non_http_get_findings
 
     payload["results"] = filter_go_ssrf_non_http_get_findings(payload.get("results") or [], repo_path)
