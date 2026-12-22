@@ -673,11 +673,12 @@
     const points = values.map((v, i) => `${20 + i * step},${320 - (v / max) * 260}`).join(" ");
     svg.innerHTML = `<polyline points="${points}" fill="none" stroke="#2f5cff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>` + values.map((v, i) => `<circle cx="${20 + i * step}" cy="${320 - (v / max) * 260}" r="4" fill="#2f5cff"><title>${esc(v)}</title></circle>`).join("");
   }
+  // Checks are counted, never named: `tools_skipped` and `reason` in the evidence name the tools behind them.
   function securityPage(evidence, result) {
     const s = evidence.security || {}, vuln = s.vulnerabilities || {}, sa = s.static_analysis || {}, findings = result.findings || [], secret = s.secrets || {};
     const cards = [panelCard("Secrets", [pageRow("Current findings", `${secret.total_findings} total · ${secret.real_findings} actionable`), pageRow("History scan", `${secret.history_findings} findings${secret.history_scan_timed_out ? " · timed out" : ""}`), pageRow("Commits scanned", secret.history_scanned_commits ?? "Not reported")].join("")),
       panelCard("Dependency vulnerabilities", [pageRow("Status", vuln.checked ? "Checked" : "Not checked"), pageRow("Findings", vuln.checked ? vuln.finding_count : vuln.reason || "Skipped")].join("")),
-      panelCard("Static analysis", [pageRow("Status", sa.checked ? "Checked" : "Not checked"), pageRow("Findings", sa.checked ? sa.finding_count : sa.reason || "Skipped"), pageRow("Checks run", String(sa.tools_run_count ?? (sa.tools_run || []).length)), pageRow("Checks skipped", (sa.tools_skipped || []).map((x) => x.tool + ": " + x.reason).join("; ") || "None")].join(""))];
+      panelCard("Static analysis", [pageRow("Status", sa.checked ? "Checked" : "Not checked"), pageRow("Findings", sa.checked ? sa.finding_count : "Skipped"), pageRow("Checks run", String(sa.tools_run_count ?? (sa.tools_run || []).length)), pageRow("Checks skipped", String((sa.tools_skipped || []).length || "None"))].join(""))];
     return `<div class="lp"><h2>Security</h2><div class="sub">Security evidence and findings from the latest scan.</div><div class="page-grid">${cards.join("")}</div>${panelCard(`Findings (${result.total || findings.length})`, pageRows(findings.map(pageFindingRow), "No security findings."))}</div>`;
   }
   function licensesPage(evidence) {
