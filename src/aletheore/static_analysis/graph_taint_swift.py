@@ -35,6 +35,18 @@ _SWIFT_SQL_SINKS = {"execute", "query", "executeQuery", "executeUpdate", "prepar
 _SWIFT_HTTP_SINKS = {"data", "download", "upload", "bytes"}
 
 
+def _parse_source(parser: Parser, source: bytes):
+    # Swift diagnostic directives are compile-time messages, not executable
+    # statements. Older tree-sitter-swift grammars flag valid #error lines;
+    # blanking each whole directive preserves every later byte offset.
+    masked = re.sub(
+        rb"(?m)^[ \t]*#error\b[^\r\n]*",
+        lambda match: b" " * len(match.group(0)),
+        source,
+    )
+    return parser.parse(masked)
+
+
 def _swift_functions(repo_path: Path):
     indexed: dict[tuple[str, str], list[_Function]] = {}
     skipped: list[dict] = []
@@ -53,7 +65,7 @@ def _swift_functions(repo_path: Path):
         if source is None:
             skipped.append({"path": relative, "reason": "Swift file was unreadable"})
             continue
-        tree = parser.parse(source)
+        tree = _parse_source(parser, source)
         if tree.root_node.has_error:
             skipped.append({"path": relative, "reason": "Swift file did not parse cleanly for graph-taint analysis"})
             continue

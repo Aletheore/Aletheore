@@ -75,8 +75,8 @@ Environment and scanner:
 | C | cJSON | 16 | 4 | 77 | 0 |
 | C++ | fmt | 103 | 16 | 142 | 0 |
 | Kotlin | kotlinpoet | 45 | 2 | 86 | 0 |
-| Swift | Alamofire | 124 | 12 | 230 | 5 |
-| **Total** | **13 repositories** | **1,745** | **117** | **8,004** | **13** |
+| Swift | Alamofire | 124 | 12 | 230 | 4 |
+| **Total** | **13 repositories** | **1,745** | **117** | **8,004** | **12** |
 
 The final table uses post-fix scans for AutoMapper and Zod. Their initial local
 catalog counts were 441 and 289, with 584 and 693 full static findings. A
@@ -104,9 +104,11 @@ is not the Semgrep hit count and is not deduplicated into a precision
 denominator. The 117 Semgrep partial parses show substantial remaining parser
 coverage gaps, especially in C# (67 files), C++ (16), Swift (12), and Go (8).
 The updated native C# grammar parses all 67 of those C# files and reduced C#
-graph skips from 2 to 0. The native graph pass now skips 13 files across
-TypeScript, Go, PHP, Rust, and Swift. These remaining language files need
-follow-up parser work before claiming complete parsing coverage.
+graph skips from 2 to 0. A valid Swift `#error` directive was masked without
+shifting byte offsets, reducing Swift graph skips from 5 to 4. The native
+graph pass now skips 12 files across TypeScript, Go, PHP, Rust, and Swift.
+These remaining language files need follow-up parser work before claiming
+complete parsing coverage.
 
 The complete JSON output for each run is retained outside the repository under
 `/private/tmp/aletheore-sast-heldout-2026-12-22/results/`; these large generated

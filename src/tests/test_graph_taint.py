@@ -5400,6 +5400,26 @@ def test_swift_graph_taint_follows_route_parameter_to_cross_file_webkit_html(tmp
     assert finding["path"] == "Db.swift"
 
 
+def test_swift_graph_taint_parses_compile_time_error_directive(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        '#error("Foundation is required for this platform")\n'
+        'struct Controller { func handler(value: String) { Db.render(value: value) } }\n',
+        'class Db { static func render(value: String) { webView.loadHTMLString(value, baseURL: nil) } }\n',
+    )
+
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo,
+        build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/render/{value}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "swift-graph-cross-file-reflected-xss"
+    assert finding["path"] == "Db.swift"
+
+
 def test_swift_graph_taint_keeps_swiftsoup_clean_webkit_html_quiet(tmp_path):
     repo = _swift_repo(
         tmp_path,
