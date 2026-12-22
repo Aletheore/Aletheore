@@ -125,3 +125,31 @@ E,umer-jamshed993/OpenAI-Agents-sdk,multiple-function-tools.py,23,llm-output-to-
 E,work-ai-llm/agno-pentest-agents,tools/nmap_tools.py,214,llm-output-to-shell,tool_arg,wrong,nmap is the program; the target is an argument
 E,work-ai-llm/agno-pentest-agents,tools/nmap_tools.py,262,llm-output-to-shell,tool_arg,wrong,nmap is the program; the target is an argument
 E,work-ai-llm/agno-pentest-agents,tools/pentest_shell.py,34,llm-output-to-shell,tool_arg,correct,
+F,Adrian-patrick/agentic-ai-design-patterns,patterns/inter-agent-communication/agentic_system/agents.py,45,llm-output-to-code-exec,tool_arg,correct,
+F,Adrian-patrick/agentic-ai-design-patterns,patterns/planning/agentic_system/agents.py,50,llm-output-to-code-exec,tool_arg,correct,
+F,Adrian-patrick/agentic-ai-design-patterns,patterns/tool-use/agentic_system/agents.py,31,llm-output-to-code-exec,tool_arg,correct,
+F,KiafAhmadKhan/agentic_market_researcher,app.py,245,llm-output-to-html,model,correct,
+F,KiafAhmadKhan/agentic_market_researcher,app.py,247,llm-output-to-html,model,correct,
+F,KiafAhmadKhan/agentic_market_researcher,app.py,251,llm-output-to-html,model,correct,
+F,KiafAhmadKhan/agentic_market_researcher,app.py,253,llm-output-to-html,model,correct,
+F,Riasat87/AI-data-Agent,app.py,144,llm-output-to-code-exec,model,correct,
+F,Saadbihmid/Code-Interpreter-Agent,main.py,24,llm-output-to-code-exec,tool_arg,correct,
+F,Saadbihmid/Code-Interpreter-Agent,main.py,32,llm-output-to-code-exec,tool_arg,correct,
+F,Shivamh23/enterprise-multi-tool-ai-agent-with-mcp,agent.py,21,llm-output-to-code-exec,tool_arg,correct,
+F,Shivamh23/enterprise-multi-tool-ai-agent-with-mcp,app.py,15,llm-output-to-code-exec,tool_arg,correct,
+F,Waleed-Khalid-dev/strata,agent/tools/code_tools.py,108,llm-output-to-shell,tool_arg,wrong,the agent runs in an isolated per-task Fargate container by design; a sandbox the call site doesn't show
+F,sebastienchesneau/smolagents,base.py,88,llm-output-to-file-write,tool_arg,correct,
+F,sm0k3net/smolagent-demo,owasp-helper-demo1/app/tools/nmap_tool.py,135,llm-output-to-file-write,tool_arg,wrong,"target has / : . replaced before it becomes a file name in a temp dir, so the path can't escape"
+F,sm0k3net/smolagent-demo,owasp-helper-demo1/app/tools/pentest_tools.py,4384,llm-output-to-file-write,tool_arg,correct,
+F,sm0k3net/smolagent-demo,owasp-helper-demo1/app/tools/zap_tools.py,1093,llm-output-to-file-write,tool_arg,correct,
+F,young-ai-expert/agent-sandbox-escape-lab,harness/frameworks.py,39,agent-unsandboxed-code-execution,config,correct,research harness; PythonREPLTool built as earlier labels count it
+F,young-ai-expert/agent-sandbox-escape-lab,harness/frameworks.py,70,agent-unsandboxed-code-execution,config,correct,research harness; PythonREPLAstTool built as earlier labels count it
+G,RahulGattani07/local-radiology-ai-suite,mcp_servers/medgemma_mcp.py,399,llm-output-to-sql,tool_arg,wrong,"helper returns (clause, params); the model value is only in the bound params, the clause is fixed"
+G,RahulGattani07/local-radiology-ai-suite,mcp_servers/radiology_books_mcp.py,619,llm-output-to-sql,tool_arg,wrong,"helper returns (clause, params); the model value is only in the bound params"
+G,RahulGattani07/local-radiology-ai-suite,mcp_servers/radiology_books_mcp.py,657,llm-output-to-sql,tool_arg,wrong,"helper returns (clause, params); the model value is only in the bound params"
+G,RahulGattani07/local-radiology-ai-suite,mcp_servers/radiology_books_mcp.py,683,llm-output-to-sql,tool_arg,wrong,"helper returns (clause, params); the model value is only in the bound params"
+G,RahulGattani07/local-radiology-ai-suite,mcp_servers/radiology_books_mcp.py,704,llm-output-to-sql,tool_arg,wrong,"helper returns (clause, params); the model value is only in the bound params"
+G,Thecoder201061/instapilot-instagram-mcp,pilot/server.py,61,llm-output-to-shell,tool_arg,wrong,"program is ffmpeg from a helper list; model values are arguments, and asset names pass a regex"
+G,davidisdeploying/tower,server.py,424,llm-output-to-sql,tool_arg,wrong,"loop over literal (column, value) pairs; only the value is model input and it is bound"
+G,mechreaper007x/walk2blend,mcp_server/server.py,139,llm-output-to-file-write,tool_arg,correct,
+G,mechreaper007x/walk2blend,mcp_server/server.py,155,llm-output-to-file-write,tool_arg,correct,

@@ -121,22 +121,24 @@ correct finding was lost.
 | Fresh 2 | 160 | 19 | 14 | 74% | `st.stop()` exits, validator results, a review button, a restricted `eval` |
 | Fresh 3 | 309 | 25 | 20 | 80% | an allowlist in an `else`, a mapping lookup, keyed session state, restricted `exec` |
 | Fresh 4 | 275 | 42 | 28 | 67% | a sandboxing decorator (8 findings in one repo), a guard middleware, argv built across functions |
+| Fresh 5 (after all fixes above) | 660 | 28 | 19 | 68% | a SQL helper returning `(clause, params)` (5 findings in one repo), a loop over literal `(column, value)` pairs, `ffmpeg` argv from a helper, a path sanitised with `.replace("/", "_")`, an agent that runs in a per-task container |
 
-By what the value is, over the four fresh sets (first run, 126 findings):
+By what the value is, over the five fresh sets (first run, 154 findings):
 
 | Source | Correct | Precision |
 |---|---|---|
-| Agent configuration (`agent-unsandboxed-code-execution`) | 18 of 18 | 100% |
-| Model output (an SDK call's result) | 27 of 34 | 79% |
-| Tool arguments | 26 of 74 | 35% (55% without the one 27-finding repo) |
+| Agent configuration (`agent-unsandboxed-code-execution`) | 20 of 20 | 100% |
+| Model output (an SDK call's result) | 32 of 39 | 82% (5 of 5 in fresh set 5) |
+| Tool arguments | 38 of 95 | 40% (12 of 21 in fresh set 5) |
 
 Of the 55 wrong findings, 32 described the flow wrongly (27 of them one
 repo's argv helper: the model's value was an argument, not the program) and
 23 missed a check that was there. Every miss
-above was fixed after its set was labelled, and each fix was re-run on all
-earlier sets: no finding that had been labelled correct was lost. The fixed
-version has not yet met a set it hasn't seen, so the first-run numbers are
-the honest estimate. Labels, with a reason for every wrong one, are in
+in sets 1 to 4 was fixed after its set was labelled, and each fix was re-run on all
+earlier sets: no finding that had been labelled correct was lost. Fresh set 5
+was run on that fixed version (commit 8ce21fd0) and its misses are not fixed
+yet. Each fresh set has shown new kinds of checks or flows, so tool-argument
+flows are not at 95% and the first-run numbers are the honest estimate. Labels, with a reason for every wrong one, are in
 [`benchmarks/llm-agent-scanner/labels.csv`](../benchmarks/llm-agent-scanner/labels.csv),
 and the repo lists (shallow clones of each default branch, Dec 21 and 22,
 2026) beside it.
