@@ -4728,3 +4728,16 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   Semgrep marked-line gate passed (**1 passed**), proving the positives and
   existing safe controls across the catalog. This remains fixture evidence,
   not held-out precision data.
+
+### Model C++ standard input stream reads (2026-12-22)
+
+- C++ `std::cin.read` and `std::wcin.read` now seed the destination buffer in
+  both the shared Semgrep model and native graph taint. The graph binder keeps
+  these methods distinct from POSIX `read(fd, buffer, size)` and ignores
+  project-defined `reader.read` methods instead of tainting their size argument
+  as input.
+- A cross-file SQL regression confirms standard-stream input reaches the sink;
+  a same-named project-method control stays quiet. The graph-taint and shared
+  model suites passed (**543 passed**), as did the complete deterministic
+  Semgrep marked-line gate (**1 passed**), Ruff, and `git diff --check`. These
+  are fixture results, not held-out precision measurements.

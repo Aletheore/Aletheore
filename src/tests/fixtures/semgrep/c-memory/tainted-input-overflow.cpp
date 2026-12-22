@@ -1,5 +1,6 @@
 #include <cstdio>
 #include <cstring>
+#include <iostream>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -18,5 +19,11 @@ void copy_datagram_input(int sock, char *destination) {
 void copy_legacy_line_input(char *destination) {
     char input[256];
     gets(input);
+    std::strcat(destination, input); // ruleid: c-buffer-overflow-taint
+}
+
+void copy_standard_stream_input(char *destination) {
+    char input[256];
+    std::cin.read(input, sizeof(input));
     std::strcat(destination, input); // ruleid: c-buffer-overflow-taint
 }

@@ -1312,6 +1312,7 @@ CASES = [
     ("c-buffer-overflow-taint", "c-memory/safe-format.cpp"),
     ("c-buffer-overflow-taint", "c-memory/tainted-input-overflow.c"),
     ("c-buffer-overflow-taint", "c-memory/tainted-input-overflow.cpp"),
+    ("c-buffer-overflow-taint", "c-memory/tainted-input-overflow-control.cpp"),
     ("c-buffer-overflow-taint", "c-memory/tainted-input-bounded.c"),
     ("c-unbounded-scanf-string", "c-memory/unbounded-scanf.c"),
     ("c-unbounded-scanf-string", "c-memory/unbounded-scanf.cpp"),

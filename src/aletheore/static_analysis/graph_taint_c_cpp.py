@@ -48,6 +48,40 @@ _SQL_SINK_ARGUMENTS = {
 _SQL_STRING_BUILDERS = {"sprintf", "snprintf", "vsprintf", "vsnprintf", "strcat", "strncat"}
 
 
+def _c_input_output_index(call, source: bytes) -> int | None:
+    """Return the buffer argument for a recognized C/C++ input API call."""
+    name = _call_name(call, source)
+    function = call.child_by_field_name("function")
+    qualified = re.sub(r"\s+", "", _text(source, function))
+    if name == "read" and qualified in {"std::cin.read", "std::wcin.read"}:
+        return 0
+    if name == "getline":
+        if qualified in {"std::cin.getline", "std::wcin.getline"}:
+            return 0
+        if qualified == "std::getline":
+            return 1
+    if name in {"scanf", "fscanf", "sscanf"} and qualified.startswith("std::"):
+        if qualified != f"std::{name}":
+            return None
+    if "." in qualified or "->" in qualified:
+        return None
+    if "::" in qualified and not qualified.startswith("::"):
+        return None
+    return {
+        "read": 1,
+        "pread": 1,
+        "recv": 1,
+        "recvfrom": 1,
+        "fgets": 0,
+        "fread": 0,
+        "gets": 0,
+        "scanf": 1,
+        "fscanf": 2,
+        "sscanf": 2,
+        "getline": 0,
+    }.get(name)
+
+
 def _is_external_source(text: str) -> bool:
     return request_source_text("c_cpp", text)
 
@@ -331,21 +365,12 @@ def _source_buffers(function: dict) -> tuple[set[str], int | None]:
         args = _arguments(call)
         if not args:
             continue
-        first_line = min(first_line or call.start_point[0] + 1, call.start_point[0] + 1)
-        qualified_name = _text(function["source"], call.child_by_field_name("function"))
-        output_index = {"read": 1, "pread": 1, "recv": 1, "recvfrom": 1, "fgets": 0, "fread": 0, "gets": 0}.get(name)
-        if name == "getline":
-            # POSIX getline and std::cin.getline write through their first
-            # argument; std::getline(stream, string) writes through its second.
-            output_index = 1 if qualified_name.endswith("std::getline") else 0
-        elif name == "sscanf":
-            output_index = 2
-        if output_index is None:
-            output_index = 1 if name == "fscanf" else 1
-            if name == "fscanf":
-                output_index = 2
-        if output_index < len(args):
+        output_index = _c_input_output_index(call, function["source"])
+        if output_index is not None and output_index < len(args):
+            first_line = min(first_line or call.start_point[0] + 1, call.start_point[0] + 1)
             names.update(_text(function["source"], item) for item in _walk(args[output_index]) if item.type == "identifier")
+        elif name in {"getenv", "secure_getenv"}:
+            first_line = min(first_line or call.start_point[0] + 1, call.start_point[0] + 1)
     for expression in _walk(function["node"].child_by_field_name("body")):
         if expression.type != "binary_expression" or _text(function["source"], expression.child_by_field_name("operator")) != ">>":
             continue
@@ -1454,16 +1479,9 @@ def _c_input_targets(call, source: bytes) -> list:
     args = _arguments(call)
     if name not in _INPUT_CALLS or not args:
         return []
-    qualified_name = _text(source, call.child_by_field_name("function"))
-    output_index = {"read": 1, "pread": 1, "recv": 1, "recvfrom": 1, "fgets": 0, "fread": 0, "gets": 0}.get(name)
-    if name == "getline":
-        output_index = 1 if qualified_name.endswith("std::getline") else 0
-    elif name == "sscanf":
-        output_index = 2
-    elif name == "fscanf":
-        output_index = 2
-    elif output_index is None:
-        output_index = 1
+    output_index = _c_input_output_index(call, source)
+    if output_index is None:
+        return []
     return [args[output_index]] if output_index < len(args) else []
 
 

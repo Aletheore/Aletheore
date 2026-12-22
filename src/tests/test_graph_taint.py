@@ -6098,6 +6098,7 @@ def test_c_cpp_graph_taint_tracks_object_field_alias_to_sql(tmp_path, suffix, la
 @pytest.mark.parametrize("read_line", [
     'std::string input; std::getline(std::cin, input); run_query(input.c_str());',
     'char input[128]; std::cin.getline(input, sizeof(input)); run_query(input);',
+    'char input[128]; std::cin.read(input, sizeof(input)); run_query(input);',
 ])
 def test_cpp_graph_taint_follows_stream_input_to_cross_file_sql_text(tmp_path, read_line):
     repo = _c_repo(
@@ -6112,6 +6113,21 @@ def test_cpp_graph_taint_follows_stream_input_to_cross_file_sql_text(tmp_path, r
     finding, = [item for item in findings if item["rule_id"] == "c-cpp-graph-cross-file-sql-injection"]
     assert finding["cwe"] == ["CWE-89"]
     assert finding["path"] == "helper.cpp"
+
+
+def test_cpp_graph_taint_does_not_treat_project_read_as_stdin(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".cpp",
+        '#include <string>\nclass Reader { public: void read(char *buffer, int size) { if (size) buffer[0] = \'x\'; } };\n'
+        'void run_query(const char *); int main() { char input[128]; Reader reader; '
+        'reader.read(input, sizeof(input)); run_query(input); return 0; }\n',
+        '#include <sqlite3.h>\nvoid run_query(const char *sql) { sqlite3_exec(db, sql, 0, 0, 0); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+
+    assert skipped == []
+    assert not any(item["rule_id"] == "c-cpp-graph-cross-file-sql-injection" for item in findings)
 
 
 @pytest.mark.parametrize("read_expression", [

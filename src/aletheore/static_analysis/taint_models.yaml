@@ -458,6 +458,8 @@ models:
               - pattern: fgets($BUFFER, ...)
               - pattern: fread($BUFFER, ...)
               - pattern: gets($BUFFER)
+              - pattern: std::cin.read($BUFFER, ...)
+              - pattern: std::wcin.read($BUFFER, ...)
               - pattern: std::scanf($FORMAT, $BUFFER, ...)
               - pattern: std::fscanf($STREAM, $FORMAT, $BUFFER, ...)
               - pattern: std::sscanf($INPUT, $FORMAT, $BUFFER, ...)
