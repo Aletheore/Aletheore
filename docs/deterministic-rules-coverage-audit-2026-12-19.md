@@ -877,9 +877,11 @@ safe-control, and full marked-line Semgrep fixture tests passed (3 tests).
 
 The OpenAPI inventory now supplies an `os.walk` error callback so inaccessible
 directories produce a per-path skip reason instead of being silently omitted.
-This complements the `ENAMETOOLONG` handling for path-based symlink checks.
-Regression coverage verifies both failure paths while preserving discovery of
-a valid root-level spec. The OpenAPI suite passes **21 tests**; the full hostile
+It also reports `RecursionError` from Python 3.11's recursive `os.walk` on
+hostile deep trees instead of crashing. This complements the `ENAMETOOLONG`
+handling for path-based symlink checks. Regression coverage verifies all three
+failure paths while preserving discovery of a valid root-level spec. The
+OpenAPI suite passes **22 tests**; the full hostile
 repository corpus passes **1 test in 70.30 seconds on macOS** after these
 changes. The local run is bounded by wall-clock and CPU limits; Linux memory
 limits remain a CI-only check.
