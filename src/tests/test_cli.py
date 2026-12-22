@@ -1835,6 +1835,25 @@ def test_mcp_install_dry_run_all_targets_writes_nothing(tmp_path, monkeypatch):
     assert not (tmp_path / "fake-home").exists()
 
 
+def test_mcp_install_dry_run_kilo_code_follows_the_same_file_choice_as_a_real_run(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "kilo.json").write_text(json.dumps({"mcp": {}}))
+    out = runner.invoke(app, ["mcp-install", str(root), "--target", "kilo-code", "--dry-run"])
+    assert out.exit_code == 0, out.output
+    assert "would merge" in out.stdout
+    assert "kilo.json" in out.stdout and ".kilo" not in out.stdout
+    assert not (root / ".kilo").exists()
+
+    jsonc = tmp_path / "jsonc"
+    jsonc.mkdir()
+    (jsonc / "kilo.jsonc").write_text('{ // comment\n "mcp": {} }')
+    out = runner.invoke(app, ["mcp-install", str(jsonc), "--target", "kilo-code", "--dry-run"])
+    assert out.exit_code == 0, out.output
+    assert "would skip" in out.stdout and "kilo.jsonc" in out.stdout
+    assert not (jsonc / ".kilo").exists()
+
+
 def test_mcp_install_dry_run_reports_create_merge_and_unchanged_without_writing(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()

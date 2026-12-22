@@ -2276,12 +2276,16 @@ def _plan_mcp_target(target: str, repo_path: Path) -> tuple[Path | None, str, st
         boundary = None
     else:
         relative_path, top_level_key, entry_builder = _MCP_CLIENT_CONFIGS[target]
-        config_path = repo_path / relative_path
+        config_path = _kilo_code_config_path(repo_path) if target == "kilo-code" else repo_path / relative_path
         server_name = "aletheore"
         entry = entry_builder(repo_path)
         boundary = repo_path
 
     preview = json.dumps({top_level_key: {server_name: entry}}, indent=2)
+    if target == "kilo-code" and not (config_path.exists() or config_path.is_symlink()):
+        jsonc_path = _kilo_code_jsonc_path(repo_path)
+        if jsonc_path is not None:
+            return jsonc_path, "would skip (existing file is JSONC and rewriting would destroy comments or trailing commas)", preview
     if boundary is not None and _config_path_escapes_repo(config_path, boundary):
         return config_path, "would skip (path escapes the repo via a symlink)", None
     if not config_path.exists():
