@@ -352,3 +352,62 @@ model than the one available for the query. Even when two models both output
 
 **Fix:** rebuild the index with `aletheore index ./my-project` so stored
 vectors and query vectors come from the same embedder, then rerun the query.
+
+## Code graph index errors
+
+`aletheore explain`, `aletheore path`, `aletheore neighbors`, and the
+`aletheore_explain` MCP tool read the SQLite code graph index created by
+`aletheore scan`.
+
+### Missing, unreadable, or incompatible code graph index
+
+**Messages** (exception type varies):
+
+```text
+error: no code graph index; run 'aletheore scan' first
+error: the code graph index was written by a different version; run 'aletheore scan' first
+error: the code graph index cannot be read (<ExceptionType>); run 'aletheore scan' first
+```
+
+**Why:** the command cannot open a usable code graph index in the selected
+project directory—either no index has been written yet (or it has no metadata),
+the index schema version does not match this build of Aletheore, or the SQLite
+file is corrupt/unreadable.
+
+**Fix:** run `aletheore scan` in the project directory (or pass the project
+path) to build or rebuild the code graph index, then rerun the command.
+
+### Stale code graph index warning
+
+**Example message** (reason varies):
+
+```text
+warning: the code graph index may be stale (<reason>); run 'aletheore scan'
+```
+
+**Why:** the index exists and is readable, but its recorded metadata no longer
+matches the current evidence or repository state (for example, the evidence file
+is missing or newer files changed since the last scan). The command still runs
+against the existing index.
+
+**Fix:** run `aletheore scan` to refresh both the evidence and code graph index,
+then rerun the query for up-to-date results.
+
+### Unknown or ambiguous symbol selector
+
+**Messages:**
+
+```text
+error: no symbol matches '<selector>'
+error: '<selector>' names N definitions; pick one by its full id (FILE:NAME can still be ambiguous):
+  <id>  (<kind>, <path>:<start_line>)
+```
+
+**Why:** the symbol selector passed to `aletheore explain`, `aletheore path`, or
+`aletheore neighbors` either matched no indexed symbol or matched multiple
+definitions across files or scopes (even `FILE:NAME` can match more than one
+definition when a name repeats in a file).
+
+**Fix:** check the spelling or run `aletheore scan` if the symbol was added
+recently. When multiple definitions match, copy one of the printed full symbol
+ids and rerun the command with that id.
