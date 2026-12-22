@@ -482,6 +482,27 @@ def test_detect_repo_license_skips_a_directory_named_like_a_license_file(tmp_pat
     assert result["detected_from"] == "LICENCE text match"
 
 
+def test_detect_repo_license_falls_back_to_case_variant_candidates(tmp_path):
+    # An exact-case directory must not shadow a readable lower-case file.
+    directory_collision = tmp_path / "directory_collision"
+    directory_collision.mkdir()
+    (directory_collision / "LICENSE").mkdir()
+    (directory_collision / "license").write_text("MIT License")
+    result = detect_repo_license(directory_collision)
+    assert result["category"] == "permissive"
+    assert result["detected_from"] == "license text match"
+
+    # Nor should an exact-case but unrecognized file prevent trying a
+    # differently-cased file that contains a recognized license.
+    content_collision = tmp_path / "content_collision"
+    content_collision.mkdir()
+    (content_collision / "LICENSE").write_text("unrecognized license text")
+    (content_collision / "license").write_text("MIT License")
+    result = detect_repo_license(content_collision)
+    assert result["category"] == "permissive"
+    assert result["detected_from"] == "license text match"
+
+
 def test_detect_repo_license_from_mit_license_file_text(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()

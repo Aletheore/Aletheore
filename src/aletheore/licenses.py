@@ -379,33 +379,42 @@ def detect_repo_license(repo_path: Path) -> dict:
         entries = []
     entries_by_lower_name = {}
     for entry in entries:
-        entries_by_lower_name.setdefault(entry.name.casefold(), entry)
-    for entry in entries:
-        if entry.name in license_filenames:
-            entries_by_lower_name[entry.name.casefold()] = entry
+        entries_by_lower_name.setdefault(entry.name.casefold(), []).append(entry)
     for filename in license_filenames:
-        candidate = entries_by_lower_name.get(filename.casefold())
-        # is_file(), not exists(): a directory (or FIFO/device) carrying
-        # a license filename in a scanned, untrusted repo must not be
-        # opened - read_text() on a directory raises, and on a FIFO it
-        # blocks until a writer appears.
-        if candidate is None or not candidate.is_file():
-            continue
-        text = candidate.read_text(encoding="utf-8", errors="ignore")
-        category = _categorize_license_file_text(text)
-        if category == "unknown":
-            continue
-        if filename == "LICENSE-MIT":
-            # The Rust dual-license pair means "either license", the
-            # same choice an SPDX "MIT OR Apache-2.0" expression makes:
-            # categorize both and keep the more permissive result,
-            # naming both files.
-            apache = entries_by_lower_name.get("license-apache")
-            if apache is not None and apache.is_file():
-                apache_category = _categorize_license_file_text(
-                    apache.read_text(encoding="utf-8", errors="ignore")
+        candidates = entries_by_lower_name.get(filename.casefold(), [])
+        # Prefer the exact canonical spelling, then fall back through any
+        # case variants. A directory or unrecognized exact-case file must
+        # not hide another usable spelling of the same license name.
+        candidates = sorted(candidates, key=lambda entry: (entry.name != filename, entry.name))
+        for candidate in candidates:
+            # is_file(), not exists(): a directory (or FIFO/device) carrying
+            # a license filename in a scanned, untrusted repo must not be
+            # opened - read_text() on a directory raises, and on a FIFO it
+            # blocks until a writer appears.
+            if not candidate.is_file():
+                continue
+            text = candidate.read_text(encoding="utf-8", errors="ignore")
+            category = _categorize_license_file_text(text)
+            if category == "unknown":
+                continue
+            if filename == "LICENSE-MIT":
+                # The Rust dual-license pair means "either license", the
+                # same choice an SPDX "MIT OR Apache-2.0" expression makes:
+                # categorize both and keep the more permissive result,
+                # naming both files.
+                apache_candidates = entries_by_lower_name.get("license-apache", [])
+                apache_candidates = sorted(
+                    apache_candidates,
+                    key=lambda entry: (entry.name != "LICENSE-APACHE", entry.name),
                 )
-                if apache_category != "unknown":
+                for apache in apache_candidates:
+                    if not apache.is_file():
+                        continue
+                    apache_category = _categorize_license_file_text(
+                        apache.read_text(encoding="utf-8", errors="ignore")
+                    )
+                    if apache_category == "unknown":
+                        continue
                     category = min(
                         category,
                         apache_category,
@@ -415,7 +424,7 @@ def detect_repo_license(repo_path: Path) -> dict:
                         "category": category,
                         "detected_from": f"{candidate.name}, {apache.name} text match",
                     }
-        return {"category": category, "detected_from": f"{candidate.name} text match"}
+            return {"category": category, "detected_from": f"{candidate.name} text match"}
     return {"category": "unknown", "detected_from": None}
 
 
