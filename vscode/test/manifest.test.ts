@@ -27,3 +27,12 @@ test('the extension declares what it does in an untrusted workspace', () => {
     'aletheore.scanOnOpen',
   ]);
 });
+
+test('contributes.commands includes showUsages', () => {
+  const commands: Array<{ command?: string; title?: string }> = manifest?.contributes?.commands ?? [];
+  const showUsages = commands.find((item) => item.command === 'aletheore.showUsages');
+  assert.deepEqual(showUsages, {
+    command: 'aletheore.showUsages',
+    title: 'Aletheore: Show Usages of Symbol Under Cursor',
+  });
+});
