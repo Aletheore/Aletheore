@@ -4703,3 +4703,17 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   and the full shared taint-model suite passed (**52 passed**); Ruff and
   `git diff --check` passed. This is model/fixture evidence, not held-out
   precision data.
+
+### Preserve Rust extractor aliases and import scope (2026-12-22)
+
+- Rust extractor imports retain aliases instead of treating an aliased import
+  as if its canonical name were in scope. Explicit extractor imports now
+  activate only their imported type; glob imports remain framework-wide, and
+  module-qualified or fully qualified types are checked in the parameter
+  where they occur. This prevents a framework import from turning a local
+  same-named type such as `Path<T>` into an HTTP source.
+- Regression fixtures cover aliased positive extractors, alias/local-type
+  collisions, unrelated explicit imports, grouped/glob imports, and Actix and
+  Axum cases. The complete graph-taint and shared-model suites passed
+  (**541 passed**); Ruff and `git diff --check` passed. These are fixture
+  results, not held-out precision measurements.

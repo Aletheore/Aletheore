@@ -4776,6 +4776,26 @@ def test_rust_graph_taint_seeds_actix_path_extractor_parameter(tmp_path):
         False,
     ),
     (
+        'use axum::extract::Path as RoutePath;\npub struct Path<T>(pub T);\n'
+        'pub fn handler(value: Path<String>) { db::run(value.0); }\n',
+        False,
+    ),
+    (
+        'use actix_web::web::Path as RoutePath;\npub struct Path<T>(pub T);\n'
+        'pub async fn handler(value: Path<String>) { db::run(value.0); }\n',
+        False,
+    ),
+    (
+        'use axum::extract::Path as RoutePath;\n'
+        'pub fn handler(RoutePath(value): RoutePath<String>) { db::run(value); }\n',
+        True,
+    ),
+    (
+        'use axum::extract::Query;\npub struct Path<T>(pub T);\n'
+        'pub fn handler(value: Path<String>) { db::run(value.0); }\n',
+        False,
+    ),
+    (
         '// use axum::extract::Query;\npub struct Query<T>(pub T);\n'
         'pub fn handler(value: Query<String>) { db::run(value.0); }\n',
         False,

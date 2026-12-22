@@ -116,9 +116,9 @@ _RUST_USE = re.compile(rb"\buse\s+(?:::)?([^;]+);")
 _RUST_COMMENT = re.compile(rb"//[^\n]*|/\*.*?\*/", re.DOTALL)
 
 
-def _rust_use_paths(tree: str, prefix: tuple[str, ...] = ()) -> list[tuple[str, ...]]:
+def _rust_use_paths(tree: str, prefix: tuple[str, ...] = ()) -> list[tuple[tuple[str, ...], str | None]]:
     """Flatten a ``use`` tree such as ``axum::{extract::{Path, Query}, Router}``."""
-    paths: list[tuple[str, ...]] = []
+    paths: list[tuple[tuple[str, ...], str | None]] = []
     depth = 0
     start = 0
     parts: list[str] = []
@@ -139,17 +139,25 @@ def _rust_use_paths(tree: str, prefix: tuple[str, ...] = ()) -> list[tuple[str, 
             segments = tuple(item.strip() for item in head.split("::") if item.strip())
             paths.extend(_rust_use_paths(rest.rsplit("}", 1)[0], prefix + segments))
             continue
-        part = re.split(r"\s+as\s+", part)[0]
-        segments = tuple(item.strip() for item in part.split("::") if item.strip())
+        pieces = re.split(r"\s+as\s+", part, maxsplit=1)
+        imported = pieces[0]
+        alias = pieces[1] if len(pieces) > 1 else None
+        segments = tuple(item.strip() for item in imported.split("::") if item.strip())
         if segments and segments[-1] == "self":
             segments = segments[:-1]
         if prefix + segments:
-            paths.append(prefix + segments)
+            paths.append((prefix + segments, alias.strip() if alias else None))
     return paths
 
 
 @lru_cache(maxsize=256)
-def _rust_extractor_imports(source: bytes) -> tuple[frozenset[str], tuple[tuple[str, tuple[str, ...]], ...]]:
+def _rust_extractor_imports(
+    source: bytes,
+) -> tuple[
+    tuple[tuple[str, tuple[str, ...]], ...],
+    tuple[tuple[str, tuple[str, ...]], ...],
+    tuple[tuple[str, tuple[tuple[str, str], ...]], ...],
+]:
     """Return frameworks whose extractors a file imports, and those it reaches only by module.
 
     An extractor or a glob imported from ``axum::extract`` or ``actix_web::web``
@@ -159,26 +167,31 @@ def _rust_extractor_imports(source: bytes) -> tuple[frozenset[str], tuple[tuple[
     """
     text = _RUST_COMMENT.sub(b" ", source)
     paths = [
-        tuple(_rust_use_paths(match.group(1).decode("utf-8", errors="replace")))
+        _rust_use_paths(match.group(1).decode("utf-8", errors="replace"))
         for match in _RUST_USE.finditer(text)
     ]
-    flat = [path for group in paths for path in group]
-    decoded = text.decode("utf-8", errors="replace")
-    imported: set[str] = set()
-    qualified: dict[str, tuple[str, ...]] = {}
+    flat = [item for group in paths for item in group]
+    imported: dict[str, set[str]] = {}
+    qualified: dict[str, set[str]] = {}
+    aliases: dict[str, list[tuple[str, str]]] = {}
     for framework, (crate, modules) in _RUST_EXTRACTOR_MODULES.items():
-        module_pattern = "|".join(modules)
-        if re.search(rf"\b{crate}\s*::\s*(?:{module_pattern})\s*::\s*{_RUST_EXTRACTORS}\b", decoded):
-            imported.add(framework)
-            continue
-        for path in flat:
+        for path, alias in flat:
             if len(path) < 2 or path[0] != crate or path[1] not in modules:
                 continue
             if len(path) == 2:
-                qualified[framework] = modules
-            elif path[2] == "*" or re.fullmatch(_RUST_EXTRACTORS, path[2]):
-                imported.add(framework)
-    return frozenset(imported), tuple(qualified.items())
+                qualified.setdefault(framework, set()).add(alias or path[1])
+            elif path[2] == "*" and alias is None:
+                imported.setdefault(framework, set()).add("*")
+            elif re.fullmatch(_RUST_EXTRACTORS, path[2]):
+                if alias is None:
+                    imported.setdefault(framework, set()).add(path[2])
+                else:
+                    aliases.setdefault(framework, []).append((alias, path[2]))
+    return (
+        tuple((framework, tuple(names)) for framework, names in imported.items()),
+        tuple((framework, tuple(modules)) for framework, modules in qualified.items()),
+        tuple((framework, tuple(names)) for framework, names in aliases.items()),
+    )
 
 
 def _rust_request_parameter_sources(function: _Function) -> tuple[set[str], list[int]]:
@@ -187,18 +200,50 @@ def _rust_request_parameter_sources(function: _Function) -> tuple[set[str], list
         return set(), []
     sources: set[str] = set()
     lines: list[int] = []
-    imported, qualified = _rust_extractor_imports(function.source)
+    imported, qualified, aliases = _rust_extractor_imports(function.source)
     for parameter in params.named_children:
         pattern = parameter.child_by_field_name("pattern")
         if parameter.type != "parameter" or pattern is None:
             continue
         parameter_text = _text(function.source, parameter)
-        frameworks = set(imported)
+        frameworks = {
+            framework for framework, names in imported
+            if "*" in names or any(
+                re.search(rf"\b{re.escape(name)}\b", parameter_text)
+                for name in names
+            )
+        }
         frameworks.update(
             framework for framework, modules in qualified
             if re.search(rf"\b(?:{'|'.join(modules)})::{_RUST_EXTRACTORS}\b", parameter_text)
         )
-        if not any(request_source_text("rust", parameter_text, framework) for framework in sorted(frameworks)):
+        frameworks.update(
+            framework
+            for framework, (crate, modules) in _RUST_EXTRACTOR_MODULES.items()
+            if re.search(
+                rf"\b{re.escape(crate)}\s*::\s*(?:{'|'.join(modules)})\s*::\s*{_RUST_EXTRACTORS}\b",
+                parameter_text,
+            )
+        )
+        frameworks.update(
+            framework for framework, names in aliases
+            if any(re.search(rf"\b{re.escape(alias)}\b", parameter_text) for alias, _ in names)
+        )
+        model_text_by_framework = {
+            framework: parameter_text for framework in frameworks
+        }
+        for framework, names in aliases:
+            if framework not in frameworks:
+                continue
+            model_text_by_framework[framework] = parameter_text
+            for alias, extractor in names:
+                model_text_by_framework[framework] = re.sub(
+                    rf"\b{re.escape(alias)}\b", extractor, model_text_by_framework[framework],
+                )
+        if not any(
+            request_source_text("rust", model_text_by_framework[framework], framework)
+            for framework in sorted(frameworks)
+        ):
             continue
         bindings = set(_rust_pattern_bindings(pattern, function.source))
         if bindings:
