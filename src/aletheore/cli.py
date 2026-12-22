@@ -4641,6 +4641,9 @@ def query_dataflow(
         typer.echo(f"{index}. {row.get('tool')}:{row.get('rule_id')} {chain}")
         if row.get("message"):
             typer.echo(f"   {row['message']}")
+        guard = row.get("guard")
+        if isinstance(guard, dict) and isinstance(guard.get("status"), str):
+            typer.echo(f"   Guard proof: {guard['status']}")
 
 
 @app.command(help="show statically matched message producer and consumer destinations")

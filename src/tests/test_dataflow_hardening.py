@@ -78,7 +78,7 @@ def test_query_dataflow_combines_native_scan_graph_and_sarif_paths_without_engin
         "tool": "internal_graph", "rule_id": "python-graph-cross-file-sql-injection",
         "category": "request-input-to-sql", "source": {"file": "routes.py", "line": 2},
         "hops": [{"file": "service.py", "line": 6}], "sink": {"file": "db.py", "line": 7},
-        "evidence_type": "graph_taint",
+        "evidence_type": "graph_taint", "guard": {"status": "unknown", "checks": []},
     }
     similar_line_path = {
         **graph_path, "rule_id": "python-graph-cross-file-sql-line-70",
@@ -100,6 +100,8 @@ def test_query_dataflow_combines_native_scan_graph_and_sarif_paths_without_engin
     assert {path["origin"] for path in result["paths"]} == {"scan_graph", "sarif_import"}
     assert {path["tool"] for path in result["paths"]} == {"Aletheore"}
     assert [path["rule_id"] for path in filtered["paths"]] == [graph_path["rule_id"]]
+    assert filtered["paths"][0]["guard"]["status"] == "unknown"
     assert cli_result.exit_code == 0
     assert "Aletheore:python-graph-cross-file-sql-injection" in cli_result.output
+    assert "Guard proof: unknown" in cli_result.output
     assert "Semgrep" not in cli_result.output

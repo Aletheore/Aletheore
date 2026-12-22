@@ -1886,6 +1886,7 @@ def test_java_native_path_flow_is_mapped_into_cli_dataflow(tmp_path):
 
     assert evidence["findings"][0]["rule_id"] == "java-graph-cross-file-path-traversal"
     assert evidence["dataflow_paths"][0]["category"] == "request-input-to-path-traversal"
+    assert evidence["dataflow_paths"][0]["guard"] == evidence["findings"][0]["guard"]
 
 
 def test_java_graph_taint_keeps_fixed_outbound_url_quiet(tmp_path):

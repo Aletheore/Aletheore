@@ -439,6 +439,7 @@ def annotate_route_reachable_findings(
                     "source": finding["flow_source"], "hops": finding["flow_hops"],
                     "sink": {"file": finding["path"], "line": finding["line"]},
                     "evidence_type": finding["evidence_type"],
+                    **({"guard": finding["guard"]} if isinstance(finding.get("guard"), dict) else {}),
                 } for finding in memory_candidates if "flow_source" in finding and "flow_hops" in finding)
             refresh_finding_summary(static_analysis)
         if memory_skips:
@@ -569,6 +570,7 @@ def annotate_route_reachable_findings(
                     "hops": finding["flow_hops"],
                     "sink": {"file": finding["path"], "line": finding["line"]},
                     "evidence_type": finding["evidence_type"],
+                    **({"guard": finding["guard"]} if isinstance(finding.get("guard"), dict) else {}),
                 } for finding in candidates)
             refresh_finding_summary(static_analysis)
         if graph_taint_skips:
