@@ -544,6 +544,11 @@
     "labelled",
     "defaulted",
     "variadic",
-    "arity"
+    "arity",
+    "bvararg",
+    "vararg",
+    "nullsafe",
+    "rvalue",
+    "strdup"
   ]
 }
