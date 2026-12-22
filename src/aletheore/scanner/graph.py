@@ -96,6 +96,13 @@ KNOWN_SOURCE_EXTENSIONS_WITHOUT_GRAMMAR = {
     # doc extension would make the coverage gap list meaningless.
     ".dart", ".ex", ".exs", ".lua", ".zig",
     ".hs", ".clj", ".cljs", ".cljc", ".erl", ".jl",
+    # More languages without a grammar (issue #2028): OCaml, Nim, Crystal,
+    # Gleam, Elm, Groovy, Solidity and VB.NET, plus Erlang headers and
+    # literate Haskell. Ambiguous extensions stay out on purpose: .fs (F#
+    # or GLSL shaders), .pl (Perl or Prolog), .r and .v (V or Verilog) are
+    # shared with other languages or non-source files.
+    ".ml", ".mli", ".nim", ".cr", ".gleam", ".elm", ".groovy", ".sol",
+    ".vb", ".hrl", ".lhs",
 }
 
 MAX_SOURCE_FILE_BYTES = 2 * 1024 * 1024

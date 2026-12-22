@@ -81,6 +81,9 @@ _TEXT_CLIENT_SUFFIXES = {
     # this package. Keep client extraction in the same bounded text adapter.
     '.dart': 'dart',
     '.ex': 'elixir', '.exs': 'elixir', '.scala': 'scala',
+    '.mli': 'ocaml', '.hrl': 'erlang', '.lhs': 'haskell',
+    '.gleam': 'gleam', '.elm': 'elm', '.groovy': 'groovy',
+    '.sol': 'solidity',
 }
 _TEXT_CLIENT_PATTERNS = {
     'perl': [(r'\$\w+\s*->\s*(get|head|post|put|delete)\s*\(\s*[\'\"]([^\'\"]+)', None),
