@@ -5976,6 +5976,38 @@ def test_c_cpp_graph_taint_requires_html_header_before_separate_body_output(
 
 
 @pytest.mark.parametrize(
+    ("suffix", "language", "header", "source", "printf", "puts", "fputs"),
+    [
+        (".c", "c", "#include <stdio.h>\n#include <stdlib.h>", 'getenv("QUERY_STRING")', "printf", "puts", "fputs"),
+        (".cpp", "cpp", "#include <cstdio>\n#include <cstdlib>", 'std::getenv("QUERY_STRING")', "std::printf", "std::puts", "std::fputs"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("header_call", "expected"),
+    [
+        ('{puts}("Content-Type: text/html\\r\\n\\r\\n");', True),
+        ('{fputs}("Content-Type: text/html\\r\\n\\r\\n", stdout);', True),
+        ('{fputs}("Content-Type: text/html\\r\\n\\r\\n", stderr);', False),
+    ],
+)
+def test_c_cpp_graph_xss_tracks_only_response_header_writers(
+    tmp_path, suffix, language, header, source, printf, puts, fputs, header_call, expected,
+):
+    header_write = header_call.format(puts=puts, fputs=fputs)
+    repo = _c_repo(
+        tmp_path, suffix,
+        f'{header}\nvoid emit(const char *); int main() {{ emit({source}); return 0; }}\n',
+        f'#include <stdio.h>\nvoid emit(const char *value) {{ {header_write} {printf}("%s", value); }}\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert skipped == []
+    matches = [item for item in findings if item["rule_id"] == "c-cpp-graph-cross-file-xss"]
+    assert bool(matches) is expected
+
+
+@pytest.mark.parametrize(
     ("suffix", "language", "header", "source"),
     [
         (

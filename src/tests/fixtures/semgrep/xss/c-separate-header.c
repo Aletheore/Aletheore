@@ -23,3 +23,21 @@ void header_after_body(void) {
     printf("%s", query); // ok: c-xss-taint
     printf("Content-Type: text/html\r\n\r\n");
 }
+
+void puts_header(void) {
+    const char *query = getenv("QUERY_STRING");
+    puts("Content-Type: text/html\r\n\r\n");
+    printf("%s", query); // ruleid: c-xss-taint
+}
+
+void fputs_header(void) {
+    const char *query = getenv("QUERY_STRING");
+    fputs("Content-Type: text/html\r\n\r\n", stdout);
+    printf("%s", query); // ruleid: c-xss-taint
+}
+
+void fputs_log(void) {
+    const char *query = getenv("QUERY_STRING");
+    fputs("Content-Type: text/html\r\n\r\n", stderr);
+    printf("%s", query); // ok: c-xss-taint
+}
