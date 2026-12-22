@@ -5824,7 +5824,12 @@ def main() -> None:
             "usage - to help fix bugs across environments we can't all "
             "test. Disable with `aletheore config crash-reporting off`.[/dim]"
         )
-        mark_crash_reporting_notice_shown()
+        # Show the notice during a preview without creating a preferences file.
+        args = sys.argv[1:]
+        if "--" in args:
+            args = args[:args.index("--")]
+        if not (args[:1] == ["mcp-install"] and "--dry-run" in args):
+            mark_crash_reporting_notice_shown()
 
     try:
         app()

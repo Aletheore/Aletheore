@@ -336,6 +336,26 @@ def test_main_prints_first_run_notice_once(monkeypatch):
     assert marked == [True]
 
 
+@pytest.mark.parametrize(
+    ("args", "should_save"),
+    [([".", "--dry-run"], False), (["--dry-run", "--", "."], False), (["--", "--dry-run"], True)],
+)
+def test_main_mcp_install_notice_respects_dry_run(monkeypatch, args, should_save):
+    from aletheore.cli import main
+
+    monkeypatch.setattr(sys, "argv", ["aletheore", "mcp-install", *args])
+    monkeypatch.setattr("aletheore.cli.init_cli_sentry", lambda: None)
+    monkeypatch.setattr("aletheore.cli.is_crash_reporting_enabled", lambda: True)
+    monkeypatch.setattr("aletheore.cli.has_shown_crash_reporting_notice", lambda: False)
+    mark = MagicMock()
+    monkeypatch.setattr("aletheore.cli.mark_crash_reporting_notice_shown", mark)
+    monkeypatch.setattr("aletheore.cli.app", lambda: None)
+
+    main()
+
+    assert mark.called is should_save
+
+
 def test_main_omits_first_run_notice_when_already_shown(monkeypatch, capsys):
     from aletheore.cli import main
 
