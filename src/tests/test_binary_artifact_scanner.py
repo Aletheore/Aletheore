@@ -620,6 +620,42 @@ def test_missing_native_parser_degrades_to_strings_only(tmp_path, monkeypatch):
     assert fact["text"]["secrets"], "string-level secret detection must survive without lief"
 
 
+def test_finding_and_scan_say_when_imports_were_not_read(tmp_path, monkeypatch):
+    from aletheore.static_analysis import binary_artifact_scanner as scanner
+
+    (tmp_path / "tool").write_bytes(b"\x7fELF" + b"\0" * 60)
+    reduced = {"kind": "elf", "capabilities": {}, "notes": [], "flags": {"reduced": True}, "text": {}}
+    monkeypatch.setattr(scanner, "_run_probe", lambda path, display: ([reduced], None))
+    result = scanner.check_binary_artifacts(tmp_path)
+    message = next(f["message"] for f in result["findings"] if f["rule_id"] == "committed-binary-artifact")
+    assert "no notable imports" not in message and "imports were not read" in message
+    assert any("were not read" in reason for reason in result["tools_skipped"])
+
+    complete = {**reduced, "flags": {}}
+    monkeypatch.setattr(scanner, "_run_probe", lambda path, display: ([complete], None))
+    result = scanner.check_binary_artifacts(tmp_path)
+    assert "tools_skipped" not in result
+    assert any("no notable imports" in f["message"] for f in result["findings"])
+
+
+def test_partial_scanner_coverage_reaches_the_scan_result(tmp_path, monkeypatch):
+    from aletheore import static_analysis
+
+    partial = {"checked": True, "reason": None, "findings": [], "tools_skipped": ["binary_artifacts: 1 left"]}
+    monkeypatch.setattr(static_analysis, "_SCANNERS", [("binary_artifacts", lambda repo: partial)])
+    result = static_analysis.check_static_analysis(tmp_path)
+    assert "binary_artifacts" in result["tools_run"]
+    assert {"tool": "binary_artifacts", "reason": "binary_artifacts: 1 left"} in result["tools_skipped"]
+
+
+def test_missing_bytecode_reader_is_not_reported_as_a_malformed_file(tmp_path, monkeypatch):
+    from aletheore.static_analysis import binary_probe
+
+    monkeypatch.setitem(sys.modules, "xdis", None)
+    fact = binary_probe.analyze_pyc(str(tmp_path / "x.pyc"))
+    assert fact["flags"] == {"reduced": True}
+
+
 def _wrapper_jar(path: Path, payload: bytes = b"") -> None:
     with zipfile.ZipFile(path, "w") as archive:
         archive.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\n")

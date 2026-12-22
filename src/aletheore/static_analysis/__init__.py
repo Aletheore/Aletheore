@@ -200,6 +200,8 @@ def check_static_analysis(
         elif result["checked"]:
             tools_run.append(name)
             findings.extend(result["findings"])
+            # A scanner that ran but could not cover everything says so, or its result reads as complete.
+            tools_skipped.extend({"tool": name, "reason": reason} for reason in result.get("tools_skipped") or ())
         else:
             tools_skipped.append({"tool": name, "reason": result["reason"]})
 

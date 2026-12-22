@@ -50,6 +50,8 @@ _DISGUISE_EXTENSIONS = {
 _ARCHIVE_EXTENSIONS = {".zip", ".jar", ".war", ".ear", ".apk", ".aar", ".whl", ".egg", ".nupkg", ".vsix", ".xpi", ".crx",
                        ".tar", ".tgz", ".gz", ".bz2", ".xz", ".gem", ".phar", ".a", ".7z", ".rar", ".docx", ".xlsx", ".pptx", ".odt"}
 
+_REDUCED_NOTE = (" Its imports were not read because the optional binary-analysis packages are not installed, "
+                 "so what it can do is not known (pip install 'aletheore[binary]').")
 _RISK_PARTNERS = {"dynamic-code", "persistence", "credential-access", "anti-analysis", "injection"}
 
 
@@ -130,12 +132,17 @@ def _findings_for(path: str, extension: str, facts: list[dict], source_missing: 
     packed = any(flag.get("packed") == "upx" or (flag.get("packed") and flag.get("rwx")) for flag in flags_all)
     signatures = sorted({s for fact in facts for s in (fact.get("text") or {}).get("signatures", [])})
     secrets = [(fact.get("member") or "", s) for fact in facts for s in (fact.get("text") or {}).get("secrets", [])]
-    summary = ", ".join(sorted(caps)) if caps else "no notable imports"
+    reduced = any(flag.get("reduced") for flag in flags_all)
+    if caps:
+        summary = ", ".join(sorted(caps)) + (" (incomplete)" if reduced else "")
+    else:
+        summary = "unknown" if reduced else "no notable imports"
 
     primary_kind = top.get("kind", "binary")
     if executable or top.get("kind") in _CONTAINER_KINDS and any(f.get("kind") in _EXECUTABLE_KINDS for f in facts):
         label = primary_kind if primary_kind not in _CONTAINER_KINDS else f"{primary_kind} holding {', '.join(k for k in kinds if k in _EXECUTABLE_KINDS)}"
-        findings.append(_finding(path, "artifact", f"Executable artifact committed without source ({label}); it can do: {summary}.", "LOW", cwe="CWE-829"))
+        findings.append(_finding(path, "artifact", f"Executable artifact committed without source ({label}); it can do: {summary}.{_REDUCED_NOTE if reduced else ''}", "LOW", cwe="CWE-829",
+                                 extra={"reduced_analysis": True} if reduced else None))
     wrapper = any(flag.get("wrapper_shape") for flag in flags_all) and not signatures
     if wrapper:
         if any(flag.get("wrapper_official") for flag in flags_all):
@@ -281,6 +288,9 @@ def check_binary_artifacts(repo_path: Path) -> dict:
         reasons.append(f"binary_artifacts: stopped after {_MAX_ARTIFACTS} artifacts")
     if out_of_time:
         reasons.append(f"binary_artifacts: {len(out_of_time)} artifacts left when the {_TOTAL_BUDGET_SECONDS}s budget ran out")
+    reduced = sum(1 for finding in findings if finding.get("reduced_analysis"))
+    if reduced:
+        reasons.append(f"binary_artifacts: the imports of {reduced} artifact(s) were not read; install the optional packages with pip install 'aletheore[binary]'")
     if reasons:
         output["tools_skipped"] = reasons
     return output

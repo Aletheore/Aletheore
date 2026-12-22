@@ -576,6 +576,7 @@ def analyze_native(path: str, kind: str, data: bytes) -> dict:
     except ImportError:  # optional dependency: strings and signatures still run, import tables do not
         binary = None
         fact["notes"].append("lief is not installed; imports, sections and entropy were not read (pip install 'aletheore[binary]')")
+        fact["flags"]["reduced"] = True
     strings_lines = extract_strings(data)
     if binary is None:
         if not fact["notes"]:
@@ -782,6 +783,10 @@ def analyze_pyc(path: str) -> dict:
             if hits:
                 fact["capabilities"][cap] = hits[:12]
         fact["text"] = text_analysis([c for c in consts if len(c) >= 4][:100_000], "module.pyc")
+    except ImportError:  # a missing optional dependency says nothing about the file, so it is not "malformed"
+        fact["notes"].append("xdis is not installed; the bytecode was not read (pip install 'aletheore[binary]')")
+        fact["flags"]["reduced"] = True
+        fact["text"] = {"signatures": [], "secrets": [], "urls": []}
     except Exception as error:  # xdis raises many types on hostile input
         fact["notes"].append(f"python bytecode could not be read: {type(error).__name__}")
         fact["flags"]["malformed"] = True

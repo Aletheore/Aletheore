@@ -33,7 +33,7 @@ controls and tag characters in code, MEDIUM otherwise. Production precision is t
 
 `pip install 'aletheore[binary]'` adds `lief`, `dnfile` and `xdis`. Without them the binary lane still runs on
 strings, signatures, archives, JVM, wasm, dex and phar; import tables, section entropy, .NET and `.pyc` analysis are
-reduced and the finding says so. Zword is found through `ALETHEORE_ZWORD` or `PATH`; without it, hidden-string
+reduced. The finding then says its imports were not read, and the scan lists the scanner under skipped checks. Zword is found through `ALETHEORE_ZWORD` or `PATH`; without it, hidden-string
 recovery is skipped and the executable is still reported.
 
 ## Measured
