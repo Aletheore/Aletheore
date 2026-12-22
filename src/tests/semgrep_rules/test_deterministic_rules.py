@@ -1282,6 +1282,8 @@ CASES = [
     ("c-xss-taint", "xss/c-safe.c"),
     ("cpp-xss-taint", "xss/cpp.cpp"),
     ("cpp-xss-taint", "xss/cpp-safe.cpp"),
+    ("c-xss-taint", "xss/c-separate-header.c"),
+    ("cpp-xss-taint", "xss/cpp-separate-header.cpp"),
     ("javascript-xss-taint", "xss/javascript.js"),
     ("javascript-xss-taint", "xss/javascript-safe.js"),
     ("javascript-xss-taint", "xss/typescript.ts"),

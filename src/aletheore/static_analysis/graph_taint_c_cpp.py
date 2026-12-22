@@ -1756,8 +1756,34 @@ def _c_models(index: dict[tuple[str, str], dict]) -> dict[str, ClassModel]:
     return {"general": _c_model(index), "html": _c_html_model(index)}
 
 
+def _c_html_response_header_before(function: dict, sink) -> bool:
+    """Return the latest statically visible CGI Content-Type before ``sink``."""
+    source = function["source"]
+    html_response = False
+    output_names = {"printf", "puts", "fputs"}
+    for prior in sorted(function["calls"], key=lambda item: item.start_byte):
+        if prior.start_byte >= sink.start_byte:
+            continue
+        called = re.sub(r"\s+", "", _text(source, prior.child_by_field_name("function")))
+        if called not in output_names | {f"std::{name}" for name in output_names}:
+            continue
+        args = _arguments(prior)
+        if not args:
+            continue
+        if called.rsplit("::", 1)[-1] == "fputs":
+            if len(args) < 2 or _text(source, args[1]).strip() not in {"stdout", "::stdout"}:
+                continue
+        # printf/puts/fputs all put their format or string in argument zero.
+        # Only literal, explicit Content-Type declarations establish context.
+        declaration = _text(source, args[0])
+        if "Content-Type:" not in declaration:
+            continue
+        html_response = "text/html" in declaration.casefold()
+    return html_response
+
+
 def _c_html_sink_tainted(function: dict, call, tainted: set[str], fx) -> bool:
-    """Match only the CGI HTML response sink modeled by the Semgrep rule."""
+    """Match tainted printf output in a visible CGI HTML response context."""
     called = _text(function["source"], call.child_by_field_name("function"))
     if re.sub(r"\s+", "", called) not in {"printf", "std::printf"}:
         return False
@@ -1765,7 +1791,8 @@ def _c_html_sink_tainted(function: dict, call, tainted: set[str], fx) -> bool:
     if len(args) < 2:
         return False
     template = _text(function["source"], args[0])
-    if "Content-Type: text/html" not in template or "%s" not in template:
+    has_html_context = "Content-Type: text/html" in template or _c_html_response_header_before(function, call)
+    if not has_html_context or "%s" not in template:
         return False
     return any(fx.flows(argument, tainted) for argument in args[1:])
 

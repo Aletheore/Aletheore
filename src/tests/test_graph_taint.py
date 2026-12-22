@@ -5941,6 +5941,41 @@ def test_c_cpp_graph_taint_follows_cgi_input_to_html_response(tmp_path, suffix, 
 
 
 @pytest.mark.parametrize(
+    ("suffix", "language", "header", "source", "printf"),
+    [
+        (".c", "c", "#include <stdio.h>\n#include <stdlib.h>", 'getenv("QUERY_STRING")', "printf"),
+        (".cpp", "cpp", "#include <cstdio>\n#include <cstdlib>", 'std::getenv("QUERY_STRING")', "std::printf"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("content_type", "header_after_body", "expected"),
+    [("text/html", False, True), ("text/plain", False, False), (None, False, False), ("text/html", True, False)],
+)
+def test_c_cpp_graph_taint_requires_html_header_before_separate_body_output(
+    tmp_path, suffix, language, header, source, printf, content_type, header_after_body, expected,
+):
+    header_write = (
+        f'{printf}("Content-Type: {content_type}\\r\\n\\r\\n"); '
+        if content_type else ""
+    )
+    response_write = f'{printf}("%s", value); '
+    repo = _c_repo(
+        tmp_path, suffix,
+        f'{header}\nvoid emit(const char *); int main() {{ emit({source}); return 0; }}\n',
+        f'#include <stdio.h>\nvoid emit(const char *value) {{ '
+        f'{response_write if header_after_body else header_write + response_write}'
+        f'{header_write if header_after_body else ""}'
+        f'}}\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert skipped == []
+    matches = [item for item in findings if item["rule_id"] == "c-cpp-graph-cross-file-xss"]
+    assert bool(matches) is expected
+
+
+@pytest.mark.parametrize(
     ("suffix", "language", "header", "source"),
     [
         (

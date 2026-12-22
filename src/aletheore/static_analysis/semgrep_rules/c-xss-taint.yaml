@@ -17,3 +17,16 @@ rules:
     message: CGI query data reaches printf output marked as text/html; encode it for the HTML context.
     pattern-sinks:
       - pattern: 'printf("Content-Type: text/html\r\n\r\n%s", $DATA)'
+      - patterns:
+          - pattern: |
+              $RETURN $FUNC(...) {
+                ...
+                printf("Content-Type: text/html\r\n\r\n");
+                ...
+                printf($FORMAT, $DATA);
+                ...
+              }
+          - metavariable-regex:
+              metavariable: $FORMAT
+              regex: '.*%s.*'
+          - focus-metavariable: $DATA
