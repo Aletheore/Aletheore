@@ -291,6 +291,7 @@ def test_config_schema_is_draft_2020_12_and_serializable():
     schema = json.loads(schema_file.read_text(encoding="utf-8"))
     assert json.loads(json.dumps(schema)) == schema
     assert schema["$schema"] == "https://json-schema.org/draft/2020-12/schema"
+    assert schema["$id"] == "https://raw.githubusercontent.com/Aletheore/Aletheore/master/schemas/aletheore-config.schema.json"
     assert schema["additionalProperties"] is False
 
 
