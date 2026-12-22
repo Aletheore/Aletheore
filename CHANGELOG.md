@@ -5,7 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
-- Added: cross-language dependency inventory and SCA coverage for the supported language matrix. AIR, `aletheore query dependencies`, the dashboard, and the `aletheore_dependencies` MCP tool expose packages from manifests and lockfiles; OSV vulnerability checks now include vcpkg, Conan, PDM, npm shrinkwrap, and additional NuGet restore formats.
+- Added: cross-language dependency inventory and SCA coverage for the supported language matrix. AIR, `aletheore query dependencies`, the dashboard, and the `aletheore_dependencies` MCP tool expose packages from manifests and lockfiles; OSV vulnerability checks now include PDM, npm shrinkwrap, and additional NuGet restore formats. OSV has no vcpkg or Conan data, so those packages are inventoried and reported as a coverage gap in the evidence, the MCP summary and the dashboard.
 - Added: a static analysis rule for Kotlin `ObjectInputStream` reading a Ktor or Spring request body or upload (`kotlin-object-input-stream-untrusted`, [#1922](https://github.com/Aletheore/Aletheore/issues/1922)).
 - Added: a static analysis rule for Ruby request data flowing into `constantize`, `safe_constantize`, or `const_get` (`ruby-constantize-request`).
 - Added: a static analysis rule for PHP request data from superglobals (`$_GET`, `$_POST`, `$_REQUEST`, `$_COOKIE`) flowing into `mysqli_query`, `mysql_query`, or PDO `query`/`exec` SQL calls (`php-sql-user-input`).

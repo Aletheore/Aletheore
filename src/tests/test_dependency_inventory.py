@@ -1,6 +1,6 @@
 import json
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from aletheore.dependency_inventory import check_dependency_inventory
 from aletheore.licenses import _fetch_one_license
@@ -155,7 +155,7 @@ def test_pdm_and_nuget_restore_formats_are_inventoried(tmp_path):
     assert any(c["version"] == "13.0.3" for c in check_dependency_inventory(assets_repo)["components"])
 
 
-def test_cpp_osv_ecosystems_and_unknown_license_metadata_are_explicit(tmp_path):
+def test_cpp_packages_are_a_coverage_gap_not_a_clean_osv_result(tmp_path):
     (tmp_path / "vcpkg-lock.json").write_text(json.dumps({
         "version": 1,
         "dependencies": [{"name": "zlib", "version": "1.3.1", "port-version": 0}],
@@ -165,12 +165,8 @@ def test_cpp_osv_ecosystems_and_unknown_license_metadata_are_explicit(tmp_path):
         "requires": ["openssl/3.4.0#revision"],
         "build_requires": [],
     }), encoding="utf-8")
-    response = MagicMock()
-    response.read.return_value = b'{"results": [{}, {}]}'
-    response.__enter__.return_value = response
-    response.__exit__.return_value = False
 
-    with patch("aletheore.vulnerabilities.urllib.request.urlopen", return_value=response) as request:
+    with patch("aletheore.vulnerabilities.urllib.request.urlopen") as request:
         result = check_vulnerabilities(
             tmp_path,
             cache_path=tmp_path / "cache.json",
@@ -178,10 +174,7 @@ def test_cpp_osv_ecosystems_and_unknown_license_metadata_are_explicit(tmp_path):
 
     assert result["checked"] is True
     assert check_dependency_inventory(tmp_path)["component_count"] == 2
-    queries = json.loads(request.call_args[0][0].data)["queries"]
-    assert {"package": {"name": "zlib", "ecosystem": "vcpkg"}, "version": "1.3.1"} in queries
-    assert {
-        "package": {"name": "openssl", "ecosystem": "ConanCenter"},
-        "version": "3.4.0",
-    } in queries
+    request.assert_not_called()
+    gaps = {gap["ecosystem"]: gap["package_count"] for gap in result["vulnerability_coverage_gaps"]}
+    assert gaps == {"vcpkg": 1, "ConanCenter": 1}
     assert _fetch_one_license(("zlib", "1.3.1", "vcpkg"), timeout=1) is None

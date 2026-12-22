@@ -41,6 +41,10 @@ DEFAULT_VULNERABILITY_CACHE_PATH = user_home() / ".cache" / "aletheore" / "vulne
 _VULNERABILITY_CACHE_TTL_SECONDS = 24 * 60 * 60
 _UNSUPPORTED_OSV_ECOSYSTEMS = {
     "CocoaPods": "OSV.dev does not provide a CocoaPods ecosystem; package versions were inventoried but not vulnerability-queried.",
+    # OSV answers a query for an ecosystem it does not have with an empty result, which reads as "no known
+    # vulnerabilities". Neither name is in https://osv-vulnerabilities.storage.googleapis.com/ecosystems.txt.
+    "vcpkg": "OSV.dev does not provide a vcpkg ecosystem; package versions were inventoried but not vulnerability-queried.",
+    "ConanCenter": "OSV.dev does not provide a Conan ecosystem; package versions were inventoried but not vulnerability-queried.",
 }
 
 # Use certifi's CA bundle explicitly rather than the system default SSL context.

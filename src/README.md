@@ -244,7 +244,9 @@ aletheore scan . --check-joern                 # include the Go asymmetric-cache
 
 The dependency inventory is available through `aletheore query dependencies`, AIR evidence, the
 dashboard, and the `aletheore_dependencies` MCP tool. It reads manifests locally without installing
-packages or contacting registries. Vulnerability checks use OSV across all supported languages:
+packages or contacting registries. Vulnerability checks use OSV where it has data for the ecosystem.
+OSV has none for vcpkg, Conan or CocoaPods, so those packages are inventoried and reported as a
+coverage gap, never as checked and clean. Inventoried package managers:
 Python (requirements, Poetry, uv, Pipenv, and PDM); JavaScript and TypeScript (npm, shrinkwrap,
 pnpm, Yarn, and Bun); Go; Rust; Java and Kotlin (Maven and Gradle); Ruby; PHP; C and C++ (vcpkg
 and Conan); C# (NuGet lockfiles, restore assets, `packages.config`, and project references); and

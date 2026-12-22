@@ -75,6 +75,7 @@ def build_evidence_summary(evidence: dict) -> dict:
                 "checked": evidence["security"]["dependency_vulnerabilities"]["checked"],
                 "reason": evidence["security"]["dependency_vulnerabilities"].get("reason"),
                 "note": evidence["security"]["dependency_vulnerabilities"].get("note"),
+                "coverage_gaps": evidence["security"]["dependency_vulnerabilities"].get("vulnerability_coverage_gaps", []),
                 "unreadable_manifest_dirs": evidence["security"]["dependency_vulnerabilities"].get("unreadable_manifest_dirs", []),
                 "finding_count": len(
                     evidence["security"]["dependency_vulnerabilities"]["findings"]
@@ -1640,7 +1641,7 @@ function severityLabel(severity) {
 function checkStatus(data) {
   // A completed static-analysis wrapper can still have run no individual checks.
   if (data.checked !== true || (data.tools_run && data.tools_run.length === 0)) return 'Not checked';
-  if (data.note || (data.unreadable_manifest_dirs || []).length || (data.tools_skipped || []).length) return 'Limited coverage';
+  if (data.note || (data.unreadable_manifest_dirs || []).length || (data.tools_skipped || []).length || (data.coverage_gaps || []).length) return 'Limited coverage';
   return '';
 }
 
@@ -1657,6 +1658,7 @@ function checkDetail(data, fallback) {
   if (data.note) notes.push(data.note);
   if ((data.unreadable_manifest_dirs || []).length) notes.push(data.unreadable_manifest_dirs.length + ' manifest directories could not be read.');
   if ((data.tools_skipped || []).length) notes.push('Some checks did not run; results cover completed checks only.');
+  for (const gap of data.coverage_gaps || []) notes.push(gap.package_count + ' ' + gap.ecosystem + ' package(s) were not checked for vulnerabilities.');
   return notes.join(' ');
 }
 
