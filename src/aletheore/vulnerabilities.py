@@ -1240,10 +1240,16 @@ def _parse_gradle_groovy_pins(build_file: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
+_GRADLE_INCLUDE_RE = re.compile(
+    r"""\binclude\s*\(?\s*(['"][^'"]+['"](?:\s*,\s*['"][^'"]+['"])*)"""
+)
+
+
 def _gradle_included_subprojects(repo_path: Path) -> list[str]:
     """Real subproject paths from settings.gradle(.kts)'s include(...)
     calls, e.g. include(":app") -> "app", include(":core:data") ->
-    "core/data" - a plain regex over the settings file text is enough
+    "core/data". One call may name several projects, and Groovy may leave
+    out the parentheses: include ':app', ':lib' - a plain regex over the settings file text is enough
     here (unlike dependency declarations, an include(...) argument is
     always a simple string literal in practice, never a catalog
     reference), confirmed against a real multi-module repo (android/
@@ -1255,10 +1261,11 @@ def _gradle_included_subprojects(repo_path: Path) -> list[str]:
         if not settings_file.exists():
             continue
         text = settings_file.read_text(encoding="utf-8", errors="ignore")
-        for match in re.finditer(r"""include\s*\(\s*['"]([^'"]+)['"]""", text):
-            path = match.group(1).lstrip(":").replace(":", "/")
-            if path:
-                subprojects.append(path)
+        for match in _GRADLE_INCLUDE_RE.finditer(text):
+            for project in re.findall(r"""['"]([^'"]+)['"]""", match.group(1)):
+                path = project.lstrip(":").replace(":", "/")
+                if path:
+                    subprojects.append(path)
     return subprojects
 
 

@@ -1584,6 +1584,26 @@ def test_parse_gradle_pins_covers_root_and_included_subprojects(tmp_path):
     assert names == {"com.example:root-dep", "com.example:app-dep", "com.example:data-dep"}
 
 
+@pytest.mark.parametrize(
+    "settings_name, settings",
+    [
+        ("settings.gradle", "include ':app', ':core:data'\n"),
+        ("settings.gradle", "include ':app',\n        ':core:data'\n"),
+        ("settings.gradle", "include 'app'\ninclude \"core:data\"\nincludeBuild 'tools'\n"),
+        ("settings.gradle.kts", 'include(":app", ":core:data")\n'),
+    ],
+)
+def test_parse_gradle_pins_reads_every_project_an_include_names(tmp_path, settings_name, settings):
+    from aletheore.vulnerabilities import _parse_gradle_pins
+
+    (tmp_path / settings_name).write_text(settings)
+    for project, coordinate in (("app", "g:a:1.0"), ("core/data", "g:b:2.0"), ("tools", "g:c:3.0")):
+        (tmp_path / project).mkdir(parents=True)
+        (tmp_path / project / "build.gradle").write_text(f"dependencies {{ implementation '{coordinate}' }}\n")
+
+    assert _parse_gradle_pins(tmp_path) == [("g:a", "1.0", "Maven"), ("g:b", "2.0", "Maven")]
+
+
 def test_parse_gradle_pins_empty_when_no_gradle_files(tmp_path):
     from aletheore.vulnerabilities import _parse_gradle_pins
 
