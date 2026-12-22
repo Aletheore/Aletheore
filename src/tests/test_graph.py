@@ -313,6 +313,20 @@ def test_build_module_graph_records_unparseable_files(tmp_path):
     assert unparseable == [{"path": "helper.scala", "reason": "no grammar registered for .scala"}]
 
 
+def test_build_module_graph_reports_oversized_source_without_full_read(tmp_path, monkeypatch):
+    import aletheore.source_io as source_io
+
+    monkeypatch.setattr(source_io, "MAX_SOURCE_FILE_BYTES", 12)
+    (tmp_path / "large.py").write_text("def large():\n    pass\n")
+
+    modules, _graph, unparseable = build_module_graph(tmp_path)
+
+    assert modules == []
+    assert unparseable == [
+        {"path": "large.py", "reason": "file exceeds size limit"}
+    ]
+
+
 def test_build_module_graph_records_every_ungrammared_language(tmp_path):
     """Issue #1370: these languages are source, just not parseable here.
 

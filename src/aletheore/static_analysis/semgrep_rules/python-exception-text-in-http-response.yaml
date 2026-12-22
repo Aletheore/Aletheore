@@ -1,0 +1,21 @@
+rules:
+  - id: python-exception-text-in-http-response
+    languages: [python]
+    mode: taint
+    severity: INFO
+    metadata:
+      category: security
+      confidence: LOW
+      cwe: "CWE-209"
+      hint: true
+      taint_source_models: [python.exception_value]
+      references:
+        - https://cwe.mitre.org/data/definitions/209.html
+      fix: "Log the detailed exception server-side and return a fixed public error message."
+    message: Caught exception details reach an HTTP response; return a generic client message and log the details privately.
+    pattern-sinks:
+      - pattern-either:
+          - pattern: jsonify(error=$DATA, ...)
+          - pattern: jsonify(..., $DATA, ...)
+          - pattern: JsonResponse($DATA, ...)
+          - pattern: HTTPException(..., detail=$DATA, ...)

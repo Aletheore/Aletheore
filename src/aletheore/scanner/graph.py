@@ -27,6 +27,7 @@ from tree_sitter import Language, Node, Parser, Tree
 
 from aletheore import tree_walk
 from aletheore.safe_io import read_bytes_or_none, read_text_lenient
+from aletheore.source_io import FileTooLargeError, read_source_bytes
 from aletheore.repo_config import is_ignored
 from aletheore.scanner.csharp_receivers import ReceiverTypes, definitely_not, normalize_type
 from aletheore.scanner.kotlin_members import MemberResolver, collect_classes, member_files
@@ -100,19 +101,9 @@ KNOWN_SOURCE_EXTENSIONS_WITHOUT_GRAMMAR = {
 
 
 
-class FileTooLargeError(OSError):
-    """A repository-controlled file exceeded its per-file read budget."""
-
-
 def _read_bytes_bounded(path: Path, limit: int | None = None) -> bytes:
-    """Read a file, optionally enforcing an explicit byte limit."""
-    if limit is None:
-        return path.read_bytes()
-    with path.open("rb") as source_file:
-        data = source_file.read(limit + 1)
-    if len(data) > limit:
-        raise FileTooLargeError(f"file exceeds {limit}-byte read limit")
-    return data
+    """Read source with a per-file budget, including files that grow mid-read."""
+    return read_source_bytes(path, limit)
 
 
 def _source_read_error_reason(exc: OSError) -> str:
@@ -1622,7 +1613,7 @@ def _rust_test_target_dir(from_file: Path, rest: list[str]) -> Path | None:
     wanted = re.compile(rf"\bmod\s+{re.escape(rest[0])}\s*;")
     as_module = re.compile(rf"\bmod\s+{re.escape(from_file.stem)}\s*;")
     try:
-        own = rust_resolve.clean_source(from_file.read_text(encoding="utf-8", errors="ignore"))
+        own = rust_resolve.clean_source(_read_bytes_bounded(from_file).decode("utf-8", errors="ignore"))
     except OSError:
         own = ""
     if wanted.search(own):
@@ -1635,7 +1626,7 @@ def _rust_test_target_dir(from_file: Path, rest: list[str]) -> Path | None:
         if sibling == from_file:
             continue
         try:
-            text = rust_resolve.clean_source(sibling.read_text(encoding="utf-8", errors="ignore"))
+            text = rust_resolve.clean_source(_read_bytes_bounded(sibling).decode("utf-8", errors="ignore"))
         except OSError:
             continue
         # in a directory of independent test crates, only the root that declares both the module being named and
@@ -2247,7 +2238,7 @@ def _kotlin_class_file(root: Path, segments: list[str]) -> Path | None:
     )
     for candidate in sorted(directory.glob("*.kt")) + sorted(directory.glob("*.kts")):
         try:
-            if needle.search(candidate.read_text(errors="ignore", encoding="utf-8")):
+            if needle.search(_read_bytes_bounded(candidate).decode("utf-8", errors="ignore")):
                 return candidate
         except OSError:
             continue
@@ -5511,7 +5502,7 @@ def _package_json_main(directory: Path) -> Path | None:
     try:
         if not manifest.is_file() or manifest.stat().st_size > 1_000_000:
             return None
-        data = json.loads(manifest.read_text(encoding="utf-8", errors="ignore"))
+        data = json.loads(read_source_bytes(manifest, 1_000_000).decode("utf-8", errors="ignore"))
     except (OSError, ValueError):
         return None
     main = data.get("main") if isinstance(data, dict) else None
@@ -6736,7 +6727,7 @@ def _add_swift_type_edges(repo_path: Path, modules: list[dict], swift_target_fil
             continue
         try:
             file_path = repo_path / rel
-            data = file_path.read_bytes()
+            data = _read_bytes_bounded(file_path)
             tree_root = parser.parse(data).root_node
             facts[rel] = _swift_type_facts(tree_root, data)
             member_facts[rel] = _swift_member_facts(tree_root, data)
@@ -7110,7 +7101,7 @@ def _compute_resolution_signatures(
             if path.suffix != ".php":
                 continue
             try:
-                text = path.read_text(encoding="utf-8", errors="ignore")
+                text = _read_bytes_bounded(path).decode("utf-8", errors="ignore")
             except OSError:
                 continue
             if text.lstrip().startswith("<?hh"):
@@ -7127,7 +7118,7 @@ def _compute_resolution_signatures(
             if path.suffix not in (".kt", ".kts"):
                 continue
             try:
-                kotlin_digests[rel(path)] = hashlib.blake2b(path.read_bytes(), digest_size=8).hexdigest()
+                kotlin_digests[rel(path)] = hashlib.blake2b(_read_bytes_bounded(path), digest_size=8).hexdigest()
             except OSError:
                 continue
         extras["kotlin"] = kotlin_digests
@@ -7139,7 +7130,7 @@ def _compute_resolution_signatures(
             if path.suffix != ".swift":
                 continue
             try:
-                digests[rel(path)] = hashlib.blake2b(path.read_bytes(), digest_size=8).hexdigest()
+                digests[rel(path)] = hashlib.blake2b(_read_bytes_bounded(path), digest_size=8).hexdigest()
             except OSError:
                 continue
         extras["swift"] = digests
@@ -7314,7 +7305,7 @@ def build_module_graph(
         if path.suffix != ".cs":
             continue
         try:
-            pre_source = _csharp_blank_header_directives(path.read_bytes())
+            pre_source = _csharp_blank_header_directives(_read_bytes_bounded(path))
         except OSError as exc:
             # Same reasoning as the Java pre-pass above. Not added to
             # csharp_source_paths below - _load_csharp_implicit_usings only
@@ -7409,7 +7400,7 @@ def build_module_graph(
                 # csharp_prefix_map/swift_target_files to resolve any of these
                 # four languages' imports with.
                 parser.language = ts_language
-                source = path.read_bytes()
+                source = _read_bytes_bounded(path)
                 if path.suffix == ".cs":
                     source = _csharp_blank_header_directives(source)
                 tree = parser.parse(source)
@@ -7678,7 +7669,7 @@ def _add_kotlin_name_edges(repo_path: Path, modules: list[dict]) -> None:
         rel = module["path"]
         try:
             file_path = repo_path / rel
-            data = file_path.read_bytes()
+            data = _read_bytes_bounded(file_path)
         except OSError:
             continue
         tree_root = parser.parse(data).root_node

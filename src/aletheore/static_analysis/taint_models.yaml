@@ -105,6 +105,22 @@ models:
           - pattern: os.environ.get(...)
           - pattern: os.environ[...]
           - pattern: os.getenv(...)
+  python.exception_value:
+    pattern-sources:
+      - patterns:
+          - pattern: str($ERROR)
+          - pattern-inside: |
+              try:
+                ...
+              except Exception as $ERROR:
+                ...
+      - patterns:
+          - pattern: str($ERROR)
+          - pattern-inside: |
+              try:
+                ...
+              except BaseException as $ERROR:
+                ...
   python.json_body:
     source_context: request_input
     pattern-sources:
@@ -293,6 +309,32 @@ models:
           - pattern: process.argv[$INDEX]
           - pattern: process.env.$FIELD
           - pattern: process.env[$FIELD]
+  javascript.exception_value:
+    pattern-sources:
+      - patterns:
+          - pattern: $ERROR
+          - pattern-inside: |
+              try {
+                ...
+              } catch ($ERROR) {
+                ...
+              }
+      - patterns:
+          - pattern: $ERROR.message
+          - pattern-inside: |
+              try {
+                ...
+              } catch ($ERROR) {
+                ...
+              }
+      - patterns:
+          - pattern: $ERROR.stack
+          - pattern-inside: |
+              try {
+                ...
+              } catch ($ERROR) {
+                ...
+              }
   javascript.numeric_scalar:
     pattern-sanitizers:
       - pattern-either:
@@ -463,7 +505,9 @@ models:
               - pattern: read(..., $BUFFER, ...)
               - pattern: pread(..., $BUFFER, ...)
               - pattern: fgets($BUFFER, ...)
+              - pattern: std::fgets($BUFFER, ...)
               - pattern: fread($BUFFER, ...)
+              - pattern: std::fread($BUFFER, ...)
               - pattern: gets($BUFFER)
               - pattern: std::cin.read($BUFFER, ...)
               - pattern: std::wcin.read($BUFFER, ...)
@@ -658,6 +702,32 @@ models:
       - pattern-either:
           - pattern: System.getenv(...)
           - pattern: System.getProperty(...)
+  java.exception_value:
+    pattern-sources:
+      - patterns:
+          - pattern: $ERROR
+          - pattern-inside: |
+              try {
+                ...
+              } catch ($TYPE $ERROR) {
+                ...
+              }
+      - patterns:
+          - pattern: $ERROR.getMessage()
+          - pattern-inside: |
+              try {
+                ...
+              } catch ($TYPE $ERROR) {
+                ...
+              }
+      - patterns:
+          - pattern: $ERROR.toString()
+          - pattern-inside: |
+              try {
+                ...
+              } catch ($TYPE $ERROR) {
+                ...
+              }
   java.ldap_filter_escape:
     pattern-sanitizers:
       - pattern-either:

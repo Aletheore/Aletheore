@@ -94,6 +94,7 @@ from aletheore.scanner.graph import (
     _iter_source_files,
     _read_and_parse,
 )
+from aletheore.source_io import FileTooLargeError
 
 
 logger = logging.getLogger("aletheore.ast_pattern")
@@ -169,7 +170,7 @@ def _search_file_batch(
     rel_paths: list[str],
     results_remaining: int,
     chars_remaining: int,
-) -> tuple[list[dict], int, bool]:
+) -> tuple[list[dict], int, bool, list[dict]]:
     """Runs inside its own fresh worker process (see search_ast_pattern) -
     recompiles the query itself since compiled tree_sitter Query/Language
     objects wrap C pointers and aren't picklable across the process
@@ -178,7 +179,7 @@ def _search_file_batch(
     - this call's share of the cross-batch cumulative caps, so a match cap
     hit mid-batch still stops exactly where the old single-process version
     would have. Returns (matches, chars_used_by_this_batch,
-    truncated_within_this_batch).
+    truncated_within_this_batch, skipped_files).
     """
     repo_path = Path(repo_path_str)
     ext_languages = _extensions_and_languages_for(language)
@@ -188,6 +189,7 @@ def _search_file_batch(
     results: list[dict] = []
     total_chars = 0
     truncated = False
+    skipped_files: list[dict] = []
     for rel_path in rel_paths:
         path = repo_path / rel_path
         ts_language = ext_to_ts_language.get(path.suffix)
@@ -195,10 +197,14 @@ def _search_file_batch(
             continue
         try:
             _, tree = _read_and_parse(path, parser, ts_language)
-        except OSError:
+        except FileTooLargeError as exc:
+            skipped_files.append({"file": rel_path, "reason": str(exc)})
+            continue
+        except OSError as exc:
             # See search_ast_pattern's own history: a file vanishing or
             # becoming unreadable mid-batch must not cost the rest of this
             # batch's real results.
+            skipped_files.append({"file": rel_path, "reason": f"could not read file: {exc}"})
             continue
         cursor = QueryCursor(queries[ts_language])
         for _pattern_index, captures in cursor.matches(tree.root_node):
@@ -234,14 +240,15 @@ def _search_file_batch(
         del tree, cursor
         if truncated:
             break
-    return results, total_chars, truncated
+    return results, total_chars, truncated, skipped_files
 
 
 def search_ast_pattern(
     repo_path: Path, language: str, query_source: str, ignored_paths: list[str] | None = None
 ) -> dict:
     """Runs a tree-sitter S-expression query against every file of
-    `language` under repo_path. Returns `{"matches": [...], "truncated": bool}` -
+    `language` under repo_path. Returns `{"matches": [...], "truncated": bool,
+    "skipped_files": [...]}` -
     one dict per match in "matches":
     `{"file": ..., "captures": {name: [{"text", "start_line", "end_line"}, ...]}}`
     - captures are exactly what the query itself names with `@capture`,
@@ -252,6 +259,8 @@ def search_ast_pattern(
     _AST_PATTERN_TOTAL_CHAR_BUDGET total captured characters, same
     reasoning as mcp_server.py's file-search tool - and also set when a
     batch's worker process crashes before finishing (see module docstring).
+    Files over the shared source-read budget or otherwise unreadable are
+    listed with a reason under `skipped_files`; the search continues.
 
     ignored_paths: the repo's own .aletheore.json-configured exclusions
     (vendored/generated/third-party code, say) - a real gap found via
@@ -280,6 +289,7 @@ def search_ast_pattern(
     ]
 
     results: list[dict] = []
+    skipped_files: list[dict] = []
     total_chars = 0
     truncated = False
     repo_path_str = str(repo_path)
@@ -306,7 +316,7 @@ def search_ast_pattern(
                 chars_remaining,
             )
             try:
-                batch_results, batch_chars, batch_truncated = future.result(
+                batch_results, batch_chars, batch_truncated, batch_skipped = future.result(
                     timeout=_AST_PATTERN_BATCH_TIMEOUT_SECONDS
                 )
             except BrokenProcessPool:
@@ -353,8 +363,9 @@ def search_ast_pattern(
                 truncated = True
                 break
             results.extend(batch_results)
+            skipped_files.extend(batch_skipped)
             total_chars += batch_chars
             if batch_truncated:
                 truncated = True
                 break
-    return {"matches": results, "truncated": truncated}
+    return {"matches": results, "truncated": truncated, "skipped_files": skipped_files}

@@ -340,6 +340,52 @@ def _is_test_source(path: str) -> bool:
     )
 
 
+def _inline_test_spans(repo_path: Path, relative_path: str) -> list[tuple[int, int]]:
+    """Return line spans for test functions/modules embedded in source files."""
+    from tree_sitter import Parser
+
+    from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION
+    from aletheore.static_analysis.test_assertion_scanner import (
+        _FUNCTION_NODES,
+        _function_name,
+        _is_test_node,
+    )
+    from aletheore.source_io import read_source_bytes
+
+    path = repo_path / relative_path
+    info = LANGUAGE_BY_EXTENSION.get(path.suffix.lower())
+    if info is None:
+        return []
+    language, grammar = info
+    try:
+        source = read_source_bytes(path)
+    except OSError:
+        return []
+    tree = Parser(grammar).parse(source)
+    if tree.root_node.has_error:
+        return []
+
+    spans: list[tuple[int, int]] = []
+    stack = [tree.root_node]
+    while stack:
+        node = stack.pop()
+        is_test = False
+        if node.type in _FUNCTION_NODES or (language == "ruby" and node.type in {"block", "do_block"}):
+            is_test = _is_test_node(node, source, language, _function_name(node, source))
+            if language == "ruby" and node.type in {"block", "do_block"}:
+                parent = node.parent
+                method = parent.child_by_field_name("method") if parent is not None else None
+                if method is not None:
+                    is_test = is_test or source[method.start_byte:method.end_byte] in {b"it", b"specify"}
+        elif language == "rust" and node.type == "mod_item":
+            prefix = source[max(0, node.start_byte - 384):node.start_byte].decode("utf-8", errors="ignore")
+            is_test = bool(re.search(r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]", prefix))
+        if is_test:
+            spans.append((node.start_point[0] + 1, node.end_point[0] + 1))
+        stack.extend(reversed(node.named_children))
+    return spans
+
+
 _TEST_DIRECTORY_HINT_RULE = "test-network-or-clock-dependency"
 _TEST_HINT_EXTENSIONS = frozenset({
     ".c", ".cc", ".cpp", ".cs", ".cxx", ".go", ".h", ".java", ".js",
@@ -1176,6 +1222,7 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
     payload["results"] = filter_go_ssrf_non_http_get_findings(payload.get("results") or [], repo_path)
 
     findings = []
+    inline_test_spans_by_path: dict[str, list[tuple[int, int]]] = {}
     # Semgrep can report one sink from both the registry and a local rule.
     # Collapse only findings with the same path, line, CWE/category and
     # overlapping source spans; line-only merging would hide distinct sinks
@@ -1197,13 +1244,14 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
         category = metadata.get("category", "")
         normalized_rule_id = _clean_rule_id(item.get("check_id", ""), custom_rule_ids)
         relative_path = _relative_path(item.get("path", ""), repo_path)
+        line = (item.get("start") or {}).get("line", 0)
         finding = {
             "tool": "semgrep",
             "rule_id": normalized_rule_id,
             "severity": _SEVERITY_MAP.get(severity, "minor"),
             "type": _CATEGORY_TYPE_MAP.get(category, "bug"),
             "path": relative_path,
-            "line": (item.get("start") or {}).get("line", 0),
+            "line": line,
             "message": (extra.get("message") or "").strip(),
         }
         rule_evidence = custom_rule_metadata.get(normalized_rule_id, {}).get("evidence_type")
@@ -1256,6 +1304,15 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
                 or finding.get("confidence") == "LOW"):
             finding["hint"] = True
         if _is_test_source(relative_path):
+            is_test_code = True
+        else:
+            if relative_path not in inline_test_spans_by_path:
+                inline_test_spans_by_path[relative_path] = _inline_test_spans(repo_path, relative_path)
+            is_test_code = any(
+                start_line <= line <= end_line
+                for start_line, end_line in inline_test_spans_by_path[relative_path]
+            )
+        if is_test_code:
             # Test code is useful context, but a hit there does not establish
             # that production callers can reach the same operation. Keep the
             # evidence visible while collapsing it with other review hints.

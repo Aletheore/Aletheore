@@ -702,6 +702,33 @@ def test_findings_in_conventional_test_sources_are_retained_as_collapsed_hints(t
     assert "hint" not in findings[1]
 
 
+def test_findings_inside_rust_cfg_test_modules_are_collapsed_as_hints(tmp_path):
+    source = tmp_path / "src" / "server.rs"
+    source.parent.mkdir()
+    source.write_text(
+        "pub fn serve() {}\n\n"
+        "#[cfg(test)]\n"
+        "mod checks {\n"
+        "    fn helper() { value.unwrap(); }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    payload = {"results": [{
+        "check_id": "registry.security.example-rule",
+        "path": str(source),
+        "start": {"line": 5},
+        "extra": {"severity": "ERROR", "message": "Potential panic", "metadata": {"category": "security"}},
+    }]}
+
+    with patch("aletheore.static_analysis.semgrep_scanner.shutil.which", return_value="/usr/bin/semgrep"), \
+         patch("aletheore.static_analysis.semgrep_scanner.subprocess.run",
+               return_value=_mock_run(1, stdout=json.dumps(payload))):
+        findings = check_semgrep(tmp_path)["findings"]
+
+    assert findings[0]["test_code"] is True
+    assert findings[0]["hint"] is True
+
+
 @pytest.mark.parametrize("extension", [
     ".c", ".cpp", ".cs", ".go", ".java", ".js", ".kt", ".php",
     ".py", ".rb", ".rs", ".swift", ".ts",
@@ -714,6 +741,34 @@ def test_test_source_path_detection_covers_every_supported_language(extension):
     assert _is_test_source(f"src/specs/account.spec{extension}")
     assert not _is_test_source(f"src/contest/account{extension}")
     assert not _is_test_source(f"src/contest_routes{extension}")
+
+
+@pytest.mark.parametrize(("extension", "source"), [
+    (".c", "void test_example(void) {}\n"),
+    (".cpp", "void test_example() {}\n"),
+    (".cs", "class Checks { [Fact] public void Example() {} }\n"),
+    (".go", "func TestExample(t *testing.T) {}\n"),
+    (".java", "class Checks { @Test void example() {} }\n"),
+    (".js", "test('example', () => { run(); });\n"),
+    (".kt", "class Checks {\n    @Test fun example() { println(\"x\") }\n}\n"),
+    (".php", "<?php class Checks { public function testExample(): void {} }\n"),
+    (".py", "def test_example():\n    pass\n"),
+    (".rb", "describe 'checks' do\n  it 'works' do\n  end\nend\n"),
+    (".rs", "#[test]\nfn test_example() {}\n"),
+    (".swift", "func testExample() {}\n"),
+    (".ts", "it('example', () => { run(); });\n"),
+])
+def test_inline_test_detection_covers_all_supported_languages(tmp_path, extension, source):
+    from aletheore.static_analysis.semgrep_scanner import _inline_test_spans
+
+    relative = f"src/module{extension}"
+    path = tmp_path / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(source, encoding="utf-8")
+
+    spans = _inline_test_spans(tmp_path, relative)
+
+    assert spans, f"inline test marker was not recognized for {extension}"
 
 
 def test_semgrep_scans_h6_in_default_ignored_test_directories(tmp_path):

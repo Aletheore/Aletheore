@@ -1118,6 +1118,10 @@ CASES = [
     ("python-parse-missing-recursionerror", "python-parse-missing-recursionerror.py"),
     ("python-unbounded-lru-cache", "python-unbounded-lru-cache.py"),
     ("python-xml-external-entities-enabled", "python-xml-external-entities-enabled.py"),
+    ("python-exception-text-in-http-response", "exception-response/python.py"),
+    ("javascript-exception-text-in-http-response", "exception-response/javascript.js"),
+    ("javascript-exception-text-in-http-response", "exception-response/typescript.ts"),
+    ("java-exception-text-in-http-response", "exception-response/java.java"),
     ("javascript-xml-external-entities-enabled", "javascript-xml-entity-expansion-enabled.js"),
     ("javascript-xml-external-entities-enabled", "javascript-xml-entity-expansion-enabled.ts"),
     ("java-xml-entity-expansion-enabled", "java-xml-entity-expansion-enabled.java"),
@@ -1361,6 +1365,10 @@ CASES = [
     ("java-jndi-injection", "jndi/safe.java"),
     ("java-jndi-injection", "jndi/unsafe.kt"),
     ("java-jndi-injection", "jndi/safe.kt"),
+    ("rust-ldap-injection", "ldap/unsafe.rs"),
+    ("rust-ldap-injection", "ldap/safe.rs"),
+    ("swift-ldap-injection", "ldap/unsafe.swift"),
+    ("swift-ldap-injection", "ldap/safe.swift"),
     ("java-xpath-injection", "xpath/unsafe.java"),
     ("java-xpath-injection", "xpath/safe.java"),
     ("java-xpath-injection", "xpath/unsafe.kt"),
@@ -1371,6 +1379,16 @@ CASES = [
     ("csharp-xpath-injection", "xpath/unsafe.cs"),
     ("javascript-xpath-injection", "xpath/unsafe.js"),
     ("javascript-xpath-injection", "xpath/unsafe.ts"),
+    ("go-xpath-injection", "xpath/unsafe.go"),
+    ("go-xpath-injection", "xpath/safe.go"),
+    ("rust-xpath-injection", "xpath/unsafe.rs"),
+    ("rust-xpath-injection", "xpath/safe.rs"),
+    ("c-xpath-injection", "xpath/unsafe.c"),
+    ("c-xpath-injection", "xpath/safe.c"),
+    ("cpp-xpath-injection", "xpath/unsafe.cpp"),
+    ("cpp-xpath-injection", "xpath/safe.cpp"),
+    ("swift-xpath-injection", "xpath/unsafe.swift"),
+    ("swift-xpath-injection", "xpath/safe.swift"),
     ("jvm-ldap-injection", "ldap/unsafe.java"),
     ("jvm-ldap-injection", "ldap/safe.java"),
     ("jvm-ldap-injection", "ldap/unsafe.kt"),
@@ -2060,7 +2078,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 495
+    assert len(rules) == 506
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")

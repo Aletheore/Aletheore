@@ -5706,6 +5706,46 @@ def test_cpp_graph_memory_taint_follows_getenv_to_cross_file_sprintf(tmp_path):
     assert finding["cwe"] == ["CWE-120"]
 
 
+@pytest.mark.parametrize(
+    "reader",
+    [
+        "std::fgets(input, sizeof(input), stdin);",
+        "std::fread(input, 1, sizeof(input), stdin);",
+    ],
+)
+def test_cpp_graph_memory_taint_tracks_namespaced_stdio_buffer_reads(tmp_path, reader):
+    repo = tmp_path
+    (repo / "input.cpp").write_text(
+        "#include <cstdio>\n#include <cstring>\n"
+        f"void copy_input() {{ char input[256]; char destination[8]; {reader} "
+        "std::strcat(destination, input); }\n",
+        encoding="utf-8",
+    )
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+    assert skipped == []
+    assert any(finding.get("cwe") == ["CWE-120"] for finding in findings), findings
+
+
+@pytest.mark.parametrize(
+    "reader",
+    [
+        "std::fgets(input, sizeof(input), stdin);",
+        "std::fread(input, 1, sizeof(input), stdin);",
+    ],
+)
+def test_cpp_graph_memory_taint_keeps_namespaced_stdio_with_bounded_output_quiet(tmp_path, reader):
+    repo = tmp_path
+    (repo / "input.cpp").write_text(
+        "#include <cstdio>\n#include <cstring>\n"
+        f"void copy_input() {{ char input[256]; char destination[512]; {reader} "
+        "std::snprintf(destination, sizeof(destination), \"%s\", input); }\n",
+        encoding="utf-8",
+    )
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+    assert findings == []
+    assert skipped == []
+
+
 def test_cpp_graph_memory_taint_keeps_bounded_snprintf_quiet(tmp_path):
     repo = _c_repo(
         tmp_path, ".cpp",

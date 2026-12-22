@@ -10,14 +10,14 @@ Measured from `src/aletheore/static_analysis/semgrep_rules/*.yaml`:
 
 | Measure | Current count |
 | --- | ---: |
-| Rules | 479 |
-| Security category | 273 |
-| Canonical CWE metadata | 420 |
-| Security rules with canonical CWE metadata | 272 of 273 (one documented broad-hint exception) |
-| Taint-mode rules | 139 |
+| Rules | 506 |
+| Security category | 300 |
+| Canonical CWE metadata | 447 |
+| Security rules with canonical CWE metadata | 299 of 300 (one documented broad-hint exception) |
+| Taint-mode rules | 165 |
 | Generic-language rules | 106 |
-| Confidence: HIGH / MEDIUM / LOW | 51 / 192 / 236 |
-| Severity: ERROR / WARNING / INFO | 16 / 208 / 255 |
+| Confidence: HIGH / MEDIUM / LOW | 51 / 214 / 241 |
+| Severity: ERROR / WARNING / INFO | 16 / 230 / 260 |
 
 The earlier PR counts (369 rules, 12 CWE-tagged, 84 taint rules) are stale for
 this branch. Most syntax-only rules remain hints; the scanner must not present
@@ -4773,3 +4773,72 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 - The existing language-agnostic regex-shape hint can overlap these flow findings at the same sink. A scanner regression confirms overlapping same-CWE spans collapse to one result while retaining both rule IDs.
 - C and C++ CGI XSS checks also recognize a prior literal `Content-Type: text/html` output via `printf`, `puts`, or `fputs(..., stdout)`, followed by a separate tainted `printf("%s", value)` body write in the same function. The graph pass tracks the latest explicit content type; text/plain, headerless, reverse-order, and `fputs(..., stderr)` controls stay quiet. This remains a same-function, lexical-order hint and does not prove branch dominance or headers emitted by a different function.
 - Verification: the full deterministic Semgrep marked-line gate passed (**1 passed**); the targeted C++ stream/input cross-file graph test passed (**12 passed**); Ruff and `git diff --check` passed.
+
+### XPath injection coverage across remaining supported languages (2026-12-22)
+
+- Added taint rules for Go `htmlquery`/`xmlquery`, Rust `sxd_xpath`, C/C++ libxml2 XPath evaluation and compilation, and Swift `XMLDocument.nodes(forXPath:)`. Each uses the existing shared source model for its language and carries CWE-643 metadata.
+- Added positive and safe-control fixtures for all five additions, and registered their source models in the consistency test. This fills the explicit XPath rule inventory across all 13 supported languages (Java and Kotlin share their JVM rule).
+- Verification: the complete deterministic Semgrep marked-line gate and shared taint-model checks passed (**6 passed**); Ruff and `git diff --check` passed. These fixture results do not establish held-out precision or exhaustive library/API coverage.
+
+### Rust and Swift LDAP filter injection (2026-12-22)
+
+- Added taint rules for Rust `ldap3` search filters and Swift `PerfectLDAP` search filters, using the existing shared Rust and Swift external-input models. The Swift rule matches its labeled `filter:` argument; the Rust rule follows an environment-provided filter into `LdapConn::search`.
+- Added tainted-filter positives and server-controlled literal controls for both libraries. Verification: the complete deterministic Semgrep marked-line gate and shared taint-model checks passed (**6 passed**). This is fixture evidence for these APIs, not held-out precision data or coverage of every LDAP client library.
+
+### Caught exception details in HTTP responses (2026-12-22)
+
+- Added shared caught-exception source models for Python, JavaScript/TypeScript, and Java, plus taint sinks for common Flask/Django/FastAPI JSON responses, Express/Web response writers, and Java servlet writers. Detailed exception values reaching those response sinks are reported as LOW-confidence INFO hints under CWE-209.
+- Each language has a response leak positive and a fixed generic-message safe control; JavaScript/TypeScript both have controls. The complete deterministic Semgrep marked-line gate and shared taint-model checks passed (**6 passed**). This does not establish that exception text is confidential or cover every framework response API; findings remain hints pending held-out review.
+
+### Environment-variable reads through exact helper bindings (2026-12-22)
+
+- Environment-variable checks now recognize identifier-based reads in all 13 supported graph languages. For these indirect reads, Aletheore's graph data-flow export follows only exact argument-to-parameter bindings; static environment names can pass through bounded helper chains across files. Ambiguous dispatch, dynamic expressions, spreads, and other inexact bindings do not create guessed reads.
+- Added cross-file exact-binding regressions for environment-key helpers in all 13 supported languages, plus a two-hop Python chain and an unresolved Rust module control. Unknown calls do not create guessed reads and are surfaced as skipped indirect checks. The full environment scanner suite passed (**48 passed**); scanner and orchestrator suites passed together (**88 passed**), and those suites plus the graph data-flow edge suite passed (**148 passed**). Ruff and `git diff --check` passed. The checks remain advisory and do not infer runtime-only deployment configuration or assignments whose values are not explicit helper arguments.
+
+### C++ namespace-qualified standard input sources (2026-12-22)
+
+- Added `std::fgets` and `std::fread` as by-side-effect sources in the shared C++ model, matching the native graph taint API inventory. Both now have tainted-input-to-unbounded-append positives and bounded `snprintf` controls in the C/C++ memory fixtures.
+- The complete marked-line gate and model consistency suite passed (**18 passed**) after updating the exact rule catalog count to **506**. Native graph-taint positives and bounded-output controls passed (**4 passed**); Ruff and `git diff --check` passed. These fixtures prove the covered standard-library spellings and controls, not every C/C++ input API or buffer-capacity condition.
+
+### Bound parser reads while retaining large-source coverage (2026-12-22)
+
+- Source files are now read through one shared bounded reader with a 64 MiB
+  per-file budget. It requests at most `limit + 1` bytes, so a file that grows
+  after discovery is rejected without loading the full contents. This keeps
+  multi-megabyte files above the former 1 MiB limit analyzable while preventing
+  unbounded parser reads from hostile repositories.
+- The graph builder records oversized source files as unparseable. AST pattern
+  search keeps matches from other files and returns each skipped path with its
+  reason. Swift/Kotlin signature scans and Rust/Kotlin/PHP helper reads use the
+  same budget; `package.json` keeps its stricter 1,000,000-byte limit.
+- Regression tests cover exact-limit reads, a simulated file growing during
+  read, graph reporting, and AST search continuing past an oversized source.
+  Targeted source I/O, AST-pattern, and module-graph suites passed (**116
+  passed**); the combined source, AST, graph, native graph-taint, exact-edge,
+  and environment-scanner batch passed (**744 passed**). Ruff and
+  `git diff --check` passed. This supersedes the uncapped-source behavior recorded
+  earlier in this audit.
+
+### Inline test code is explicitly collapsed as a hint (2026-12-22)
+
+- Semgrep finding normalization now uses the existing Tree-sitter test-node
+  classifier to mark findings inside inline test functions and Rust
+  `#[cfg(test)]` modules as `test_code` and `hint`. Detection is cached per
+  finding file and uses the shared 64 MiB bounded source reader. Added coverage
+  for inline test constructs in all 13 supported languages and a Rust module
+  regression.
+- The complete Semgrep scanner unit module passed (**76 passed**), including
+  its real-target scan case; the deterministic rule marked-line gate and taint
+  model consistency suite passed (**18 passed**). Ruff and `git diff --check`
+  passed.
+- A deterministic 50-finding sample from previously scanned Flask, Axum, and
+  NestJS public snapshots was reclassified with the new inline-span logic. It
+  marks 20/50 findings as test code, compared with 7/50 from path naming alone.
+  All 50 sampled findings are still hints, and the snapshots have prior
+  development/review exposure. This is a noise-classification check, not
+  held-out precision evidence.
+- Preliminary local-catalog scan output on the same pinned public snapshots
+  contained 31 Flask, 786 Axum, and 429 NestJS findings. Registry rules were
+  unavailable in this environment; the local catalog completed and the skip
+  was reported in each result. These raw counts are not precision or recall
+  measurements, and the replay cohort is not held out.

@@ -27,3 +27,15 @@ void copy_standard_stream_input(char *destination) {
     std::cin.read(input, sizeof(input));
     std::strcat(destination, input); // ruleid: c-buffer-overflow-taint
 }
+
+void copy_namespaced_fgets_input(char *destination) {
+    char input[256];
+    std::fgets(input, sizeof(input), stdin);
+    std::strcat(destination, input); // ruleid: c-buffer-overflow-taint
+}
+
+void copy_namespaced_fread_input(char *destination) {
+    char input[256];
+    std::fread(input, 1, sizeof(input), stdin);
+    std::strcat(destination, input); // ruleid: c-buffer-overflow-taint
+}

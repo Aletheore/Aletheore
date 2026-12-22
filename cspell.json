@@ -551,6 +551,22 @@
     "rvalue",
     "strdup",
     "followlinks",
-    "variadics"
+    "variadics",
+    "wcin",
+    "vprintf",
+    "vfprintf",
+    "vsprintf",
+    "ldapts",
+    "regcomp",
+    "regexec",
+    "PCRE",
+    "fputs",
+    "headerless",
+    "htmlquery",
+    "xmlquery",
+    "sxd_xpath",
+    "libxml2",
+    "ldap3",
+    "PerfectLDAP"
   ]
 }
