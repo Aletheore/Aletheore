@@ -15,7 +15,7 @@
   "devDependencies": {
     "cspell": "10.7.0",
     "markdownlint-cli2": "^0.24.2",
-    "prettier": "3.10.2"
+    "prettier": "3.10.3"
   },
   "overrides": {
     "js-yaml": "^5.4.2",
