@@ -85,6 +85,29 @@ export function activate(context: vscode.ExtensionContext): void {
 
   register('aletheore.showCallers', (target) => showCalls(target, 'callers'));
   register('aletheore.showCallees', (target) => showCalls(target, 'callees'));
+  register('aletheore.showUsages', async (target) => {
+    const symbol = await symbolAtCursor();
+    if (!symbol) {
+      void vscode.window.showInformationMessage(
+        'Place the cursor on a function, method or class to ask Aletheore about its usages.',
+      );
+      return;
+    }
+    if (!hasScan(target.repoPath)) {
+      throw new NoScanError();
+    }
+    const executable = executableFor(target);
+    const payload = await vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Window,
+        title: `Aletheore: finding usages of ${symbol}`,
+      },
+      () => runJson<model.UsagesPayload>(executable, ['usages', symbol, '--json'], {
+        cwd: target.repoPath,
+      }),
+    );
+    show(`Usages of ${symbol}`, model.formatUsages(payload));
+  });
   register('aletheore.refreshFindings', async (target) => {
     await refreshFindings(target);
   });

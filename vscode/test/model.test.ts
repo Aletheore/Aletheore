@@ -61,6 +61,151 @@ test('tests-for payload keeps the confidence split and the coverage caveat', () 
   ]);
 });
 
+test('formatUsages separates resolved calls, references, and unresolved textual matches', () => {
+  const lines = model.formatUsages({
+    symbol: 'parse_config',
+    definitions: [{ path: 'src/config.py', line: 10, kind: 'function' }],
+    groups: [
+      {
+        definition: { path: 'src/config.py', line: 10, kind: 'function' },
+        call_graph: 'ok',
+        resolved: [
+          {
+            path: 'src/app.py',
+            line: 42,
+            text: 'cfg = parse_config(path)',
+            caller: 'main',
+            confidence: 'resolved',
+          },
+        ],
+        resolved_total: 2,
+        resolved_truncated: 1,
+        references: [
+          {
+            path: 'src/registry.py',
+            line: 8,
+            text: 'LOADERS = [parse_config]',
+            holder: 'LOADERS',
+            kind: 'value_ref',
+            confidence: 'resolved',
+          },
+        ],
+        references_total: 1,
+        references_truncated: 0,
+      },
+    ],
+    remainder: {
+      hits: [{ path: 'src/notes.py', line: 3, text: '# calls parse_config' }],
+      total: 1,
+      truncated: 0,
+    },
+    coverage: {
+      changed_since_scan: ['src/app.py'],
+      call_graph: { used: true },
+    },
+  });
+  assert.deepEqual(lines, [
+    'Usages of parse_config',
+    'Defined (1):',
+    '  src/config.py:10 (function)',
+    'src/config.py:10 (function) — Resolved calls (2):',
+    '  src/app.py:42: cfg = parse_config(path) in main [resolved]',
+    '  ... 1 more not shown',
+    'src/config.py:10 (function) — References (1):',
+    '  src/registry.py:8: LOADERS = [parse_config] in LOADERS [value_ref, resolved]',
+    'Unresolved / textual matches (1):',
+    '  src/notes.py:3: # calls parse_config',
+    'Changed since the scan: src/app.py',
+  ]);
+});
+
+test('formatUsages handles call graph unavailable, zero usages, and missing payload', () => {
+  assert.deepEqual(model.formatUsages(undefined), ['No usages data returned.']);
+
+  assert.deepEqual(
+    model.formatUsages({
+      symbol: 'helper',
+      definitions: [{ path: 'src/a.py', line: 1, kind: 'function' }],
+      groups: [
+        {
+          definition: { path: 'src/a.py', line: 1, kind: 'function' },
+          call_graph: 'skipped',
+          reason: 'no call graph in this scan',
+        },
+      ],
+      usages: [{ path: 'src/b.py', line: 5, text: 'helper()' }],
+      total: 1,
+      truncated: 0,
+      coverage: { call_graph: { used: false } },
+    }),
+    [
+      'Usages of helper',
+      'Defined (1):',
+      '  src/a.py:1 (function)',
+      'Call graph unavailable (no call graph in this scan); showing textual matches.',
+      'Unresolved / textual matches (1):',
+      '  src/b.py:5: helper()',
+    ],
+  );
+
+  assert.deepEqual(
+    model.formatUsages({
+      symbol: 'unused_fn',
+      definitions: [{ path: 'src/a.py', line: 1, kind: 'function' }],
+      groups: [
+        {
+          definition: { path: 'src/a.py', line: 1, kind: 'function' },
+          call_graph: 'ok',
+          resolved: [],
+          resolved_total: 0,
+          references: [],
+          references_total: 0,
+        },
+      ],
+      remainder: { hits: [], total: 0, truncated: 0 },
+      coverage: { call_graph: { used: true } },
+    }),
+    [
+      'Usages of unused_fn',
+      'Defined (1):',
+      '  src/a.py:1 (function)',
+      'No usages found outside its definition.',
+    ],
+  );
+
+  assert.deepEqual(
+    model.formatUsages({
+      symbol: 'unused_text_fn',
+      usages: [],
+      total: 0,
+      coverage: { call_graph: { used: false } },
+    }),
+    [
+      'Usages of unused_text_fn',
+      'No usages found outside its definition.',
+    ],
+  );
+});
+
+test('formatUsages suppresses no-usages claim when a call-graph group is skipped', () => {
+  const lines = model.formatUsages({
+    symbol: 'mystery_fn',
+    definitions: [{ path: 'src/a.py', line: 10, kind: 'function' }],
+    groups: [
+      {
+        definition: { path: 'src/a.py', line: 10, kind: 'function' },
+        call_graph: 'skipped',
+        reason: 'unsupported language',
+      },
+    ],
+    remainder: { hits: [], total: 0, truncated: 0 },
+    coverage: { call_graph: { used: true } },
+  });
+  assert.ok(lines.some((line) => line.includes('call graph unavailable (unsupported language)')));
+  assert.ok(lines.some((line) => line.includes('inconclusive')));
+  assert.ok(!lines.some((line) => line.includes('No usages found')));
+});
+
 test('a save refreshes findings only when allowed, trusted and scanned', () => {
   const allowed = { findingsOnSave: true, trusted: true, hasScan: true, scanInFlight: false };
   assert.equal(model.shouldRefreshOnSave(allowed), true);

@@ -6,6 +6,9 @@
  * answer in the output channel, and nothing at all without an open editor.
  */
 import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import { test } from "node:test";
 
 interface ProgressOptions {
@@ -23,12 +26,15 @@ const folder = { uri: { fsPath: "/repo", scheme: "file" }, name: "repo", index: 
 const uri = { fsPath: "/repo/src/app.py", scheme: "file" };
 const disposable = (): { dispose(): void } => ({ dispose() {} });
 const editor = {
-  document: { uri, getText: (): string => "def main():\n    pass\n", getWordRangeAtPosition: () => undefined },
+  document: { uri, getText: (): string => "def main():\n    pass\n", getWordRangeAtPosition: (): unknown => undefined },
   selection: { active: { line: 0, character: 4 } },
 };
 
-/** What `window.activeTextEditor` answers; a test may empty it. */
-const windowState: { activeTextEditor: typeof editor | undefined } = { activeTextEditor: editor };
+/** What `window.activeTextEditor` and `workspace.getWorkspaceFolder` answer; a test may override them. */
+const windowState: { activeTextEditor: typeof editor | undefined; folder: typeof folder } = {
+  activeTextEditor: editor,
+  folder,
+};
 
 const vscodeStub = {
   ProgressLocation: { SourceControl: 1, Window: 10, Notification: 15 },
@@ -75,7 +81,7 @@ const vscodeStub = {
   workspace: {
     isTrusted: true,
     workspaceFolders: [folder],
-    getWorkspaceFolder: () => folder,
+    getWorkspaceFolder: () => windowState.folder,
     getConfiguration: () => ({ get: (_key: string, fallback?: unknown) => fallback }),
     onDidSaveTextDocument: disposable,
     onDidChangeWorkspaceFolders: disposable,
@@ -122,6 +128,7 @@ function start(): void {
   calls.cli.length = 0;
   calls.commands = {};
   windowState.activeTextEditor = editor;
+  windowState.folder = folder;
   extension.activate({ subscriptions: [] });
 }
 
@@ -167,4 +174,80 @@ test("a failing CLI is reported, and the indicator does not swallow the error", 
 
   assert.equal(calls.progress.length, 1, "the indicator still ran");
   assert.deepEqual(calls.errors, ["Aletheore: aletheore exited 1: no scan"]);
+});
+
+test("showUsages wraps the CLI call in a status-bar progress indicator", async () => {
+  const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), "aletheore-vscode-usages-"));
+  fs.mkdirSync(path.join(tmpRepo, ".aletheore"));
+  fs.writeFileSync(path.join(tmpRepo, ".aletheore", "air.json"), "{}");
+  const runJson = cliStub.runJson;
+  const origGetText = editor.document.getText;
+  const origWordRange = editor.document.getWordRangeAtPosition;
+  const origUri = editor.document.uri;
+  try {
+    start();
+    windowState.folder = { uri: { fsPath: tmpRepo, scheme: "file" }, name: "tmp", index: 0 };
+    editor.document.uri = { fsPath: path.join(tmpRepo, "src", "app.py"), scheme: "file" };
+    editor.document.getWordRangeAtPosition = () => ({ start: 0, end: 4 });
+    editor.document.getText = () => "main";
+    cliStub.runJson = async <T>(_executable: unknown, args: string[], options: { cwd: string }): Promise<T> => {
+      calls.cli.push({ args, cwd: options.cwd });
+      return {
+        symbol: "main",
+        definitions: [{ path: "src/app.py", line: 1, kind: "function" }],
+        groups: [
+          {
+            definition: { path: "src/app.py", line: 1, kind: "function" },
+            call_graph: "ok",
+            resolved: [{ path: "src/cli.py", line: 9, text: "main()", caller: "run", confidence: "resolved" }],
+            resolved_total: 1,
+            references: [],
+            references_total: 0,
+          },
+        ],
+        remainder: { hits: [], total: 0 },
+        coverage: { call_graph: { used: true } },
+      } as T;
+    };
+
+    const run = calls.commands["aletheore.showUsages"];
+    assert.ok(run, "the usages command is registered");
+    await run();
+
+    assert.deepEqual(calls.progress, [{ location: 10, title: "Aletheore: finding usages of main" }]);
+    assert.deepEqual(calls.cli, [{ args: ["usages", "main", "--json"], cwd: tmpRepo }]);
+    const text = calls.output.join("\n");
+    assert.match(text, /— Usages of main/);
+    assert.match(text, /Resolved calls \(1\):/);
+    assert.match(text, /src\/cli\.py:9: main\(\) in run \[resolved\]/);
+  } finally {
+    cliStub.runJson = runJson;
+    editor.document.getText = origGetText;
+    editor.document.getWordRangeAtPosition = origWordRange;
+    editor.document.uri = origUri;
+    fs.rmSync(tmpRepo, { recursive: true, force: true });
+  }
+});
+
+test("showUsages explains when the cursor is not on a symbol or the repo has no scan", async () => {
+  start();
+  const origGetText = editor.document.getText;
+  const origWordRange = editor.document.getWordRangeAtPosition;
+  try {
+    editor.document.getWordRangeAtPosition = () => undefined;
+    editor.document.getText = () => "";
+    await calls.commands["aletheore.showUsages"]();
+    assert.deepEqual(calls.cli, []);
+    assert.match(calls.information.join("\n"), /Place the cursor on a function, method or class/);
+
+    calls.information.length = 0;
+    editor.document.getWordRangeAtPosition = () => ({ start: 0, end: 4 });
+    editor.document.getText = () => "main";
+    await calls.commands["aletheore.showUsages"]();
+    assert.deepEqual(calls.cli, []);
+    assert.match(calls.information.join("\n"), /No Aletheore scan for this repository yet/);
+  } finally {
+    editor.document.getText = origGetText;
+    editor.document.getWordRangeAtPosition = origWordRange;
+  }
 });

@@ -10,12 +10,14 @@ analysis.
 | Tests for this file | `Aletheore: Show Tests for This File` | CLI `aletheore tests-for --json` |
 | Callers of the symbol under the cursor | `Aletheore: Show Callers of Symbol Under Cursor` | MCP `aletheore_calls` |
 | Callees of the symbol under the cursor | `Aletheore: Show Callees of Symbol Under Cursor` | MCP `aletheore_calls` |
+| Usages of the symbol under the cursor | `Aletheore: Show Usages of Symbol Under Cursor` | CLI `aletheore usages --json` |
 | Findings for this file | `Aletheore: Refresh Findings for This File` (also on save) | MCP `aletheore_static_analysis` + `aletheore_secrets` |
 
-Why MCP for four of the five: the server returns structured answers (path
+Why MCP for four of the six: the server returns structured answers (path
 lists, call edges with `from`/`to`/`confidence`, findings with severity and
-line), so nothing parses the CLI's human-readable text. `tests-for` has no MCP
-tool yet, and its `--json` output is the same data the text report renders from.
+line), so nothing parses the CLI's human-readable text. `tests-for` and `usages`
+have no MCP tool yet, and their `--json` output is the same data the text
+reports render from.
 
 `tests-for --json` requires Aletheore **0.18.0** or newer. A CLI without
 the flag gets "update Aletheore" instead of a parse error. The command costs
