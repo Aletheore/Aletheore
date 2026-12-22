@@ -167,6 +167,25 @@ def test_inventory_reports_os_walk_errors_instead_of_silently_dropping_directori
     assert any("blocked: directory traversal failed (PermissionError)" in reason for reason in skipped)
 
 
+def test_inventory_reports_python_recursion_limit_instead_of_crashing(tmp_path, monkeypatch):
+    from aletheore.static_analysis import openapi_contract_scanner
+
+    spec = tmp_path / "openapi.json"
+    spec.write_text('{"openapi":"3.0.0","paths":{}}')
+
+    def walk_then_recurse(root, *, followlinks, onerror):
+        assert followlinks is False
+        yield str(root), [], ["openapi.json"]
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(openapi_contract_scanner.os, "walk", walk_then_recurse)
+
+    files, skipped = openapi_contract_scanner._inventory(tmp_path)
+
+    assert files == [spec]
+    assert any("directory traversal failed (RecursionError)" in reason for reason in skipped)
+
+
 @pytest.mark.skipif(os.name != "posix", reason="deep directory setup uses dirfd syscalls")
 def test_inventory_reports_and_skips_paths_exceeding_os_path_limits(tmp_path):
     (tmp_path / "openapi.json").write_text('{"openapi":"3.0.0","paths":{}}')

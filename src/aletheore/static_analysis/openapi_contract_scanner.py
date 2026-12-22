@@ -415,7 +415,17 @@ def _inventory(repo: Path) -> tuple[list[Path], list[str]]:
             relative = Path(filename).name if filename else "<unknown>"
         skipped.append(f"{relative}: directory traversal failed ({type(error).__name__})")
 
-    for current, dirs, names in os.walk(repo, followlinks=False, onerror=on_walk_error):
+    walk = iter(os.walk(repo, followlinks=False, onerror=on_walk_error))
+    while True:
+        try:
+            current, dirs, names = next(walk)
+        except StopIteration:
+            break
+        except RecursionError:
+            # Python 3.11's os.walk descends recursively. A repository can exceed Python's
+            # recursion limit before the filesystem reports its path-length limit.
+            skipped.append("<unknown>: directory traversal failed (RecursionError)")
+            break
         directories_seen += 1
         if directories_seen > _MAX_DIRECTORIES:
             skipped.append(f"OpenAPI inventory reached its {_MAX_DIRECTORIES}-directory cap")
