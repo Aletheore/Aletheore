@@ -4158,6 +4158,125 @@ def test_unknown_query_kind_with_no_close_match_still_lists_the_kinds():
     assert "Structure" in result.output
 
 
+def test_index_errors_go_to_stderr_not_stdout(tmp_path):
+    missing = runner.invoke(app, ["index", str(tmp_path)])
+    assert missing.exit_code == 1
+    assert missing.stdout == ""
+    assert "error:" in missing.stderr
+
+    (tmp_path / "app.py").write_text("def greet():\n    return 'hi'\n")
+    scan_result = runner.invoke(app, ["scan", str(tmp_path), "--no-check-vulnerabilities"])
+    assert scan_result.exit_code == 0
+
+    with patch("aletheore.search_index.build_index", side_effect=RuntimeError("boom")):
+        failed = runner.invoke(app, ["index", str(tmp_path)])
+
+    assert failed.exit_code == 1
+    assert "boom" in failed.stderr
+    assert "boom" not in failed.stdout
+
+
+def test_query_schema_missing_evidence_error_goes_to_stderr(tmp_path):
+    result = runner.invoke(app, ["query", "schema", "--path", str(tmp_path)])
+
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert "error:" in result.stderr
+
+
+def test_query_changes_errors_go_to_stderr_while_no_prior_notice_stays_on_stdout(tmp_path):
+    (tmp_path / "main.py").write_text("x = 1\n")
+    runner.invoke(app, ["scan", str(tmp_path), "--no-check-vulnerabilities"])
+
+    first = runner.invoke(app, ["query", "changes", "--path", str(tmp_path)])
+    assert first.exit_code == 0
+    assert "no prior snapshot" in first.stdout
+    assert "no prior snapshot" not in first.stderr
+
+    runner.invoke(app, ["scan", str(tmp_path), "--no-check-vulnerabilities"])
+    oldest = sorted((tmp_path / ".aletheore" / "history").glob("*.json"))[0]
+    oldest.write_text("{not valid json")
+
+    corrupt = runner.invoke(app, ["query", "changes", "--path", str(tmp_path)])
+    assert corrupt.exit_code == 1
+    assert corrupt.stdout == ""
+    assert "unreadable" in corrupt.stderr
+
+
+def test_query_unknown_kind_and_subcommand_errors_go_to_stderr(tmp_path):
+    from aletheore.search_index import IndexNotFoundError
+
+    unknown = runner.invoke(app, ["query", "secret", "--path", str(tmp_path)])
+    assert unknown.exit_code == 1
+    assert unknown.stdout == ""
+    assert "not a valid query kind" in unknown.stderr
+    assert "Did you mean" in unknown.stderr
+
+    search_missing = runner.invoke(app, ["query", "search-codebase", "--path", str(tmp_path)])
+    assert search_missing.exit_code == 1
+    assert search_missing.stdout == ""
+    assert "search-codebase" in search_missing.stderr
+
+    with patch("aletheore.search_index.search_index", side_effect=IndexNotFoundError("no index")):
+        search_no_index = runner.invoke(
+            app, ["query", "search-codebase", "auth", "--path", str(tmp_path)]
+        )
+    assert search_no_index.exit_code == 1
+    assert search_no_index.stdout == ""
+    assert "no index" in search_no_index.stderr
+
+    ast_no_target = runner.invoke(
+        app, ["query", "ast-pattern", "--language", "python", "--path", str(tmp_path)]
+    )
+    assert ast_no_target.exit_code == 1
+    assert ast_no_target.stdout == ""
+    assert "requires a tree-sitter query" in ast_no_target.stderr
+
+    ast_no_lang = runner.invoke(
+        app, ["query", "ast-pattern", "(function_definition) @f", "--path", str(tmp_path)]
+    )
+    assert ast_no_lang.exit_code == 1
+    assert ast_no_lang.stdout == ""
+    assert "--language" in ast_no_lang.stderr
+
+    ast_unknown_lang = runner.invoke(
+        app, ["query", "ast-pattern", "(anything)", "--language", "cobol", "--path", str(tmp_path)]
+    )
+    assert ast_unknown_lang.exit_code == 1
+    assert ast_unknown_lang.stdout == ""
+    assert "unknown language" in ast_unknown_lang.stderr.lower()
+
+    (tmp_path / "app.py").write_text("def f():\n    pass\n")
+    ast_invalid = runner.invoke(
+        app,
+        [
+            "query",
+            "ast-pattern",
+            "(this_node_type_does_not_exist)",
+            "--language",
+            "python",
+            "--path",
+            str(tmp_path),
+        ],
+    )
+    assert ast_invalid.exit_code == 1
+    assert ast_invalid.stdout == ""
+    assert "invalid tree-sitter query" in ast_invalid.stderr.lower()
+
+    answer_no_target = runner.invoke(app, ["query", "answer", "--path", str(tmp_path)])
+    assert answer_no_target.exit_code == 1
+    assert answer_no_target.stdout == ""
+    assert "requires a natural-language question" in answer_no_target.stderr
+
+    with patch("aletheore.cli.select_adapter", side_effect=NoAdapterAvailableError("no agent")):
+        answer_no_agent = runner.invoke(
+            app, ["query", "answer", "how does auth work", "--path", str(tmp_path)]
+        )
+    assert answer_no_agent.exit_code == 1
+    assert answer_no_agent.stdout == ""
+    assert "no agent" in answer_no_agent.stderr
+
+
 def test_every_path_taking_command_accepts_the_path_option():
     """`--path` worked on `query` alone, so a user who learned it there got
     "No such option '--path'" from the other eight - reproduced live against

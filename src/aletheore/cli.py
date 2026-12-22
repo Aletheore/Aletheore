@@ -1109,7 +1109,7 @@ def _query_schema(repo_path: str) -> int:
     try:
         evidence = load_evidence(repo)
     except (FileNotFoundError, IncompatibleEvidenceVersionError, MalformedEvidenceError) as exc:
-        console.print(_markup('[bold red]error:[/bold red] {}', exc))
+        _stderr_console.print(_markup('[bold red]error:[/bold red] {}', exc))
         return 1
 
     schema = evidence["repository"]["database"]["schema"]
@@ -1135,19 +1135,19 @@ def _query_changes(repo_path: str, full: bool) -> int:
     try:
         old = load_evidence_file(snapshots[-2])
     except json.JSONDecodeError:
-        print(f"error: previous snapshot is unreadable ({snapshots[-2]})")
+        print(f"error: previous snapshot is unreadable ({snapshots[-2]})", file=sys.stderr)
         return 1
     except (IncompatibleEvidenceVersionError, MalformedEvidenceError) as exc:
-        print(f"error: {exc}")
+        print(f"error: {exc}", file=sys.stderr)
         return 1
 
     try:
         new = load_evidence_file(snapshots[-1])
     except json.JSONDecodeError:
-        print(f"error: most recent snapshot is unreadable ({snapshots[-1]})")
+        print(f"error: most recent snapshot is unreadable ({snapshots[-1]})", file=sys.stderr)
         return 1
     except (IncompatibleEvidenceVersionError, MalformedEvidenceError) as exc:
-        print(f"error: {exc}")
+        print(f"error: {exc}", file=sys.stderr)
         return 1
 
     diff = compute_diff(old, new, full=full)
@@ -1160,10 +1160,10 @@ def _index(repo_path: str) -> int:
     try:
         evidence = load_evidence(repo)
     except FileNotFoundError as exc:
-        console.print(_markup('[bold red]error:[/bold red] {}', exc))
+        _stderr_console.print(_markup('[bold red]error:[/bold red] {}', exc))
         return 1
     except (IncompatibleEvidenceVersionError, MalformedEvidenceError) as exc:
-        console.print(_markup('[bold red]error:[/bold red] {}', exc))
+        _stderr_console.print(_markup('[bold red]error:[/bold red] {}', exc))
         return 1
     console.print(
         "Building semantic search index (embedding via local Ollama, "
@@ -1189,7 +1189,7 @@ def _index(repo_path: str) -> int:
         count = build_index(repo, evidence, on_progress=on_progress)
     except Exception as exc:
         report.finish()  # type: ignore[attr-defined]
-        console.print(_markup('[bold red]error:[/bold red] {}', exc))
+        _stderr_console.print(_markup('[bold red]error:[/bold red] {}', exc))
         return 1
     report.finish()  # type: ignore[attr-defined]
     console.print(_markup('[green]Indexed {} chunks.[/green]', count))
@@ -1249,10 +1249,10 @@ def _query(
         # suggestion is worse than none, since it sends the user off to run
         # something they never meant.
         suggestions = difflib.get_close_matches(kind, QUERY_KIND_CHOICES, n=1)
-        console.print(_markup("[bold red]error:[/bold red] '{}' is not a valid query kind.", kind))
+        _stderr_console.print(_markup("[bold red]error:[/bold red] '{}' is not a valid query kind.", kind))
         if suggestions:
-            console.print(_markup('Did you mean [bold cyan]{}[/bold cyan]?\n', suggestions[0]))
-        console.print(_query_kinds_panel())
+            _stderr_console.print(_markup('Did you mean [bold cyan]{}[/bold cyan]?\n', suggestions[0]))
+        _stderr_console.print(_query_kinds_panel())
         return 1
 
     if not Path(repo_path).exists():
@@ -1267,7 +1267,7 @@ def _query(
 
     if kind == "search-codebase":
         if target is None:
-            print("error: query type 'search-codebase' requires a natural-language query")
+            print("error: query type 'search-codebase' requires a natural-language query", file=sys.stderr)
             return 1
         from aletheore.search_index import (
             IndexDimensionMismatchError,
@@ -1278,10 +1278,10 @@ def _query(
         try:
             result = search_index(Path(repo_path).resolve(), target, k=k, language=language)
         except IndexNotFoundError as exc:
-            console.print(_markup('[bold red]error:[/bold red] {}', exc))
+            _stderr_console.print(_markup('[bold red]error:[/bold red] {}', exc))
             return 1
         except IndexDimensionMismatchError as exc:
-            console.print(_markup('[bold red]error:[/bold red] {}', exc))
+            _stderr_console.print(_markup('[bold red]error:[/bold red] {}', exc))
             return 1
         if any(item.get("keyword_only") for item in result):
             console.print("[dim]keyword-only: embeddings still building[/dim]")
@@ -1290,10 +1290,10 @@ def _query(
 
     if kind == "ast-pattern":
         if target is None:
-            print("error: query type 'ast-pattern' requires a tree-sitter query as TARGET")
+            print("error: query type 'ast-pattern' requires a tree-sitter query as TARGET", file=sys.stderr)
             return 1
         if language is None:
-            print("error: query type 'ast-pattern' requires --language (which grammar to compile the query against)")
+            print("error: query type 'ast-pattern' requires --language (which grammar to compile the query against)", file=sys.stderr)
             return 1
         from aletheore.ast_pattern import (
             InvalidPatternError,
@@ -1305,24 +1305,24 @@ def _query(
         try:
             result = search_ast_pattern(Path(repo_path).resolve(), language, target, ignored_paths)
         except UnknownLanguageError as exc:
-            console.print(_markup('[bold red]error:[/bold red] {}', exc))
+            _stderr_console.print(_markup('[bold red]error:[/bold red] {}', exc))
             return 1
         except InvalidPatternError as exc:
-            console.print(_markup('[bold red]error:[/bold red] invalid tree-sitter query: {}', exc))
+            _stderr_console.print(_markup('[bold red]error:[/bold red] invalid tree-sitter query: {}', exc))
             return 1
         _print_query_result(result)
         return 0
 
     if kind == "answer":
         if target is None:
-            print("error: query type 'answer' requires a natural-language question")
+            print("error: query type 'answer' requires a natural-language question", file=sys.stderr)
             return 1
         try:
             adapter = select_adapter(
                 KNOWN_ADAPTERS, forced_name=forced_agent, interactive=sys.stdin.isatty()
             )
         except (NoAdapterAvailableError, AmbiguousAdapterError) as exc:
-            console.print(_markup('[bold red]error:[/bold red] {}', exc))
+            _stderr_console.print(_markup('[bold red]error:[/bold red] {}', exc))
             return 1
         if adapter.requires_consent:
             console.print(
@@ -1337,10 +1337,10 @@ def _query(
         try:
             result = answer_question(Path(repo_path).resolve(), target, adapter, k=k)
         except IndexNotFoundError as exc:
-            console.print(_markup('[bold red]error:[/bold red] {}', exc))
+            _stderr_console.print(_markup('[bold red]error:[/bold red] {}', exc))
             return 1
         except IndexDimensionMismatchError as exc:
-            console.print(_markup('[bold red]error:[/bold red] {}', exc))
+            _stderr_console.print(_markup('[bold red]error:[/bold red] {}', exc))
             return 1
         _print_query_result(result)
         return 0
