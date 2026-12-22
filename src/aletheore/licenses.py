@@ -358,9 +358,29 @@ def detect_repo_license(repo_path: Path) -> dict:
     # Flask's own real repo uses exactly this filename (a common
     # convention for reStructuredText-docs-style Python projects) and
     # was invisible to this list entirely.
-    for filename in ("LICENSE", "LICENSE.md", "LICENSE.txt", "LICENSE.rst", "COPYING"):
+    # LICENCE (British spelling), LICENSE-MIT/LICENSE-APACHE (the Rust
+    # dual-license convention), COPYING variants, and lower-case names
+    # are the same convention under a different spelling/case - a repo
+    # using only one of those was invisible to this list (#2026). On a
+    # case-insensitive filesystem the lower-case entries resolve to the
+    # same file as their upper-case forms; those are checked first, so
+    # this only re-reads a file whose text already came back "unknown".
+    for filename in (
+        "LICENSE", "LICENSE.md", "LICENSE.txt", "LICENSE.rst",
+        "LICENCE", "LICENCE.md", "LICENCE.txt", "LICENCE.rst",
+        "LICENSE-MIT", "LICENSE-APACHE",
+        "COPYING", "COPYING.md", "COPYING.txt",
+        "license", "license.md", "license.txt", "license.rst",
+        "licence", "licence.md", "licence.txt", "licence.rst",
+        "license-mit", "license-apache",
+        "copying", "copying.md", "copying.txt",
+    ):
         candidate = repo_path / filename
-        if candidate.exists():
+        # is_file(), not exists(): a directory (or FIFO/device) carrying
+        # a license filename in a scanned, untrusted repo must not be
+        # opened - read_text() on a directory raises, and on a FIFO it
+        # blocks until a writer appears.
+        if candidate.is_file():
             text = candidate.read_text(encoding="utf-8", errors="ignore")
             category = _categorize_license_file_text(text)
             if category != "unknown":
