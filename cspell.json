@@ -549,6 +549,7 @@
     "vararg",
     "nullsafe",
     "rvalue",
-    "strdup"
+    "strdup",
+    "followlinks"
   ]
 }
