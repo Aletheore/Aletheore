@@ -8156,6 +8156,82 @@ def test_c_graph_does_not_accept_strcspn_truncation_after_a_later_raw_write(tmp_
 
 
 @pytest.mark.parametrize(
+    ("suffix", "language", "main", "helper"),
+    [
+        (
+            ".c", "c",
+            '#include <stdio.h>\n#include <string.h>\n#include <syslog.h>\nvoid emit(char *); '
+            'int main() { char value[128]; fgets(value, sizeof(value), stdin); emit(value); return 0; }\n',
+            '#include <stdio.h>\n#include <string.h>\n#include <syslog.h>\n'
+            'char *clean(char *value) { value[strcspn(value, "\\r\\n")] = \'\\0\'; return value; } '
+            'void emit(char *value) { syslog(LOG_INFO, "user=%s", clean(value)); '
+            'printf("X-User: %s\\r\\n\\r\\n", clean(value)); }\n',
+        ),
+        (
+            ".cpp", "cpp",
+            '#include <cstdlib>\n#include <cstdio>\n#include <string>\n#include <regex>\n#include <syslog.h>\n'
+            'void emit(const char *); int main() { emit(std::getenv("QUERY_STRING")); return 0; }\n',
+            '#include <cstdio>\n#include <string>\n#include <regex>\n#include <syslog.h>\n'
+            'std::string clean(const char *value) { return std::regex_replace(std::string(value), std::regex("[\\r\\n]"), ""); } '
+            'void emit(const char *value) { syslog(LOG_INFO, "user=%s", clean(value).c_str()); '
+            'printf("X-User: %s\\r\\n\\r\\n", clean(value).c_str()); }\n',
+        ),
+    ],
+)
+def test_c_cpp_graph_proves_resolved_sanitizer_wrapper_before_header_and_log_sinks(
+    tmp_path, suffix, language, main, helper,
+):
+    repo = _c_repo(tmp_path, suffix, main, helper)
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert skipped == []
+    assert not any(
+        item["rule_id"] in {"c-cpp-graph-log-injection", "c-cpp-graph-header-injection"}
+        for item in findings
+    )
+
+
+def test_c_cpp_graph_does_not_trust_unproven_sanitizer_wrapper(tmp_path):
+    repo = _c_repo(
+        tmp_path,
+        ".c",
+        '#include <stdio.h>\n#include <syslog.h>\nvoid emit(char *); '
+        'int main() { char value[128]; fgets(value, sizeof(value), stdin); emit(value); return 0; }\n',
+        '#include <stdio.h>\n#include <syslog.h>\n'
+        'char *clean(char *value) { return value; } '
+        'void emit(char *value) { syslog(LOG_INFO, "user=%s", clean(value)); '
+        'printf("X-User: %s\\r\\n\\r\\n", clean(value)); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    assert skipped == []
+    assert {item["rule_id"] for item in findings} >= {
+        "c-cpp-graph-log-injection", "c-cpp-graph-header-injection",
+    }
+
+
+def test_c_graph_does_not_accept_conditional_strcspn_sanitization(tmp_path):
+    repo = _c_repo(
+        tmp_path,
+        ".c",
+        '#include <stdio.h>\n#include <string.h>\n#include <syslog.h>\nvoid emit(char *, int); '
+        'int main() { char value[128]; fgets(value, sizeof(value), stdin); emit(value, 0); return 0; }\n',
+        '#include <stdio.h>\n#include <string.h>\n#include <syslog.h>\n'
+        'void emit(char *value, int clean) { if (clean) { value[strcspn(value, "\\r\\n")] = \'\\0\'; } '
+        'syslog(LOG_INFO, "user=%s", value); printf("X-User: %s\\r\\n\\r\\n", value); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    assert skipped == []
+    assert {item["rule_id"] for item in findings} >= {
+        "c-cpp-graph-log-injection", "c-cpp-graph-header-injection",
+    }
+
+
+@pytest.mark.parametrize(
     ("suffix", "language", "input_expression"),
     [(".c", "c", 'getenv("QUERY")'), (".cpp", "cpp", 'std::getenv("QUERY")')],
 )
