@@ -86,7 +86,10 @@ def detect_terraform_references(repo_path, ignored_paths=None):
         if root.has_error:
             skipped.append({'path': rel, 'reason': 'parse errors; partial results'})
     edges = []
+    edge_limit_reached = False
     for path, rel, spans in files:
+        if edge_limit_reached:
+            break
         selected = {(start, end): address for start, end, address in spans}
         try:
             with _mapped_source(path) as source:
@@ -119,14 +122,25 @@ def detect_terraform_references(repo_path, ignored_paths=None):
                             sites = resources.get((path.parent, target), [])[:_MAX_SITES]
                             for site in sites:
                                 if len(edges) >= _MAX_EDGES:
+                                    edge_limit_reached = True
                                     break
                                 edges.append({'from': address, 'to': target, 'source': rel, 'line': node.start_point.row + 1,
                                               'target_source': site['source'], 'target_line': site['line'],
                                               'evidence_type': 'static', 'parser': 'tree-sitter-hcl', 'confidence': 'matched'})
-                            if len(edges) >= _MAX_EDGES:
+                            if edge_limit_reached:
                                 break
+                        if edge_limit_reached:
+                            break
+                    if edge_limit_reached:
+                        break
+                if edge_limit_reached:
+                    break
         except OSError:
             skipped.append({'path': rel, 'reason': 'unreadable'})
+    result = {'edges': edges, 'skipped_files': sorted(skipped, key=lambda x: (x['path'], x['reason'])),
+              'limitations': 'Literal references between declared resources in the same module directory only; no evaluation, state or plan.'}
+    if edge_limit_reached:
+        result['truncated'] = True
+        result['truncation_reason'] = f'Terraform reference edge limit ({_MAX_EDGES}) reached; remaining files were not scanned.'
     edges.sort(key=lambda item: (item['source'], item['line'], item['from'], item['to'], item['target_source'], item['target_line']))
-    return {'edges': edges, 'skipped_files': sorted(skipped, key=lambda x: (x['path'], x['reason'])),
-            'limitations': 'Literal references between declared resources in the same module directory only; no evaluation, state or plan.'}
+    return result
