@@ -1,7 +1,6 @@
 """Static links from generated protocol client calls to contract operations."""
 from __future__ import annotations
 
-import posixpath
 import re
 import posixpath
 from pathlib import Path
@@ -10,7 +9,6 @@ from aletheore.safe_io import read_bytes_or_none
 from aletheore.scanner.detect import _iter_source_files
 from aletheore.api_protocols import _matching, _tokens
 
-_MAX_BYTES = 2 * 1024 * 1024
 _MAX_FILES = 50_000
 _MAX_LINKS = 50_000
 _RECEIVER = re.compile(r"\b([A-Za-z_$][\w$]*)\s*(?:\.|->)\s*([A-Za-z_$][\w$]*)\s*(?:Async)?\s*\(")
@@ -361,9 +359,6 @@ def map_grpc_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict:
         candidates_seen += 1
         rel = path.relative_to(repo).as_posix()
         try:
-            if path.stat().st_size > _MAX_BYTES:
-                skipped.append({"file": rel, "reason": "file too large"})
-                continue
             source = read_bytes_or_none(path)
         except OSError:
             source = None
@@ -613,10 +608,9 @@ def map_graphql_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict
             continue
         rel = candidate.relative_to(repo).as_posix()
         try:
-            if candidate.stat().st_size <= _MAX_BYTES:
-                data = read_bytes_or_none(candidate)
-                if data is not None:
-                    graphql_sources[rel] = data.decode("utf-8", "replace")
+            data = read_bytes_or_none(candidate)
+            if data is not None:
+                graphql_sources[rel] = data.decode("utf-8", "replace")
         except OSError:
             pass
 
@@ -636,8 +630,6 @@ def map_graphql_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict
         if candidate.suffix.casefold() in _GRAPHQL_SUFFIXES:
             continue
         try:
-            if candidate.stat().st_size > _MAX_BYTES:
-                continue
             data = read_bytes_or_none(candidate)
         except OSError:
             data = None
@@ -777,10 +769,6 @@ def map_graphql_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict
         suffix = path.suffix.casefold()
         rel = path.relative_to(repo).as_posix()
         try:
-            if path.stat().st_size > _MAX_BYTES:
-                if suffix in _GRAPHQL_SUFFIXES:
-                    skipped.append({"file": rel, "reason": "file too large"})
-                continue
             source = read_bytes_or_none(path)
         except OSError:
             source = None
