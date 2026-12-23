@@ -4901,3 +4901,18 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   (**47 passed**), checking that combined findings and scanner skip behavior
   remain intact when the graph-backed, Semgrep, dependency, and other static
   checks are selected together.
+
+### Repair Go graph-taint return and field propagation (2026-12-23)
+
+- The cross-language return-flow gate exposed three Go regressions. The Go
+  grammar's named return list uses a `parameters` node, direct assignments use
+  `assignment` nodes, and composite literals expose keyed values under a
+  `value` field. Missing these shapes dropped a bare-return flow, dropped a
+  slice append flow, and widened a tainted constructor field to a constant
+  sibling field.
+- Go graph taint now models those grammar shapes while retaining field-level
+  constructor precision. The full return-flow suite passed (**159 passed**);
+  the combined SCA reachability, shared taint-model, and return-flow gate passed
+  (**326 passed**). Ruff and `git diff --check` passed. This validates the
+  covered Go shapes and existing safe controls, not every Go alias or struct
+  mutation pattern.

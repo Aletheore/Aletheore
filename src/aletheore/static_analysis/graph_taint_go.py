@@ -152,7 +152,7 @@ def _go_functions(repo_path: Path):
             fn = _Function(
                 relative, _go_function_name(node, source), node.start_point[0] + 1,
                 node, source, _go_parameters(node, source),
-                tuple(sorted((item for item in scoped if item.type in {"short_var_declaration", "assignment_statement"}), key=lambda item: item.start_byte)),
+                tuple(sorted((item for item in scoped if item.type in {"short_var_declaration", "assignment_statement", "assignment"}), key=lambda item: item.start_byte)),
                 tuple(sorted((item for item in scoped if item.type == "call_expression"), key=lambda item: item.start_byte)),
             )
             indexed.setdefault(fn.key, []).append(fn)
@@ -472,7 +472,10 @@ def _go_return_expressions(function: _Function):
     if body is None:
         return None
     result = function.node.child_by_field_name("result")
-    named_results = result is not None and result.type == "parameter_list" and any(
+    # The Go grammar represents both input and named-result lists as
+    # ``parameters`` nodes. Accepting only ``parameter_list`` silently drops
+    # bare returns such as ``func f(x string) (out string) { out = x; return }``.
+    named_results = result is not None and result.type in {"parameter_list", "parameters"} and any(
         item.child_by_field_name("name") is not None for item in result.named_children
     )
     expressions = []
@@ -582,7 +585,14 @@ def _go_literal(node):
 
 def _go_object_fields(node, source: bytes):
     literal = _go_literal(node)
-    body = literal.child_by_field_name("body") if literal is not None else None
+    # tree-sitter-go calls the composite literal's value ``value`` (other
+    # supported grammars expose analogous nodes as ``body``). Without this,
+    # constructor summaries fall back to object-wide taint and can mark a
+    # constant sibling field as tainted when one field carries request data.
+    body = (
+        (literal.child_by_field_name("body") or literal.child_by_field_name("value"))
+        if literal is not None else None
+    )
     if body is None:
         return None
     fields = {}
