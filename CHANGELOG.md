@@ -5,6 +5,8 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Added: a native Python whole-file-read hint for unbounded `Path.read_text`, `Path.read_bytes`, zero-argument stream reads, full CSV loads, and zero-length memory maps. A prior same-path size check that rejects oversized input and bounded stream reads stay quiet; matching Semgrep results corroborate the native finding.
+
 - Added: a native tree-sitter and AST file-read-in-loop hint for Python, JavaScript/TypeScript, Go, Rust, and Ruby. Matching Semgrep reports corroborate the native finding instead of adding a duplicate.
 
 - Fixed: Aletheore's shared code-graph symbol classification now bounds syntax-tree parent walks at 4,096 hops and treats an overlong chain conservatively as nested, preventing hostile source from causing an unbounded ancestor walk.
