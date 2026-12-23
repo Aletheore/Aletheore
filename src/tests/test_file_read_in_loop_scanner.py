@@ -38,6 +38,7 @@ def test_native_file_read_in_loop_scans_python_javascript_go_and_rust(tmp_path):
         ("ruby-file-read-in-loop", "ruby-file-read-in-loop.rb", 39),
         ("ruby-file-read-in-loop", "ruby-file-read-in-loop.rb", 42),
     }
+    assert all(item["cwe"] == ["CWE-400"] for item in result["findings"])
 
 
 def test_native_scanner_handles_python_open_read_and_ignores_cached_read(tmp_path):
