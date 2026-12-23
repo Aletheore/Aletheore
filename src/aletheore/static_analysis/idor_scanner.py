@@ -104,7 +104,7 @@ def check_idor_hints(repo_path: Path, endpoints: list[dict]) -> dict:
         if text is None:
             skipped.append(f"{file_name}: IDOR handler source could not be read")
             continue
-        body = _handler_body(language, text, endpoint.get("handler"), max_bytes=None)
+        body = _handler_body(language, text, endpoint.get("handler"))
         if body is None:
             skipped.append(f"{file_name}: handler body could not be isolated for ownership review")
             continue
