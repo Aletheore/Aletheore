@@ -1010,7 +1010,10 @@ def test_check_dependency_licenses_does_not_hang_on_one_slow_drip_registry_respo
 def test_check_dependency_licenses_reports_a_rust_dependency(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
-    (repo / "Cargo.lock").write_text('[[package]]\nname = "somegpl"\nversion = "1.0.0"\n')
+    (repo / "Cargo.lock").write_text(
+        '[[package]]\nname = "somegpl"\nversion = "1.0.0"\n'
+        'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+    )
 
     response = _mock_response({"version": {"license": "GPL-3.0"}})
 
