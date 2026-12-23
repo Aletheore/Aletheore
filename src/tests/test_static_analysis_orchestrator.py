@@ -1343,3 +1343,21 @@ def test_native_file_read_and_semgrep_same_rule_merge_with_native_primary():
 
         assert finding["tool"] == "aletheore_file_read_in_loop"
         assert finding["corroborating_evidence"][0]["tool"] == "semgrep"
+
+
+
+def test_native_file_read_in_loop_scanner_runs_in_main_static_analysis(tmp_path, monkeypatch):
+    from aletheore.static_analysis.file_read_in_loop_scanner import check_file_reads_in_loops
+
+    (tmp_path / "worker.py").write_text(
+        "for item in items:\n    Path(item.path).read_text()\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(static_analysis_module, "_SCANNERS", (("file_reads_in_loops", check_file_reads_in_loops),))
+    monkeypatch.setattr(static_analysis_module, "_OPTIONAL_SCANNERS", ())
+
+    result = static_analysis_module.check_static_analysis(tmp_path)
+
+    finding, = result["findings"]
+    assert "file_reads_in_loops" in result["tools_run"]
+    assert finding["tool"] == "aletheore_file_read_in_loop"
+    assert finding["line"] == 2

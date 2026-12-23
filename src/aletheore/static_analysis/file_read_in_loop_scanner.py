@@ -146,6 +146,7 @@ def _analyze(path: Path, relative: str, language: str, grammar) -> tuple[list[di
                     "severity": "info",
                     "type": "performance",
                     "category": "performance",
+                    "cwe": ["CWE-400"],
                     "confidence": "LOW",
                     "hint": True,
                     "path": relative,
