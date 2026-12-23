@@ -4964,3 +4964,16 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   The language-checker module passed (**17 passed**). This is coverage
   evidence for inventory behavior, not a run of language checkers on the large
   source.
+
+### Recognize bounded retry counters by name (2026-12-23)
+
+- The generic retry rules recognized `attempts < N` and `maxRetries`, but
+  missed common counters such as `retry_count < 3`. This could classify a
+  finite retry loop as unbounded. Both the unbounded-retry and missing-backoff
+  rules now recognize retry-named counters compared with integer limits in
+  either direction.
+- Added Python fixtures for capped retry counters with and without backoff.
+  Semgrep 1.177.0 ran both rules on the fixture: the two capped no-backoff
+  loops matched only the missing-backoff rule, the sleep-protected loop stayed
+  quiet, and the existing unbounded loop still matched the unbounded rule.
+  This verifies the covered counter forms, not arbitrary retry-state logic.
