@@ -133,3 +133,20 @@ for (const entry of archive.getEntries()) {
     result = check_archive_slip(tmp_path)
 
     assert result["findings"] == []
+
+
+def test_javascript_rejecting_containment_guard_keeps_following_write_quiet(tmp_path):
+    (tmp_path / "extract.js").write_text('''
+for (const entry of archive.getEntries()) {
+  const target = path.resolve(destination, entry.entryName);
+  const root = path.resolve(destination);
+  if (target === root || !target.startsWith(root + path.sep)) {
+    throw new Error("archive entry escapes root");
+  }
+  fs.writeFileSync(target, entry.data);
+}
+''', encoding="utf-8")
+
+    result = check_archive_slip(tmp_path)
+
+    assert result["findings"] == []
