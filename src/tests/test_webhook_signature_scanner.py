@@ -176,3 +176,26 @@ def test_idor_hint_ignores_static_lookups_and_reports_unisolatable_handlers(tmp_
 
     assert result["findings"] == []
     assert any("could not be isolated" in reason for reason in result["tools_skipped"])
+
+
+def test_idor_hint_reads_large_source_and_handler_without_size_caps(tmp_path):
+    path = tmp_path / "routes.py"
+    path.write_text(
+        "# " + ("large source padding " * 30_000) + "\n"
+        "def detail(request):\n"
+        + "    # large handler padding\n" * 5_000
+        + '    user_id = request.path_params.get("user_id")\n'
+        + "    return User.objects.get(pk=user_id)\n",
+        encoding="utf-8",
+    )
+    assert path.stat().st_size > 512_000
+
+    result = check_idor_hints(tmp_path, [{
+        "method": "GET", "path": "/users/{user_id}", "file": "routes.py",
+        "line": 1, "handler": "detail",
+    }])
+
+    assert [finding["rule_id"] for finding in result["findings"]] == [
+        "route-parameter-object-lookup-owner-check"
+    ]
+    assert result["tools_skipped"] == []

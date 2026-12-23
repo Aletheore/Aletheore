@@ -8,12 +8,10 @@ from pathlib import Path
 from aletheore.safe_io import read_text_or_none
 from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION
 from aletheore.static_analysis.openapi_contract_scanner import (
-    _MAX_HANDLER_BYTES,
     _PATH_PARAMETER,
     _handler_body,
 )
 
-_MAX_SOURCE_BYTES = 512_000
 _MAX_ENDPOINTS = 500
 _FETCH = re.compile(
     r"(?:\.|::)?(?:findById|getById|find_by_id|get_by_id|find_or_404|"
@@ -102,25 +100,13 @@ def check_idor_hints(repo_path: Path, endpoints: list[dict]) -> dict:
             skipped.append(f"{file_name}: IDOR handler language is not supported")
             continue
         language = language_info[0]
-        try:
-            if source_path.stat().st_size > _MAX_SOURCE_BYTES:
-                skipped.append(f"{file_name}: IDOR source exceeds the {_MAX_SOURCE_BYTES}-byte limit")
-                continue
-        except OSError:
-            skipped.append(f"{file_name}: could not stat IDOR handler source")
-            continue
-        text = read_text_or_none(
-            source_path, encoding="utf-8", errors="strict", max_bytes=_MAX_SOURCE_BYTES
-        )
+        text = read_text_or_none(source_path, encoding="utf-8", errors="strict")
         if text is None:
             skipped.append(f"{file_name}: IDOR handler source could not be read")
             continue
-        body = _handler_body(language, text, endpoint.get("handler"))
+        body = _handler_body(language, text, endpoint.get("handler"), max_bytes=None)
         if body is None:
             skipped.append(f"{file_name}: handler body could not be isolated for ownership review")
-            continue
-        if len(body) > _MAX_HANDLER_BYTES:
-            skipped.append(f"{file_name}: IDOR handler body exceeds its size limit")
             continue
         candidate = None
         for parameter in parameters:

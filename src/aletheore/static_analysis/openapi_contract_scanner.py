@@ -263,8 +263,14 @@ def _assigned_response_variable(language: str, text: str, call_start: int) -> st
     return match.group(1) if match else None
 
 
-def _handler_body(language: str, text: str, handler: object) -> str | None:
-    """Return a bounded named handler body when a route mapper identified one."""
+def _handler_body(
+    language: str,
+    text: str,
+    handler: object,
+    *,
+    max_bytes: int | None = _MAX_HANDLER_BYTES,
+) -> str | None:
+    """Return a named handler body, optionally bounded for a narrow caller."""
     if not isinstance(handler, str) or not handler or any(token in handler for token in ("<", "...", "lambda", "=>")):
         return None
     name = re.split(r"[.:#]", handler.strip())[-1]
@@ -280,25 +286,27 @@ def _handler_body(language: str, text: str, handler: object) -> str | None:
         indent = len(text[line_start:start])
         body_start = text.find("\n", match.end())
         if body_start < 0:
-            return text[start:start + _MAX_HANDLER_BYTES]
+            return text[start:] if max_bytes is None else text[start:start + max_bytes]
         lines = text[body_start + 1:].splitlines(keepends=True)
         collected = []
+        body_bytes = 0
         for line in lines:
             if line.strip() and len(line) - len(line.lstrip()) <= indent:
                 break
             collected.append(line)
-            if sum(map(len, collected)) >= _MAX_HANDLER_BYTES:
+            body_bytes += len(line)
+            if max_bytes is not None and body_bytes >= max_bytes:
                 break
         return "".join(collected)
     if language == "ruby":
-        tail = text[match.end():match.end() + _MAX_HANDLER_BYTES]
+        tail = text[match.end():] if max_bytes is None else text[match.end():match.end() + max_bytes]
         end_match = re.search(r"(?m)^\s*end\b", tail)
         return tail[:end_match.start()] if end_match else None
     opening = match.end() - 1 if text[match.end() - 1:match.end()] == "{" else text.find("{", match.end(), match.end() + 2048)
     if opening < 0:
         return None
     depth = 0
-    limit = min(len(text), opening + _MAX_HANDLER_BYTES)
+    limit = len(text) if max_bytes is None else min(len(text), opening + max_bytes)
     for index in range(opening, limit):
         char = text[index]
         if char == "{":

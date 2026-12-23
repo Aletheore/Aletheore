@@ -4977,3 +4977,16 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   loops matched only the missing-backoff rule, the sleep-protected loop stayed
   quiet, and the existing unbounded loop still matched the unbounded rule.
   This verifies the covered counter forms, not arbitrary retry-state logic.
+
+### Remove IDOR hint source and handler size caps (2026-12-23)
+
+- The route-parameter object-lookup hint still skipped handler files above
+  512,000 bytes and truncated extracted bodies at 128,000 bytes. It now reads
+  the complete source and asks the shared handler extractor for the complete
+  body. Other callers retain the extractor's existing default bound.
+- Added a regression with a Python handler larger than both previous limits
+  and an object lookup after the old body boundary. The webhook/route security
+  scanner, OpenAPI contract, and upload scanner suites passed together
+  (**35 passed**); Ruff and `git diff --check` passed.
+  This verifies the large Python handler case and supported-language route
+  lookup fixtures, not arbitrary handler syntax at every source size.
