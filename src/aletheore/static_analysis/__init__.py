@@ -208,12 +208,15 @@ def _add_content_fingerprints(findings: list[dict], repo_path: Path) -> list[dic
     return findings
 
 
+_NATIVE_ARCHIVE_TOOLS = {"aletheore_archive_bombs", "aletheore_archive_slip"}
+
+
 def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
     """Merge graph candidates into same-sink, same-CWE scanner findings.
 
-    The exact sink line and a shared CWE are required. Same-sink Semgrep rules
-    and graph candidates corroborate one primary row; unrelated engines and
-    graph candidates from the same engine remain independent.
+    The exact sink line and a shared CWE are required. Same-sink Semgrep rules,
+    native archive checks, and graph candidates corroborate one primary row;
+    unrelated engines and graph candidates from the same engine remain independent.
     """
     merged: list[dict] = []
     index_by_sink: dict[tuple[str, int, str], list[int]] = {}
@@ -264,8 +267,10 @@ def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
                     archive_semgrep_sink = (
                         not previous_graph
                         and not graph_candidate
-                        and {previous.get("tool"), finding.get("tool")}
-                        == {"semgrep", "aletheore_archive_bombs"}
+                        and (
+                            previous.get("tool") == "semgrep" and finding.get("tool") in _NATIVE_ARCHIVE_TOOLS
+                            or finding.get("tool") == "semgrep" and previous.get("tool") in _NATIVE_ARCHIVE_TOOLS
+                        )
                     )
                     if same_semgrep_sink or archive_semgrep_sink or previous_graph != graph_candidate or (
                         graph_candidate and previous_graph and previous.get("tool") != finding.get("tool")
@@ -295,17 +300,19 @@ def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
         archive_semgrep_sink = (
             not graph_candidate
             and not is_graph_candidate(existing)
-            and {existing.get("tool"), finding.get("tool")}
-            == {"semgrep", "aletheore_archive_bombs"}
+            and (
+                existing.get("tool") == "semgrep" and finding.get("tool") in _NATIVE_ARCHIVE_TOOLS
+                or finding.get("tool") == "semgrep" and existing.get("tool") in _NATIVE_ARCHIVE_TOOLS
+            )
         )
-        if archive_semgrep_sink and existing.get("tool") == "aletheore_archive_bombs":
+        if archive_semgrep_sink and existing.get("tool") in _NATIVE_ARCHIVE_TOOLS:
             candidate, primary = finding, existing
         else:
             candidate = finding if graph_candidate or same_semgrep_sink else existing
             primary = existing if graph_candidate or same_semgrep_sink else finding
         if (
             not graph_candidate and not same_semgrep_sink
-            and (not archive_semgrep_sink or existing.get("tool") != "aletheore_archive_bombs")
+            and (not archive_semgrep_sink or existing.get("tool") not in _NATIVE_ARCHIVE_TOOLS)
         ):
             merged[duplicate_index] = primary
         rule_ids = {str(primary.get("rule_id"))} if primary.get("rule_id") else set()
