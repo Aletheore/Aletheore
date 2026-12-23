@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast as python_ast
 import re
 from pathlib import Path
 
@@ -29,7 +30,7 @@ from aletheore.static_analysis.graph_taint_flow import (
     Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx,
 )
 from aletheore.static_analysis.graph_taint_models import (
-    is_framework_handler_parameter_source, is_html_sanitizer, is_path_sanitizer, request_source_text,
+    is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer, is_path_sanitizer, request_source_text,
 )
 
 _SWIFT_FUNCTIONS = {"function_declaration", "init_declaration"}
@@ -161,6 +162,59 @@ def _swift_arguments(call):
     suffix = next((item for item in call.named_children if item.type == "call_suffix"), None)
     values = next((item for item in suffix.named_children if item.type == "value_arguments"), None) if suffix is not None else None
     return list(values.named_children) if values is not None else []
+
+
+def _swift_argument_value(node):
+    if node.type != "value_argument":
+        return node
+    children = [child for child in node.named_children if child.type != "value_argument_label"]
+    return children[-1] if children else node
+
+
+def _swift_header_log_sanitized(node, source: bytes) -> bool:
+    current = _swift_argument_value(node)
+    controls: set[str] = set()
+    while current.type == "call_expression":
+        called = _swift_called_expression(current)
+        method = _swift_call_name(current, source)
+        args = _swift_arguments(current)
+        if called is None or method != "replacingOccurrences" or len(args) != 2:
+            return False
+        if not is_header_log_sanitizer("swift", method):
+            return False
+        try:
+            control = python_ast.literal_eval(_text(source, _swift_argument_value(args[0])))
+            replacement = python_ast.literal_eval(_text(source, _swift_argument_value(args[1])))
+        except (RecursionError, SyntaxError, ValueError):
+            return False
+        if control not in {"\r", "\n"} or replacement != "":
+            return False
+        controls.add(control)
+        receiver = called.named_children[0] if called.named_children else None
+        if receiver is None:
+            return False
+        current = receiver
+    return controls == {"\r", "\n"}
+
+
+def _swift_header_log_sink(function: _Function, call, tainted: set[str]) -> str | None:
+    called = _swift_called_expression(call)
+    qualified = _text(function.source, called)
+    method = _swift_call_name(call, function.source).casefold()
+    receiver = qualified.rsplit(".", 1)[0].casefold() if "." in qualified else ""
+    args = _swift_arguments(call)
+    if method in {"trace", "debug", "info", "notice", "warning", "error", "critical", "log"} and re.search(r"(?:^|\.)(?:logger|logging|log)$", receiver):
+        values = args[1:2] if method == "log" and len(args) > 1 else args[:1]
+        kind = "log"
+    elif method in {"add", "replaceOrAdd", "replaceOrAdd(name:value:)".casefold()} and receiver.endswith(".headers") and len(args) >= 2:
+        values, kind = args[-1:], "header"
+    else:
+        return None
+    return kind if any(
+        not _swift_header_log_sanitized(value, function.source)
+        and _swift_flows(None, _swift_argument_value(value), function.source, tainted)
+        for value in values
+    ) else None
 
 
 def _swift_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None, fx=None) -> set[str]:
@@ -723,7 +777,8 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
                         path_flow = _swift_is_path_sink(current, sink, path_tainted)
                     with use_fx(fx["html"]):
                         xss_flow = _swift_is_xss_sink(current, sink, html_tainted)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow:
+                    header_log_flow = _swift_header_log_sink(current, sink, tainted)
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not header_log_flow:
                         continue
                     line = sink.start_point[0] + 1
                     rule_id = (
@@ -731,6 +786,7 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
                         "swift-graph-cross-file-command-injection" if command_flow else
                         "swift-graph-cross-file-path-traversal" if path_flow else
                         "swift-graph-cross-file-reflected-xss" if xss_flow else
+                        "swift-graph-cross-file-header-log-injection" if header_log_flow else
                         "swift-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, line, root.path, source_line, rule_id)
@@ -746,9 +802,10 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
                             if command_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
                             if path_flow else "Request input may reach a WebKit HTML rendering sink through a resolved cross-file call path"
                             if xss_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                            if not header_log_flow else "Request input may reach an HTTP response header or log message through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-89"],
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "message": (
@@ -757,6 +814,7 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
                             if command_flow else "Request-derived Swift input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
                             if path_flow else "Request-derived Swift input reaches WKWebView.loadHTMLString through Aletheore's resolved cross-file call graph; escape it or sanitize markup first."
                             if xss_flow else "Request-derived Swift input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
+                            if not header_log_flow else "Request-derived Swift input reaches an HTTP header or log message through Aletheore's resolved cross-file call graph; remove both carriage returns and line feeds before emitting it."
                         ),
                         "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
                     })

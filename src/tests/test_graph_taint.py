@@ -9028,4 +9028,43 @@ def test_c_cpp_graph_memory_use_after_free_is_mapped_into_cli_dataflow(tmp_path)
     assert evidence["dataflow_paths"][0]["category"] == "use-after-free"
 
 
+@pytest.mark.parametrize("sink,expected_cwe", [
+    ('logger.info(value)', "CWE-117"),
+    ('response.headers.add(name: "X-User", value: value)', "CWE-113"),
+])
+def test_swift_native_header_log_flow_is_mapped_to_cli_dataflow(tmp_path, sink, expected_cwe):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(value: String) { Db.emit(value: value) } }\n',
+        'class Db { static func emit(value: String) { ' + sink + ' } }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/emit/{value}"}]
 
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["swift"]))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "swift-graph-cross-file-header-log-injection"
+    assert finding["cwe"] == [expected_cwe]
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-header-log-injection"
+
+
+@pytest.mark.parametrize("sink", [
+    'logger.info(value.replacingOccurrences(of: "\\r", with: "").replacingOccurrences(of: "\\n", with: ""))',
+    'response.headers.add(name: "X-User", value: value.replacingOccurrences(of: "\\r", with: "").replacingOccurrences(of: "\\n", with: ""))',
+    'cache.info(value)',
+])
+def test_swift_native_header_log_flow_keeps_sanitized_or_unrelated_calls_quiet(tmp_path, sink):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(value: String) { Db.emit(value: value) } }\n',
+        'class Db { static func emit(value: String) { ' + sink + ' } }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/emit/{value}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["swift"]))
+
+    assert evidence["findings"] == []
