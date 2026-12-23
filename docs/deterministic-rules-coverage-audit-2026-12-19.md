@@ -5434,3 +5434,6 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   handler whose only auth-like text is in a comment and string. The full
   webhook/signature/route-auth/IDOR suite passed (**10 passed**); Ruff and
   `git diff --check` passed.
+- A language matrix now verifies comment/string masking for every supported
+  language, including Rust raw strings and C# verbatim strings. The expanded
+  suite passed (**11 passed**).

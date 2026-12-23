@@ -1,6 +1,7 @@
 from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION
 from aletheore.static_analysis.webhook_signature_scanner import check_webhook_signatures
 from aletheore.static_analysis.webhook_signature_scanner import check_route_auth_siblings
+from aletheore.static_analysis.webhook_signature_scanner import _AUTH_SIGNAL, _code_only
 from aletheore.static_analysis.idor_scanner import check_idor_hints
 
 
@@ -177,6 +178,30 @@ def test_route_auth_hints_ignore_comments_and_string_literals(tmp_path):
     assert result["findings"][0]["message"].endswith(
         "has no recognized authentication signal while a sibling route in this file does."
     )
+
+
+_AUTH_NON_CODE_BY_LANGUAGE = {
+    "python": "# authenticate(request)\nmessage = 'require_auth'\n",
+    "ruby": "# authenticate(request)\nmessage = 'require_auth'\n",
+    "php": "# authenticate($request)\n$message = 'require_auth'\n",
+    "javascript": '// authenticate(request)\nconst message = "require_auth";\n',
+    "typescript": '// authenticate(request)\nconst message = "require_auth";\n',
+    "go": '// authenticate(request)\nmessage := "require_auth"\n',
+    "rust": '// authenticate(request)\nlet message = r#"require_auth"#;\n',
+    "java": '// authenticate(request)\nString message = "require_auth";\n',
+    "kotlin": '// authenticate(request)\nval message = "require_auth"\n',
+    "c": '// authenticate(request)\nconst char *message = "require_auth";\n',
+    "cpp": '// authenticate(request)\nconst char *message = "require_auth";\n',
+    "csharp": '// authenticate(request)\nvar message = @"require_auth";\n',
+    "swift": '// authenticate(request)\nlet message = "require_auth"\n',
+}
+
+
+def test_route_auth_signal_masking_covers_every_supported_language():
+    supported = {language for language, _grammar in LANGUAGE_BY_EXTENSION.values()}
+    assert set(_AUTH_NON_CODE_BY_LANGUAGE) == supported
+    for language, source in _AUTH_NON_CODE_BY_LANGUAGE.items():
+        assert _AUTH_SIGNAL.search(_code_only(source)) is None, language
 
 
 _IDOR_HANDLERS = [
