@@ -12,7 +12,7 @@ await p.goto(BASE + "/", { waitUntil: "networkidle0" });
 await p.evaluate(() => [...document.querySelectorAll("dt")].find(e => e.textContent === "Files parsed").scrollIntoView({ block: "center" }));
 await new Promise(r => setTimeout(r, 2500)); // counters have run
 // client-side navigation away, which unmounts the counters
-for (const href of ["/pricing", "/developers", "/benchmarks", "/"]) {
+for (const href of ["/changelog", "/developers", "/benchmarks", "/"]) {
   await p.evaluate(h => document.querySelector(`header a[href="${h}"], footer a[href="${h}"]`)?.click(), href);
   await new Promise(r => setTimeout(r, 1200));
 }

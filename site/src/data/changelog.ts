@@ -30,6 +30,13 @@ export type ChangelogEntry = {
  */
 export const changelogEntries: ChangelogEntry[] = [
   {
+    date: "2026-12-23",
+    title: "Pull request reviews end on 15 January 2027, and the hosted plans are closed to new customers",
+    tags: ["feature"],
+    body: "We are ending pull request reviews to focus on the free, open-source CLI. The GitHub App takes no new installs and no new plans. Reviews on repositories that already use it keep running until 15 January 2027, then stop. The CLI, the MCP server, the local dashboard and the GitHub Action are not affected and stay free. Existing customers can cancel at any time and the refund policy still applies; email support@aletheore.com with any question.",
+    link: { label: "Details for existing customers", href: "/pricing" },
+  },
+  {
     date: "2026-12-18",
     title: "Aletheore 0.18.1: a scan crash fixed, and Go data flow, messaging and intent made to work on real repositories",
     tags: ["fix"],

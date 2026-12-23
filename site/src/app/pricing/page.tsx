@@ -1,46 +1,32 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { Cta } from "@/components/site/cta";
-import { Bars, Chip, PageHero, Section, Shead, Small } from "@/components/site/kit";
-import { PlanCards } from "@/components/site/plan-cards";
-import ld from "@/data/jsonld.json";
-import { credit, enterprise, footnotes, installNote, pricingHead, proofChips } from "@/data/pricing";
+import { PageHero, Section, Shead, Small } from "@/components/site/kit";
+import { customerSignInHref } from "@/data/site-links";
+import { closed, paidPlans, REVIEWS_END } from "@/data/pricing";
 
 export const metadata: Metadata = {
-  title: "Pricing",
-  description:
-    "Free local CLI forever. Flash Lite is $6/mo and Flash is $15/mo for automatic PR reviews on $3 and $8 of AI credit. AIR is $40/mo with $24 of credit, audits, AIRview, AI Docs, endpoint monitoring and team seats.",
+  title: "Plans",
+  description: `Aletheore's hosted plans are closed to new customers, and PR reviews end on ${REVIEWS_END}. The CLI, MCP server and GitHub Action stay free.`,
   alternates: { canonical: "/pricing" },
 };
 
 export default function PricingPage() {
-  const max = Math.max(...credit.meters.map((m) => m.value));
   return (
     <>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(ld) }} />
-      <PageHero eyebrow={pricingHead.eyebrow} title={<>Free where it can be.<br />Paid where <span className="serif">AI</span> actually runs.</>} intro={pricingHead.intro}
-        meta={proofChips.map((c) => <Chip key={c}>{c}</Chip>)} />
-      <section className="section section--flush">
-        <PlanCards />
-        <Small>{installNote}</Small>
-      </section>
-
-      <Section id="credit">
-        <Shead eyebrow={credit.eyebrow} title={credit.title} intro={credit.intro} />
-        <Bars title="Monthly AI credit included, in dollars" max={max} rows={credit.meters.map((m, i, a) => ({ label: m.label, note: m.note, v: m.value, display: m.display, ours: i === a.length - 1 }))} />
-        <Small>{credit.note}</Small>
-      </Section>
-
-      <section className="section">
-        <div className="fnotes">
-          {footnotes.map((f) => <p key={f.mark} data-reveal><sup>{f.mark}</sup><strong>{f.title}</strong> {f.body}</p>)}
+      <PageHero eyebrow={closed.eyebrow} title={closed.title} intro={closed.intro} meta={<p>{closed.free}</p>} />
+      <Section id="existing">
+        <Shead eyebrow="Existing customers" title={closed.existingTitle} intro={closed.existing} />
+        <div className="gr g3">
+          {paidPlans.map((plan) => (
+            <article className="card" key={plan.id}>
+              <h3>{plan.name}</h3>
+              <p>{plan.price}{plan.priceNote}{plan.yearlyPrice ? ` or ${plan.yearlyPrice}/year` : ""}</p>
+              <p>{plan.desc}</p>
+            </article>
+          ))}
         </div>
-      </section>
-
-      <Section id="enterprise">
-        <div className="ent" data-reveal>
-          <div><span className="eyebrow">{enterprise.eyebrow}</span><div className="shead" style={{ margin: 0 }}><h2>{enterprise.title}</h2></div><p style={{ marginTop: "1rem" }}>{enterprise.body}</p></div>
-          <a className="pill pill--solid" href={enterprise.cta.href}>{enterprise.cta.label}</a>
-        </div>
+        <Small>Manage your plan in the <a href={customerSignInHref} className="fn" rel="noopener">hosted app</a>. See the <Link href="/refund" className="fn">refund and cancellation policy</Link>, or email <a href="mailto:support@aletheore.com" className="fn">support@aletheore.com</a> with any question.</Small>
       </Section>
       <Cta />
     </>

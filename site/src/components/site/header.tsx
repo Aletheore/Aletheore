@@ -60,7 +60,7 @@ export function Header() {
             </ul>
           </nav>
           <div className="nav__cta">
-            <a className="pill pill--solid pill--sm" href={getStartedHref}>Get Started</a>
+            <Link className="pill pill--solid pill--sm" href={getStartedHref}>Get Started</Link>
             <button type="button" className="burger" aria-label="Menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}><i /></button>
           </div>
         </div>
@@ -69,7 +69,7 @@ export function Header() {
       <div className="drawer">
         {[...primaryLinks, ...moreLinks].map((l) => <NavLink key={l.href} l={l} path={path} onClick={() => setOpen(false)} />)}
         <a href="#" onClick={(e) => { e.preventDefault(); setOpen(false); setFollow(true); }}>Follow Updates</a>
-        <a className="pill pill--solid" href={getStartedHref}>Get Started</a>
+        <Link className="pill pill--solid" href={getStartedHref}>Get Started</Link>
       </div>
       <FollowDialog open={follow} onOpenChange={setFollow} />
     </>

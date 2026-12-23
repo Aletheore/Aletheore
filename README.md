@@ -20,7 +20,6 @@
 
 <p align="center">
   <a href="src/README.md"><img src="https://img.shields.io/badge/Docs-CLI_reference-3276b8?style=flat-square&amp;logo=readthedocs&amp;logoColor=white" alt="CLI documentation"></a>
-  <a href="https://github.com/apps/aletheore/installations/new"><img src="https://img.shields.io/badge/GitHub_App-Install-dd8034?style=flat-square&amp;logo=github&amp;logoColor=white" alt="Install the GitHub App"></a>
   <a href="https://github.com/marketplace/actions/aletheore"><img src="https://img.shields.io/badge/Marketplace-Action-2088ff?style=flat-square&amp;logo=githubactions&amp;logoColor=white" alt="GitHub Marketplace Action"></a>
   <a href="https://github.com/sponsors/ArihantK15"><img src="https://img.shields.io/badge/Sponsor-Support-ea4aaa?style=flat-square&amp;logo=githubsponsors&amp;logoColor=white" alt="Sponsor development"></a>
   <a href="https://discord.gg/GzkurWmFR3"><img src="https://img.shields.io/badge/Discord-Join-5865F2?style=flat-square&amp;logo=discord&amp;logoColor=white" alt="Join the contributor Discord"></a>
@@ -283,7 +282,6 @@ Council has not had an independent security review yet, so treat its encryption 
 | Council | A sealed room where people and their coding agents work together | `aletheore council` |
 | Agent context tools | Inspect tool overhead and local context savings | `aletheore tokens meter` |
 | GitHub Action | Report new and resolved findings between a PR's base and head | [Action setup](#run-in-github-actions) |
-| Hosted GitHub App | Run PR reviews and use managed repository features | [Install the app](https://github.com/apps/aletheore/installations/new) |
 
 Hallbook skills have individual instructions, dependencies, and licenses; review a skill
 before installing or executing it. Token auditing can invoke your configured agent;
@@ -291,15 +289,10 @@ context profiles are optional and change which tools that agent can access.
 
 ## Review changes in GitHub
 
-The hosted GitHub App adds PR reviews, managed audits, AIRview architecture pages,
-AI-marked symbol documentation, and endpoint monitoring with source context.
-Availability depends on the selected plan. Every installation currently gets up to 20 free
-AI PR reviews a month (each pull request counts once per month, resetting on the 1st, UTC).
-Free reviews also share a global monthly budget, so they can pause for everyone if it runs out. See [current plans and limits](https://www.aletheore.com/pricing)
-rather than relying on a price copied into this README.
+The free GitHub Action below reports what a pull request changes, in your own workflow.
 
-[Install the Aletheore GitHub App](https://github.com/apps/aletheore/installations/new)
-and choose the repositories to connect.
+The hosted GitHub App is closed to new installs and new plans. PR reviews for people who
+already use it end on 15 January 2027.
 
 ### Run in GitHub Actions
 

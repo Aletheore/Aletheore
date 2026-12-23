@@ -17,8 +17,7 @@ describe("homepage metadata", () => {
   it("uses the canonical www host", () => {
     expect(String(metadata.metadataBase)).toBe("https://www.aletheore.com/");
   });
-  it("keeps the three published offers with their prices", () => {
-    const prices = Object.fromEntries((ld.offers as { name: string; price: string }[]).map((o) => [o.name, o.price]));
-    expect(prices).toMatchObject({ "Aletheore Community": "0", "Aletheore Flash": "15", "Aletheore AIR": "40" });
+  it("publishes only the free offer, now that the hosted plans are closed", () => {
+    expect((ld.offers as { name: string; price: string }[]).map((o) => [o.name, o.price])).toEqual([["Aletheore Community", "0"]]);
   });
 });

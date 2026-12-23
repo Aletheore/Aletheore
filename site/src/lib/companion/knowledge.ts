@@ -2,7 +2,7 @@
 import { flow, languageSupport, mcpHead, mcpSetup, quickstart } from "@/data/developers";
 import { hallbook } from "@/data/hallbook";
 import { hallbookCopy } from "@/data/hallbook-copy";
-import { plans, credit } from "@/data/pricing";
+import { closed, plans } from "@/data/pricing";
 import legal from "@/data/legal.json";
 
 export type Fact = { id: string; title: string; text: string; href: string; command?: string };
@@ -23,8 +23,8 @@ export const FACTS: readonly Fact[] = [
   ...flow.map((item) => ({ id: `flow-${item.id}`, title: item.title, text: item.body, href: "/developers" })),
   ...quickstart.commands.map((item, index) => ({ id: `quickstart-${index}`, title: item.title, text: `${item.title}: ${item.body}`, command: item.code, href: "/developers#quickstart" })),
   { id: "mcp", title: mcpHead.title, text: mcpHead.intro, href: "/developers#mcp" },
-  ...plans.map((plan) => ({ id: `price-${plan.id}`, title: `${plan.name} pricing`, text: `${plan.name}: ${plan.price} ${plan.priceNote}. ${plan.desc}`, href: "/pricing" })),
-  { id: "credits", title: credit.title, text: `${credit.intro} ${credit.note}`, href: "/pricing#credit" },
+  ...plans.map((plan) => ({ id: `price-${plan.id}`, title: `${plan.name} pricing`, text: `${plan.name}: ${plan.price} ${plan.priceNote}. ${plan.desc}${plan.id === "community" ? "" : " Closed to new customers."}`, href: "/pricing" })),
+  { id: "plans-closed", title: "Pricing, subscribing and the end of pull request reviews", text: `${closed.title} ${closed.intro} ${closed.free}`, href: "/pricing" },
   ...paragraphs(legal.privacy.html, "The free CLI").map((text, index) => ({ id: `privacy-cli-${index}`, title: "CLI privacy and network activity", text, href: "/privacy" })),
   ...paragraphs(legal.security.html, "Your source code").map((text, index) => ({ id: `security-code-${index}`, title: "Hosted source code handling", text, href: "/security" })),
   ...paragraphs(legal.security.html, "Where we're honest about gaps").map((text, index) => ({ id: `security-gaps-${index}`, title: "Certification limits", text, href: "/security" })),
@@ -46,7 +46,7 @@ export const FACTS: readonly Fact[] = [
   // Theo's own description and data handling, so questions about the assistant are answered from the policy, not from the CLI's.
   ...paragraphs(legal.privacy.html, "Theo, the website assistant").map((text, index) => ({ id: `theo-${index}`, title: "Theo, the website assistant", text, href: "/privacy" })),
 ];
-export const CORPUS_VERSION = "public-site-v2";
+export const CORPUS_VERSION = "public-site-v3";
 const STOP_WORDS = new Set("a an the is are i we you it to of for in on and or my me can do does how what about with please aletheore".split(" "));
 // Words people use that the documentation phrases differently. Each maps to words that really appear in the target facts.
 const SYNONYMS: Record<string, string[]> = {

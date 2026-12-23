@@ -8,21 +8,21 @@ export const developersHead = {
 
 export const flow = [
   { id: "scan", k: "$ aletheore scan", title: "Build the evidence", body: "Tree-sitter and git history produce air.json and air.toon. No LLM in the scan path and no account. A scan makes dependency advisory and license lookups and checks for a newer release, each of which can be turned off, and sends a crash report only if the CLI itself crashes." },
-  { id: "app", k: "on: pull_request", title: "The GitHub App keeps watch", body: "Automatic PR comments, branch-protection checks, and Flash reviews on every push: same evidence, hosted." },
+  { id: "app", k: "on: pull_request", title: "The GitHub Action checks each pull request", body: "The free Action scans both sides of a pull request in your own workflow and comments with new and resolved findings. No account and no model." },
   { id: "mcp", k: "$ aletheore mcp .", title: "Agents query it directly", body: "Read-only tools over stdio, TOON-encoded: a coding agent gets exact answers instead of re-reading files on every lookup." },
 ] as const;
 
-/** What the sticky terminal shows for each flow step. The GitHub App panel lists documented behaviour, not sample output. */
+/** What the sticky terminal shows for each flow step. The GitHub Action panel lists documented behaviour, not sample output. */
 export const flowPanels: Record<"scan" | "app" | "mcp", { label: string; lines: TermLine[] }> = {
   scan: { label: "aletheore scan .", lines: [] },
   app: {
     label: "on: pull_request",
     lines: [
-      { text: "push to an open pull request", kind: "cmd" },
-      { text: "  review    Flash review of the changed files, grounded in the evidence" },
-      { text: "  secrets   a new secret fails the branch-protection Check Run" },
-      { text: "  alerts    Slack / Teams message on new findings (AIR)" },
-      { text: "  status    live endpoint checks, each tied to its source handler" },
+      { text: "uses: Aletheore/Aletheore@v0.18.1", kind: "cmd" },
+      { text: "  scan      both sides of the pull request, in your own runner" },
+      { text: "  secrets   optional: fail the build on a new secret" },
+      { text: "  packages  optional: fail the build on a new vulnerability" },
+      { text: "  comment   new and resolved findings on the pull request" },
     ],
   },
   mcp: { label: "aletheore mcp .", lines: [] },

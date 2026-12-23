@@ -36,6 +36,8 @@ const nextConfig: NextConfig = {
   },
   async redirects() {
     return [
+      // PR reviews are closed to new customers. Temporary, so browsers and search engines do not cache it for good.
+      { source: "/pr-reviews", destination: "/pricing", permanent: false },
       { source: "/index.html", destination: "/", permanent: true },
       { source: `/:slug(${PAGES}).html`, destination: "/:slug", permanent: true },
     ];
