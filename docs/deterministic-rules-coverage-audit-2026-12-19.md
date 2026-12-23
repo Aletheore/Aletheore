@@ -5230,3 +5230,11 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 - Added a >1 MB catalog file with its service entity after the old cutoff.
   The contract-discovery suite passed (**4 passed**); Ruff and
   `git diff --check` passed.
+
+### Remove environment graph source byte budget (2026-12-23)
+
+- Environment declaration and source-read discovery skipped files above 2 MiB.
+  Removed the byte limit while keeping regular-file and symlink checks.
+- Updated the former oversized-file skip control to prove a use after the old
+  limit is found while a symlink remains excluded. Focused test execution is
+  passed (**4 passed**); Ruff and `git diff --check` passed.

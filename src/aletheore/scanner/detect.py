@@ -213,7 +213,6 @@ _ENV_READ_PATTERNS = {
     ".cs": re.compile(rf"\bEnvironment\.GetEnvironmentVariable\s*\(\s*{_ENV_QUOTED}"),
     ".swift": re.compile(rf"\bProcessInfo\.processInfo\.environment\s*\[\s*{_ENV_QUOTED}"),
 }
-_ENV_VAR_SCAN_MAX_BYTES = 2 * 1024 * 1024
 _ENV_DECLARATION_NAME = re.compile(r"^[A-Z_][A-Z0-9_]*$")
 _ENV_ASSIGNMENT = re.compile(r"^\s*(?:-\s*)?([A-Z_][A-Z0-9_]*)\s*(?::|=|$)")
 _DOCKER_ENV_DECLARATION = re.compile(r"^\s*(?:ENV|ARG)\s+([A-Za-z_][A-Za-z0-9_]*)\b", re.IGNORECASE)
@@ -983,9 +982,7 @@ def _detect_declared_env_vars(repo_path: Path, pruned_tree=None) -> list[dict]:
             if not stat.S_ISREG(path.lstat().st_mode):
                 continue
             with path.open("rb") as source_file:
-                data = source_file.read(_ENV_VAR_SCAN_MAX_BYTES + 1)
-            if len(data) > _ENV_VAR_SCAN_MAX_BYTES:
-                continue
+                data = source_file.read()
             lines = data.decode("utf-8", errors="ignore").splitlines()
         except OSError:
             continue
@@ -1071,14 +1068,11 @@ def detect_environment_variables(repo_path: Path) -> dict:
         if is_dir or pattern is None:
             continue
         try:
-            # Source files are repository-controlled. Bound the read itself,
-            # not only stat(), and ignore symlinked/non-regular entries.
+            # Ignore symlinked/non-regular entries, but scan complete source.
             if not stat.S_ISREG(path.lstat().st_mode):
                 continue
             with path.open("rb") as source_file:
-                data = source_file.read(_ENV_VAR_SCAN_MAX_BYTES + 1)
-            if len(data) > _ENV_VAR_SCAN_MAX_BYTES:
-                continue
+                data = source_file.read()
             text = data.decode("utf-8", errors="ignore")
         except OSError:
             continue

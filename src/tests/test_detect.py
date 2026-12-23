@@ -1027,14 +1027,12 @@ def test_detect_environment_variable_reads_in_all_supported_languages(tmp_path):
     assert result["unused"] == []
 
 
-def test_detect_environment_variable_reads_skips_oversized_and_symlinked_files(tmp_path):
-    from aletheore.scanner.detect import _ENV_VAR_SCAN_MAX_BYTES, detect_environment_variables
+def test_detect_environment_variable_reads_large_files_and_skips_symlinks(tmp_path):
+    from aletheore.scanner.detect import detect_environment_variables
 
     repo = tmp_path / "repo"
     repo.mkdir()
-    (repo / "large.py").write_bytes(
-        b'os.getenv("TOO_LARGE")\n' + b" " * _ENV_VAR_SCAN_MAX_BYTES
-    )
+    (repo / "large.py").write_bytes(b"#" + b"x" * (2 * 1024 * 1024) + b'\nos.getenv("FOUND_LATE")\n')
     outside = tmp_path / "outside.py"
     outside.write_text('os.getenv("OUTSIDE_REPO")\n', encoding="utf-8")
     try:
@@ -1044,8 +1042,8 @@ def test_detect_environment_variable_reads_skips_oversized_and_symlinked_files(t
 
     result = detect_environment_variables(repo)
 
-    assert result["used"] == []
-    assert result["undeclared"] == []
+    assert result["used"] == [{"name": "FOUND_LATE", "source": "large.py"}]
+    assert result["undeclared"] == result["used"]
 
 
 def test_detect_environment_variable_declarations_from_deploy_and_docs(tmp_path):
