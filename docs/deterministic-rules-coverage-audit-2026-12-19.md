@@ -5508,3 +5508,13 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 - Added a Spring-style leaked `getMessage()` case and a fixed public-message
   control. Full deterministic catalog verification follows; confidence remains
   LOW because this is syntax-level sink coverage.
+
+### Add Go request header and route parameter sources to header/log injection
+
+- The Go header/log injection taint rule now models standard-library
+  `Request.Header.Get`, `Request.Header.Values`, and `Request.PathValue` in
+  addition to query and form inputs.
+- Added positive response-header and structured-log cases for header and route
+  values, plus a fixed-value control after reading a request header. The
+  deterministic catalog gate is running to verify marked hits and safe
+  controls across the shared catalog.

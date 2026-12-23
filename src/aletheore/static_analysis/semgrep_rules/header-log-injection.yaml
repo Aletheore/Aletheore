@@ -114,6 +114,9 @@ rules:
       - pattern-either:
           - pattern: $REQ.URL.Query().Get(...)
           - pattern: $REQ.FormValue(...)
+          - pattern: $REQ.Header.Get(...)
+          - pattern: $REQ.Header.Values(...)
+          - pattern: $REQ.PathValue(...)
     pattern-sinks:
       - pattern-either:
           - pattern: $WRITER.Header().Set($KEY, $VALUE)
