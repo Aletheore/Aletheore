@@ -507,11 +507,14 @@ If the CLI itself crashes with an unhandled exception, it sends a crash report s
 on some operating systems or Python versions can be found. It is on by default.
 
 - **Sent:** the exception details and stack trace, the Aletheore, OS and Python versions, and recent log
-  lines. Your home directory is replaced with `~`. Command-line arguments, the machine name, local
-  variables and request data are removed first. An exception message can still name a file or path from
+  lines. Home directories are replaced with `~`, and the full paths of code files are left out.
+  Command-line arguments, the machine name, local variables, request data, and the commands and web
+  requests Aletheore made are removed first. An exception message can still name a file or path from
   the project you were scanning.
 - **Never sent:** usage events, timing, performance traces or repository contents. Nothing is sent unless
   the CLI crashes.
+- **Council:** a crash in `council` or `aletheore council` sends only the error type, where in the code it
+  happened, and the versions. Error text is left out, because it could quote a message or an invitation.
 - **Turn it off:** `aletheore config crash-reporting off`, or set `ALETHEORE_CRASH_REPORTING=0` (also
   `false`, `no`, `off`). `aletheore config crash-reporting on` turns it back on, and
   `aletheore config crash-reporting` with no argument, like `aletheore status`, shows the current state.

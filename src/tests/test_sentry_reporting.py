@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 import sentry_sdk
 
-from aletheore.sentry_reporting import _default_home, _scrub_event, init_cli_sentry
+from aletheore.sentry_reporting import _default_home, _redact_home, _scrub_event, init_cli_sentry
 
 # A syntactically valid but fake DSN - same pattern the backend's own
 # tests/test_sentry_config.py uses. Patched into every test below that
@@ -215,7 +215,7 @@ def test_scrub_event_redacts_home_directory_segment_of_stack_frame_paths(monkeyp
     expected = "~" + os.sep + os.path.join("project", "cli.py")
     frame = scrubbed["exception"]["values"][0]["stacktrace"]["frames"][0]
     assert frame["filename"] == expected
-    assert frame["abs_path"] == expected
+    assert "abs_path" not in frame
 
 
 def test_scrub_event_strips_local_variables_from_every_frame_of_every_exception():
@@ -248,7 +248,7 @@ def test_scrub_event_does_not_crash_when_contexts_or_device_is_missing():
 
     scrubbed = _scrub_event(event, {})
 
-    assert scrubbed == {"exception": {"values": []}}
+    assert scrubbed == {"exception": {"values": []}, "user": {"ip_address": "127.0.0.1"}}
 
 
 def test_scrub_event_strips_argv_from_extra():
@@ -319,7 +319,7 @@ def test_scrub_event_redacts_home_directory_from_breadcrumbs(monkeypatch):
     monkeypatch.setattr("aletheore.sentry_reporting._HOME", "/Users/johnsmith")
     monkeypatch.setattr("aletheore.sentry_reporting._HOME_PREFIX", "/Users/johnsmith/")
     event = {
-        "breadcrumbs": {"values": [{"message": "opened /Users/johnsmith/config.json"}]},
+        "breadcrumbs": {"values": [{"type": "log", "message": "opened /Users/johnsmith/config.json"}]},
         "exception": {"values": []},
     }
 
@@ -328,27 +328,66 @@ def test_scrub_event_redacts_home_directory_from_breadcrumbs(monkeypatch):
     assert "johnsmith" not in scrubbed["breadcrumbs"]["values"][0]["message"]
 
 
-def test_scrub_event_does_not_false_positive_on_a_sibling_directory(monkeypatch):
-    # Final-review finding: a naive startswith/replace on the bare home
-    # path would wrongly match /Users/ari inside /Users/arijit/... - must
-    # anchor on a real path separator boundary.
+def test_redact_home_does_not_cut_a_sibling_directory(monkeypatch):
+    # /Users/ari must not match inside /Users/arijit/...: that would leave
+    # "~jit/project".
     monkeypatch.setattr("aletheore.sentry_reporting._HOME", "/Users/ari")
     monkeypatch.setattr("aletheore.sentry_reporting._HOME_PREFIX", "/Users/ari/")
+
+    assert _redact_home("/Users/arijit/project/cli.py") == "/Users/arijit/project/cli.py"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("open /Users/jane/x.py failed", "open ~/x.py failed"),
+        ("File '/home/jane/app/cli.py', line 3", "File '~/app/cli.py', line 3"),
+        ("C:\\Users\\Jane Doe\\app\\cli.py", "~\\app\\cli.py"),
+        ("no such directory: /home/jane", "no such directory: ~"),
+        ("https://github.com/users/jane/repos", "https://github.com/users/jane/repos"),
+        ("src/home/page.tsx", "src/home/page.tsx"),
+    ],
+)
+def test_any_accounts_home_directory_is_redacted_even_when_home_is_somewhere_else(monkeypatch, text, expected):
+    monkeypatch.setattr("aletheore.sentry_reporting._HOME", "/var/empty")
+    monkeypatch.setattr("aletheore.sentry_reporting._HOME_PREFIX", "/var/empty/")
+
+    assert _scrub_event({"logentry": {"params": [text]}}, {})["logentry"]["params"] == [expected]
+
+
+def test_scrub_event_covers_a_log_events_threads_and_parameters():
     event = {
-        "exception": {
+        "logentry": {"message": "bad %s", "params": ["/Users/jane/repo/a.py"]},
+        "threads": {
             "values": [
-                {
-                    "value": "boom",
-                    "stacktrace": {"frames": [{"filename": "/Users/arijit/project/cli.py"}]},
-                }
+                {"stacktrace": {"frames": [{"filename": "cli.py", "abs_path": "/Users/jane/cli.py", "vars": {"token": "x"}}]}}
             ]
-        }
+        },
     }
 
     scrubbed = _scrub_event(event, {})
 
-    frame = scrubbed["exception"]["values"][0]["stacktrace"]["frames"][0]
-    assert frame["filename"] == "/Users/arijit/project/cli.py"
+    assert "jane" not in str(scrubbed)
+    assert scrubbed["threads"]["values"][0]["stacktrace"]["frames"] == [{"filename": "cli.py"}]
+
+
+def test_breadcrumbs_keep_only_our_own_log_lines():
+    crumbs = [
+        {"type": "subprocess", "category": "subprocess", "message": "git -C /srv/secret-repo log"},
+        {"type": "http", "category": "httplib", "data": {"url": "https://api.example.com/secret-repo"}},
+        {"type": "log", "category": "httpx", "message": "GET https://api.example.com/secret-repo"},
+        {"type": "log", "category": "aletheore.scan", "message": "scan started"},
+    ]
+
+    scrubbed = _scrub_event({"breadcrumbs": {"values": crumbs}}, {})
+
+    assert [c["message"] for c in scrubbed["breadcrumbs"]["values"]] == ["scan started"]
+
+
+def test_events_name_a_placeholder_address_so_sentry_looks_up_no_city():
+    event = {"user": {"email": "jane@example.com"}}
+
+    assert _scrub_event(event, {})["user"] == {"ip_address": "127.0.0.1"}
 
 
 def test_scrub_event_redacts_home_directory_case_insensitively_on_windows(monkeypatch):

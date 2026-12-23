@@ -108,3 +108,17 @@ def test_a_stop_ends_pool_growth_promptly(tmp_path):
     stop.set()
     rm.grow_pool(reg, 50, stop, say=lambda m: None)
     assert reg.counter()["total"] == 0
+
+
+def test_failures_in_the_background_loops_are_reported(tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setattr(rm.crash_reports, "report_repeating", lambda exc, where: seen.append((type(exc).__name__, where)))
+    stop = threading.Event()
+
+    class Broken:
+        def sweep(self):
+            stop.set()
+            raise RuntimeError("disk")
+
+    rm.sweep_loop(Broken(), stop, every=0.01, on_error=lambda e: None)
+    assert seen == [("RuntimeError", "sweep")]

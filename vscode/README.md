@@ -29,6 +29,18 @@ the CLI as a subprocess: that is process start, not analysis.
 MCP results are TOON-encoded; the extension decodes them with the format's
 reference implementation (`@toon-format/toon`) instead of a local parser.
 
+## Crash reports
+
+If the extension itself fails with an unexpected error, it sends a report to
+Aletheore's error tracker (Sentry): the error type, function names and line
+numbers inside the extension, and the extension, VS Code, Node and operating
+system versions. It never sends file paths, symbols, code or your workspace's
+name, and nothing is sent unless there is a failure.
+
+It is on by default. Any one of these turns it off: `aletheore.crashReporting`,
+VS Code's own telemetry setting, `aletheore config crash-reporting off`, or
+`ALETHEORE_CRASH_REPORTING=0`.
+
 ## Requirements
 
 - `aletheore` on `PATH`, in the workspace's `.venv`, or set

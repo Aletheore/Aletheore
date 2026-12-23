@@ -84,6 +84,15 @@
           "type": "boolean",
           "default": true,
           "description": "Refresh the Problems panel entries for the active file after it is saved."
+        },
+        "aletheore.crashReporting": {
+          "type": "boolean",
+          "default": true,
+          "scope": "machine",
+          "tags": [
+            "telemetry"
+          ],
+          "description": "Send a report when the extension itself fails: the error type, where in the extension's code it happened, and version numbers. Never file paths, symbols or code. Also off when VS Code telemetry is off or after `aletheore config crash-reporting off`."
         }
       }
     }
