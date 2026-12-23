@@ -12,8 +12,6 @@ from aletheore.safe_io import read_bytes_or_none
 from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION, _iter_source_files
 
 _MAX_FILES = 10_000
-_MAX_FILE_BYTES = 2 * 1024 * 1024
-_MAX_TOTAL_BYTES = 64 * 1024 * 1024
 _MAX_FINDINGS = 200
 _MAX_CANDIDATE_BLOCKS = 250_000
 _MIN_BODY_LINES = 5
@@ -66,7 +64,7 @@ def find_duplicate_code_blocks(repo_path: Path) -> dict:
     checked_languages: set[str] = set()
     parser_by_language: dict[str, Parser] = {}
     bodies: dict[str, list[tuple[str, int, int]]] = defaultdict(list)
-    total_files = total_bytes = 0
+    total_files = 0
     total_candidates = 0
 
     for path in _iter_source_files(repo):
@@ -76,23 +74,11 @@ def find_duplicate_code_blocks(repo_path: Path) -> dict:
         if total_files >= _MAX_FILES:
             skipped.append(f"duplicate-code review reached its {_MAX_FILES}-file cap")
             break
-        try:
-            size = path.stat().st_size
-        except OSError:
-            skipped.append(f"{path.relative_to(repo).as_posix()}: could not stat source")
-            continue
-        if size > _MAX_FILE_BYTES:
-            skipped.append(f"{path.relative_to(repo).as_posix()}: exceeds the {_MAX_FILE_BYTES}-byte source limit")
-            continue
-        if total_bytes + size > _MAX_TOTAL_BYTES:
-            skipped.append(f"duplicate-code review reached its {_MAX_TOTAL_BYTES}-byte source cap")
-            break
-        source = read_bytes_or_none(path, max_bytes=_MAX_FILE_BYTES)
+        source = read_bytes_or_none(path)
         if source is None:
             skipped.append(f"{path.relative_to(repo).as_posix()}: source could not be read")
             continue
         total_files += 1
-        total_bytes += size
         language, grammar = language_info
         checked_languages.add(language)
         parser = parser_by_language.get(language)

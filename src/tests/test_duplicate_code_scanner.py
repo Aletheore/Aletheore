@@ -75,3 +75,26 @@ def test_does_not_report_short_common_bodies_or_single_occurrences(tmp_path):
     (tmp_path / "one.py").write_text("def value():\n    return 1\n", encoding="utf-8")
 
     assert find_duplicate_code_blocks(tmp_path)["findings"] == []
+
+
+def test_duplicate_code_scan_reads_sources_beyond_previous_two_megabyte_cap(tmp_path):
+    body = (
+        "def copy_a(value):\n"
+        "    result = value\n"
+        "    if result < 0:\n        result = 0\n"
+        "    for index in range(4):\n        result += index\n"
+        "    if result > 100:\n        result = 100\n"
+        "    return result\n"
+    )
+    padding = "# " + ("large duplicate source padding " * 100_000) + "\n"
+    left = tmp_path / "left.py"
+    right = tmp_path / "right.py"
+    left.write_text(padding + body, encoding="utf-8")
+    right.write_text(padding + body.replace("copy_a", "copy_b"), encoding="utf-8")
+    assert left.stat().st_size > 2 * 1024 * 1024
+    assert right.stat().st_size > 2 * 1024 * 1024
+
+    result = find_duplicate_code_blocks(tmp_path)
+
+    assert len(result["findings"]) == 1
+    assert result["findings"][0]["rule_id"] == "repeated-code-block"

@@ -5081,3 +5081,12 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   The event-contract scanner suite passed (**5 passed**); Ruff and
   `git diff --check` passed. This tests the former source boundary and
   supported-language event fixtures.
+
+### Remove duplicate-code source byte budgets (2026-12-23)
+
+- Duplicate-code analysis skipped files over 2 MiB and stopped after 64 MiB
+  total. Removed both byte budgets while retaining the 10,000-file and
+  250,000-candidate block caps.
+- Added two identical Python blocks in source files larger than 2 MiB. The
+  duplicate-code suite passed (**17 passed**); this covers the old per-file
+  source limit and existing supported-language fixtures.
