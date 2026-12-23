@@ -47,6 +47,17 @@ def test_lists_definition_and_usages_with_source_lines(tmp_path: Path):
     assert "a.py:1:" not in text.split("Used")[1]
 
 
+def test_plain_usage_scan_reads_source_past_one_megabyte(tmp_path: Path):
+    from aletheore.usages import _plain_scan_usages
+
+    source = tmp_path / "large.py"
+    source.write_text("#" + ("x" * (1_000_001)) + "\nlate_call = target_symbol()\n")
+    evidence = {"repository": {"modules": [{"path": "large.py"}]}}
+    assert _plain_scan_usages(tmp_path, evidence, "target_symbol") == [
+        ("large.py", 2, "late_call = target_symbol()")
+    ]
+
+
 def test_unknown_symbol_suggests_closest(tmp_path: Path):
     ev = _ev({"a.py": {"functions": [{"name": "parse_config", "start_line": 1, "end_line": 2}]}})
     with pytest.raises(UsagesError, match="parse_config"):

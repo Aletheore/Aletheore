@@ -24,7 +24,6 @@ from aletheore.usage_edges import definition_state, qualified_parts, resolved_ca
 
 USAGES_MAX_HITS = 200
 _GIT_GREP_TIMEOUT_S = 15.0
-_MAX_FILE_BYTES = 1_000_000
 
 
 class UsagesError(Exception):
@@ -113,16 +112,10 @@ def _plain_scan_usages(repo_path: Path, evidence: dict, symbol: str) -> list[tup
         if not path:
             continue
         full = Path(repo_path) / path
-        try:
-            if full.stat().st_size > _MAX_FILE_BYTES:
-                continue
-        except OSError:
-            continue
         text = read_text_or_none(
             full,
             encoding="utf-8",
             errors="replace",
-            max_bytes=_MAX_FILE_BYTES,
         )
         if text is None:
             continue

@@ -5183,3 +5183,11 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 - Added a >2 MiB HTML/JavaScript-shaped source with the B608 candidate at its
   end and verifies the precision filter still suppresses it. Focused test
   suite passed (**17 passed**); Ruff and `git diff --check` passed.
+
+### Remove usages fallback source byte budget (2026-12-23)
+
+- The non-Git usage graph fallback skipped source files above 1,000,000 bytes.
+  Removed the cap so it can find calls at the end of large files.
+- Added a >1,000,000-byte source with the requested symbol occurrence at the
+  end. The usages suite passed (**14 passed**); Ruff and `git diff --check`
+  passed.
