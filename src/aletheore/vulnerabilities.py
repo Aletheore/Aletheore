@@ -65,8 +65,11 @@ def _clean_range_version(version: str) -> str | None:
 
 def _parse_pep508_dependency(dependency: str) -> tuple[str, str, str] | None:
     dependency = dependency.split(";", 1)[0].strip()
-    name_match = re.match(r"^([A-Za-z0-9_.-]+)(?:\[[^\]]+\])?", dependency)
-    if not name_match:
+    name_match = re.match(r"^([A-Za-z0-9][A-Za-z0-9_.-]*)(?:\[[^\]]+\])?", dependency)
+    # requirements.txt may list a bare URL or path instead of a package:
+    # "git+https://...", "https://.../a.whl", "./local", "vendor/pkg". Its first
+    # word is not a package name.
+    if not name_match or dependency[name_match.end():].startswith(("+", ":", "/", "\\")):
         return None
     name = name_match.group(1).lower().replace("_", "-")
     specifiers = dependency[name_match.end():]
