@@ -48,6 +48,73 @@ def _method_name(source: bytes, method) -> tuple[int, str] | None:
     return name.start_point[0] + 1, source[name.start_byte:name.end_byte].decode("utf-8", errors="replace")
 
 
+_SET_OF_CLASS = re.compile(r"(?:^|[.<,])\w*Set<(?:java\.lang\.)?Class(?:<|>)")
+_CLASS_TYPE = re.compile(r"(?:^|\.)Class(?:<|$)")
+
+
+def _text(source: bytes, node) -> str:
+    return source[node.start_byte:node.end_byte].decode("utf-8", errors="replace")
+
+
+def _unwrap(node):
+    while node is not None and node.type == "parenthesized_expression" and node.named_child_count == 1:
+        node = node.named_children[0]
+    return node
+
+
+def _set_add_receiver(source: bytes, node, set_names: set[str]) -> str | None:
+    """Return the visited-set name when ``node`` is exactly ``visited.add(...)``."""
+    node = _unwrap(node)
+    if node is None or node.type != "method_invocation":
+        return None
+    receiver = node.child_by_field_name("object")
+    name = node.child_by_field_name("name")
+    if receiver is None or name is None or receiver.type != "identifier" or _text(source, name) != "add":
+        return None
+    receiver_name = _text(source, receiver)
+    return receiver_name if receiver_name in set_names else None
+
+
+def _operands(source: bytes, node, operator: str) -> list:
+    """Flatten a chain of one boolean operator, such as ``a && (b && c)``."""
+    node = _unwrap(node)
+    if node is not None and node.type == "binary_expression":
+        op = node.child_by_field_name("operator")
+        if op is not None and _text(source, op) == operator:
+            return _operands(source, node.child_by_field_name("left"), operator) + _operands(
+                source, node.child_by_field_name("right"), operator
+            )
+    return [node]
+
+
+def _condition_requires_new_entry(source: bytes, condition, set_names: set[str]) -> bool:
+    """True when the branch runs only after ``visited.add(...)`` returned true."""
+    return any(_set_add_receiver(source, part, set_names) for part in _operands(source, condition, "&&"))
+
+
+def _condition_holds_for_seen_entry(source: bytes, condition, set_names: set[str]) -> bool:
+    """True when the branch runs whenever ``visited.add(...)`` returned false."""
+    for part in _operands(source, condition, "||"):
+        part = _unwrap(part)
+        if part is None or part.type != "unary_expression":
+            continue
+        op = part.child_by_field_name("operator")
+        if op is not None and _text(source, op) == "!" and _set_add_receiver(
+            source, part.child_by_field_name("operand"), set_names
+        ):
+            return True
+    return False
+
+
+def _always_returns(node) -> bool:
+    """True for ``return ...;`` or a block holding one as a direct statement."""
+    if node is None:
+        return False
+    if node.type == "return_statement":
+        return True
+    return node.type == "block" and any(child.type == "return_statement" for child in node.named_children)
+
+
 def _has_set_cycle_guard(source: bytes, method, call_offset: int) -> bool:
     """Recognize cycle guards only for finite Java class-metadata traversal."""
     parameters = method.child_by_field_name("parameters")
@@ -62,12 +129,11 @@ def _has_set_cycle_guard(source: bytes, method, call_offset: int) -> bool:
         name_node = parameter.child_by_field_name("name")
         if type_node is None or name_node is None:
             continue
-        type_text = source[type_node.start_byte:type_node.end_byte].decode("utf-8", errors="replace")
-        normalized_type = re.sub(r"\s+", "", type_text)
-        if re.search(r"\bSet<(?:java\.lang\.)?Class<", normalized_type):
-            set_names.add(source[name_node.start_byte:name_node.end_byte].decode("utf-8", errors="replace"))
-        elif re.search(r"\bClass<", normalized_type):
-            class_names.add(source[name_node.start_byte:name_node.end_byte].decode("utf-8", errors="replace"))
+        normalized_type = re.sub(r"\s+", "", _text(source, type_node))
+        if _SET_OF_CLASS.search(normalized_type):
+            set_names.add(_text(source, name_node))
+        elif _CLASS_TYPE.search(normalized_type):
+            class_names.add(_text(source, name_node))
     # A visited set alone does not cap a long acyclic input chain. Only
     # suppress the common reflection walkers whose nodes are loaded Java
     # Class objects and whose repeated visits are explicitly blocked.
@@ -82,24 +148,21 @@ def _has_set_cycle_guard(source: bytes, method, call_offset: int) -> bool:
         if node.type == "if_statement":
             condition = node.child_by_field_name("condition")
             consequence = node.child_by_field_name("consequence")
-            if condition is not None:
-                condition_text = source[condition.start_byte:condition.end_byte].decode("utf-8", errors="replace")
-                guarded_names = {
-                    name for name in set_names
-                    if re.search(rf"\b{re.escape(name)}\s*\.\s*add\s*\(", condition_text)
-                }
-                if guarded_names:
-                    recursive_call_inside = consequence is not None and consequence.start_byte <= call_offset <= consequence.end_byte
-                    if recursive_call_inside:
-                        return True
-                    # A failed add means this object was already visited; the
-                    # return guard protects the fall-through recursive path.
-                    negated_add = any(
-                        re.search(rf"!\s*{re.escape(name)}\s*\.\s*add\s*\(", condition_text)
-                        for name in guarded_names
-                    )
-                    if negated_add and consequence is not None and b"return" in source[consequence.start_byte:consequence.end_byte] and node.end_byte <= call_offset:
-                        return True
+            if condition is not None and consequence is not None:
+                # The recursive call sits in a branch that only runs for a
+                # newly added entry, so each Class is walked at most once.
+                if consequence.start_byte <= call_offset <= consequence.end_byte and _condition_requires_new_entry(
+                    source, condition, set_names
+                ):
+                    return True
+                # A failed add means this object was already visited; an
+                # unconditional return protects the fall-through recursive path.
+                if (
+                    node.end_byte <= call_offset
+                    and _always_returns(consequence)
+                    and _condition_holds_for_seen_entry(source, condition, set_names)
+                ):
+                    return True
         stack.extend(reversed(node.named_children))
     return False
 

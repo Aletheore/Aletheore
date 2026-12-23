@@ -55,3 +55,52 @@ def test_java_recursion_filter_fails_open_when_graph_evidence_is_ambiguous(tmp_p
         lambda *_args: type("Graph", (), {"failed_languages": [], "edges": set()})(),
     )
     assert filter_proven_java_overload_recursion([finding], tmp_path) == [finding]
+
+
+def test_java_recursion_filter_reads_the_guard_condition_and_return_exactly(tmp_path):
+    source = """class Walk {
+    static void hashSet(java.util.HashSet<Class<?>> seen, Class<?> type) {
+        if (!seen.add(type)) return;
+        hashSet(seen, type.getSuperclass());
+    }
+    static void rawSet(java.util.Set<Class> seen, Class type) {
+        if (seen.add(type) && type != null) { rawSet(seen, type.getSuperclass()); }
+    }
+    static void eitherReturns(java.util.Set<Class<?>> seen, Class<?> type, boolean done) {
+        if (!seen.add(type) || done) { return; }
+        eitherReturns(seen, type.getSuperclass(), done);
+    }
+    static void forced(java.util.Set<Class<?>> seen, Class<?> type, boolean force) {
+        if (seen.add(type) || force) { forced(seen, type.getSuperclass(), force); }
+    }
+    static void forcedReturn(java.util.Set<Class<?>> seen, Class<?> type, boolean force) {
+        if (!seen.add(type) && force) return;
+        forcedReturn(seen, type.getSuperclass(), force);
+    }
+    static void nestedReturn(java.util.Set<Class<?>> seen, Class<?> type, boolean debug) {
+        if (!seen.add(type)) { if (debug) return; }
+        nestedReturn(seen, type.getSuperclass(), debug);
+    }
+    static void wordReturn(java.util.Set<Class<?>> seen, Class<?> type) {
+        if (!seen.add(type)) { System.out.println("return"); }
+        wordReturn(seen, type.getSuperclass());
+    }
+}
+"""
+    path = tmp_path / "Walk.java"
+    path.write_text(source, encoding="utf-8")
+    hash_set = _result(path, source, 4, "hashSet(seen")
+    raw_set = _result(path, source, 7, "rawSet(seen")
+    either = _result(path, source, 11, "eitherReturns(seen")
+    forced = _result(path, source, 14, "forced(seen")
+    forced_return = _result(path, source, 18, "forcedReturn(seen")
+    nested = _result(path, source, 22, "nestedReturn(seen")
+    word = _result(path, source, 26, "wordReturn(seen")
+
+    results = filter_proven_java_overload_recursion(
+        [hash_set, raw_set, either, forced, forced_return, nested, word], tmp_path
+    )
+
+    # Guarded walks are dropped; a guard that `||`, `&&`, a nested `if` or a
+    # string can bypass keeps the finding.
+    assert results == [forced, forced_return, nested, word]
