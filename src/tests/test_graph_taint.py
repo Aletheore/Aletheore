@@ -3698,18 +3698,28 @@ def test_go_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     assert finding["path"] == "db/db.go"
 
 
-def test_go_graph_taint_seeds_gin_context_passed_to_cross_file_helper(tmp_path):
+@pytest.mark.parametrize(
+    ("framework", "context_type", "request_read"),
+    [
+        ("gin", "gin.Context", 'ctx.Query("id")'),
+        ("echo", "echo.Context", 'ctx.QueryParam("id")'),
+        ("fiber", "fiber.Ctx", 'ctx.Query("id")'),
+    ],
+)
+def test_go_graph_taint_seeds_framework_context_passed_to_cross_file_helper(
+    tmp_path, framework, context_type, request_read,
+):
     repo = _go_repo(
         tmp_path,
-        'import ("github.com/gin-gonic/gin"; "example.test/app/db")\n'
-        'func Handler(c *gin.Context) { db.Run(c) }\n',
-        'import "github.com/gin-gonic/gin"\n'
-        'func Run(ctx *gin.Context) { conn.Query("SELECT * FROM items WHERE id=" + ctx.Query("id")) }\n',
+        f'import ("example.test/framework/{framework}"; "example.test/app/db")\n'
+        f'func Handler(c *{context_type}) {{ db.Run(c) }}\n',
+        f'import "example.test/framework/{framework}"\n'
+        f'func Run(ctx *{context_type}) {{ conn.Query("SELECT * FROM items WHERE id=" + {request_read}) }}\n',
     )
 
     findings, skipped = find_go_graph_sql_candidates(
         repo, build_call_graph(repo, ["go"]),
-        [{"file": "api.go", "handler": "Handler", "path": "/items", "framework": "gin"}],
+        [{"file": "api.go", "handler": "Handler", "path": "/items", "framework": framework}],
     )
 
     assert skipped == []
