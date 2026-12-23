@@ -14,6 +14,7 @@ from aletheore.static_analysis.dependency_lifecycle_scanner import check_depende
 from aletheore.static_analysis.duplicate_code_scanner import find_duplicate_code_blocks
 from aletheore.static_analysis.environment_variable_scanner import check_environment_variables
 from aletheore.static_analysis.event_contract_scanner import check_event_contracts
+from aletheore.static_analysis.file_read_in_loop_scanner import check_file_reads_in_loops
 from aletheore.static_analysis.feature_flag_scanner import check_feature_flag_drift
 from aletheore.static_analysis.gosec_scanner import check_gosec
 from aletheore.static_analysis.infrastructure_scanner import check_infrastructure
@@ -82,6 +83,7 @@ _SCANNERS = (
     ("archive_slip", check_archive_slip),
     ("archive_bombs", check_archive_bombs),
     ("parse_recursion", check_parse_recursion),
+    ("file_reads_in_loops", check_file_reads_in_loops),
     ("duplicate_code", find_duplicate_code_blocks),
     ("lock_order", find_lock_order_inversions),
     ("semantic_hints", find_sibling_parser_cap_gaps),
@@ -354,7 +356,7 @@ def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
 
 def _deduplicate_native_rule_candidates(findings: list[dict]) -> list[dict]:
     """Keep native primary findings when Semgrep reports the identical rule site."""
-    native_tools = {"aletheore_parse_recursion"}
+    native_tools = {"aletheore_parse_recursion", "aletheore_file_read_in_loop"}
     merged: list[dict] = []
     index: dict[tuple[str, int, str, str], int] = {}
 
@@ -388,7 +390,7 @@ def _deduplicate_native_rule_candidates(findings: list[dict]) -> list[dict]:
         previous = merged[previous_index]
         tools = {previous.get("tool"), finding.get("tool")}
         same_semgrep_rule = tools == {"semgrep"}
-        native_semgrep_rule = tools == {"semgrep", *native_tools}
+        native_semgrep_rule = "semgrep" in tools and len(tools) == 2 and bool(tools & native_tools)
         if not (same_semgrep_rule or native_semgrep_rule):
             merged.append(finding)
             continue
