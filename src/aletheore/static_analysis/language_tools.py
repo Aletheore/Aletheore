@@ -23,7 +23,6 @@ from aletheore.static_analysis._exclusions import excluded_dir_names
 from aletheore.subprocess_utils import command_argv
 
 _MAX_FILES = 500
-_MAX_TOTAL_SOURCE_BYTES = 8 * 1024 * 1024
 _MAX_OUTPUT_CHARS = 2_000_000
 _TIMEOUT_SECONDS = 60
 _SOURCE_LANGUAGES = (
@@ -41,7 +40,6 @@ def _source_inventory(repo: Path) -> tuple[dict[str, list[Path]], list[str]]:
     result: dict[str, list[Path]] = {language: [] for language in _SOURCE_LANGUAGES}
     skipped: list[str] = []
     omitted_skips = 0
-    total_bytes = 0
     total_files = 0
 
     def record_skip(message: str) -> None:
@@ -65,19 +63,15 @@ def _source_inventory(repo: Path) -> tuple[dict[str, list[Path]], list[str]]:
                 record_skip(f"{path.relative_to(repo).as_posix()}: symlinked source is not passed to language checkers")
                 continue
             try:
-                size = path.stat().st_size
+                path.stat()
             except OSError:
                 record_skip(f"{path.relative_to(repo).as_posix()}: source size could not be read")
                 continue
             if total_files >= _MAX_FILES:
                 record_skip(f"{path.relative_to(repo).as_posix()}: language checker inventory limit of {_MAX_FILES} source files reached")
                 continue
-            if total_bytes + size > _MAX_TOTAL_SOURCE_BYTES:
-                record_skip(f"{path.relative_to(repo).as_posix()}: language checker inventory byte budget of {_MAX_TOTAL_SOURCE_BYTES} exceeded")
-                continue
             result[language_info[0]].append(path)
             total_files += 1
-            total_bytes += size
     if omitted_skips:
         skipped.append(f"{omitted_skips} additional language checker inventory skips omitted")
     return result, skipped

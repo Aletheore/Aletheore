@@ -4951,3 +4951,16 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   settings-path errors and then passed on a targeted rerun (**2 passed**,
   296.05 seconds) with the CA bundle and temporary Semgrep paths configured.
   Ruff and `git diff --check` passed. The whole parser/graph suite was not run.
+
+### Remove the language-checker aggregate source-byte cap (2026-12-23)
+
+- The native language-checker inventory retained an 8 MiB aggregate source
+  budget after the shared source reader's per-file cap was removed. That meant
+  large files could be omitted from L1-L3 checks even though the scanner's
+  ordinary source path accepted them. Removed the byte budget; the separate
+  500-file inventory limit remains explicit and reported.
+- Added an inventory regression with a Python source larger than 8 MiB and a
+  later small file; both are included and no byte-budget skip is emitted.
+  The language-checker module passed (**17 passed**). This is coverage
+  evidence for inventory behavior, not a run of language checkers on the large
+  source.
