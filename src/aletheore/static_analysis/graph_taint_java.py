@@ -43,7 +43,8 @@ _JAVA_SQL_SINKS = {
     "prepareCall", "createQuery", "createNativeQuery",
 }
 _JAVA_NOSQL_QUERY_METHODS = {
-    "find", "findone", "updateone", "updatemany", "deleteone", "deletemany", "aggregate", "findandmodify",
+    "find", "findone", "countdocuments", "distinct", "updateone", "updatemany", "replaceone",
+    "deleteone", "deletemany", "aggregate", "findandmodify", "findoneandupdate", "findoneanddelete",
 }
 
 
@@ -879,11 +880,23 @@ def _java_nosql_sink(function: _Function, call, tainted: set[str]) -> bool:
     arguments = _java_arguments(call, function.source)
     if not arguments:
         return False
-    query = arguments[0]
-    query_text = _text(function.source, query)
-    if not re.search(r"\b(?:Document|BsonDocument|BasicDBObject)\s*\.\s*parse\s*\(", query_text):
-        return False
-    return _java_is_source(query, function.source) or _contains_identifier(query, function.source, tainted)
+    method = _java_call_name(call, function.source).casefold()
+    # Mongo update and replacement APIs accept both a filter and a document
+    # whose keys/operators change database behavior. Other query APIs use arg 0.
+    query_indexes = {0, 1} if method in {
+        "updateone", "updatemany", "replaceone", "findandmodify", "findoneandupdate",
+    } else {0}
+    for index in query_indexes:
+        if index >= len(arguments):
+            continue
+        query = arguments[index]
+        query_text = _text(function.source, query)
+        if re.search(r"\b(?:Document|BsonDocument|BasicDBObject)\s*\.\s*parse\s*\(", query_text) and (
+            _java_is_source(query, function.source)
+            or _contains_identifier(query, function.source, tainted)
+        ):
+            return True
+    return False
 
 
 # -- return-value and alias flow adapter ---------------------------------------

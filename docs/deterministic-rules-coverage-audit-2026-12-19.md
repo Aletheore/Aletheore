@@ -5760,3 +5760,9 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   A paired scalar `Filters.eq` control remains quiet, and CLI dataflow uses the
   existing NoSQL category. The complete graph-taint and return-flow suites
   passed (**742 tests**); the added CLI integration and negative controls pass.
+- The Java graph NoSQL sink model now includes MongoDB replacement and
+  find-and-update/delete operations in addition to query methods. It follows
+  parsed documents supplied in both filter and update/replacement positions
+  for the APIs that accept those arguments. Parameterized cross-file positives
+  cover these paths, and scalar filter controls ensure ordinary `Filters.eq`
+  values stay quiet.
