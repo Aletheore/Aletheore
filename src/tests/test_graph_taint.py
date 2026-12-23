@@ -3532,6 +3532,17 @@ def test_csharp_graph_taint_follows_request_input_to_cross_file_header_or_logger
         assert finding["flow_hops"]
 
 
+        if expected == "log":
+            modules, _module_graph, _warnings = build_module_graph(tmp_path)
+            evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+            annotate_route_reachable_findings(
+                evidence, modules,
+                [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/items", "framework": "aspnet"}],
+                tmp_path, build_call_graph(tmp_path, ["csharp"]),
+            )
+            path, = [item for item in evidence["dataflow_paths"] if item["rule_id"] == finding["rule_id"]]
+            assert path["category"] == "request-input-to-header-log-injection"
+
 
 
 def test_csharp_graph_taint_uses_qualified_route_handler_when_method_names_collide(tmp_path):
@@ -4292,17 +4303,6 @@ def test_go_graph_taint_follows_request_input_to_cross_file_header_or_logger(tmp
                 evidence, modules,
                 [{"file": "api.go", "handler": "Handler", "path": "/items"}],
                 repo, build_call_graph(repo, ["go"]),
-            )
-            path, = [item for item in evidence["dataflow_paths"] if item["rule_id"] == finding["rule_id"]]
-            assert path["category"] == "request-input-to-header-log-injection"
-
-        if expected == "log":
-            modules, _module_graph, _warnings = build_module_graph(tmp_path)
-            evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
-            annotate_route_reachable_findings(
-                evidence, modules,
-                [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/items", "framework": "aspnet"}],
-                tmp_path, build_call_graph(tmp_path, ["csharp"]),
             )
             path, = [item for item in evidence["dataflow_paths"] if item["rule_id"] == finding["rule_id"]]
             assert path["category"] == "request-input-to-header-log-injection"
