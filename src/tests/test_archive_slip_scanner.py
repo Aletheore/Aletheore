@@ -70,7 +70,7 @@ def unpack(archive: ZipFile, destination, content):
 
 
 def test_unparseable_python_file_is_reported_as_skipped(tmp_path):
-    (tmp_path / "broken.py").write_text("def unpack(:\n", encoding="utf-8")
+    (tmp_path / "broken.py").write_text("def unpack(:\n    archive.infolist()\n", encoding="utf-8")
 
     result = check_archive_slip(tmp_path)
 
