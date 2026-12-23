@@ -9,8 +9,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseArgs } from './run.mjs';
+import { parseArgs, prepareExtension } from './run.mjs';
 
 test('the defaults measure one run against stable', () => {
   const args = parseArgs([]);
@@ -87,4 +90,18 @@ test('a bad command line exits 2 before VS Code is launched', () => {
     assert.match(run.stderr, /UsageError/);
     assert.doesNotMatch(run.stdout, /host run/);
   }
+});
+
+test('prepareExtension strips activationEvents and links out/ without elevation', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'host-ext-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const target = prepareExtension(join(dir, 'extension'));
+  const manifest = JSON.parse(readFileSync(join(target, 'package.json'), 'utf8'));
+  assert.deepEqual(manifest.activationEvents, []);
+  assert.equal(manifest.main, './out/extension.js');
+
+  const linkedOut = join(target, 'out');
+  assert.equal(lstatSync(linkedOut).isSymbolicLink(), true);
+  const expectedOut = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'vscode', 'out');
+  assert.equal(realpathSync(linkedOut), realpathSync(expectedOut));
 });

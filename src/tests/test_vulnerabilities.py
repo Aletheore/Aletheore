@@ -371,6 +371,35 @@ def test_parse_swift_package_resolved_pins_reads_real_v2_schema(tmp_path):
     assert len(pins) == 1
 
 
+def test_parse_swift_package_resolved_pins_reads_v1_schema(tmp_path):
+    from aletheore.vulnerabilities import _parse_swift_package_resolved_pins
+
+    (tmp_path / "Package.resolved").write_text(json.dumps({
+        "object": {
+            "pins": [
+                {
+                    "package": "swift-nio",
+                    "repositoryURL": "https://github.com/apple/swift-nio.git",
+                    "state": {"branch": None, "revision": "0123abc", "version": "2.10.0"},
+                }
+            ]
+        },
+        "version": 1,
+    }))
+
+    assert _parse_swift_package_resolved_pins(tmp_path) == [("github.com/apple/swift-nio", "2.10.0", "SwiftURL")]
+
+
+@pytest.mark.parametrize(
+    "location",
+    ["git@github.com:apple/swift-nio.git", "ssh://git@github.com/apple/swift-nio.git"],
+)
+def test_swift_package_url_to_osv_name_reads_ssh_remotes(location):
+    from aletheore.vulnerabilities import _swift_package_url_to_osv_name
+
+    assert _swift_package_url_to_osv_name(location) == "github.com/apple/swift-nio"
+
+
 def test_parse_swift_package_resolved_pins_empty_when_no_manifest(tmp_path):
     from aletheore.vulnerabilities import _parse_swift_package_resolved_pins
 
@@ -596,6 +625,28 @@ def test_parse_gemfile_lock_pins_reads_gem_specs_only(tmp_path):
     assert not any(p[0] == "mygem" for p in pins)
     assert not any(p[0] == "base64" for p in pins)
     assert not any(p[0] == "mini_portile2" for p in pins)
+
+
+def test_parse_gemfile_lock_pins_drops_the_platform_of_a_precompiled_gem(tmp_path):
+    from aletheore.vulnerabilities import _parse_gemfile_lock_pins
+
+    (tmp_path / "Gemfile.lock").write_text(
+        "GEM\n"
+        "  remote: https://rubygems.org/\n"
+        "  specs:\n"
+        "    nokogiri (1.15.4-arm64-darwin)\n"
+        "      racc (~> 1.4)\n"
+        "    nokogiri (1.15.4-x86_64-linux)\n"
+        "      racc (~> 1.4)\n"
+        "    racc (1.7.1)\n"
+        "    rails (7.1.0.rc1)\n"
+    )
+
+    assert _parse_gemfile_lock_pins(tmp_path) == [
+        ("nokogiri", "1.15.4", "RubyGems"),
+        ("racc", "1.7.1", "RubyGems"),
+        ("rails", "7.1.0.rc1", "RubyGems"),
+    ]
 
 
 def test_parse_gemfile_lock_pins_empty_when_no_gemfile_lock(tmp_path):
@@ -1359,6 +1410,30 @@ def test_parse_nuget_pins_reads_central_package_management_versions(tmp_path):
     assert _parse_nuget_pins(repo) == [("Newtonsoft.Json", "13.0.3", "NuGet")]
 
 
+def test_parse_nuget_pins_reads_version_elements_and_overrides(tmp_path):
+    from aletheore.vulnerabilities import _parse_nuget_pins
+
+    (tmp_path / "Directory.Packages.props").write_text(
+        "<Project><ItemGroup>"
+        '<PackageVersion Include="Serilog"><Version>3.1.0</Version></PackageVersion>'
+        '<PackageVersion Include="Dapper" Version="2.1.0" />'
+        "</ItemGroup></Project>"
+    )
+    (tmp_path / "App.csproj").write_text(
+        "<Project><ItemGroup>"
+        '<PackageReference Include="Newtonsoft.Json">\n  <Version>12.0.1</Version>\n</PackageReference>'
+        '<PackageReference Include="Serilog" />'
+        '<PackageReference Include="Dapper" VersionOverride="2.0.0" />'
+        "</ItemGroup></Project>"
+    )
+
+    assert _parse_nuget_pins(tmp_path) == [
+        ("Newtonsoft.Json", "12.0.1", "NuGet"),
+        ("Serilog", "3.1.0", "NuGet"),
+        ("Dapper", "2.0.0", "NuGet"),
+    ]
+
+
 def test_parse_nuget_pins_prefers_lockfile_over_project_files(tmp_path):
     from aletheore.vulnerabilities import _parse_nuget_pins
 
@@ -1605,6 +1680,26 @@ def test_parse_gradle_pins_covers_root_and_included_subprojects(tmp_path):
 
     names = {p[0] for p in pins}
     assert names == {"com.example:root-dep", "com.example:app-dep", "com.example:data-dep"}
+
+
+@pytest.mark.parametrize(
+    "settings_name, settings",
+    [
+        ("settings.gradle", "include ':app', ':core:data'\n"),
+        ("settings.gradle", "include ':app',\n        ':core:data'\n"),
+        ("settings.gradle", "include 'app'\ninclude \"core:data\"\nincludeBuild 'tools'\n"),
+        ("settings.gradle.kts", 'include(":app", ":core:data")\n'),
+    ],
+)
+def test_parse_gradle_pins_reads_every_project_an_include_names(tmp_path, settings_name, settings):
+    from aletheore.vulnerabilities import _parse_gradle_pins
+
+    (tmp_path / settings_name).write_text(settings)
+    for project, coordinate in (("app", "g:a:1.0"), ("core/data", "g:b:2.0"), ("tools", "g:c:3.0")):
+        (tmp_path / project).mkdir(parents=True)
+        (tmp_path / project / "build.gradle").write_text(f"dependencies {{ implementation '{coordinate}' }}\n")
+
+    assert _parse_gradle_pins(tmp_path) == [("g:a", "1.0", "Maven"), ("g:b", "2.0", "Maven")]
 
 
 def test_parse_gradle_pins_empty_when_no_gradle_files(tmp_path):
