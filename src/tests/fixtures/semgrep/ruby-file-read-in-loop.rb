@@ -11,3 +11,27 @@ contents = File.read(path)
 matches.each do |match|
   process(contents, match)
 end
+
+paths.each { |path|
+  File.read(path) # ruleid: ruby-file-read-in-loop
+}
+
+paths.each { File.open(path).read } # ruleid: ruby-file-read-in-loop
+
+while pending
+  File.read(next_path) # ruleid: ruby-file-read-in-loop
+end
+
+for path in paths
+  File.binread(path) # ruleid: ruby-file-read-in-loop
+end
+
+3.times do |index|
+  File.read(paths[index]) # ruleid: ruby-file-read-in-loop
+end
+
+paths.map { |path| require_relative(path) } # ruleid: ruby-file-read-in-loop
+
+while pending
+  process(contents)
+end

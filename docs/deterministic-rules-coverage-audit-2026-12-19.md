@@ -5602,3 +5602,13 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   regression fixture where deeply nested decoded data is walked after parsing.
 - The full deterministic Semgrep fixture scan passed (**1 passed, 29.97s**),
   including the safe controls. Ruff and `git diff --check` passed.
+
+### Cover Ruby file reads across common loop forms (2026-12-23)
+
+- The Ruby file-read-in-loop hint now recognizes brace-form `each`, `while`,
+  `for`, `times`, `map`, and `loop` blocks, as well as `File.open(...).read`
+  without parentheses. Added fixture cases for each form and a loop with no
+  file read as a safe control.
+- The full deterministic Semgrep fixture scan passed (**1 passed, 29.58s**),
+  with all expected findings and no safe-control hits. Ruff and
+  `git diff --check` passed.
