@@ -5047,3 +5047,16 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   index evidence at the end. The schema index scanner suite passed (**53
   passed**); Ruff and `git diff --check` passed. These cases target the former
   SQL/ORM source boundaries, not all database dialect semantics.
+
+### Remove parser-cap hint source byte budgets (2026-12-23)
+
+- The sibling parser-cap hint scanner stopped after 2 MiB per file and 32 MiB
+  total. Removed those byte budgets while keeping the visible 5,000-file cap.
+- Added a >2 MiB Python source with the uncapped sibling parser after the old
+  boundary. The parser-cap scanner suite passed (**16 passed**); the new
+  large-source regression passed separately as well. Schema-index and
+  migration-safety suites passed (**53** and **12 passed**, respectively) in
+  their focused runs. Ruff and `git diff --check` passed. The initial combined
+  run used an earlier 100,000-line fixture and has not returned yet; no result
+  from that run is counted as passing evidence. The smaller one-line padding
+  fixture avoids that excessive parser workload.

@@ -64,3 +64,20 @@ def test_fully_capped_siblings_are_clean(tmp_path):
     )
 
     assert find_sibling_parser_cap_gaps(tmp_path)["findings"] == []
+
+
+def test_parser_cap_scan_includes_source_beyond_previous_two_megabyte_limit(tmp_path):
+    source = tmp_path / "parser.py"
+    source.write_text(
+        "def parse_json(data, depth=0):\n    if depth >= MAX_DEPTH: return None\n"
+        + "# " + ("large parser source padding " * 100_000) + "\n"
+        + "def parse_yaml(data):\n    return yaml.safe_load(data)\n",
+        encoding="utf-8",
+    )
+    assert source.stat().st_size > 2 * 1024 * 1024
+
+    result = find_sibling_parser_cap_gaps(tmp_path)
+
+    assert len(result["findings"]) == 1
+    assert "parse_yaml" in result["findings"][0]["message"].lower()
+    assert result["tools_skipped"] == []
