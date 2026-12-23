@@ -9,8 +9,10 @@ from typing import Callable, Iterator
 
 from tree_sitter import Node
 
-from .cut import one_line
+from .cut import digest, one_line
+from .forms import loose
 from .model import ErrorFact, Raise
+from .redact import redact_text
 from .spec import LanguageSpec
 
 DISCARDED = "discarded"        # Go: a result nobody looks at. `resolve.py` keeps it only when the function called returns an error
@@ -139,7 +141,8 @@ def _what_becomes(node: Node, body: Node | None, spec: LanguageSpec, src: bytes,
         if expr.type in _NAMES and _text(expr, src) in header:
             again = True                                          # `throw e`
             continue
-        return "translated", raise_of(n, spec, src).exc_type
+        fact = raise_of(n, spec, src)
+        return "translated", fact.exc_type if len(fact.exc_type) < 80 else f"{fact.exc_type}\n{fact.sha}"        # it was cut
     if again:
         return "rethrown", ""
     statements = _statements(body)
@@ -287,9 +290,9 @@ def _other(node: Node, spec: LanguageSpec, src: bytes, kind_of: KindOf, raise_of
 def errors_of(node: Node, spec: LanguageSpec, src: bytes, kind_of: KindOf, raise_of: RaiseOf) -> Iterator[ErrorFact]:
     found = [_catch(node, spec, src, kind_of, raise_of)] if node.type in HANDLER_NODES else _other(node, spec, src, kind_of, raise_of)
     for kind, how, to in found:
-        yield ErrorFact(node.start_point[0] + 1, kind[:120], how, to[:120])
+        yield ErrorFact(node.start_point[0] + 1, kind[:120], how, to.split("\n")[0][:120], digest(redact_text(f"{loose(kind)}\n{loose(to)}")))
 
 
 def raised(node: Node, fact: Raise, spec: LanguageSpec) -> ErrorFact | None:
     """The raise as an error fact, unless a catch around it already says what it does."""
-    return None if _in_catch(node, spec) else ErrorFact(fact.line, fact.exc_type, "raised")
+    return None if _in_catch(node, spec) else ErrorFact(fact.line, fact.exc_type, "raised", sha=fact.sha)

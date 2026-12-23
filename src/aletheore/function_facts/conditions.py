@@ -11,6 +11,7 @@ from typing import Iterator
 from tree_sitter import Node
 
 from .cut import HASHED, digest, one_line
+from .forms import COMMENTS, Forms
 from .model import Condition, FieldAccess
 from .redact import redact_text
 from .settings import _ASSIGN, _LISTS, _WRAPPERS, _field
@@ -42,88 +43,11 @@ _KEYED = frozenset({"subscript", "subscript_expression", "array_access", "index_
 _DELETE = frozenset({"delete_statement", "unset_statement", "delete_expression"})
 ACCESS_NODES = _KEYED | _DELETE | {"unary_expression", "conditional_access_expression", "call_expression"}
 
-_COMMENTS = frozenset({"comment", "line_comment", "block_comment", "multiline_comment"})
-_STRINGS = frozenset({
-    "string", "string_literal", "template_string", "interpreted_string_literal", "raw_string_literal", "encapsed_string", "line_string_literal", "multi_line_string_literal",
-    "verbatim_string_literal", "interpolated_string_expression",
-})
-_OPEN, _CLOSE = "([{", ")]}"
+_COMMENTS = COMMENTS
 _PLAIN_NAMES = frozenset({"identifier", "variable_name"})
 
-Token = tuple[str, int, int]
-
-
-def _string(raw: str) -> str:
-    """A string as written, except that `'a'` is `"a"` when the quotes cannot change what it holds."""
-    inner = raw[1:-1]
-    return f'"{inner}"' if len(raw) > 1 and raw[0] == raw[-1] == "'" and not any(c in inner for c in "\\$#`\"'") else raw
-
-
-def _tokens(node: Node, src: bytes, start: int, end: int, spec: LanguageSpec | None) -> list[Token]:
-    """The code between two offsets inside `node` as its smallest pieces, without comments and line breaks."""
-    out: list[Token] = []
-
-    def add(s: int, e: int) -> None:
-        s, e = max(s, start), min(e, end)
-        text = one_line(src[s:e]) if s < e else ""
-        if text and not (text == "\\" and b"\n" in src[s:e + 2]):        # a line continuation is a line break
-            out.append((text, s, e))
-
-    stack: list[Node | tuple[int, int]] = [node]
-    while stack:
-        cur = stack.pop()
-        if isinstance(cur, tuple):
-            add(*cur)
-            continue
-        if cur.end_byte <= start or cur.start_byte >= end or cur.type in _COMMENTS:
-            continue
-        if cur.type in _STRINGS:
-            out.append((_string(src[cur.start_byte:cur.end_byte].decode("utf-8", errors="replace")), cur.start_byte, cur.end_byte))
-            continue
-        kids = cur.children
-        if not kids:
-            add(cur.start_byte, cur.end_byte)
-            continue
-        body = cur.child_by_field_name("body") if spec is not None and cur.type in spec.function_nodes else None
-        single = cur.type in ("tuple", "tuple_expression") and len(cur.named_children) == 1
-        parts: list[Node | tuple[int, int]] = []
-        at = cur.start_byte
-        for kid in kids:
-            if kid.start_byte > at:
-                parts.append((at, kid.start_byte))          # text that the grammar gives no node: usually only spaces
-            if body is None or kid != body:                 # a function written here has facts of its own
-                parts.append(kid)
-            at = max(at, kid.end_byte)
-        parts.append((at, cur.end_byte))
-        if single:
-            out.append(("tuple", cur.start_byte, cur.start_byte))       # `(1,)` is not `(1)`
-        stack.extend(reversed(parts))
-    return out
-
-
-def _trim(tokens: list[Token]) -> list[Token]:
-    """Without the brackets around the whole, and the punctuation that ends a statement."""
-    while tokens and tokens[-1][0] in (";", ":"):
-        tokens = tokens[:-1]
-    while len(tokens) > 2 and tokens[0][0] == "(" and tokens[-1][0] == ")":
-        depth = 0
-        for i, (text, _, _) in enumerate(tokens):
-            depth += (text == "(") - (text == ")")
-            if depth == 0:
-                break
-        if i != len(tokens) - 1:
-            break
-        tokens = tokens[1:-1]
-    return tokens
-
-
-def _join(tokens: list[Token]) -> str:
-    texts = [t for t, _, _ in tokens]
-    return " ".join(t for i, t in enumerate(texts) if not (t == "," and i + 1 < len(texts) and texts[i + 1] in _CLOSE))
-
-
 def normal_form(node: Node, src: bytes, spec: LanguageSpec | None = None) -> str:
-    return _join(_trim(_tokens(node, src, node.start_byte, node.end_byte, spec)))
+    return Forms(node, src, spec).condition((node.start_byte, node.end_byte), False)[1]
 
 
 def _between(node: Node) -> tuple[int, int] | None:
@@ -203,23 +127,23 @@ def _span(node: Node, src: bytes) -> tuple[int, int, str, bool] | None:
     return (only.start_byte, only.end_byte, form, False) if only is not None else None
 
 
-def condition_of(node: Node, spec: LanguageSpec, src: bytes, exits: bool) -> Condition | None:
+def condition_of(node: Node, spec: LanguageSpec, src: bytes, exits: bool, forms: Forms) -> Condition | None:
     span = _span(node, src)
     if span is None:
         return None
     start, end, form, negated = span
-    tokens = _tokens(node, src, start, end, spec)
-    if form == "case" and tokens and tokens[0][0] in ("case", "when", "in"):
-        tokens = tokens[1:]
-    tokens = _trim(tokens)
-    if not tokens:
+    text, normal = forms.condition((start, end), form == "case")
+    if not normal:
         return None
-    text, normal = one_line(src[tokens[0][1]:tokens[-1][2]]), _join(tokens)
     if negated:
         text, normal = f"not ({text})", f"not ({normal})"
     text, normal = redact_text(text[:HASHED]), redact_text(normal[:HASHED])
-    sha = digest(normal) if max(len(text), len(normal)) > TEXT_CAP else ""
-    return Condition(node.start_point[0] + 1, _cut(text), _cut(normal), form, exits, sha)
+    return Condition(node.start_point[0] + 1, _cut(text), _cut(normal), form, exits, digest(normal))
+
+
+def condition_sha(node: Node, src: bytes, forms: Forms) -> str:
+    span = _span(node, src)
+    return forms.sha(forms.condition(span[:2], span[2] == "case")[1]) if span is not None else ""
 
 
 def _cut(text: str) -> str:
@@ -251,12 +175,12 @@ def _deleted(node: Node) -> list[Node]:
     return [k for k in kids if node.type == "delete_expression" or k.type not in _PLAIN_NAMES]      # `del x` only ends a name
 
 
-def accesses_of(node: Node, src: bytes, taken: set[int]) -> Iterator[FieldAccess]:
+def accesses_of(node: Node, src: bytes, taken: set[int], forms: Forms) -> Iterator[FieldAccess]:
     """Reads by key and deletes. `taken` holds the ids of nodes already recorded as deleted."""
     line = node.start_point[0] + 1
 
     def access(n: Node, mode: str) -> FieldAccess:
-        return FieldAccess(line, _cut(redact_text(one_line(src[n.start_byte:n.end_byte])[:HASHED])), mode)
+        return FieldAccess(line, _cut(redact_text(one_line(src[n.start_byte:n.end_byte])[:HASHED])), mode, forms.sha(n))
 
     if node.type in _DELETE or node.type == "unary_expression":
         for target in _deleted(node):

@@ -9,9 +9,10 @@ from typing import Callable, Iterator
 
 from tree_sitter import Node
 
-from .cut import one_line, text_and_sha
+from .cut import HASHED, digest, one_line, shown
+from .forms import Forms, loose
 from .model import Setting
-from .redact import names_credential, redact_args, redact_value
+from .redact import names_credential, redact_args, redact_text, redact_value
 from .spec import LanguageSpec
 
 VALUE_CAP = 160
@@ -55,7 +56,7 @@ def _field(node: Node, *names: str) -> Node | None:
 
 
 def _short(node: Node, src: bytes) -> str:
-    return one_line(src[node.start_byte:node.end_byte])[:_KEY_CAP]
+    return one_line(src[node.start_byte:node.end_byte])
 
 
 def _key(node: Node, src: bytes) -> str:
@@ -84,12 +85,15 @@ def _place(node: Node, src: bytes) -> tuple[str, str, str]:
     text = one_line(src[node.start_byte:node.end_byte])
     keyed = _KEYED.fullmatch(text) if text.endswith("]") else None
     if keyed:
-        return keyed.group(1)[:_KEY_CAP], keyed.group(2).strip("\"'`").lstrip(":")[:_KEY_CAP], "assign"
+        return keyed.group(1), keyed.group(2).strip("\"'`").lstrip(":"), "assign"
     if node.type in _MEMBERS and len(node.named_children) > 1:
         last = node.named_children[-1]
         owner = one_line(src[node.start_byte:last.start_byte]).rstrip(" .->?!:")
-        return owner[:_KEY_CAP], _short(last, src).lstrip(".?"), "assign"
-    return "", text[:_KEY_CAP], "assign"
+        return owner, _short(last, src).lstrip(".?"), "assign"
+    return "", text, "assign"
+
+
+_CHAIN = re.compile(r"(?s)^.*\)")         # the calls a target is reached through are recorded on their own
 
 
 def _each(node: Node) -> list[Node]:
@@ -171,7 +175,9 @@ def _owner(node: Node, spec: LanguageSpec, src: bytes, top: Node, call_parts: Ca
             break
         if cur.type in spec.call_nodes:
             parts = call_parts(cur, spec, src)
-            return (parts[0].removeprefix("new ")[:_KEY_CAP] if parts else ""), around
+            if parts and len(parts[0]) >= _KEY_CAP and parts[2] is not None and b")" in (chain := src[cur.start_byte:parts[2].start_byte]):
+                return "(…)" + one_line(chain[chain.rfind(b")") + 1:]), around         # a long chain is told by its last call
+            return (parts[0].removeprefix("new ") if parts else ""), around
         named = cur.child_by_field_name("type") or (cur.child_by_field_name("name") if cur.type == "struct_expression" else None)
         if cur.type in _CONTAINERS and named is not None:
             return _short(named, src), around
@@ -223,22 +229,26 @@ def sets_something(node: Node) -> bool:
     return node.type not in ("declaration", "infix_expression", "unary_expression", "prefix_unary_expression", "postfix_unary_expression", "postfix_expression")
 
 
-def collect_settings(node: Node, spec: LanguageSpec, src: bytes, top: Node, call_parts: CallParts) -> list[Setting]:
+def collect_settings(node: Node, spec: LanguageSpec, src: bytes, top: Node, call_parts: CallParts, forms: Forms) -> list[Setting]:
     line = node.start_point[0] + 1
     out: list[Setting] = []
+
+    def put(at: int, target: str, key: str, text: str, form: str, op: str, value: Node | None, hide: Callable[[str], str]) -> None:
+        name = redact_text(f"{_CHAIN.sub("()", loose(target))}\n{loose(key)}\n{op}")
+        out.append(Setting(at, target[:_KEY_CAP], key[:_KEY_CAP], text, form, digest(name + "\n" + hide(forms.text(value)[:HASHED])) if value is not None else digest(name)))
 
     def add(target: str, key: str, value: Node, form: str, op: str = "") -> None:
         if value.type in ("argument_list", "initializer_list") and node.type == "init_declarator":      # C++: `Type name(args)`
             kind = _field(node.parent, "type") if node.parent is not None else None
             made = _short(kind, src) if kind is not None else ""
-            raw, sha = text_and_sha(value, spec, src, VALUE_CAP, lambda t: redact_value(key, redact_args(made, t)))
-            text = redact_value(key, redact_args(made, raw))
+            hide = lambda t: redact_value(key, redact_args(made, t))  # noqa: E731
+            text = hide(shown(value, spec, src, VALUE_CAP, hide))
             if value.type == "argument_list" and len(value.named_children) == 1:
                 text = text[1:-1].strip() if text.endswith(")") else text
-            out.append(Setting(line, made, key, text, form, sha))
+            put(line, made, key, text, form, "", value, hide)
             return
-        text, sha = text_and_sha(value, spec, src, VALUE_CAP, lambda t: redact_value(key, t))
-        out.append(Setting(value.start_point[0] + 1 if form == "option" else line, target, key, f"{op} {text}" if op else text, form, sha))
+        text = shown(value, spec, src, VALUE_CAP, lambda t: redact_value(key, t))
+        put(value.start_point[0] + 1 if form == "option" else line, target, key, f"{op} {text}" if op else text, form, op, value, lambda t: redact_value(key, t))
 
     if node.type == "declaration":
         # C++: `std::thread t(work);` reads as the declaration of a function `t`; inside a function body it builds an object
@@ -247,8 +257,8 @@ def collect_settings(node: Node, spec: LanguageSpec, src: bytes, top: Node, call
             kind, args = _short(node.child_by_field_name("type"), src), made.child_by_field_name("parameters")
             if args is not None and args.named_children:
                 key = _short(made.child_by_field_name("declarator"), src)
-                text, sha = text_and_sha(args, spec, src, VALUE_CAP, lambda t: redact_value(key, redact_args(kind, t)))
-                out.append(Setting(line, kind, key, redact_args(kind, text), "local", sha))
+                hide = lambda t: redact_value(key, redact_args(kind, t))  # noqa: E731
+                put(line, kind, key, hide(shown(args, spec, src, VALUE_CAP, hide)), "local", "", args, hide)
         return out
     if _is_pair(node):
         pairs = list(_pairs(node, src))
@@ -265,7 +275,7 @@ def collect_settings(node: Node, spec: LanguageSpec, src: bytes, top: Node, call
         return out
     for (target, key, form), value, op in _written(node, src):
         if value is None:
-            out.append(Setting(line, target, key, op, form))
+            put(line, target, key, op, form, op, None, redact_text)
             continue
         inner = _unwrap(value)
         built = node.type == "init_declarator" and value.type == "initializer_list" and not any(c.type == "=" for c in node.children)       # C++: `Client c{1}`

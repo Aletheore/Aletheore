@@ -46,7 +46,8 @@ def test_assignment_and_option_give_the_same_key_and_value(path, assign, option,
 
 
 def test_a_java_field_assignment_is_a_setting():
-    assert _settings("A.java", "client.timeout = 30;") == [Setting(1, "client", "timeout", "30", "assign")]
+    (got,) = _settings("A.java", "client.timeout = 30;")
+    assert got == Setting(1, "client", "timeout", "30", "assign", got.sha)
 
 
 @pytest.mark.parametrize("path,code", [("a.cs", "Make(timeout: 30);"), ("a.php", "make(timeout: 30);"), ("a.swift", 'let x = ["timeout": 30]'), ("a.kt", 'val x = mapOf("timeout" to 30)')])
@@ -77,10 +78,9 @@ def test_several_updates_and_keyed_assignments(path, code, expected):
     assert [(s.key, s.value) for s in _settings(path, code)] == expected
 
 
-def test_a_change_past_the_cut_changes_the_hash_only():
+def test_a_change_past_the_cut_changes_the_hash():
     a, b = (_fn("a.py", f'f("{"x" * 300}{end}")').calls[0] for end in "ab")
     assert a.args_text == b.args_text and a.sha != b.sha and len(a.sha) == 16
-    assert _fn("a.py", 'f("short")').calls[0].sha == ""
 
 
 @pytest.mark.parametrize("code", ["x = '{}'", "return g('{}')", "if a == '{}':\n        return 1"])

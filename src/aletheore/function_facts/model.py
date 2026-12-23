@@ -1,7 +1,7 @@
 """Fact records. All frozen, so a stored fact and a freshly extracted one compare equal."""
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 
 FLAGS = frozenset({"truncated", "partial_parse", "unresolved_calls", "dynamic"})
 
@@ -14,6 +14,7 @@ MODULE = "<module>"        # the qualified name of a file's code outside every f
 class Context:
     kind: str          # "if" | "else" | "case" | "loop" | "transaction" | "lock" | "cleanup" | "try" | "catch" | "spawn"
     text: str = ""
+    sha: str = ""      # hash of the whole (redacted) text without its formatting: see `compared`
 
 
 @dataclass(frozen=True)
@@ -26,7 +27,7 @@ class Call:
     confidence: str = "unresolved"  # "resolved" | "inferred" | "unresolved" | "external"
     col: int = 0                    # 0-based column of the callee name, to match call-edge rows
     when: str = ""                  # the nearest enclosing branch the call sits in: `if x != null`, `else of if x != null`
-    sha: str = ""                   # hash of the whole (redacted) argument text, only when `args_text` was cut
+    sha: str = ""                   # as on Context, over the callee and the arguments. A call that the callee is reached through has its own
     context: tuple[Context, ...] = ()   # everything around the call, outermost first
     mode: str = ""                  # "awaited" | "spawned" | "deferred" | "detached" (async, and nobody waits for it)
 
@@ -37,7 +38,7 @@ class Guard:
     condition: str
     action: str
     action_line: int
-    sha: str = ""                   # as on Call, over the condition and the action
+    sha: str = ""                   # as on Context, over the condition and the action
 
 
 @dataclass(frozen=True)
@@ -45,7 +46,7 @@ class Ret:
     line: int
     text: str
     status: str | None = None
-    sha: str = ""                   # as on Call
+    sha: str = ""                   # as on Context
 
 
 @dataclass(frozen=True)
@@ -54,6 +55,7 @@ class Raise:
     exc_type: str
     message: str | None = None
     status: str | None = None
+    sha: str = ""                   # as on Context, over the whole statement
 
 
 @dataclass(frozen=True)
@@ -61,6 +63,7 @@ class FieldAccess:
     line: int
     target: str
     mode: str  # "read" | "write" for a field of `self`; "key_read" (`d["k"]`) | "delete" in `accesses`
+    sha: str = ""      # as on Context
 
 
 @dataclass(frozen=True)
@@ -71,17 +74,17 @@ class Setting:
     key: str           # "timeout"; dotted for nested options: "retry.max"
     value: str         # as written; "+= n" and "++" for an update
     form: str          # "assign" | "option" | "local"
-    sha: str = ""      # as on Call
+    sha: str = ""      # as on Context, over what is set and the value
 
 
 @dataclass(frozen=True)
 class Condition:
     line: int
     text: str
-    normal: str        # the same with its formatting removed: what two versions are compared by
+    normal: str        # the same with its formatting removed
     form: str          # "if" | "ternary" | "loop" | "switch" (what is matched on) | "case"
     exits: bool        # the branch leaves the function or the loop
-    sha: str = ""      # as on Call, over the normal form
+    sha: str = ""      # as on Context
 
 
 @dataclass(frozen=True)
@@ -90,6 +93,7 @@ class ErrorFact:
     type: str          # as written; "" when the code does not name one
     how: str           # "raised" | "returned" | "swallowed" | "translated" | "rethrown" | "retried" | "handled"
     to: str = ""       # for "translated": the error it becomes
+    sha: str = ""      # as on Context, over the type and what it becomes
 
 
 @dataclass(frozen=True)
@@ -113,6 +117,8 @@ class FunctionFacts:
     accesses: tuple[FieldAccess, ...] = ()
     errors: tuple[ErrorFact, ...] = ()
     is_async: bool = False
+    signature_sha: str = ""                     # as on Context
+    decorators_sha: str = ""
 
 
 @dataclass(frozen=True)
@@ -166,6 +172,21 @@ def gaps(fn: FunctionFacts) -> tuple[str, ...]:
     return tuple(sorted(set(fn.flags) & FLAGS))
 
 
+_AS_WRITTEN = frozenset(("line", "col", "action_line", "text", "normal", "callee_text", "args_text", "when", "condition", "action", "exc_type", "message", "target", "key", "value", "type", "to"))
+
+
+def compared(fn: FunctionFacts) -> dict[str, tuple]:
+    """What two versions of a function are compared by: for each kind of fact, everything but its line and its text as written. Text
+    is cut and keeps its formatting; its hash covers all of it and does not, so a formatter changes nothing here."""
+    def of(fact) -> tuple:
+        names = [f.name for f in fields(fact) if f.name not in _AS_WRITTEN]
+        return tuple(tuple(map(of, getattr(fact, n))) if n == "context" else getattr(fact, n) for n in names)
+
+    kinds = ("calls", "guards", "returns", "raises", "fields", "settings", "conditions", "accesses", "errors")
+    return {"signature": (fn.signature_sha, fn.is_async), "decorators": (fn.decorators_sha,), "flags": fn.flags, "omitted": fn.omitted,
+            **{kind: tuple(of(x) for x in getattr(fn, kind)) for kind in kinds}}
+
+
 def file_to_dict(f: FileFacts) -> dict:
     return asdict(f)
 
@@ -182,6 +203,7 @@ def file_from_dict(d: dict) -> FileFacts:
             settings=tuple(Setting(**s) for s in fd.get("settings", ())),
             conditions=tuple(Condition(**c) for c in fd.get("conditions", ())), accesses=tuple(FieldAccess(**a) for a in fd.get("accesses", ())),
             errors=tuple(ErrorFact(**e) for e in fd.get("errors", ())), is_async=bool(fd.get("is_async", False)),
+            signature_sha=fd.get("signature_sha", ""), decorators_sha=fd.get("decorators_sha", ""),
         ))
     types = tuple(
         TypeFacts(

@@ -8,9 +8,10 @@ import re
 
 from tree_sitter import Node
 
-from .conditions import CASE_NODES, LOOP_NODES, TERNARY_NODES, label_text, loop_text
-from .cut import one_line
+from .conditions import CASE_NODES, LOOP_NODES, TERNARY_NODES, condition_sha, label_text, loop_text
+from .cut import digest, one_line
 from .errors import HANDLER_NODES, caught
+from .forms import COMMENTS, Forms, loose
 from .model import Context
 from .redact import redact_text
 from .spec import LanguageSpec
@@ -63,8 +64,8 @@ _ASYNC = {
     "swift": re.compile(r"\)\s*(?:re)?async\b"),
 }
 
-# (kind, text, comes from an `if`)
-_Entry = tuple[str, str, bool]
+# (kind, text, comes from an `if`, hash of the whole text without its formatting)
+_Entry = tuple[str, str, bool, str]
 
 
 def is_async(signature: str, language: str) -> bool:
@@ -82,9 +83,10 @@ def is_async(signature: str, language: str) -> bool:
     return pattern.search(signature) is not None
 
 
-def _short(text: str) -> str:
-    text = redact_text(text)
-    return text if len(text) <= _CAP else text[: _CAP - 1] + "…"
+def _entry(kind: str, text: str, sha: str = "", branch: bool = False) -> _Entry:
+    shown = redact_text(text)
+    sha = sha or (digest(redact_text(loose(text))) if text else "")
+    return kind, shown if len(shown) <= _CAP else shown[: _CAP - 1] + "…", branch, sha
 
 
 def _within(child: Node, node: Node | None) -> bool:
@@ -139,31 +141,33 @@ def _targets(node: Node, src: bytes) -> list[_Entry]:
     """What `with`, `using`, `synchronized` and `lock` hold for their block."""
     if node.type == "synchronized_statement" or node.type == "lock_statement":
         held = node.named_children[0]
-        return [("lock", _short(one_line(src[held.start_byte:held.end_byte]).strip("()")), False)]
+        return [_entry("lock", one_line(src[held.start_byte:held.end_byte]).strip("()"))]
     if node.type == "using_statement":
         head = one_line(src[node.start_byte:node.named_children[-1].start_byte])
-        return [("transaction", _short(head[head.find("(") + 1:].rstrip().removesuffix(")").rstrip()), False)] if re.search(r"BeginTransaction|TransactionScope", head) else []
+        return [_entry("transaction", head[head.find("(") + 1:].rstrip().removesuffix(")").rstrip())] if re.search(r"BeginTransaction|TransactionScope", head) else []
     clause = next((c for c in node.named_children if c.type == "with_clause"), None)
     out: list[_Entry] = []
     for item in clause.named_children if clause is not None else ():
-        text = re.sub(r"\s+as\s+[\w.(), ]+$", "", one_line(src[item.start_byte:item.end_byte]).strip())
+        while item.type in ("with_item", "as_pattern", "parenthesized_expression") and (inner := next((c for c in item.named_children if c.type not in COMMENTS), None)) is not None:
+            item = inner
+        text = one_line(src[item.start_byte:item.end_byte])
         kind = _classify(text)
         if kind in ("transaction", "lock"):
-            out.append((kind, _short(text), False))
+            out.append(_entry(kind, text))
     return out
 
 
 def _spans(block: Node, language: str, src: bytes) -> list[tuple[int, int, _Entry]]:
     """The parts of a block that run under a lock or transaction taken by a statement in it."""
     kids = block.named_children
-    texts = [re.sub(r"\s+(?=\.|->)", "", one_line(src[k.start_byte:min(k.end_byte, k.start_byte + 400)])) for k in kids]
+    texts = [re.sub(r"\s+(?=\.|->)", "", one_line(src[k.start_byte:min(k.end_byte, k.start_byte + 2_000)]))[:400] for k in kids]
     out = []
     for i, (kid, text) in enumerate(zip(kids, texts)):
         if kid.type in _BLOCKS:
             continue                              # what an inner block takes, it gives back
         raii = next((kind for pattern, kind in _RAII.get(language, ()) if pattern.search(text)), None)
         if raii is not None:
-            out.append((kid.end_byte, block.end_byte, (raii, _short(text.rstrip(";")), False)))
+            out.append((kid.end_byte, block.end_byte, _entry(raii, text.rstrip(";"))))
             continue
         if kid.type.endswith(("_clause", "if_statement", "for_statement", "try_statement", "while_statement", "function_definition", "class_definition")):
             continue
@@ -178,12 +182,12 @@ def _spans(block: Node, language: str, src: bytes) -> list[tuple[int, int, _Entr
             if closes.search(whole) is None:
                 continue
             end = block.end_byte if later.type == "defer_statement" else later.start_byte if later.type == "expression_statement" else later.end_byte
-            out.append((kid.end_byte, end, (kind, _short(held.rstrip(".->:")), False)))
+            out.append((kid.end_byte, end, _entry(kind, held.rstrip(".->:"))))
             break
     return out
 
 
-def _branch(cur: Node, child: Node, spec: LanguageSpec, src: bytes) -> _Entry | None:
+def _branch(cur: Node, child: Node, spec: LanguageSpec, src: bytes, forms: Forms) -> _Entry | None:
     if child == cur.child_by_field_name("initializer"):
         return None                               # Go: `if err := g(); err != nil`: `g` runs whatever the condition says
     if spec.branch_parts is not None:
@@ -199,10 +203,9 @@ def _branch(cur: Node, child: Node, spec: LanguageSpec, src: bytes) -> _Entry | 
         if _within(child, cond):
             return None
         text = one_line(src[cond.start_byte:cond.end_byte])
-        text = redact_text(text if len(text) <= 120 else text[:119] + "…")        # before it is cut to what a card shows
     if text.startswith("(") and text.endswith(")"):
         text = text[1:-1].strip()
-    return "if" if _within(child, body) else "else", text[:90], True
+    return _entry("if" if _within(child, body) else "else", text, condition_sha(cur, src, forms), True)
 
 
 # the kinds of node `_own` has something to say about, besides a language's branches
@@ -210,11 +213,11 @@ _SPEAKS = frozenset().union(_BLOCKS, LOOP_NODES, CASE_NODES, TERNARY_NODES, _LOG
     "with_statement", "using_statement", "synchronized_statement", "lock_statement"))
 
 
-def _own(cur: Node, child: Node, spec: LanguageSpec, src: bytes, shared: dict) -> list[_Entry]:
+def _own(cur: Node, child: Node, spec: LanguageSpec, src: bytes, shared: dict, forms: Forms) -> list[_Entry]:
     """What `cur` says about when its child runs."""
     kind = cur.type
     if kind in spec.branch_nodes:
-        entry = _branch(cur, child, spec, src)
+        entry = _branch(cur, child, spec, src, forms)
         return [entry] if entry is not None else []
     if kind not in _SPEAKS:
         return []
@@ -229,35 +232,35 @@ def _own(cur: Node, child: Node, spec: LanguageSpec, src: bytes, shared: dict) -
     if kind in LOOP_NODES and not (kind == "do_statement" and spec.name == "swift"):       # Swift: `do { try ... } catch`
         body = cur.child_by_field_name("body") or next((c for c in reversed(cur.named_children) if c.type in _BLOCKS), None)
         if _within(child, body):
-            return [("loop", _short(loop_text(cur, src)), False)]
+            return [_entry("loop", loop_text(cur, src), condition_sha(cur, src, forms))]
     if kind in CASE_NODES:
         label, end = label_text(cur, src)
-        return [("case", _short(label), False)] if child.start_byte >= end else []
+        return [_entry("case", label, condition_sha(cur, src, forms))] if child.start_byte >= end else []
     if kind in TERNARY_NODES:
         kids = cur.named_children
         cond = cur.child_by_field_name("condition") or (kids[1] if len(kids) > 2 else None)
         if cond is None or child == cond:
             return []
         yes = kids[0] if cond == kids[1] else kids[1]
-        return [("if" if child == yes else "else", _short(one_line(src[cond.start_byte:cond.end_byte])), False)]
+        return [_entry("if" if child == yes else "else", one_line(src[cond.start_byte:cond.end_byte]), forms.sha(cond))]
     if kind in _LOGICAL:
         kids = cur.named_children
         op = next((k.type for k in cur.children if not k.is_named and k.type in ("&&", "||", "and", "or", "??", "?:")), None)
         if op is None or len(kids) < 2 or child == kids[0]:
             return []
-        return [("if" if op in ("&&", "and") else "else", _short(one_line(src[kids[0].start_byte:kids[0].end_byte])), False)]
+        return [_entry("if" if op in ("&&", "and") else "else", one_line(src[kids[0].start_byte:kids[0].end_byte]), forms.sha(kids[0]))]
     if kind in _COMPREHENSIONS and child == cur.named_children[0]:
         over = next((c for c in cur.named_children if c.type == "for_in_clause"), None)
-        return [("loop", _short(one_line(src[over.start_byte:over.end_byte]).removeprefix("for ")), False)] if over is not None else []
+        return [_entry("loop", one_line(src[over.start_byte:over.end_byte]).removeprefix("for "), forms.sha(over))] if over is not None else []
     if kind in ("with_statement", "using_statement", "synchronized_statement", "lock_statement") and child == cur.named_children[-1]:
         return out + _targets(cur, src)
     if kind in _CLEANUP:
-        return out + [("cleanup", "", False)]
+        return out + [_entry("cleanup", "")]
     if kind in HANDLER_NODES:
-        return out + [("catch", _short(caught(cur, child, src)), False)] if child.type in _BLOCKS or child.type == "then" else out
+        return out + [_entry("catch", caught(cur, child, src))] if child.type in _BLOCKS or child.type == "then" else out
     if kind in _TRY and child.type not in HANDLER_NODES and child.type not in _CLEANUP and child.type != "else" and (child.type in _BLOCKS or spec.name == "ruby"):
         if any(c.type in HANDLER_NODES or c.type in _CLEANUP for c in cur.named_children):
-            return out + [("try", "", False)]
+            return out + [_entry("try", "")]
     return out
 
 
@@ -265,7 +268,7 @@ def _is_literal(node: Node, spec: LanguageSpec) -> bool:
     return node.type in _LITERALS or (node.type == "block" and spec.name == "ruby")
 
 
-def call_context(node: Node, spec: LanguageSpec, src: bytes, top: Node, shared: dict) -> tuple[tuple[Context, ...], str]:
+def call_context(node: Node, spec: LanguageSpec, src: bytes, top: Node, shared: dict, forms: Forms) -> tuple[tuple[Context, ...], str]:
     """(everything around the call, the nearest `if` around it as cards show it). `shared` is one dict for each file."""
     memo: dict[int, tuple[_Entry, ...]] = shared.setdefault(("around", top.id), {})
     path: list[tuple[Node, list[_Entry]]] = []
@@ -279,7 +282,7 @@ def call_context(node: Node, spec: LanguageSpec, src: bytes, top: Node, shared: 
         own: list[_Entry] = []
         runner = _runner(cur, spec, src) if _is_literal(cur, spec) else None
         if runner is not None and runner[1]:
-            own.append((runner[1], _short(runner[2]), False))
+            own.append(_entry(runner[1], runner[2]))
         if cur == limit:
             if runner is None:
                 path.append((child, own))
@@ -289,14 +292,14 @@ def call_context(node: Node, spec: LanguageSpec, src: bytes, top: Node, shared: 
             path.append((child, own))
             break
         if runner is None:
-            own += _own(cur, child, spec, src, shared)
+            own += _own(cur, child, spec, src, shared, forms)
         path.append((child, own))
         child, cur = cur, cur.parent
     for n, own in reversed(path):
         chain = (*chain, *own)
         memo[n.id] = chain
-    when = next((f"if {t}" if k == "if" else f"else of if {t}" for k, t, branch in reversed(chain) if branch), "")
-    return tuple(Context(k, t) for k, t, _ in chain), when
+    when = next((f"if {t}" if k == "if" else f"else of if {t}" for k, t, branch, _ in reversed(chain) if branch), "")
+    return tuple(Context(k, t, sha) for k, t, _, sha in chain), when
 
 
 def call_mode(node: Node, spec: LanguageSpec, src: bytes) -> str:
