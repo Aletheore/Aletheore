@@ -110,6 +110,12 @@ def safe_compose(source: str | bytes | TextIO, *, Loader: type[yaml.SafeLoader] 
         loader.dispose()
 
 
+def safe_compose_file(path: str | Path, *, Loader: type[yaml.SafeLoader] = yaml.SafeLoader) -> Node | None:
+    """Compose one YAML file from a seekable stream without a full text copy."""
+    with Path(path).open("r", encoding="utf-8", errors="strict", newline=None) as source:
+        return safe_compose(source, Loader=Loader)
+
+
 def safe_load(source: str | bytes | TextIO, *, Loader: type[yaml.SafeLoader] = yaml.SafeLoader):
     """Load one safe YAML document within byte, depth, event and alias budgets."""
     root = safe_compose(source, Loader=Loader)

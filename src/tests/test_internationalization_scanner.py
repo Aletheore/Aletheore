@@ -162,7 +162,7 @@ def test_hint_is_registered_in_static_analysis_and_gets_a_content_fingerprint(tm
     assert result["findings"][0]["content_fingerprint"]
 
 
-def test_translation_scan_reads_source_beyond_previous_per_file_cap(tmp_path):
+def test_translation_scan_streams_source_beyond_previous_per_file_cap(tmp_path, monkeypatch):
     locales = tmp_path / "locales"
     locales.mkdir()
     (locales / "en.json").write_text('{"late.title":"Title"}', encoding="utf-8")
@@ -175,9 +175,30 @@ def test_translation_scan_reads_source_beyond_previous_per_file_cap(tmp_path):
     )
     assert source.stat().st_size > 256_000
 
+    def reject_whole_file_read(_path):
+        raise AssertionError("translation scanner must stream source instead of copying the full file")
+
+    monkeypatch.setattr(type(source), "read_text", reject_whole_file_read)
+
     result = check_internationalization(tmp_path)
 
     assert [finding["rule_id"] for finding in result["findings"]] == [
         "translation-key-missing-locale"
     ]
     assert result["tools_skipped"] == []
+
+
+def test_translation_scan_finds_lookup_across_stream_chunk_boundary(tmp_path):
+    locales = tmp_path / "locales"
+    locales.mkdir()
+    (locales / "en.json").write_text('{"late.title":"Title"}', encoding="utf-8")
+    (locales / "fr.json").write_text("{}", encoding="utf-8")
+    source = tmp_path / "app.js"
+    padding_length = 64 * 1024 - 20
+    source.write_text("x=1;" * (padding_length // 4) + 't("late.title");\n', encoding="utf-8")
+
+    findings = check_internationalization(tmp_path)["findings"]
+
+    assert len(findings) == 1
+    assert findings[0]["path"] == "app.js"
+    assert findings[0]["line"] == 1
