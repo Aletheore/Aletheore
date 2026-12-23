@@ -755,7 +755,7 @@ def _log_sink_tainted(function: dict, call, tainted: set[str]) -> bool:
         # syslog(priority, format, ...); the format itself is handled as CWE-134.
         return name == "syslog" and len(args) > 2 and any(
             _contains(arg, function["source"], tainted)
-            and not _c_cpp_header_log_sanitized(arg, function["source"], tainted)
+            and not _c_cpp_header_log_sanitized(arg, function["source"], tainted, function, call.start_byte)
             for arg in args[2:]
         )
     if name in {"fprintf", "vfprintf"}:
@@ -765,13 +765,13 @@ def _log_sink_tainted(function: dict, call, tainted: set[str]) -> bool:
         # tainted substitutions can inject line breaks into the log record.
         return name == "fprintf" and any(
             _contains(arg, function["source"], tainted)
-            and not _c_cpp_header_log_sanitized(arg, function["source"], tainted)
+            and not _c_cpp_header_log_sanitized(arg, function["source"], tainted, function, call.start_byte)
             for arg in args[2:]
         )
     return name == "fputs" and len(args) >= 2 and _text(
         function["source"], args[1]
     ).strip() in {"stderr", "::stderr"} and _contains(args[0], function["source"], tainted) and not _c_cpp_header_log_sanitized(
-        args[0], function["source"], tainted,
+        args[0], function["source"], tainted, function, call.start_byte,
     )
 
 
@@ -2199,7 +2199,7 @@ def _c_header_sink_tainted(function: dict, call, tainted: set[str]) -> bool:
         if value_index < len(args) - 1:
             value = args[value_index + 1]
             if _contains(value, function["source"], tainted) and not _c_cpp_header_log_sanitized(
-                value, function["source"], tainted,
+                value, function["source"], tainted, function, call.start_byte,
             ):
                 return True
         value_index += 1

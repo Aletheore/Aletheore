@@ -8036,15 +8036,22 @@ def test_c_cpp_graph_keeps_body_value_out_of_header_injection_category(tmp_path)
     assert not any(item["rule_id"] == "c-cpp-graph-header-injection" for item in findings)
 
 
+@pytest.mark.parametrize(
+    ("suffix", "language", "source"),
+    [
+        (".c", "c", 'getenv("QUERY_STRING")'),
+        (".cpp", "cpp", 'std::getenv("QUERY_STRING")'),
+    ],
+)
 def test_c_cpp_graph_follows_external_input_to_log_sink_and_cli_dataflow(
     tmp_path, suffix, language, source,
 ):
     repo = _c_repo(
         tmp_path,
         suffix,
-        '#include <stdlib.h>\\n#include <syslog.h>\\nvoid write_log(const char *); '
-        f'int main() {{ write_log({source}); return 0; }}\\n',
-        '#include <syslog.h>\\nvoid write_log(const char *value) { syslog(LOG_INFO, "user: %s", value); }\\n',
+        '#include <stdlib.h>\n#include <syslog.h>\nvoid write_log(const char *); '
+        f'int main() {{ write_log({source}); return 0; }}\n',
+        '#include <syslog.h>\nvoid write_log(const char *value) { syslog(LOG_INFO, "user: %s", value); }\n',
     )
 
     findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
@@ -9413,6 +9420,10 @@ def test_swift_native_header_log_flow_keeps_sanitized_or_unrelated_calls_quiet(t
     assert evidence["findings"] == []
 
 
+@pytest.mark.parametrize("sink", [
+    'tracing::info!("user {}", value);',
+    'logger.info(value);',
+])
 def test_rust_native_log_flow_is_mapped_to_cli_dataflow(tmp_path, sink):
     repo = _rust_repo(
         tmp_path,

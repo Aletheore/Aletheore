@@ -1336,6 +1336,7 @@ runtime_models:
     axum-parameters: ['\b(?:Query|Path|Form)\s*\(', '\b(?:query|path|form)\s*:\s*(?:Query|Path|Form)\b']
     path-sanitizers: [file_name]
     html-sanitizers: [html_escape::encode_text, ammonia::clean, v_htmlescape::escape]
+    header-log-sanitizers: [replace]
   kotlin:
     common: ['\b(?:call|request)\s*\.\s*(?:request\s*\.\s*)?(?:queryParameters|pathParameters|headers|receive)\b', '\bintent\s*\.\s*(?:getStringExtra|getIntExtra|getData)\s*\(']
     android: ['\bintent\s*\.\s*(?:getStringExtra|getIntExtra|getData)\s*\(']
