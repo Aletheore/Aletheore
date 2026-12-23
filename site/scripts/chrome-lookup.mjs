@@ -1,7 +1,6 @@
 // Shared Chrome/Chromium lookup for the site E2E scripts (#2136).
-// Previously copy-pasted into e2e-nav.mjs and e2e-frames.mjs, with
-// near-copies in e2e-companion.mjs and e2e-mobile-graph.mjs. Env
-// overrides (CHROME, CHROME_BIN, CHROME_PATH) win over platform defaults.
+// This is the exact logic previously copy-pasted into e2e-nav.mjs and
+// e2e-frames.mjs; e2e-companion.mjs and e2e-mobile-graph.mjs now use it too.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
@@ -17,12 +16,11 @@ export function chromeCandidates(env = process.env, platform = process.platform)
     ];
   }
   if (platform === "win32") {
-    const roots = [env.PROGRAMFILES, env["PROGRAMFILES(X86)"], env.LOCALAPPDATA].filter(
-      (value) => typeof value === "string" && value.trim().length > 0,
-    );
     return [
       ...fromEnv,
-      ...roots.map((root) => join(root, "Google", "Chrome", "Application", "chrome.exe")),
+      join(env.PROGRAMFILES ?? "C:/Program Files", "Google/Chrome/Application/chrome.exe"),
+      join(env["PROGRAMFILES(X86)"] ?? "C:/Program Files (x86)", "Google/Chrome/Application/chrome.exe"),
+      ...(env.LOCALAPPDATA ? [join(env.LOCALAPPDATA, "Google/Chrome/Application/chrome.exe")] : []),
     ];
   }
   return [...fromEnv, "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser"];
@@ -31,7 +29,7 @@ export function chromeCandidates(env = process.env, platform = process.platform)
 export function findChromeExecutable({ env = process.env, platform = process.platform, pathExists = existsSync } = {}) {
   const found = chromeCandidates(env, platform).find((candidate) => pathExists(candidate));
   if (!found) {
-    throw new Error("Chrome/Chromium executable not found. Set CHROME, CHROME_BIN, or CHROME_PATH.");
+    throw new Error("Could not find Chrome or Chromium; set CHROME, CHROME_BIN, or CHROME_PATH.");
   }
   return found;
 }
