@@ -4205,9 +4205,6 @@ def _csharp_name_uses(root: Node, source: bytes) -> dict[str, dict]:
     return uses
 
 
-_PROJECT_XML_MAX_BYTES = 2 * 1024 * 1024
-
-
 def _parse_project_xml(path: Path) -> ET.Element:
     """Root element of a project file (.csproj) read from a repository we did not write.
 
@@ -4216,10 +4213,7 @@ def _parse_project_xml(path: Path) -> ET.Element:
     is implausibly large, is refused (ValueError) and treated as having no references. Bandit's generic
     "parsing untrusted XML" warning is suppressed only at the parse itself, after those checks.
     """
-    try:
-        data = _read_source_bytes(path, _PROJECT_XML_MAX_BYTES)
-    except FileTooLargeError as exc:
-        raise ValueError("project file is too large") from exc
+    data = _read_source_bytes(path)
     head = data.lower()
     if b"<!doctype" in head or b"<!entity" in head:
         raise ValueError("project file declares a DOCTYPE or entity")

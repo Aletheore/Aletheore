@@ -5327,3 +5327,13 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   each source. Removed that cutoff and added a Django migration regression
   with the operation after 2 MB. The migration safety suite passed (**13
   passed**); Ruff and `git diff --check` passed.
+
+### Remove C# project and OpenAPI route document budgets (2026-12-23)
+
+- C# project graph extraction refused project files above 2 MB. Removed the
+  byte ceiling while retaining DOCTYPE/entity rejection; a >2 MB project
+  reference regression passes.
+- OpenAPI route extraction ignored documents above 4 MB. Removed the parser
+  byte ceiling and added a late route regression. The C# project, endpoint,
+  and OpenAPI suites passed (**190 passed**); Ruff and `git diff --check`
+  passed.

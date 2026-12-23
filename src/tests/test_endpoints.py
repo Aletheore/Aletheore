@@ -180,6 +180,16 @@ def test_map_api_endpoints_reads_route_after_former_source_limit(tmp_path):
     assert any(item["path"] == "/late" and item["handler"] == "late_route" for item in entries)
 
 
+def test_openapi_contract_route_parser_reads_documents_after_former_four_megabyte_limit():
+    from aletheore.contract_routes import parse_contract_document
+
+    text = "openapi: 3.0.0\n# " + ("x" * (4 * 1024 * 1024)) + "\npaths:\n  /late:\n    get: {}\n"
+
+    document = parse_contract_document(text, "openapi.yaml")
+
+    assert document["paths"]["/late"]["get"] == {}
+
+
 def test_map_api_endpoints_labels_quart_routes(tmp_path):
     (tmp_path / "app.py").write_text(
         'from quart import Quart\n'
