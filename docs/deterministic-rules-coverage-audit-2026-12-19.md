@@ -5221,3 +5221,12 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   in this large module; comparing the untouched branch version produces the
   same findings. Ruff with those baseline categories excluded and
   `git diff --check` passed.
+
+### Remove service catalog byte budgets (2026-12-23)
+
+- Backstage catalog scanning used 1 MB per-file and 10 MB aggregate budgets.
+  Removed both while retaining the 2,000-file and 10,000-entity limits; YAML
+  parsing still uses the shared event, depth, alias, and node budgets.
+- Added a >1 MB catalog file with its service entity after the old cutoff.
+  The contract-discovery suite passed (**4 passed**); Ruff and
+  `git diff --check` passed.

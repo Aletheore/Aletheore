@@ -3,11 +3,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from aletheore import safe_yaml
 from aletheore.scanner.graph import _iter_source_files, _rel
 
-MAX_CATALOG_FILES = 2_000   # the byte and entity caps below still bound the work; a 250-service monorepo has 250+ catalog files
-MAX_FILE_BYTES = 1_000_000
-MAX_TOTAL_BYTES = 10_000_000
+MAX_CATALOG_FILES = 2_000
 MAX_ENTITIES = 10_000
 _KINDS = {"component", "api", "system", "domain", "resource"}
 
@@ -29,8 +28,8 @@ def normalize_entity_ref(value: str, default_kind: str = "component") -> str | N
 
 
 def extract_service_catalog(repo_path: Path, ignored_paths: list[str] | None = None) -> dict:
-    entities, candidate_files, unreadable, oversized = [], [], 0, 0
-    total_bytes, files_truncated = 0, False
+    entities, candidate_files, unreadable = [], [], 0
+    files_truncated = False
     for path in _iter_source_files(repo_path, ignored_paths):
         if len(entities) >= MAX_ENTITIES:
             files_truncated = True
@@ -45,23 +44,12 @@ def extract_service_catalog(repo_path: Path, ignored_paths: list[str] | None = N
             break
         candidate_files.append(rel)
         try:
-            if path.stat().st_size > MAX_FILE_BYTES:
-                oversized += 1
-                continue
-            total_bytes += path.stat().st_size
-            if total_bytes > MAX_TOTAL_BYTES:
-                total_bytes -= path.stat().st_size
-                files_truncated = True
-                candidate_files.pop()
-                break
             text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeError):
             unreadable += 1
             continue
         try:
-            import yaml
-
-            documents = list(yaml.safe_load_all(text))
+            documents = safe_yaml.safe_load_all(text)
         except Exception:  # noqa: BLE001 - malformed catalog files are recorded, not fatal to scan
             unreadable += 1
             continue
@@ -107,7 +95,7 @@ def extract_service_catalog(repo_path: Path, ignored_paths: list[str] | None = N
         "coverage": {
             "catalog_files_seen": len(candidate_files), "entities_found": len(entities),
             "truncated": files_truncated,
-            "oversized_files_skipped": oversized, "unreadable_files": unreadable,
+            "oversized_files_skipped": 0, "unreadable_files": unreadable,
             "remote_locations_resolved": False,
         },
     }
