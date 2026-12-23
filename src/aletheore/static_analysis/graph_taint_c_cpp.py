@@ -24,12 +24,14 @@ from aletheore.static_analysis.graph_guard_facts import attach_inferred, guard_a
 from aletheore.static_analysis.graph_taint_flow import (
     Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx, constructor_suffix, pick_constructor,
 )
+
 from aletheore.static_analysis.graph_taint_models import (
     is_html_sanitizer,
     is_sql_output_sanitizer,
     request_source_text,
 )
 
+_SQL_HINT_RULE_IDS = {"sql-injection-c-hint", "sql-injection-cpp-hint"}
 _C_EXTENSIONS = {".c", ".h"}
 _CPP_EXTENSIONS = {".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx"}
 _INPUT_CALLS = {"getenv", "secure_getenv", "read", "pread", "recv", "recvfrom", "fgets", "fread", "gets", "scanf", "fscanf", "sscanf", "getline"}
@@ -614,7 +616,7 @@ def filter_proven_c_cpp_sql_findings(findings: list[dict], repo_path: Path) -> l
     for item in findings:
         rule_id = str(item.get("rule_id") or item.get("check_id") or "").rsplit(".", 1)[-1]
         raw_path = item.get("path")
-        if rule_id != "sql-injection-c-hint" or not isinstance(raw_path, str):
+        if rule_id not in _SQL_HINT_RULE_IDS or not isinstance(raw_path, str):
             continue
         candidate = Path(raw_path)
         if not candidate.is_absolute():
@@ -631,7 +633,7 @@ def filter_proven_c_cpp_sql_findings(findings: list[dict], repo_path: Path) -> l
         line = item.get("line")
         if isinstance(item.get("start"), dict):
             line = item["start"].get("line", line)
-        if rule_id != "sql-injection-c-hint" or not isinstance(raw_path, str) or not isinstance(line, int):
+        if rule_id not in _SQL_HINT_RULE_IDS or not isinstance(raw_path, str) or not isinstance(line, int):
             retained.append(item)
             continue
         candidate = Path(raw_path)

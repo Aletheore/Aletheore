@@ -1198,7 +1198,8 @@ def check_static_analysis(
         tools_skipped.append({"tool": "sonarqube", "reason": sonarqube_result["reason"]})
 
     if any(
-        str(item.get("rule_id") or item.get("check_id") or "").rsplit(".", 1)[-1] == "sql-injection-c-hint"
+        str(item.get("rule_id") or item.get("check_id") or "").rsplit(".", 1)[-1]
+        in {"sql-injection-c-hint", "sql-injection-cpp-hint"}
         for item in findings if isinstance(item, dict)
     ):
         try:

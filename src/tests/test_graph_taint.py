@@ -6590,9 +6590,10 @@ def test_c_cpp_graph_accepts_proven_digit_validator_guard(tmp_path, suffix, lang
     assert skipped == []
 
 
-def test_c_cpp_sql_suppression_requires_sink_reachable_proof(tmp_path):
+@pytest.mark.parametrize("suffix", [".c", ".cpp"])
+def test_c_cpp_sql_suppression_requires_sink_reachable_proof(tmp_path, suffix):
     repo = _c_repo(
-        tmp_path, ".c",
+        tmp_path, suffix,
         '''#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -6618,21 +6619,23 @@ int main(int argc, char **argv) {
     )
 
     proven = proven_c_cpp_sql_sinks(repo)
+    filename = f"main{suffix}"
+    rule_id = "sql-injection-c-hint" if suffix == ".c" else "sql-injection-cpp-hint"
 
-    assert {("main.c", 9), ("main.c", 10), ("main.c", 13), ("main.c", 14)} <= proven
-    assert not any(path == "main.c" and line == 15 for path, line in proven)
-    assert ("main.c", 18) not in proven
+    assert {(filename, 9), (filename, 10), (filename, 13), (filename, 14)} <= proven
+    assert not any(path == filename and line == 15 for path, line in proven)
+    assert (filename, 18) not in proven
     retained = filter_proven_c_cpp_sql_findings(
         [
-            {"check_id": "custom.rules.sql-injection-c-hint", "path": "main.c", "start": {"line": 9}},
-            {"rule_id": "sql-injection-c-hint", "path": "main.c", "start": {"line": 15}},
-            {"rule_id": "sql-injection-c-hint", "path": "main.c", "start": {"line": 18}},
+            {"check_id": f"custom.rules.{rule_id}", "path": filename, "start": {"line": 9}},
+            {"rule_id": rule_id, "path": filename, "start": {"line": 15}},
+            {"rule_id": rule_id, "path": filename, "start": {"line": 18}},
             {"rule_id": "sql-injection-c-hint", "path": "outside.c", "start": {"line": 9}},
         ],
         repo,
     )
     assert [(item["path"], item["start"]["line"]) for item in retained] == [
-        ("main.c", 15), ("main.c", 18), ("outside.c", 9),
+        (filename, 15), (filename, 18), ("outside.c", 9),
     ]
 
 
