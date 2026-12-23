@@ -5826,3 +5826,17 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 - Swift now follows route input across resolved calls into named logger methods and response-header builders. Chained literal `replacingOccurrences` calls are accepted only when they remove both CR and LF.
 - Rust now indexes `log` and `tracing` macros as native sinks across resolved calls, accepts literal chained `replace` calls only when both CR and LF are removed, and leaves unrelated macro namespaces quiet.
 - These integrations emit low-confidence Aletheore graph candidates with CWE-117 or CWE-113 and map into `request-input-to-header-log-injection`. Cross-file positives, safe controls, and route-to-CLI cases are covered. They do not yet prove exploitability or replace the held-out precision target in the backlog.
+
+### Add native C/C++ graph log sinks
+
+- The C/C++ graph pass now follows external input through resolved cross-file
+  calls to `syslog`, `fprintf(stderr, ...)`, and `fputs(..., stderr)`. It checks
+  message arguments rather than treating arbitrary output as logging; ordinary
+  `printf` output remains quiet. Findings carry CWE-117 and map to the CLI
+  category `external-input-to-log-injection`.
+- C and C++ positives, a non-log output control, and CLI dataflow mapping are
+  covered by graph-taint tests. The matching graph-taint and orchestrator suites
+  passed (**718 tests**).
+- This is candidate-level flow evidence. C/C++ log sanitizers and response
+  header sinks remain unmodeled, so CR/LF safety is not proven and this does not
+  close the full C/C++ header/log coverage gap.
