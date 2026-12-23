@@ -5,6 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Fixed: Swift Vapor graph taint now seeds typed `Request` handler parameters before cross-file helper calls, while excluding response objects.
 - Fixed: Rust graph taint now seeds Actix `HttpRequest` parameters before cross-file helper calls, while keeping `HttpResponse` objects out of request sources.
 - Fixed: PHP graph taint now seeds typed Laravel and Symfony request objects before cross-file helper calls, while excluding response objects.
 - Fixed: C# graph taint now seeds ASP.NET `HttpRequest` handler parameters before cross-file helper calls, while excluding response objects.

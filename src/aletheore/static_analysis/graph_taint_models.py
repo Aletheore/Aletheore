@@ -108,6 +108,11 @@ def is_framework_handler_parameter_source(language: str, text: str, framework: s
             r"\b(?:Illuminate\\Http\\Request|Symfony\\Component\\HttpFoundation\\Request|Request)\s+\$[A-Za-z_]\w*\b",
             text,
         ))
+    if language_key == "swift":
+        if framework_key == "vapor":
+            return bool(re.search(r"\b(?:Vapor\.)?Request\b", text))
+        if framework_key == "kitura":
+            return bool(re.search(r"\bRouterRequest\b", text))
     if language_key != "python":
         return False
     if framework_key == "django":

@@ -28,7 +28,9 @@ from aletheore.static_analysis.graph_guard_facts import attach_inferred, guard_a
 from aletheore.static_analysis.graph_taint_flow import (
     Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx,
 )
-from aletheore.static_analysis.graph_taint_models import is_html_sanitizer, is_path_sanitizer, request_source_text
+from aletheore.static_analysis.graph_taint_models import (
+    is_framework_handler_parameter_source, is_html_sanitizer, is_path_sanitizer, request_source_text,
+)
 
 _SWIFT_FUNCTIONS = {"function_declaration", "init_declaration"}
 _SWIFT_SQL_SINKS = {"execute", "query", "executeQuery", "executeUpdate", "prepare", "executeUpdate"}
@@ -685,6 +687,7 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
             name = parameter.child_by_field_name("name")
             if name is not None and any(
                 request_source_text("swift", _text(root.source, parameter), framework)
+                or is_framework_handler_parameter_source("swift", _text(root.source, parameter), framework)
                 for framework in frameworks
             ):
                 annotated.add(_text(root.source, name))

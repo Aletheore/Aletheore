@@ -6043,6 +6043,47 @@ def test_swift_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     assert finding["path"] == "Db.swift"
 
 
+def test_swift_graph_taint_seeds_vapor_request_object_before_cross_file_helper(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'import Vapor\n'
+        'struct Controller { func handler(request: Request) { Db.run(request) }\n'
+        'func routes(_ app: Application) { app.get("items", use: handler) } }\n',
+        'import Vapor\nstruct Db { static func run(_ req: Request) { '
+        'database.execute("SELECT * FROM items WHERE id=" + (try! req.query.get(String.self, at: "id"))) } }\n',
+    )
+
+    endpoints = map_api_endpoints(repo)["endpoints"]
+    assert any(
+        item["file"] == "Controller.swift" and item["handler"] == "handler" and item["framework"] == "vapor"
+        for item in endpoints
+    )
+    findings, skipped = find_swift_graph_sql_candidates(repo, build_call_graph(repo, ["swift"]), endpoints)
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "swift-graph-cross-file-sql-injection"
+    assert finding["flow_source"]["file"] == "Controller.swift"
+    assert finding["path"] == "Db.swift"
+
+
+def test_swift_graph_taint_does_not_seed_vapor_response_object(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'import Vapor\nstruct Controller { func handler(_ response: Response) { Db.run(response) } }\n',
+        'import Vapor\nstruct Db { static func run(_ response: Response) { '
+        'database.execute("SELECT * FROM items WHERE id=" + String(response.status.code)) } }\n',
+    )
+
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/items", "framework": "vapor"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
 def test_swift_graph_taint_tracks_object_field_alias_to_sql(tmp_path):
     repo = _swift_repo(
         tmp_path,
