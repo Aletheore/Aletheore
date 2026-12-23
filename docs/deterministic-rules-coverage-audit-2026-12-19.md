@@ -5256,3 +5256,11 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 - Added regressions for a >1 MB OpenAPI spec and a handler after the former
   handler limit. The OpenAPI contract suite passed (**24 passed**); Ruff and
   `git diff --check` passed.
+
+### Remove test-assertion source byte budgets (2026-12-23)
+
+- Test assertion review skipped test files above 2 MiB and stopped at 32 MiB
+  aggregate. Removed both byte budgets while keeping the 5,000-file cap.
+- Added 17 >2 MiB test files totaling over the previous aggregate limit, with
+  assertion-free test functions at the end. The test-assertion suite passed
+  (**32 passed**); Ruff and `git diff --check` passed.

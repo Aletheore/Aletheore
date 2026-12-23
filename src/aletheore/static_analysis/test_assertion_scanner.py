@@ -11,8 +11,6 @@ from aletheore.safe_io import read_bytes_or_none
 from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION, _iter_source_files
 
 _MAX_TEST_FILES = 5_000
-_MAX_TEST_BYTES = 2 * 1024 * 1024
-_MAX_TOTAL_BYTES = 32 * 1024 * 1024
 _NON_TEST_FIXTURE_DIRS = {"fixture", "fixtures", "testdata", "golden", "snapshots"}
 _FUNCTION_NODES = {
     "function_definition", "function_declaration", "function_item", "method_declaration", "method",
@@ -157,7 +155,6 @@ def check_test_assertions(repo_path: Path) -> dict:
     skipped: list[str] = []
     checked_languages: set[str] = set()
     total_files = 0
-    total_bytes = 0
     parsers = {}
     for path in _iter_source_files(repo):
         language_info = LANGUAGE_BY_EXTENSION.get(path.suffix.lower())
@@ -168,23 +165,11 @@ def check_test_assertions(repo_path: Path) -> dict:
         if total_files >= _MAX_TEST_FILES:
             skipped.append(f"test assertion review reached its {_MAX_TEST_FILES}-file cap")
             break
-        try:
-            size = path.stat().st_size
-        except OSError:
-            skipped.append(f"{path.relative_to(repo).as_posix()}: could not stat test source")
-            continue
-        if size > _MAX_TEST_BYTES:
-            skipped.append(f"{path.relative_to(repo).as_posix()}: exceeds the {_MAX_TEST_BYTES}-byte test-source limit")
-            continue
-        if total_bytes + size > _MAX_TOTAL_BYTES:
-            skipped.append(f"test assertion review reached its {_MAX_TOTAL_BYTES}-byte total source cap")
-            break
-        source = read_bytes_or_none(path, max_bytes=_MAX_TEST_BYTES)
+        source = read_bytes_or_none(path)
         if source is None:
             skipped.append(f"{path.relative_to(repo).as_posix()}: test source could not be read")
             continue
         total_files += 1
-        total_bytes += size
         language, grammar = language_info
         checked_languages.add(language)
         if language not in parsers:

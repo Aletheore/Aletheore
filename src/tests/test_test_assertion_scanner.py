@@ -125,3 +125,16 @@ def test_non_test_source_is_not_flagged(tmp_path):
     (tmp_path / "service.py").write_text("def helper():\n    return 1\n", encoding="utf-8")
 
     assert check_test_assertions(tmp_path)["findings"] == []
+
+
+def test_test_assertions_scan_large_files_past_per_file_and_total_limits(tmp_path):
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    for index in range(17):
+        (tests / f"test_large_{index}.py").write_text(
+            "#" + ("x" * (2 * 1024 * 1024)) + "\ndef test_empty():\n    pass\n",
+            encoding="utf-8",
+        )
+    result = check_test_assertions(tmp_path)
+    assert len(result["findings"]) == 17
+    assert result["tools_skipped"] == []
