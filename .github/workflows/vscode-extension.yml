@@ -186,7 +186,9 @@ jobs:
           else
             baseline="benchmarks/vscode-extension/results/host-ci-baseline-${RUNNER_OS}.json"
           fi
-          if [ -f "${baseline}" ]; then
+          # Only macOS and Windows may record a first baseline. The Linux one is
+          # committed, so its absence still fails the gate below.
+          if [ -f "${baseline}" ] || [ "${RUNNER_OS}" = "Linux" ]; then
             node benchmarks/vscode-extension/host/gate.mjs --baseline "${baseline}" \
               --measured benchmarks/vscode-extension/results/host-ci.json \
               --out benchmarks/vscode-extension/results/host-ci-gate.json
