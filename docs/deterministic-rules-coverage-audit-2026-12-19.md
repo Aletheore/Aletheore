@@ -5582,3 +5582,15 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   `git diff --check` passed. A single oversized YAML scalar is still
   materialized by PyYAML during parsing, so this change does not claim a hard
   memory bound for adversarial scalar sizes.
+
+### Detect Java recursion through braceless branches and early returns (2026-12-23)
+
+- The Java unbounded-recursion rule now recognizes braceless `if`, `while`,
+  and `for` bodies, recursion in an `else` branch, and non-void early-return
+  base cases. Its overload-dispatch exclusion now applies to the casted
+  dispatch call itself, so it no longer hides other recursive calls in the
+  same method.
+- Added fixture coverage for each missed shape and a safe overloaded-dispatch
+  control. The full deterministic Semgrep fixture scan passed (**1 passed,
+  28.22s**), with no unexpected findings; `ruff check` and
+  `git diff --check` passed.

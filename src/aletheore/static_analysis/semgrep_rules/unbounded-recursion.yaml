@@ -161,11 +161,28 @@ rules:
       - pattern-either:
           - pattern-inside: |
               if (...) { ... }
+          - pattern-inside: |
+              if (...) { ... } else { ... }
+          # Braceless bodies are common in Java and still bound a recursive
+          # call to its branch or loop condition.
+          - pattern-inside: |
+              if (...) $FUNC(...);
+          - pattern-inside: |
+              else $FUNC(...);
+          - pattern-inside: |
+              while (...) $FUNC(...);
+          - pattern-inside: |
+              for (...) $FUNC(...);
           # Base cases are often written as a one-line early return before
           # the recursive step, without braces.
           - pattern-inside: |
               $RET $FUNC(...) {
                 if (...) return;
+                ...
+              }
+          - pattern-inside: |
+              $RET $FUNC(...) {
+                if (...) return $BASE;
                 ...
               }
           - pattern-inside: |
@@ -189,16 +206,9 @@ rules:
           $RET $FUNC(...) {
             $FUNC(...);
           }
-      # Exclude type-dispatch overloads such as clear(Buffer), which call a
-      # more specific overload after an instanceof check. They look recursive
-      # by name but terminate at the typed implementation.
-      - pattern-not-inside: |
-          $RET $FUNC(...) {
-            if ($ARG instanceof $TYPE) {
-              return $FUNC(($CAST) $ARG);
-            }
-            ...
-          }
+      # Exclude only the cast-dispatch call itself. Excluding its entire
+      # function hid other recursive calls in the same method.
+      - pattern-not: $FUNC(($CAST) $ARG)
       # Common typed overload adapters appear recursive to the name-only
       # matcher but delegate to a different overload after conversion.
       - pattern-not-inside: |

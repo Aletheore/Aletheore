@@ -597,6 +597,7 @@ CASES = [
     ("java-unbounded-recursion", "unbounded-recursion/java-positive.java"),
     ("java-unbounded-recursion", "unbounded-recursion/java-depth-limited.java"),
     ("java-unbounded-recursion", "unbounded-recursion/java-overload-wrapper-control.java"),
+    ("java-unbounded-recursion", "unbounded-recursion/java-control-flow-gaps.java"),
     ("kotlin-unbounded-recursion", "unbounded-recursion/kotlin-positive.kt"),
     ("kotlin-unbounded-recursion", "unbounded-recursion/kotlin-depth-limited.kt"),
     ("ruby-unbounded-recursion", "unbounded-recursion/ruby-positive.rb"),
