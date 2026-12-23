@@ -27,7 +27,6 @@ from aletheore.manifests import discover_manifests
 from aletheore.safe_io import read_text_or_none
 from aletheore.network_audit import ContextPropagatingThreadPoolExecutor
 
-_MAX_MANIFEST_BYTES = 2 * 1024 * 1024
 _PUBLIC_REGISTRY_TIMEOUT_SECONDS = 2
 _PUBLIC_REGISTRY_MAX_NAMES = 40
 _PUBLIC_REGISTRY_MAX_WORKERS = 8
@@ -47,7 +46,7 @@ _COMMON_PYPI_PACKAGES = frozenset({
 
 
 def _read(path: Path) -> str | None:
-    return read_text_or_none(path, max_bytes=_MAX_MANIFEST_BYTES)
+    return read_text_or_none(path)
 
 
 def _lockfile_exists(repo: Path, directory: Path, names: tuple[str, ...]) -> bool:

@@ -50,9 +50,9 @@ def test_bounded_loader_rejects_alias_graphs_with_excessive_expansion():
         safe_yaml.safe_load("\n".join(lines))
 
 
-def test_bounded_loader_rejects_oversized_documents():
-    with pytest.raises(safe_yaml.YamlBudgetError, match="byte limit"):
-        safe_yaml.safe_load(b" " * (safe_yaml.MAX_YAML_BYTES + 1))
+def test_bounded_loader_scans_documents_past_two_megabytes():
+    document = "#" + ("x" * (2 * 1024 * 1024)) + "\nkey: value\n"
+    assert safe_yaml.safe_load(document) == {"key": "value"}
 
 
 def test_bounded_loader_rejects_too_many_parser_events():

@@ -88,6 +88,18 @@ def test_empty_manifest_does_not_require_a_lockfile(tmp_path):
     assert check_dependency_lockfiles(tmp_path)["findings"] == []
 
 
+def test_large_json_manifest_is_scanned_past_two_megabytes(tmp_path):
+    (tmp_path / "package.json").write_text(
+        '{"name":"sample","padding":"' + ("x" * (2 * 1024 * 1024)) + '","dependencies":{"late-package":"1.0"}}',
+        encoding="utf-8",
+    )
+    findings = check_dependency_lockfiles(tmp_path)["findings"]
+    assert any(
+        item["rule_id"] == "missing-dependency-lockfile" and item["path"] == "package.json"
+        for item in findings
+    )
+
+
 def test_gradle_requires_lockfile_only_when_dependency_locking_is_enabled(tmp_path):
     (tmp_path / "build.gradle").write_text(
         'dependencies { implementation "org.example:lib:1.0" }\n'
@@ -162,12 +174,15 @@ def test_matching_exact_dependencies_have_no_consistency_finding(tmp_path):
     )
 
 
-def test_oversized_manifest_is_skipped_without_reading_past_budget(tmp_path):
+def test_oversized_manifest_is_scanned_without_byte_budget(tmp_path):
     (tmp_path / "package.json").write_text(
         '{"dependencies":{"x":"1"},"padding":"' + ("x" * (2 * 1024 * 1024)) + '"}'
     )
 
-    assert check_dependency_lockfiles(tmp_path)["findings"] == []
+    assert any(
+        finding["rule_id"] == "missing-dependency-lockfile"
+        for finding in check_dependency_lockfiles(tmp_path)["findings"]
+    )
 
 
 @pytest.mark.parametrize(

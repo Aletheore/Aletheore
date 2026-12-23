@@ -6,7 +6,6 @@ import yaml
 from yaml.events import AliasEvent, MappingEndEvent, MappingStartEvent, SequenceEndEvent, SequenceStartEvent
 from yaml.nodes import MappingNode, Node, SequenceNode
 
-MAX_YAML_BYTES = 2 * 1024 * 1024
 MAX_YAML_EVENTS = 100_000
 MAX_YAML_DEPTH = 256
 MAX_YAML_ALIASES = 10_000
@@ -17,20 +16,14 @@ class YamlBudgetError(yaml.YAMLError):
     """A YAML document exceeded a parser resource budget."""
 
 
-def _check_size(source: str | bytes) -> str | bytes:
+def _check_source(source: str | bytes) -> str | bytes:
     if isinstance(source, bytes):
-        if len(source) > MAX_YAML_BYTES:
-            raise YamlBudgetError(f"YAML document exceeds {MAX_YAML_BYTES}-byte limit")
         return source
-    if len(source) > MAX_YAML_BYTES:
-        raise YamlBudgetError(f"YAML document exceeds {MAX_YAML_BYTES}-byte limit")
     text = source
     try:
-        byte_length = len(text.encode("utf-8"))
+        text.encode("utf-8")
     except UnicodeEncodeError as exc:
         raise YamlBudgetError("YAML document contains invalid Unicode text") from exc
-    if byte_length > MAX_YAML_BYTES:
-        raise YamlBudgetError(f"YAML document exceeds {MAX_YAML_BYTES}-byte limit")
     return text
 
 
@@ -95,7 +88,7 @@ def _validate_expansion(root: Node | None) -> None:
 
 def safe_compose(source: str | bytes, *, Loader: type[yaml.SafeLoader] = yaml.SafeLoader) -> Node | None:
     """Compose one safe YAML document while preserving source marks."""
-    text = _check_size(source)
+    text = _check_source(source)
     _check_events(text, Loader)
     loader = Loader(text)
     try:
@@ -128,7 +121,7 @@ def safe_load_all(
     Loader: type[yaml.SafeLoader] = yaml.SafeLoader,
 ) -> list:
     """Load all documents eagerly after applying aggregate resource budgets."""
-    text = _check_size(source)
+    text = _check_source(source)
     _check_events(text, Loader)
     loader = Loader(text)
     documents = []

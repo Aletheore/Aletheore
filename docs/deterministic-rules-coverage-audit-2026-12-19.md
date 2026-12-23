@@ -5155,3 +5155,12 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 - Added a >1,000,000-byte source with searched identifiers at the end and
   verifies both ranking and snippet output. The code-locator suite passed
   (**12 passed**); Ruff and `git diff --check` passed.
+
+### Remove manifest and YAML byte budgets (2026-12-23)
+
+- Dependency manifest reads and the shared safe YAML loader rejected documents
+  above 2 MiB. Removed byte-only limits while keeping YAML event, alias,
+  expanded-node, and nesting budgets.
+- Added a large JSON manifest with its dependency after the old boundary and a
+  large YAML document with a value at the end. The safe-YAML and dependency
+  lockfile suites passed (**62 passed**); Ruff and `git diff --check` passed.
