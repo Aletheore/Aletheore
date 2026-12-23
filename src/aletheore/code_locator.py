@@ -114,9 +114,10 @@ def _git_files_containing(repo: Path, ident: str, candidates: set[str], timeout:
     return [f for f in r.stdout.splitlines() if f in candidates]
 
 
-def _iter_identifier_hits(path: Path, identifiers: list[str]):
+def _iter_identifier_hits(path: Path, identifiers: list[str], *, unique: bool = False, deadline: float | None = None):
     """Yield (line, identifier) hits using bounded, overlapping text windows."""
     patterns = [(identifier, re.compile(rf"\b{re.escape(identifier)}\b")) for identifier in identifiers]
+    found: set[str] = set()
     overlap = min(_IDENTIFIER_OVERLAP_CHARS, max((len(item) + 2 for item in identifiers), default=2))
     tail = ""
     # The tail carries one character from before the next window's first
@@ -125,16 +126,25 @@ def _iter_identifier_hits(path: Path, identifiers: list[str]):
     line_base = 1
     with path.open("r", encoding="utf-8", errors="replace", newline=None) as source:
         while True:
+            if deadline is not None and time.monotonic() >= deadline:
+                return
             chunk = source.read(_FILE_SCAN_CHARS)
             window = tail + chunk
             at_eof = not chunk
             safe_end = len(window) if at_eof else max(start, len(window) - overlap)
             for identifier, pattern in patterns:
+                if unique and identifier in found:
+                    continue
                 for match in pattern.finditer(window, start):
                     if match.start() >= safe_end:
                         break
                     if "\n" not in match.group(0):
                         yield line_base + window.count("\n", 0, match.start()), identifier
+                        if unique:
+                            found.add(identifier)
+                            break
+            if unique and len(found) == len(patterns):
+                return
             if at_eof:
                 break
             context_start = safe_end - 1 if safe_end > 0 else 0
@@ -206,6 +216,27 @@ def locate(
     candidate_set = set(by_path)
     use_git = (repo / ".git").exists()
     scores = {rel: Candidate(rel) for rel in by_path}
+    nongit_hits: dict[str, list[str]] | None = None
+    if not use_git and ordered:
+        # Scan each source once for the whole query. Searching once per
+        # identifier caused O(identifiers × files) opens and rereads on
+        # exported archives and non-git directories. Retain only one hit per
+        # identifier/file; ranking needs file presence, not every occurrence.
+        nongit_hits = {ident: [] for ident, _weight in ordered}
+        identifiers = [ident for ident, _weight in ordered]
+        for rel in by_path:
+            if time.monotonic() - started >= deadline_s:
+                break
+            present: set[str] = set()
+            try:
+                for _line, ident in _iter_identifier_hits(
+                    repo / rel, identifiers, unique=True, deadline=started + deadline_s
+                ):
+                    present.add(ident)
+            except OSError:
+                continue
+            for ident in present:
+                nongit_hits[ident].append(rel)
     for ident, weight in ordered:
         # Real audit finding (Flash Review), two parts: (1) hitting the
         # deadline mid-loop used to discard every score already accumulated
@@ -219,7 +250,7 @@ def locate(
         # than 3x before control returned - its timeout is now derived from
         # the real remaining budget.
         remaining = deadline_s - (time.monotonic() - started)
-        if remaining <= 0:
+        if use_git and remaining <= 0:
             break
         try:
             if use_git:
@@ -227,13 +258,7 @@ def locate(
                 if hits is None:
                     continue
             else:
-                hits = []
-                for rel in by_path:
-                    try:
-                        if any(True for _line, _hit in _iter_identifier_hits(repo / rel, [ident])):
-                            hits.append(rel)
-                    except OSError:
-                        continue
+                hits = nongit_hits.get(ident, []) if nongit_hits is not None else []
         except (OSError, subprocess.SubprocessError):
             break
         if not hits or len(hits) > max(25, n // 6):  # absent, or too common to say anything
