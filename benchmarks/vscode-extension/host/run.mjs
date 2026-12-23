@@ -20,7 +20,7 @@
  * On a Linux runner this needs a display: `xvfb-run -a node .../run.mjs`.
  */
 import { createRequire } from 'node:module';
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -199,8 +199,16 @@ async function main() {
   console.log(JSON.stringify({ ...result, samples: undefined }, null, 2));
 }
 
-const invokedDirectly = process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url;
-if (invokedDirectly) {
+function isMainModule(entryArg = process.argv[1], moduleUrl = import.meta.url) {
+  if (!entryArg) return false;
+  try {
+    return realpathSync(resolve(entryArg)) === realpathSync(fileURLToPath(moduleUrl));
+  } catch {
+    return pathToFileURL(resolve(entryArg)).href === moduleUrl;
+  }
+}
+
+if (isMainModule()) {
   main().catch((error) => {
     console.error('HOST HARNESS FAILED:', error);
     // 2 is a bad command line, 1 is a run that could not produce a measurement.
