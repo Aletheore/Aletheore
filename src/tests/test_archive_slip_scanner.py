@@ -55,6 +55,22 @@ def unpack(archive: ZipFile, destination):
     assert result["findings"] == []
 
 
+def test_python_rejecting_resolved_containment_guard_keeps_following_write_quiet(tmp_path):
+    result = _scan(tmp_path, '''
+from zipfile import ZipFile
+
+def unpack(archive: ZipFile, destination):
+    for member in archive.infolist():
+        root = destination.resolve()
+        target = (root / member.filename).resolve()
+        if not target.is_relative_to(root):
+            raise ValueError("archive member escapes root")
+        target.write_bytes(archive.read(member))
+''')
+
+    assert result["findings"] == []
+
+
 def test_lexical_containment_without_resolve_does_not_suppress_traversal(tmp_path):
     result = _scan(tmp_path, '''
 from zipfile import ZipFile
