@@ -5026,3 +5026,14 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   upload scanner suites passed together (**138 passed**); Ruff and
   `git diff --check` passed. This covers the former source-file-size boundary,
   not all large configuration formats.
+
+### Remove migration and model source byte budgets (2026-12-23)
+
+- Migration safety analysis still dropped files above 1 MB and stopped at
+  32 MiB cumulative input. Its migration inventory and Django model inventory
+  now read source without byte caps; their file and directory count limits
+  remain.
+- Added a SQL migration larger than 1 MB with a destructive operation. The
+  suite also includes a Django model source larger than 1 MB with a field
+  after the old read boundary. The migration scanner suite passed (**12
+  passed**); these regressions cover the former SQL and Django source limits.
