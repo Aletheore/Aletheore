@@ -120,7 +120,7 @@ def _tree_sitter_findings(path: Path, relative: str, language: str, grammar) -> 
     pending = [root]
     while pending:
         node = pending.pop()
-        if language == "javascript" and node.type == "regex":
+        if language in {"javascript", "typescript"} and node.type == "regex":
             pattern = node.child_by_field_name("pattern")
             flags = node.child_by_field_name("flags")
             if pattern is not None and flags is not None and "m" in _node_text(flags, source) and _has_unsafe_line_end(_node_text(pattern, source)):
