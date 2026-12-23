@@ -1386,7 +1386,7 @@ def test_native_unbounded_read_and_semgrep_same_rule_merge_at_the_call():
 def test_native_unbounded_read_scanner_runs_in_main_static_analysis(tmp_path, monkeypatch):
     from aletheore.static_analysis.unbounded_read_scanner import check_unbounded_python_reads
 
-    (tmp_path / "reader.py").write_text("payload = Path(path).read_bytes()\\n", encoding="utf-8")
+    (tmp_path / "reader.py").write_text("payload = Path(path).read_bytes()\n", encoding="utf-8")
     monkeypatch.setattr(static_analysis_module, "_SCANNERS", (("unbounded_reads", check_unbounded_python_reads),))
     monkeypatch.setattr(static_analysis_module, "_OPTIONAL_SCANNERS", ())
 
