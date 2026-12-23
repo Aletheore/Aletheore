@@ -1420,7 +1420,7 @@ def test_native_relative_path_scanner_runs_in_main_static_analysis(tmp_path, mon
     from aletheore.static_analysis.relative_path_scanner import check_relative_path_normalization
 
     (tmp_path / "paths.py").write_text(
-        "from pathlib import Path\\nvalue = (Path(base).parent / ref).as_posix()\\n", encoding="utf-8"
+        "from pathlib import Path\nvalue = (Path(base).parent / ref).as_posix()\n", encoding="utf-8"
     )
     monkeypatch.setattr(static_analysis_module, "_SCANNERS", (("relative_paths", check_relative_path_normalization),))
     monkeypatch.setattr(static_analysis_module, "_OPTIONAL_SCANNERS", ())
