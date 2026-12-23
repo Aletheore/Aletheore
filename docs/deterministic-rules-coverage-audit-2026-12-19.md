@@ -5751,3 +5751,7 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   complete streamed source decodes. A late UTF-8 error discards earlier lookup
   matches from that file and reports the file as skipped; regression and
   focused endpoint/internationalization suites pass (**30 tests**).
+- Duplicate-code and error-handling AST scans now check the opened descriptor
+  for empty files and report mapping races (`ValueError` after concurrent
+  truncation) as skipped paths instead of failing the scan silently. Focused
+  scanner tests pass (**59 tests**); Ruff and whitespace checks are clean.

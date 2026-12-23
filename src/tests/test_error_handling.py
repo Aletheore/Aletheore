@@ -119,8 +119,23 @@ def test_an_empty_repo_is_checked_and_empty(tmp_path):
     result = map_error_handling(tmp_path)
     assert result == {
         "checked": True, "error_types": [], "raise_sites": [], "handlers": [],
-        "by_error_type": [], "truncated": False,
+        "by_error_type": [], "truncated": False, "tools_skipped": [],
     }
+
+
+def test_mapping_race_is_reported_and_does_not_fail_error_scan(tmp_path, monkeypatch):
+    import aletheore.error_handling as eh
+
+    _write(tmp_path, "changing.py", "class SampleError(Exception):\n    pass\n")
+
+    def fail_mapping(*_args, **_kwargs):
+        raise ValueError("file was truncated before mapping")
+
+    monkeypatch.setattr(eh.mmap, "mmap", fail_mapping)
+    result = map_error_handling(tmp_path)
+
+    assert result["error_types"] == []
+    assert any("changing.py" in reason and "changed" in reason for reason in result["tools_skipped"])
 
 
 def test_handler_cap_exists():
@@ -400,7 +415,7 @@ def test_extract_many_recovers_real_results_when_a_worker_dies(monkeypatch):
 
     monkeypatch.setattr(eh, "PARALLEL_PARSE_MIN_FILES", 0)
     monkeypatch.setattr(graph, "_available_parallelism", lambda: 4)
-    monkeypatch.setattr(eh, "_extract_one", lambda job: ([{"file": job[1]}], [], []))
+    monkeypatch.setattr(eh, "_extract_one", lambda job: ([{"file": job[1]}], [], [], []))
     monkeypatch.setattr(graph, "ProcessPoolExecutor", _fake_pool_factory([1, None], [], []))
 
     results = eh._extract_many([(Path(n), n) for n in ("a.py", "b.py", "c.py")])
@@ -416,7 +431,7 @@ def test_extract_many_fails_instead_of_caching_empty_extractions_for_unparsed_fi
 
     monkeypatch.setattr(eh, "PARALLEL_PARSE_MIN_FILES", 0)
     monkeypatch.setattr(graph, "_available_parallelism", lambda: 2)
-    monkeypatch.setattr(eh, "_extract_one", lambda job: ([{"file": job[1]}], [], []))
+    monkeypatch.setattr(eh, "_extract_one", lambda job: ([{"file": job[1]}], [], [], []))
     monkeypatch.setattr(graph, "ProcessPoolExecutor", _fake_pool_factory([1, 0, 0], [], []))
 
     with pytest.raises(BrokenProcessPool, match="2 of 3 files were not parsed"):

@@ -16,6 +16,7 @@ summary counts every site, and `truncated` says when a list was cut.
 """
 import re
 import mmap
+import os
 from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
@@ -603,7 +604,7 @@ def _error_type_names(classes: list[dict]) -> set[str]:
 _parsers: dict[str, Parser] = {}
 
 
-def _extract_one(job: tuple[Path, str]) -> tuple[list, list, list]:
+def _extract_one(job: tuple[Path, str]) -> tuple[list, list, list, list[str]]:
     path, rel = job
     language_name, language = LANGUAGE_BY_EXTENSION[path.suffix]
     parser = _parsers.get(path.suffix)
@@ -614,9 +615,10 @@ def _extract_one(job: tuple[Path, str]) -> tuple[list, list, list]:
     classes: list[dict] = []
     raises: list[dict] = []
     handlers: list[dict] = []
+    skipped: list[str] = []
     try:
         with path.open("rb") as source_file:
-            if path.stat().st_size == 0:
+            if os.fstat(source_file.fileno()).st_size == 0:
                 root = parser.parse(b"").root_node
                 if language_name == "cpp":
                     _cpp(root, rel, classes, raises, handlers, path)
@@ -631,17 +633,18 @@ def _extract_one(job: tuple[Path, str]) -> tuple[list, list, list]:
                         _cpp(root, rel, classes, raises, handlers, path)
                     else:
                         _EXTRACTORS[language_name](root, rel, classes, raises, handlers)
-    except OSError:
-        return classes, raises, handlers
+    except (OSError, ValueError):
+        skipped.append(f"{rel}: source changed or could not be mapped during error-handling analysis")
+        return [], [], [], skipped
     # Seeds as a sorted list, not a set, so the result is the same whether it
     # was just computed or read back from the per-file cache (JSON has no
     # sets); _is_errorish only does membership tests on it.
     for cls in classes:
         cls["seeds"] = sorted(cls["seeds"])
-    return classes, raises, handlers
+    return classes, raises, handlers, skipped
 
 
-def _extract_many(jobs: list[tuple[Path, str]]) -> list[tuple[list, list, list]]:
+def _extract_many(jobs: list[tuple[Path, str]]) -> list[tuple[list, list, list, list[str]]]:
     # Each file is independent, so large repos fan out across cores with the
     # same threshold, opt-out and core-count logic as build_module_graph's
     # parallel parse. Results come back in input order either way.
@@ -662,6 +665,7 @@ def map_error_handling(repo_path: Path, ignored_paths: list[str] | None = None) 
     classes: list[dict] = []
     raises: list[dict] = []
     handlers: list[dict] = []
+    tools_skipped: list[str] = []
 
     # Plain C (.c) is skipped: it has no classes, throw or catch, so walking
     # every node of every .c file found nothing while costing ~half of this
@@ -683,10 +687,11 @@ def map_error_handling(repo_path: Path, ignored_paths: list[str] | None = None) 
 
     version = code_version(__file__, _graph.__file__, parses=True)
     results = cached_per_file(repo_path, "error_handling", version, jobs, _extract_many)
-    for file_classes, file_raises, file_handlers in results:
+    for file_classes, file_raises, file_handlers, file_skipped in results:
         classes.extend(file_classes)
         raises.extend(file_raises)
         handlers.extend(file_handlers)
+        tools_skipped.extend(file_skipped)
 
     error_names = _error_type_names(classes)
     error_types = [
@@ -726,4 +731,5 @@ def map_error_handling(repo_path: Path, ignored_paths: list[str] | None = None) 
         "handlers": handlers[:MAX_HANDLERS],
         "by_error_type": ranked[:MAX_SUMMARY],
         "truncated": truncated,
+        "tools_skipped": tools_skipped[:100],
     }

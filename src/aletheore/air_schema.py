@@ -357,6 +357,7 @@ AIR_JSON_SCHEMA: dict = {
                         "handlers": _arr(_HANDLER),
                         "by_error_type": _arr(_ERROR_SUMMARY),
                         "truncated": _BOOL,
+                        "tools_skipped": _arr(_STR),
                     },
                     required=["checked"],
                 ),

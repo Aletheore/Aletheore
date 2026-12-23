@@ -103,3 +103,20 @@ def test_duplicate_code_scan_maps_sources_beyond_previous_two_megabyte_cap(tmp_p
 
     assert len(result["findings"]) == 1
     assert result["findings"][0]["rule_id"] == "repeated-code-block"
+
+
+def test_duplicate_code_scan_reports_mapping_races_as_skipped(tmp_path, monkeypatch):
+    import aletheore.static_analysis.duplicate_code_scanner as scanner
+
+    source = tmp_path / "changing.py"
+    source.write_text("def f():\n    return 1\n", encoding="utf-8")
+
+    def source_changed(_path):
+        raise ValueError("file was truncated before mapping")
+
+    monkeypatch.setattr(scanner, "_mapped_source", source_changed)
+
+    result = find_duplicate_code_blocks(tmp_path)
+
+    assert result["findings"] == []
+    assert any("changing.py" in reason and "changed" in reason for reason in result["tools_skipped"])

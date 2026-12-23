@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import mmap
+import os
 from collections import defaultdict
 from contextlib import contextmanager
 from pathlib import Path
@@ -30,7 +31,7 @@ _PARSE_CHUNK_BYTES = 64 * 1024
 def _mapped_source(path: Path):
     """Keep large source files mapped instead of copying them into a bytes object."""
     with path.open("rb") as stream:
-        if path.stat().st_size == 0:
+        if os.fstat(stream.fileno()).st_size == 0:
             yield b""
             return
         with mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as source:
@@ -100,11 +101,13 @@ def find_duplicate_code_blocks(repo_path: Path) -> dict:
         parser = parser_by_language.get(language)
         if parser is None:
             parser = parser_by_language[language] = Parser(grammar)
+        relative = path.relative_to(repo).as_posix()
+        file_bodies: list[tuple[str, str, int, int]] = []
         try:
             with _mapped_source(path) as source:
                 tree = _parse(parser, source)
                 if tree.root_node.has_error:
-                    skipped.append(f"{path.relative_to(repo).as_posix()}: syntax errors prevent duplicate-block analysis")
+                    skipped.append(f"{relative}: syntax errors prevent duplicate-block analysis")
                     continue
                 stack = [tree.root_node]
                 while stack:
@@ -126,14 +129,16 @@ def find_duplicate_code_blocks(repo_path: Path) -> dict:
                                 break
                             if len(tokens) >= _MIN_BODY_TOKENS and end_row - start_row + 1 >= _MIN_BODY_LINES:
                                 fingerprint = hashlib.sha256("\x1f".join(tokens).encode("utf-8")).hexdigest()
-                                bodies[fingerprint].append((path.relative_to(repo).as_posix(), start_row + 1, end_row + 1))
+                                file_bodies.append((fingerprint, relative, start_row + 1, end_row + 1))
                     if total_candidates > _MAX_CANDIDATE_BLOCKS:
                         break
                     stack.extend(reversed(node.named_children))
                 if total_candidates > _MAX_CANDIDATE_BLOCKS:
                     break
-        except OSError:
-            skipped.append(f"{path.relative_to(repo).as_posix()}: source could not be read")
+            for fingerprint, file_path, start_line, end_line in file_bodies:
+                bodies[fingerprint].append((file_path, start_line, end_line))
+        except (OSError, ValueError):
+            skipped.append(f"{relative}: source changed or could not be read during duplicate-block analysis")
             continue
 
     findings: list[dict] = []
