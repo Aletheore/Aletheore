@@ -72,6 +72,7 @@ def test_vapor_parameter_wrappers_are_not_generic_swift_sources():
         ("python", "html.escape(value)"),
         ("python", "escape_filter_chars(value)"),
         ("javascript", "DOMPurify.sanitize(value)"),
+        ("typescript", "DOMPurify.sanitize(value)"),
         ("go", "html.EscapeString(value)"),
         ("java", "Encode.forHtml(value)"),
         ("csharp", "System.Net.WebUtility.HtmlEncode(value)"),
@@ -80,6 +81,8 @@ def test_vapor_parameter_wrappers_are_not_generic_swift_sources():
         ("rust", "ammonia::clean(value)"),
         ("kotlin", "Jsoup.clean(value, policy)"),
         ("swift", "SwiftSoup.clean(value)"),
+        ("c", "xmlEncodeSpecialChars(doc, value)"),
+        ("cpp", "xmlEncodeSpecialChars(doc, value)"),
     ],
 )
 def test_shared_sanitizer_models_are_not_request_sources_without_framework_metadata(language, expression):
