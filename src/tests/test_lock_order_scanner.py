@@ -686,3 +686,19 @@ def test_unrelated_lock_apis_and_comments_are_not_reported(tmp_path):
     )
 
     assert find_lock_order_inversions(Path(tmp_path))["findings"] == []
+
+
+def test_lock_order_scans_source_larger_than_previous_per_file_limit(tmp_path):
+    source = tmp_path / "locks.py"
+    source.write_text(
+        "# " + ("large source padding " * 120_000) + "\n"
+        "def first():\n    with lock_a:\n        with lock_b:\n            work()\n"
+        "def second():\n    with lock_b:\n        with lock_a:\n            work()\n",
+        encoding="utf-8",
+    )
+    assert source.stat().st_size > 2 * 1024 * 1024
+
+    result = find_lock_order_inversions(tmp_path)
+
+    assert len(result["findings"]) == 1
+    assert result["tools_skipped"] == []

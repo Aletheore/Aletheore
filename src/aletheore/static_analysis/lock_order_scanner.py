@@ -17,8 +17,6 @@ from aletheore.safe_io import read_bytes_or_none
 from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION, _iter_source_files
 
 _MAX_FILES = 5_000
-_MAX_FILE_BYTES = 2 * 1024 * 1024
-_MAX_TOTAL_BYTES = 32 * 1024 * 1024
 _MAX_FINDINGS = 200
 _MAX_HELPER_SUMMARY_DEPTH = 4
 _MAX_HELPER_SUMMARIES_PER_NAME = 32
@@ -509,20 +507,12 @@ def find_lock_order_inversions(repo_path: Path) -> dict:
         if files >= _MAX_FILES:
             skipped.append(f"lock-order review reached its {_MAX_FILES}-file cap")
             break
-        try:
-            size = path.stat().st_size
-        except OSError:
-            skipped.append(f"{path.relative_to(repo).as_posix()}: could not stat source")
-            continue
-        if size > _MAX_FILE_BYTES or total_bytes + size > _MAX_TOTAL_BYTES:
-            skipped.append(f"{path.relative_to(repo).as_posix()}: lock-order source budget exceeded")
-            continue
-        source = read_bytes_or_none(path, max_bytes=_MAX_FILE_BYTES)
+        source = read_bytes_or_none(path)
         if source is None:
             skipped.append(f"{path.relative_to(repo).as_posix()}: source could not be read")
             continue
         files += 1
-        total_bytes += size
+        total_bytes += len(source)
         language, grammar = language_info
         checked_languages.add(language)
         parser = parser_by_language.setdefault(language, Parser(grammar))

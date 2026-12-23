@@ -5003,3 +5003,15 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   Ruff and `git diff --check` passed. These cases validate the supported Python
   paths and existing cross-language fixtures, not every framework's large
   handler syntax.
+
+### Remove lock-order source-byte budgets (2026-12-23)
+
+- The native lock-order graph pass previously skipped any source over 2 MiB or
+  after 32 MiB of cumulative input. Removed both byte budgets and retained the
+  visible 5,000-file inventory cap. The scanner still reports `bytes_scanned`
+  as the actual number of bytes read.
+- Added a Python lock-order inversion fixture with a source larger than 2 MiB.
+  Lock-order, webhook, OpenAPI, and upload scanner suites passed together
+  (**132 passed**); Ruff and `git diff --check` passed. This validates the
+  previous byte-limit case and existing language fixtures, not arbitrary huge
+  repository resource behavior.
