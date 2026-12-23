@@ -1323,6 +1323,7 @@ runtime_models:
     sinatra: ['\b(?:params|request\s*\.\s*(?:GET|POST))\b']
     path-sanitizers: [basename]
     html-sanitizers: [CGI.escapeHTML, ERB::Util.html_escape, Rack::Utils.escape_html]
+    header-log-sanitizers: [delete, gsub, tr]
   rust:
     common: ['\b(?:request|req)\s*\.\s*(?:query_string|uri|path|method)\b', '\b(?:params|query_params|path_params)\s*\.']
     actix-parameters: ['\b(?:Query|Path|Form)\s*<', '\b(?:query|path|form)\s*:\s*(?:Query|Path|Form)\b']

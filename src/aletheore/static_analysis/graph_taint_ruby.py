@@ -30,7 +30,12 @@ from aletheore.static_analysis.graph_guard_facts import attach_inferred, guard_a
 from aletheore.static_analysis.graph_taint_flow import (
     Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx,
 )
-from aletheore.static_analysis.graph_taint_models import is_html_sanitizer, is_path_sanitizer, request_source_text
+from aletheore.static_analysis.graph_taint_models import (
+    is_header_log_sanitizer,
+    is_html_sanitizer,
+    is_path_sanitizer,
+    request_source_text,
+)
 
 _contains_identifier = fx_contains(_contains_identifier_base)
 _RUBY_FUNCTIONS = {"method", "singleton_method"}
@@ -505,9 +510,11 @@ def _ruby_header_log_sanitized(node, source: bytes) -> bool:
         return False
     controls = _text(source, args[0]).casefold()
     removes_controls = "\\r" in controls and "\\n" in controls
+    if not is_header_log_sanitizer("ruby", method):
+        return False
     if method == "delete":
         return removes_controls
-    if method not in {"gsub", "tr"} or not removes_controls or len(args) < 2:
+    if not removes_controls or len(args) < 2:
         return False
     replacement_node = args[1]
     if replacement_node.type != "string" or any(child.type == "interpolation" for child in _walk(replacement_node)):

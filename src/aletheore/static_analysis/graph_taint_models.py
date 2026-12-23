@@ -170,6 +170,16 @@ def is_sql_output_sanitizer(language: str, name: str) -> bool:
     return name.casefold() in {item.casefold() for item in models.get("sql-output-sanitizers", [])}
 
 
+def is_header_log_sanitizer(language: str, name: str) -> bool:
+    """Check whether a call name is modeled for removing header/log controls."""
+    models = _runtime_models().get(_language_key(language), {})
+    normalized = name.casefold()
+    return any(
+        normalized == item.casefold() or normalized.endswith("." + item.casefold())
+        for item in models.get("header-log-sanitizers", [])
+    )
+
+
 def is_ldap_filter_sanitizer(language: str, name: str) -> bool:
     """Check whether a call escapes an LDAP filter assertion value."""
     models = _runtime_models().get(_language_key(language), {})

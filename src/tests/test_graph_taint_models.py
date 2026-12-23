@@ -1,6 +1,7 @@
 import pytest
 
 from aletheore.static_analysis.graph_taint_models import (
+    is_header_log_sanitizer,
     is_html_sanitizer,
     is_framework_handler_parameter_source,
     is_ldap_filter_sanitizer,
@@ -158,6 +159,14 @@ def test_c_sql_output_sanitizer_is_shared_and_language_scoped():
     assert is_sql_output_sanitizer("c", "mysql_real_escape_string")
     assert is_sql_output_sanitizer("cpp", "MYSQL_REAL_ESCAPE_STRING")
     assert not is_sql_output_sanitizer("python", "mysql_real_escape_string")
+
+
+def test_header_log_sanitizer_methods_are_shared_and_language_scoped():
+    assert is_header_log_sanitizer("ruby", "delete")
+    assert is_header_log_sanitizer("ruby", "String.gsub")
+    assert is_header_log_sanitizer("ruby", "tr")
+    assert not is_header_log_sanitizer("javascript", "replace")
+    assert not is_header_log_sanitizer("ruby", "strip")
 
 
 def test_html_sanitizer_model_is_exact_and_language_scoped():
