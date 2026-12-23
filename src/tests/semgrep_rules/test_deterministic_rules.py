@@ -1277,6 +1277,7 @@ CASES = [
     ("java-xss-taint", "xss/java-safe.java"),
     ("java-xss-taint", "xss/java-servlet-sources.java"),
     ("java-xss-taint", "xss/java-list-flow.java"),
+    ("java-xss-taint", "xss/java-wrapper-handler.java"),
     ("csharp-xss-taint", "xss/csharp.cs"),
     ("csharp-xss-taint", "xss/csharp-safe.cs"),
     ("kotlin-xss-taint", "xss/kotlin.kt"),
@@ -2231,9 +2232,11 @@ def test_all_deterministic_rules_match_only_their_marked_lines(tmp_path):
         _filter_proven_dead_java_findings,
         _filter_proven_python_path_containment_findings,
     )
+    from aletheore.static_analysis.java_graph_taint import java_graph_xss_findings
     from aletheore.static_analysis.java_recursion_filter import filter_proven_java_overload_recursion
     from aletheore.static_analysis.go_ssrf_filter import filter_go_ssrf_non_http_get_findings
 
+    payload["results"].extend(java_graph_xss_findings(scan_fixtures))
     payload["results"] = _filter_proven_dead_java_findings(payload["results"], scan_fixtures)
     payload["results"] = _filter_proven_python_path_containment_findings(payload["results"], scan_fixtures)
     payload["results"] = filter_proven_java_overload_recursion(payload["results"], scan_fixtures)

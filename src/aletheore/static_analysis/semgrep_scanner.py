@@ -1218,6 +1218,26 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
             payload["results"].extend(test_payload.get("results") or [])
             payload["errors"].extend(test_payload.get("errors") or [])
 
+    if "java-xss-taint" in custom_rule_ids:
+        try:
+            from aletheore.static_analysis.java_graph_taint import java_graph_xss_findings
+
+            existing_java_xss = {
+                (
+                    _relative_path(str(item.get("path") or ""), repo_path),
+                    (item.get("start") or {}).get("line"),
+                )
+                for item in payload.get("results") or []
+                if isinstance(item, dict)
+                and str(item.get("check_id") or "").rsplit(".", 1)[-1] == "java-xss-taint"
+            }
+            payload.setdefault("results", []).extend(
+                item for item in java_graph_xss_findings(repo_path)
+                if (_relative_path(item["path"], repo_path), item["start"]["line"]) not in existing_java_xss
+            )
+        except Exception:  # noqa: BLE001 - graph enrichment cannot fail the Semgrep scan
+            logger.debug("Java call-graph XSS enrichment skipped", exc_info=True)
+
     payload["results"] = _filter_proven_dead_java_findings(payload.get("results") or [], repo_path)
     payload["results"] = _filter_proven_python_path_containment_findings(payload.get("results") or [], repo_path)
     from aletheore.static_analysis.java_recursion_filter import filter_proven_java_overload_recursion
