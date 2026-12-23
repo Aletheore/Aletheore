@@ -6,6 +6,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 ## Unreleased
 
 - Fixed: Terraform reference scanning stops reopening and reparsing later files once the edge budget is exceeded, and reports the truncation in its result.
+- Improved: Non-git code location searches scan each source file once for all query identifiers, while retaining streamed reads and the deadline budget.
 
 - Added: Aletheore's native Python graph taint follows request-derived values across resolved helper calls into response-header setters and mapping assignments, including `response.headers.set/add/append`, `response` or `resp` `set_header/add_header`, and `response.headers["X"] = value` or `response["X"] = value`. Complete literal CR/LF removal chains stay quiet, and response-header findings carry CWE-113 while logger findings retain CWE-117.
 
