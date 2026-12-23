@@ -18,6 +18,7 @@ from .errors import DISCARDED, error_nodes, errors_of, raised
 from .forms import COMMENTS, Forms
 from .implicit import implicit_returns
 from .model import MODULE, Call, Condition, ErrorFact, FieldAccess, FileFacts, FunctionFacts, Guard, Raise, Ret, Setting
+from .names import name_by_place
 from .passed_in import DYNAMIC, held_by
 from .redact import redact_args, redact_made, redact_text
 from .settings import SETTING_NODES, collect_settings, credential_made, sets_something
@@ -207,7 +208,7 @@ def _first_string_node(node: Node, src: bytes) -> str | None:
 
 
 def _local_name(node: Node, spec: LanguageSpec, src: bytes) -> str:
-    return spec.function_name(node, src).replace("::", ".") or f"<anonymous@L{node.start_point[0] + 1}>"
+    return spec.function_name(node, src).replace("::", ".") or name_by_place(node, spec, src)
 
 
 _DECORATORS = frozenset({"decorator", "attribute_item"})
@@ -305,6 +306,9 @@ def extract_file(path: str, source: bytes, spec: LanguageSpec, root: Node | None
         local = _local_name(node, spec, source) if kind in spec.function_nodes else member_name(node, source) if kind in members else None
         if local is not None:
             qual = f"{coll.qual}.{local}" if coll is not None and not coll.class_scope else ".".join((*classes, local))
+            if local.endswith(">") and kind in spec.function_nodes:
+                seen = shared[("named", qual)] = shared.get(("named", qual), 0) + 1
+                qual = f"{qual}#{seen}" if seen > 1 else qual
             child_coll = _Collector(node, qual, forms, shared=shared)
             done.append(child_coll)
             child_classes = ()

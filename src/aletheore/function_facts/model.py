@@ -1,7 +1,9 @@
 """Fact records. All frozen, so a stored fact and a freshly extracted one compare equal."""
 from __future__ import annotations
 
+import re
 from dataclasses import asdict, dataclass, fields
+from typing import Iterable
 
 FLAGS = frozenset({"truncated", "partial_parse", "unresolved_calls", "dynamic"})
 
@@ -173,6 +175,7 @@ def gaps(fn: FunctionFacts) -> tuple[str, ...]:
     return tuple(sorted(set(fn.flags) & FLAGS))
 
 
+_REPEAT = re.compile(r"#\d+")      # the second `<anonymous>` of a function is `<anonymous>#2`
 _AS_WRITTEN = frozenset(("made_by", "line", "col", "action_line", "text", "normal", "callee_text", "args_text", "when", "condition", "action", "exc_type", "message", "target", "key", "value", "type", "to"))
 
 
@@ -186,6 +189,26 @@ def compared(fn: FunctionFacts) -> dict[str, tuple]:
     kinds = ("calls", "guards", "returns", "raises", "fields", "settings", "conditions", "accesses", "errors")
     return {"signature": (fn.signature_sha, fn.is_async), "decorators": (fn.decorators_sha,), "flags": fn.flags, "omitted": fn.omitted,
             **{kind: tuple(of(x) for x in getattr(fn, kind)) for kind in kinds}}
+
+
+def paired(old: Iterable[FunctionFacts], new: Iterable[FunctionFacts]) -> list[tuple[FunctionFacts | None, FunctionFacts | None]]:
+    """The functions of two versions of a file, matched by name. Overloads and callbacks passed to the same call share a name: those are
+    matched by what they do, then by their signature, then in order. A function in one version only has None beside it."""
+    def name(fn: FunctionFacts) -> str:
+        return _REPEAT.sub("", fn.qualified_name)
+
+    waiting: dict[str, list[FunctionFacts]] = {}
+    for fn in new:
+        waiting.setdefault(name(fn), []).append(fn)
+    olds, match = list(old), {}
+    for key in (compared, lambda fn: fn.signature_sha, lambda fn: None):
+        for i, fn in enumerate(olds):
+            left = waiting.get(name(fn), ())
+            found = next((n for n in left if key(n) == key(fn)), None) if left and i not in match else None
+            if found is not None:
+                match[i] = found
+                waiting[name(fn)] = [n for n in left if n is not found]
+    return [(fn, match.get(i)) for i, fn in enumerate(olds)] + [(None, fn) for left in waiting.values() for fn in left]
 
 
 def file_to_dict(f: FileFacts) -> dict:

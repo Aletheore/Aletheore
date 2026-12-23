@@ -24,6 +24,7 @@ _LOOPS = frozenset({"for_statement", "for_in_statement", "for_in_clause", "range
 _CHOICES = frozenset({"conditional_expression", "ternary_expression", "subscript", "subscript_expression", "index_expression", "element_access_expression", "boolean_operator", "binary_expression", "if_expression", "when_expression", "match_expression", "elvis_expression"})
 
 _NAME = r"[A-Za-z_$][\w$]*"
+_DOT = re.compile(r"\s*(\??\.)\s*")
 _BARE = re.compile(rf"(?:new )?({_NAME})(?:\?\.)?")
 _THROUGH = {"typescript": re.compile(rf"({_NAME})\??\.(?:call|apply)"), "ruby": re.compile(rf"({_NAME})&?\.(?:call|yield|\(\))?")}
 _FUNCTIONAL = re.compile(r"(?:.*\.)?(?:Runnable|Callable|Comparator|\w*(?:Consumer|Supplier|Function|Predicate|Operator))\s*(?:<.*>)?")
@@ -104,7 +105,7 @@ def _scope(function: Node, src: bytes, spec: LanguageSpec) -> dict[str, tuple[st
                     continue
                 given = part.child_by_field_name("type")
                 for name in _names(part, src):
-                    bind(name, None if promise else DYNAMIC, _text(given, src) if given is not None else "")
+                    bind(name, None if promise else DYNAMIC, " ".join(_text(given, src).split()) if given is not None else "")
             continue
         if kind in ("function_declarator", "function_definition") and spec.name in ("c", "cpp"):
             stack.extend(cur.children)
@@ -126,6 +127,7 @@ def held_by(node: Node, callee: str, spec: LanguageSpec, src: bytes, shared: dic
     """For a call through a name that a function binds: DYNAMIC, or the callee the name's value came from. "" for any other call."""
     if spec.name == "swift" and b"[" == src[(at := node.start_byte + len(callee.encode())):at + 1]:
         return ""                                               # `xs[1]`
+    callee = _DOT.sub(r"\1", callee)
     through = _THROUGH.get(spec.name)
     if spec.name == "java":
         m = _FUNCTIONAL_CALL.fullmatch(callee)

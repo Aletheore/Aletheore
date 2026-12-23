@@ -51,7 +51,7 @@ def _computed(text: str | None) -> bool:
 
 def is_dynamic(node: Node, spec: LanguageSpec, src: bytes) -> bool:
     args = node.child_by_field_name("arguments") or next((c for c in node.named_children if c.type in _ARGUMENTS), None)
-    head = one_line(src[node.start_byte:args.start_byte if args is not None else node.end_byte]).rstrip()
+    head = one_line(src[node.start_byte:args.start_byte if args is not None else node.end_byte]).rstrip().replace(" .", ".").replace(". ", ".")
     callee = node.child_by_field_name("function")
     if callee is None and spec.name in ("kotlin", "swift") and node.named_children:
         callee = node.named_children[0]                  # these grammars name no field for it

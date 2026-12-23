@@ -143,6 +143,8 @@ class Forms:
         self._texts: list[str] = []                      # the pieces, each with the space that goes before it
         self._literals: list[int] = [0]                  # how many of the pieces before this one could hold a credential
         self._inner: dict[Span, Span] = {}               # what an expression is without the brackets around it
+        self._until: dict[int, int] = {}                 # where an added bracket ends, by the piece that opens it
+        self._opener: dict[int, int] = {}                # the other way round
         self._bodies: list[Span] = []                    # the bodies of functions, as ranges of pieces
 
     # ---- reading a file ------------------------------------------------------------------------------------------
@@ -220,6 +222,10 @@ class Forms:
                     before = '"' if holder == "end" else ""
                 elif holder == "glue":
                     before = ""
+                elif holder == "until":
+                    self._until[first[0]] = len(at) + first[1]
+                    if first[1]:
+                        self._opener[len(at)] = first[0]
                 elif holder == "open":
                     opened.append(len(at))
                 else:
@@ -281,13 +287,15 @@ class Forms:
                     if holder in _JOINED or (first and holder in _BEHIND):
                         between(span[0])
                         put("(", span[0], span[0])
-                        stack.append((None, "put", (")", span[1] - 1, span[1] - 1)))
+                        stack.append((None, "put", (")", span[1], span[1])))
+                        stack.append((None, "until", (len(at) - 1, 1)))
                         stack.append((None, "inner", (span, len(at), None)))
                 elif kind in _TUPLES or kind in _LISTS:
                     bare = kind in _LISTS or (language == "python" and holder in _BARE_TUPLE)
                     if len(named) == 1 and any(k.type == "," for k in kids):
                         between(span[0])
                         put("tuple", span[0], span[0])   # `(1,)` is not `(1)`
+                        stack.append((None, "until", (len(at) - 1, 0)))
                     if bare:
                         gone = ("(", ")")
                         last = next(k for k in reversed(kids) if k.type not in COMMENTS and k.type != ")")
@@ -323,7 +331,14 @@ class Forms:
         if self._at is None:
             self._read()
         span = what if isinstance(what, tuple) else (what.start_byte, what.end_byte)
-        return self._inner.get(span) or (bisect_left(self._at, span[0]), bisect_left(self._at, span[1]))
+        if span in self._inner:
+            return self._inner[span]
+        lo, hi = bisect_left(self._at, span[0]), bisect_left(self._at, span[1])
+        while self._until.get(lo, 0) > hi:
+            lo += 1                                      # opened in front of this part, but around more than it
+        while self._opener.get(hi, -1) >= lo:
+            hi += 1                                      # opened within this part, and closed right behind its last piece
+        return lo, hi
 
     def _join(self, lo: int, hi: int) -> str:
         """The pieces in a range. A function written there has facts of its own, so its body is only `{}`."""

@@ -32,6 +32,9 @@ SAME = [
     ("a.py", "def f():\n    return f'a {g(1,2)} b' f'{c:>4}'", 'def f():\n    return (\n        f"a {g(1, 2)} b"\n        f"{c:>4}"\n    )'),
     ("a.js", "function f(x) { switch (x) { case 'd':\n ;(a).b = 1\n break } }", 'function f(x) { switch (x) { case "d":\n a.b = 1; break; } }'),
     ("a.js", "function f() { q.a('" + "x" * 90 + "', () => { h('y') }).b({ k: 1 }) }", 'function f() {\n  q\n    .a("' + "x" * 90 + '", () => {\n      h("y");\n    })\n    .b({ k: 1 });\n}'),
+    ("a.py", "def f():\n    return a and not (b or c == d)", "def f():\n    return (\n        a\n        and not (b or (c == d))\n    )"),
+    ("a.js", "function f() { return a === 'b' && c === 'd' }", 'function f() {\n  return (\n    a === "b" &&\n    c === "d"\n  );\n}'),
+    ("A.java", "class A { void f(Function<A, B> g) { g.apply(1); } }", "class A { void f(Function<\n A,\n B> g) { g\n .apply(1); } }"),
     ("a.py", "def f():\n    return a and b", "def f():\n    return (\n        a\n        and b\n    )"),
     ("a.py", "def f():\n    if a and (b): g()\n    if x in (y): g()", "def f():\n    if a and b:\n        g()\n    if x in y:\n        g()"),
     ("a.py", "def f():\n    for (k, v) in x: g()\n    return (a, b)", "def f():\n    for k, v in x:\n        g()\n    return a, b"),
@@ -140,3 +143,9 @@ def test_a_call_inside_a_string_has_a_hash_of_its_own_arguments(path, one, two):
     def sha(code):
         return next(c.sha for fn in extract_file(path, code.encode(), spec_for(path)).functions for c in fn.calls if c.callee_text == "g")
     assert sha(one) != sha(two)
+
+
+def test_a_hash_does_not_depend_on_what_is_around_the_code():
+    def call(code):
+        return next(c.sha for fn in extract_file("a.js", code.encode(), spec_for("a.js")).functions for c in fn.calls if c.callee_text == "b")
+    assert call("function f() { b(1) }") == call("function f() { return b(1) && c || d }") == call("function f() { return (() => b(1)).x }") == call("function f() { return a && b(1) || d }")
