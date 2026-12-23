@@ -624,6 +624,22 @@ def _python_header_log_sink(function: _Function, call: Node, tainted: set[str]) 
     ) else None
 
 
+def _python_header_assignment_sink(function: _Function, assignment: Node, tainted: set[str]) -> bool:
+    target = assignment.child_by_field_name("left")
+    value = assignment.child_by_field_name("right")
+    if target is None or value is None:
+        return False
+    target_text = re.sub(r"\\s+", "", _text(function.source, target)).casefold()
+    header_target = bool(re.fullmatch(r"(?:response|resp)\\.headers\\[[^\\]]+\\]", target_text))
+    response_mapping_target = bool(re.fullmatch(r"(?:response|resp)\\[[^\\]]+\\]", target_text))
+    if not (header_target or response_mapping_target):
+        return False
+    return (
+        not _python_header_log_sanitized(value, function.source)
+        and (_is_request_source(value, function.source) or _contains_identifier(value, function.source, tainted))
+    )
+
+
 def _html_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
     qualified = _text(function.source, call.child_by_field_name("function"))
     name = qualified.rsplit(".", 1)[-1]
@@ -1171,32 +1187,40 @@ def find_python_graph_sql_candidates(
             cross_file = flow_source_file != root.path or any(item["file"] != root.path for item in path) or current.path != root.path
             fx = {name: flow.effects(current, model) for name, model in models.items()}
             if cross_file:
-                for sink in _call_nodes(current):
+                for sink in [*_call_nodes(current), *(item for item in current.assignments if item.type == "assignment")]:
                     sink_names = _tainted_names_at(current, set(current_names_frozen), sink.start_byte, fx["general"])
-                    html_names = _html_tainted_names_at(current, set(html_names_frozen), sink.start_byte, fx["html"])
-                    with use_fx(fx["general"]):
-                        sql_flow = _sql_sink(current, sink, sink_names)
-                        ssrf_flow = _ssrf_sink(current, sink, sink_names)
-                        command_flow = _command_injection_sink(current, sink, sink_names)
-                        xpath_flow = _xpath_sink(current, sink, sink_names)
-                        redirect_flow = _redirect_sink(current, sink, sink_names)
-                        template_flow = _template_sink(current, sink, sink_names)
-                    path_names = _path_tainted_names_at(current, set(path_names_frozen), sink.start_byte, fx["path"])
-                    with use_fx(fx["path"]):
-                        path_flow = _path_traversal_sink(current, sink, path_names) and not _python_path_is_guarded(
-                            current, sink, path_names,
+                    if sink.type == "assignment":
+                        html_names = set()
+                        sql_flow = ssrf_flow = command_flow = xpath_flow = False
+                        redirect_flow = template_flow = path_flow = xss_flow = False
+                        ldap_flow = nosql_flow = False
+                        header_log_flow = "header" if _python_header_assignment_sink(current, sink, sink_names) else None
+                        ldap_names = structured_names = path_names = set()
+                    else:
+                        html_names = _html_tainted_names_at(current, set(html_names_frozen), sink.start_byte, fx["html"])
+                        with use_fx(fx["general"]):
+                            sql_flow = _sql_sink(current, sink, sink_names)
+                            ssrf_flow = _ssrf_sink(current, sink, sink_names)
+                            command_flow = _command_injection_sink(current, sink, sink_names)
+                            xpath_flow = _xpath_sink(current, sink, sink_names)
+                            redirect_flow = _redirect_sink(current, sink, sink_names)
+                            template_flow = _template_sink(current, sink, sink_names)
+                        path_names = _path_tainted_names_at(current, set(path_names_frozen), sink.start_byte, fx["path"])
+                        with use_fx(fx["path"]):
+                            path_flow = _path_traversal_sink(current, sink, path_names) and not _python_path_is_guarded(
+                                current, sink, path_names,
+                            )
+                        with use_fx(fx["html"]):
+                            xss_flow = _html_sink(current, sink, html_names)
+                        header_log_flow = _python_header_log_sink(current, sink, sink_names)
+                        ldap_names = _ldap_tainted_names_at(current, set(current_names_frozen), sink.start_byte, fx["ldap"])
+                        with use_fx(fx["ldap"]):
+                            ldap_flow = _ldap_sink(current, sink, ldap_names)
+                        structured_names = _structured_json_names_at(
+                            current, set(structured_names_frozen), sink.start_byte, fx["structured"],
                         )
-                    with use_fx(fx["html"]):
-                        xss_flow = _html_sink(current, sink, html_names)
-                    header_log_flow = _python_header_log_sink(current, sink, sink_names)
-                    ldap_names = _ldap_tainted_names_at(current, set(current_names_frozen), sink.start_byte, fx["ldap"])
-                    with use_fx(fx["ldap"]):
-                        ldap_flow = _ldap_sink(current, sink, ldap_names)
-                    structured_names = _structured_json_names_at(
-                        current, set(structured_names_frozen), sink.start_byte, fx["structured"],
-                    )
-                    with use_fx(fx["structured"]):
-                        nosql_flow = _nosql_sink(current, sink, structured_names)
+                        with use_fx(fx["structured"]):
+                            nosql_flow = _nosql_sink(current, sink, structured_names)
                     if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not xpath_flow and not redirect_flow and not template_flow and not ldap_flow and not nosql_flow and not header_log_flow:
                         continue
                     sink_line = sink.start_point[0] + 1
