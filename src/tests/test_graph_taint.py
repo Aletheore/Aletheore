@@ -113,6 +113,33 @@ def test_python_native_graph_follows_request_data_to_cross_file_response_header(
         assert finding["flow_hops"]
 
 
+@pytest.mark.parametrize("target", ['response.headers["X-Message"]', 'response["X-Message"]'])
+@pytest.mark.parametrize("sanitize,expected", [(False, True), (True, False)])
+def test_python_native_graph_follows_request_data_to_cross_file_header_assignment(
+    tmp_path, target, sanitize, expected,
+):
+    value = 'value.replace("\\r", "").replace("\\n", "")' if sanitize else "value"
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\\n    value = request.args.get("message")\\n    run_query(value)\\n',
+        f'def run_query(value):\\n    {target} = {value}\\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert skipped == []
+    candidates = [
+        item for item in findings
+        if item["rule_id"] == "python-graph-cross-file-header-log-injection"
+    ]
+    assert bool(candidates) is expected, (findings, skipped)
+    if expected:
+        finding, = candidates
+        assert finding["cwe"] == ["CWE-113"]
+        assert finding["flow_source"]["file"] == "app.py"
+        assert finding["flow_hops"]
+
+
 @pytest.mark.parametrize("call", ["logger.log(20, value)", "logger.log(level=20, msg=value)"])
 def test_python_native_graph_tracks_log_message_but_not_level(tmp_path, call):
     repo = _repo(
