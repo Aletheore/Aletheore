@@ -12,7 +12,6 @@ from aletheore.static_analysis.openapi_contract_scanner import (
     _handler_body,
 )
 
-_MAX_SOURCE_BYTES = 512_000
 _MAX_ENDPOINTS = 500
 
 _UPLOAD_SIGNAL = {
@@ -133,17 +132,8 @@ def check_upload_handling(repo_path: Path, endpoints: list[dict]) -> dict:
             skipped.append(f"{file_name}: upload handler language is not supported")
             continue
         language = language_info[0]
-        try:
-            if source_path.stat().st_size > _MAX_SOURCE_BYTES:
-                skipped.append(f"{file_name}: upload source exceeds the {_MAX_SOURCE_BYTES}-byte limit")
-                continue
-        except OSError:
-            skipped.append(f"{file_name}: could not stat upload handler source")
-            continue
-        text = read_text_or_none(
-            source_path, encoding="utf-8", errors="strict", max_bytes=_MAX_SOURCE_BYTES
-        )
-        body = _handler_body(language, text, handler) if text is not None else None
+        text = read_text_or_none(source_path, encoding="utf-8", errors="strict")
+        body = _handler_body(language, text, handler, max_bytes=None) if text is not None else None
         if body is None:
             skipped.append(f"{file_name}: handler body could not be isolated for upload review")
             continue

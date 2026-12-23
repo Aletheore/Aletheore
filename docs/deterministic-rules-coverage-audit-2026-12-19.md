@@ -4990,3 +4990,16 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   (**35 passed**); Ruff and `git diff --check` passed.
   This verifies the large Python handler case and supported-language route
   lookup fixtures, not arbitrary handler syntax at every source size.
+
+### Remove route webhook, authorization, and upload source caps (2026-12-23)
+
+- Mapped webhook-signature, route-sibling authorization, and upload checks also
+  stopped after 512,000 source bytes and inherited the 128,000-byte handler
+  extraction limit. They now read complete source files and request complete
+  handler bodies; route-count limits remain unchanged.
+- Added large-source/late-handler controls for webhook signature validation,
+  auth sibling comparison, and upload type/size/filename validation. The
+  webhook, OpenAPI, and upload scanner suites passed together (**37 passed**).
+  Ruff and `git diff --check` passed. These cases validate the supported Python
+  paths and existing cross-language fixtures, not every framework's large
+  handler syntax.

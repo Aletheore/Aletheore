@@ -64,6 +64,37 @@ def test_reports_unisolatable_webhook_handler_as_partial_coverage(tmp_path):
     assert "could not be isolated" in result["tools_skipped"][0]
 
 
+def test_webhook_signature_and_route_auth_scan_past_source_and_handler_caps(tmp_path):
+    source = tmp_path / "routes.py"
+    source.write_text(
+        "# " + ("large source padding " * 30_000) + "\n"
+        "def protected_webhook(request):\n"
+        + "    # large handler padding\n" * 5_000
+        + '    signature = request.headers.get("Stripe-Signature")\n'
+        + "    hmac.compare_digest(signature, expected)\n"
+        + "    authenticate(request)\n"
+        + "def open_route(request):\n    return None\n",
+        encoding="utf-8",
+    )
+    assert source.stat().st_size > 512_000
+    endpoints = [
+        {"method": "POST", "path": "/webhooks/events", "file": "routes.py", "line": 1,
+         "framework": "test", "handler": "protected_webhook"},
+        {"method": "GET", "path": "/users", "file": "routes.py", "line": 1,
+         "framework": "test", "handler": "open_route"},
+    ]
+
+    webhooks = check_webhook_signatures(tmp_path, endpoints[:1])
+    auth = check_route_auth_siblings(tmp_path, endpoints)
+
+    assert webhooks["findings"] == []
+    assert webhooks["tools_skipped"] == []
+    assert [finding["rule_id"] for finding in auth["findings"]] == [
+        "route-auth-missing-where-siblings-protect"
+    ]
+    assert auth["tools_skipped"] == []
+
+
 _AUTH_SIBLINGS = [
     ("python", ".py", 'def secure():\n authenticate(request)\ndef open_route():\n pass\n', "secure", "open_route"),
     ("javascript", ".js", 'function secure(){ authenticate(req); }\nfunction openRoute(){}\n', "secure", "openRoute"),

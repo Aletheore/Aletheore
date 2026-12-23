@@ -29,7 +29,6 @@ _VERIFICATION = {
     "csharp": re.compile(r"FixedTimeEquals|VerifySignature|ValidateSignature|IsValidSignature", re.I),
     "swift": re.compile(r"isValidSignature|HMAC<|constantTimeCompare|verifySignature", re.I),
 }
-_MAX_SOURCE_BYTES = 512_000
 _AUTH_SIGNAL = re.compile(
     r"login_required|require_?auth|auth_?required|authenticate|authorize|"
     r"isAuthenticated|checkAuth|verify_?(?:token|jwt)|validate_?(?:token|jwt)|"
@@ -72,17 +71,8 @@ def check_webhook_signatures(repo_path: Path, endpoints: list[dict]) -> dict:
         if not language:
             skipped.append(f"{file_name}: webhook handler language is not supported")
             continue
-        try:
-            if source_path.stat().st_size > _MAX_SOURCE_BYTES:
-                skipped.append(f"{file_name}: webhook handler source exceeds the {_MAX_SOURCE_BYTES}-byte limit")
-                continue
-        except OSError:
-            skipped.append(f"{file_name}: could not stat webhook handler source")
-            continue
-        text = read_text_or_none(
-            source_path, encoding="utf-8", errors="strict", max_bytes=_MAX_SOURCE_BYTES
-        )
-        body = _handler_body(language, text, handler) if text is not None else None
+        text = read_text_or_none(source_path, encoding="utf-8", errors="strict")
+        body = _handler_body(language, text, handler, max_bytes=None) if text is not None else None
         if body is None:
             skipped.append(f"{file_name}: webhook handler could not be isolated for signature review")
             continue
@@ -129,19 +119,11 @@ def check_route_auth_siblings(repo_path: Path, endpoints: list[dict]) -> dict:
         if language_info is None:
             continue
         language = language_info[0]
-        try:
-            if source_path.stat().st_size > _MAX_SOURCE_BYTES:
-                skipped.append(f"{file_name}: route-auth source exceeds the {_MAX_SOURCE_BYTES}-byte limit")
-                continue
-            text = read_text_or_none(
-                source_path, encoding="utf-8", errors="strict", max_bytes=_MAX_SOURCE_BYTES
-            )
-        except OSError:
-            text = None
+        text = read_text_or_none(source_path, encoding="utf-8", errors="strict")
         if text is None:
             skipped.append(f"{file_name}: route-auth source could not be read")
             continue
-        body = _handler_body(language, text, endpoint.get("handler"))
+        body = _handler_body(language, text, endpoint.get("handler"), max_bytes=None)
         if body is None:
             state = None
             reason = f"{file_name}: handler body could not be isolated for route-auth comparison"

@@ -123,3 +123,26 @@ def test_upload_review_reports_unisolatable_handlers_and_ignores_non_upload_rout
     assert result["findings"] == []
     assert len(result["tools_skipped"]) == 1
     assert "could not be isolated" in result["tools_skipped"][0]
+
+
+def test_upload_scanner_checks_large_source_and_handler_beyond_old_caps(tmp_path):
+    source = tmp_path / "routes.py"
+    source.write_text(
+        "# " + ("large source padding " * 30_000) + "\n"
+        "def upload_file(request):\n"
+        + '    file = request.files["file"]\n'
+        + "    # large handler padding\n" * 5_000
+        + "    if file.content_type not in allowed_types or file.size > MAX_UPLOAD_SIZE:\n"
+        + "        raise ValueError()\n"
+        + "    file.save(secure_filename(file.filename))\n",
+        encoding="utf-8",
+    )
+    assert source.stat().st_size > 512_000
+
+    result = check_upload_handling(tmp_path, [{
+        "method": "POST", "path": "/upload", "file": "routes.py",
+        "line": 1, "handler": "upload_file",
+    }])
+
+    assert result["findings"] == []
+    assert result["tools_skipped"] == []
