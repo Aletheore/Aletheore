@@ -160,3 +160,24 @@ def test_hint_is_registered_in_static_analysis_and_gets_a_content_fingerprint(tm
     assert "internationalization" in result["tools_run"]
     assert result["findings"][0]["rule_id"] == "translation-key-missing-locale"
     assert result["findings"][0]["content_fingerprint"]
+
+
+def test_translation_scan_reads_source_beyond_previous_per_file_cap(tmp_path):
+    locales = tmp_path / "locales"
+    locales.mkdir()
+    (locales / "en.json").write_text('{"late.title":"Title"}', encoding="utf-8")
+    (locales / "fr.json").write_text("{}", encoding="utf-8")
+    source = tmp_path / "app.py"
+    source.write_text(
+        "# " + ("large translation source padding " * 20_000) + "\n"
+        + 'title = gettext("late.title")\n',
+        encoding="utf-8",
+    )
+    assert source.stat().st_size > 256_000
+
+    result = check_internationalization(tmp_path)
+
+    assert [finding["rule_id"] for finding in result["findings"]] == [
+        "translation-key-missing-locale"
+    ]
+    assert result["tools_skipped"] == []

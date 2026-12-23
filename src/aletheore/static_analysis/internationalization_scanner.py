@@ -18,8 +18,6 @@ from aletheore.static_analysis._exclusions import excluded_dir_names
 
 _MAX_FILES = 2_000
 _MAX_DIRECTORIES = 20_000
-_MAX_FILE_BYTES = 256_000
-_MAX_TOTAL_BYTES = 16 * 1024 * 1024
 _MAX_TREE_NODES = 50_000
 _MAX_TREE_DEPTH = 64
 _LOCALE_PART = re.compile(r"^[a-z]{2,3}(?:[-_][a-z]{2})?$", re.I)
@@ -81,7 +79,6 @@ def _walk_files(repo: Path) -> tuple[list[Path], list[str]]:
     excluded = excluded_dir_names(repo)
     paths: list[Path] = []
     skipped: list[str] = []
-    total_bytes = 0
     directories_seen = 0
     for current, dirs, names in os.walk(repo, followlinks=False):
         directories_seen += 1
@@ -95,19 +92,10 @@ def _walk_files(repo: Path) -> tuple[list[Path], list[str]]:
                 continue
             if path.suffix.lower() not in LANGUAGE_BY_EXTENSION and not _is_catalog(path, repo):
                 continue
-            try:
-                size = path.stat().st_size
-            except OSError:
-                skipped.append(f"{path.relative_to(repo).as_posix()}: could not stat file")
-                continue
-            if size > _MAX_FILE_BYTES:
-                skipped.append(f"{path.relative_to(repo).as_posix()}: exceeds internationalization scan file limit")
-                continue
-            if len(paths) >= _MAX_FILES or total_bytes + size > _MAX_TOTAL_BYTES:
+            if len(paths) >= _MAX_FILES:
                 skipped.append(f"{path.relative_to(repo).as_posix()}: internationalization inventory limit reached")
                 return paths, skipped[:100]
             paths.append(path)
-            total_bytes += size
     return paths, skipped[:100]
 
 
@@ -229,7 +217,7 @@ def check_internationalization(repo_path: Path) -> dict:
 
     for path in files:
         relative = path.relative_to(repo).as_posix()
-        text = read_text_or_none(path, encoding="utf-8", errors="strict", max_bytes=_MAX_FILE_BYTES)
+        text = read_text_or_none(path, encoding="utf-8", errors="strict")
         if text is None:
             tools_skipped.append(f"{relative}: could not read UTF-8 text")
             continue

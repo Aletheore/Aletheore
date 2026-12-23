@@ -5090,3 +5090,13 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 - Added two identical Python blocks in source files larger than 2 MiB. The
   duplicate-code suite passed (**17 passed**); this covers the old per-file
   source limit and existing supported-language fixtures.
+
+### Remove internationalization source byte budgets (2026-12-23)
+
+- Translation-key analysis skipped source/catalog files above 256,000 bytes
+  and stopped after 16 MiB total. Removed both byte budgets while retaining the
+  2,000-file and 20,000-directory inventory caps plus YAML structure limits.
+- Added a >256,000-byte source with a missing-locale key at the end.
+  The internationalization scanner suite passed (**10 passed**); Ruff and
+  `git diff --check` passed. This targets the old source-file limit and keeps
+  the YAML alias/depth safety controls.
