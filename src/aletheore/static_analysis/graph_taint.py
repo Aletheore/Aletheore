@@ -592,21 +592,36 @@ def _python_header_log_sanitized(node: Node, source: bytes) -> bool:
     return controls in ({"\\r", "\\n"}, {"\r", "\n"})
 
 
-def _python_header_log_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
+def _python_header_log_sink(function: _Function, call: Node, tainted: set[str]) -> str | None:
     qualified = _text(function.source, call.child_by_field_name("function")).casefold()
     method = qualified.rsplit(".", 1)[-1]
     receiver = qualified.rsplit(".", 1)[0] if "." in qualified else ""
-    if method not in _LOG_METHODS or not re.search(r"(?:^|\.)(?:log|logger|logging)$", receiver):
-        return False
     positional, keywords = _call_arguments(call, function.source)
-    values = positional[1:] if method == "log" else positional
-    if keywords.get("msg") is not None:
-        values = [*values, keywords["msg"]]
-    return any(
+    if method in _LOG_METHODS and re.search(r"(?:^|\\.)(?:log|logger|logging)$", receiver):
+        values = positional[1:] if method == "log" else positional
+        if keywords.get("msg") is not None:
+            values = [*values, keywords["msg"]]
+        return "log" if any(
+            not _python_header_log_sanitized(value, function.source)
+            and (_is_request_source(value, function.source) or _contains_identifier(value, function.source, tainted))
+            for value in values
+        ) else None
+
+    is_header_collection = bool(re.search(r"(?:^|\\.)headers$", receiver))
+    is_response_header_method = method in {"set_header", "add_header"} and bool(
+        re.search(r"(?:^|\\.)(?:response|resp|headers)$", receiver)
+    )
+    if not (is_header_collection and method in {"add", "set", "append"}) and not is_response_header_method:
+        return None
+    value = keywords.get("value") or keywords.get("header")
+    if value is None and positional:
+        value = positional[-1]
+    if value is None:
+        return None
+    return "header" if (
         not _python_header_log_sanitized(value, function.source)
         and (_is_request_source(value, function.source) or _contains_identifier(value, function.source, tainted))
-        for value in values
-    )
+    ) else None
 
 
 def _html_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
@@ -1225,6 +1240,8 @@ def find_python_graph_sql_candidates(
                             if ldap_flow else
                             "Client-controlled JSON structure may reach a document database query through a resolved cross-file call path"
                             if nosql_flow else
+                            "Request input may reach a Python response header through a resolved cross-file call path"
+                            if header_log_flow == "header" else
                             "Request input may reach a Python logger through a resolved cross-file call path"
                             if header_log_flow else
                             "Request input may reach dynamic SQL through a resolved cross-file call path"
@@ -1232,7 +1249,7 @@ def find_python_graph_sql_candidates(
                         "severity": "info",
                         "type": "vulnerability",
                         "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-643" if xpath_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-90" if ldap_flow else "CWE-943" if nosql_flow else "CWE-117" if header_log_flow else "CWE-89"],
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-643" if xpath_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-90" if ldap_flow else "CWE-943" if nosql_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW",
                         "hint": True,
                         "evidence_type": "internal_graph_taint_candidate",
@@ -1258,6 +1275,8 @@ def find_python_graph_sql_candidates(
                             if ldap_flow else
                             "Client-controlled JSON structure reaches a document database query through Aletheore's resolved cross-file call graph; build query operators server-side and validate scalar values."
                             if nosql_flow else
+                            "Request-derived Python input reaches a response header through Aletheore's resolved cross-file call graph; remove both CR and LF before writing the header."
+                            if header_log_flow == "header" else
                             "Request-derived Python input reaches a logger through Aletheore's resolved cross-file call graph; remove CR and LF before logging and prefer structured fields."
                             if header_log_flow else
                             "Request-derived Python input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters."
