@@ -93,6 +93,24 @@ class _HtmlProbeOpener(_FakeOpener):
         return _Response({"Content-Type": "text/html; charset=utf-8"}, f"<html><body>{value}</body></html>".encode())
 
 
+class _PolicyOpener(_FakeOpener):
+    def __init__(self, policy):
+        super().__init__()
+        self.policies = policy if isinstance(policy, list) else [policy]
+
+    def open(self, request, timeout):
+        if request.get_method() == "OPTIONS":
+            return super().open(request, timeout)
+        self.requests.append(request)
+        response = _Response(
+            {"Content-Type": "text/html; charset=utf-8"},
+            b"<html><script>ready()</script></html>",
+        )
+        for policy in self.policies:
+            response.headers.add_header("Content-Security-Policy", policy)
+        return response
+
+
 class _CrawlOpener(_FakeOpener):
     root_html = (
         '<a href="/app/same?x=1">same</a>'
@@ -127,6 +145,9 @@ def test_run_dast_checks_reflection_and_real_cors_origin_reflection(monkeypatch)
     assert result["results"][0]["status_code"] == 200
     assert "reflected-input" in rule_ids
     assert "cors-reflected-origin-credentials" in rule_ids
+    findings_by_rule = {finding["rule_id"]: finding for finding in result["findings"]}
+    assert findings_by_rule["cors-reflected-origin-credentials"]["cwe"] == ["CWE-942"]
+    assert "cwe" not in findings_by_rule["reflected-input"]
     # JSON APIs do not need browser document policies such as CSP or framing controls.
     assert "missing-csp" not in rule_ids
     assert "missing-frame-protection" not in rule_ids
@@ -134,6 +155,102 @@ def test_run_dast_checks_reflection_and_real_cors_origin_reflection(monkeypatch)
     assert result["requests_attempted"] == 4
     assert result["query_probes_planned"] == result["query_probes_attempted"] == 1
     assert result["active_check_routes_skipped"] == 0
+
+
+def test_dast_flags_unsafe_script_csp_but_accepts_nonce_policy(monkeypatch):
+    import aletheore.dast as dast
+
+    endpoint = [{"method": "GET", "path": "/page"}]
+    monkeypatch.setattr(
+        dast, "_NO_REDIRECT_OPENER",
+        _PolicyOpener("default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' *"),
+    )
+    unsafe = run_dast(endpoint, "http://example.test")
+    unsafe_findings = {finding["rule_id"]: finding for finding in unsafe["findings"]}
+    assert "weak-script-csp" in unsafe_findings
+    assert "unsafe-eval" in unsafe_findings["weak-script-csp"]["message"]
+    assert "wildcard script source" in unsafe_findings["weak-script-csp"]["evidence"]
+
+    monkeypatch.setattr(
+        dast, "_NO_REDIRECT_OPENER",
+        _PolicyOpener("default-src 'self'; script-src 'self' 'nonce-abc123'"),
+    )
+    safe = run_dast(endpoint, "http://example.test")
+    assert not any(finding["rule_id"] == "weak-script-csp" for finding in safe["findings"])
+
+    monkeypatch.setattr(
+        dast, "_NO_REDIRECT_OPENER",
+        _PolicyOpener("script-src 'unsafe-eval'; script-src-elem 'self'"),
+    )
+    eval_policy = run_dast(endpoint, "http://example.test")
+    eval_finding = next(finding for finding in eval_policy["findings"] if finding["rule_id"] == "weak-script-csp")
+    assert eval_finding["evidence"] == "unsafe-eval"
+
+    monkeypatch.setattr(
+        dast, "_NO_REDIRECT_OPENER",
+        _PolicyOpener("object-src 'none'; base-uri 'self'"),
+    )
+    missing_script_policy = run_dast(endpoint, "http://example.test")
+    missing_finding = next(
+        finding for finding in missing_script_policy["findings"]
+        if finding["rule_id"] == "weak-script-csp"
+    )
+    assert "no effective script directive" in missing_finding["evidence"]
+
+    monkeypatch.setattr(
+        dast, "_NO_REDIRECT_OPENER",
+        _PolicyOpener("script-src-elem 'self'; script-src-attr 'unsafe-inline'"),
+    )
+    inline_attribute_policy = run_dast(endpoint, "http://example.test")
+    inline_finding = next(
+        finding for finding in inline_attribute_policy["findings"]
+        if finding["rule_id"] == "weak-script-csp"
+    )
+    assert "unsafe-inline" in inline_finding["evidence"]
+
+    monkeypatch.setattr(
+        dast, "_NO_REDIRECT_OPENER",
+        _PolicyOpener("script-src 'self'; script-src-elem 'self'; script-src-attr 'unsafe-inline' 'nonce-abc123'"),
+    )
+    nonce_attribute_policy = run_dast(endpoint, "http://example.test")
+    nonce_attribute_finding = next(
+        finding for finding in nonce_attribute_policy["findings"]
+        if finding["rule_id"] == "weak-script-csp"
+    )
+    assert nonce_attribute_finding["evidence"] == "unsafe-inline"
+
+    monkeypatch.setattr(
+        dast, "_NO_REDIRECT_OPENER",
+        _PolicyOpener("script-src 'unsafe-inline' 'nonce-abc123'"),
+    )
+    nonce_fallback_policy = run_dast(endpoint, "http://example.test")
+    nonce_fallback_finding = next(
+        finding for finding in nonce_fallback_policy["findings"]
+        if finding["rule_id"] == "weak-script-csp"
+    )
+    assert nonce_fallback_finding["evidence"] == "unsafe-inline"
+
+    monkeypatch.setattr(
+        dast, "_NO_REDIRECT_OPENER",
+        _PolicyOpener(["script-src 'self'", "script-src 'unsafe-inline' *"]),
+    )
+    multiple_policies = run_dast(endpoint, "http://example.test")
+    assert not any(finding["rule_id"] == "weak-script-csp" for finding in multiple_policies["findings"])
+
+
+def test_csp_uses_first_duplicate_directive_and_reports_missing_policy(monkeypatch):
+    import aletheore.dast as dast
+
+    assert dast._weak_script_csp(["script-src 'unsafe-inline'; script-src 'self'"]) == ["unsafe-inline"]
+    assert dast._weak_script_csp(["script-src 'self'; script-src 'unsafe-inline'"]) == []
+    assert dast._weak_script_csp([]) == ["no effective script directive"]
+
+    monkeypatch.setattr(dast, "_NO_REDIRECT_OPENER", _HtmlProbeOpener())
+    result = run_dast([{"method": "GET", "path": "/page"}], "http://example.test")
+    findings = {finding["rule_id"]: finding for finding in result["findings"]}
+
+    assert "missing-csp" in findings
+    assert findings["weak-script-csp"]["evidence"] == "no effective script directive"
 
 
 def test_dast_substitutes_route_parameters_and_keeps_original_path(monkeypatch):
@@ -442,7 +559,7 @@ def test_crawl_probe_preserves_existing_query_values_without_saving_them(monkeyp
                 return _Response()
             path = urlsplit(request.full_url).path
             if path == "/app":
-                body = b'<a href="/app/item?id=ctx-secret-9d3f&amp;locale=en">item</a>'
+                body = b'<a href="/app/item?id=QUERY-VALUE-SECRET-9f3a&amp;locale=PRIVATE-LOCALE-SECRET">item</a>'
                 return _Response({"Content-Type": "text/html"}, body)
             return _Response({"Content-Type": "application/json"})
 
@@ -455,10 +572,25 @@ def test_crawl_probe_preserves_existing_query_values_without_saving_them(monkeyp
     ]
     queries = [parse_qs(urlsplit(request.full_url).query) for request in route_requests]
 
-    assert any(query == {"id": ["ctx-secret-9d3f"], "locale": ["en"]} for query in queries)
-    assert any(query.get("id", [""])[0].startswith("aletheore_") and query.get("locale") == ["en"] for query in queries)
-    assert any(query.get("id") == ["ctx-secret-9d3f"] and query.get("locale", [""])[0].startswith("aletheore_") for query in queries)
-    assert "ctx-secret-9d3f" not in json.dumps(result) and "locale=en" not in json.dumps(result)
+    assert any(query == {"id": ["QUERY-VALUE-SECRET-9f3a"], "locale": ["PRIVATE-LOCALE-SECRET"]} for query in queries)
+    assert any(query.get("id", [""])[0].startswith("aletheore_") and query.get("locale") == ["PRIVATE-LOCALE-SECRET"] for query in queries)
+    assert any(query.get("id") == ["QUERY-VALUE-SECRET-9f3a"] and query.get("locale", [""])[0].startswith("aletheore_") for query in queries)
+    assert "QUERY-VALUE-SECRET-9f3a" not in json.dumps(result)
+    assert "PRIVATE-LOCALE-SECRET" not in json.dumps(result)
+
+
+def test_public_endpoint_redacts_values_embedded_in_caller_supplied_path():
+    from aletheore.dast import _public_endpoint
+
+    public = _public_endpoint({
+        "method": "GET", "path": "/items?id=customer-secret&locale=private",
+    })
+
+    assert public == {
+        "method": "GET", "path": "/items?id=%5Bredacted%5D&locale=%5Bredacted%5D",
+    }
+    assert "customer-secret" not in json.dumps(public)
+    assert "private" not in json.dumps(public)
 
 
 def test_dast_scans_a_real_local_http_application_end_to_end():
@@ -779,6 +911,17 @@ def test_dast_accepts_the_maximum_finite_timeout_without_requests():
     assert result["requests_attempted"] == 0
 
 
+@pytest.mark.parametrize("timeout", [float("nan"), float("inf"), 31])
+def test_dast_rejects_nonfinite_or_unbounded_timeout(timeout):
+    with pytest.raises(ValueError, match="timeout"):
+        run_dast([], "http://localhost", timeout=timeout)
+
+
+def test_crawler_rejects_unbounded_timeout():
+    with pytest.raises(ValueError, match="timeout"):
+        discover_web_routes("http://example.test", timeout=31)
+
+
 def test_malformed_endpoint_route_is_skipped_without_aborting_scan(monkeypatch):
     import aletheore.dast as dast
 
@@ -946,7 +1089,10 @@ def test_dast_to_sarif_maps_severity_and_source_location():
 
     assert sarif["version"] == "2.1.0"
     assert run["tool"]["driver"]["name"] == "Aletheore DAST"
+    sarif_rule = next(rule for rule in run["tool"]["driver"]["rules"] if rule["id"] == "cors-reflected-origin-credentials")
+    assert sarif_rule["properties"]["cwe"] == ["CWE-942"]
     assert run["results"][0]["level"] == "warning"
+    assert run["results"][0]["properties"]["cwe"] == ["CWE-942"]
     assert run["results"][0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"] == "src/routes.py"
     assert run["results"][0]["locations"][0]["physicalLocation"]["region"]["startLine"] == 12
 
@@ -1188,6 +1334,7 @@ def test_access_rules_report_2xx_for_disallowed_role_without_saving_response(mon
     finding = next(item for item in role_result["findings"] if item["rule_id"] == "authorization-boundary-violation")
     assert [entry["status_code"] for entry in role_result["role_statuses"]] == [200, 200]
     assert finding["severity"] == "major"
+    assert finding["cwe"] == ["CWE-862"]
     assert result["routes_considered"] == 1
     assert result["route_results_count"] == 1
     assert result["authorization_rules_checked"] == 1
@@ -1407,6 +1554,7 @@ def test_external_redirect_probe_detects_location_without_following_it(monkeypat
 
     finding = next(item for item in result["findings"] if item["rule_id"] == "external-open-redirect")
     assert finding["parameter"] == "next"
+    assert finding["cwe"] == ["CWE-601"]
     assert "redirect-probe.invalid" not in json.dumps(result)
     assert len(opener.requests) == 5
     assert all(urlsplit(request.full_url).netloc == "example.test" for request in opener.requests)
