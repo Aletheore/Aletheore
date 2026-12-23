@@ -300,6 +300,7 @@ export class McpClient {
     });
     this.child = child;
     child.on('error', (error: NodeJS.ErrnoException) => {
+      this.exited = true;
       const missing = error.code === 'ENOENT';
       this.failAll(
         missing
@@ -372,7 +373,7 @@ export class McpClient {
     const id = this.nextId++;
     const timeoutMs = this.options.timeoutMs ?? 120_000;
     return new Promise<JsonRpcResponse>((resolve, reject) => {
-      if (!this.alive || !this.child) {
+      if (!this.alive || !this.child || this.child.stdin.destroyed || this.child.stdin.writableEnded) {
         reject(new McpTransportError('aletheore mcp is not running'));
         return;
       }
@@ -381,7 +382,17 @@ export class McpClient {
         reject(new McpTransportError(`${method} timed out after ${timeoutMs} ms`));
       }, timeoutMs);
       this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject, timer });
-      this.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+      try {
+        this.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+      } catch (error) {
+        this.pending.delete(id);
+        clearTimeout(timer);
+        reject(
+          new McpTransportError(
+            `aletheore mcp write failed: ${error instanceof Error ? error.message : String(error)}`,
+          ),
+        );
+      }
     });
   }
 
