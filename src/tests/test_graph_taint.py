@@ -9400,3 +9400,37 @@ def test_rust_native_log_macro_flow_keeps_sanitized_or_unrelated_calls_quiet(tmp
     annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["rust"]))
 
     assert evidence["findings"] == []
+
+
+
+def test_python_graph_taint_does_not_share_route_parameters_between_qualified_handlers(tmp_path):
+    (tmp_path / "app.py").write_text(
+        "from db import public_query, internal_query\n"
+        "class PublicController:\n"
+        "    def handle(self, item):\n        public_query(item)\n"
+        "class InternalController:\n"
+        "    def handle(self, item):\n        internal_query(item)\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "db.py").write_text(
+        'def public_query(value):\n    cursor.execute("SELECT * FROM items WHERE id=" + value)\n'
+        'def internal_query(value):\n    cursor.execute("SELECT * FROM staff WHERE id=" + value)\n',
+        encoding="utf-8",
+    )
+    endpoints = [
+        {
+            "file": "app.py", "handler": "handle", "qualified_handler": "PublicController.handle",
+            "path": "/items/<item>", "framework": "flask",
+        },
+        {
+            "file": "app.py", "handler": "handle", "qualified_handler": "InternalController.handle",
+            "path": "/internal", "framework": "flask",
+        },
+    ]
+
+    findings, skipped = find_python_graph_sql_candidates(tmp_path, build_call_graph(tmp_path), endpoints)
+
+    assert skipped == []
+    assert len(findings) == 1
+    assert findings[0]["path"] == "db.py"
+    assert findings[0]["line"] == 2
