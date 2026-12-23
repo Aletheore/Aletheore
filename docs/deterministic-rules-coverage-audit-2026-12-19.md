@@ -5100,3 +5100,13 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   The internationalization scanner suite passed (**10 passed**); Ruff and
   `git diff --check` passed. This targets the old source-file limit and keeps
   the YAML alias/depth safety controls.
+
+### Remove error-handling source byte budget (2026-12-23)
+
+- Error and exception inventory skipped any source file above 2 MiB. Removed
+  this per-file byte budget; the existing output caps still bound emitted
+  types, raise sites, and handlers.
+- Added a Python source file larger than 2 MiB whose exception class appears at
+  the end, so the regression proves scanning continues through the full file.
+  The error-handling suite passed (**40 passed**); Ruff and
+  `git diff --check` passed.
