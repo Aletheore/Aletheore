@@ -93,6 +93,21 @@ class _HtmlProbeOpener(_FakeOpener):
         return _Response({"Content-Type": "text/html; charset=utf-8"}, f"<html><body>{value}</body></html>".encode())
 
 
+class _PolicyOpener(_FakeOpener):
+    def __init__(self, policy):
+        super().__init__()
+        self.policy = policy
+
+    def open(self, request, timeout):
+        if request.get_method() == "OPTIONS":
+            return super().open(request, timeout)
+        self.requests.append(request)
+        return _Response({
+            "Content-Type": "text/html; charset=utf-8",
+            "Content-Security-Policy": self.policy,
+        }, b"<html><script>ready()</script></html>")
+
+
 class _CrawlOpener(_FakeOpener):
     root_html = (
         '<a href="/app/same?x=1">same</a>'
@@ -137,6 +152,47 @@ def test_run_dast_checks_reflection_and_real_cors_origin_reflection(monkeypatch)
     assert result["requests_attempted"] == 4
     assert result["query_probes_planned"] == result["query_probes_attempted"] == 1
     assert result["active_check_routes_skipped"] == 0
+
+
+def test_dast_flags_unsafe_script_csp_but_accepts_nonce_policy(monkeypatch):
+    import aletheore.dast as dast
+
+    endpoint = [{"method": "GET", "path": "/page"}]
+    monkeypatch.setattr(
+        dast, "_NO_REDIRECT_OPENER",
+        _PolicyOpener("default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' *"),
+    )
+    unsafe = run_dast(endpoint, "http://example.test")
+    unsafe_findings = {finding["rule_id"]: finding for finding in unsafe["findings"]}
+    assert "weak-script-csp" in unsafe_findings
+    assert "unsafe-eval" in unsafe_findings["weak-script-csp"]["message"]
+    assert "wildcard script source" in unsafe_findings["weak-script-csp"]["evidence"]
+
+    monkeypatch.setattr(
+        dast, "_NO_REDIRECT_OPENER",
+        _PolicyOpener("default-src 'self'; script-src 'self' 'unsafe-inline' 'nonce-abc123'"),
+    )
+    safe = run_dast(endpoint, "http://example.test")
+    assert not any(finding["rule_id"] == "weak-script-csp" for finding in safe["findings"])
+
+    monkeypatch.setattr(
+        dast, "_NO_REDIRECT_OPENER",
+        _PolicyOpener("script-src 'unsafe-eval'; script-src-elem 'self'"),
+    )
+    eval_policy = run_dast(endpoint, "http://example.test")
+    eval_finding = next(finding for finding in eval_policy["findings"] if finding["rule_id"] == "weak-script-csp")
+    assert eval_finding["evidence"] == "unsafe-eval"
+
+    monkeypatch.setattr(
+        dast, "_NO_REDIRECT_OPENER",
+        _PolicyOpener("object-src 'none'; base-uri 'self'"),
+    )
+    missing_script_policy = run_dast(endpoint, "http://example.test")
+    missing_finding = next(
+        finding for finding in missing_script_policy["findings"]
+        if finding["rule_id"] == "weak-script-csp"
+    )
+    assert missing_finding["evidence"] == "no effective script directive"
 
 
 def test_dast_substitutes_route_parameters_and_keeps_original_path(monkeypatch):

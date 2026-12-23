@@ -5527,3 +5527,18 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 - Added JavaScript and TypeScript positives for `fs.promises.readFile` and
   streaming `createReadStream` controls that remain quiet. Full deterministic
   catalog verification follows.
+
+### Detect weak script directives in DAST Content-Security-Policy headers
+
+- The bounded DAST scanner previously treated any `Content-Security-Policy`
+  header as present protection. It now emits a low-impact `weak-script-csp`
+  observation for an effective script policy that permits `unsafe-eval`,
+  unrestricted inline scripts without a nonce/hash, wildcard script sources,
+  or has no effective `script-src`/`default-src` directive.
+- Directive evaluation distinguishes `script-src-elem` from `script-src`:
+  inline and loaded script sources use the former when present, while
+  `unsafe-eval` is checked against `script-src` or its `default-src` fallback.
+  Tests cover weak policy, a nonce-protected inline policy, split directives,
+  and a policy with no script directive. The complete DAST module passed (**125
+  passed**) with loopback access; Ruff and `git diff --check` passed. This is a
+  response-header observation and does not establish exploitability.
