@@ -16,7 +16,7 @@ import { execFileSync, execSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import { DEFAULT_FLOOR_MS, evaluateGate } from './gate.mjs';
 
@@ -26,24 +26,82 @@ const require = createRequire(import.meta.url);
 const { McpClient, decodeToolText } = require(resolve(REPO_ROOT, 'vscode/out/src/mcp.js'));
 const { resolveExecutable, runJson, runText } = require(resolve(REPO_ROOT, 'vscode/out/src/cli.js'));
 
-function parseArgs(argv) {
+export class UsageError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'UsageError';
+  }
+}
+
+const VALUE_FLAGS = {
+  '--repo': 'repo',
+  '--label': 'label',
+  '--samples': 'samples',
+  '--correctness': 'correctness',
+  '--cold': 'cold',
+  '--labels': 'labels',
+  '--baseline': 'baseline',
+  '--max-regression': 'maxRegression',
+  '--floor-ms': 'floorMs',
+  '--check': 'check',
+  '--out': 'out',
+  '--aletheore': 'aletheore',
+};
+
+const NUMERIC_FLAGS = new Set(['samples', 'correctness', 'cold', 'maxRegression', 'floorMs']);
+
+const USAGE =
+  'usage: bench.mjs --repo <path> --label <name> [--samples N] [--correctness N] [--cold N] '
+  + '[--labels file] [--baseline file] [--max-regression 0.2] [--floor-ms 1.5] [--write-baseline] '
+  + '[--check file] [--out file] [--aletheore path]';
+
+export function parseArgs(argv) {
   const args = { samples: 40, correctness: 20, cold: 5, maxRegression: 0.2, floorMs: DEFAULT_FLOOR_MS };
   for (let i = 0; i < argv.length; i += 1) {
-    // `--max-regression` and `--floor-ms` are read as `maxRegression` / `floorMs`.
-    const key = argv[i].replace(/^--/, '').replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
-    if (key === 'writeBaseline') {
+    const token = argv[i];
+    const [flag] = token.split('=');
+    if (flag === '--write-baseline') {
+      if (token !== flag) {
+        throw new UsageError(`${token}: --write-baseline does not take a value`);
+      }
       args.writeBaseline = true;
       continue;
     }
+    if (!Object.hasOwn(VALUE_FLAGS, flag)) {
+      const known = [...Object.keys(VALUE_FLAGS), '--write-baseline'].join(', ');
+      throw new UsageError(`unknown flag ${token}; the flags are ${known}`);
+    }
+    if (token !== flag) {
+      throw new UsageError(`${token}: pass the value as the next argument (${token.replace('=', ' ')})`);
+    }
     const value = argv[i + 1];
+    if (value === undefined || value.trim() === '' || value.startsWith('--')) {
+      throw new UsageError(`${flag} needs a value`);
+    }
     i += 1;
-    args[key] = ['samples', 'correctness', 'cold', 'maxRegression', 'floorMs'].includes(key) ? Number(value) : value;
+    const key = VALUE_FLAGS[flag];
+    args[key] = NUMERIC_FLAGS.has(key) ? Number(value) : value;
   }
   if (!args.repo || !args.label) {
-    throw new Error(
-      'usage: bench.mjs --repo <path> --label <name> [--samples N] [--correctness N] [--cold N] '
-        + '[--labels file] [--baseline file] [--max-regression 0.2] [--floor-ms 1.5] [--write-baseline] [--out file]',
-    );
+    throw new UsageError(USAGE);
+  }
+  for (const [flag, key, min] of [
+    ['--samples', 'samples', 1],
+    ['--correctness', 'correctness', 1],
+    ['--cold', 'cold', 0],
+  ]) {
+    if (!Number.isInteger(args[key]) || args[key] < min) {
+      const constraint = min === 1 ? 'a whole number of at least 1' : 'a non-negative whole number';
+      throw new UsageError(`${flag} must be ${constraint} (got ${args[key]})`);
+    }
+  }
+  for (const [flag, key] of [
+    ['--max-regression', 'maxRegression'],
+    ['--floor-ms', 'floorMs'],
+  ]) {
+    if (!Number.isFinite(args[key]) || args[key] < 0) {
+      throw new UsageError(`${flag} must be a non-negative finite number (got ${args[key]})`);
+    }
   }
   args.repo = resolve(args.repo);
   return args;
@@ -520,7 +578,13 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error('BENCH FAILED:', error);
-  process.exit(1);
-});
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  main().catch((error) => {
+    if (error instanceof UsageError) {
+      console.error(`UsageError: ${error.message}`);
+      process.exit(2);
+    }
+    console.error('BENCH FAILED:', error);
+    process.exit(1);
+  });
+}
