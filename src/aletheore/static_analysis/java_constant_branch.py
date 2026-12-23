@@ -790,16 +790,21 @@ def _helper_returns_safe_literal_list_value(
     return values.get(returned_name) == "safe"
 
 
-def _helper_returns_safe_literal_map_value(helper: Node, source: bytes, seeded_names: set[str]) -> bool:
+def _helper_returns_safe_literal_map_value(
+    helper: Node,
+    source: bytes,
+    seeded_names: set[str],
+    target_name: str | None = None,
+) -> bool:
     """Prove a helper returns a literal-key map value not written from input.
 
     Only straight-line local HashMap operations are accepted. Conditional
     writes, loops, aliases, unknown keys, and non-literal values stay findings.
     """
     returns = [node for node in _walk(helper) if node.type == "return_statement" and node.named_children]
-    if len(returns) != 1:
+    if target_name is None and len(returns) != 1:
         return False
-    returned_name = _identifier(returns[0].named_children[0])
+    returned_name = target_name or _identifier(returns[0].named_children[0])
     if returned_name is None:
         return False
 
@@ -936,14 +941,17 @@ def finding_uses_only_proven_dead_java_input(path: Path, line: int) -> bool:
             pending.extend(_expression_identifiers(expression) - dependencies)
 
     # Semgrep correctly carries taint through collections but conservatively
-    # taints the whole collection after any add. Prove direct get() values from
-    # the ordered local list model before dropping such a finding.
+    # taints the whole collection after any mutation. Prove direct get() values
+    # from local collection models before dropping such a finding.
     tainted_names = _source_variables(method, source, cookie_source_present)
-    safe_list_outputs = {
+    safe_collection_outputs = {
         name for name in sink_names
-        if _helper_returns_safe_literal_list_value(method, source, tainted_names, target_name=name)
+        if (
+            _helper_returns_safe_literal_list_value(method, source, tainted_names, target_name=name)
+            or _helper_returns_safe_literal_map_value(method, source, tainted_names, target_name=name)
+        )
     }
-    if safe_list_outputs:
+    if safe_collection_outputs:
         list_names = {
             name
             for node in _walk(method)
@@ -951,6 +959,14 @@ def finding_uses_only_proven_dead_java_input(path: Path, line: int) -> bool:
             and (value := node.child_by_field_name("value")) is not None
             and (name := _identifier(node.child_by_field_name("name")))
             and ("ArrayList" in _text(source, value) or "LinkedList" in _text(source, value))
+        }
+        map_names = {
+            name
+            for node in _walk(method)
+            if node.type == "variable_declarator"
+            and (value := node.child_by_field_name("value")) is not None
+            and (name := _identifier(node.child_by_field_name("name")))
+            and "HashMap" in _text(source, value)
         }
         tainted_lists = {
             _identifier(node.child_by_field_name("object"))
@@ -963,6 +979,16 @@ def finding_uses_only_proven_dead_java_input(path: Path, line: int) -> bool:
             # The item is the last argument, also for add(index, item).
             and _is_tainted_expression(_children(arguments)[-1], tainted_names, source, cookie_source_present)
         }
+        tainted_maps = {
+            _identifier(node.child_by_field_name("object"))
+            for node in _walk(method)
+            if node.type == "method_invocation"
+            and _identifier(node.child_by_field_name("name")) == "put"
+            and _identifier(node.child_by_field_name("object")) in map_names
+            and (arguments := node.child_by_field_name("arguments")) is not None
+            and len(_children(arguments)) >= 2
+            and _is_tainted_expression(_children(arguments)[-1], tainted_names, source, cookie_source_present)
+        }
 
         def depends_on_tainted_list_get(name: str, visited: set[str] | None = None) -> bool:
             visited = set() if visited is None else visited
@@ -973,7 +999,7 @@ def finding_uses_only_proven_dead_java_input(path: Path, line: int) -> bool:
                 if any(
                     call.type == "method_invocation"
                     and _identifier(call.child_by_field_name("name")) == "get"
-                    and _identifier(call.child_by_field_name("object")) in tainted_lists
+                    and _identifier(call.child_by_field_name("object")) in tainted_lists | tainted_maps
                     for call in _walk(expression)
                 ):
                     return True
@@ -985,7 +1011,7 @@ def finding_uses_only_proven_dead_java_input(path: Path, line: int) -> bool:
             name for name in sink_names
             if name in tainted_names or depends_on_tainted_list_get(name)
         }
-        if potentially_tainted_outputs and potentially_tainted_outputs <= safe_list_outputs:
+        if potentially_tainted_outputs and potentially_tainted_outputs <= safe_collection_outputs:
             return True
 
     if dependencies:

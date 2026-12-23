@@ -38,3 +38,9 @@ rules:
       - pattern: $COLLECTION.add($INDEX, $ITEM)
         from: $ITEM
         to: $COLLECTION
+      - pattern: $MAP.put($KEY, $ITEM)
+        from: $ITEM
+        to: $MAP
+      - pattern: $TARGET = $MAP.get($KEY)
+        from: $MAP
+        to: $TARGET

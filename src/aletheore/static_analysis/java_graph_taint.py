@@ -10,7 +10,10 @@ from tree_sitter import Language, Node, Parser
 from aletheore.call_edges import build_call_graph
 from .java_constant_branch import (
     _assignment_pairs,
+    _ancestors,
+    _children,
     _dead_assignments,
+    _eval_constant,
     _expression_identifiers,
     _helper_returns_html_sanitized_value,
     _helper_returns_safe_literal_list_value,
@@ -19,6 +22,7 @@ from .java_constant_branch import (
     _is_tainted_expression,
     _method_parameters,
     _text,
+    _UNKNOWN,
     _walk,
 )
 
@@ -220,21 +224,71 @@ def java_graph_xss_findings(repo_path: Path) -> list[dict]:
             continue
 
         tainted = {target_name}
-        assignments = sorted(
-            (node for node in _walk(method) if node.type in {"assignment_expression", "variable_declarator"}),
+        list_names = {
+            _identifier(node.child_by_field_name("name"))
+            for node in _walk(method)
+            if node.type == "variable_declarator"
+            and (value := node.child_by_field_name("value")) is not None
+            and any(kind in _text(source, value) for kind in ("ArrayList", "LinkedList"))
+            and _identifier(node.child_by_field_name("name")) is not None
+        }
+        list_values: dict[str, list[str]] = {name: [] for name in list_names if name}
+        events = sorted(
+            (
+                node for node in _walk(method)
+                if node.type in {"assignment_expression", "variable_declarator"}
+                or (
+                    node.type == "method_invocation"
+                    and _identifier(node.child_by_field_name("name")) in {"add", "remove", "clear"}
+                    and _identifier(node.child_by_field_name("object")) in list_values
+                )
+            ),
             key=lambda node: node.start_byte,
         )
-        for assignment in assignments:
-            is_declaration = assignment.type == "variable_declarator"
-            left = _identifier(assignment.child_by_field_name("name" if is_declaration else "left"))
-            right = assignment.child_by_field_name("value" if is_declaration else "right")
-            if not left or right is None or assignment.start_byte <= source_call.end_byte:
+        for event in events:
+            if event.start_byte <= source_call.end_byte:
                 continue
-            conditional = any(
-                parent.type in {"if_statement", "switch_statement", "switch_expression", "for_statement", "while_statement", "do_statement", "try_statement"}
-                for parent in _walk(method)
-                if parent.start_byte <= assignment.start_byte < parent.end_byte
-            )
+            conditional = any(parent.type in {
+                "if_statement", "switch_statement", "switch_expression", "for_statement", "while_statement", "do_statement", "try_statement",
+            } for parent in _ancestors(event) if parent is not method)
+            if event.type == "method_invocation":
+                receiver = _identifier(event.child_by_field_name("object"))
+                method_name = _identifier(event.child_by_field_name("name"))
+                arguments = event.child_by_field_name("arguments")
+                args = _children(arguments) if arguments is not None else []
+                if receiver not in list_values:
+                    continue
+                if method_name == "clear":
+                    if not conditional:
+                        list_values[receiver].clear()
+                    continue
+                if method_name == "add" and args:
+                    if len(args) == 1:
+                        insertion_index, item = len(list_values[receiver]), args[0]
+                    elif len(args) == 2:
+                        index = _eval_constant(args[0], source, {})
+                        if not isinstance(index, int) or not 0 <= index <= len(list_values[receiver]):
+                            list_values[receiver].append("unknown")
+                            continue
+                        insertion_index, item = index, args[1]
+                    else:
+                        list_values[receiver].append("unknown")
+                        continue
+                    status = "tainted" if _expression_identifiers(item) & tainted else (
+                        "safe" if _eval_constant(item, source, {}) is not _UNKNOWN else "unknown"
+                    )
+                    list_values[receiver].insert(insertion_index, status)
+                elif method_name == "remove" and args and not conditional:
+                    index = _eval_constant(args[0], source, {})
+                    if isinstance(index, int) and 0 <= index < len(list_values[receiver]):
+                        list_values[receiver].pop(index)
+                continue
+
+            is_declaration = event.type == "variable_declarator"
+            left = _identifier(event.child_by_field_name("name" if is_declaration else "left"))
+            right = event.child_by_field_name("value" if is_declaration else "right")
+            if not left or right is None:
+                continue
             sanitizer = any(
                 call.type == "method_invocation"
                 and _identifier(call.child_by_field_name("name")) in _JAVA_HTML_SANITIZERS
@@ -247,6 +301,24 @@ def java_graph_xss_findings(repo_path: Path) -> list[dict]:
             )
             if (sanitizer or graph_sanitizer) and not conditional:
                 tainted.discard(left)
+            elif (list_get := next((
+                call for call in _walk(right)
+                if call.type == "method_invocation"
+                and _identifier(call.child_by_field_name("name")) == "get"
+                and _identifier(call.child_by_field_name("object")) in list_values
+            ), None)) is not None:
+                receiver = _identifier(list_get.child_by_field_name("object"))
+                arguments = list_get.child_by_field_name("arguments")
+                args = _children(arguments) if arguments is not None else []
+                index = _eval_constant(args[0], source, {}) if args else None
+                values = list_values[receiver]
+                status = values[index] if isinstance(index, int) and 0 <= index < len(values) else (
+                    "tainted" if "tainted" in values else "unknown"
+                )
+                if status == "tainted":
+                    tainted.add(left)
+                elif status == "safe" and not conditional:
+                    tainted.discard(left)
             elif _expression_identifiers(right) & tainted:
                 tainted.add(left)
             elif not conditional:
