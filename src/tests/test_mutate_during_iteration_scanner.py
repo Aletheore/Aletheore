@@ -130,3 +130,26 @@ def test_native_mutation_scanner_reuses_cached_unchanged_file_results(tmp_path, 
     assert first["findings"] == second["findings"]
     assert analyzed == ["worker.py"]
 
+
+def test_native_mutation_scanner_reanalyzes_a_changed_cached_file(tmp_path, monkeypatch):
+    import aletheore.static_analysis.mutate_during_iteration_scanner as scanner
+
+    (tmp_path / ".aletheore").mkdir()
+    target = tmp_path / "worker.py"
+    target.write_text("def f(values):\n    for value in values:\n        print(value)\n", encoding="utf-8")
+    original = scanner._analyze
+    analyzed = []
+
+    def count_analyze(path, relative):
+        analyzed.append(relative)
+        return original(path, relative)
+
+    monkeypatch.setattr(scanner, "_analyze", count_analyze)
+    first = scanner.check_mutate_during_iteration(tmp_path)
+    target.write_text("def f(values):\n    for value in values:\n        values.add(value)\n", encoding="utf-8")
+    second = scanner.check_mutate_during_iteration(tmp_path)
+
+    assert first["findings"] == []
+    assert [finding["line"] for finding in second["findings"]] == [3]
+    assert analyzed == ["worker.py", "worker.py"]
+
