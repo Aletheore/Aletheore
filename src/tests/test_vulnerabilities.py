@@ -371,6 +371,35 @@ def test_parse_swift_package_resolved_pins_reads_real_v2_schema(tmp_path):
     assert len(pins) == 1
 
 
+def test_parse_swift_package_resolved_pins_reads_v1_schema(tmp_path):
+    from aletheore.vulnerabilities import _parse_swift_package_resolved_pins
+
+    (tmp_path / "Package.resolved").write_text(json.dumps({
+        "object": {
+            "pins": [
+                {
+                    "package": "swift-nio",
+                    "repositoryURL": "https://github.com/apple/swift-nio.git",
+                    "state": {"branch": None, "revision": "0123abc", "version": "2.10.0"},
+                }
+            ]
+        },
+        "version": 1,
+    }))
+
+    assert _parse_swift_package_resolved_pins(tmp_path) == [("github.com/apple/swift-nio", "2.10.0", "SwiftURL")]
+
+
+@pytest.mark.parametrize(
+    "location",
+    ["git@github.com:apple/swift-nio.git", "ssh://git@github.com/apple/swift-nio.git"],
+)
+def test_swift_package_url_to_osv_name_reads_ssh_remotes(location):
+    from aletheore.vulnerabilities import _swift_package_url_to_osv_name
+
+    assert _swift_package_url_to_osv_name(location) == "github.com/apple/swift-nio"
+
+
 def test_parse_swift_package_resolved_pins_empty_when_no_manifest(tmp_path):
     from aletheore.vulnerabilities import _parse_swift_package_resolved_pins
 
