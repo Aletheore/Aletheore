@@ -595,6 +595,24 @@ def annotate_route_reachable_findings(
             skipped = static_analysis.setdefault("tools_skipped", [])
             if isinstance(skipped, list):
                 skipped.extend({"tool": "internal_graph_taint", **item} for item in graph_taint_skips)
+    if findings:
+        from aletheore.scope_filter import is_test_path
+
+        marked_test_code = False
+        for finding in findings:
+            if (
+                isinstance(finding, dict)
+                and finding.get("request_input_flow") is True
+                and isinstance(finding.get("path"), str)
+                and is_test_path(finding["path"].replace("\\", "/"))
+            ):
+                finding["test_code"] = True
+                finding["hint"] = True
+                finding["test_code_basis"] = "finding is in a test, fixture, or spec path"
+                marked_test_code = True
+        if marked_test_code:
+            refresh_finding_summary(static_analysis)
+
     if not findings:
         return
 

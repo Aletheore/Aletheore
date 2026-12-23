@@ -5696,3 +5696,16 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   and a mixed safe/unsafe return. The graph-taint, return-flow, shared-model,
   and materializer suites passed (**806 passed**); Ruff and
   `git diff --check` passed.
+
+### Keep native security candidates in test paths as hints (2026-12-24)
+
+- Native request-to-sink findings in test, fixture, and spec paths now receive
+  `test_code` metadata and stay hints. This also blocks route-reachability
+  promotion for test-only code while preserving the evidence in detailed output.
+- Added an annotation regression for a C/C++ path-traversal candidate under
+  `tests/`. The static-analysis orchestrator and graph-taint suites passed
+  (**852 passed**); Ruff and `git diff --check` passed.
+- The held-out C/C++ graph pass on cJSON and fmt completed without skips and
+  found one path candidate in each. cJSON's candidate is its command-line
+  fuzzing entry point; fmt's is in `test/gtest/` and now receives test-code
+  hint treatment. This is a spot check, not a precision estimate.

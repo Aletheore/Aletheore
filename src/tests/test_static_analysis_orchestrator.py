@@ -539,6 +539,26 @@ def test_route_reachability_uses_internal_graph_for_typed_receiver_calls(tmp_pat
     assert "route_confirmed_flow" not in finding
 
 
+def test_request_flow_findings_in_test_paths_are_kept_as_hints(tmp_path):
+    result = {"findings": [{
+        "tool": "aletheore_graph", "path": "tests/fixture.cpp", "line": 12,
+        "rule_id": "c-cpp-graph-external-input-path-traversal",
+        "request_input_flow": True, "confidence": "LOW", "hint": True,
+        "category": "security", "cwe": ["CWE-22"],
+    }]}
+
+    annotate_route_reachable_findings(
+        result,
+        [{"path": "tests/fixture.cpp", "imports": [], "symbols": {}}],
+        [],
+    )
+
+    finding = result["findings"][0]
+    assert finding["test_code"] is True
+    assert finding["hint"] is True
+    assert finding["test_code_basis"] == "finding is in a test, fixture, or spec path"
+
+
 def test_route_call_context_resolves_self_calls_within_class_scope(tmp_path):
     source = tmp_path / "Controller.java"
     source.write_text(
