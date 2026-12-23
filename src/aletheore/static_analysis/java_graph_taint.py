@@ -250,16 +250,81 @@ def java_graph_xss_findings(repo_path: Path) -> list[dict]:
             return names
 
         tainted = {target_name}
-        list_names = {
-            _identifier(node.child_by_field_name("name"))
-            for node in _walk(method)
-            if node.type == "variable_declarator"
-            and (value := node.child_by_field_name("value")) is not None
-            and any(kind in _text(source, value) for kind in ("ArrayList", "LinkedList"))
-            and _identifier(node.child_by_field_name("name")) is not None
-        }
-        list_values: dict[str, list[str]] = {name: [] for name in list_names if name}
+        list_kinds = ("ArrayList", "LinkedList")
+        list_names: set[str] = set()
+        for node in _walk(method):
+            if node.type == "variable_declarator":
+                name = _identifier(node.child_by_field_name("name"))
+                value = node.child_by_field_name("value")
+            elif node.type == "assignment_expression":
+                name = _identifier(node.child_by_field_name("left"))
+                value = node.child_by_field_name("right")
+            else:
+                continue
+            if name and value is not None and value.type == "object_creation_expression" and any(
+                kind in _text(source, value.child_by_field_name("type") or value) for kind in list_kinds
+            ):
+                list_names.add(name)
+        list_values: dict[str, list[str]] = {name: [] for name in list_names}
+        # A list whose contents the model can no longer follow exactly. Reads
+        # from it are tainted if a tainted item ever went in, unknown if not.
+        unmodelled: set[str] = set()
+        ever_tainted: set[str] = set()
         writers = writer_names(method, source)
+
+        def list_reads(
+            expression: Node, list_values: dict[str, list[str]] = list_values, is_sanitizer_call=is_sanitizer_call,
+        ) -> list[Node]:
+            reads: list[Node] = []
+            stack = [expression]
+            while stack:
+                current = stack.pop()
+                if is_sanitizer_call(current):
+                    continue
+                if (
+                    current.type == "method_invocation"
+                    and _identifier(current.child_by_field_name("name")) == "get"
+                    and _identifier(current.child_by_field_name("object")) in list_values
+                ):
+                    reads.append(current)
+                stack.extend(current.named_children)
+            return reads
+
+        def read_status(
+            call: Node,
+            list_values: dict[str, list[str]] = list_values,
+            unmodelled: set[str] = unmodelled,
+            ever_tainted: set[str] = ever_tainted,
+            source: bytes = source,
+        ) -> str:
+            receiver = _identifier(call.child_by_field_name("object"))
+            if receiver in unmodelled:
+                return "tainted" if receiver in ever_tainted else "unknown"
+            arguments = call.child_by_field_name("arguments")
+            args = _children(arguments) if arguments is not None else []
+            index = _eval_constant(args[0], source, {}) if len(args) == 1 else None
+            values = list_values[receiver]
+            if isinstance(index, int) and not isinstance(index, bool) and 0 <= index < len(values):
+                return values[index]
+            return "tainted" if receiver in ever_tainted else "unknown"
+
+        def expression_status(
+            expression: Node,
+            tainted: set[str] = tainted,
+            unsanitized_identifiers=unsanitized_identifiers,
+            list_reads=list_reads,
+            read_status=read_status,
+        ) -> str:
+            """Return tainted, safe or unknown for a value read at this point."""
+            if unsanitized_identifiers(expression) & tainted:
+                return "tainted"
+            statuses = [read_status(call) for call in list_reads(expression)]
+            if "tainted" in statuses:
+                return "tainted"
+            if "unknown" in statuses:
+                return "unknown"
+            return "safe"
+
         # Walk assignments, list changes and sinks in source order from the
         # end of the source call, so each sink sees the taint that holds where
         # it runs.
@@ -269,92 +334,93 @@ def java_graph_xss_findings(repo_path: Path) -> list[dict]:
                 if node.start_byte > source_call.end_byte
                 and (
                     node.type in {"assignment_expression", "variable_declarator"}
-                    or (
-                        node.type == "method_invocation"
-                        and _identifier(node.child_by_field_name("name")) in {"add", "remove", "clear"}
-                        and _identifier(node.child_by_field_name("object")) in list_values
-                    )
-                    or (
-                        node.type == "method_invocation"
-                        and _identifier(node.child_by_field_name("name")) in _JAVA_WRITER_METHODS
-                    )
+                    or node.type == "method_invocation"
                 )
             ),
             key=lambda node: node.start_byte,
         )
         sinks: list[Node] = []
         for event in events:
-            if event.type == "method_invocation" and _identifier(event.child_by_field_name("name")) in _JAVA_WRITER_METHODS:
-                receiver_node = event.child_by_field_name("object")
-                receiver_text = _text(source, receiver_node) if receiver_node is not None else ""
-                if "getWriter(" not in receiver_text and _identifier(receiver_node) not in writers:
-                    continue
-                arguments = event.child_by_field_name("arguments")
-                if arguments is not None and unsanitized_identifiers(arguments) & tainted:
-                    sinks.append(event)
-                continue
-            conditional = any(parent.type in {
-                "if_statement", "switch_statement", "switch_expression", "for_statement", "while_statement", "do_statement", "try_statement",
-            } for parent in _ancestors(event) if parent is not method)
             if event.type == "method_invocation":
-                receiver = _identifier(event.child_by_field_name("object"))
                 method_name = _identifier(event.child_by_field_name("name"))
+                receiver_node = event.child_by_field_name("object")
                 arguments = event.child_by_field_name("arguments")
                 args = _children(arguments) if arguments is not None else []
-                if receiver not in list_values:
-                    continue
-                if method_name == "clear":
-                    if not conditional:
-                        list_values[receiver].clear()
-                    continue
-                if method_name == "add" and args:
-                    if len(args) == 1:
-                        insertion_index, item = len(list_values[receiver]), args[0]
-                    elif len(args) == 2:
-                        index = _eval_constant(args[0], source, {})
-                        if not isinstance(index, int) or not 0 <= index <= len(list_values[receiver]):
-                            list_values[receiver].append("unknown")
-                            continue
-                        insertion_index, item = index, args[1]
-                    else:
-                        list_values[receiver].append("unknown")
+                receiver = _identifier(receiver_node)
+                # A list handed to another call may be changed there.
+                for arg in args:
+                    if _identifier(arg) in list_values:
+                        unmodelled.add(_identifier(arg))
+                if method_name in _JAVA_WRITER_METHODS and receiver not in list_values:
+                    receiver_text = _text(source, receiver_node) if receiver_node is not None else ""
+                    if "getWriter(" not in receiver_text and receiver not in writers:
                         continue
-                    status = "tainted" if unsanitized_identifiers(item) & tainted else (
-                        "safe" if _eval_constant(item, source, {}) is not _UNKNOWN else "unknown"
-                    )
-                    list_values[receiver].insert(insertion_index, status)
-                elif method_name == "remove" and args and not conditional:
+                    if arguments is not None and expression_status(arguments) == "tainted":
+                        sinks.append(event)
+                    continue
+                if receiver not in list_values or method_name in {"get", "size", "isEmpty", "contains", "indexOf"}:
+                    continue
+                if any(expression_status(arg) == "tainted" for arg in args):
+                    ever_tainted.add(receiver)
+                if receiver in unmodelled:
+                    continue
+                conditional = any(parent.type in {
+                    "if_statement", "switch_statement", "switch_expression", "for_statement", "enhanced_for_statement",
+                    "while_statement", "do_statement", "try_statement", "ternary_expression",
+                } for parent in _ancestors(event) if parent is not method)
+                values = list_values[receiver]
+                if conditional:
+                    # The change may or may not run, so positions are unknown.
+                    unmodelled.add(receiver)
+                elif method_name == "clear" and not args:
+                    values.clear()
+                elif method_name == "add" and len(args) in {1, 2}:
+                    index = len(values) if len(args) == 1 else _eval_constant(args[0], source, {})
+                    if not isinstance(index, int) or isinstance(index, bool) or not 0 <= index <= len(values):
+                        unmodelled.add(receiver)
+                        continue
+                    status = expression_status(args[-1])
+                    if status == "safe" and _eval_constant(args[-1], source, {}) is _UNKNOWN:
+                        status = "unknown"
+                    values.insert(index, status)
+                elif method_name == "remove" and len(args) == 1:
                     index = _eval_constant(args[0], source, {})
-                    if isinstance(index, int) and 0 <= index < len(list_values[receiver]):
-                        list_values[receiver].pop(index)
+                    if not isinstance(index, int) or isinstance(index, bool) or not 0 <= index < len(values):
+                        unmodelled.add(receiver)
+                        continue
+                    values.pop(index)
+                else:
+                    # set, addAll, removeIf, sort and the rest are not modelled.
+                    unmodelled.add(receiver)
                 continue
 
+            conditional = any(parent.type in {
+                "if_statement", "switch_statement", "switch_expression", "for_statement", "enhanced_for_statement",
+                "while_statement", "do_statement", "try_statement",
+            } for parent in _ancestors(event) if parent is not method)
             is_declaration = event.type == "variable_declarator"
             left = _identifier(event.child_by_field_name("name" if is_declaration else "left"))
             right = event.child_by_field_name("value" if is_declaration else "right")
             if not left or right is None:
                 continue
-            if (list_get := next((
-                call for call in _walk(right)
-                if call.type == "method_invocation"
-                and _identifier(call.child_by_field_name("name")) == "get"
-                and _identifier(call.child_by_field_name("object")) in list_values
-            ), None)) is not None:
-                receiver = _identifier(list_get.child_by_field_name("object"))
-                arguments = list_get.child_by_field_name("arguments")
-                args = _children(arguments) if arguments is not None else []
-                index = _eval_constant(args[0], source, {}) if args else None
-                values = list_values[receiver]
-                status = values[index] if isinstance(index, int) and 0 <= index < len(values) else (
-                    "tainted" if "tainted" in values else "unknown"
-                )
-                if status == "tainted" or unsanitized_identifiers(right) & tainted:
-                    tainted.add(left)
-                elif status == "safe" and not conditional:
-                    tainted.discard(left)
-            elif unsanitized_identifiers(right) & tainted:
+            if left in list_values:
+                # A new list object starts empty; anything else is not modelled.
+                if not conditional and right.type == "object_creation_expression" and not (
+                    right.child_by_field_name("arguments") is not None
+                    and _children(right.child_by_field_name("arguments"))
+                ):
+                    list_values[left] = []
+                    unmodelled.discard(left)
+                    ever_tainted.discard(left)
+                else:
+                    unmodelled.add(left)
+                    if expression_status(right) == "tainted":
+                        ever_tainted.add(left)
+                continue
+            status = expression_status(right)
+            if status == "tainted":
                 tainted.add(left)
-            elif not conditional:
+            elif status == "safe" and not conditional:
                 tainted.discard(left)
 
         for node in sinks:

@@ -236,3 +236,93 @@ def test_java_graph_picks_the_call_on_the_edge_column(tmp_path):
     )
 
     assert _lines(tmp_path) == [8]
+
+
+_LIST = "java.util.List<String>"
+
+
+def test_java_graph_follows_list_created_by_assignment(tmp_path):
+    _handler_with(
+        tmp_path,
+        '  String value = new RequestValue(request).read("q");\n'
+        f"  {_LIST} values;\n"
+        "  values = new java.util.ArrayList<>();\n"
+        "  values.add(value);\n"
+        "  String output = values.get(0);\n"
+        "  response.getWriter().println(output);\n",
+    )
+
+    assert _lines(tmp_path) == [11]
+
+
+def test_java_graph_keeps_list_value_after_conditional_remove(tmp_path):
+    _handler_with(
+        tmp_path,
+        '  boolean flag = request.getHeader("x") != null;\n'
+        '  String value = new RequestValue(request).read("q");\n'
+        f"  {_LIST} values = new java.util.ArrayList<>();\n"
+        '  values.add("safe"); values.add(value);\n'
+        "  if (flag) values.remove(0);\n"
+        "  String output = values.get(0);\n"
+        "  response.getWriter().println(output);\n",
+    )
+
+    assert _lines(tmp_path) == [12]
+
+
+def test_java_graph_keeps_list_value_after_conditional_insert(tmp_path):
+    _handler_with(
+        tmp_path,
+        '  boolean flag = request.getHeader("x") != null;\n'
+        '  String value = new RequestValue(request).read("q");\n'
+        f"  {_LIST} values = new java.util.ArrayList<>();\n"
+        "  values.add(value);\n"
+        '  if (flag) values.add(0, "safe");\n'
+        "  String output = values.get(0);\n"
+        "  response.getWriter().println(output);\n",
+    )
+
+    assert _lines(tmp_path) == [12]
+
+
+def test_java_graph_keeps_list_value_written_by_set(tmp_path):
+    _handler_with(
+        tmp_path,
+        '  String value = new RequestValue(request).read("q");\n'
+        f"  {_LIST} values = new java.util.ArrayList<>();\n"
+        '  values.add("safe");\n'
+        "  values.set(0, value);\n"
+        "  String output = values.get(0);\n"
+        "  response.getWriter().println(output);\n",
+    )
+
+    assert _lines(tmp_path) == [11]
+
+
+def test_java_graph_keeps_taint_next_to_a_safe_list_read(tmp_path):
+    _handler_with(
+        tmp_path,
+        '  String value = new RequestValue(request).read("q");\n'
+        f"  {_LIST} values = new java.util.ArrayList<>();\n"
+        f"  {_LIST} others = new java.util.ArrayList<>();\n"
+        '  values.add("safe"); others.add("safe"); others.add(value);\n'
+        "  String output = String.join(values.get(0), others.get(1));\n"
+        "  String mixed = values.get(0) + value;\n"
+        "  response.getWriter().println(output);\n"
+        "  response.getWriter().println(mixed);\n",
+    )
+
+    assert _lines(tmp_path) == [12, 13]
+
+
+def test_java_graph_checks_list_read_passed_straight_to_the_writer(tmp_path):
+    _handler_with(
+        tmp_path,
+        '  String value = new RequestValue(request).read("q");\n'
+        f"  {_LIST} values = new java.util.ArrayList<>();\n"
+        '  values.add("safe"); values.add(value);\n'
+        "  response.getWriter().println(values.get(1));\n"
+        "  response.getWriter().println(values.get(0));\n",
+    )
+
+    assert _lines(tmp_path) == [9]
