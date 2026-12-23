@@ -5,6 +5,14 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+## 0.19.1 - 2026-12-24
+
+- Changed: `aletheore path --max-hops` and `aletheore neighbors --depth` now reject values below 1 with a usage error.
+- Fixed: `aletheore facts --path` rejects a path that is not a directory, and the "not indexed yet" message goes to stderr.
+- Added: the VS Code extension has a Show Function Facts for This File command. It needs Aletheore 0.19.0 or later and says so when the installed CLI is older. The extension is not part of the PyPI package.
+- Added: `TROUBLESHOOTING.md` covers errors from `facts`, `verify` and `mcp-install`, and function facts are in the docs index and glossary.
+- Fixed: the test suite no longer writes test server entries into the real Claude Desktop and Windsurf configs of the machine running it ([#2091](https://github.com/Aletheore/Aletheore/issues/2091)).
+
 ## 0.19.0 - 2026-12-23
 
 - Added: the Go rule `go-template-html-request` also reports request data converted to `template.URL`, which skips the `javascript:` scheme check. A conversion that starts with a fixed literal such as `"/search?q=" + x` is not reported ([#2086](https://github.com/Aletheore/Aletheore/issues/2086)).
