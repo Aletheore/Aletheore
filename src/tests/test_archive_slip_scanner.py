@@ -85,6 +85,20 @@ def unpack(archive: ZipFile, destination, content):
     assert result["findings"] == []
 
 
+def test_safe_path_overwrite_kills_prior_archive_member_value(tmp_path):
+    result = _scan(tmp_path, '''
+from zipfile import ZipFile
+
+def unpack(archive: ZipFile, destination):
+    for member in archive.infolist():
+        target = destination / member.filename
+        target = destination / "manifest.txt"
+        target.write_text("done")
+''')
+
+    assert result["findings"] == []
+
+
 def test_unparseable_python_file_is_reported_as_skipped(tmp_path):
     (tmp_path / "broken.py").write_text("def unpack(:\n    archive.infolist()\n", encoding="utf-8")
 
