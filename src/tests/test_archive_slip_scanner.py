@@ -1,0 +1,80 @@
+from pathlib import Path
+
+from aletheore.static_analysis.archive_slip_scanner import check_archive_slip
+
+
+def _scan(tmp_path: Path, source: str):
+    (tmp_path / "extract.py").write_text(source, encoding="utf-8")
+    return check_archive_slip(tmp_path)
+
+
+def test_manual_zip_member_write_without_containment_is_reported(tmp_path):
+    result = _scan(tmp_path, '''
+from zipfile import ZipFile
+
+def unpack(archive: ZipFile, destination):
+    for member in archive.infolist():
+        target = destination / member.filename
+        target.write_bytes(archive.read(member))
+''')
+
+    finding, = result["findings"]
+    assert finding["rule_id"] == "python-archive-member-path-traversal"
+    assert finding["cwe"] == ["CWE-22"]
+    assert finding["line"] == 6
+
+
+def test_resolved_path_containment_keeps_manual_zip_write_quiet(tmp_path):
+    result = _scan(tmp_path, '''
+from zipfile import ZipFile
+
+def unpack(archive: ZipFile, destination):
+    for member in archive.infolist():
+        target = destination / member.filename
+        target = target.resolve()
+        if target.is_relative_to(destination.resolve()):
+            target.write_bytes(archive.read(member))
+''')
+
+    assert result["findings"] == []
+
+
+def test_lexical_containment_without_resolve_does_not_suppress_traversal(tmp_path):
+    result = _scan(tmp_path, '''
+from zipfile import ZipFile
+
+def unpack(archive: ZipFile, destination):
+    for member in archive.infolist():
+        target = destination / member.filename
+        if target.is_relative_to(destination):
+            target.write_bytes(archive.read(member))
+''')
+
+    assert [finding["rule_id"] for finding in result["findings"]] == [
+        "python-archive-member-path-traversal"
+    ]
+
+
+def test_safe_builtin_extractall_and_unrelated_writes_are_ignored(tmp_path):
+    result = _scan(tmp_path, '''
+from zipfile import ZipFile
+
+def unpack(archive: ZipFile, destination, content):
+    archive.extractall(destination)
+    for item in archive.infolist():
+        log_path = destination / "manifest.txt"
+        log_path.write_text(content)
+''')
+
+    assert result["findings"] == []
+
+
+def test_unparseable_python_file_is_reported_as_skipped(tmp_path):
+    (tmp_path / "broken.py").write_text("def unpack(:\n", encoding="utf-8")
+
+    result = check_archive_slip(tmp_path)
+
+    assert result["findings"] == []
+    assert result["tools_skipped"] == [
+        "broken.py: Python source could not be parsed (SyntaxError)"
+    ]
