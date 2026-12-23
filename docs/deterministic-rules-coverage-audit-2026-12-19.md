@@ -5553,3 +5553,19 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   `script-src 'unsafe-eval'`, and strict-plus-weak duplicate policies. The
   focused regression and full DAST module passed (**125 passed**) with loopback
   access; Ruff and `git diff --check` passed.
+
+### Stream secret scanning without a file-size ceiling (2026-12-23)
+
+- The full-tree secret scanner now matches its line-oriented credential
+  patterns against read-only memory-mapped files. It no longer creates a
+  Python string copy of every complete source file or line. Very large matched
+  values are hashed in 1 MiB chunks and remain visible as findings; they are
+  not downgraded based on placeholder heuristics that require materializing or
+  compressing the full value. Private-key body context is checked through the
+  mapped input with a three-nonblank-line lookahead.
+- Existing secret-format, redaction, placeholder, newline, and baseline cases
+  remain covered. Added regressions for a 1.2 MB credential value on one line
+  and mixed CR/CRLF line endings. The secret scanner suite passed (**88
+  passed**); Ruff and
+  `git diff --check` passed. This bounds Python-side copies for the secret
+  scanner while preserving scans of files larger than the former 1 MB limit.
