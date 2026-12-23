@@ -204,68 +204,90 @@ def java_graph_xss_findings(repo_path: Path) -> list[dict]:
         if method is None:
             continue
         call_name = edge.callee.rsplit(".", 1)[-1]
-        source_call = next(
-            (
-                node for node in _walk(method)
-                if node.type == "method_invocation"
-                and node.start_point.row + 1 <= edge.line <= node.end_point.row + 1
-                and _identifier(node.child_by_field_name("name")) == call_name
-            ),
-            None,
-        )
-        if source_call is None:
+        candidates = [
+            node for node in _walk(method)
+            if node.type == "method_invocation"
+            and (name_node := node.child_by_field_name("name")) is not None
+            and name_node.start_point.row + 1 == edge.line
+            and _identifier(name_node) == call_name
+        ]
+        if len(candidates) > 1:
+            # Several calls of the same name on one line: the edge's column
+            # says which one it is, and without a match the flow is unknown.
+            candidates = [
+                node for node in candidates
+                if node.child_by_field_name("name").start_point.column == edge.col
+            ]
+        if len(candidates) != 1:
             continue
+        source_call = candidates[0]
         target_name = assignment_target(method, source_call)
         if target_name is None:
             continue
 
+        caller_file, caller_name = edge.caller_file, edge.caller
+
+        def is_sanitizer_call(node: Node) -> bool:
+            if node.type != "method_invocation":
+                return False
+            if _identifier(node.child_by_field_name("name")) in _JAVA_HTML_SANITIZERS:
+                return True
+            return (caller_file, caller_name, node.start_point.row + 1) in sanitizer_call_sites
+
+        def unsanitized_identifiers(expression: Node) -> set[str]:
+            # Names read outside every sanitizer call. A sanitizer that covers
+            # only part of the value (escapeHtml(s) + s) leaves the rest raw.
+            names: set[str] = set()
+            stack = [expression]
+            while stack:
+                current = stack.pop()
+                if is_sanitizer_call(current):
+                    continue
+                if current.type == "identifier":
+                    names.add(current.text.decode("utf-8", errors="replace"))
+                stack.extend(current.named_children)
+            return names
+
+        writers = writer_names(method, source)
+        events: list[tuple[int, str, Node]] = []
+        for node in _walk(method):
+            if node.start_byte <= source_call.end_byte:
+                continue
+            if node.type in {"assignment_expression", "variable_declarator"}:
+                events.append((node.start_byte, "assignment", node))
+            elif node.type == "method_invocation" and _identifier(node.child_by_field_name("name")) in _JAVA_WRITER_METHODS:
+                events.append((node.start_byte, "sink", node))
+
+        # Walk assignments and sinks in source order, so each sink sees the
+        # taint that holds where it runs.
         tainted = {target_name}
-        assignments = sorted(
-            (node for node in _walk(method) if node.type in {"assignment_expression", "variable_declarator"}),
-            key=lambda node: node.start_byte,
-        )
-        for assignment in assignments:
-            is_declaration = assignment.type == "variable_declarator"
-            left = _identifier(assignment.child_by_field_name("name" if is_declaration else "left"))
-            right = assignment.child_by_field_name("value" if is_declaration else "right")
-            if not left or right is None or assignment.start_byte <= source_call.end_byte:
+        sinks: list[Node] = []
+        for _offset, kind, node in sorted(events, key=lambda item: item[0]):
+            if kind == "sink":
+                receiver = node.child_by_field_name("object")
+                receiver_text = _text(source, receiver) if receiver is not None else ""
+                if "getWriter(" not in receiver_text and _identifier(receiver) not in writers:
+                    continue
+                arguments = node.child_by_field_name("arguments")
+                if arguments is not None and unsanitized_identifiers(arguments) & tainted:
+                    sinks.append(node)
+                continue
+            is_declaration = node.type == "variable_declarator"
+            left = _identifier(node.child_by_field_name("name" if is_declaration else "left"))
+            right = node.child_by_field_name("value" if is_declaration else "right")
+            if not left or right is None:
                 continue
             conditional = any(
                 parent.type in {"if_statement", "switch_statement", "switch_expression", "for_statement", "while_statement", "do_statement", "try_statement"}
                 for parent in _walk(method)
-                if parent.start_byte <= assignment.start_byte < parent.end_byte
+                if parent.start_byte <= node.start_byte < parent.end_byte
             )
-            sanitizer = any(
-                call.type == "method_invocation"
-                and _identifier(call.child_by_field_name("name")) in _JAVA_HTML_SANITIZERS
-                for call in _walk(right)
-            )
-            graph_sanitizer = any(
-                (edge.caller_file, edge.caller, call.start_point.row + 1) in sanitizer_call_sites
-                for call in _walk(right)
-                if call.type == "method_invocation"
-            )
-            if (sanitizer or graph_sanitizer) and not conditional:
-                tainted.discard(left)
-            elif _expression_identifiers(right) & tainted:
+            if unsanitized_identifiers(right) & tainted:
                 tainted.add(left)
             elif not conditional:
                 tainted.discard(left)
 
-        writers = writer_names(method, source)
-        for node in _walk(method):
-            if node.type != "method_invocation":
-                continue
-            name = _identifier(node.child_by_field_name("name"))
-            if name not in _JAVA_WRITER_METHODS or node.start_point.row + 1 <= source_call.end_point.row + 1:
-                continue
-            receiver = node.child_by_field_name("object")
-            receiver_text = _text(source, receiver) if receiver is not None else ""
-            if "getWriter(" not in receiver_text and _identifier(receiver) not in writers:
-                continue
-            arguments = node.child_by_field_name("arguments")
-            if arguments is None or not (_expression_identifiers(arguments) & tainted):
-                continue
+        for node in sinks:
             relative = edge.caller_file.replace("\\", "/")
             key = (relative, node.start_point.row + 1)
             findings[key] = {

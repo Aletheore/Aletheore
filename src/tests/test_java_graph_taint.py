@@ -119,3 +119,86 @@ def test_java_graph_respects_proven_constant_return_in_another_file(tmp_path):
     )
 
     assert java_graph_xss_findings(tmp_path) == []
+
+
+def _handler_with(tmp_path, replacement: str) -> None:
+    _repo(tmp_path, "return request.getParameter(key);")
+    handler = tmp_path / "Handler.java"
+    handler.write_text(
+        handler.read_text(encoding="utf-8").replace(
+            '  String value = new RequestValue(request).read("q");\n'
+            "  response.getWriter().println(value);\n",
+            replacement,
+        ),
+        encoding="utf-8",
+    )
+
+
+def _lines(tmp_path) -> list[int]:
+    return sorted(item["start"]["line"] for item in java_graph_xss_findings(tmp_path))
+
+
+def test_java_graph_keeps_raw_value_next_to_encoded_copy(tmp_path):
+    _handler_with(
+        tmp_path,
+        '  String value = new RequestValue(request).read("q");\n'
+        "  value = org.owasp.encoder.Encode.forHtml(value) + value;\n"
+        "  response.getWriter().println(value);\n",
+    )
+
+    assert _lines(tmp_path) == [8]
+
+
+def test_java_graph_treats_encoded_value_inside_markup_as_safe(tmp_path):
+    _handler_with(
+        tmp_path,
+        '  String value = new RequestValue(request).read("q");\n'
+        '  value = "<b>" + org.owasp.encoder.Encode.forHtml(value) + "</b>";\n'
+        "  response.getWriter().println(value);\n",
+    )
+
+    assert _lines(tmp_path) == []
+
+
+def test_java_graph_reports_sink_on_the_source_line(tmp_path):
+    _handler_with(
+        tmp_path,
+        '  String value = new RequestValue(request).read("q"); response.getWriter().println(value);\n',
+    )
+
+    assert _lines(tmp_path) == [6]
+
+
+def test_java_graph_checks_each_sink_against_the_taint_at_that_point(tmp_path):
+    _handler_with(
+        tmp_path,
+        '  String value = new RequestValue(request).read("q");\n'
+        "  response.getWriter().println(value);\n"
+        "  value = org.owasp.encoder.Encode.forHtml(value);\n"
+        "  response.getWriter().println(value);\n",
+    )
+
+    assert _lines(tmp_path) == [7]
+
+
+def test_java_graph_ignores_sink_before_value_becomes_tainted(tmp_path):
+    _handler_with(
+        tmp_path,
+        '  String value = "safe";\n'
+        "  response.getWriter().println(value);\n"
+        '  String other = new RequestValue(request).read("q");\n'
+        "  value = other;\n",
+    )
+
+    assert _lines(tmp_path) == []
+
+
+def test_java_graph_picks_the_call_on_the_edge_column(tmp_path):
+    _handler_with(
+        tmp_path,
+        "  RequestValue reader = new RequestValue(request);\n"
+        '  String first = reader.read("a"); String second = reader.read("b");\n'
+        "  response.getWriter().println(second);\n",
+    )
+
+    assert _lines(tmp_path) == [8]
