@@ -1334,6 +1334,9 @@
                 ]
               }
             },
+            "guarded_flows": {
+              "type": "array"
+            },
             "dataflow_paths": {
               "type": "array"
             }

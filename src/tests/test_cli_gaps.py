@@ -73,6 +73,18 @@ def test_scan_summary_surfaces_static_tiers_and_rule_level_skips():
     ]
 
 
+def test_scan_summary_surfaces_proven_safe_flow_count():
+    lines = cli._static_analysis_result_lines({
+        "security": {"static_analysis": {
+            "checked": True,
+            "tier_counts": {"HIGH": 0, "MEDIUM": 0, "INFO": 1},
+            "guarded_flows": [{"rule_id": "path-traversal"}],
+        }},
+    })
+
+    assert lines == ["Static analysis: 0 HIGH, 0 MEDIUM, 1 INFO; 1 proven-safe flow(s)"]
+
+
 @pytest.mark.parametrize("cmd", [["scan"], ["init"], ["watch"], ["mcp-install"], ["index"], ["dashboard"]])
 def test_missing_path_is_a_clean_error(cmd, tmp_path):
     result = runner.invoke(cli.app, [*cmd, str(tmp_path / "nope")])

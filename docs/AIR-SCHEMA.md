@@ -70,7 +70,7 @@ A reader normally refuses evidence from a different `(major, minor)`. The one
 exception is a minor whose bump added optional keys and nothing else: such a
 minor is listed in `_READABLE_EARLIER_MINORS` in `src/aletheore/evidence.py`
 under the build that can still read it, and evidence from it loads without a
-re-scan. The current reader is `0.25`, which accepts all previously additive minors through `0.8`. A minor that removes, renames or
+re-scan. The current reader is `0.26`, which accepts all previously additive minors through `0.8`. A minor that removes, renames or
 retypes a key must never be listed there.
 
 ## Migration rules
@@ -136,6 +136,7 @@ architecture config, which is the common case.
 
 | Version | Change |
 | --- | --- |
+| `0.26.0` | Added optional `security.static_analysis.guarded_flows` to retain graph findings whose path-sensitive guard proof establishes safety, while excluding them from actionable findings. The CLI summary reports the proven-safe flow count. Evidence through `0.25.x` remains readable. |
 | `0.25.0` | Added optional `security.cloud_posture` for redacted JSON-OCSF posture reports. `scan` and `audit` accept `--cloud-posture-report`; imported failed checks remain hints without source-file locations. No report leaves the key absent, and evidence through `0.24.x` remains readable. |
 | `0.24.0` | Added optional confidence, category, canonical CWE, fix guidance, references and hint metadata to normalized static-analysis findings; added HIGH/MEDIUM/INFO tier counts and per-category finding counts. Existing findings without these fields remain valid. |
 | `0.23.0` | Added optional top-level `coverage` evidence from LCOV, Cobertura, or coverage.py JSON. `aletheore scan --coverage PATH` selects a report explicitly; otherwise conventional report paths are checked in documented priority order and the selection is reported. The section includes normalized per-file line and branch evidence plus aggregate and producer-reported totals. `aletheore query coverage FILE` accepts repository-relative, absolute, and Windows-style paths. No report leaves the section absent, and no existing AIR keys were removed or retyped, so `0.11.x` and earlier readable minors remain compatible. |

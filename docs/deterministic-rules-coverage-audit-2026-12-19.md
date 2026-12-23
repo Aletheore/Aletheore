@@ -5382,3 +5382,9 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   (**573 passed**); the guard-facts and orchestrator suites passed (**317
   passed**). Ruff and `git diff --check` passed. These checks cover plumbing
   and explicit guard cases, not held-out precision.
+- The integration is now versioned in AIR as optional
+  `security.static_analysis.guarded_flows`, and the CLI summary includes its
+  count. A regression covers the route-annotation pass as well as initial
+  scanner output. AIR, CLI, orchestrator, and evidence suites passed (**202
+  passed**). The local environment needed its declared `tree-sitter-golang`
+  dependency installed before end-to-end scans could run.

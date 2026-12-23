@@ -394,6 +394,31 @@ def test_route_reachable_native_graph_taint_promotes_to_medium(tmp_path):
     assert result["tier_counts"] == {"HIGH": 0, "MEDIUM": 1, "INFO": 0}
 
 
+def test_route_annotation_preserves_proven_guarded_flows_out_of_actionable_findings():
+    proven = {
+        "tool": "aletheore_graph", "path": "src/routes.py", "line": 5,
+        "rule_id": "python-graph-cross-file-path-traversal", "confidence": "LOW",
+        "hint": True, "evidence_type": "internal_graph_taint_candidate",
+        "request_input_flow": True, "category": "security", "cwe": ["CWE-22"],
+        "guard": {"status": "proven", "checks": [{"kind": "path-containment"}]},
+    }
+    result = {"findings": [proven], "tier_counts": {"HIGH": 0, "MEDIUM": 0, "INFO": 1}}
+    modules = [{
+        "path": "src/routes.py", "imports": [],
+        "symbols": {"functions": [{"name": "handler", "start_line": 2, "end_line": 8}]},
+    }]
+    endpoints = [{
+        "file": "src/routes.py", "handler": "handler", "method": "GET",
+        "path": "/files/{name}", "unresolved": False,
+    }]
+
+    annotate_route_reachable_findings(result, modules, endpoints)
+
+    assert result["findings"] == []
+    assert result["guarded_flows"] == [proven]
+    assert result["tier_counts"] == {"HIGH": 0, "MEDIUM": 0, "INFO": 0}
+
+
 def test_route_handler_context_uses_real_endpoint_and_import_graph(tmp_path):
     routes = tmp_path / "routes.js"
     routes.write_text(

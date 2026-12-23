@@ -932,9 +932,12 @@ def _static_analysis_result_lines(evidence: dict) -> list[str]:
     raw_skipped = static.get("tools_skipped")
     skipped = raw_skipped if isinstance(raw_skipped, list) else []
     skip_label = f"; {len(skipped)} scanner skip(s)" if skipped else ""
+    raw_guarded = static.get("guarded_flows")
+    guarded_count = len(raw_guarded) if isinstance(raw_guarded, list) else 0
+    guarded_label = f"; {guarded_count} proven-safe flow(s)" if guarded_count else ""
     lines = [
         f"Static analysis: {counts['HIGH']} HIGH, {counts['MEDIUM']} MEDIUM, "
-        f"{counts['INFO']} INFO{skip_label}"
+        f"{counts['INFO']} INFO{skip_label}{guarded_label}"
     ]
     for item in skipped[:3]:
         if isinstance(item, dict):
