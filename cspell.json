@@ -412,6 +412,8 @@
     "CRAN",
     "Bioconductor",
     "callees",
-    "Junie"
+    "Junie",
+    "rebar",
+    "noprefix"
   ]
 }
