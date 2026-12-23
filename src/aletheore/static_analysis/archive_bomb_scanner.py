@@ -45,13 +45,30 @@ def _python_file(path: Path, relative: str) -> tuple[list[dict], str | None]:
         return [], "file could not be read"
     except (SyntaxError, RecursionError, UnicodeError) as exc:
         return [], f"Python source could not be parsed ({type(exc).__name__})"
+    module_aliases: dict[str, str] = {}
+    imported_functions: dict[str, str] = {}
+    for statement in ast.walk(tree):
+        if isinstance(statement, ast.Import):
+            for alias in statement.names:
+                local = alias.asname or alias.name.split(".", 1)[0]
+                module_aliases[local] = alias.name if alias.asname else alias.name.split(".", 1)[0]
+        elif isinstance(statement, ast.ImportFrom) and statement.module:
+            for alias in statement.names:
+                imported_functions[alias.asname or alias.name] = f"{statement.module}.{alias.name}"
     findings: list[dict] = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
         function = node.func
         method = function.attr if isinstance(function, ast.Attribute) else function.id if isinstance(function, ast.Name) else ""
-        module = function.value.id if isinstance(function, ast.Attribute) and isinstance(function.value, ast.Name) else ""
+        module = (
+            module_aliases.get(function.value.id, function.value.id)
+            if isinstance(function, ast.Attribute) and isinstance(function.value, ast.Name)
+            else ""
+        )
+        imported = imported_functions.get(method, "")
+        if imported:
+            module, method = imported.rsplit(".", 1)
         if method in {"decompress"} and module in {"gzip", "zlib", "bz2"}:
             findings.append(_finding(
                 "python-unbounded-archive-decompression", relative, node.lineno,
