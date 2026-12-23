@@ -319,6 +319,21 @@ def test_idor_hint_suppresses_explicit_owner_scoped_lookups_only(tmp_path):
     ]
 
 
+def test_idor_hint_requires_owner_field_bound_to_the_principal(tmp_path):
+    (tmp_path / "routes.py").write_text(
+        "def unpaired(request):\n"
+        '    return Item.objects.get(pk=request.path_params["item_id"], owner=request_owner, requested_by=current_user)\n'
+        "def paired(request):\n"
+        '    return Item.objects.get(pk=request.path_params["item_id"], requested_by=audit, owner_id=current_user.id)\n',
+    )
+
+    result = check_idor_hints(tmp_path, [
+        {"method": "GET", "path": "/items/{item_id}", "file": "routes.py", "line": 1, "handler": "unpaired"},
+        {"method": "GET", "path": "/items/{item_id}", "file": "routes.py", "line": 3, "handler": "paired"},
+    ])
+
+    assert [(finding["path"], finding["line"]) for finding in result["findings"]] == [("routes.py", 2)]
+
 def test_idor_hint_reads_large_source_and_handler_without_size_caps(tmp_path):
     path = tmp_path / "routes.py"
     path.write_text(

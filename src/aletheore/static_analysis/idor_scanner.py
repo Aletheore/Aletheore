@@ -114,7 +114,22 @@ def _owner_scoped_lookup(body: str, match: re.Match[str]) -> bool:
             depth -= 1
             if depth == 0:
                 arguments = _mask_lookup_non_code(body[opening + 1:index])
-                return bool(_OWNER_BINDING.search(arguments) and _PRINCIPAL.search(arguments))
+                return _owner_bound_to_principal(arguments)
+    return False
+
+
+def _owner_bound_to_principal(arguments: str) -> bool:
+    """Return whether an ownership field's own value names the current principal.
+
+    ``fetch(id, owner=request_owner, requested_by=current_user)`` mentions both
+    an ownership field and a principal, but the owner is not bound to that
+    principal, so the lookup is still unscoped.
+    """
+    for binding in _OWNER_BINDING.finditer(arguments):
+        value_end = arguments.find(",", binding.end())
+        value = arguments[binding.end():value_end if value_end >= 0 else len(arguments)]
+        if _PRINCIPAL.search(value):
+            return True
     return False
 
 
