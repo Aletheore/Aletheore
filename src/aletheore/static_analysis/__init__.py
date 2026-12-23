@@ -29,6 +29,7 @@ from aletheore.static_analysis.test_assertion_scanner import check_test_assertio
 from aletheore.static_analysis.semgrep_scanner import check_semgrep
 from aletheore.static_analysis.sonarqube_scanner import check_sonarqube
 from aletheore.static_analysis.structured_syntax_scanner import check_structured_syntax
+from aletheore.static_analysis.archive_slip_scanner import check_archive_slip
 from aletheore.static_analysis.trivy_scanner import check_trivy
 from aletheore.static_analysis.vendored_code_scanner import check_vendored_code
 
@@ -76,6 +77,7 @@ _SCANNERS = (
     ("dependency_lifecycle", check_dependency_lifecycle),
     ("schema_indexes", check_schema_indexes),
     ("structured_syntax", check_structured_syntax),
+    ("archive_slip", check_archive_slip),
     ("duplicate_code", find_duplicate_code_blocks),
     ("lock_order", find_lock_order_inversions),
     ("semantic_hints", find_sibling_parser_cap_gaps),
