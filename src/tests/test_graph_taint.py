@@ -7946,6 +7946,52 @@ def test_c_cpp_graph_taint_respects_html_encoding_before_cross_file_call(
 
 
 @pytest.mark.parametrize(
+    ("suffix", "language", "source", "unsafe_flags", "safe_flags"),
+    [
+        (".c", "c", 'getenv("XML")', "XML_PARSE_NOENT | XML_PARSE_NONET", "XML_PARSE_NONET"),
+        (".cpp", "cpp", 'std::getenv("XML")', "XML_PARSE_DTDLOAD", "XML_PARSE_NOENT | XML_PARSE_NO_XXE"),
+    ],
+)
+def test_c_cpp_graph_follows_external_xml_to_entity_processing_and_cli_category(
+    tmp_path, suffix, language, source, unsafe_flags, safe_flags,
+):
+    null = "NULL" if suffix == ".c" else "nullptr"
+    repo = _c_repo(
+        tmp_path, suffix,
+        '#include <stdlib.h>\\nvoid parse_xml(const char *); '
+        f'int main() {{ parse_xml({source}); return 0; }}\\n',
+        '#include <libxml/parser.h>\\n#include <string.h>\\n'
+        'void parse_xml(const char *value) { xmlReadMemory(value, strlen(value), "input.xml", '
+        f'{null}, {unsafe_flags}); }}\\n',
+    )
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "c-cpp-graph-xxe"]
+    assert finding["cwe"] == ["CWE-611"]
+    assert finding["path"] == f"helper{suffix}"
+
+    result = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    annotate_route_reachable_findings(result, [], [], repo, build_call_graph(repo, [language]))
+    mapped, = [item for item in result["findings"] if item["rule_id"] == "c-cpp-graph-xxe"]
+    path, = [item for item in result["dataflow_paths"] if item["rule_id"] == mapped["rule_id"]]
+    assert path["category"] == "external-input-to-xxe"
+
+    safe_dir = tmp_path / "safe"
+    safe_dir.mkdir()
+    safe_repo = _c_repo(
+        safe_dir, suffix,
+        '#include <stdlib.h>\\nvoid parse_xml(const char *); '
+        f'int main() {{ parse_xml({source}); return 0; }}\\n',
+        '#include <libxml/parser.h>\\n#include <string.h>\\n'
+        'void parse_xml(const char *value) { xmlReadMemory(value, strlen(value), "input.xml", '
+        f'{null}, {safe_flags}); }}\\n',
+    )
+    safe_findings, safe_skipped = find_c_cpp_memory_candidates(safe_repo, build_call_graph(safe_repo, [language]))
+    assert safe_skipped == []
+    assert not any(item["rule_id"] == "c-cpp-graph-xxe" for item in safe_findings)
+
+
+@pytest.mark.parametrize(
     ("suffix", "language", "source"),
     [
         (".c", "c", 'getenv("QUERY_STRING")'),
