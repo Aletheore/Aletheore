@@ -18,8 +18,8 @@ def _repo(tmp_path: Path) -> Path:
 
 def test_extract_repo_covers_languages_and_skips_minified(tmp_path: Path):
     files = extract_repo(_repo(tmp_path))
-    assert [f.file for f in files] == ["pkg/a.py", "pkg/w.ts"]
-    assert [fn.qualified_name for fn in files[0].functions] == ["a", "b"]
+    assert [(f.file, f.skipped) for f in files] == [("min.js", "minified"), ("pkg/a.py", ""), ("pkg/w.ts", "")]
+    assert [fn.qualified_name for fn in files[1].functions] == ["a", "b"]
 
 
 def test_extract_repo_only_filters(tmp_path: Path):

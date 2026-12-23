@@ -13,6 +13,7 @@ from .conditions import ACCESS_NODES, CASE_NODES, CONDITION_NODES, accesses_of, 
 from .context import call_context, call_mode, is_async
 from .cut import HASHED, digest, own_text, text_and_sha
 from .members import body_of, member_name, member_nodes, runs_on_load
+from .dynamic import is_dynamic
 from .errors import DISCARDED, error_nodes, errors_of, raised
 from .implicit import implicit_returns
 from .model import MODULE, Call, Condition, ErrorFact, FieldAccess, FileFacts, FunctionFacts, Guard, Raise, Ret, Setting
@@ -22,7 +23,7 @@ from .spec import LanguageSpec
 
 # Bump when what the extractors record changes: stored facts are keyed by file content, so without this an upgraded
 # scanner would keep serving the old facts for every file that did not change.
-EXTRACTOR_VERSION = "9"
+EXTRACTOR_VERSION = "10"
 
 # What a card shows by default; the store keeps four times as many so that a long function (a 700-line `main`) can still
 # surface the call or branch a question asks about: the card picks the lines that match the question when it must cut.
@@ -86,6 +87,7 @@ class _Collector:
     node: Node
     qual: str
     class_scope: bool = False
+    dynamic: bool = False
     shared: dict = field(default_factory=dict)           # what `call_context` works out once for each file
     calls: list[tuple[tuple[int, int], Call]] = field(default_factory=list)
     guards: list[Guard] = field(default_factory=list)
@@ -393,6 +395,7 @@ def _record(node: Node, spec: LanguageSpec, src: bytes, coll: _Collector) -> Non
             coll.errors.append(error)
         return
     if kind in spec.call_nodes:
+        coll.dynamic = coll.dynamic or is_dynamic(node, spec, src)
         parts = _call_parts(node, spec, src)
         if parts is not None:
             callee_text, end, args = parts
@@ -561,6 +564,8 @@ def _build(path: str, c: _Collector, spec: LanguageSpec, src: bytes) -> Function
         flags.append("truncated")
     if node.has_error:
         flags.append("partial_parse")
+    if c.dynamic:
+        flags.append("dynamic")
     signature = "" if c.qual == MODULE else _signature(node, spec, src)
     return FunctionFacts(
         file=path,

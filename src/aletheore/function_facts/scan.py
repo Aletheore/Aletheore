@@ -9,12 +9,12 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import assertions, constants, cpp_prep, resolve, store
-from .build import MAX_FILE_BYTES, _skip
+from .build import read_sources, skipped_file
 from .datamodel import extract_types
 from .engine import EXTRACTOR_VERSION, extract_file
 from .model import FileFacts
 from .redact import redact_facts
-from .spec import _REGISTRY, spec_for, spec_named
+from .spec import spec_named
 
 
 @dataclass
@@ -80,22 +80,12 @@ def refresh(repo: Path, graph) -> ScanStats | None:
 
 
 def _refresh(repo: Path, graph) -> ScanStats:
-    from aletheore.call_edges.model import source_files
-
-    spec_for("x.py")
     previous = {f.file: f for f in store.load(repo)}
     old_sha = store.fingerprints(repo)
     stats = ScanStats()
     failed_langs: set[str] = set()
     shas: dict[str, str] = {}
-    sources: dict[str, bytes] = {}
-    for path in source_files(repo, set(_REGISTRY)):
-        try:
-            data = path.read_bytes()
-        except OSError:
-            continue
-        if len(data) <= MAX_FILE_BYTES and not _skip(data):
-            sources[path.relative_to(repo).as_posix()] = data
+    sources, skipped = read_sources(repo)
     specs, ctx, ctx_digest = cpp_prep.plan(sources)
     order: list[str] = []
     reused: dict[str, FileFacts] = {}
@@ -109,7 +99,7 @@ def _refresh(repo: Path, graph) -> ScanStats:
         sha = hashlib.sha256(EXTRACTOR_VERSION.encode() + b"\0" + source + (spec.name.encode() + ctx_digest.encode() if in_family else b"")).hexdigest()
         shas[rel] = sha
         order.append(rel)
-        if old_sha.get(rel) == sha and rel in previous:
+        if old_sha.get(rel) == sha and rel in previous and not previous[rel].skipped:
             reused[rel] = previous[rel]
             stats.reused += 1
         else:
@@ -124,6 +114,7 @@ def _refresh(repo: Path, graph) -> ScanStats:
         if facts is None:
             stats.failed += 1
             failed_langs.add(failed_lang)
+            skipped[rel] = "failed"
         else:
             files.append(facts)
             stats.parsed += 1
@@ -132,6 +123,7 @@ def _refresh(repo: Path, graph) -> ScanStats:
     files = [replace(f, tests=redact_facts(f.tests)) for f in files]
     table = constants.build_constant_table(repo, files, sources)
     files = constants.attach_constant_cards(constants.apply_to_facts(files, table), table)
+    files = sorted([*files, *(skipped_file(rel, reason) for rel, reason in skipped.items())], key=lambda f: f.file)
     store.save(repo, files, shas)
     stats.functions = sum(len(f.functions) for f in files)
     stats.failed_languages = tuple(sorted(failed_langs))

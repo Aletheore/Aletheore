@@ -134,8 +134,11 @@ A card never claims more than it knows. Where it leaves something out, it says s
   the repository are marked external, not unresolved.
 - `part of this function did not parse`: tree-sitter reported a syntax error inside the function. The functions around it
   are still extracted, and the file is marked partial.
-- Not extracted at all: values computed at run time, reflection and dynamic dispatch (`getattr`, `send`,
-  `Class.forName`), macros, and generated, minified or very large files (over 1 MB, or very long lines).
+- `this function uses dynamic dispatch or reflection`: it calls something worked out at run time, such as `getattr` with a
+  computed name, `eval`, `handlers[key](...)`, `send(name)`, `Method.invoke` or a C function pointer. What that runs is not known.
+- Not extracted at all: values computed at run time, macros, and minified or very large files (over 1 MB, or very long
+  lines). A file that was not read is still listed, with the reason: `too_large`, `minified`, `unreadable` or `failed`.
+  `aletheore facts FILE` prints it.
 - A status or message that is a constant is folded only when its definition is found; otherwise the name is shown as
   written.
 

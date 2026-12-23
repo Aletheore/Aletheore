@@ -4280,7 +4280,9 @@ def facts(
         if fn.qualified_name == target or fn.qualified_name.endswith("." + target)
     ]
     if not funcs:
-        print(f"no facts for {target}", file=sys.stderr)
+        why = {"too_large": "it is over 1 MB", "minified": "it looks minified", "unreadable": "it could not be read", "failed": "reading it failed"}
+        skipped = next((why.get(f.skipped, f.skipped) for f in by_file if f.skipped), "")
+        print(f"no facts for {target}" + (f": the scan skipped this file because {skipped}" if skipped else ""), file=sys.stderr)
         raise typer.Exit(code=1)
     if as_json:
         typer.echo(json.dumps([asdict(fn) for fn in funcs], ensure_ascii=False, indent=2))

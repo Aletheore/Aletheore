@@ -64,7 +64,7 @@ def test_one_language_failure_does_not_block_others(tmp_path: Path, monkeypatch)
     monkeypatch.setattr(scan, "extract_file", flaky)
     stats = scan.refresh(repo, build_call_graph(repo))
     assert stats.failed == 1 and stats.failed_languages == ("go",)
-    assert {f.file for f in store.load(repo)} == set(FILES) - {"go/m.go"}
+    assert {f.file: f.skipped for f in store.load(repo)} == {**dict.fromkeys(FILES, ""), "go/m.go": "failed"}
 
 
 def test_disabled_by_environment(tmp_path: Path, monkeypatch):

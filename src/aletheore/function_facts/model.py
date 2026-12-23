@@ -157,6 +157,12 @@ class FileFacts:
     partial: bool = False
     types: tuple[TypeFacts, ...] = ()
     tests: tuple[TestFact, ...] = ()
+    skipped: str = ""          # why the file was not read: "" | "too_large" | "minified" | "unreadable" | "failed"
+
+
+def gaps(fn: FunctionFacts) -> tuple[str, ...]:
+    """Why these facts may not be all the function does. Empty means they are complete."""
+    return tuple(sorted(set(fn.flags) & FLAGS))
 
 
 def file_to_dict(f: FileFacts) -> dict:
@@ -185,4 +191,4 @@ def file_from_dict(d: dict) -> FileFacts:
         for t in d.get("types", ())
     )
     tests = tuple(TestFact(**t) for t in d.get("tests", ()))
-    return FileFacts(d["file"], d["language"], tuple(fns), bool(d["partial"]), types, tests)
+    return FileFacts(d["file"], d["language"], tuple(fns), bool(d["partial"]), types, tests, d.get("skipped", ""))
