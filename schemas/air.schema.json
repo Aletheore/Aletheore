@@ -963,6 +963,12 @@
             },
             "truncated": {
               "type": "boolean"
+            },
+            "tools_skipped": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           },
           "required": [
