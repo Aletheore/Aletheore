@@ -425,7 +425,7 @@ def prune_base_evidence(repo: Path, *, max_age_s: float = BASE_EVIDENCE_MAX_AGE_
 def _relevant_changed(repo: Path, changed: list[str], known: set[str]) -> list[str]:
     """Inputs to source and secret checks, including known files deleted since the scan."""
     from aletheore.scanner.detect import IGNORED_DIRS
-    from aletheore.secrets import BINARY_EXTENSIONS, MAX_SCANNED_FILE_BYTES
+    from aletheore.secrets import BINARY_EXTENSIONS
     from aletheore.repo_config import is_ignored, load_repo_config
 
     patterns = load_repo_config(repo)["ignored_paths"]
@@ -444,7 +444,7 @@ def _relevant_changed(repo: Path, changed: list[str], known: set[str]) -> list[s
             info = (Path(repo) / rel).lstat()
         except OSError:
             continue
-        if stat.S_ISREG(info.st_mode) and path.suffix not in BINARY_EXTENSIONS and info.st_size <= MAX_SCANNED_FILE_BYTES:
+        if stat.S_ISREG(info.st_mode) and path.suffix not in BINARY_EXTENSIONS:
             relevant.append(rel)
     return relevant
 

@@ -39,15 +39,6 @@ BINARY_EXTENSIONS = {
     ".dll",
 }
 
-# iter_all_files feeds full-file reads (find_secrets, mcp_server's
-# aletheore_search) on the shared scan-worker, where every installation's
-# scans compete for the same container's memory - a single unusually large
-# committed file (a data dump, a generated fixture, a vendored bundle) read
-# in full would risk OOMing that container for everyone. Skipped the same
-# way BINARY_EXTENSIONS files are: silently excluded from the walk, not
-# truncated (a truncated secrets scan could misreport line numbers).
-MAX_SCANNED_FILE_BYTES = 10 * 1024 * 1024
-
 PLACEHOLDER_PATH_MARKERS = ("example", "test", "fixture", "mock")
 
 # Substrings that show up in hand-written placeholder values themselves
@@ -386,8 +377,6 @@ def iter_all_files(repo_path: Path, ignored_paths: list[str] | None = None):
             path = Path(full)
             if path.suffix in BINARY_EXTENSIONS:
                 continue
-            if st.st_size > MAX_SCANNED_FILE_BYTES:
-                continue
             rel_path = f"{rel_dir}/{filename}" if rel_dir != "." else filename
             if is_ignored(rel_path, patterns):
                 continue
@@ -678,7 +667,6 @@ def _legacy_previews_at(repo_path: Path, finding: dict) -> set[str]:
             repo_path / finding["path"],
             encoding="utf-8",
             errors="ignore",
-            max_bytes=MAX_SCANNED_FILE_BYTES,
         )
     except OSError:
         return set()
@@ -750,7 +738,6 @@ def _scan_file_for_secrets(job: tuple[Path, str]) -> list[dict]:
             path,
             encoding="utf-8",
             errors="ignore",
-            max_bytes=MAX_SCANNED_FILE_BYTES,
         )
     except OSError:
         return findings

@@ -5345,3 +5345,11 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   regression resolving an operation through two >4 MB documents. AsyncAPI
   and event contract suites passed (**10 passed**); Ruff and `git diff
   --check` passed.
+
+### Remove secret scan file-size ceiling (2026-12-23)
+
+- Secret scanning and Shield changed-file selection omitted regular text
+  files above 10 MB. Removed the per-file ceiling, updated the walker
+  equivalence fixture, and added a >10 MB file with a credential after the
+  former limit. Secret, walker, and Shield guard suites passed (**246
+  passed**); Ruff and `git diff --check` passed.
