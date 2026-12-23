@@ -402,3 +402,31 @@ def test_java_graph_clears_a_tainted_list_name_pointed_at_a_clean_list(tmp_path)
     )
 
     assert _lines(tmp_path) == []
+
+
+def test_java_graph_keeps_branches_of_one_if_apart_in_the_list_model(tmp_path):
+    _handler_with(
+        tmp_path,
+        '  boolean flag = request.getHeader("x") != null;\n'
+        '  String value = new RequestValue(request).read("q");\n'
+        f"  {_LIST} values = new java.util.ArrayList<>();\n"
+        '  if (flag) { values.add("safe"); }\n'
+        "  else { values.add(value); response.getWriter().println(values.get(0)); }\n",
+    )
+
+    assert _lines(tmp_path) == [10]
+
+
+def test_java_graph_keeps_switch_cases_apart_in_the_list_model(tmp_path):
+    _handler_with(
+        tmp_path,
+        '  int mode = request.getIntHeader("x");\n'
+        '  String value = new RequestValue(request).read("q");\n'
+        f"  {_LIST} values = new java.util.ArrayList<>();\n"
+        "  switch (mode) {\n"
+        '   case 1: values.add("safe"); break;\n'
+        "   default: values.add(value); response.getWriter().println(values.get(0)); break;\n"
+        "  }\n",
+    )
+
+    assert _lines(tmp_path) == [11]

@@ -288,16 +288,23 @@ def java_graph_xss_findings(repo_path: Path) -> list[dict]:
 
         writers = writer_names(method, source)
 
-        def list_context(node: Node) -> tuple[int, ...]:
-            return tuple(
-                parent.start_byte
-                for parent in _ancestors(node)
-                if parent is not method and parent.type in {
+        def list_context(node: Node, method: Node = method) -> tuple[int, ...]:
+            # Name each control statement on the path by the branch taken
+            # through it, so the then and else arms of one if, or two cases of
+            # one switch, never share a context.
+            path: list[int] = []
+            child = node
+            for parent in _ancestors(node):
+                if parent is method:
+                    break
+                if parent.type in {
                     "if_statement", "switch_statement", "switch_expression", "for_statement",
                     "enhanced_for_statement", "while_statement", "do_statement", "try_statement",
-                    "ternary_expression",
-                }
-            )
+                    "ternary_expression", "switch_block_statement_group", "switch_rule",
+                }:
+                    path.append(child.start_byte)
+                child = parent
+            return tuple(path)
 
         def list_reads(
             expression: Node, list_values: dict[str, list[str]] = list_values, is_sanitizer_call=is_sanitizer_call,
@@ -323,6 +330,8 @@ def java_graph_xss_findings(repo_path: Path) -> list[dict]:
             unmodelled: set[str] = unmodelled,
             ever_tainted: set[str] = ever_tainted,
             source: bytes = source,
+            list_contexts: dict[str, tuple[int, ...] | None] = list_contexts,
+            list_context=list_context,
         ) -> str:
             receiver = _identifier(call.child_by_field_name("object"))
             if receiver in unmodelled:

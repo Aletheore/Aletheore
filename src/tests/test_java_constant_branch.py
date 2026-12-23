@@ -665,3 +665,26 @@ def test_java_xss_filter_keeps_list_value_inserted_at_an_index(tmp_path):
         "start": {"line": 12, "col": 1},
     }
     assert _filter_proven_dead_java_findings([finding], tmp_path) == [finding]
+
+
+def test_safe_list_alias_assigned_only_in_a_branch_keeps_finding(tmp_path):
+    path = tmp_path / "BranchAlias.java"
+    path.write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "import javax.servlet.http.HttpServletResponse;\n"
+        "class BranchAlias {\n"
+        "  void run(HttpServletRequest request, HttpServletResponse response) throws Exception {\n"
+        '    String input = request.getParameter("q");\n'
+        "    java.util.HashMap<String, String> values = new java.util.HashMap<>();\n"
+        '    values.put("safe-key", "safe");\n'
+        '    values.put("user-key", input);\n'
+        '    String result = values.get("safe-key");\n'
+        "    String output = input;\n"
+        '    if (request.getHeader("x") != null) output = result.toString();\n'
+        '    response.getWriter().printf("%s", output);\n'
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+
+    assert not finding_uses_only_proven_dead_java_input(path, 12)

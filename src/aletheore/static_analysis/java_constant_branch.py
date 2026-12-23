@@ -897,6 +897,21 @@ def _helper_returns_safe_literal_map_value(
     return values.get(returned_name) == "safe"
 
 
+def _is_safe_alias(expression: Node, safe_names: set[str]) -> bool:
+    identifiers = _expression_identifiers(expression)
+    calls = [
+        _identifier(node.child_by_field_name("name"))
+        for node in _walk(expression)
+        if node.type == "method_invocation"
+    ]
+    alias_dependencies = identifiers - set(calls)
+    return bool(
+        alias_dependencies
+        and alias_dependencies <= safe_names
+        and all(call in {"toCharArray", "toString", "length"} for call in calls)
+    )
+
+
 def finding_uses_only_proven_dead_java_input(path: Path, line: int) -> bool:
     """Return true when a supported Java sink only receives proven-dead input."""
     try:
@@ -961,19 +976,9 @@ def finding_uses_only_proven_dead_java_input(path: Path, line: int) -> bool:
         for name, assignments in before_sink.items():
             if name in safe_collection_outputs:
                 continue
-            _offset, expression = max(assignments, key=lambda item: item[0])
-            identifiers = _expression_identifiers(expression)
-            calls = [
-                _identifier(node.child_by_field_name("name"))
-                for node in _walk(expression)
-                if node.type == "method_invocation"
-            ]
-            alias_dependencies = identifiers - set(calls)
-            if (
-                alias_dependencies
-                and alias_dependencies <= safe_collection_outputs
-                and all(call in {"toCharArray", "toString", "length"} for call in calls)
-            ):
+            # Every assignment before the sink must be a safe alias: the last
+            # one may sit in a branch that does not run.
+            if all(_is_safe_alias(expression, safe_collection_outputs) for _offset, expression in assignments):
                 safe_collection_outputs.add(name)
                 changed = True
     if safe_collection_outputs:
