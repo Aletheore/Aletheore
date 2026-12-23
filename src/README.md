@@ -1218,7 +1218,19 @@ Depth 2 (1):
 - **`--json`** prints one object with `symbol`, `direction` (`up`, `down` or `both`), `depth` and `levels`; each level has
   `depth`, `total`, `nodes` (`id` and `confidence`) and `left_out`.
 
-### `aletheore ingest-traces <files...> [--path <repo>]`
+### `aletheore facts <target> [path] [--json]`
+
+Prints per-function facts (signature, decorators, ordered calls resolved against the call graph, early-exit guards, returns, raises with HTTP statuses, and `self`/`this` field accesses) extracted deterministically during `aletheore scan`. `<target>` can be a repository-relative file path or a function name (`Class.method` or `method`), and `--path` is an alias for `[path]`.
+
+```bash
+aletheore facts shop/cart.py
+aletheore facts Cart.total --json
+```
+
+- **`--json`** prints a JSON array of `FunctionFacts` entries (`file`, `qualified_name`, `start_line`, `end_line`, `signature`, `decorators`, `docstring`, `calls`, `guards`, `returns`, `raises`, `fields`, `flags`, `omitted`).
+- See [the function-facts guide](../docs/function-facts.md) for language coverage, credential redaction, and `ALETHEORE_NO_FUNCTION_FACTS=1`.
+
+### `aletheore ingest-traces <files...> [--path <repo>] [--listen PORT] [--json]`
 
 Reads OpenTelemetry traces and records which endpoints and functions real traffic reached, so a question like "is this
 handler ever called?" has an answer from evidence. It needs a prior `aletheore scan` of the repository the traces came
