@@ -55,6 +55,29 @@ def request_source_text(language: str, text: str, framework: str | None = None) 
                for patterns in selected for pattern in patterns)
 
 
+def is_framework_handler_parameter_source(language: str, text: str, framework: str) -> bool:
+    """Model request-bound handler parameters that carry values into the graph.
+
+    FastAPI treats ordinary handler parameters as request fields unless they
+    are framework services or dependency-injected values. Django supplies its
+    request object directly to a view. Other frameworks must use their more
+    explicit source models or matched route parameter names.
+    """
+    language_key = _language_key(language)
+    framework_key = framework.casefold().replace("-", "_")
+    if language_key != "python":
+        return False
+    if framework_key == "django":
+        return bool(re.match(r"^\s*(?:\*{0,2})?(?:request|req)\b", text))
+    if framework_key not in {"fastapi", "starlette"}:
+        return False
+    if re.search(r"\b(?:Depends|Security)\s*\(", text):
+        return False
+    if re.search(r"\b(?:BackgroundTasks|Response|StreamingResponse|JSONResponse|RedirectResponse)\b", text):
+        return False
+    return True
+
+
 def is_numeric_sanitizer(language: str, name: str, receiver: str = "") -> bool:
     """Check a numeric conversion against the language-specific sanitizer model."""
     models = _runtime_models().get(_language_key(language), {})

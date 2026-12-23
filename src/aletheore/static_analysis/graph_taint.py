@@ -29,6 +29,7 @@ from aletheore.static_analysis.graph_taint_models import (
     is_numeric_sanitizer,
     is_path_containment_guard,
     is_path_sanitizer,
+    is_framework_handler_parameter_source,
     request_source_text,
 )
 
@@ -665,8 +666,10 @@ def _framework_parameter_sources(function: _Function, endpoints: list[dict] | di
                  if item.type == "identifier" and _text(function.source, item) in names),
                 None,
             )
-            if parameter_name and request_source_text(
-                "python", _text(function.source, parameter), framework
+            parameter_text = _text(function.source, parameter)
+            if parameter_name and (
+                request_source_text("python", parameter_text, framework)
+                or is_framework_handler_parameter_source("python", parameter_text, framework)
             ):
                 sources.add(parameter_name)
                 lines.append(parameter.start_point[0] + 1)

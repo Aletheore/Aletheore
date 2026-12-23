@@ -336,7 +336,7 @@ def test_internal_graph_taint_seeds_fastapi_query_handler_parameter(tmp_path):
     assert finding["path"] == "db.py" and finding["line"] == 2
 
 
-def test_internal_graph_taint_does_not_seed_unmarked_fastapi_parameter(tmp_path):
+def test_internal_graph_taint_seeds_implicit_fastapi_scalar_query_parameter(tmp_path):
     (tmp_path / "app.py").write_text(
         "from fastapi import FastAPI\nfrom db import run_query\n"
         "app = FastAPI()\n@app.get('/items')\n"
@@ -351,7 +351,45 @@ def test_internal_graph_taint_does_not_seed_unmarked_fastapi_parameter(tmp_path)
 
     findings, skipped = find_python_graph_sql_candidates(tmp_path, build_call_graph(tmp_path), endpoint)
 
+    assert [finding["rule_id"] for finding in findings] == ["python-graph-cross-file-sql-injection"]
+    assert skipped == []
+
+
+def test_internal_graph_taint_does_not_seed_fastapi_dependency_parameter(tmp_path):
+    (tmp_path / "app.py").write_text(
+        "from fastapi import Depends, FastAPI\nfrom db import run_query\n"
+        "app = FastAPI()\n@app.get('/items')\n"
+        "def handler(item: str = Depends(load_internal_item)):\n    run_query(item)\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "db.py").write_text(
+        'def run_query(value):\n    cursor.execute("SELECT * FROM items WHERE id=" + value)\n',
+        encoding="utf-8",
+    )
+    endpoint = [{"file": "app.py", "handler": "handler", "path": "/items", "framework": "fastapi"}]
+
+    findings, skipped = find_python_graph_sql_candidates(tmp_path, build_call_graph(tmp_path), endpoint)
+
     assert findings == []
+    assert skipped == []
+
+
+def test_internal_graph_taint_transfers_django_request_object_to_helper(tmp_path):
+    (tmp_path / "app.py").write_text(
+        "from django.urls import path\nfrom db import run_query\n"
+        "def handler(request):\n    run_query(request)\n"
+        "urlpatterns = [path('items/', handler)]\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "db.py").write_text(
+        'def run_query(req):\n    cursor.execute("SELECT * FROM items WHERE id=" + req.GET["id"])\n',
+        encoding="utf-8",
+    )
+    endpoint = [{"file": "app.py", "handler": "handler", "path": "/items", "framework": "django"}]
+
+    findings, skipped = find_python_graph_sql_candidates(tmp_path, build_call_graph(tmp_path), endpoint)
+
+    assert [finding["rule_id"] for finding in findings] == ["python-graph-cross-file-sql-injection"]
     assert skipped == []
 
 
