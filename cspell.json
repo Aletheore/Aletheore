@@ -28,6 +28,7 @@
     "shutil",
     "extractall",
     "nonblank",
+    "seekable",
     "cxxopts",
     "kotlinpoet",
     "nameof",
