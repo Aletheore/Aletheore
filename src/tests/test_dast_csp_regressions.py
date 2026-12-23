@@ -31,6 +31,15 @@ def test_csp_first_duplicate_directive_wins():
     assert dast._weak_script_csp(["script-src 'self'; script-src 'unsafe-inline'"]) == []
 
 
+def test_scheme_sources_are_broad_script_sources():
+    assert dast._weak_script_csp(["script-src https:"]) == ["wildcard script source"]
+    assert dast._weak_script_csp(["script-src 'self' https:"]) == ["wildcard script source"]
+
+
+def test_script_src_elem_does_not_restrict_eval():
+    assert dast._weak_script_csp(["script-src-elem 'self'"]) == ["unsafe-eval", "unsafe-inline"]
+
+
 def test_nonce_does_not_allow_inline_event_handlers():
     assert dast._weak_script_csp([
         "script-src 'self'; script-src-elem 'self'; script-src-attr 'unsafe-inline' 'nonce-abc'"

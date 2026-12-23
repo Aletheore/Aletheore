@@ -498,7 +498,10 @@ def _weak_script_csp(policies: list[str]) -> list[str]:
             (directives[name] for name in ("script-src-attr", "script-src", "default-src") if name in directives),
             None,
         )
-        if script_sources is None or "*" in script_sources:
+        if script_sources is None or any(
+            source == "*" or re.fullmatch(r"[a-z][a-z0-9+.-]*:", source)
+            for source in script_sources
+        ):
             issues.add("wildcard script source")
         if eval_sources is None or "'unsafe-eval'" in eval_sources:
             issues.add("unsafe-eval")
