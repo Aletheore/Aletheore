@@ -79,6 +79,13 @@ def _path_assignments(loop: ast.For, member: str) -> tuple[dict[str, tuple[int, 
             isinstance(item, ast.Name) and item.id in prior_path_names for item in ast.walk(value)
         )
         if not depends_on_member_path:
+            # A later safe reassignment kills the old member-derived value.
+            # Keeping stale path aliases here would report a write to a fixed
+            # filename after the dangerous candidate had been overwritten.
+            for target in targets:
+                if isinstance(target, ast.Name):
+                    paths.pop(target.id, None)
+                    canonical_paths.discard(target.id)
             continue
         value_names = {item.id for item in ast.walk(value) if isinstance(item, ast.Name)}
         depends_on_root = _member_value(value, member) or bool(value_names.intersection(prior_path_names))
