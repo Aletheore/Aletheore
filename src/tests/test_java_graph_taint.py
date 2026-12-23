@@ -370,3 +370,19 @@ def test_java_graph_follows_taint_added_after_a_list_alias(tmp_path):
     )
 
     assert _lines(tmp_path) == [11]
+
+
+def test_java_graph_clears_a_tainted_list_name_pointed_at_a_clean_list(tmp_path):
+    _handler_with(
+        tmp_path,
+        '  String value = new RequestValue(request).read("q");\n'
+        f"  {_LIST} first = new java.util.ArrayList<>();\n"
+        "  first.add(value);\n"
+        f"  {_LIST} second = new java.util.ArrayList<>();\n"
+        '  second.add("safe");\n'
+        "  first = second;\n"
+        "  response.getWriter().println(second.get(0));\n"
+        "  response.getWriter().println(first.get(0));\n",
+    )
+
+    assert _lines(tmp_path) == []

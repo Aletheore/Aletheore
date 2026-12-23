@@ -444,11 +444,16 @@ def java_graph_xss_findings(repo_path: Path) -> list[dict]:
                     was_tainted = conditional and left in ever_tainted
                     aliases[left].discard(left)
                     shared = aliases[_identifier(right)]
+                    # Judge the shared object before the left name joins it,
+                    # so the left name's old contents don't leak into it.
+                    shared_tainted = bool(shared & ever_tainted)
                     shared.add(left)
                     aliases[left] = shared
                     unmodelled.update(shared)
-                    if was_tainted or shared & ever_tainted:
+                    if was_tainted or shared_tainted:
                         ever_tainted.update(shared)
+                    else:
+                        ever_tainted.discard(left)
                 else:
                     unmodelled.add(left)
                     if expression_status(right) == "tainted":
