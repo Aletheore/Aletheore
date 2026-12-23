@@ -78,3 +78,10 @@ def test_unparseable_python_file_is_reported_as_skipped(tmp_path):
     assert result["tools_skipped"] == [
         "broken.py: Python source could not be parsed (SyntaxError)"
     ]
+
+
+def test_archive_slip_result_reports_that_it_ran(tmp_path):
+    result = _scan(tmp_path, "print('no archives here')\n")
+
+    assert result["checked"] is True
+    assert result["reason"] is None

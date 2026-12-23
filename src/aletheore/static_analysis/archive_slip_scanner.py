@@ -180,4 +180,4 @@ def check_archive_slip(repo_path: Path) -> dict:
                 skipped.append(f"{relative}: {skip_reason}")
         except Exception as exc:  # a malformed hostile file must not abort the scan
             skipped.append(f"{relative}: archive path analysis failed ({type(exc).__name__})")
-    return {"findings": findings, "tools_skipped": skipped}
+    return {"checked": True, "reason": None, "findings": findings, "tools_skipped": skipped}
