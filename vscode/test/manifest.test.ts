@@ -45,3 +45,12 @@ test('contributes.commands includes explainSymbol', () => {
     title: 'Aletheore: Explain Symbol Under Cursor',
   });
 });
+
+test('contributes.commands includes showBlastRadius', () => {
+  const commands: Array<{ command?: string; title?: string }> = manifest?.contributes?.commands ?? [];
+  const showBlastRadius = commands.find((item) => item.command === 'aletheore.showBlastRadius');
+  assert.deepEqual(showBlastRadius, {
+    command: 'aletheore.showBlastRadius',
+    title: 'Aletheore: Show Blast Radius',
+  });
+});

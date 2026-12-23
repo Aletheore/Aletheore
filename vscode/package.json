@@ -33,6 +33,10 @@
         "title": "Aletheore: Show Dependents of This File"
       },
       {
+        "command": "aletheore.showBlastRadius",
+        "title": "Aletheore: Show Blast Radius"
+      },
+      {
         "command": "aletheore.showTests",
         "title": "Aletheore: Show Tests for This File"
       },

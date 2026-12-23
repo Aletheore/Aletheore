@@ -66,6 +66,13 @@ export function activate(context: vscode.ExtensionContext): void {
     show('Dependents', model.formatDependents(dependents));
   });
 
+  register('aletheore.showBlastRadius', async (target) => {
+    const payload = await tool<model.BlastRadiusPayload>(target, 'aletheore_get_blast_radius', {
+      target: target.relPath,
+    });
+    show('Blast radius', model.formatBlastRadius(payload));
+  });
+
   // `tests-for` is a 400-600 ms subprocess (see the benchmark's results), so the
   // command shows a status-bar spinner instead of looking dead until it lands.
   // `ProgressLocation.Window` is the status bar: nothing to dismiss, no dialog
