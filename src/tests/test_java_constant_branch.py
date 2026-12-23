@@ -1,5 +1,5 @@
 from aletheore.static_analysis.java_constant_branch import finding_uses_only_proven_dead_java_input
-from aletheore.static_analysis.semgrep_scanner import _filter_proven_dead_java_sql_findings
+from aletheore.static_analysis.semgrep_scanner import _filter_proven_dead_java_findings
 
 
 def _check(tmp_path, body: str, sink_line: int) -> bool:
@@ -424,8 +424,57 @@ def test_scanner_filter_removes_only_proven_dead_java_sql_hit(tmp_path):
         "path": str(path),
         "start": {"line": 6, "col": 1},
     }
-    assert _filter_proven_dead_java_sql_findings([item], tmp_path) == []
+    assert _filter_proven_dead_java_findings([item], tmp_path) == []
     ldap_item = {**item, "check_id": "local.jvm-ldap-injection"}
-    assert _filter_proven_dead_java_sql_findings([ldap_item], tmp_path) == []
+    assert _filter_proven_dead_java_findings([ldap_item], tmp_path) == []
     other = {**item, "check_id": "local.some-other-rule"}
-    assert _filter_proven_dead_java_sql_findings([other], tmp_path) == [other]
+    assert _filter_proven_dead_java_findings([other], tmp_path) == [other]
+
+
+def test_scanner_filter_removes_java_xss_only_when_response_value_is_proven_dead(tmp_path):
+    path = tmp_path / "Example.java"
+    path.write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "class Example { void run(HttpServletRequest request, javax.servlet.http.HttpServletResponse response) throws Exception {\n"
+        'String input = request.getParameter("q");\n'
+        'String value = false ? input : "fixed";\n'
+        "response.getWriter().write(value);\n"
+        "} }\n",
+        encoding="utf-8",
+    )
+    safe = {
+        "check_id": "local.java-xss-taint",
+        "path": str(path),
+        "start": {"line": 5, "col": 1},
+    }
+    assert _filter_proven_dead_java_findings([safe], tmp_path) == []
+
+    path.write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "class Example { void run(HttpServletRequest request, javax.servlet.http.HttpServletResponse response, boolean flag) throws Exception {\n"
+        'String input = request.getParameter("q");\n'
+        'String value = flag ? input : "fixed";\n'
+        "response.getWriter().write(value);\n"
+        "} }\n",
+        encoding="utf-8",
+    )
+    assert _filter_proven_dead_java_findings([safe], tmp_path) == [safe]
+
+
+def test_java_xss_filter_understands_printf_output_arguments(tmp_path):
+    path = tmp_path / "Example.java"
+    path.write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "class Example { void run(HttpServletRequest request, javax.servlet.http.HttpServletResponse response) throws Exception {\n"
+        'String input = request.getParameter("q");\n'
+        'String format = true ? "constant" : input;\n'
+        'response.getWriter().printf(java.util.Locale.US, format, "safe");\n'
+        "} }\n",
+        encoding="utf-8",
+    )
+    finding = {
+        "check_id": "local.java-xss-taint",
+        "path": str(path),
+        "start": {"line": 5, "col": 1},
+    }
+    assert _filter_proven_dead_java_findings([finding], tmp_path) == []

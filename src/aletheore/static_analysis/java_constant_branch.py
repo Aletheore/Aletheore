@@ -294,6 +294,10 @@ def _sink_variables(method: Node, source: bytes, line: int) -> set[str]:
             "prepareStatement", "prepareCall", "batchUpdate", "query", "queryForObject",
             "queryForList", "queryForMap", "queryForRowSet", "queryForLong", "queryForInt",
             "update", "createNativeQuery", "createQuery", "search",
+            # Servlet/JSP output sinks. Include the complete argument list:
+            # printf/format treat the first argument as a format string, and
+            # later arguments can still be rendered into the response.
+            "print", "println", "write", "append", "printf", "format",
         }:
             continue
         arguments = node.child_by_field_name("arguments")
@@ -854,7 +858,7 @@ def _helper_returns_safe_literal_map_value(helper: Node, source: bytes, seeded_n
 
 
 def finding_uses_only_proven_dead_java_input(path: Path, line: int) -> bool:
-    """Return true when supported Java SQL/LDAP sinks are independent of their input."""
+    """Return true when a supported Java sink only receives proven-dead input."""
     try:
         source = Path(path).read_bytes()
     except OSError:

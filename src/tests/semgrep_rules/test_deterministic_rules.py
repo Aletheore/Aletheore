@@ -2227,13 +2227,13 @@ def test_all_deterministic_rules_match_only_their_marked_lines(tmp_path):
     # conditions on its own. Apply the same conservative post-filters used by
     # check_semgrep before comparing effective findings with fixture markers.
     from aletheore.static_analysis.semgrep_scanner import (
-        _filter_proven_dead_java_sql_findings,
+        _filter_proven_dead_java_findings,
         _filter_proven_python_path_containment_findings,
     )
     from aletheore.static_analysis.java_recursion_filter import filter_proven_java_overload_recursion
     from aletheore.static_analysis.go_ssrf_filter import filter_go_ssrf_non_http_get_findings
 
-    payload["results"] = _filter_proven_dead_java_sql_findings(payload["results"], scan_fixtures)
+    payload["results"] = _filter_proven_dead_java_findings(payload["results"], scan_fixtures)
     payload["results"] = _filter_proven_python_path_containment_findings(payload["results"], scan_fixtures)
     payload["results"] = filter_proven_java_overload_recursion(payload["results"], scan_fixtures)
     payload["results"] = filter_go_ssrf_non_http_get_findings(payload["results"], scan_fixtures)

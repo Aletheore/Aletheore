@@ -548,8 +548,8 @@ def _clean_rule_id(check_id: str, custom_rule_ids: set[str]) -> str:
     return last_segment if last_segment in custom_rule_ids else check_id
 
 
-def _filter_proven_dead_java_sql_findings(results: list[dict], repo_path: Path) -> list[dict]:
-    """Drop Java SQL/LDAP hits whose only local flow assignment is proven dead.
+def _filter_proven_dead_java_findings(results: list[dict], repo_path: Path) -> list[dict]:
+    """Drop Java SQL/LDAP/XSS hits whose only local flow assignment is proven dead.
 
     This is intentionally limited to a structural proof implemented by
     java_constant_branch. Parse failures, unsupported syntax, and ambiguous
@@ -562,7 +562,7 @@ def _filter_proven_dead_java_sql_findings(results: list[dict], repo_path: Path) 
     removed = 0
     for item in results:
         if not isinstance(item, dict) or str(item.get("check_id") or "").rsplit(".", 1)[-1] not in {
-            "sql-injection-java-hint", "jvm-ldap-injection",
+            "sql-injection-java-hint", "jvm-ldap-injection", "java-xss-taint",
         }:
             filtered.append(item)
             continue
@@ -586,7 +586,7 @@ def _filter_proven_dead_java_sql_findings(results: list[dict], repo_path: Path) 
             continue
         removed += 1
     if removed:
-        logger.debug("suppressed %s Java SQL finding(s) proven to flow only from constant-dead branches", removed)
+        logger.debug("suppressed %s Java finding(s) proven to flow only from constant-dead branches", removed)
     return filtered
 
 
@@ -1218,7 +1218,7 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
             payload["results"].extend(test_payload.get("results") or [])
             payload["errors"].extend(test_payload.get("errors") or [])
 
-    payload["results"] = _filter_proven_dead_java_sql_findings(payload.get("results") or [], repo_path)
+    payload["results"] = _filter_proven_dead_java_findings(payload.get("results") or [], repo_path)
     payload["results"] = _filter_proven_python_path_containment_findings(payload.get("results") or [], repo_path)
     from aletheore.static_analysis.java_recursion_filter import filter_proven_java_overload_recursion
 
