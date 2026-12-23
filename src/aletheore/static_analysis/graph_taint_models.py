@@ -101,6 +101,13 @@ def is_framework_handler_parameter_source(language: str, text: str, framework: s
         if framework_key not in {"aspnet", "aspnet_attribute", "aspnet_minimal"}:
             return False
         return bool(re.search(r"\b(?:Microsoft\.AspNetCore\.Http\.)?HttpRequest\b", text))
+    if language_key == "php":
+        if framework_key not in {"laravel", "symfony"}:
+            return False
+        return bool(re.search(
+            r"\b(?:Illuminate\\Http\\Request|Symfony\\Component\\HttpFoundation\\Request|Request)\s+\$[A-Za-z_]\w*\b",
+            text,
+        ))
     if language_key != "python":
         return False
     if framework_key == "django":

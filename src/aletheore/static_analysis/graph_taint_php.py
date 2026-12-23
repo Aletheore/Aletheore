@@ -28,7 +28,9 @@ from aletheore.static_analysis.graph_guard_facts import attach_inferred, guard_a
 from aletheore.static_analysis.graph_taint_flow import (
     Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx,
 )
-from aletheore.static_analysis.graph_taint_models import is_html_sanitizer, is_path_sanitizer, request_source_text
+from aletheore.static_analysis.graph_taint_models import (
+    is_framework_handler_parameter_source, is_html_sanitizer, is_path_sanitizer, request_source_text,
+)
 
 _PHP_FUNCTIONS = {"function_definition", "method_declaration"}
 _PHP_CALLS = {
@@ -575,16 +577,35 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
         body = root.node.child_by_field_name("body")
         sources = [node for node in _walk(body) if node.type in _PHP_CALLS | {"variable_name", "member_access_expression"} and _php_is_source(node, root.source)] if body is not None else []
         route_params = _route_parameter_names(root, route_endpoints)
+        frameworks = {
+            endpoint["framework"] for endpoint in route_endpoints.get(root.path, [])
+            if isinstance(endpoint, dict) and endpoint.get("file") == root.path
+            and isinstance(endpoint.get("handler"), str)
+            and re.split(r"[.#:\\\\]", endpoint["handler"])[-1]
+            == re.split(r"[.#:\\\\]", root.name)[-1]
+            and isinstance(endpoint.get("framework"), str)
+        }
+        framework_params = set()
+        params = root.node.child_by_field_name("parameters")
+        if params is not None:
+            for parameter in params.named_children:
+                name = parameter.child_by_field_name("name")
+                if name is not None and any(
+                    is_framework_handler_parameter_source("php", _text(root.source, parameter), framework)
+                    for framework in frameworks
+                ):
+                    framework_params.add(_text(root.source, name).lstrip("$"))
+        seeds = route_params | framework_params
         returned_sources = flow.returned_sources(root)
-        if not sources and not route_params and not returned_sources:
+        if not sources and not seeds and not returned_sources:
             continue
         source_line = min((node.start_point[0] + 1 for node in sources), default=root.line)
         flow_source_file = root.path
-        if not sources and not route_params and returned_sources:
+        if not sources and not seeds and returned_sources:
             flow_source_file = returned_sources[0].source_file or root.path
             source_line = returned_sources[0].source_line or root.line
         pending: list[tuple[_Function, frozenset[str], frozenset[str], tuple[dict, ...]]] = [
-            (root, frozenset(route_params), frozenset(route_params), flow.returned_source_hops(root, flow_source_file))
+            (root, frozenset(seeds), frozenset(seeds), flow.returned_source_hops(root, flow_source_file))
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
             current, seed_names, html_seed_names, hops = pending.pop()

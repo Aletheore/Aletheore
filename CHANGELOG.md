@@ -5,6 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Fixed: PHP graph taint now seeds typed Laravel and Symfony request objects before cross-file helper calls, while excluding response objects.
 - Fixed: C# graph taint now seeds ASP.NET `HttpRequest` handler parameters before cross-file helper calls, while excluding response objects.
 - Fixed: Kotlin graph taint now seeds Spring `HttpServletRequest` parameters before cross-file helper calls, and shared Kotlin request models recognize servlet parameter/header reads while excluding response objects.
 - Fixed: Java graph taint now seeds `HttpServletRequest` parameters in Spring, Servlet, and JAX-RS handlers before cross-file helper calls, while excluding response objects.

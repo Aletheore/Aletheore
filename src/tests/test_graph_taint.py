@@ -4254,6 +4254,52 @@ def test_php_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     assert finding["path"] == "Db.php"
 
 
+@pytest.mark.parametrize(
+    ("framework", "request_type", "request_read"),
+    [
+        ("laravel", r"\Illuminate\Http\Request", '$req->input("id")'),
+        ("symfony", r"\Symfony\Component\HttpFoundation\Request", "$req->query->get('id')"),
+    ],
+)
+def test_php_graph_taint_seeds_framework_request_object_before_cross_file_helper(
+    tmp_path, framework, request_type, request_read,
+):
+    repo = _php_repo(
+        tmp_path,
+        f'class Controller {{ public function handler({request_type} $request) {{ Db::run($request); }} }}\n',
+        f'class Db {{ public static function run({request_type} $req) {{ '
+        f'$pdo->query("SELECT * FROM items WHERE id=" . {request_read}); }}\n',
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/items", "framework": framework}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "php-graph-cross-file-sql-injection"
+    assert finding["flow_source"]["file"] == "Controller.php"
+    assert finding["path"] == "Db.php"
+
+
+def test_php_graph_taint_does_not_seed_laravel_response_object(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler(\\Illuminate\\Http\\Response $response) { Db::run($response); } }\n',
+        'class Db { public static function run(\\Illuminate\\Http\\Response $response) { '
+        '$pdo->query("SELECT * FROM items WHERE id=" . $response->getContent()); } }\n',
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/items", "framework": "laravel"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
 def test_php_graph_taint_tracks_object_field_alias_to_sql(tmp_path):
     repo = _php_repo(
         tmp_path,
