@@ -25,6 +25,8 @@
     "IDOR",
     "nanosleep",
     "usleep",
+    "shutil",
+    "extractall",
     "cxxopts",
     "kotlinpoet",
     "nameof",
