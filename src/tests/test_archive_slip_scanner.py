@@ -21,7 +21,7 @@ def unpack(archive: ZipFile, destination):
     finding, = result["findings"]
     assert finding["rule_id"] == "python-archive-member-path-traversal"
     assert finding["cwe"] == ["CWE-22"]
-    assert finding["line"] == 6
+    assert finding["line"] == 7
 
 
 def test_manual_archive_write_through_path_open_keyword_mode_is_reported(tmp_path):
@@ -146,7 +146,7 @@ for (const entry of archive.getEntries()) {
     finding, = result["findings"]
     assert finding["rule_id"] == "javascript-archive-member-path-traversal"
     assert finding["cwe"] == ["CWE-22"]
-    assert finding["line"] == 3
+    assert finding["line"] == 4
 
 
 def test_resolved_javascript_archive_path_containment_stays_quiet(tmp_path):
@@ -208,6 +208,7 @@ func unpack(reader *zip.Reader, destination string) error {
     finding, = result["findings"]
     assert finding["rule_id"] == "go-archive-member-path-traversal"
     assert finding["cwe"] == ["CWE-22"]
+    assert finding["line"] == 13
 
 
 def test_go_filepath_rel_rejection_guard_keeps_archive_write_quiet(tmp_path):
@@ -293,6 +294,7 @@ class Extract {
     finding, = result["findings"]
     assert finding["rule_id"] == "java-archive-member-path-traversal"
     assert finding["cwe"] == ["CWE-22"]
+    assert finding["line"] == 14
 
 
 def test_java_canonical_rejection_guard_keeps_archive_write_quiet(tmp_path):
