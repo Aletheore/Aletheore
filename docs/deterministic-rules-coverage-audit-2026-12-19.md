@@ -5071,3 +5071,13 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   environment-variable scanner suite passed (**49 passed**); Ruff and
   `git diff --check` passed. This covers the former source-file boundary and
   supported-language fixtures.
+
+### Remove event-contract source byte budgets (2026-12-23)
+
+- Event producer/consumer comparison skipped files over 256,000 bytes and
+  stopped at 32 MiB aggregate input. Removed both byte budgets; the 5,000-file
+  and 20,000-directory traversal caps remain explicit.
+- Added a >256,000-byte source with an unmatched event producer at the end.
+  The event-contract scanner suite passed (**5 passed**); Ruff and
+  `git diff --check` passed. This tests the former source boundary and
+  supported-language event fixtures.
