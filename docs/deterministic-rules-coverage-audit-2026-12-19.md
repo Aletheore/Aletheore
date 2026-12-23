@@ -5836,9 +5836,14 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   category `external-input-to-log-injection`.
 - C and C++ positives, a non-log output control, and CLI dataflow mapping are
   covered by graph-taint tests. The matching graph-taint and orchestrator suites
-  passed (**721 tests**).
-- This is candidate-level flow evidence. C/C++ header sanitizers remain
-  unmodeled, so CR/LF safety is not proven. Response headers are limited to
-  `%s` substitutions in literal `printf` CGI header blocks before the
-  header/body delimiter; other writers and dynamic templates remain outside
-  this model.
+  passed (**799 tests**, including sanitizer-model regressions).
+- A direct C++ `std::regex_replace` is accepted only when a literal pattern
+  removes both CR and LF, the replacement contains neither control, and every
+  tainted occurrence in the sink expression is inside the sanitized input.
+  Partial removal, newline reintroduction, and mixed raw/sanitized values stay
+  candidates. C sanitizers and wrapped C++ sanitizer summaries remain
+  unmodeled.
+- Response headers are limited to `%s` substitutions in literal `printf` CGI
+  header blocks before the header/body delimiter; other writers and dynamic
+  templates remain outside this model. These are still candidates, not proven
+  exploits or held-out precision results.
