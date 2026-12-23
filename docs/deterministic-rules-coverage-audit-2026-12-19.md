@@ -5836,15 +5836,20 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   category `external-input-to-log-injection`.
 - C and C++ positives, a non-log output control, and CLI dataflow mapping are
   covered by graph-taint tests. The matching graph-taint and orchestrator suites
-  passed (**801 tests**, including sanitizer-model regressions).
+  passed (**805 tests**, including sanitizer-model regressions).
 - C `strcspn(value, "\\r\\n")` truncation is accepted only when the resulting
-  indexed write stores NUL and remains the latest write to that value before
-  the sink. A later raw write restores the candidate.
+  indexed write stores NUL unconditionally and remains the latest write to
+  that value before the sink. Conditional-only truncation and later raw writes
+  restore the candidate.
 - A direct C++ `std::regex_replace` is accepted only when a literal pattern
   removes both CR and LF, the replacement contains neither control, and every
   tainted occurrence in the sink expression is inside the sanitized input.
   Partial removal, newline reintroduction, and mixed raw/sanitized values stay
-  candidates. Wrapped C and C++ sanitizer summaries remain unmodeled.
+  candidates.
+- A resolved one-argument helper is accepted only when its sole return
+  expression independently proves one of those sanitizers. Conditional-only
+  C truncation, unproven wrappers, later writes, and multi-level wrapper chains
+  remain candidates or unresolved.
 - Response headers are limited to `%s` substitutions in literal `printf` CGI
   header blocks before the header/body delimiter; other writers and dynamic
   templates remain outside this model. These are still candidates, not proven
