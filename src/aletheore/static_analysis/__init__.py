@@ -593,6 +593,7 @@ def annotate_route_reachable_findings(
                             "java-graph-cross-file-header-log-injection",
                             "java-graph-route-header-log-injection",
                             "php-graph-cross-file-header-log-injection",
+                            "kotlin-graph-cross-file-header-log-injection",
                         }
                         else "request-input-to-sql"
                     ),
@@ -1277,5 +1278,6 @@ def check_static_analysis(
         "guarded_flows": guarded_flows,
         "dataflow_paths": dataflow_paths,
     }
+
 
 

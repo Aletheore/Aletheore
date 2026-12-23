@@ -6875,6 +6875,48 @@ def test_kotlin_graph_xss_is_integrated_into_route_dataflow(tmp_path):
     assert evidence["dataflow_paths"][0]["category"] == "request-input-to-xss"
 
 
+@pytest.mark.parametrize("sink,expected_cwe", [
+    ('logger.info(value)', "CWE-117"),
+    ('call.response.headers.append("X-User", value)', "CWE-113"),
+])
+def test_kotlin_native_header_log_flow_is_mapped_to_cli_dataflow(tmp_path, sink, expected_cwe):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(value: String) { Db.emit(value) } }\n',
+        'object Db { fun emit(value: String) { ' + sink + ' } }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/emit/{value}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["kotlin"]))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "kotlin-graph-cross-file-header-log-injection"
+    assert finding["cwe"] == [expected_cwe]
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-header-log-injection"
+
+
+@pytest.mark.parametrize("sink", [
+    'logger.info(value.replace("\\r", "").replace("\\n", ""))',
+    'call.response.headers.append("X-User", value.replace("\\r", "").replace("\\n", ""))',
+    'cache.info(value)',
+])
+def test_kotlin_native_header_log_flow_keeps_sanitized_or_unrelated_calls_quiet(tmp_path, sink):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(value: String) { Db.emit(value) } }\n',
+        'object Db { fun emit(value: String) { ' + sink + ' } }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/emit/{value}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["kotlin"]))
+
+    assert evidence["findings"] == []
+
+
 def test_kotlin_native_path_flow_is_mapped_into_cli_dataflow(tmp_path):
     repo = _kotlin_repo(
         tmp_path,
@@ -8984,5 +9026,6 @@ def test_c_cpp_graph_memory_use_after_free_is_mapped_into_cli_dataflow(tmp_path)
 
     assert evidence["findings"][0]["rule_id"] == "c-cpp-graph-use-after-free"
     assert evidence["dataflow_paths"][0]["category"] == "use-after-free"
+
 
 

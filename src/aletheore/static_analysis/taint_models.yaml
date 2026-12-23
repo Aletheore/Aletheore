@@ -1343,6 +1343,7 @@ runtime_models:
     spring: ['@(?:RequestParam|PathVariable|RequestBody|RequestHeader)\b', '\b(?:request|req|httpRequest)\s*\.\s*(?:getParameter|getParameterValues|getHeader|getQueryString|getInputStream|getReader)\s*\(']
     path-sanitizers: [name]
     html-sanitizers: [Jsoup.clean, org.jsoup.Jsoup.clean]
+    header-log-sanitizers: [replace]
   swift:
     common: ['\b(?:request|req)\s*\.\s*(?:url|query|httpBody|allHTTPHeaderFields)\b', '\b(?:queryItems|pathParameters|routeParameters)\b']
     kitura: ['\brequest\s*\.\s*(?:queryParameters|urlParameters|body)\b']
@@ -1359,5 +1360,6 @@ runtime_models:
     sql-output-sanitizers: [mysql_real_escape_string]
     path-sanitizers: [filename, basename]
     html-sanitizers: [xmlEncodeSpecialChars]
+
 
 

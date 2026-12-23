@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast as python_ast
 import re
 from pathlib import Path
 
@@ -29,7 +30,7 @@ from aletheore.static_analysis.graph_taint_flow import (
     Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx, constructor_suffix, pick_constructor,
 )
 from aletheore.static_analysis.graph_taint_models import (
-    is_framework_handler_parameter_source, is_html_sanitizer, is_path_sanitizer, request_source_text,
+    is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer, is_path_sanitizer, request_source_text,
 )
 
 _contains_identifier = fx_contains(_contains_identifier_base)
@@ -212,6 +213,53 @@ def _kotlin_is_xss_sink(function: _Function, call, tainted: set[str]) -> bool:
     if not args or _kotlin_is_html_sanitized(args[0], function.source):
         return False
     return _kotlin_is_source(args[0], function.source) or _contains_identifier(args[0], function.source, tainted)
+
+
+def _kotlin_header_log_sanitized(node, source: bytes) -> bool:
+    current = node
+    controls: set[str] = set()
+    while current.type == "value_argument" and current.named_children:
+        current = current.named_children[-1]
+    while current.type == "call_expression":
+        function = current.child_by_field_name("function") or (current.named_children[0] if current.named_children else None)
+        name = _kotlin_call_name(current, source)
+        args = _kotlin_arguments(current)
+        if function is None or name.casefold() != "replace" or len(args) != 2:
+            return False
+        if not is_header_log_sanitizer("kotlin", name):
+            return False
+        try:
+            control = python_ast.literal_eval(_text(source, args[0].named_children[-1] if args[0].type == "value_argument" else args[0]))
+            replacement = python_ast.literal_eval(_text(source, args[1].named_children[-1] if args[1].type == "value_argument" else args[1]))
+        except (RecursionError, SyntaxError, ValueError):
+            return False
+        if control not in {"\r", "\n", "\\r", "\\n"} or replacement != "":
+            return False
+        controls.add(control)
+        current = function.child_by_field_name("receiver") or (function.named_children[0] if function.named_children else None)
+        if current is None:
+            return False
+    return controls in ({"\r", "\n"}, {"\\r", "\\n"})
+
+
+def _kotlin_header_log_sink(function: _Function, call, tainted: set[str]) -> str | None:
+    function_node = call.child_by_field_name("function") or (call.named_children[0] if call.named_children else None)
+    qualified = _text(function.source, function_node)
+    method = _kotlin_call_name(call, function.source).casefold()
+    receiver = qualified.rsplit(".", 1)[0].casefold() if "." in qualified else ""
+    args = _kotlin_arguments(call)
+    if method in {"trace", "debug", "info", "warn", "warning", "error", "severe", "log"} and re.search(r"(?:^|\.)(?:logger|logging|log)$", receiver):
+        values = args[1:2] if method == "log" and len(args) > 1 else args[:1]
+        kind = "log"
+    elif method in {"set", "append", "add", "header"} and (receiver.endswith(".headers") or receiver.endswith(".response.headers")) and len(args) > 1:
+        values, kind = args[-1:], "header"
+    else:
+        return None
+    return kind if any(
+        not _kotlin_header_log_sanitized(value, function.source)
+        and (_kotlin_is_source(value, function.source) or _contains_identifier(value, function.source, tainted))
+        for value in values
+    ) else None
 
 
 def _kotlin_path_tainted_names_at(function: _Function, seeds: set[str], before_byte: int, fx=None) -> set[str]:
@@ -698,7 +746,8 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                         path_flow = _kotlin_is_path_sink(current, sink, path_tainted)
                     with use_fx(fx["html"]):
                         xss_flow = _kotlin_is_xss_sink(current, sink, html_tainted)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow:
+                    header_log_flow = _kotlin_header_log_sink(current, sink, tainted)
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not header_log_flow:
                         continue
                     line = sink.start_point[0] + 1
                     rule_id = (
@@ -706,6 +755,7 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                         "kotlin-graph-cross-file-command-injection" if command_flow else
                         "kotlin-graph-cross-file-path-traversal" if path_flow else
                         "kotlin-graph-cross-file-reflected-xss" if xss_flow else
+                        "kotlin-graph-cross-file-header-log-injection" if header_log_flow else
                         "kotlin-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, line, root.path, source_line, rule_id)
@@ -721,9 +771,10 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                             if command_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
                             if path_flow else "Request input may reach a browser HTML rendering sink through a resolved cross-file call path"
                             if xss_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                            if not header_log_flow else "Request input may reach an HTTP response header or log message through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-89"],
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "message": (
@@ -732,6 +783,7 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                             if command_flow else "Request-derived Kotlin input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
                             if path_flow else "Request-derived Kotlin input reaches WebView.loadData or loadDataWithBaseURL through Aletheore's resolved cross-file call graph; HTML-escape or sanitize the value first."
                             if xss_flow else "Request-derived Kotlin input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as SQL parameters."
+                            if not header_log_flow else "Request-derived Kotlin input reaches an HTTP header or log message through Aletheore's resolved cross-file call graph; remove both carriage returns and line feeds before emitting it."
                         ),
                         "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
                     })
@@ -755,3 +807,4 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
             skipped.append({"reason": f"Kotlin graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
             break
     return findings, skipped
+
