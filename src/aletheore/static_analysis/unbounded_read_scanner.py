@@ -225,14 +225,15 @@ def _analyze_tree_language(path: Path, relative: str, language: str, grammar) ->
         if language == "go" and arguments is not None and _contains_limited_reader(arguments, source):
             continue
         line = node.start_point.row + 1
+        javascript_rule = language in {"javascript", "typescript"}
         findings.append({
             "tool": "aletheore_unbounded_read",
-            "rule_id": f"{language}-whole-file-read-without-visible-size-cap",
+            "rule_id": "unbounded-whole-file-read" if javascript_rule else f"{language}-whole-file-read-without-visible-size-cap",
             "rule_name": "Whole-file read lacks a visible size check",
             "severity": "info",
             "type": "correctness",
             "category": "correctness",
-            "cwe": ["CWE-400"],
+            "cwe": ["CWE-789" if javascript_rule else "CWE-400"],
             "confidence": "LOW",
             "hint": True,
             "path": relative,
