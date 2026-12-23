@@ -94,8 +94,8 @@ def test_python_native_graph_follows_request_data_to_cross_file_response_header(
     value = 'value.replace("\\r", "").replace("\\n", "")' if sanitize else "value"
     repo = _repo(
         tmp_path,
-        'def handler(request):\\n    value = request.args.get("message")\\n    run_query(value)\\n',
-        f'def run_query(value):\\n    response.headers.{method}("X-Message", {value})\\n',
+        'def handler(request):\n    value = request.args.get("message")\n    run_query(value)\n',
+        f'def run_query(value):\n    response.headers.{method}("X-Message", {value})\n',
     )
 
     findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
@@ -121,8 +121,8 @@ def test_python_native_graph_follows_request_data_to_cross_file_header_assignmen
     value = 'value.replace("\\r", "").replace("\\n", "")' if sanitize else "value"
     repo = _repo(
         tmp_path,
-        'def handler(request):\\n    value = request.args.get("message")\\n    run_query(value)\\n',
-        f'def run_query(value):\\n    {target} = {value}\\n',
+        'def handler(request):\n    value = request.args.get("message")\n    run_query(value)\n',
+        f'def run_query(value):\n    {target} = {value}\n',
     )
 
     findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
@@ -143,8 +143,8 @@ def test_python_native_graph_follows_request_data_to_cross_file_header_assignmen
 def test_python_native_graph_does_not_treat_arbitrary_mapping_as_response_header(tmp_path):
     repo = _repo(
         tmp_path,
-        'def handler(request):\\n    value = request.args.get("message")\\n    run_query(value)\\n',
-        'def run_query(value):\\n    config["X-Message"] = value\\n',
+        'def handler(request):\n    value = request.args.get("message")\n    run_query(value)\n',
+        'def run_query(value):\n    config["X-Message"] = value\n',
     )
 
     findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())

@@ -597,7 +597,7 @@ def _python_header_log_sink(function: _Function, call: Node, tainted: set[str]) 
     method = qualified.rsplit(".", 1)[-1]
     receiver = qualified.rsplit(".", 1)[0] if "." in qualified else ""
     positional, keywords = _call_arguments(call, function.source)
-    if method in _LOG_METHODS and re.search(r"(?:^|\\.)(?:log|logger|logging)$", receiver):
+    if method in _LOG_METHODS and re.search(r"(?:^|\.)(?:log|logger|logging)$", receiver):
         values = positional[1:] if method == "log" else positional
         if keywords.get("msg") is not None:
             values = [*values, keywords["msg"]]
@@ -607,9 +607,9 @@ def _python_header_log_sink(function: _Function, call: Node, tainted: set[str]) 
             for value in values
         ) else None
 
-    is_header_collection = bool(re.search(r"(?:^|\\.)headers$", receiver))
+    is_header_collection = bool(re.search(r"(?:^|\.)headers$", receiver))
     is_response_header_method = method in {"set_header", "add_header"} and bool(
-        re.search(r"(?:^|\\.)(?:response|resp|headers)$", receiver)
+        re.search(r"(?:^|\.)(?:response|resp|headers)$", receiver)
     )
     if not (is_header_collection and method in {"add", "set", "append"}) and not is_response_header_method:
         return None
@@ -629,9 +629,9 @@ def _python_header_assignment_sink(function: _Function, assignment: Node, tainte
     value = assignment.child_by_field_name("right")
     if target is None or value is None:
         return False
-    target_text = re.sub(r"\\s+", "", _text(function.source, target)).casefold()
-    header_target = bool(re.fullmatch(r"(?:response|resp)\\.headers\\[[^\\]]+\\]", target_text))
-    response_mapping_target = bool(re.fullmatch(r"(?:response|resp)\\[[^\\]]+\\]", target_text))
+    target_text = re.sub(r"\s+", "", _text(function.source, target)).casefold()
+    header_target = bool(re.fullmatch(r"(?:response|resp)\.headers\[[^\]]+\]", target_text))
+    response_mapping_target = bool(re.fullmatch(r"(?:response|resp)\[[^\]]+\]", target_text))
     if not (header_target or response_mapping_target):
         return False
     return (
