@@ -755,7 +755,7 @@ def _log_sink_tainted(function: dict, call, tainted: set[str]) -> bool:
 def _c_cpp_header_log_sanitized(
     node, source: bytes, tainted: set[str], function: dict | None = None, before_byte: int | None = None,
 ) -> bool:
-    """Prove direct C++ regex removal or a dominating C strcspn truncation."""
+    """Prove direct C++ regex removal, a C truncation, or one resolved safe wrapper."""
     if is_header_log_sanitizer("c_cpp", "std::regex_replace"):
         for call in _walk(node):
             if call.type != "call_expression":
@@ -794,6 +794,8 @@ def _c_cpp_header_log_sanitized(
             return True
     if function is None or before_byte is None:
         return False
+    if _c_cpp_sanitizer_wrapper_proven(node, source, tainted, function):
+        return True
     names = {
         _text(source, item) for item in _walk(node)
         if item.type == "identifier" and _text(source, item) in tainted
@@ -804,10 +806,44 @@ def _c_cpp_header_log_sanitized(
     )
 
 
+def _c_cpp_sanitizer_wrapper_proven(node, source: bytes, tainted: set[str], function: dict) -> bool:
+    """Follow a resolved single-argument helper only when its sole return is sanitized."""
+    resolved = function.get("_resolved_callees")
+    if not isinstance(resolved, dict):
+        return False
+    for call in _walk(node):
+        if call.type != "call_expression":
+            continue
+        target = resolved.get(call.start_byte)
+        args = _arguments(call)
+        if not isinstance(target, dict) or len(args) != 1 or len(target.get("parameters", ())) != 1:
+            continue
+        if not _contains(args[0], source, tainted):
+            continue
+        body = target["node"].child_by_field_name("body")
+        if body is None:
+            continue
+        returns = [item for item in _walk(body) if item.type == "return_statement"]
+        if len(returns) != 1:
+            continue
+        return_node = returns[0]
+        return_value = return_node.child_by_field_name("value")
+        if return_value is None:
+            return_value = next(iter(return_node.named_children), None)
+        if return_value is None:
+            continue
+        parameter = target["parameters"][0]
+        if _c_cpp_header_log_sanitized(
+            return_value, target["source"], {parameter}, target, return_node.start_byte,
+        ):
+            return True
+    return False
+
+
 def _c_cpp_strcspn_crlf_truncation_proven(
     function: dict, name: str, source: bytes, before_byte: int,
 ) -> bool:
-    """Prove the latest write to a C string truncates at the first CR or LF."""
+    """Prove an unconditional latest write truncates a C string at its first CR or LF."""
     if not is_header_log_sanitizer("c_cpp", "strcspn"):
         return False
     writes = []
@@ -822,6 +858,9 @@ def _c_cpp_strcspn_crlf_truncation_proven(
         return False
     latest = max(writes, key=lambda item: item.start_byte)
     if latest.type != "assignment_expression" or _text(source, latest.child_by_field_name("operator")) != "=":
+        return False
+    body = function["node"].child_by_field_name("body")
+    if latest.parent is None or latest.parent.type != "expression_statement" or latest.parent.parent != body:
         return False
     left = latest.child_by_field_name("left")
     right = latest.child_by_field_name("right")
@@ -2301,6 +2340,7 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
     states_seen = set()
     for function in unique.values():
         resolved = resolved_callees_by_call.get((function["path"], function["name"]), {})
+        function["_resolved_callees"] = resolved
         bindings = _c_scope_bindings(function)
         candidate = _use_after_free_candidate(function, local_definitions_by_name, resolved, free_summaries)
         if candidate is not None:
