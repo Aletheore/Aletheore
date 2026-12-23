@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 from aletheore.scanner.graph import _iter_source_files
@@ -10,6 +11,7 @@ from aletheore.scanner.graph import _iter_source_files
 _ARCHIVE_ITERATORS = {"infolist", "getmembers", "getnames", "namelist"}
 _WRITE_METHODS = {"write_bytes", "write_text"}
 _WRITE_MODES = {"w", "wb", "a", "ab", "x", "xb"}
+_ARCHIVE_ITERATOR_TEXT = re.compile(r"\.(?:infolist|getmembers|getnames|namelist)\s*\(")
 
 
 def _call_name(call: ast.Call) -> str:
@@ -122,6 +124,8 @@ def _contained_before_write(
 def _analyze_file(path: Path, relative: str) -> tuple[list[dict], str | None]:
     try:
         source = path.read_text(encoding="utf-8", errors="replace")
+        if not _ARCHIVE_ITERATOR_TEXT.search(source):
+            return [], None
         tree = ast.parse(source, filename=relative)
     except OSError:
         return [], "file could not be read"
