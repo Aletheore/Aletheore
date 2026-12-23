@@ -1993,6 +1993,45 @@ def _c_html_sink_tainted(function: dict, call, tainted: set[str], fx) -> bool:
         return False
     return any(fx.flows(argument, tainted) for argument in args[1:])
 
+def _c_header_sink_tainted(function: dict, call, tainted: set[str]) -> bool:
+    """Match tainted substitutions in a literal CGI header block before its body."""
+    called = re.sub(r"\s+", "", _text(function["source"], call.child_by_field_name("function")))
+    if called not in {"printf", "std::printf"}:
+        return False
+    args = _arguments(call)
+    if len(args) < 2:
+        return False
+    template = _text(function["source"], args[0])
+    boundary = re.search(r"\\r\\n\\r\\n|\\n\\n", template)
+    if boundary is None:
+        return False
+    header = template[:boundary.start()]
+    header_field = any(
+        re.search(r"^\s*[\"']?[A-Za-z][A-Za-z0-9-]*:.*%s", line) is not None
+        for line in re.split(r"\\r\\n|\\n", header)
+    )
+    if not header_field:
+        return False
+    value_index = 0
+    cursor = 0
+    while cursor < boundary.start():
+        marker = template.find("%", cursor, boundary.start())
+        if marker < 0:
+            break
+        if marker + 1 >= boundary.start():
+            return False
+        conversion = template[marker + 1]
+        if conversion == "%":
+            cursor = marker + 2
+            continue
+        if conversion != "s":
+            return False
+        if value_index < len(args) - 1 and _contains(args[value_index + 1], function["source"], tainted):
+            return True
+        value_index += 1
+        cursor = marker + 2
+    return False
+
 
 def _c_cpp_html_candidates(
     call_graph: CallGraph,
@@ -2209,7 +2248,8 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                         path_flow = _path_sink_tainted(current, sink, path_tainted)
                         sql = _sql_sink_tainted(current, sink, tainted)
                         log_flow = _log_sink_tainted(current, sink, tainted)
-                    if not vulnerable and not ssrf and not command and not path_flow and not sql and not log_flow:
+                        header_flow = _c_header_sink_tainted(current, sink, tainted)
+                    if not vulnerable and not ssrf and not command and not path_flow and not sql and not log_flow and not header_flow:
                         continue
                     line = sink.start_point[0] + 1
                     rule_id = (
@@ -2217,6 +2257,7 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                         "c-cpp-graph-cross-file-command-injection" if command else
                         "c-cpp-graph-external-input-path-traversal" if path_flow else
                         "c-cpp-graph-cross-file-sql-injection" if sql else
+                        "c-cpp-graph-header-injection" if header_flow else
                         "c-cpp-graph-log-injection" if log_flow else
                         "c-cpp-graph-untrusted-format-string" if cwe == "CWE-134" else
                         "c-cpp-graph-untrusted-buffer-operation"
@@ -2233,21 +2274,23 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                             if ssrf else "External input may reach shell execution through resolved C/C++ calls"
                             if command else "External input may reach a C/C++ filesystem path through resolved calls"
                             if path_flow else "External input may reach a C/C++ SQL text argument through resolved calls"
-                            if sql else "External input may reach a C/C++ log message through resolved calls"
+                            if sql else "External input may reach a CGI response header through resolved C/C++ calls"
+                            if header_flow else "External input may reach a C/C++ log message through resolved calls"
                             if log_flow else "External input may reach an unbounded C/C++ buffer operation through resolved calls"
                             if cwe != "CWE-134" else "External input may control a C/C++ format string through resolved calls"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf else "CWE-78" if command else "CWE-22" if path_flow else "CWE-89" if sql else "CWE-117" if log_flow else (cwe or "CWE-120")],
+                        "cwe": ["CWE-918" if ssrf else "CWE-78" if command else "CWE-22" if path_flow else "CWE-89" if sql else "CWE-113" if header_flow else "CWE-117" if log_flow else (cwe or "CWE-120")],
                         "confidence": "LOW", "hint": True,
-                        "evidence_type": "internal_graph_taint_candidate" if ssrf or command or path_flow or sql or log_flow or cwe == "CWE-134" else "internal_graph_memory_candidate",
+                        "evidence_type": "internal_graph_taint_candidate" if ssrf or command or path_flow or sql or log_flow or header_flow or cwe == "CWE-134" else "internal_graph_memory_candidate",
                         "request_input_flow": True, "path": current["path"], "line": line,
                         "message": (
                             "External C/C++ input reaches an outbound HTTP URL setting through Aletheore's resolved call graph; validate the destination against an explicit allowlist."
                             if ssrf else "External C/C++ input reaches shell execution through Aletheore's resolved call graph; avoid system/popen or pass validated arguments to a fixed executable."
                             if command else "External C/C++ input reaches a filesystem path through Aletheore's resolved call graph; validate it against an approved base directory."
                             if path_flow else "External C/C++ input reaches a SQL text argument through Aletheore's resolved call graph; bind values as parameters and keep query structure fixed."
-                            if sql else "External C/C++ input reaches a C/C++ log message through Aletheore's resolved call graph; remove or encode CR and LF before logging untrusted values."
+                            if sql else "External C/C++ input reaches a CGI response header through Aletheore's resolved call graph; reject or encode CR and LF before writing header values."
+                            if header_flow else "External C/C++ input reaches a C/C++ log message through Aletheore's resolved call graph; remove or encode CR and LF before logging untrusted values."
                             if log_flow else "External C/C++ input may reach an unbounded buffer operation through Aletheore's resolved call graph; validate lengths and use bounded APIs."
                             if cwe != "CWE-134" else "External C/C++ input may control a printf-family format string through Aletheore's resolved call graph; use a fixed format such as %s."
                         ),
