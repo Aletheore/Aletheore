@@ -478,3 +478,50 @@ def test_java_xss_filter_understands_printf_output_arguments(tmp_path):
         "start": {"line": 5, "col": 1},
     }
     assert _filter_proven_dead_java_findings([finding], tmp_path) == []
+
+
+def test_java_xss_filter_follows_html_encoding_inside_same_file_helper(tmp_path):
+    path = tmp_path / "Example.java"
+    path.write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "class Example {\n"
+        " void run(HttpServletRequest request, javax.servlet.http.HttpServletResponse response) throws Exception {\n"
+        '  String input = request.getParameter("q");\n'
+        '  String value = new Helper().clean(input);\n'
+        "  response.getWriter().println(value);\n"
+        " }\n"
+        " class Helper { String clean(String raw) {\n"
+        "  String safe = org.springframework.web.util.HtmlUtils.htmlEscape(raw);\n"
+        "  return safe;\n"
+        " } }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    finding = {
+        "check_id": "local.java-xss-taint",
+        "path": str(path),
+        "start": {"line": 6, "col": 1},
+    }
+    assert _filter_proven_dead_java_findings([finding], tmp_path) == []
+
+
+def test_java_xss_filter_keeps_same_file_helper_that_returns_raw_input(tmp_path):
+    path = tmp_path / "Example.java"
+    path.write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "class Example {\n"
+        " void run(HttpServletRequest request, javax.servlet.http.HttpServletResponse response) throws Exception {\n"
+        '  String input = request.getParameter("q");\n'
+        '  String value = new Helper().clean(input);\n'
+        "  response.getWriter().println(value);\n"
+        " }\n"
+        " class Helper { String clean(String raw) { return raw; } }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    finding = {
+        "check_id": "local.java-xss-taint",
+        "path": str(path),
+        "start": {"line": 6, "col": 1},
+    }
+    assert _filter_proven_dead_java_findings([finding], tmp_path) == [finding]

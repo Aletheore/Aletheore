@@ -577,6 +577,8 @@ def _helper_call_returns_independent_value(
     if len(returns) != 1:
         return False
     helper_text = _text(source, helper)
+    if _helper_returns_html_sanitized_value(helper, source, seeded):
+        return True
     cookie_source_present = "getCookies(" in helper_text and "getValue(" in helper_text
     helper_tainted = _source_variables(helper, source, cookie_source_present, seeded)
     returned_expression = returns[0].named_children[0]
@@ -942,6 +944,59 @@ def finding_uses_only_proven_dead_java_input(path: Path, line: int) -> bool:
         if not reassigned:
             return True
     return False
+
+
+_JAVA_HTML_SANITIZERS = {
+    "forHtml",
+    "htmlEscape",
+    "escapeHtml",
+    "escapeHtml4",
+    "encodeForHTML",
+}
+
+
+def _helper_returns_html_sanitized_value(helper: Node, source: bytes, seeded_names: set[str]) -> bool:
+    """Prove a single-return helper encodes its tainted parameter for HTML."""
+    returns = [
+        node for node in _walk(helper)
+        if node.type == "return_statement" and node.named_children
+    ]
+    if len(returns) != 1:
+        return False
+    return_node = returns[0]
+    returned = return_node.named_children[0]
+    if returned.type == "identifier":
+        returned_name = _identifier(returned)
+        assignments = [
+            (name, expression)
+            for name, expression in _assignment_pairs(helper)
+            if name == returned_name and expression.start_byte < return_node.start_byte
+        ]
+        if len(assignments) != 1:
+            return False
+        expression = assignments[0][1]
+        if any(
+            parent.type in {"if_statement", "switch_statement", "switch_expression", "try_statement", "for_statement", "while_statement", "do_statement"}
+            for parent in _ancestors(expression)
+            if parent is not helper
+        ):
+            return False
+    else:
+        expression = returned
+
+    calls = [
+        node for node in _walk(expression)
+        if node.type == "method_invocation"
+        and _identifier(node.child_by_field_name("name")) in _JAVA_HTML_SANITIZERS
+    ]
+    if len(calls) != 1:
+        return False
+    arguments = calls[0].child_by_field_name("arguments")
+    sanitizer_args = _children(arguments) if arguments is not None else []
+    return bool(
+        len(sanitizer_args) == 1
+        and _expression_identifiers(sanitizer_args[0]) & seeded_names
+    )
 
 
 def _ancestors(node: Node):
