@@ -25,7 +25,7 @@ _JS_WRITE_CALL = re.compile(
     r"\b(?:[A-Za-z_$][\w$]*\s*\.\s*)?(?:createWriteStream|writeFileSync|writeFile|writeFileAsync)\s*\(\s*"
     r"(?P<path>[A-Za-z_$][\w$]*)\b"
 )
-_GO_ARCHIVE_RANGE = re.compile(rb"range\s+[^{}\n]*\.(?:File|Entries|Members)\b")
+_GO_ARCHIVE_RANGE = re.compile(rb"range\s+[^{}\n]*\.(?:File|Entries|Members)\b|\b(?:tar\s*\.\s*Header|zip\s*\.\s*File)\b")
 _GO_PATH_ASSIGNMENT = re.compile(
     r"\b(?P<path>[A-Za-z_]\w*)\s*:=\s*(?:filepath|path)\s*\.\s*Join\s*\(\s*"
     r"(?P<root>[A-Za-z_]\w*)\s*,(?P<args>[^;\n]*)"
@@ -39,6 +39,10 @@ _JAVA_MEMBER_PATH = re.compile(
     r"\b(?:File|Path)\s+(?P<path>[A-Za-z_]\w*)\s*=\s*"
     r"(?:new\s+File|Paths\s*\.\s*get|Path\s*\.\s*of)\s*\(\s*"
     r"(?P<root>[A-Za-z_]\w*)\s*,\s*[A-Za-z_]\w*\s*\.\s*getName\s*\(\s*\)"
+)
+_JAVA_RESOLVED_MEMBER_PATH = re.compile(
+    r"\bPath\s+(?P<path>[A-Za-z_]\w*)\s*=\s*(?P<root>[A-Za-z_]\w*)\s*\.\s*resolve\s*\(\s*"
+    r"[A-Za-z_]\w*\s*\.\s*getName\s*\(\s*\)\s*\)"
 )
 _JAVA_WRITE_CALL = re.compile(
     r"(?:new\s+FileOutputStream|Files\s*\.\s*(?:copy|newOutputStream|write))\s*\("
@@ -297,6 +301,11 @@ def _js_member_loop(node, source: bytes) -> tuple[str, object] | None:
     right = node.child_by_field_name("right")
     if left is None or right is None or left.type != "identifier":
         return None
+    if right.type == "identifier":
+        collection = _js_node_text(right, source)
+        if collection not in {"entries", "members", "archiveEntries", "zipEntries"}:
+            return None
+        return _js_node_text(left, source), node.child_by_field_name("body")
     if right.type != "call_expression":
         return None
     function = right.child_by_field_name("function")
@@ -342,7 +351,11 @@ def _analyze_javascript_file(path: Path, relative: str) -> tuple[list[dict], str
     source = read_bytes_or_none(path)
     if source is None:
         return [], "file could not be read"
-    if not _JS_ARCHIVE_ITERATOR_TEXT.search(source):
+    if not _JS_ARCHIVE_ITERATOR_TEXT.search(source) and not (
+        re.search(rb"\b(?:entryName|fileName)\b", source)
+        and re.search(rb"\b(?:path|paths)\s*\.\s*(?:join|resolve)\s*\(", source)
+        and re.search(rb"\b(?:createWriteStream|writeFileSync|writeFile)\s*\(", source)
+    ):
         return [], None
     language_info = LANGUAGE_BY_EXTENSION.get(path.suffix.lower())
     if language_info is None:
@@ -358,9 +371,22 @@ def _analyze_javascript_file(path: Path, relative: str) -> tuple[list[dict], str
     findings: list[dict] = []
     for loop in _walk_nodes(tree.root_node):
         binding = _js_member_loop(loop, source)
-        if binding is None:
+        if binding is not None:
+            member, body_node = binding
+        elif loop.type in {"function_declaration", "method_definition", "function_definition"}:
+            parameters = loop.child_by_field_name("parameters")
+            body_node = loop.child_by_field_name("body")
+            if parameters is None or body_node is None:
+                continue
+            typed_parameter = re.search(
+                r"\b([A-Za-z_$][\w$]*)\s*:\s*\{[^}]*\b(?:entryName|fileName)\b",
+                _js_node_text(parameters, source),
+            )
+            if typed_parameter is None:
+                continue
+            member = typed_parameter.group(1)
+        else:
             continue
-        member, body_node = binding
         if body_node is None:
             continue
         body = _js_node_text(body_node, source)
@@ -368,6 +394,11 @@ def _analyze_javascript_file(path: Path, relative: str) -> tuple[list[dict], str
             target = assignment.group("path")
             args = assignment.group("args")
             if not re.search(rf"\b{re.escape(member)}\b", args):
+                continue
+            if re.search(
+                rf"\bpath\s*\.\s*basename\s*\(\s*{re.escape(member)}\s*\.\s*(?:entryName|fileName|name)\s*\)",
+                args,
+            ):
                 continue
             # A member-derived path must be the path consumed by a write API.
             write = next((match for match in _JS_WRITE_CALL.finditer(body) if match.group("path") == target), None)
@@ -446,26 +477,38 @@ def _analyze_go_file(path: Path, relative: str) -> tuple[list[dict], str | None]
         return [], "Go source did not parse cleanly"
     findings: list[dict] = []
     for loop in _walk_nodes(tree.root_node):
-        if loop.type != "for_statement":
+        body_node = None
+        member = None
+        if loop.type == "for_statement":
+            range_clause = next((child for child in loop.named_children if child.type == "range_clause"), None)
+            body_node = loop.child_by_field_name("body")
+            left = range_clause.child_by_field_name("left") if range_clause is not None else None
+            if left is not None:
+                left_names = [
+                    _js_node_text(node, source) for node in _walk_nodes(left)
+                    if node.type == "identifier" and _js_node_text(node, source) != "_"
+                ]
+                member = left_names[-1] if left_names else None
+        elif loop.type in {"function_declaration", "method_declaration", "function_definition"}:
+            parameters = loop.child_by_field_name("parameters")
+            body_node = loop.child_by_field_name("body")
+            if parameters is not None and body_node is not None:
+                params = _js_node_text(parameters, source)
+                if re.search(r"(?:tar\s*\.\s*Header|zip\s*\.\s*File)\b", params):
+                    name = re.search(r"([A-Za-z_]\w*)\s*\*?\s*(?:tar\s*\.\s*Header|zip\s*\.\s*File)", params)
+                    if name is not None:
+                        member = name.group(1)
+        if body_node is None or member is None:
             continue
-        range_clause = next((child for child in loop.named_children if child.type == "range_clause"), None)
-        body_node = loop.child_by_field_name("body")
-        if range_clause is None or body_node is None:
-            continue
-        left = range_clause.child_by_field_name("left")
-        if left is None:
-            continue
-        left_names = [
-            _js_node_text(node, source) for node in _walk_nodes(left)
-            if node.type == "identifier" and _js_node_text(node, source) != "_"
-        ]
-        if not left_names:
-            continue
-        member = left_names[-1]
         body = _js_node_text(body_node, source)
         for assignment in _GO_PATH_ASSIGNMENT.finditer(body):
             target, root = assignment.group("path"), assignment.group("root")
             if not re.search(rf"\b{re.escape(member)}\s*\.\s*(?:Name|name|FileName)\b", assignment.group("args")):
+                continue
+            if re.search(
+                rf"(?:filepath|path)\s*\.\s*Base\s*\(\s*{re.escape(member)}\s*\.\s*(?:Name|name|FileName)\s*\)",
+                assignment.group("args"),
+            ):
                 continue
             write = next((match for match in _GO_WRITE_CALL.finditer(body) if match.group("path") == target), None)
             if write is None:
@@ -535,16 +578,32 @@ def _analyze_java_file(path: Path, relative: str) -> tuple[list[dict], str | Non
         return [], "Java source did not parse cleanly"
     findings: list[dict] = []
     for loop in _walk_nodes(tree.root_node):
-        if loop.type not in {"while_statement", "for_statement", "enhanced_for_statement"}:
-            continue
         body_node = loop.child_by_field_name("body")
-        if body_node is None:
+        member = None
+        if loop.type in {"while_statement", "for_statement", "enhanced_for_statement"}:
+            if body_node is None:
+                continue
+        elif loop.type in {"method_declaration", "constructor_declaration"}:
+            parameters = loop.child_by_field_name("parameters")
+            if body_node is None or parameters is None:
+                continue
+            params = _js_node_text(parameters, source)
+            if not re.search(r"\bZipEntry\b", params):
+                continue
+            entry = re.search(r"\bZipEntry\s+(\w+)\b", params)
+            member = entry.group(1) if entry else None
+            if member is None:
+                continue
+        else:
             continue
         body = _js_node_text(body_node, source)
-        if not any(marker in body for marker in ("nextElement", "getNextEntry", "ZipEntry")):
+        if member is None and not any(marker in body for marker in ("nextElement", "getNextEntry", "ZipEntry")):
             continue
-        for assignment in _JAVA_MEMBER_PATH.finditer(body):
+        assignments = [*_JAVA_MEMBER_PATH.finditer(body), *_JAVA_RESOLVED_MEMBER_PATH.finditer(body)]
+        for assignment in assignments:
             target, root = assignment.group("path"), assignment.group("root")
+            if member is not None and not re.search(rf"\b{re.escape(member)}\s*\.\s*getName\s*\(", assignment.group(0)):
+                continue
             if not any(match.group("path") == target for match in _JAVA_WRITE_CALL.finditer(body)):
                 continue
             if _java_contained(body, target, root):
