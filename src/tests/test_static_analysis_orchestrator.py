@@ -153,6 +153,45 @@ def test_check_static_analysis_keeps_proven_safe_flow_out_of_actionable_findings
     assert result["tier_counts"] == {"HIGH": 0, "MEDIUM": 1, "INFO": 0}
 
 
+def test_check_static_analysis_applies_c_sql_proof_filter_before_returning_findings(tmp_path, monkeypatch):
+    safe_path = tmp_path / "safe.c"
+    safe_code = (
+        "int validate_id(const char *id) { for (int i = 0; id[i] != '\\0'; i++) "
+        "{ if (id[i] < '0' || id[i] > '9') return 0; } return 1; }\n"
+        "int main(int argc, char **argv) { const char *id = argv[1]; "
+        "if (!validate_id(id)) return 1; char sql[256]; "
+        'snprintf(sql, sizeof sql, "SELECT %s", id); mysql_query(connection, sql); return 0; }\n'
+    )
+    unsafe_path = tmp_path / "unsafe.c"
+    unsafe_code = "int main(int argc, char **argv) { mysql_query(connection, argv[1]); return 0; }\n"
+    safe_path.write_text(safe_code, encoding="utf-8")
+    unsafe_path.write_text(unsafe_code, encoding="utf-8")
+    safe_line = next(index for index, line in enumerate(safe_code.splitlines(), 1) if "snprintf(" in line)
+    unsafe_line = next(index for index, line in enumerate(unsafe_code.splitlines(), 1) if "mysql_query(" in line)
+
+    semgrep_findings = [
+        {
+            "tool": "semgrep", "rule_id": "sql-injection-c-hint", "path": str(safe_path), "line": safe_line,
+            "category": "security", "cwe": ["CWE-89"], "confidence": "MEDIUM",
+        },
+        {
+            "tool": "semgrep", "rule_id": "sql-injection-c-hint", "path": str(unsafe_path), "line": unsafe_line,
+            "category": "security", "cwe": ["CWE-89"], "confidence": "MEDIUM",
+        },
+    ]
+    monkeypatch.setattr(static_analysis_module, "_SCANNERS", (("semgrep", lambda _repo: _checked(semgrep_findings)),))
+    monkeypatch.setattr(static_analysis_module, "_OPTIONAL_SCANNERS", [])
+
+    def run_safely(name, function, *args, **kwargs):
+        return _skipped("not configured") if name == "sonarqube" else function(*args, **kwargs)
+
+    monkeypatch.setattr(static_analysis_module, "_run_scanner_safely", run_safely)
+
+    result = check_static_analysis(tmp_path)
+
+    assert [(item["path"], item["line"]) for item in result["findings"]] == [(str(unsafe_path), unsafe_line)]
+
+
 def test_cross_engine_dedup_keeps_distinct_locations_and_cwes():
     base = {
         "tool": "semgrep", "rule_id": "sql-rule", "path": "app.py", "line": 18,
