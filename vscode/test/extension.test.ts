@@ -408,6 +408,22 @@ test("showFacts wraps CLI facts --json in progress indicator and handles unscann
     assert.match(text, /— Function facts \(src\/app\.py\)/);
     assert.match(text, /main \(src\/app\.py:1-4\)/);
     assert.match(text, /L2: run\(\) \[resolved\]/);
+
+    calls.output.length = 0;
+    calls.errors.length = 0;
+    cliStub.runJson = async () => {
+      throw new cliStub.AletheoreCliError("no facts for src/app.py");
+    };
+    await run();
+    assert.deepEqual(calls.errors, []);
+    assert.match(calls.output.join("\n"), /No function facts extracted for this file\./);
+
+    calls.errors.length = 0;
+    cliStub.runJson = async () => {
+      throw new cliStub.AletheoreCliError("aletheore does not have the `facts` command — update Aletheore (pip install -U aletheore).");
+    };
+    await run();
+    assert.match(calls.errors.join("\n"), /update Aletheore/i);
   } finally {
     cliStub.runJson = origRunJson;
     editor.document.uri = origUri;
