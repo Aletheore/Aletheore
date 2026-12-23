@@ -42,6 +42,19 @@ def _property_name(name: str) -> str:
     return re.sub(r":(?:string|int|boolean)$", "", name)
 
 
+def _export_files(export_dir: Path, pattern: str) -> list[Path]:
+    """Export files in a fixed order; directory order differs between filesystems."""
+    return sorted(export_dir.rglob(pattern))
+
+
+def _merge_node(nodes: dict[str, dict], node_id: str, values: dict) -> None:
+    """Combine rows for one node id so the result does not depend on which file is read first."""
+    node = nodes.setdefault(node_id, {})
+    for key, value in values.items():
+        if value or key not in node:
+            node[key] = value
+
+
 def extract_python_request_flows(export_dir: Path, repo_path: Path) -> list[dict]:
     """Return request-to-SQL, command, HTTP-client, and file-path CPG paths.
 
@@ -54,7 +67,7 @@ def extract_python_request_flows(export_dir: Path, repo_path: Path) -> list[dict
     arguments: dict[str, list[str]] = defaultdict(list)
     edge_count = 0
 
-    for data_path in export_dir.rglob("nodes_*_data.csv"):
+    for data_path in _export_files(export_dir, "nodes_*_data.csv"):
         header_path = data_path.with_name(data_path.name.replace("_data.csv", "_header.csv"))
         for raw in _rows(data_path, header_path) or ():
             node_id = raw.get(":ID")
@@ -63,13 +76,13 @@ def extract_python_request_flows(export_dir: Path, repo_path: Path) -> list[dict
             if len(nodes) >= _MAX_CPG_NODES and node_id not in nodes:
                 raise CPGExportLimitExceeded(f"Joern CPG node count exceeded {_MAX_CPG_NODES}")
             node = {_property_name(key): value for key, value in raw.items()}
-            nodes.setdefault(node_id, node)
+            _merge_node(nodes, node_id, node)
 
     if not nodes:
         return []
 
     for edge_type in ("REACHING_DEF", "AST"):
-        for data_path in export_dir.rglob(f"edges_{edge_type}_data.csv"):
+        for data_path in _export_files(export_dir, f"edges_{edge_type}_data.csv"):
             header_path = data_path.with_name(f"edges_{edge_type}_header.csv")
             for row in _rows(data_path, header_path) or ():
                 start, end = row.get(":START_ID"), row.get(":END_ID")
@@ -78,7 +91,7 @@ def extract_python_request_flows(export_dir: Path, repo_path: Path) -> list[dict
                     edge_count += 1
                     if edge_count > _MAX_CPG_EDGES:
                         raise CPGExportLimitExceeded(f"Joern CPG edge count exceeded {_MAX_CPG_EDGES}")
-    for data_path in export_dir.rglob("edges_ARGUMENT_data.csv"):
+    for data_path in _export_files(export_dir, "edges_ARGUMENT_data.csv"):
         header_path = data_path.with_name("edges_ARGUMENT_header.csv")
         for row in _rows(data_path, header_path) or ():
             start, end = row.get(":START_ID"), row.get(":END_ID")
@@ -277,7 +290,7 @@ def extract_python_request_flows(export_dir: Path, repo_path: Path) -> list[dict
                 sinks.append((call_id, argument_id, sink_type, rule_id, rule_name, cwe))
 
     path_file: dict[str, str] = {}
-    for data_path in export_dir.rglob("nodes_METHOD_data.csv"):
+    for data_path in _export_files(export_dir, "nodes_METHOD_data.csv"):
         header_path = data_path.with_name("nodes_METHOD_header.csv")
         for method in _rows(data_path, header_path) or ():
             normalized = {_property_name(key): value for key, value in method.items()}
@@ -388,16 +401,16 @@ def extract_java_request_sql_flows(export_dir: Path, repo_path: Path) -> list[di
     edges: dict[str, list[tuple[str, str]]] = defaultdict(list)
     arguments: dict[str, list[str]] = defaultdict(list)
     edge_count = 0
-    for data_path in export_dir.rglob("nodes_*_data.csv"):
+    for data_path in _export_files(export_dir, "nodes_*_data.csv"):
         header = data_path.with_name(data_path.name.replace("_data.csv", "_header.csv"))
         for row in _rows(data_path, header) or ():
             node_id = row.get(":ID")
             if node_id and len(nodes) >= _MAX_CPG_NODES and node_id not in nodes:
                 raise CPGExportLimitExceeded(f"Joern CPG node count exceeded {_MAX_CPG_NODES}")
             if node_id:
-                nodes.setdefault(node_id, {_property_name(key): value for key, value in row.items()})
+                _merge_node(nodes, node_id, {_property_name(key): value for key, value in row.items()})
     for kind in ("AST", "REACHING_DEF", "ARGUMENT"):
-        for data_path in export_dir.rglob(f"edges_{kind}_data.csv"):
+        for data_path in _export_files(export_dir, f"edges_{kind}_data.csv"):
             header = data_path.with_name(f"edges_{kind}_header.csv")
             for row in _rows(data_path, header) or ():
                 start, end = row.get(":START_ID"), row.get(":END_ID")
@@ -504,7 +517,7 @@ def extract_java_request_sql_flows(export_dir: Path, repo_path: Path) -> list[di
                 sinks.append((call_id, argument_id, sink_kind, rule_id, rule_name, cwe))
 
     file_by_method: dict[str, str] = {}
-    for data_path in export_dir.rglob("nodes_METHOD_data.csv"):
+    for data_path in _export_files(export_dir, "nodes_METHOD_data.csv"):
         header = data_path.with_name("nodes_METHOD_header.csv")
         for row in _rows(data_path, header) or ():
             method_id = row.get(":ID")
@@ -973,16 +986,16 @@ def _extract_request_sql_flows(
     edges: dict[str, list[tuple[str, str]]] = defaultdict(list)
     arguments: dict[str, list[str]] = defaultdict(list)
     edge_count = 0
-    for data_path in export_dir.rglob("nodes_*_data.csv"):
+    for data_path in _export_files(export_dir, "nodes_*_data.csv"):
         header = data_path.with_name(data_path.name.replace("_data.csv", "_header.csv"))
         for row in _rows(data_path, header) or ():
             node_id = row.get(":ID")
             if node_id and len(nodes) >= _MAX_CPG_NODES and node_id not in nodes:
                 raise CPGExportLimitExceeded(f"Joern CPG node count exceeded {_MAX_CPG_NODES}")
             if node_id:
-                nodes.setdefault(node_id, {_property_name(key): value for key, value in row.items()})
+                _merge_node(nodes, node_id, {_property_name(key): value for key, value in row.items()})
     for kind in ("AST", "REACHING_DEF", "ARGUMENT"):
-        for data_path in export_dir.rglob(f"edges_{kind}_data.csv"):
+        for data_path in _export_files(export_dir, f"edges_{kind}_data.csv"):
             header = data_path.with_name(f"edges_{kind}_header.csv")
             for row in _rows(data_path, header) or ():
                 start, end = row.get(":START_ID"), row.get(":END_ID")
@@ -1119,7 +1132,7 @@ def _extract_request_sql_flows(
             sinks.append((call_id, argument_id, selected_kind, selected_id, selected_name, selected_cwe))
 
     file_by_method: dict[str, str] = {}
-    for data_path in export_dir.rglob("nodes_METHOD_data.csv"):
+    for data_path in _export_files(export_dir, "nodes_METHOD_data.csv"):
         header = data_path.with_name("nodes_METHOD_header.csv")
         for row in _rows(data_path, header) or ():
             method_id = row.get(":ID")
