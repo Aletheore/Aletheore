@@ -8116,6 +8116,45 @@ def test_cpp_graph_does_not_trust_sanitized_subexpression_with_raw_copy(tmp_path
     }
 
 
+def test_c_graph_recognizes_strcspn_crlf_truncation_before_header_and_log_sinks(tmp_path):
+    repo = _c_repo(
+        tmp_path,
+        ".c",
+        '#include <stdio.h>\n#include <string.h>\n#include <syslog.h>\nvoid emit(char *); '
+        'int main() { char value[128]; fgets(value, sizeof(value), stdin); emit(value); return 0; }\n',
+        '#include <stdio.h>\n#include <string.h>\n#include <syslog.h>\n'
+        'void emit(char *value) { value[strcspn(value, "\\r\\n")] = \'\\0\'; '
+        'syslog(LOG_INFO, "user=%s", value); printf("X-User: %s\\r\\n\\r\\n", value); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    assert skipped == []
+    assert not any(
+        item["rule_id"] in {"c-cpp-graph-log-injection", "c-cpp-graph-header-injection"}
+        for item in findings
+    )
+
+
+def test_c_graph_does_not_accept_strcspn_truncation_after_a_later_raw_write(tmp_path):
+    repo = _c_repo(
+        tmp_path,
+        ".c",
+        '#include <stdio.h>\n#include <string.h>\n#include <syslog.h>\nvoid emit(char *); '
+        'int main() { char value[128]; fgets(value, sizeof(value), stdin); emit(value); return 0; }\n',
+        '#include <stdio.h>\n#include <string.h>\n#include <syslog.h>\n'
+        'void emit(char *value) { value[strcspn(value, "\\r\\n")] = \'\\0\'; value[0] = \'\\r\'; '
+        'syslog(LOG_INFO, "user=%s", value); printf("X-User: %s\\r\\n\\r\\n", value); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    assert skipped == []
+    assert {item["rule_id"] for item in findings} >= {
+        "c-cpp-graph-log-injection", "c-cpp-graph-header-injection",
+    }
+
+
 @pytest.mark.parametrize(
     ("suffix", "language", "input_expression"),
     [(".c", "c", 'getenv("QUERY")'), (".cpp", "cpp", 'std::getenv("QUERY")')],
