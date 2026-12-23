@@ -72,7 +72,7 @@ def check_webhook_signatures(repo_path: Path, endpoints: list[dict]) -> dict:
             skipped.append(f"{file_name}: webhook handler language is not supported")
             continue
         text = read_text_or_none(source_path, encoding="utf-8", errors="strict")
-        body = _handler_body(language, text, handler, max_bytes=None) if text is not None else None
+        body = _handler_body(language, text, handler) if text is not None else None
         if body is None:
             skipped.append(f"{file_name}: webhook handler could not be isolated for signature review")
             continue
@@ -123,7 +123,7 @@ def check_route_auth_siblings(repo_path: Path, endpoints: list[dict]) -> dict:
         if text is None:
             skipped.append(f"{file_name}: route-auth source could not be read")
             continue
-        body = _handler_body(language, text, endpoint.get("handler"), max_bytes=None)
+        body = _handler_body(language, text, endpoint.get("handler"))
         if body is None:
             state = None
             reason = f"{file_name}: handler body could not be isolated for route-auth comparison"

@@ -133,7 +133,7 @@ def check_upload_handling(repo_path: Path, endpoints: list[dict]) -> dict:
             continue
         language = language_info[0]
         text = read_text_or_none(source_path, encoding="utf-8", errors="strict")
-        body = _handler_body(language, text, handler, max_bytes=None) if text is not None else None
+        body = _handler_body(language, text, handler) if text is not None else None
         if body is None:
             skipped.append(f"{file_name}: handler body could not be isolated for upload review")
             continue
