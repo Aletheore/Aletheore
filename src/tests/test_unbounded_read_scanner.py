@@ -80,3 +80,34 @@ def consume_all(path):
     result = check_unbounded_python_reads(tmp_path)
 
     assert [(item["line"], item["path"]) for item in result["findings"]] == [(5, "stream.py")]
+
+
+def test_native_unbounded_read_scanner_covers_go_java_and_javascript_with_bounded_controls(tmp_path):
+    (tmp_path / "reader.go").write_text(
+        'package reader\nimport "io"\nfunc read(r io.Reader) {\n'
+        'io.ReadAll(r)\nio.ReadAll(io.LimitReader(r, 2048))\n}\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Reader.java").write_text(
+        "import java.nio.file.Files;\nimport java.nio.file.Path;\n"
+        "import java.io.InputStream;\nclass Reader {\n"
+        "byte[] load(Path p) throws Exception { return Files.readAllBytes(p); }\n"
+        "byte[] load(InputStream in) throws Exception { return in.readAllBytes(); }\n"
+        "byte[] bounded(InputStream in) throws Exception { return in.readNBytes(1024); }\n}\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "reader.ts").write_text(
+        'import { readFileSync } from "node:fs";\n'
+        "const all = readFileSync(path);\nconst stream = fs.createReadStream(path);\n",
+        encoding="utf-8",
+    )
+
+    result = check_unbounded_python_reads(tmp_path)
+
+    assert result["tools_skipped"] == []
+    assert {(item["path"], item["line"]) for item in result["findings"]} == {
+        ("reader.go", 4),
+        ("Reader.java", 5),
+        ("Reader.java", 6),
+        ("reader.ts", 2),
+    }
