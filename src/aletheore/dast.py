@@ -468,37 +468,57 @@ def _transport_error_label(exc: BaseException) -> str:
     return type(reason).__name__
 
 
-def _weak_script_csp(policy: str) -> list[str]:
-    """Return unsafe directives from the effective CSP script source list."""
-    directives: dict[str, list[str]] = {}
-    for item in policy.split(";"):
-        parts = item.strip().split()
-        if parts:
-            directives[parts[0].lower()] = [part.lower() for part in parts[1:]]
-    script_sources = next(
-        (directives[name] for name in ("script-src-elem", "script-src", "default-src") if name in directives),
-        None,
-    )
-    issues: list[str] = []
-    if script_sources is None:
-        issues.append("no effective script directive")
-    eval_sources = next(
-        (directives[name] for name in ("script-src", "default-src") if name in directives),
-        [],
-    )
-    if "'unsafe-eval'" in eval_sources:
-        issues.append("unsafe-eval")
-    if script_sources is None:
-        return issues
-    nonce_or_hash = any(
-        re.fullmatch(r"'(?:nonce-[^']+|sha(?:256|384|512)-[^']+)'", source)
-        for source in script_sources
-    )
-    if "'unsafe-inline'" in script_sources and not nonce_or_hash:
-        issues.append("unsafe-inline")
-    if "*" in script_sources:
-        issues.append("wildcard script source")
-    return issues
+def _weak_script_csp(policies: list[str]) -> list[str]:
+    """Return risky script capabilities allowed by every enforcing CSP header."""
+    if not policies:
+        return []
+
+    allowed_by_policy: list[set[str]] = []
+    has_script_policy = []
+    for policy in policies:
+        directives: dict[str, list[str]] = {}
+        for item in policy.split(";"):
+            parts = item.strip().split()
+            if parts:
+                directives[parts[0].lower()] = [part.lower() for part in parts[1:]]
+        has_script_policy.append(any(
+            name in directives for name in ("script-src-elem", "script-src", "default-src")
+        ))
+        issues: set[str] = set()
+        script_sources = next(
+            (directives[name] for name in ("script-src-elem", "script-src", "default-src") if name in directives),
+            None,
+        )
+        eval_sources = next(
+            (directives[name] for name in ("script-src", "default-src") if name in directives),
+            None,
+        )
+        attr_sources = next(
+            (directives[name] for name in ("script-src-attr", "script-src", "default-src") if name in directives),
+            None,
+        )
+        if script_sources is None or "*" in script_sources:
+            issues.add("wildcard script source")
+        if eval_sources is None or "'unsafe-eval'" in eval_sources:
+            issues.add("unsafe-eval")
+        if attr_sources is None:
+            issues.add("unsafe-inline")
+        for sources in (script_sources, attr_sources):
+            if sources is None:
+                continue
+            nonce_or_hash = any(
+                re.fullmatch(r"'(?:nonce-[^']+|sha(?:256|384|512)-[^']+)'", source)
+                for source in sources
+            )
+            if "'unsafe-inline'" in sources and not nonce_or_hash:
+                issues.add("unsafe-inline")
+        allowed_by_policy.append(issues)
+
+    risks = set.intersection(*allowed_by_policy)
+    if not any(has_script_policy):
+        risks.add("no effective script directive")
+    order = ("no effective script directive", "unsafe-eval", "unsafe-inline", "wildcard script source")
+    return [issue for issue in order if issue in risks]
 
 
 def _resolve_openapi_object(document: dict, value, *, max_depth: int = 16):
@@ -882,7 +902,8 @@ def _inspect(endpoint: dict, base_url: str, timeout: float, request_headers: dic
     if is_html and "content-security-policy" not in lower_headers:
         findings.append(_finding("missing-csp", "minor", "Response does not set Content-Security-Policy.", endpoint, "header absent"))
     elif is_html:
-        weak_csp = _weak_script_csp(lower_headers.get("content-security-policy", ""))
+        csp_policies = headers.get_all("Content-Security-Policy", []) or []
+        weak_csp = _weak_script_csp(csp_policies)
         if weak_csp:
             findings.append(_finding(
                 "weak-script-csp", "minor",

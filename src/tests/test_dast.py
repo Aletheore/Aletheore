@@ -96,16 +96,19 @@ class _HtmlProbeOpener(_FakeOpener):
 class _PolicyOpener(_FakeOpener):
     def __init__(self, policy):
         super().__init__()
-        self.policy = policy
+        self.policies = policy if isinstance(policy, list) else [policy]
 
     def open(self, request, timeout):
         if request.get_method() == "OPTIONS":
             return super().open(request, timeout)
         self.requests.append(request)
-        return _Response({
-            "Content-Type": "text/html; charset=utf-8",
-            "Content-Security-Policy": self.policy,
-        }, b"<html><script>ready()</script></html>")
+        response = _Response(
+            {"Content-Type": "text/html; charset=utf-8"},
+            b"<html><script>ready()</script></html>",
+        )
+        for policy in self.policies:
+            response.headers.add_header("Content-Security-Policy", policy)
+        return response
 
 
 class _CrawlOpener(_FakeOpener):
@@ -192,7 +195,25 @@ def test_dast_flags_unsafe_script_csp_but_accepts_nonce_policy(monkeypatch):
         finding for finding in missing_script_policy["findings"]
         if finding["rule_id"] == "weak-script-csp"
     )
-    assert missing_finding["evidence"] == "no effective script directive"
+    assert "no effective script directive" in missing_finding["evidence"]
+
+    monkeypatch.setattr(
+        dast, "_NO_REDIRECT_OPENER",
+        _PolicyOpener("script-src-elem 'self'; script-src-attr 'unsafe-inline'"),
+    )
+    inline_attribute_policy = run_dast(endpoint, "http://example.test")
+    inline_finding = next(
+        finding for finding in inline_attribute_policy["findings"]
+        if finding["rule_id"] == "weak-script-csp"
+    )
+    assert "unsafe-inline" in inline_finding["evidence"]
+
+    monkeypatch.setattr(
+        dast, "_NO_REDIRECT_OPENER",
+        _PolicyOpener(["script-src 'self'", "script-src 'unsafe-inline' *"]),
+    )
+    multiple_policies = run_dast(endpoint, "http://example.test")
+    assert not any(finding["rule_id"] == "weak-script-csp" for finding in multiple_policies["findings"])
 
 
 def test_dast_substitutes_route_parameters_and_keeps_original_path(monkeypatch):

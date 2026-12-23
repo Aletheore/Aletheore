@@ -5542,3 +5542,14 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   and a policy with no script directive. The complete DAST module passed (**125
   passed**) with loopback access; Ruff and `git diff --check` passed. This is a
   response-header observation and does not establish exploitability.
+
+### Respect CSP directive fallback and multiple enforcing headers in DAST
+
+- Refined weak-CSP evaluation for `script-src-attr`, distinct `unsafe-eval`
+  fallback rules, and multiple enforcing CSP headers. A risky script capability
+  is reported only when every enforcing policy permits it, so a strict policy
+  cannot be mistaken as weakened by a separate permissive header.
+- Added controls for inline event-handler policy, `script-src-elem` alongside
+  `script-src 'unsafe-eval'`, and strict-plus-weak duplicate policies. The
+  focused regression and full DAST module passed (**125 passed**) with loopback
+  access; Ruff and `git diff --check` passed.
