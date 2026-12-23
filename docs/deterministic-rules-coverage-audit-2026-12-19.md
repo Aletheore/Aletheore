@@ -5015,3 +5015,14 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   (**132 passed**); Ruff and `git diff --check` passed. This validates the
   previous byte-limit case and existing language fixtures, not arbitrary huge
   repository resource behavior.
+
+### Remove feature-flag source byte budgets (2026-12-23)
+
+- Feature-flag drift scanning previously excluded each source/config file over
+  256,000 bytes and stopped after 32 MiB total input. Removed both byte
+  budgets; the 5,000-file and 20,000-directory inventory caps remain explicit.
+- Added a source fixture larger than the old per-file limit with its undefined
+  flag use at the end. The feature-flag, lock-order, webhook, OpenAPI, and
+  upload scanner suites passed together (**138 passed**); Ruff and
+  `git diff --check` passed. This covers the former source-file-size boundary,
+  not all large configuration formats.
