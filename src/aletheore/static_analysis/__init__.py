@@ -23,6 +23,7 @@ from aletheore.static_analysis.language_tools import check_language_tools
 from aletheore.static_analysis.lock_order_scanner import find_lock_order_inversions
 from aletheore.static_analysis.migration_safety_scanner import check_migration_safety
 from aletheore.static_analysis.parser_cap_hint_scanner import find_sibling_parser_cap_gaps
+from aletheore.static_analysis.parse_recursion_scanner import check_parse_recursion
 from aletheore.static_analysis.pmd_scanner import check_pmd
 from aletheore.static_analysis.schema_index_scanner import check_schema_indexes
 from aletheore.static_analysis.test_assertion_scanner import check_test_assertions
@@ -80,6 +81,7 @@ _SCANNERS = (
     ("structured_syntax", check_structured_syntax),
     ("archive_slip", check_archive_slip),
     ("archive_bombs", check_archive_bombs),
+    ("parse_recursion", check_parse_recursion),
     ("duplicate_code", find_duplicate_code_blocks),
     ("lock_order", find_lock_order_inversions),
     ("semantic_hints", find_sibling_parser_cap_gaps),
@@ -206,9 +208,6 @@ def _add_content_fingerprints(findings: list[dict], repo_path: Path) -> list[dic
         else:
             finding["content_fingerprint"] = None
     return findings
-
-
-_NATIVE_ARCHIVE_TOOLS = {"aletheore_archive_bombs", "aletheore_archive_slip"}
 
 
 _NATIVE_ARCHIVE_TOOLS = {"aletheore_archive_bombs", "aletheore_archive_slip"}
@@ -350,6 +349,54 @@ def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
                 **({"guard": candidate["guard"]} if isinstance(candidate.get("guard"), dict) else {}),
                 **({"proof": candidate["proof"]} if isinstance(candidate.get("proof"), dict) else {}),
             })
+    return _deduplicate_native_rule_candidates(merged)
+
+
+def _deduplicate_native_rule_candidates(findings: list[dict]) -> list[dict]:
+    """Keep native primary findings when Semgrep reports the identical rule site."""
+    native_tools = {"aletheore_parse_recursion"}
+    merged: list[dict] = []
+    index: dict[tuple[str, int, str, str], int] = {}
+
+    def corroborate(primary: dict, secondary: dict) -> None:
+        evidence = primary.setdefault("corroborating_evidence", [])
+        if isinstance(evidence, list) and not any(
+            isinstance(item, dict)
+            and item.get("tool") == secondary.get("tool")
+            and item.get("rule_id") == secondary.get("rule_id")
+            for item in evidence
+        ):
+            evidence.append({
+                "tool": secondary.get("tool"),
+                "rule_id": secondary.get("rule_id"),
+                "confidence": secondary.get("confidence"),
+            })
+
+    for finding in findings:
+        path, line, rule_id, category = (
+            finding.get("path"), finding.get("line"), finding.get("rule_id"), finding.get("category", "")
+        )
+        if not isinstance(path, str) or not path or type(line) is not int or line < 1 or not isinstance(rule_id, str):
+            merged.append(finding)
+            continue
+        identity = (path, line, rule_id, str(category))
+        previous_index = index.get(identity)
+        if previous_index is None:
+            index[identity] = len(merged)
+            merged.append(finding)
+            continue
+        previous = merged[previous_index]
+        tools = {previous.get("tool"), finding.get("tool")}
+        same_semgrep_rule = tools == {"semgrep"}
+        native_semgrep_rule = tools == {"semgrep", *native_tools}
+        if not (same_semgrep_rule or native_semgrep_rule):
+            merged.append(finding)
+            continue
+        if native_semgrep_rule and finding.get("tool") in native_tools:
+            corroborate(finding, previous)
+            merged[previous_index] = finding
+        else:
+            corroborate(previous, finding)
     return merged
 
 
