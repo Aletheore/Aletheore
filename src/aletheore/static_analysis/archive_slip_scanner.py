@@ -6,12 +6,25 @@ import ast
 import re
 from pathlib import Path
 
-from aletheore.scanner.graph import _iter_source_files
+from tree_sitter import Parser
+
+from aletheore.safe_io import read_bytes_or_none
+from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION, _iter_source_files
 
 _ARCHIVE_ITERATORS = {"infolist", "getmembers", "getnames", "namelist"}
 _WRITE_METHODS = {"write_bytes", "write_text"}
 _WRITE_MODES = {"w", "wb", "a", "ab", "x", "xb"}
 _ARCHIVE_ITERATOR_TEXT = re.compile(r"\.(?:infolist|getmembers|getnames|namelist)\s*\(")
+_JS_ARCHIVE_ITERATORS = {"getEntries", "getEntriesSync", "getEntryNames", "getNames", "infolist", "namelist"}
+_JS_ARCHIVE_ITERATOR_TEXT = re.compile(rb"\.\s*(?:getEntries|getEntriesSync|getEntryNames|getNames|infolist|namelist)\s*\(")
+_JS_PATH_ASSIGNMENT = re.compile(
+    r"\b(?:const|let|var)\s+(?P<path>[A-Za-z_$][\w$]*)\s*=\s*"
+    r"(?:(?P<module>[A-Za-z_$][\w$]*)\s*\.\s*)?(?:join|resolve)\s*\((?P<args>[^;\n]*)"
+)
+_JS_WRITE_CALL = re.compile(
+    r"\b(?:[A-Za-z_$][\w$]*\s*\.\s*)?(?:createWriteStream|writeFileSync|writeFile|writeFileAsync)\s*\(\s*"
+    r"(?P<path>[A-Za-z_$][\w$]*)\b"
+)
 
 
 def _call_name(call: ast.Call) -> str:
@@ -178,16 +191,131 @@ def _analyze_file(path: Path, relative: str) -> tuple[list[dict], str | None]:
     return findings, None
 
 
+def _js_node_text(node, source: bytes) -> str:
+    return source[node.start_byte:node.end_byte].decode("utf-8", errors="replace")
+
+
+def _walk_nodes(root):
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        yield node
+        stack.extend(reversed(node.named_children))
+
+
+def _js_member_loop(node, source: bytes) -> tuple[str, object] | None:
+    if node.type != "for_in_statement":
+        return None
+    left = node.child_by_field_name("left")
+    right = node.child_by_field_name("right")
+    if left is None or right is None or left.type != "identifier":
+        return None
+    if right.type != "call_expression":
+        return None
+    function = right.child_by_field_name("function")
+    if function is None or function.type != "member_expression":
+        return None
+    name = function.child_by_field_name("property")
+    if name is None or _js_node_text(name, source) not in _JS_ARCHIVE_ITERATORS:
+        return None
+    return _js_node_text(left, source), node.child_by_field_name("body")
+
+
+def _js_contained(body: str, member_path: str, root_name: str) -> bool:
+    """Recognize resolved output/root paths and a separator-aware prefix guard."""
+    root_real = re.search(
+        rf"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*path\s*\.\s*resolve\s*\(\s*{re.escape(root_name)}\s*\)",
+        body,
+    )
+    if root_real is None:
+        return False
+    root_resolved = root_real.group(1)
+    guard = re.search(
+        rf"if\s*\(\s*{re.escape(member_path)}\s*!==?\s*{re.escape(root_resolved)}\s*&&\s*"
+        rf"{re.escape(member_path)}\s*\.\s*startsWith\s*\(\s*{re.escape(root_resolved)}\s*\+\s*path\s*\.\s*sep\s*\)\s*\)\s*\{{(?P<body>[^}}]*)\}}",
+        body,
+    )
+    return guard is not None and re.search(
+        rf"(?:createWriteStream|writeFileSync|writeFile|writeFileAsync)\s*\(\s*{re.escape(member_path)}\b",
+        guard.group("body"),
+    ) is not None
+
+
+def _analyze_javascript_file(path: Path, relative: str) -> tuple[list[dict], str | None]:
+    source = read_bytes_or_none(path)
+    if source is None:
+        return [], "file could not be read"
+    if not _JS_ARCHIVE_ITERATOR_TEXT.search(source):
+        return [], None
+    language_info = LANGUAGE_BY_EXTENSION.get(path.suffix.lower())
+    if language_info is None:
+        return [], None
+    parser = Parser()
+    parser.language = language_info[1]
+    try:
+        tree = parser.parse(source)
+    except (RecursionError, ValueError) as exc:
+        return [], f"JavaScript source could not be parsed ({type(exc).__name__})"
+    if tree.root_node.has_error:
+        return [], "JavaScript source did not parse cleanly"
+    findings: list[dict] = []
+    for loop in _walk_nodes(tree.root_node):
+        binding = _js_member_loop(loop, source)
+        if binding is None:
+            continue
+        member, body_node = binding
+        if body_node is None:
+            continue
+        body = _js_node_text(body_node, source)
+        for assignment in _JS_PATH_ASSIGNMENT.finditer(body):
+            target = assignment.group("path")
+            args = assignment.group("args")
+            if not re.search(rf"\b{re.escape(member)}\b", args):
+                continue
+            # A member-derived path must be the path consumed by a write API.
+            if not any(match.group("path") == target for match in _JS_WRITE_CALL.finditer(body)):
+                continue
+            call = re.search(r"\b(?:path|paths)\s*\.\s*(?:join|resolve)\s*\(\s*([A-Za-z_$][\w$]*)\s*,", assignment.group(0))
+            root_name = call.group(1) if call is not None else ""
+            resolved = assignment.group("module") == "path" and re.search(r"\bresolve\b", assignment.group(0))
+            if resolved and root_name and _js_contained(body, target, root_name):
+                continue
+            absolute_line = source[:body_node.start_byte + assignment.start()].count(b"\n") + 1
+            findings.append({
+                "rule_id": "javascript-archive-member-path-traversal",
+                "rule_name": "Archive member path may escape its extraction directory",
+                "severity": "info",
+                "type": "vulnerability",
+                "category": "security",
+                "cwe": ["CWE-22"],
+                "confidence": "LOW",
+                "hint": True,
+                "path": relative,
+                "line": absolute_line,
+                "message": (
+                    "A JavaScript archive member name is resolved into an output path and passed to a write API "
+                    "without a recognized separator-aware containment check. Resolve both paths and verify the "
+                    "destination remains inside the extraction root."
+                ),
+            })
+            break
+    return findings, None
+
+
 def check_archive_slip(repo_path: Path) -> dict:
     """Flag manual Python ZIP/TAR member writes without a recognized path guard."""
     findings: list[dict] = []
     skipped: list[str] = []
     for path in _iter_source_files(repo_path):
-        if path.suffix != ".py":
+        if path.suffix == ".py":
+            analyzer = _analyze_file
+        elif path.suffix.lower() in {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"}:
+            analyzer = _analyze_javascript_file
+        else:
             continue
         relative = path.relative_to(repo_path).as_posix()
         try:
-            file_findings, skip_reason = _analyze_file(path, relative)
+            file_findings, skip_reason = analyzer(path, relative)
             findings.extend(file_findings)
             if skip_reason:
                 skipped.append(f"{relative}: {skip_reason}")
