@@ -5119,3 +5119,12 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 - Added a >600,000-byte Python client with the literal route call at the end;
   the endpoint-client suite passed (**20 passed**); Ruff and `git diff --check`
   passed.
+
+### Remove CLI documentation byte budgets (2026-12-23)
+
+- CLI documentation analysis skipped Markdown files above 512,000 bytes and
+  stopped after 8 MiB aggregate. Removed both byte budgets while retaining the
+  1,000-document inventory cap.
+- Updated the large-document regression to place a stale command after the old
+  512,000-byte boundary. The CLI documentation suite passed (**6 passed**);
+  Ruff and `git diff --check` passed.
