@@ -32,7 +32,6 @@ from aletheore.static_analysis.structured_syntax_scanner import check_structured
 from aletheore.static_analysis.trivy_scanner import check_trivy
 from aletheore.static_analysis.vendored_code_scanner import check_vendored_code
 
-_MAX_FINGERPRINT_SOURCE_BYTES = 2 * 1024 * 1024
 
 # Semgrep/gosec/Bandit/Trivy are stateless CLI subprocess calls with no
 # infra dependency and bounded, predictable runtime - real value
@@ -183,7 +182,6 @@ def _content_fingerprint(repo_path: Path, path: str, line: int, file_cache: dict
             repo_path / path,
             encoding="utf-8",
             errors="strict",
-            max_bytes=_MAX_FINGERPRINT_SOURCE_BYTES,
         )
         file_cache[path] = text.splitlines() if text is not None else None
     lines = file_cache[path]

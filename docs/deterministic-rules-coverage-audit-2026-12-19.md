@@ -5264,3 +5264,13 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 - Added 17 >2 MiB test files totaling over the previous aggregate limit, with
   assertion-free test functions at the end. The test-assertion suite passed
   (**32 passed**); Ruff and `git diff --check` passed.
+
+### Remove finding-fingerprint source byte budget (2026-12-23)
+
+- Static finding deduplication fingerprints stopped reading source after 2 MiB,
+  leaving findings later in a large file without a stable content identity.
+  Removed the byte limit; the fingerprint still hashes only the finding line
+  and its immediate context.
+- Added a large-file regression with the finding line after the old cutoff.
+  The focused fingerprint tests passed (**2 passed**); Ruff and
+  `git diff --check` passed.

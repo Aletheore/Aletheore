@@ -949,6 +949,15 @@ def test_typosquat_hint_flows_through_default_dependency_scanner_aggregation(tmp
     assert finding["content_fingerprint"]
 
 
+def test_content_fingerprint_reads_finding_line_past_two_megabytes(tmp_path):
+    from aletheore.static_analysis import _content_fingerprint
+
+    path = tmp_path / "large.py"
+    path.write_text("#" + ("x" * (2 * 1024 * 1024)) + "\n# context\nunsafe_call()\n")
+    fingerprint = _content_fingerprint(tmp_path, "large.py", 3, {})
+    assert fingerprint is not None
+
+
 def test_default_scanners_run_concurrently_but_report_in_fixed_order(tmp_path, monkeypatch):
     # They overlap (stage time ~ the slowest tool) yet tools_run and
     # findings keep _SCANNERS order, so output matches the sequential path.
