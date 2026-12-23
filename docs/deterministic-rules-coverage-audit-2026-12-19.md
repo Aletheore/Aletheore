@@ -5649,7 +5649,8 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   controls cover dependency injection and an Express response parameter.
 - Go route handlers now seed typed Gin, Echo, and Fiber contexts and standard
   `go_net_http` request objects passed to cross-file helpers; a `net/http`
-  response-writer safe control remains quiet.
+  response-writer safe control remains quiet. The standard-library test obtains
+  its `go_net_http` endpoint from the real route mapper before checking taint.
 - The graph-taint, return-flow, and shared-model suites passed (**772 passed**);
   Ruff and `git diff --check` passed. This closes implicit handler-parameter
   sources for these frameworks only; aliases, framework wrappers, custom

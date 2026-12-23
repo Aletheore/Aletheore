@@ -6,6 +6,7 @@ from tree_sitter import Parser
 
 from aletheore.call_edges import build_call_graph
 from aletheore.call_edges.model import CallEdge, CallGraph
+from aletheore.endpoints import map_api_endpoints
 from aletheore.scanner.graph import SWIFT_LANGUAGE, build_module_graph
 from aletheore.scip.merge import merge_scip
 from aletheore.scip.reader import ROLE_DEFINITION, ROLE_IMPORT
@@ -3733,15 +3734,18 @@ def test_go_graph_taint_seeds_net_http_request_passed_to_cross_file_helper(tmp_p
     repo = _go_repo(
         tmp_path,
         'import ("net/http"; "example.test/app/db")\n'
-        'func Handler(w http.ResponseWriter, r *http.Request) { db.Run(r) }\n',
+        'func Handler(w http.ResponseWriter, r *http.Request) { db.Run(r) }\n'
+        'func main() { http.HandleFunc("/items", Handler) }\n',
         'import "net/http"\n'
         'func Run(request *http.Request) { conn.Query("SELECT * FROM items WHERE id=" + request.URL.Query().Get("id")) }\n',
     )
 
-    findings, skipped = find_go_graph_sql_candidates(
-        repo, build_call_graph(repo, ["go"]),
-        [{"file": "api.go", "handler": "Handler", "path": "/items", "framework": "go_net_http"}],
+    endpoints = map_api_endpoints(repo)["endpoints"]
+    assert any(
+        item["file"] == "api.go" and item["handler"] == "Handler" and item["framework"] == "go_net_http"
+        for item in endpoints
     )
+    findings, skipped = find_go_graph_sql_candidates(repo, build_call_graph(repo, ["go"]), endpoints)
 
     assert skipped == []
     finding, = findings
