@@ -5836,7 +5836,7 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   category `external-input-to-log-injection`.
 - C and C++ positives, a non-log output control, and CLI dataflow mapping are
   covered by graph-taint tests. The matching graph-taint and orchestrator suites
-  passed (**718 tests**).
+  passed (**721 tests**).
 - This is candidate-level flow evidence. C/C++ header sanitizers remain
   unmodeled, so CR/LF safety is not proven. Response headers are limited to
   `%s` substitutions in literal `printf` CGI header blocks before the
