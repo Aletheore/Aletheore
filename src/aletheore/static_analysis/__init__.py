@@ -1082,6 +1082,21 @@ def annotate_route_reachable_findings(
                 "reason": "route call resolution reached its bounded AST-node budget; remaining functions were left unannotated",
             })
 
+    # A path-sensitive proof means this exact tainted value is validated on
+    # every path to the sink. Preserve the proof for audit consumers while
+    # keeping proven-safe flows out of actionable vulnerability findings.
+    from aletheore.static_analysis.graph_guard_facts import split_by_guard
+
+    guarded, candidates = split_by_guard(findings)
+    if guarded:
+        existing = static_analysis.get("guarded_flows")
+        static_analysis["guarded_flows"] = [
+            *(existing if isinstance(existing, list) else []),
+            *guarded,
+        ]
+        static_analysis["findings"] = candidates
+        refresh_finding_summary(static_analysis)
+
 
 def check_static_analysis(
     repo_path: Path,
@@ -1182,6 +1197,9 @@ def check_static_analysis(
     else:
         tools_skipped.append({"tool": "sonarqube", "reason": sonarqube_result["reason"]})
 
+    from aletheore.static_analysis.graph_guard_facts import split_by_guard
+
+    guarded_flows, findings = split_by_guard(_deduplicate_graph_candidates(findings))
     return {
         "checked": True,
         "tools_run": tools_run,
@@ -1194,6 +1212,7 @@ def check_static_analysis(
             category: sum(_finding_category(finding) == category for finding in findings)
             for category in _FINDING_CATEGORIES
         },
-        "findings": _add_content_fingerprints(_deduplicate_graph_candidates(findings), repo_path),
+        "findings": _add_content_fingerprints(findings, repo_path),
+        "guarded_flows": guarded_flows,
         "dataflow_paths": dataflow_paths,
     }

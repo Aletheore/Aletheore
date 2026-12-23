@@ -120,6 +120,39 @@ def test_duplicate_semgrep_rules_on_same_sink_and_cwe_merge_with_both_rule_ids()
     assert finding["corroborating_evidence"][0]["rule_id"] == second["rule_id"]
 
 
+def test_check_static_analysis_keeps_proven_safe_flow_out_of_actionable_findings(tmp_path, monkeypatch):
+    proven = {
+        "tool": "aletheore_graph", "rule_id": "python-graph-cross-file-path-traversal",
+        "path": "files.py", "line": 18, "category": "security", "cwe": ["CWE-22"],
+        "evidence_type": "internal_graph_taint_candidate", "confidence": "LOW",
+        "guard": {"status": "proven", "checks": [{"kind": "path-containment"}]},
+    }
+    ordinary = {
+        "tool": "semgrep", "rule_id": "python-sql-injection", "path": "db.py", "line": 9,
+        "category": "security", "cwe": ["CWE-89"], "confidence": "MEDIUM",
+    }
+    def scanner(_repo):
+        return _checked([proven, ordinary])
+
+    monkeypatch.setattr(static_analysis_module, "_SCANNERS", [("static", scanner)])
+    monkeypatch.setattr(static_analysis_module, "_OPTIONAL_SCANNERS", [])
+
+    def run_safely(name, function, *args, **kwargs):
+        if name == "sonarqube":
+            return _skipped("not configured")
+        return function(*args, **kwargs)
+
+    monkeypatch.setattr(static_analysis_module, "_run_scanner_safely", run_safely)
+
+    result = check_static_analysis(tmp_path)
+
+    assert [item["rule_id"] for item in result["findings"]] == ["python-sql-injection"]
+    assert [item["rule_id"] for item in result["guarded_flows"]] == [
+        "python-graph-cross-file-path-traversal"
+    ]
+    assert result["tier_counts"] == {"HIGH": 0, "MEDIUM": 1, "INFO": 0}
+
+
 def test_cross_engine_dedup_keeps_distinct_locations_and_cwes():
     base = {
         "tool": "semgrep", "rule_id": "sql-rule", "path": "app.py", "line": 18,

@@ -5369,3 +5369,16 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   `also_matched_by`, and preserve its evidence. Distinct CWEs, locations,
   tools, and graph candidates remain independent. The orchestrator suite
   passed (**42 passed**); Ruff and `git diff --check` passed.
+
+### Apply path-sensitive safe-flow proofs in SAST output (2026-12-23)
+
+- Native graph-taint findings carried `guard.status: proven`, but orchestration
+  did not consume the proof, leaving validated flows in actionable findings.
+  Proven flows now move to `guarded_flows` for retained evidence, while
+  unguarded and unknown findings stay actionable. Route-added graph candidates
+  use the same partition.
+- Added an orchestration regression that checks actionable tier counts and
+  retained guard evidence. The graph-taint and orchestrator suites passed
+  (**573 passed**); the guard-facts and orchestrator suites passed (**317
+  passed**). Ruff and `git diff --check` passed. These checks cover plumbing
+  and explicit guard cases, not held-out precision.
