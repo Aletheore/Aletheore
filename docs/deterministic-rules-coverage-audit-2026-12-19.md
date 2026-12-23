@@ -5353,3 +5353,10 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   equivalence fixture, and added a >10 MB file with a credential after the
   former limit. Secret, walker, and Shield guard suites passed (**246
   passed**); Ruff and `git diff --check` passed.
+
+### Remove dependency manifest SCA byte ceilings (2026-12-23)
+
+- Vulnerability pin extraction read at most 2 MB from dependency manifests
+  and 64 MB from npm package JSON. Removed both ceilings and added a Python
+  manifest regression with a pin after 2 MB. The vulnerability suite passed
+  (**135 passed**); Ruff and `git diff --check` passed.

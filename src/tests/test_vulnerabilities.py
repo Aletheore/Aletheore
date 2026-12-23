@@ -18,6 +18,17 @@ def make_repo(tmp_path: Path) -> Path:
     return repo
 
 
+def test_python_dependency_manifest_reads_pin_after_former_two_megabyte_limit(tmp_path):
+    from aletheore.vulnerabilities import _parse_pip_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    manifest = repo / "requirements.txt"
+    manifest.write_text("# " + ("x" * (2 * 1024 * 1024)) + "\nlate-package==1.2.3\n", encoding="utf-8")
+
+    assert ("late-package", "1.2.3", "PyPI") in _parse_pip_pins(repo)
+
+
 def _mock_response(payload: dict):
     mock = MagicMock()
     mock.read.return_value = json.dumps(payload).encode("utf-8")

@@ -13,7 +13,6 @@ from aletheore import safe_xml as ElementTree, safe_yaml
 import yaml
 from tree_sitter import Node
 from aletheore.user_paths import user_home
-from aletheore.safe_io import record_unreadable
 from aletheore.network_audit import ContextPropagatingThreadPoolExecutor
 
 OSV_BATCH_URL = "https://api.osv.dev/v1/querybatch"
@@ -38,30 +37,18 @@ VULN_DETAIL_FETCH_WALL_CLOCK_TIMEOUT_SECONDS = 30
 # without letting real staleness accumulate for long.
 DEFAULT_VULNERABILITY_CACHE_PATH = user_home() / ".cache" / "aletheore" / "vulnerability-cache.json"
 _VULNERABILITY_CACHE_TTL_SECONDS = 24 * 60 * 60
-_MAX_PACKAGE_JSON_BYTES = 64 * 1024 * 1024
-_MAX_DEPENDENCY_MANIFEST_BYTES = 2 * 1024 * 1024
 _MAX_NPM_V1_DEPTH = 512
 _MAX_NPM_V1_NODES = 250_000
 _MAX_LOCKFILE_PACKAGES = 250_000
 
 
-class _ManifestTooLargeError(OSError):
-    """A repository-controlled dependency manifest exceeded its read budget."""
+def _read_manifest_bytes(path: Path) -> bytes:
+    """Read the complete dependency manifest without silently losing later declarations."""
+    return path.read_bytes()
 
 
-def _read_manifest_bytes(path: Path, limit: int = _MAX_DEPENDENCY_MANIFEST_BYTES) -> bytes:
-    """Read one dependency manifest within a hard byte limit."""
-    with path.open("rb") as source_file:
-        raw = source_file.read(limit + 1)
-    if len(raw) > limit:
-        reason = f"file exceeds {limit}-byte read limit"
-        record_unreadable(path, reason)
-        raise _ManifestTooLargeError(reason)
-    return raw
-
-
-def _read_manifest_text(path: Path, limit: int = _MAX_DEPENDENCY_MANIFEST_BYTES) -> str:
-    return _read_manifest_bytes(path, limit).decode("utf-8", errors="ignore")
+def _read_manifest_text(path: Path) -> str:
+    return _read_manifest_bytes(path).decode("utf-8", errors="ignore")
 
 
 class _DependencyPins(list):
@@ -73,12 +60,8 @@ class _DependencyPins(list):
 
 
 def _read_package_json(path: Path) -> dict | None:
-    """Read JSON package metadata within a fixed memory/depth budget."""
-    with path.open("rb") as source_file:
-        raw = source_file.read(_MAX_PACKAGE_JSON_BYTES + 1)
-    if len(raw) > _MAX_PACKAGE_JSON_BYTES:
-        return None
-    return json.loads(raw)
+    """Read complete JSON package metadata; parser recursion budgets stay separate."""
+    return json.loads(path.read_bytes())
 
 # Use certifi's CA bundle explicitly rather than the system default SSL context.
 # On macOS, Python installed from python.org commonly has no default CA bundle
@@ -1348,8 +1331,6 @@ def _parse_gradle_kts_pins(
         return []
     try:
         source = _read_manifest_bytes(build_file)
-    except _ManifestTooLargeError:
-        raise
     except OSError:
         return []
     parser = _TSParser(KOTLIN_LANGUAGE)
@@ -1421,8 +1402,6 @@ def _parse_gradle_groovy_pins(build_file: Path) -> list[tuple[str, str, str]]:
     """
     try:
         text = _read_manifest_text(build_file)
-    except _ManifestTooLargeError:
-        raise
     except OSError:
         return []
     pins = []
