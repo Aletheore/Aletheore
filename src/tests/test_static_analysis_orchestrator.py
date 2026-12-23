@@ -1431,3 +1431,38 @@ def test_native_relative_path_scanner_runs_in_main_static_analysis(tmp_path, mon
     assert "relative_paths" in result["tools_run"]
     assert finding["tool"] == "aletheore_relative_path"
     assert finding["line"] == 2
+
+
+
+def test_native_crlf_regex_and_semgrep_same_rule_merge_at_the_pattern():
+    native = {
+        "tool": "aletheore_crlf_regex", "rule_id": "crlf-sensitive-multiline-regex",
+        "path": "parser.py", "line": 3, "category": "portability", "confidence": "LOW",
+    }
+    semgrep = {
+        "tool": "semgrep", "rule_id": "crlf-sensitive-multiline-regex",
+        "path": "parser.py", "line": 3, "category": "portability", "confidence": "LOW",
+    }
+
+    for candidates in ([semgrep, native], [native, semgrep]):
+        finding, = _deduplicate_graph_candidates(candidates)
+
+        assert finding["tool"] == "aletheore_crlf_regex"
+        assert finding["corroborating_evidence"][0]["tool"] == "semgrep"
+
+
+def test_native_crlf_regex_scanner_runs_in_main_static_analysis(tmp_path, monkeypatch):
+    from aletheore.static_analysis.crlf_regex_scanner import check_crlf_sensitive_regexes
+
+    (tmp_path / "parser.py").write_text(
+        "import re\\npattern = re.compile(r'^name=.*$', re.MULTILINE)\\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(static_analysis_module, "_SCANNERS", (("crlf_regexes", check_crlf_sensitive_regexes),))
+    monkeypatch.setattr(static_analysis_module, "_OPTIONAL_SCANNERS", ())
+
+    result = static_analysis_module.check_static_analysis(tmp_path)
+
+    finding, = result["findings"]
+    assert "crlf_regexes" in result["tools_run"]
+    assert finding["tool"] == "aletheore_crlf_regex"
+    assert finding["line"] == 2
