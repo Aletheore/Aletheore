@@ -33,6 +33,7 @@ from aletheore.static_analysis.test_assertion_scanner import check_test_assertio
 from aletheore.static_analysis.semgrep_scanner import check_semgrep
 from aletheore.static_analysis.sonarqube_scanner import check_sonarqube
 from aletheore.static_analysis.structured_syntax_scanner import check_structured_syntax
+from aletheore.static_analysis.subprocess_encoding_scanner import check_subprocess_encoding
 from aletheore.static_analysis.archive_bomb_scanner import check_archive_bombs
 from aletheore.static_analysis.archive_slip_scanner import check_archive_slip
 from aletheore.static_analysis.trivy_scanner import check_trivy
@@ -90,6 +91,7 @@ _SCANNERS = (
     ("unbounded_reads", check_unbounded_python_reads),
     ("relative_paths", check_relative_path_normalization),
     ("crlf_regexes", check_crlf_sensitive_regexes),
+    ("subprocess_encoding", check_subprocess_encoding),
     ("duplicate_code", find_duplicate_code_blocks),
     ("lock_order", find_lock_order_inversions),
     ("semantic_hints", find_sibling_parser_cap_gaps),
@@ -362,7 +364,7 @@ def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
 
 def _deduplicate_native_rule_candidates(findings: list[dict]) -> list[dict]:
     """Keep native primary findings when Semgrep reports the identical rule site."""
-    native_tools = {"aletheore_parse_recursion", "aletheore_file_read_in_loop", "aletheore_unbounded_read", "aletheore_relative_path", "aletheore_crlf_regex"}
+    native_tools = {"aletheore_parse_recursion", "aletheore_file_read_in_loop", "aletheore_unbounded_read", "aletheore_relative_path", "aletheore_crlf_regex", "aletheore_subprocess_encoding"}
     merged: list[dict] = []
     index: dict[tuple[str, int, str, str], int] = {}
 
