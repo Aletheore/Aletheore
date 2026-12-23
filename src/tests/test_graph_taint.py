@@ -5514,6 +5514,43 @@ def test_kotlin_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     assert finding["path"] == "Db.kt"
 
 
+def test_kotlin_graph_taint_seeds_spring_request_object_before_cross_file_helper(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(request: javax.servlet.http.HttpServletRequest) { Db.run(request) } }\n',
+        'object Db { fun run(req: javax.servlet.http.HttpServletRequest) { '
+        'database.execSQL("SELECT * FROM items WHERE id=" + req.getParameter("id")) } }\n',
+    )
+
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        repo, build_call_graph(repo, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/items", "framework": "spring_boot"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "kotlin-graph-cross-file-sql-injection"
+    assert finding["flow_source"]["file"] == "Controller.kt"
+    assert finding["path"] == "Db.kt"
+
+
+def test_kotlin_graph_taint_does_not_seed_spring_response_object(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(response: javax.servlet.http.HttpServletResponse) { Db.run(response) } }\n',
+        'object Db { fun run(response: javax.servlet.http.HttpServletResponse) { '
+        'database.execSQL("SELECT * FROM items WHERE id=" + response.getHeader("X-Id")) } }\n',
+    )
+
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        repo, build_call_graph(repo, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/items", "framework": "spring_boot"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
 def test_kotlin_graph_taint_uses_named_argument_binding_for_sql(tmp_path):
     repo = _kotlin_repo(
         tmp_path,

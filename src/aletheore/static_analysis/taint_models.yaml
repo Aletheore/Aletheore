@@ -1333,7 +1333,7 @@ runtime_models:
     common: ['\b(?:call|request)\s*\.\s*(?:request\s*\.\s*)?(?:queryParameters|pathParameters|headers|receive)\b', '\bintent\s*\.\s*(?:getStringExtra|getIntExtra|getData)\s*\(']
     android: ['\bintent\s*\.\s*(?:getStringExtra|getIntExtra|getData)\s*\(']
     ktor: ['\bcall\s*\.\s*request\s*\.\s*(?:queryParameters|headers)\b', '\bcall\s*\.\s*receive\s*(?:<[^>]+>)?\s*\(']
-    spring: ['@(?:RequestParam|PathVariable|RequestBody|RequestHeader)\b']
+    spring: ['@(?:RequestParam|PathVariable|RequestBody|RequestHeader)\b', '\b(?:request|req|httpRequest)\s*\.\s*(?:getParameter|getParameterValues|getHeader|getQueryString|getInputStream|getReader)\s*\(']
     path-sanitizers: [name]
     html-sanitizers: [Jsoup.clean, org.jsoup.Jsoup.clean]
   swift:

@@ -93,6 +93,10 @@ def is_framework_handler_parameter_source(language: str, text: str, framework: s
         if framework_key not in {"spring", "spring_boot", "servlet", "jaxrs"}:
             return False
         return bool(re.search(r"\b(?:javax|jakarta)\.servlet\.http\.HttpServletRequest\b|\bHttpServletRequest\b", text))
+    if language_key == "kotlin":
+        if framework_key not in {"spring", "spring_boot", "servlet", "jaxrs"}:
+            return False
+        return bool(re.search(r"\b(?:javax|jakarta)\.servlet\.http\.HttpServletRequest\b|\bHttpServletRequest\b", text))
     if language_key != "python":
         return False
     if framework_key == "django":
