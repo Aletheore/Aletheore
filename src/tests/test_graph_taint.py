@@ -6084,6 +6084,47 @@ def test_swift_graph_taint_does_not_seed_vapor_response_object(tmp_path):
     assert skipped == []
 
 
+def test_swift_graph_taint_seeds_kitura_request_before_cross_file_helper(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'import Kitura\n'
+        'struct Controller { func handler(request: RouterRequest) { Db.run(request) } }\n',
+        'import Kitura\nstruct Db { static func run(_ req: RouterRequest) { '
+        'database.execute("SELECT * FROM items WHERE id=" + req.queryParameters["id"]!) } }\n',
+    )
+
+    endpoints = [{
+        "file": "Controller.swift", "handler": "Controller.handler", "path": "/items",
+        "framework": "kitura",
+    }]
+    findings, skipped = find_swift_graph_sql_candidates(repo, build_call_graph(repo, ["swift"]), endpoints)
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "swift-graph-cross-file-sql-injection"
+    assert finding["flow_source"]["file"] == "Controller.swift"
+    assert finding["path"] == "Db.swift"
+
+
+def test_swift_graph_taint_does_not_seed_kitura_response_object(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'import Kitura\n'
+        'struct Controller { func handler(response: RouterResponse) { Db.run(response) } }\n',
+        'import Kitura\nstruct Db { static func run(_ response: RouterResponse) { '
+        'database.execute("SELECT * FROM items WHERE id=" + String(response.statusCode)) } }\n',
+    )
+
+    endpoints = [{
+        "file": "Controller.swift", "handler": "Controller.handler", "path": "/items",
+        "framework": "kitura",
+    }]
+    findings, skipped = find_swift_graph_sql_candidates(repo, build_call_graph(repo, ["swift"]), endpoints)
+
+    assert findings == []
+    assert skipped == []
+
+
 def test_swift_graph_taint_tracks_object_field_alias_to_sql(tmp_path):
     repo = _swift_repo(
         tmp_path,

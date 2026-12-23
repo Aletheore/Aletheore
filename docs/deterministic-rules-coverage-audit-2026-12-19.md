@@ -5666,7 +5666,9 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 - Swift Vapor handlers now seed typed `Request` objects before cross-file
   helper calls, and the positive regression obtains its endpoint from the
   actual Vapor route mapper. A `Response` safe control stays quiet.
-- The graph-taint, return-flow, and shared-model suites passed (**785 passed**);
+- Swift Kitura handlers now seed typed `RouterRequest` objects before
+  cross-file helper calls; a `RouterResponse` safe control stays quiet.
+- The graph-taint, return-flow, and shared-model suites passed (**787 passed**);
   the taint-model materializer suite also passed (**5 passed**). Ruff and
   `git diff --check` passed. This closes implicit handler-parameter sources for
   these frameworks only; aliases, framework wrappers, custom sanitizers, and
