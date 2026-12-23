@@ -193,8 +193,8 @@ def test_search_ast_pattern_typescript_covers_both_ts_and_tsx_grammars(tmp_path)
 
 
 def test_search_ast_pattern_matches_in_a_file_above_old_size_cap(tmp_path):
-    (tmp_path / "app.py").write_text(
-        "def large_file_match():\n    pass\n" + ("#" * (2 * 1024 * 1024))
+    (tmp_path / "app.py").write_bytes(
+        b"def large_file_match():\n    pass\n" + (b"#" * (2 * 1024 * 1024))
     )
 
     result = search_ast_pattern(tmp_path, "python", "(function_definition) @f")
