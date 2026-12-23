@@ -1077,6 +1077,37 @@ def test_mcp_install_default_run_treats_commented_zed_settings_as_non_fatal_skip
     assert "context_servers" in result.output
 
 
+def test_mcp_install_gemini_cli_leaves_jsonc_with_comments_untouched(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    gemini_dir = install_target / ".gemini"
+    gemini_dir.mkdir(parents=True)
+    config_path = gemini_dir / "settings.json"
+    original = '// keep my project comment\n{\n  "theme": "Default",\n}\n'
+    config_path.write_text(original, encoding="utf-8")
+    _no_command_resolvable(monkeypatch, tmp_path)
+
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "gemini-cli"])
+
+    assert result.exit_code == 1
+    assert config_path.read_text(encoding="utf-8") == original
+    assert "mcpServers" in result.output
+
+
+def test_mcp_install_default_run_treats_commented_gemini_cli_settings_as_non_fatal_skip(tmp_path, monkeypatch):
+    _isolate_claude_desktop_home(monkeypatch, tmp_path)
+    gemini_dir = tmp_path / ".gemini"
+    gemini_dir.mkdir(parents=True)
+    config_path = gemini_dir / "settings.json"
+    original = "// Folder-specific settings\n{\n}\n"
+    config_path.write_text(original, encoding="utf-8")
+
+    result = runner.invoke(app, ["mcp-install", str(tmp_path), "--yes"])
+
+    assert result.exit_code == 0
+    assert config_path.read_text(encoding="utf-8") == original
+    assert "mcpServers" in result.output
+
+
 def test_mcp_install_writes_gemini_cli_target(tmp_path, monkeypatch):
     install_target = tmp_path / "install-target"
     install_target.mkdir()
