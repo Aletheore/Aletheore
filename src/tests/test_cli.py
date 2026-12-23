@@ -2928,6 +2928,31 @@ def test_main_healthcheck_fails_when_every_endpoint_is_unreachable(tmp_path):
     assert result.exit_code == 1
     assert "0 of 1 endpoint(s) healthy" in result.output
     assert "UNREACHABLE: connection refused" in result.output
+    # A crash also gives exit code 1 here, so check the line after the summary and how it exited.
+    assert "1 unreachable (no HTTP response)." in result.output
+    assert isinstance(result.exception, SystemExit)
+
+
+def test_main_healthcheck_summary_counts_error_statuses(tmp_path):
+    evidence = {
+        "repository": {
+            "api_endpoints": {"endpoints": [{"method": "GET", "path": "/health", "file": "app.py"}]}
+        }
+    }
+    error = urllib.error.HTTPError("http://localhost:5000/health", 500, "Server Error", {}, None)
+
+    with (
+        patch("aletheore.cli.load_evidence", return_value=evidence),
+        patch("aletheore.healthcheck._NO_REDIRECT_OPENER.open", side_effect=error),
+    ):
+        result = runner.invoke(
+            app, ["healthcheck", str(tmp_path), "--base-url", "http://localhost:5000"]
+        )
+
+    assert isinstance(result.exception, SystemExit)
+    assert result.exit_code == 1
+    assert "0 of 1 endpoint(s) healthy" in result.output
+    assert "1 responded with an error status (4xx or 5xx)." in result.output
 
 
 def test_main_healthcheck_without_evidence_errors_clearly(tmp_path):
