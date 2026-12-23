@@ -211,6 +211,9 @@ def _add_content_fingerprints(findings: list[dict], repo_path: Path) -> list[dic
 _NATIVE_ARCHIVE_TOOLS = {"aletheore_archive_bombs", "aletheore_archive_slip"}
 
 
+_NATIVE_ARCHIVE_TOOLS = {"aletheore_archive_bombs", "aletheore_archive_slip"}
+
+
 def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
     """Merge graph candidates into same-sink, same-CWE scanner findings.
 
