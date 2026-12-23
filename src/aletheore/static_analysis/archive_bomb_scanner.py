@@ -22,6 +22,7 @@ _JAVA_STREAM_NAMES = re.compile(r"(?:zip|archive|gzip|inflater|compressed)", re.
 
 def _finding(rule_id: str, path: str, line: int, message: str) -> dict:
     return {
+        "tool": "aletheore_archive_bombs",
         "rule_id": rule_id,
         "rule_name": "Archive or decompression output has no visible size bound",
         "severity": "info",
