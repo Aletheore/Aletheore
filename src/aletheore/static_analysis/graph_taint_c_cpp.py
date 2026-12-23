@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import re
 from pathlib import Path
 
@@ -26,6 +27,7 @@ from aletheore.static_analysis.graph_taint_flow import (
 )
 
 from aletheore.static_analysis.graph_taint_models import (
+    is_header_log_sanitizer,
     is_html_sanitizer,
     is_path_sanitizer,
     is_sql_output_sanitizer,
@@ -729,7 +731,9 @@ def _log_sink_tainted(function: dict, call, tainted: set[str]) -> bool:
     if name in {"syslog", "vsyslog"}:
         # syslog(priority, format, ...); the format itself is handled as CWE-134.
         return name == "syslog" and len(args) > 2 and any(
-            _contains(arg, function["source"], tainted) for arg in args[2:]
+            _contains(arg, function["source"], tainted)
+            and not _c_cpp_header_log_sanitized(arg, function["source"], tainted)
+            for arg in args[2:]
         )
     if name in {"fprintf", "vfprintf"}:
         if len(args) < 3 or _text(function["source"], args[0]).strip() not in {"stderr", "::stderr"}:
@@ -737,11 +741,57 @@ def _log_sink_tainted(function: dict, call, tainted: set[str]) -> bool:
         # fprintf(stderr, format, ...); a tainted format is CWE-134, while
         # tainted substitutions can inject line breaks into the log record.
         return name == "fprintf" and any(
-            _contains(arg, function["source"], tainted) for arg in args[2:]
+            _contains(arg, function["source"], tainted)
+            and not _c_cpp_header_log_sanitized(arg, function["source"], tainted)
+            for arg in args[2:]
         )
     return name == "fputs" and len(args) >= 2 and _text(
         function["source"], args[1]
-    ).strip() in {"stderr", "::stderr"} and _contains(args[0], function["source"], tainted)
+    ).strip() in {"stderr", "::stderr"} and _contains(args[0], function["source"], tainted) and not _c_cpp_header_log_sanitized(
+        args[0], function["source"], tainted,
+    )
+
+
+def _c_cpp_header_log_sanitized(node, source: bytes, tainted: set[str]) -> bool:
+    """Prove direct std::regex_replace removes both CR and LF from tainted text."""
+    if not is_header_log_sanitizer("c_cpp", "std::regex_replace"):
+        return False
+    for call in _walk(node):
+        if call.type != "call_expression":
+            continue
+        called = re.sub(r"\s+", "", _text(source, call.child_by_field_name("function")))
+        args = _arguments(call)
+        if called != "std::regex_replace" or len(args) != 3 or not _contains(args[0], source, tainted):
+            continue
+        tainted_identifiers = [
+            item for item in _walk(node)
+            if item.type in {"identifier", "field_identifier"} and _text(source, item) in tainted
+        ]
+        if any(
+            item.start_byte < args[0].start_byte or item.end_byte > args[0].end_byte
+            for item in tainted_identifiers
+        ):
+            continue
+        regex_call = args[1]
+        regex_name = re.sub(r"\s+", "", _text(source, regex_call.child_by_field_name("function"))) if regex_call.type == "call_expression" else ""
+        regex_args = _arguments(regex_call) if regex_call.type == "call_expression" else []
+        if regex_name != "std::regex" or len(regex_args) != 1:
+            continue
+        try:
+            pattern = ast.literal_eval(_text(source, regex_args[0]))
+            replacement = ast.literal_eval(_text(source, args[2]))
+        except (RecursionError, SyntaxError, ValueError):
+            continue
+        if not isinstance(pattern, str) or not isinstance(replacement, str):
+            continue
+        normalized = pattern.replace(r"\r", "\r").replace(r"\n", "\n")
+        normalized = normalized.replace("\\r", "\r").replace("\\n", "\n")
+        if normalized not in {"[\r\n]", "[\r\n]+"}:
+            continue
+        if any(char in replacement for char in ("\r", "\n")) or r"\r" in replacement or r"\n" in replacement:
+            continue
+        return True
+    return False
 
 
 def _pointer_swap_summary(function: dict) -> tuple[str, str] | None:
@@ -2026,8 +2076,12 @@ def _c_header_sink_tainted(function: dict, call, tainted: set[str]) -> bool:
             continue
         if conversion != "s":
             return False
-        if value_index < len(args) - 1 and _contains(args[value_index + 1], function["source"], tainted):
-            return True
+        if value_index < len(args) - 1:
+            value = args[value_index + 1]
+            if _contains(value, function["source"], tainted) and not _c_cpp_header_log_sanitized(
+                value, function["source"], tainted,
+            ):
+                return True
         value_index += 1
         cursor = marker + 2
     return False
