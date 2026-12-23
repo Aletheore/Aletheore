@@ -4,7 +4,6 @@ No Terraform commands, credentials, state, values, or expressions are read
 beyond the source syntax needed to identify the named resources.
 """
 import re
-import mmap
 from collections import defaultdict
 from contextlib import contextmanager
 from pathlib import Path
@@ -12,6 +11,7 @@ from pathlib import Path
 from tree_sitter import Language, Parser
 import tree_sitter_hcl
 
+from aletheore.safe_io import mapped_or_read
 from aletheore.scanner.detect import _iter_source_files
 
 _LANGUAGE = Language(tree_sitter_hcl.language())
@@ -32,7 +32,7 @@ def _mapped_source(path: Path):
         if path.stat().st_size == 0:
             yield b''
             return
-        with mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as source:
+        with mapped_or_read(stream) as source:
             yield source
 
 

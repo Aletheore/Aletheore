@@ -1,6 +1,5 @@
 import json
 import logging
-import mmap
 import os
 import re
 import stat
@@ -12,7 +11,7 @@ from pathlib import Path
 import yaml
 
 from aletheore import safe_yaml, tree_walk
-from aletheore.safe_io import read_bytes_or_none, read_text_lenient
+from aletheore.safe_io import mapped_or_read, read_bytes_or_none, read_text_lenient
 from aletheore.repo_config import is_ignored
 from aletheore.source_io import MAX_SOURCE_FILE_BYTES
 
@@ -1076,14 +1075,14 @@ def detect_environment_variables(repo_path: Path) -> dict:
         if is_dir or pattern is None:
             continue
         try:
-            # Memory-map complete source files so late env reads remain visible
-            # without copying a repository-controlled file into Python memory.
+            # Scan whole source files so late env reads remain visible; large
+            # files are mapped instead of copied into Python memory.
             if not stat.S_ISREG(path.lstat().st_mode):
                 continue
             with path.open("rb") as source_file:
                 if path.stat().st_size == 0:
                     continue
-                with mmap.mmap(source_file.fileno(), 0, access=mmap.ACCESS_READ) as source:
+                with mapped_or_read(source_file) as source:
                     for match in pattern.finditer(source):
                         for group in match.groups():
                             if group:

@@ -131,7 +131,7 @@ def test_mapping_race_is_reported_and_does_not_fail_error_scan(tmp_path, monkeyp
     def fail_mapping(*_args, **_kwargs):
         raise ValueError("file was truncated before mapping")
 
-    monkeypatch.setattr(eh.mmap, "mmap", fail_mapping)
+    monkeypatch.setattr(eh, "mapped_or_read", fail_mapping)
     result = map_error_handling(tmp_path)
 
     assert result["error_types"] == []

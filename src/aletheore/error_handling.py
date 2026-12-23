@@ -15,13 +15,13 @@ Everything is read from the syntax tree, never inferred, so each entry is a real
 summary counts every site, and `truncated` says when a list was cut.
 """
 import re
-import mmap
 import os
 from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
 from tree_sitter import Node, Parser
 
+from aletheore.safe_io import mapped_or_read
 from aletheore.scanner.graph import (
     LANGUAGE_BY_EXTENSION,
     PARALLEL_PARSE_MIN_FILES,
@@ -625,7 +625,7 @@ def _extract_one(job: tuple[Path, str]) -> tuple[list, list, list, list[str]]:
                 else:
                     _EXTRACTORS[language_name](root, rel, classes, raises, handlers)
             else:
-                with mmap.mmap(source_file.fileno(), 0, access=mmap.ACCESS_READ) as source:
+                with mapped_or_read(source_file) as source:
                     root = parser.parse(
                         lambda byte_offset, _point: source[byte_offset:byte_offset + _PARSE_CHUNK_BYTES]
                     ).root_node

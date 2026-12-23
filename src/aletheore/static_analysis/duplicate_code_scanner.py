@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import mmap
 import os
 from collections import defaultdict
 from contextlib import contextmanager
@@ -11,6 +10,7 @@ from pathlib import Path
 
 from tree_sitter import Parser
 
+from aletheore.safe_io import mapped_or_read
 from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION, _iter_source_files
 
 _MAX_FILES = 10_000
@@ -34,7 +34,7 @@ def _mapped_source(path: Path):
         if os.fstat(stream.fileno()).st_size == 0:
             yield b""
             return
-        with mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as source:
+        with mapped_or_read(stream) as source:
             yield source
 
 

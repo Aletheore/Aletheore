@@ -13,7 +13,7 @@ from pathlib import Path
 from aletheore import tree_walk
 from aletheore.git_exec import git_executable
 from aletheore.repo_config import is_ignored, load_repo_config
-from aletheore.safe_io import record_unreadable
+from aletheore.safe_io import mapped_or_read, record_unreadable
 from aletheore.scanner.detect import IGNORED_DIRS
 
 BINARY_EXTENSIONS = {
@@ -726,7 +726,7 @@ def _legacy_previews_at(repo_path: Path, finding: dict) -> set[str]:
             size = os.fstat(source_file.fileno()).st_size
             if size == 0:
                 return set()
-            with mmap.mmap(source_file.fileno(), 0, access=mmap.ACCESS_READ) as data:
+            with mapped_or_read(source_file) as data:
                 start = 0
                 for _ in range(max(0, finding["line"] - 1)):
                     if start >= size:
@@ -802,7 +802,7 @@ def _scan_file_for_secrets(job: tuple[Path, str]) -> list[dict]:
             size = os.fstat(source_file.fileno()).st_size
             if size == 0:
                 return findings
-            with mmap.mmap(source_file.fileno(), 0, access=mmap.ACCESS_READ) as data:
+            with mapped_or_read(source_file) as data:
                 line_no = 1
                 line_start = 0
                 while line_start < size:
