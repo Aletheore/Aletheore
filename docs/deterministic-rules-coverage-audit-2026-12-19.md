@@ -140,8 +140,9 @@ positional and named message forms are covered. Route-reachable findings receive
 promotion and are mapped to the CLI's
 `request-input-to-header-log-injection` dataflow category. This now also follows request-derived values across resolved calls into
 recognized `response.headers.set`, `.add`, and `.append` methods, plus
-`response`/`resp` `set_header` and `add_header` methods. It checks the
-header value argument, requires a header-shaped receiver, and treats a complete
+`response`/`resp` `set_header` and `add_header` methods and mapping
+assignments to `response.headers["X"]` or `response["X"]`. It checks the
+header value, requires a recognized response receiver, and treats a complete
 literal replacement chain removing both CR and LF as safe. Header findings use
 CWE-113; logger findings remain CWE-117. Positive, sanitizer, non-logger,
 route-promotion, and CLI-path tests are part of `test_graph_taint.py`.
