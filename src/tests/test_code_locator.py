@@ -111,11 +111,14 @@ def test_locate_and_render_stream_source_past_one_megabyte(tmp_path, monkeypatch
 
 
 def test_non_git_locate_streams_identifier_search(tmp_path, monkeypatch):
-    import shutil
-
     files = {"src/large.py": "# " + ("padding " * 20_000) + "\ndef distinctive_symbol():\n    return distinctive_marker\n"}
-    repo = make_repo(tmp_path, files)
-    shutil.rmtree(repo / ".git")
+    # Write the tree without `git init`: removing a .git directory fails on
+    # Windows, where git marks its object files read-only.
+    repo = tmp_path / "repo"
+    for rel, text in files.items():
+        path = repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
 
     def reject_whole_file_read(_path):
         raise AssertionError("non-git locator must search source in bounded chunks")
