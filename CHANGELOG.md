@@ -5,6 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Fixed: a default `aletheore mcp-install` no longer exits 1 when `.gemini/settings.json` has comments or is not valid JSON. The file is skipped with a note, as for Zed; `--target gemini-cli` still reports it as an error ([#1914](https://github.com/Aletheore/Aletheore/issues/1914)).
 - Fixed: the vulnerability check reads an aliased npm package in `package-lock.json` (`"old": "npm:lodash@4.17.20"`) under its real name, as it already did for pnpm and Yarn. Git and local-file packages in that file are no longer looked up on npm.
 - Added: the vulnerability check reads PEP 735 `[dependency-groups]` from `pyproject.toml`, the table `uv add --dev` writes, and uv's older `[tool.uv] dev-dependencies` list ([#2021](https://github.com/Aletheore/Aletheore/issues/2021)).
 - Fixed: a Rust workspace's own crates, path and git dependencies and private-registry crates in `Cargo.lock` are no longer looked up on crates.io, where a published crate with the same name gave them advisories that do not apply.
