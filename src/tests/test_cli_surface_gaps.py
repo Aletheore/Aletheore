@@ -402,23 +402,40 @@ def test_mcp_install_toml_warns_before_writing_and_keeps_a_backup(tmp_path):
     assert result.output.index("has comments") < result.output.index("codex-cli: wrote")
 
 
+def _isolate_global_mcp_clients(monkeypatch, tmp_path) -> dict[str, Path]:
+    """Point every machine-global client at tmp_path, so a default install never writes to this machine's real configs.
+
+    The table entries are patched, not cli._claude_desktop_config_path: the table keeps its own reference to each path
+    function, so patching the name in cli has no effect."""
+    paths = {}
+    for target, (display_name, _, unsupported_reason) in list(cli._GLOBAL_MCP_CLIENTS.items()):
+        path = tmp_path / "global" / f"{target}.json"
+        entry = (display_name, lambda path=path: path, unsupported_reason)
+        monkeypatch.setitem(cli._GLOBAL_MCP_CLIENTS, target, entry)
+        paths[target] = path
+    return paths
+
+
 def test_mcp_install_asks_before_writing_every_file_in_a_terminal(tmp_path, monkeypatch):
     monkeypatch.setattr("aletheore.ui.is_interactive", lambda: True)
-    monkeypatch.setattr(cli, "_claude_desktop_config_path", lambda: tmp_path / "global" / "claude.json")
+    global_configs = _isolate_global_mcp_clients(monkeypatch, tmp_path)
     declined = runner.invoke(app, ["mcp-install", str(tmp_path)], input="n\n")
     assert declined.exit_code == 1
     assert "Write these? [y/N]" in declined.output
     assert "machine-global" in declined.output
     assert not (tmp_path / ".mcp.json").exists()
+    assert [target for target, path in global_configs.items() if path.exists()] == []
     accepted = runner.invoke(app, ["mcp-install", str(tmp_path)], input="y\n")
     assert accepted.exit_code == 0
     assert (tmp_path / ".mcp.json").exists()
+    assert [target for target, path in global_configs.items() if not path.exists()] == []
 
 
 def test_mcp_install_yes_and_explicit_targets_skip_the_question(tmp_path, monkeypatch):
     monkeypatch.setattr("aletheore.ui.is_interactive", lambda: True)
-    monkeypatch.setattr(cli, "_claude_desktop_config_path", lambda: tmp_path / "global" / "claude.json")
+    global_configs = _isolate_global_mcp_clients(monkeypatch, tmp_path)
     assert runner.invoke(app, ["mcp-install", str(tmp_path), "--yes"]).exit_code == 0
+    assert [target for target, path in global_configs.items() if not path.exists()] == []
     other = tmp_path / "o"
     other.mkdir()
     result = runner.invoke(app, ["mcp-install", str(other), "--target", "cursor"])
