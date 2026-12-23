@@ -9,3 +9,12 @@ $settings = new OneLogin_Saml2_Settings([
 $auth = new OneLogin_Saml2_Auth([
     "strict" => false,
 ]);
+
+// ruleid-next-line: php-saml-strict-validation-disabled
+$settings = new \OneLogin\Saml2\Settings([
+    'strict' => false,
+]);
+
+// The installed php-saml API commonly receives the settings object through Auth.
+// ruleid-next-line: php-saml-strict-validation-disabled
+new \OneLogin\Saml2\Auth($settings);

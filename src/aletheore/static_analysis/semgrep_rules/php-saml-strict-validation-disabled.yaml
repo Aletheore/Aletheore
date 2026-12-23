@@ -24,4 +24,6 @@ rules:
           - pattern-either:
               - pattern: new OneLogin_Saml2_Settings($SETTINGS, ...)
               - pattern: new OneLogin_Saml2_Auth($SETTINGS, ...)
+              - pattern: 'new \OneLogin\Saml2\Settings($SETTINGS, ...)'
+              - pattern: 'new \OneLogin\Saml2\Auth($SETTINGS, ...)'
           - focus-metavariable: $SETTINGS
