@@ -330,6 +330,9 @@ _FUNCTION_LIKE_NODE_TYPES = frozenset({
 })
 
 
+_MAX_ANCESTOR_HOPS = 4096
+
+
 def _is_nested_in_function(node: Node) -> bool:
     """Whether `node` (a function/class/type node about to become a
     symbol) sits inside another function/method's BODY, named or
@@ -351,11 +354,16 @@ def _is_nested_in_function(node: Node) -> bool:
     same name, since a given file is only ever parsed with one grammar.
     """
     ancestor = node.parent
-    while ancestor is not None:
+    hops = 0
+    while ancestor is not None and hops < _MAX_ANCESTOR_HOPS:
         if ancestor.type in _FUNCTION_LIKE_NODE_TYPES:
             return True
         ancestor = ancestor.parent
-    return False
+        hops += 1
+    # An exceptionally deep or malformed parent chain is not evidence that
+    # a symbol is public. Fail conservatively instead of walking without a
+    # bound while scanning hostile source.
+    return ancestor is not None
 
 
 # Fields a symbol entry only carries when they say something: params,
