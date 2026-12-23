@@ -378,10 +378,12 @@ def _go_contained(body: str, target: str, root: str) -> bool:
         return False
     if not re.search(rf"\b{re.escape(relative)}\s*==\s*\"\.\.\"", guard.group("condition")):
         return False
-    if not re.search(
-        rf"strings\s*\.\s*HasPrefix\s*\(\s*{re.escape(relative)}\s*,\s*\"\.\.(?:/|\\\\)?\"",
+    has_parent_prefix = re.search(
+        rf"strings\s*\.\s*HasPrefix\s*\(\s*{re.escape(relative)}\s*,\s*"
+        r"(?:\"\.\.(?:/|\\\\)?\"|\"\.\.\"\s*\+\s*string\s*\(\s*os\s*\.\s*PathSeparator\s*\))",
         guard.group("condition"),
-    ):
+    )
+    if has_parent_prefix is None:
         return False
     return re.search(r"\b(?:return|continue|panic)\b", guard.group("body")) is not None
 
