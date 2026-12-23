@@ -5,12 +5,14 @@ from pathlib import Path
 
 from dataclasses import replace
 
+from . import cpp_prep
 from .datamodel import extract_types
 from .embedded import EMBEDDED_SUFFIXES, MAX_NOTEBOOK_BYTES, SUFFIX_OF, Inside, embedded_source, is_embedded, on_real_lines, page_scripts
-from .engine import MODULE, extract_file
+from .engine import MODULE, extract_file, parse
 from .model import SCRIPT, FileFacts
 from .redact import redact_facts
-from .spec import _REGISTRY, spec_for
+from .spec import _REGISTRY, LanguageSpec, spec_for
+from .spots import Hidden
 from .work import TooMuchWork
 
 MAX_FILE_BYTES = 1_000_000          # larger files are almost always generated or vendored
@@ -31,11 +33,31 @@ def skipped_file(rel: str, reason: str) -> FileFacts:
     return FileFacts(rel, spec.name if spec is not None else "", (), skipped=reason)
 
 
+def _without_credentials(rel: str, alias: str, source: bytes, root, spec: LanguageSpec, types: bool = True) -> FileFacts:
+    """What `source` holds once the credentials told by their place are taken out of it."""
+    hidden = Hidden(source, root)
+    if hidden:
+        source, root = hidden.source, parse(alias, hidden.source, spec)
+    facts = extract_file(rel, source, spec, root)
+    if types:
+        facts = replace(facts, types=tuple(extract_types(rel, source, spec, root)))
+    if not hidden:
+        return facts
+    return replace(facts, functions=tuple(replace(fn, calls=tuple(replace(c, col=hidden.column(c.line, c.col)) for c in fn.calls)) for fn in facts.functions))
+
+
+def facts_in(rel: str, source: bytes, spec: LanguageSpec, ctx, how: Inside) -> FileFacts:
+    """The facts of one file, on its real lines and without credentials."""
+    src, root = cpp_prep.parse(how.alias, source, spec, ctx)
+    facts = add_scripts(_without_credentials(rel, how.alias, src, root, spec), how)
+    return on_real_lines(redact_facts(facts), how.lines)
+
+
 def add_scripts(facts: FileFacts, how: Inside) -> FileFacts:
     """With the functions of the `<script>` blocks in the same file. Code in no function there belongs to `<script>`."""
     if how.scripts is None:
         return replace(facts, partial=True) if how.cut else facts
-    page = extract_file(facts.file, how.scripts, spec_for("x.js"))
+    page = _without_credentials(facts.file, "x.js", how.scripts, parse("x.js", how.scripts, spec_for("x.js")), spec_for("x.js"), types=False)
     functions = [replace(fn, qualified_name=SCRIPT) if fn.qualified_name == MODULE else fn for fn in page.functions]
     return replace(facts, functions=(*facts.functions, *functions), partial=facts.partial or page.partial)
 
@@ -89,8 +111,6 @@ def read_sources(repo: Path) -> tuple[dict[str, bytes], dict[str, str], dict[str
 def extract_repo(repo: Path, only: set[str] | None = None) -> list[FileFacts]:
     """Facts for each source file, in path order. `only` limits the walk to those repo-relative paths (the grammar and macro
     choices for C and C++ still look at the whole repository). Credential values are redacted, as in a scan."""
-    from . import cpp_prep
-
     sources, skipped, inside = read_sources(repo)
     specs, ctx, _ = cpp_prep.plan(sources)
     specs.update({rel: spec_for(i.alias) for rel, i in inside.items()})
@@ -100,10 +120,7 @@ def extract_repo(repo: Path, only: set[str] | None = None) -> list[FileFacts]:
         if spec is None or (only is not None and rel not in only):
             continue
         try:
-            how = inside.get(rel, Inside(rel))
-            src, root = cpp_prep.parse(how.alias, source, spec, ctx if rel.lower().endswith(cpp_prep.C_FAMILY) else None)
-            facts = add_scripts(replace(extract_file(rel, src, spec, root), types=tuple(extract_types(rel, src, spec, root))), how)
-            out.append(on_real_lines(redact_facts(facts), how.lines))
+            out.append(facts_in(rel, source, spec, ctx if rel.lower().endswith(cpp_prep.C_FAMILY) else None, inside.get(rel, Inside(rel))))
         except Exception:  # noqa: BLE001 - a file the grammar chokes on must not stop the scan
             skipped[rel] = "failed"
     out += [skipped_file(rel, reason) for rel, reason in skipped.items() if only is None or rel in only]

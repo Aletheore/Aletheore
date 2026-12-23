@@ -9,10 +9,9 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import assertions, constants, cpp_prep, resolve, store
-from .build import add_scripts, read_sources, skipped_file
-from .datamodel import extract_types
-from .embedded import Inside, on_real_lines
-from .engine import EXTRACTOR_VERSION, extract_file
+from .build import facts_in, read_sources, skipped_file
+from .embedded import Inside
+from .engine import EXTRACTOR_VERSION
 from .model import FileFacts
 from .redact import redact_facts
 from .spec import spec_for, spec_named
@@ -45,10 +44,7 @@ def _extract_one(job: tuple) -> tuple[str, FileFacts | None, str]:
     rel, source, spec_name, ctx, how = job
     spec = spec_named(spec_name)
     try:
-        src, root = cpp_prep.parse(how.alias, source, spec, ctx)
-        facts = extract_file(rel, src, spec, root)
-        facts = add_scripts(replace(facts, types=tuple(extract_types(rel, src, spec, root))), how)
-        return rel, on_real_lines(redact_facts(facts), how.lines), spec.name
+        return rel, facts_in(rel, source, spec, ctx, how), spec.name
     except Exception:  # noqa: BLE001 - one file or language failing must not block the rest
         return rel, None, spec_name
 

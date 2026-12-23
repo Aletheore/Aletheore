@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from aletheore.call_edges import build_call_graph
-from aletheore.function_facts import engine, scan, store
+from aletheore.function_facts import build, engine, scan, store
 
 FILES = {
     "svc/a.py": "def handler(x):\n    if not x:\n        raise ValueError('no')\n    return helper(x)\n\ndef helper(x):\n    return x\n",
@@ -36,7 +36,7 @@ def test_second_scan_reuses_unchanged_file_facts(tmp_path: Path, monkeypatch):
     scan.refresh(repo, build_call_graph(repo))
     parsed: list[str] = []
     real = engine.extract_file
-    monkeypatch.setattr(scan, "extract_file", lambda path, src, spec, root=None: parsed.append(path) or real(path, src, spec, root))
+    monkeypatch.setattr(build, "extract_file", lambda path, src, spec, root=None: parsed.append(path) or real(path, src, spec, root))
     (repo / "svc" / "a.py").write_text(FILES["svc/a.py"] + "\ndef extra():\n    return 1\n")
     stats = scan.refresh(repo, build_call_graph(repo))
     assert parsed == ["svc/a.py"] and (stats.parsed, stats.reused) == (1, 4)
@@ -61,7 +61,7 @@ def test_one_language_failure_does_not_block_others(tmp_path: Path, monkeypatch)
             raise RuntimeError("grammar blew up")
         return real(path, src, spec, root)
 
-    monkeypatch.setattr(scan, "extract_file", flaky)
+    monkeypatch.setattr(build, "extract_file", flaky)
     stats = scan.refresh(repo, build_call_graph(repo))
     assert stats.failed == 1 and stats.failed_languages == ("go",)
     assert {f.file: f.skipped for f in store.load(repo)} == {**dict.fromkeys(FILES, ""), "go/m.go": "failed"}

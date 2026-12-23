@@ -92,7 +92,6 @@ def _break(monkeypatch, reason: str) -> None:
             if rel == "bad.py":
                 raise ValueError("boom")
             return extract_file(rel, *args)
-        monkeypatch.setattr(scan, "extract_file", raises)
         monkeypatch.setattr(build, "extract_file", raises)
 
 
