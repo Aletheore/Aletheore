@@ -1,6 +1,6 @@
 [project]
 name = "aletheore"
-version = "0.19.0"
+version = "0.19.1"
 description = "Local code intelligence for coding agents: trace dependencies and change impact with a CLI and MCP server."
 readme = "README.md"
 license = "AGPL-3.0-only"
