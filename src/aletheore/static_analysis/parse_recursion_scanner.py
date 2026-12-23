@@ -33,7 +33,10 @@ def _imports(tree: ast.Module) -> tuple[dict[str, str], dict[str, str]]:
 def _parser_call(node: ast.Call, modules: dict[str, str], functions: dict[str, str]) -> bool:
     function = node.func
     if isinstance(function, ast.Attribute) and isinstance(function.value, ast.Name):
-        module = modules.get(function.value.id)
+        # A syntax scan has no import-resolution guarantee. Keep the common
+        # parser module spelling usable even when examples or partial files
+        # omit their import, while still resolving explicit aliases first.
+        module = modules.get(function.value.id, function.value.id)
         return module is not None and function.attr in _PARSER_FUNCTIONS
     return isinstance(function, ast.Name) and function.id in functions
 
