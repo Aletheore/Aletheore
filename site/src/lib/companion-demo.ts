@@ -18,7 +18,7 @@ export function companionDemoAnswer(question: string): CompanionAnswer {
     sources: [{ label: "Connect your coding agent", href: "/developers" }],
   };
   if (/^(?:what is aletheore[?.!]*|(?:help|start|getting started)[?.!]*)$/i.test(question)) return {
-    text: "Aletheore builds evidence about your code and connects findings back to files and lines. You can start locally with the CLI, connect a coding agent, or install the GitHub App for pull request reviews.",
+    text: "Aletheore builds evidence about your code and connects findings back to files and lines. You can start locally with the CLI, connect a coding agent, or add the free GitHub Action to check pull requests.",
     sources: [{ label: "Explore Aletheore", href: "/" }, { label: "Get started", href: "/developers" }],
   };
   return { text: "This preview has a few example answers, so I can't verify that yet. Try the developer guide or contact the team. Live documentation search will come with the AI integration.", sources: [{ label: "Developer guide", href: "/developers" }, { label: "Contact support", href: "mailto:support@aletheore.com" }] };

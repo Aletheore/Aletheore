@@ -1,24 +1,24 @@
-import { installGitHubAppHref } from "@/data/site-links";
+import { githubActionHref } from "@/data/site-links";
 
 export const home = {
   evidenceStrip: {
-    label: "Every alert, review, audit, and query resolves back to:",
+    label: "Every finding, audit, and query resolves back to:",
     items: ["file", "line", "symbol", "owner", "commit", "dependency", "risk"],
   },
   surfacesIntro: {
     eyebrow: "What it covers",
     title: "One evidence layer. Four useful surfaces.",
-    intro: "Run locally with the CLI, install as a GitHub App, or give coding agents a smaller evidence context through MCP.",
+    intro: "Run locally with the CLI, check pull requests with the free GitHub Action, or give coding agents a smaller evidence context through MCP.",
   },
   surfaces: [
     {
-      id: "review", title: "Code Review",
-      body: "Automatic PR comments and Flash reviews on every push, plus managed audits and branch-protection checks that cite the changed file and line.",
-      bullets: ["Review only what changed", "Catch secrets before merge", "Keep findings source-grounded"],
+      id: "review", title: "Pull Request Checks",
+      body: "The free GitHub Action scans both sides of a pull request in your own workflow and reports new and resolved secrets, vulnerabilities and layer violations.",
+      bullets: ["Report only what changed", "Fail the build on a new secret", "No account and no model"],
     },
     {
       id: "intelligence", title: "Repository Intelligence",
-      body: "Architecture clusters, dependency graphs, hotspots, owners, dead code, and AIRview (auto-generated architecture maps) from the same canonical evidence.",
+      body: "Architecture clusters, dependency graphs, hotspots, owners, dead code, and an interactive architecture map from the same canonical evidence.",
       bullets: ["Understand unfamiliar repos faster", "Map systems without hand-written docs", "Give agents precise context"],
     },
     {
@@ -27,9 +27,9 @@ export const home = {
       bullets: ["13 language ecosystems", "No fake coverage or invented signals", "Risk tied to code evidence"],
     },
     {
-      id: "monitoring", title: "Production Monitoring",
-      body: "Source-mapped endpoint health checks alert when a route breaks and point back to the handler that owns it.",
-      bullets: ["Reachability and latency checks", "Slack and Teams alerts", "Status data grounded in source"],
+      id: "monitoring", title: "Endpoint Checks",
+      body: "aletheore healthcheck requests the GET endpoints found in your source, against the address you give it, and points back to the handler that owns each one.",
+      bullets: ["Run it on your own machine or in CI", "A failing exit code when a route breaks", "Results grounded in source"],
     },
   ],
   why: {
@@ -37,32 +37,18 @@ export const home = {
     title: "Most AI tools summarize. Aletheore resolves.",
     body: "Aletheore starts with deterministic repository evidence, then lets AI reason only over what the scanner can prove. The result is friendlier than raw static analysis and more trustworthy than a generic AI summary.",
   },
-  docs: {
-    eyebrow: "Docs",
-    title: "Nobody wants to write the docs. So nobody has to.",
-    body: "Every team says \"we'll document it later,\" and later never comes: the code always outruns the wiki. Aletheore AIR writes the docs instead: grounded, per-symbol descriptions generated straight from your real source, kept current automatically, with zero engineer hours spent typing a docstring nobody wanted to write. Export the whole set as a single Markdown file whenever you need it outside the dashboard.",
-    honestEyebrow: "How Docs stays honest",
-    honestTitle: "Generated from your code. Never invented.",
-    honestBody: "Same evidence-grounded discipline as every other Aletheore surface: AI only describes what the scanner can prove exists.",
-    points: [
-      { title: "Written as you push", body: "Every push to an open pull request, Flash drafts a description for any public symbol that's still missing one, batched per changed file, so docs never fall behind the code." },
-      { title: "Fully documented on day one", body: "The moment you connect a repo, AIR runs a full first pass across everything already public, so you're not starting from a blank docs page." },
-      { title: "Marked, never mistaken for yours", body: "Every AI-touched description is grounded in the real source snippet and carries an explicit AI-generated or AI-polished marker, never silently presented as something a developer wrote." },
-      { title: "Self-healing by design", body: "Progress is saved symbol by symbol, so one failing file never costs the ones that already succeeded. A 48-hour sweep automatically finishes any repo with real commit activity since its last pass." },
-    ],
-  },
   teams: {
     eyebrow: "How teams use it",
-    title: "Start local. Then let the GitHub App keep watch.",
+    title: "Start local. Then check every pull request.",
     steps: [
       { k: "$ aletheore scan", title: "Build the evidence", body: "Tree-sitter and git history produce air.json and air.toon. No LLM in the scan path." },
       { k: "$ aletheore query", title: "Ask grounded questions", body: "Query architecture, owners, dependencies, endpoints, secrets, hotspots, and semantic search from one evidence file." },
-      { k: "on: pull_request", title: "Review every change", body: "The GitHub App comments on PRs, gates new secrets, and can run managed audits or Flash reviews on paid plans." },
-      { k: "GET /health", title: "Monitor what shipped", body: "Live endpoint checks alert on outages and latency regressions with source handler context." },
+      { k: "on: pull_request", title: "Check every change", body: "The free GitHub Action comments with what a pull request adds or fixes, and can fail the build on a new secret." },
+      { k: "$ aletheore healthcheck", title: "Check what shipped", body: "Request the mapped GET endpoints and see which ones fail, each with its source handler." },
     ],
-    primary: { label: "Install the GitHub App", href: installGitHubAppHref },
-    secondary: { label: "See Pricing", href: "/pricing" },
-    note: "Installable today on any GitHub account or organization you administer.",
+    primary: { label: "Get the GitHub Action", href: githubActionHref },
+    secondary: { label: "Install the CLI", href: "/developers#quickstart" },
+    note: "Free and open source.",
   },
   proof: {
     eyebrow: "Proof",
@@ -105,7 +91,7 @@ export const home = {
     points: [
       "Open-source CLI (AGPL-3.0) and local-first.",
       "Query, diff, dashboard, MCP, and reports all read the same evidence.",
-      "Hosted paid-plan features use derived evidence, not raw source storage.",
+      "The CLI, MCP server and GitHub Action are free.",
     ],
     terminal: [
       "$ aletheore scan .",

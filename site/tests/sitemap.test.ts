@@ -15,7 +15,6 @@ describe("marketing sitemap", () => {
     expect(urls.every((url) => new URL(url).origin === "https://www.aletheore.com")).toBe(true);
     expect(urls).toEqual(expect.arrayContaining([
       "https://www.aletheore.com/",
-      "https://www.aletheore.com/pr-reviews",
       "https://www.aletheore.com/developers",
       "https://www.aletheore.com/hallbook",
       "https://www.aletheore.com/council",

@@ -3,22 +3,20 @@ import { COUNCIL_LAUNCHED, HALLBOOK_LAUNCHED } from "./launch";
 export type SiteLink = { label: string; href: string; external?: boolean };
 
 export const internalPaths = [
-  "/", "/pricing", "/pr-reviews", "/developers", "/hallbook", "/council", "/benchmarks", "/dogfooding", "/status", "/changelog", "/privacy", "/terms", "/refund", "/security",
+  "/", "/developers", "/hallbook", "/council", "/benchmarks", "/dogfooding", "/status", "/changelog", "/privacy", "/terms", "/refund", "/security",
 ] as const;
 
 /** Pages that exist in this app. Links to the rest are not prefetched (they would 404) until they ship. */
 export const builtPaths: ReadonlySet<string> = new Set([...internalPaths]);
 export const prefetchFor = (href: string): false | undefined => (builtPaths.has(href.split("#")[0]) ? undefined : false);
 
-export const getStartedHref = "https://app.aletheore.com/";
+export const getStartedHref = "/developers#quickstart";
 
-export const installGitHubAppHref = "https://github.com/apps/aletheore/installations/new";
+export const githubActionHref = "https://github.com/marketplace/actions/aletheore";
 
 /** Top-level bar: a few links only. Everything else sits under "More" so the header stays clean. */
 export const primaryLinks: SiteLink[] = [
-  { label: "PR Reviews", href: "/pr-reviews" },
   { label: "Developers", href: "/developers" },
-  { label: "Pricing", href: "/pricing" },
   { label: "Changelog", href: "/changelog" },
 ];
 
@@ -45,8 +43,6 @@ export const footerColumns: { title: string; links: SiteLink[] }[] = [
   {
     title: "Product",
     links: [
-      { label: "Pricing", href: "/pricing" },
-      { label: "PR Reviews", href: "/pr-reviews" },
       { label: "Developers", href: "/developers" },
       { label: "Benchmarks", href: "/benchmarks" },
       // A plain followed link to Council's own site, on every page.

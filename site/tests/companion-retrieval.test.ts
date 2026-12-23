@@ -21,6 +21,8 @@ describe("retrieval reaches the right passages for how people really type", () =
     ["do you save my IP address when I ask you something?", ["theo-3"]],
     ["how much does it cost?", ["price-flash", "price-air", "price-community"]],
     ["pricing", ["price-flash", "price-air", "price-community"]],
+    ["can I still subscribe?", ["plans-closed"]],
+    ["are PR reviews ending?", ["plans-closed"]],
     ["is there a free plan?", ["price-community"]],
     ["what plans do you have?", ["price-flash", "price-air", "price-community"]],
     ["what's the difference between Flash and AIR?", ["price-flash", "price-air"]],

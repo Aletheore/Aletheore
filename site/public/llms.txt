@@ -86,26 +86,17 @@ This is a local process you start and stop. It is not a hosted service, and noth
 
 `aletheore dashboard` serves a local web UI over the same evidence: dependency graph, trend charts across scan history, and the live MCP tool list. No account, no data leaves the machine.
 
-## Hosted service - four tiers
+## Hosted service - closed to new customers
 
-A free **Community** tier covers the CLI, the GitHub Action, the MCP server, and the local dashboard, permanently and without an account.
+The CLI, the GitHub Action, the MCP server, and the local dashboard are free, permanently and without an account.
 
-**Aletheore Flash Lite: $6/month** (monthly billing only). The same hosted GitHub App with a lighter automated PR review on every push to an open pull request, powered by $3 of AI credit each month (about 750 PR reviews; larger PRs use more, smaller ones less). It surfaces more findings with more noise than Flash; Flash is the choice for fewer, cleaner findings.
+The hosted GitHub App takes no new installs and no new plans. Pull request reviews on repositories that already use it run until 15 January 2027, then stop. Existing customers are on one of these plans:
 
-**Aletheore Flash: $15/month** (monthly billing only, no annual price yet). Adds a hosted GitHub App:
+**Aletheore Flash Lite: $6/month**: automated PR review on every push, a lighter review than Flash, with $3 of AI credit each month.
 
-- **Flash review**: automated PR review on every push to an open pull request, grounded in evidence for the changed files, powered by $8 of AI credit each month (about 280 PR reviews; larger PRs use more, smaller ones less)
+**Aletheore Flash: $15/month**: automated PR review on every push, with $8 of AI credit each month.
 
-**Aletheore AIR: $40/month** (or $400/year), including **3 team members** and $24 of AI credit each month (shared across PR reviews, Docs, managed audits and AIRview; as a guide, about 400 PR reviews alongside typical use of the others, and more reviews if you use less of them). Additional members $6.99/month each. Everything in Flash, plus:
-
-- **Managed audits**: LLM-written, evidence-grounded reports, Ed25519-signed with a public verification endpoint
-- **Citation verification**: every finding is checked against real evidence; unverifiable claims are dropped or flagged, and the report's certificate reports whether it is fully evidence-backed
-- **AIRview**: a generated architecture wiki, grounded in scan evidence
-- **Docs**: generated API reference with `file:line` citations, exportable as a single Markdown file
-- **Endpoint health monitoring**: GET-only probes of endpoints already mapped from source, with Slack/Teams alerting
-- **Runtime event correlation**: connects a runtime error to the commit that last touched the file
-- **Hosted semantic search embeddings**: removes the local-model setup step in front of `aletheore index`; a paid plan calls Aletheore's own embedding endpoint instead of running a local Ollama or supplying a personal OpenAI key. The resulting index is identical either way, and nothing is stored server-side
-- **Managed dashboard**, seat management, API tokens, data export and self-serve deletion
+**Aletheore AIR: $40/month** (or $400/year): everything in Flash plus managed audits, AIRview, Docs and endpoint monitoring, with 3 team members and $24 of AI credit each month. Additional members $6.99/month each.
 
 LLM spend is capped monthly per installation and recorded per call. Deterministic work never consumes it.
 

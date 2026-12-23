@@ -2,14 +2,12 @@ import Link from "next/link";
 import { Cta } from "@/components/site/cta";
 import { HeroChain } from "@/components/site/hero-chain";
 import { Shead, Section, Stats } from "@/components/site/kit";
-import { PlanCards } from "@/components/site/plan-cards";
 import { Reel, type ReelCard } from "@/components/site/reel";
 import { SubscribedNotice } from "@/components/site/subscribed-notice";
 import { Testimonial } from "@/components/sections/testimonial";
 import { home } from "@/content/home";
 import { brandJsonLd } from "@/data/brand-jsonld";
 import ld from "@/data/jsonld.json";
-import { pricingHead } from "@/data/pricing";
 
 export const metadata = { alternates: { canonical: "/" } };
 
@@ -71,30 +69,12 @@ export default function Home() {
         <Stats items={[
           { value: home.proof.toon.stats[0].value, label: "fewer tokens with TOON", sub: "same evidence, measured on our own self-scan" },
           { value: "5-0-2", label: "top-1 wins, losses, ties", sub: "locating code vs RepoWise, 7 corpora" },
-          { value: "53%", label: "PR bug recall", sub: "44 human-found bugs, 13 real PRs" },
-          { value: "93%", label: "PR review precision", sub: "judged by one blinded judge" },
+          { value: home.proof.toon.stats[1].value, label: "smaller on disk with TOON", sub: "the same self-scan" },
+          { value: linux.stats[8].value, label: "to scan the Linux kernel", sub: "64,554 files parsed, 50,000 commits analyzed" },
         ]} />
         <div className="btns">
           <Link className="pill pill--ghost" href="/benchmarks">See every benchmark <span className="arr">→</span></Link>
           <Link className="pill pill--ghost" href="/dogfooding">Read the dogfooding writeup <span className="arr">→</span></Link>
-        </div>
-      </Section>
-
-      <Section id="plans">
-        <Shead eyebrow="Pricing" title={pricingHead.title} intro={pricingHead.intro} />
-        <PlanCards />
-      </Section>
-
-      <Section id="docs">
-        <div className="docs2">
-          <div data-reveal>
-            <span className="eyebrow">{home.docs.eyebrow}</span>
-            <div className="shead" style={{ margin: 0 }}><h2>{home.docs.title}</h2></div>
-            <p style={{ color: "var(--muted)", fontSize: "1.08rem", marginTop: "1.2rem" }}>{home.docs.body.split(". ").slice(0, 3).join(". ").replace(/\.?$/, ".")}</p>
-          </div>
-          <ul className="dlist">
-            {home.docs.points.map((p, i) => <li data-reveal style={{ "--i": i } as React.CSSProperties} key={p.title}><b>{p.title}</b><span>{p.body}</span></li>)}
-          </ul>
         </div>
       </Section>
 

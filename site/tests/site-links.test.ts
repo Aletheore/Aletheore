@@ -24,15 +24,20 @@ describe("site links", () => {
       "https://www.instagram.com/aletheore/",
     ]);
   });
-  it("get started goes to the app", () => {
-    expect(getStartedHref).toBe("https://app.aletheore.com/");
+  it("get started goes to the CLI quickstart", () => {
+    expect(getStartedHref).toBe("/developers#quickstart");
   });
 });
 
 import { prefetchFor } from "@/data/site-links";
+describe("closed PR reviews", () => {
+  it("offers no app install, dashboard, checkout or plans link in the navigation", () => {
+    for (const l of all) expect(l.href).not.toMatch(/apps\/aletheore|app\.aletheore|subscribe|\/pricing|\/pr-reviews/);
+  });
+});
 describe("prefetchFor", () => {
   it("prefetches pages that exist and skips ones that do not yet", () => {
-    expect(prefetchFor("/pricing")).toBeUndefined();
+    expect(prefetchFor("/pricing")).toBe(false);
     expect(prefetchFor("/benchmarks#pr-review-head-to-head")).toBeUndefined();
     expect(prefetchFor("/status")).toBeUndefined();
     expect(prefetchFor("/not-a-page")).toBe(false);

@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { PageHero, Section } from "@/components/site/kit";
 import { StatusBoard } from "@/components/site/status-board";
 
@@ -19,7 +18,7 @@ export default function StatusPage() {
         <StatusBoard />
         <p className="small">
           Refreshes automatically every 60 seconds. Endpoints are discovered by scanning <a href="https://github.com/Aletheore/Aletheore" rel="noopener" style={{ textDecoration: "underline" }}>our own repo</a> with the Aletheore CLI, then
-          checked every ~3 minutes, the identical mechanism behind the endpoint monitoring feature on <Link href="/pricing" style={{ textDecoration: "underline" }}>Aletheore AIR</Link>. Endpoints not checked in the last 15 minutes
+          checked every ~3 minutes, the identical mechanism behind the endpoint monitoring feature on Aletheore AIR. Endpoints not checked in the last 15 minutes
           (removed routes, or previously-flagged endpoints that turned out not to be real) are dropped from this list rather than reported as up indefinitely.
         </p>
       </Section>
