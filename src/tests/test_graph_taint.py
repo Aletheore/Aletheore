@@ -9070,11 +9070,11 @@ def test_swift_native_header_log_flow_keeps_sanitized_or_unrelated_calls_quiet(t
     assert evidence["findings"] == []
 
 
-def test_rust_native_log_macro_flow_is_mapped_to_cli_dataflow(tmp_path):
+def test_rust_native_log_flow_is_mapped_to_cli_dataflow(tmp_path, sink):
     repo = _rust_repo(
         tmp_path,
         'pub fn handler(value: String) { db::emit(value); }\n',
-        'pub fn emit(value: String) { tracing::info!("user {}", value); }\n',
+        'pub fn emit(value: String) { ' + sink + ' }\n',
     )
     modules, _graph, _warnings = build_module_graph(repo)
     evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
@@ -9090,6 +9090,7 @@ def test_rust_native_log_macro_flow_is_mapped_to_cli_dataflow(tmp_path):
 
 @pytest.mark.parametrize("sink", [
     r'tracing::info!("user {}", value.replace(\'\r\', "").replace(\'\n\', ""));',
+    r'logger.info(value.replace(\'\r\', "").replace(\'\n\', ""));',
     'tracing::info!("service ready");',
     'metrics::info!("user {}", value);',
 ])

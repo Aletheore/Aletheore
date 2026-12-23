@@ -430,8 +430,6 @@ def _rust_header_log_sink(function: _Function, call, tainted: set[str]) -> str |
     args = _rust_arguments(call)
     if method in {"trace", "debug", "info", "warn", "error", "log"} and re.search(r"(?:^|\.)(?:logger|logging|log)$", receiver):
         values, kind = (args[1:2] if method == "log" and len(args) > 1 else args[:1]), "log"
-    elif method in {"insert", "append", "insert_raw"} and "headers" in receiver and len(args) > 1:
-        values, kind = args[-1:], "header"
     else:
         return None
     return kind if any(
