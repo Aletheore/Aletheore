@@ -9,6 +9,15 @@ from aletheore.dead_code import (
 )
 
 
+def test_repo_text_reader_returns_complete_large_source(tmp_path):
+    from aletheore.dead_code import _read_repo_text
+
+    path = tmp_path / "large.py"
+    expected = "#" + ("x" * (2 * 1024 * 1024)) + "\nraise RuntimeError('end')\n"
+    path.write_text(expected, encoding="utf-8")
+    assert _read_repo_text(path) == expected
+
+
 def _module(path, imported_by=None):
     return {"path": path, "imports": [], "imported_by": imported_by or []}
 

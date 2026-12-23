@@ -5128,3 +5128,12 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 - Updated the large-document regression to place a stale command after the old
   512,000-byte boundary. The CLI documentation suite passed (**6 passed**);
   Ruff and `git diff --check` passed.
+
+### Remove dead-code source byte budget (2026-12-23)
+
+- Dead-code analysis used a shared 2 MiB text reader for repository sources and
+  root project metadata. Removed the byte budget so full source files reach
+  language-specific analyzers.
+- Added a direct reader regression above 2 MiB with a sentinel at end of file.
+  The dead-code suite passed (**113 passed**); Ruff and `git diff --check`
+  passed.

@@ -43,16 +43,12 @@ ENTRY_POINT_FILENAMES = {
     "routes.rb",
 }
 
-_MAX_REPO_TEXT_BYTES = 2 * 1024 * 1024
-
-
 def _read_repo_text(path: Path) -> str:
-    """Read a repository text file within the scanner's byte budget."""
+    """Read a complete repository text file for deterministic analysis."""
     return read_text_lenient(
         path,
         encoding="utf-8",
         errors="ignore",
-        max_bytes=_MAX_REPO_TEXT_BYTES,
     )
 
 # Django's own management-command loader (django.core.management,
@@ -1408,7 +1404,7 @@ def _python_console_script_entry_points(repo_path: Path) -> set[str]:
     if not pyproject.exists():
         return set()
     try:
-        data = tomllib.loads(read_text_lenient(pyproject, max_bytes=_MAX_REPO_TEXT_BYTES))
+        data = tomllib.loads(read_text_lenient(pyproject))
     except (tomllib.TOMLDecodeError, RecursionError):
         return set()
 
