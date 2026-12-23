@@ -121,6 +121,40 @@ def test_java_graph_respects_proven_constant_return_in_another_file(tmp_path):
     assert java_graph_xss_findings(tmp_path) == []
 
 
+def test_java_graph_follows_wrapper_source_through_list_mutation(tmp_path):
+    _repo(tmp_path, "return request.getParameter(key);")
+    handler = tmp_path / "Handler.java"
+    handler.write_text(
+        handler.read_text(encoding="utf-8").replace(
+            "response.getWriter().println(value);",
+            "java.util.List<String> values = new java.util.ArrayList<>();\n"
+            '  values.add("safe"); values.add(value); values.remove(0);\n'
+            "  String output = values.get(0); response.getWriter().println(output);",
+        ),
+        encoding="utf-8",
+    )
+
+    findings = java_graph_xss_findings(tmp_path)
+
+    assert [(item["check_id"], item["start"]["line"]) for item in findings] == [("java-xss-taint", 9)]
+
+
+def test_java_graph_keeps_taint_removed_before_list_read(tmp_path):
+    _repo(tmp_path, "return request.getParameter(key);")
+    handler = tmp_path / "Handler.java"
+    handler.write_text(
+        handler.read_text(encoding="utf-8").replace(
+            "response.getWriter().println(value);",
+            "java.util.List<String> values = new java.util.ArrayList<>();\n"
+            '  values.add(value); values.add("safe"); values.remove(0);\n'
+            "  String output = values.get(0); response.getWriter().println(output);",
+        ),
+        encoding="utf-8",
+    )
+
+    assert java_graph_xss_findings(tmp_path) == []
+
+
 def _handler_with(tmp_path, replacement: str) -> None:
     _repo(tmp_path, "return request.getParameter(key);")
     handler = tmp_path / "Handler.java"

@@ -10,8 +10,10 @@ from tree_sitter import Language, Node, Parser
 from aletheore.call_edges import build_call_graph
 from .java_constant_branch import (
     _assignment_pairs,
+    _ancestors,
+    _children,
     _dead_assignments,
-    _expression_identifiers,
+    _eval_constant,
     _helper_returns_html_sanitized_value,
     _helper_returns_safe_literal_list_value,
     _helper_returns_safe_literal_map_value,
@@ -19,6 +21,7 @@ from .java_constant_branch import (
     _is_tainted_expression,
     _method_parameters,
     _text,
+    _UNKNOWN,
     _walk,
 )
 
@@ -225,16 +228,14 @@ def java_graph_xss_findings(repo_path: Path) -> list[dict]:
         if target_name is None:
             continue
 
-        caller_file, caller_name = edge.caller_file, edge.caller
-
-        def is_sanitizer_call(node: Node) -> bool:
+        def is_sanitizer_call(node: Node, caller_file: str = edge.caller_file, caller_name: str = edge.caller) -> bool:
             if node.type != "method_invocation":
                 return False
             if _identifier(node.child_by_field_name("name")) in _JAVA_HTML_SANITIZERS:
                 return True
             return (caller_file, caller_name, node.start_point.row + 1) in sanitizer_call_sites
 
-        def unsanitized_identifiers(expression: Node) -> set[str]:
+        def unsanitized_identifiers(expression: Node, is_sanitizer_call=is_sanitizer_call) -> set[str]:
             # Names read outside every sanitizer call. A sanitizer that covers
             # only part of the value (escapeHtml(s) + s) leaves the rest raw.
             names: set[str] = set()
@@ -248,41 +249,110 @@ def java_graph_xss_findings(repo_path: Path) -> list[dict]:
                 stack.extend(current.named_children)
             return names
 
-        writers = writer_names(method, source)
-        events: list[tuple[int, str, Node]] = []
-        for node in _walk(method):
-            if node.start_byte <= source_call.end_byte:
-                continue
-            if node.type in {"assignment_expression", "variable_declarator"}:
-                events.append((node.start_byte, "assignment", node))
-            elif node.type == "method_invocation" and _identifier(node.child_by_field_name("name")) in _JAVA_WRITER_METHODS:
-                events.append((node.start_byte, "sink", node))
-
-        # Walk assignments and sinks in source order, so each sink sees the
-        # taint that holds where it runs.
         tainted = {target_name}
+        list_names = {
+            _identifier(node.child_by_field_name("name"))
+            for node in _walk(method)
+            if node.type == "variable_declarator"
+            and (value := node.child_by_field_name("value")) is not None
+            and any(kind in _text(source, value) for kind in ("ArrayList", "LinkedList"))
+            and _identifier(node.child_by_field_name("name")) is not None
+        }
+        list_values: dict[str, list[str]] = {name: [] for name in list_names if name}
+        writers = writer_names(method, source)
+        # Walk assignments, list changes and sinks in source order from the
+        # end of the source call, so each sink sees the taint that holds where
+        # it runs.
+        events = sorted(
+            (
+                node for node in _walk(method)
+                if node.start_byte > source_call.end_byte
+                and (
+                    node.type in {"assignment_expression", "variable_declarator"}
+                    or (
+                        node.type == "method_invocation"
+                        and _identifier(node.child_by_field_name("name")) in {"add", "remove", "clear"}
+                        and _identifier(node.child_by_field_name("object")) in list_values
+                    )
+                    or (
+                        node.type == "method_invocation"
+                        and _identifier(node.child_by_field_name("name")) in _JAVA_WRITER_METHODS
+                    )
+                )
+            ),
+            key=lambda node: node.start_byte,
+        )
         sinks: list[Node] = []
-        for _offset, kind, node in sorted(events, key=lambda item: item[0]):
-            if kind == "sink":
-                receiver = node.child_by_field_name("object")
-                receiver_text = _text(source, receiver) if receiver is not None else ""
-                if "getWriter(" not in receiver_text and _identifier(receiver) not in writers:
+        for event in events:
+            if event.type == "method_invocation" and _identifier(event.child_by_field_name("name")) in _JAVA_WRITER_METHODS:
+                receiver_node = event.child_by_field_name("object")
+                receiver_text = _text(source, receiver_node) if receiver_node is not None else ""
+                if "getWriter(" not in receiver_text and _identifier(receiver_node) not in writers:
                     continue
-                arguments = node.child_by_field_name("arguments")
+                arguments = event.child_by_field_name("arguments")
                 if arguments is not None and unsanitized_identifiers(arguments) & tainted:
-                    sinks.append(node)
+                    sinks.append(event)
                 continue
-            is_declaration = node.type == "variable_declarator"
-            left = _identifier(node.child_by_field_name("name" if is_declaration else "left"))
-            right = node.child_by_field_name("value" if is_declaration else "right")
+            conditional = any(parent.type in {
+                "if_statement", "switch_statement", "switch_expression", "for_statement", "while_statement", "do_statement", "try_statement",
+            } for parent in _ancestors(event) if parent is not method)
+            if event.type == "method_invocation":
+                receiver = _identifier(event.child_by_field_name("object"))
+                method_name = _identifier(event.child_by_field_name("name"))
+                arguments = event.child_by_field_name("arguments")
+                args = _children(arguments) if arguments is not None else []
+                if receiver not in list_values:
+                    continue
+                if method_name == "clear":
+                    if not conditional:
+                        list_values[receiver].clear()
+                    continue
+                if method_name == "add" and args:
+                    if len(args) == 1:
+                        insertion_index, item = len(list_values[receiver]), args[0]
+                    elif len(args) == 2:
+                        index = _eval_constant(args[0], source, {})
+                        if not isinstance(index, int) or not 0 <= index <= len(list_values[receiver]):
+                            list_values[receiver].append("unknown")
+                            continue
+                        insertion_index, item = index, args[1]
+                    else:
+                        list_values[receiver].append("unknown")
+                        continue
+                    status = "tainted" if unsanitized_identifiers(item) & tainted else (
+                        "safe" if _eval_constant(item, source, {}) is not _UNKNOWN else "unknown"
+                    )
+                    list_values[receiver].insert(insertion_index, status)
+                elif method_name == "remove" and args and not conditional:
+                    index = _eval_constant(args[0], source, {})
+                    if isinstance(index, int) and 0 <= index < len(list_values[receiver]):
+                        list_values[receiver].pop(index)
+                continue
+
+            is_declaration = event.type == "variable_declarator"
+            left = _identifier(event.child_by_field_name("name" if is_declaration else "left"))
+            right = event.child_by_field_name("value" if is_declaration else "right")
             if not left or right is None:
                 continue
-            conditional = any(
-                parent.type in {"if_statement", "switch_statement", "switch_expression", "for_statement", "while_statement", "do_statement", "try_statement"}
-                for parent in _walk(method)
-                if parent.start_byte <= node.start_byte < parent.end_byte
-            )
-            if unsanitized_identifiers(right) & tainted:
+            if (list_get := next((
+                call for call in _walk(right)
+                if call.type == "method_invocation"
+                and _identifier(call.child_by_field_name("name")) == "get"
+                and _identifier(call.child_by_field_name("object")) in list_values
+            ), None)) is not None:
+                receiver = _identifier(list_get.child_by_field_name("object"))
+                arguments = list_get.child_by_field_name("arguments")
+                args = _children(arguments) if arguments is not None else []
+                index = _eval_constant(args[0], source, {}) if args else None
+                values = list_values[receiver]
+                status = values[index] if isinstance(index, int) and 0 <= index < len(values) else (
+                    "tainted" if "tainted" in values else "unknown"
+                )
+                if status == "tainted" or unsanitized_identifiers(right) & tainted:
+                    tainted.add(left)
+                elif status == "safe" and not conditional:
+                    tainted.discard(left)
+            elif unsanitized_identifiers(right) & tainted:
                 tainted.add(left)
             elif not conditional:
                 tainted.discard(left)
