@@ -140,6 +140,9 @@ class GoTemplateHtmlRequestRuleTests(unittest.TestCase):
     def test_url_header_and_cookie_sources_are_reported(self):
         self._assert_function_reported("moreRequestSources")
 
+    def test_template_url_conversions(self):
+        self._assert_function_reported("urlConversions")
+
     def test_reported_at_medium_confidence(self):
         extras = [item["extra"] for item in self.payload["results"]]
         self.assertTrue(extras)
