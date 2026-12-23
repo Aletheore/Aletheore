@@ -1687,6 +1687,40 @@ def test_parse_npm_pins_extracts_real_name_for_nested_nonhoisted_dependency(tmp_
     assert not any("node_modules" in name for name, _, _ in pins)
 
 
+def test_parse_npm_pins_reads_package_lock_aliases_and_skips_git_and_file_sources(tmp_path):
+    from aletheore.vulnerabilities import _parse_npm_pins
+
+    (tmp_path / "package-lock.json").write_text(json.dumps({
+        "lockfileVersion": 3,
+        "packages": {
+            "": {"dependencies": {"old-lodash": "npm:lodash@4.17.20"}},
+            "node_modules/old-lodash": {
+                "name": "lodash",
+                "version": "4.17.20",
+                "resolved": "https://registry.npmjs.org/lodash/-/lodash-4.17.20.tgz",
+            },
+            "node_modules/@acme/fork": {
+                "version": "1.0.0",
+                "resolved": "git+ssh://git@github.com/acme/fork.git#0123abc",
+            },
+            "node_modules/local": {"version": "2.0.0", "resolved": "file:local-2.0.0.tgz"},
+        },
+    }))
+    assert _parse_npm_pins(tmp_path) == [("lodash", "4.17.20", "npm")]
+
+    (tmp_path / "package-lock.json").write_text(json.dumps({
+        "lockfileVersion": 1,
+        "dependencies": {
+            "old-core": {"version": "npm:@babel/core@7.20.0"},
+            "fork": {
+                "version": "git+ssh://git@github.com/acme/fork.git#0123abc",
+                "dependencies": {"minimist": {"version": "1.2.5"}},
+            },
+        },
+    }))
+    assert _parse_npm_pins(tmp_path) == [("@babel/core", "7.20.0", "npm"), ("minimist", "1.2.5", "npm")]
+
+
 def test_parse_npm_pins_reads_legacy_lockfile_version_1_tree(tmp_path):
     from aletheore.vulnerabilities import _parse_npm_pins
 

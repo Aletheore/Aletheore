@@ -5,6 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Fixed: the vulnerability check reads an aliased npm package in `package-lock.json` (`"old": "npm:lodash@4.17.20"`) under its real name, as it already did for pnpm and Yarn. Git and local-file packages in that file are no longer looked up on npm.
 - Added: the vulnerability check reads PEP 735 `[dependency-groups]` from `pyproject.toml`, the table `uv add --dev` writes, and uv's older `[tool.uv] dev-dependencies` list ([#2021](https://github.com/Aletheore/Aletheore/issues/2021)).
 - Added: the vulnerability check reads `renv.lock`, so R projects are checked on their pinned CRAN packages. GitHub, local, Bioconductor and other non-CRAN sources are skipped ([#1978](https://github.com/Aletheore/Aletheore/issues/1978)).
 - Added: a static analysis rule for Kotlin `ObjectInputStream` reading a Ktor or Spring request body or upload (`kotlin-object-input-stream-untrusted`, [#1922](https://github.com/Aletheore/Aletheore/issues/1922)).
