@@ -5,6 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Added: a native Python AST check for parser error handlers that omit `RecursionError`; bounded JSON/YAML/TOML parse calls with parse-error-only handlers produce a low-confidence reliability hint, while recursion-aware and broad-handler controls stay quiet. Same-rule Semgrep results merge into the native finding.
 - Fixed: Terraform reference scanning stops reopening and reparsing later files once the edge budget is exceeded, and reports the truncation in its result.
 - Improved: Non-git code location searches scan each source file once for all query identifiers, while retaining streamed reads and the deadline budget.
 - Added: Aletheore's native Python and JavaScript/TypeScript archive-extraction checks find manually written ZIP/TAR member paths that reach writes without resolved-root containment, and leave standard safe extraction APIs and resolved-root controls quiet.
