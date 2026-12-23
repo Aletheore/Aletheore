@@ -239,6 +239,35 @@ func unpack(reader *zip.Reader, destination string) error {
     assert result["findings"] == []
 
 
+def test_go_platform_separator_rejection_guard_keeps_archive_write_quiet(tmp_path):
+    (tmp_path / "extract.go").write_text('''
+package extract
+
+import (
+    "archive/zip"
+    "os"
+    "path/filepath"
+    "strings"
+)
+
+func unpack(reader *zip.Reader, destination string) error {
+    for _, entry := range reader.File {
+        target := filepath.Join(destination, entry.Name)
+        rel, err := filepath.Rel(destination, target)
+        if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) { return err }
+        output, err := os.Create(target)
+        if err != nil { return err }
+        output.Close()
+    }
+    return nil
+}
+''', encoding="utf-8")
+
+    result = check_archive_slip(tmp_path)
+
+    assert result["findings"] == []
+
+
 def test_manual_java_archive_member_write_is_reported(tmp_path):
     (tmp_path / "Extract.java").write_text('''
 import java.io.File;
