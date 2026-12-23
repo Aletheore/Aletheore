@@ -111,3 +111,26 @@ def test_native_unbounded_read_scanner_covers_go_java_and_javascript_with_bounde
         ("Reader.java", 6),
         ("reader.ts", 2),
     }
+    javascript_finding = next(item for item in result["findings"] if item["path"] == "reader.ts")
+    assert javascript_finding["rule_id"] == "unbounded-whole-file-read"
+    assert javascript_finding["cwe"] == ["CWE-789"]
+
+
+def test_native_javascript_read_corroborates_the_existing_semgrep_rule_without_a_duplicate():
+    from aletheore.static_analysis import _deduplicate_native_rule_candidates
+
+    native = {
+        "tool": "aletheore_unbounded_read", "rule_id": "unbounded-whole-file-read",
+        "path": "reader.ts", "line": 2, "category": "correctness", "confidence": "LOW",
+    }
+    semgrep = {
+        "tool": "semgrep", "rule_id": "unbounded-whole-file-read",
+        "path": "reader.ts", "line": 2, "category": "correctness", "confidence": "LOW",
+    }
+
+    finding, = _deduplicate_native_rule_candidates([semgrep, native])
+
+    assert finding["tool"] == "aletheore_unbounded_read"
+    assert finding["corroborating_evidence"] == [
+        {"tool": "semgrep", "rule_id": "unbounded-whole-file-read", "confidence": "LOW"}
+    ]
