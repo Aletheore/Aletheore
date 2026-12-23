@@ -5,6 +5,8 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Fixed: Terraform reference scanning stops reopening and reparsing later files once the edge budget is exceeded, and reports the truncation in its result.
+
 - Added: Aletheore's native Python graph taint follows request-derived values across resolved helper calls into response-header setters and mapping assignments, including `response.headers.set/add/append`, `response` or `resp` `set_header/add_header`, and `response.headers["X"] = value` or `response["X"] = value`. Complete literal CR/LF removal chains stay quiet, and response-header findings carry CWE-113 while logger findings retain CWE-117.
 
 - Added: Aletheore's native C/C++ graph taint follows external input across resolved helper calls into `syslog`, `fprintf(stderr, ...)`, and `fputs(..., stderr)`, plus `%s` substitutions in literal CGI response-header blocks before the header/body delimiter. Ordinary stdout and body-only values are excluded. Findings map to CLI header/log injection paths as low-confidence CWE-117/CWE-113 candidates. Direct C++ `std::regex_replace` removal of both CR/LF and C `strcspn` truncation with a NUL terminator are recognized, including resolved one-argument helpers with one proven sanitized return; conditional-only cleanup, later writes, and deeper wrapper chains remain unproven.
