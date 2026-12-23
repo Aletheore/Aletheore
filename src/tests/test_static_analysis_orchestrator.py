@@ -1502,3 +1502,38 @@ def test_native_subprocess_encoding_scanner_runs_in_main_static_analysis(tmp_pat
     assert "subprocess_encoding" in result["tools_run"]
     assert finding["tool"] == "aletheore_subprocess_encoding"
     assert finding["line"] == 2
+
+
+
+def test_native_mutable_default_and_semgrep_same_rule_merge_at_the_definition():
+    native = {
+        "tool": "aletheore_mutable_default", "rule_id": "python-mutable-default",
+        "path": "worker.py", "line": 5, "category": "correctness", "confidence": "MEDIUM",
+    }
+    semgrep = {
+        "tool": "semgrep", "rule_id": "python-mutable-default",
+        "path": "worker.py", "line": 5, "category": "correctness", "confidence": "MEDIUM",
+    }
+
+    for candidates in ([semgrep, native], [native, semgrep]):
+        finding, = _deduplicate_graph_candidates(candidates)
+
+        assert finding["tool"] == "aletheore_mutable_default"
+        assert finding["corroborating_evidence"][0]["tool"] == "semgrep"
+
+
+def test_native_mutable_default_scanner_runs_in_main_static_analysis(tmp_path, monkeypatch):
+    from aletheore.static_analysis.mutable_default_scanner import check_mutable_defaults
+
+    (tmp_path / "worker.py").write_text(
+        "def f(values=[]):" + chr(10) + "    return values" + chr(10), encoding="utf-8"
+    )
+    monkeypatch.setattr(static_analysis_module, "_SCANNERS", (("mutable_defaults", check_mutable_defaults),))
+    monkeypatch.setattr(static_analysis_module, "_OPTIONAL_SCANNERS", ())
+
+    result = static_analysis_module.check_static_analysis(tmp_path)
+
+    finding, = result["findings"]
+    assert "mutable_defaults" in result["tools_run"]
+    assert finding["tool"] == "aletheore_mutable_default"
+    assert finding["line"] == 1
