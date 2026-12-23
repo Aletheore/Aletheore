@@ -711,10 +711,16 @@ def _helper_returns_safe_literal_list_value(
             if receiver not in lists or not args:
                 return False
             if method_name == "add":
-                if len(args) != 1:
-                    # add(index, item) inserts at a position this model does not track.
+                if len(args) == 1:
+                    insertion_index = len(lists[receiver])
+                    arg = args[0]
+                elif len(args) == 2:
+                    insertion_index = _eval_constant(args[0], source, {})
+                    if not isinstance(insertion_index, int) or not 0 <= insertion_index <= len(lists[receiver]):
+                        return False
+                    arg = args[1]
+                else:
                     return False
-                arg = args[0]
                 tainted_names = {name for name, status in values.items() if status == "tainted"}
                 if _is_tainted_expression(arg, tainted_names, source, False):
                     status = "tainted"
@@ -722,7 +728,7 @@ def _helper_returns_safe_literal_list_value(
                     status = "safe"
                 else:
                     status = values.get(_identifier(arg) or "", "unknown")
-                lists[receiver].append(status)
+                lists[receiver].insert(insertion_index, status)
             else:
                 index = _eval_constant(args[0], source, {})
                 if not isinstance(index, int) or not 0 <= index < len(lists[receiver]):
