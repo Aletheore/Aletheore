@@ -9,3 +9,5 @@ $settings = new \OneLogin\Saml2\Settings([
     'strict' => true, // ok: php-saml-strict-validation-disabled
 ]);
 new \OneLogin\Saml2\Auth($settings);
+
+new OneLogin\Saml2\Settings(['strict' => true]); // ok: php-saml-strict-validation-disabled
