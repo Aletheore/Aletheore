@@ -41,6 +41,27 @@ _AUTH_DEPENDENCY = re.compile(
     r"authenticate(?:_user)?|verify_(?:token|jwt))\b",
     re.IGNORECASE,
 )
+_AUTH_NON_CODE = re.compile(
+    r"""(?P<raw>(?:r|R)\#{0,16}\".*?\"\#{0,16})|
+    (?P<triple>\"\"\".*?\"\"\"|'''.*?''')|
+    (?P<quoted>@\"(?:\"\"|[^\"])*\"|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|
+    (?P<block>/\*.*?\*/|<!--.*?-->)|
+    (?P<line>//[^\r\n]*|\#(?!\[)[^\r\n]*)""",
+    re.DOTALL | re.VERBOSE,
+)
+
+
+def _code_only(text: str) -> str:
+    """Mask comments and string literals before looking for auth signals.
+
+    A comment such as ``// authenticate(request)`` or a log string containing
+    ``require_auth`` is not an authorization check. Preserve line boundaries
+    so callers can still use source locations from the original text.
+    """
+    return _AUTH_NON_CODE.sub(
+        lambda match: "".join("\n" if char in "\r\n" else " " for char in match.group()),
+        text,
+    )
 
 
 def check_webhook_signatures(repo_path: Path, endpoints: list[dict]) -> dict:
@@ -130,7 +151,8 @@ def check_route_auth_siblings(repo_path: Path, endpoints: list[dict]) -> dict:
             if reason not in skipped and len(skipped) < 100:
                 skipped.append(reason)
         else:
-            state = bool(_AUTH_SIGNAL.search(body))
+            code = _code_only(body)
+            state = bool(_AUTH_SIGNAL.search(code))
             declaration = _handler_declaration(language, text, endpoint.get("handler"))
             if declaration and _AUTH_DEPENDENCY.search(declaration):
                 state = True

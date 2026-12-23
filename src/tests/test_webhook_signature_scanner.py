@@ -155,6 +155,30 @@ def test_fastapi_auth_dependency_in_handler_signature_is_scoped_to_that_handler(
     assert result["tools_skipped"] == []
 
 
+def test_route_auth_hints_ignore_comments_and_string_literals(tmp_path):
+    path = "routes.py"
+    (tmp_path / path).write_text(
+        "def protected_route(request):\n    authenticate(request)\n    return 'ok'\n"
+        "def open_route(request):\n"
+        "    # authenticate(request) is documented here, but never called\n"
+        "    message = 'require_auth(request)'\n"
+        "    return message\n"
+    )
+    endpoints = [
+        {"method": "GET", "path": "/protected", "file": path,
+         "framework": "flask", "handler": "protected_route"},
+        {"method": "GET", "path": "/open", "file": path,
+         "framework": "flask", "handler": "open_route"},
+    ]
+
+    result = check_route_auth_siblings(tmp_path, endpoints)
+
+    assert [finding["path"] for finding in result["findings"]] == [path]
+    assert result["findings"][0]["message"].endswith(
+        "has no recognized authentication signal while a sibling route in this file does."
+    )
+
+
 _IDOR_HANDLERS = [
     ("python", ".py", 'def get_user(request):\n user_id = request.path_params.get("user_id")\n user = User.objects.get(pk=user_id)\n return user\n', "get_user"),
     ("javascript", ".js", 'function getUser(req) { const userId = req.params.user_id; return users.findById(userId); }', "getUser"),

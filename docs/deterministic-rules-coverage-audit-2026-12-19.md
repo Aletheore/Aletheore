@@ -5423,3 +5423,14 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   `usleep()` and `time_nanosleep()` to delay recognition; the existing PHP
   fixture verifies the delayed loop stays quiet while no-delay loops still
   alert. The full deterministic catalog fixture run passed (**1 passed**).
+
+### Ignore comments and strings in route-auth hints (2026-12-23)
+
+- The route authorization sibling heuristic searched raw handler text. A
+  comment or string containing `authenticate`/`require_auth` could therefore
+  hide an unprotected route. It now masks comments and quoted literals while
+  preserving line boundaries before evaluating auth signals.
+- Added a route regression with a genuinely protected sibling and an open
+  handler whose only auth-like text is in a comment and string. The full
+  webhook/signature/route-auth/IDOR suite passed (**10 passed**); Ruff and
+  `git diff --check` passed.
