@@ -7961,7 +7961,7 @@ def test_c_cpp_graph_follows_external_input_to_cgi_header_and_cli_dataflow(
         '#include <stdlib.h>\nvoid emit_header(const char *); '
         f'int main() {{ emit_header({source}); return 0; }}\n',
         '#include <stdio.h>\nvoid emit_header(const char *value) { '
-        'printf("X-User: %s\\r\\\n\\r\\\n", value); }\n',
+        'printf("X-User: %s\\r\\n\\r\\n", value); }\n',
     )
 
     result = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
@@ -7981,7 +7981,7 @@ def test_c_cpp_graph_keeps_body_value_out_of_header_injection_category(tmp_path)
         '#include <stdlib.h>\nvoid emit_body(const char *); '
         'int main() { emit_body(getenv("QUERY_STRING")); return 0; }\n',
         '#include <stdio.h>\nvoid emit_body(const char *value) { '
-        'printf("Content-Type: text/plain\\r\\\n\\r\\\n%s", value); }\n',
+        'printf("Content-Type: text/plain\\r\\n\\r\\n%s", value); }\n',
     )
 
     findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
