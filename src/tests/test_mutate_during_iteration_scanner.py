@@ -106,3 +106,27 @@ def test_native_mutation_scanner_runs_in_main_static_analysis(tmp_path, monkeypa
     assert "mutate_during_iteration" in result["tools_run"]
     assert finding["tool"] == "aletheore_mutate_during_iteration"
 
+
+def test_native_mutation_scanner_reuses_cached_unchanged_file_results(tmp_path, monkeypatch):
+    import aletheore.static_analysis.mutate_during_iteration_scanner as scanner
+
+    (tmp_path / ".aletheore").mkdir()
+    (tmp_path / "worker.py").write_text(
+        "def f(values):\n    for value in values:\n        values.add(value)\n",
+        encoding="utf-8",
+    )
+    original = scanner._analyze
+    analyzed = []
+
+    def count_analyze(path, relative):
+        analyzed.append(relative)
+        return original(path, relative)
+
+    monkeypatch.setattr(scanner, "_analyze", count_analyze)
+
+    first = scanner.check_mutate_during_iteration(tmp_path)
+    second = scanner.check_mutate_during_iteration(tmp_path)
+
+    assert first["findings"] == second["findings"]
+    assert analyzed == ["worker.py"]
+
