@@ -579,6 +579,8 @@
     "gsub",
     "strcspn",
     "Ctxt",
-    "reparsing"
+    "reparsing",
+    "posixpath",
+    "normpath"
   ]
 }
