@@ -5042,6 +5042,28 @@ def test_ruby_native_graph_finds_header_and_logger_flows_but_respects_controls(t
     assert all(item["confidence"] == "LOW" and item["hint"] for item in candidates)
 
 
+@pytest.mark.parametrize("sanitize,expected", [(False, True), (True, False)])
+def test_ruby_native_graph_follows_request_data_to_cross_file_logger(tmp_path, sanitize, expected):
+    value = 'value.delete("\\r\\n")' if sanitize else "value"
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler\n    Helper.write(params[:message])\n  end\nend\n',
+        f'class Helper\n  def self.write(value)\n    logger.error({value})\n  end\nend\n',
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/log"}],
+    )
+
+    assert skipped == []
+    candidates = [item for item in findings if item["rule_id"] == "ruby-graph-header-log-injection"]
+    assert bool(candidates) is expected
+    if expected:
+        assert candidates[0]["flow_hops"]
+        assert candidates[0]["flow_source"]["file"] == "controller.rb"
+
+
 def test_ruby_graph_taint_follows_route_parameter_to_cross_file_html_safe(tmp_path):
     repo = _ruby_repo(
         tmp_path,
