@@ -5110,3 +5110,12 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   the end, so the regression proves scanning continues through the full file.
   The error-handling suite passed (**40 passed**); Ruff and
   `git diff --check` passed.
+
+### Remove endpoint-client source byte budget (2026-12-23)
+
+- Cross-service route impact mapping skipped source files above 512,000 bytes.
+  Removed the per-file byte cap while retaining the 4,000-file, 500-route, and
+  1,000-impact limits.
+- Added a >600,000-byte Python client with the literal route call at the end;
+  the endpoint-client suite passed (**20 passed**); Ruff and `git diff --check`
+  passed.
