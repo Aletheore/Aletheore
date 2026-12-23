@@ -33,6 +33,7 @@ from aletheore.static_analysis.graph_taint_flow import (
     Binding, ClassModel, Flow, LanguageAdapter, Step, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx,
 )
 from aletheore.static_analysis.graph_taint_models import (
+    is_framework_handler_parameter_source,
     is_html_sanitizer,
     is_numeric_sanitizer,
     is_path_sanitizer,
@@ -128,12 +129,18 @@ def _js_framework_parameter_sources(
         if handler.rsplit(".", 1)[-1] != function.name.rsplit(".", 1)[-1]:
             continue
         for parameter in parameters.named_children:
-            name = parameter.child_by_field_name("pattern") or parameter.child_by_field_name("name")
+            name = parameter if parameter.type == "identifier" else (
+                parameter.child_by_field_name("pattern") or parameter.child_by_field_name("name")
+            )
             if name is None and parameter.named_children:
                 name = parameter.named_children[0]
             if name is None or name.type != "identifier":
                 continue
-            if request_source_text("javascript", _text(function.source, parameter), framework):
+            parameter_text = _text(function.source, parameter)
+            if (
+                request_source_text("javascript", parameter_text, framework)
+                or is_framework_handler_parameter_source("javascript", parameter_text, framework)
+            ):
                 sources.add(_text(function.source, name))
                 lines.append(parameter.start_point[0] + 1)
     return sources, lines

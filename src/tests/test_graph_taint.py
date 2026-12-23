@@ -851,6 +851,49 @@ def test_javascript_graph_taint_follows_request_input_to_cross_file_dynamic_sql(
     assert finding["path"] == "db.js" and finding["line"] == 1
 
 
+@pytest.mark.parametrize(
+    ("framework", "request_name"),
+    [("express", "req"), ("fastify", "request"), ("koa", "ctx"), ("hono", "c")],
+)
+def test_javascript_graph_taint_seeds_framework_request_object_before_helper_call(tmp_path, framework, request_name):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { runQuery } = require("./db");\n'
+        f'function handler({request_name}, res, next) {{ runQuery({request_name}); }}\n',
+        'function runQuery(request) { db.execute("SELECT * FROM items WHERE id=" + request.query.id); }\n'
+        'module.exports = { runQuery };\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/items", "framework": framework}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "javascript-graph-cross-file-sql-injection"
+    assert finding["flow_source"]["file"] == "app.js"
+    assert finding["path"] == "db.js"
+
+
+def test_javascript_graph_taint_does_not_seed_express_response_parameter(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { runQuery } = require("./db");\n'
+        'function handler(req, res, next) { runQuery(res); }\n',
+        'function runQuery(response) { db.execute("SELECT * FROM items WHERE id=" + response.query.id); }\n'
+        'module.exports = { runQuery };\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/items", "framework": "express"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
 def test_javascript_graph_taint_follows_helper_return_to_route_local_sql_sink(tmp_path):
     repo = _js_repo(
         tmp_path, ".js",

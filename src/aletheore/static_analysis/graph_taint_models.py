@@ -65,6 +65,15 @@ def is_framework_handler_parameter_source(language: str, text: str, framework: s
     """
     language_key = _language_key(language)
     framework_key = framework.casefold().replace("-", "_")
+    if language_key == "javascript":
+        request_names = {
+            "express": {"req", "request"},
+            "fastify": {"req", "request"},
+            "koa": {"ctx", "context"},
+            "hono": {"c", "ctx", "context"},
+        }.get(framework_key, set())
+        match = re.match(r"^\s*(?:\.\.\.)?([A-Za-z_$][\w$]*)\b", text)
+        return bool(match and match.group(1) in request_names)
     if language_key != "python":
         return False
     if framework_key == "django":
