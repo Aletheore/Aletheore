@@ -1701,9 +1701,9 @@ def _healthcheck(repo_path: str, base_url: str, as_json: bool = False) -> int:
     else:
         print(f"\n{healthy} of {checked} endpoint(s) healthy (2xx or 3xx).")
         if unhealthy:
-            print(f"{len(unhealthy)} responded with an error status (4xx or 5xx).")
+            print(f"{unhealthy} responded with an error status (4xx or 5xx).")
         if unreachable:
-            print(f"{len(unreachable)} unreachable (no HTTP response).")
+            print(f"{unreachable} unreachable (no HTTP response).")
     if not checked:
         return 0
     return 0 if healthy == checked else 1
