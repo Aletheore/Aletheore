@@ -365,3 +365,53 @@ test("explainSymbol falls back to unscoped symbol on miss and turns no_index int
     editor.document.getWordRangeAtPosition = origWordRange;
   }
 });
+
+test("showFacts wraps CLI facts --json in progress indicator and handles unscanned repos", async () => {
+  start();
+  const run = calls.commands["aletheore.showFacts"];
+  assert.ok(run, "the showFacts command is registered");
+
+  await run();
+  assert.deepEqual(calls.cli, []);
+  assert.match(calls.information.join("\n"), /No Aletheore scan for this repository yet/);
+
+  calls.information.length = 0;
+  calls.output.length = 0;
+  const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), "aletheore-facts-test-"));
+  const origRunJson = cliStub.runJson;
+  const origUri = editor.document.uri;
+  const origFolder = windowState.folder;
+  try {
+    fs.mkdirSync(path.join(tmpRepo, ".aletheore"));
+    fs.writeFileSync(path.join(tmpRepo, ".aletheore", "air.json"), "{}");
+    windowState.folder = { uri: { fsPath: tmpRepo, scheme: "file" }, name: "tmp", index: 0 };
+    editor.document.uri = { fsPath: path.join(tmpRepo, "src", "app.py"), scheme: "file" };
+    cliStub.runJson = async <T>(_executable: unknown, args: string[], options: { cwd: string }): Promise<T> => {
+      calls.cli.push({ args, cwd: options.cwd });
+      return [
+        {
+          file: "src/app.py",
+          qualified_name: "main",
+          start_line: 1,
+          end_line: 4,
+          signature: "def main() -> int",
+          calls: [{ line: 2, callee_text: "run", args_text: "", confidence: "resolved" }],
+        },
+      ] as T;
+    };
+
+    await run();
+
+    assert.deepEqual(calls.progress, [{ location: 10, title: "Aletheore: loading function facts for src/app.py" }]);
+    assert.deepEqual(calls.cli, [{ args: ["facts", "src/app.py", "--json"], cwd: tmpRepo }]);
+    const text = calls.output.join("\n");
+    assert.match(text, /— Function facts \(src\/app\.py\)/);
+    assert.match(text, /main \(src\/app\.py:1-4\)/);
+    assert.match(text, /L2: run\(\) \[resolved\]/);
+  } finally {
+    cliStub.runJson = origRunJson;
+    editor.document.uri = origUri;
+    windowState.folder = origFolder;
+    fs.rmSync(tmpRepo, { recursive: true, force: true });
+  }
+});

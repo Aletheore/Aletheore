@@ -91,6 +91,23 @@ export function activate(context: vscode.ExtensionContext): void {
     show('Tests', model.formatTestsFor(payload));
   });
 
+  register('aletheore.showFacts', async (target) => {
+    if (!hasScan(target.repoPath)) {
+      throw new NoScanError();
+    }
+    const executable = executableFor(target);
+    const payload = await vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Window,
+        title: `Aletheore: loading function facts for ${target.relPath}`,
+      },
+      () => runJson<model.FunctionFactItem[]>(executable, ['facts', target.relPath, '--json'], {
+        cwd: target.repoPath,
+      }),
+    );
+    show(`Function facts (${target.relPath})`, model.formatFacts(payload));
+  });
+
   register('aletheore.showCallers', (target) => showCalls(target, 'callers'));
   register('aletheore.showCallees', (target) => showCalls(target, 'callees'));
   register('aletheore.explainSymbol', (target) => explainSymbol(target));
