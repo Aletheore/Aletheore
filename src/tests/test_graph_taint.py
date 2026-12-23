@@ -942,6 +942,7 @@ def test_javascript_graph_taint_seeds_nest_query_parameter_to_cross_file_sql(tmp
     ("sink", "expected"),
     [
         ("logger.warn(value)", True),
+        ("console.error(value)", True),
         ("logger.render(value)", False),
         ("response.setHeader('X-Name', value)", True),
         ("response.headers.set('X-Name', value)", True),
@@ -969,7 +970,7 @@ def test_javascript_native_graph_tracks_cross_file_header_log_flows(tmp_path, si
     ]
     assert bool(candidates) is (expected and expect_flow)
     if expected and expect_flow:
-        assert candidates[0]["cwe"] == (["CWE-117"] if sink.startswith("logger.") else ["CWE-113"])
+        assert candidates[0]["cwe"] == (["CWE-117"] if sink.startswith(("logger.", "console.")) else ["CWE-113"])
         assert candidates[0]["flow_source"]["file"] == "app.js"
         assert candidates[0]["flow_hops"]
 

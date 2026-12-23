@@ -270,7 +270,7 @@ def _js_header_log_sink(function: _Function, call, tainted: set[str]) -> str | N
     method = method.casefold()
     receiver = _text(function.source, receiver_node).replace(" ", "").casefold()
     args = _js_arguments(call, function.source)
-    if method in _JS_LOG_METHODS and re.search(r"(?:^|\\.)(?:log|logger|logging)$", receiver):
+    if method in _JS_LOG_METHODS and re.search(r"(?:^|\\.)(?:console|log|logger|logging)$", receiver):
         return "log" if any(
             not _js_header_log_sanitized(value, function.source)
             and (_js_is_source(value, function.source) or _contains_identifier(value, function.source, tainted))
