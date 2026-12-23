@@ -202,3 +202,21 @@ def test_translation_scan_finds_lookup_across_stream_chunk_boundary(tmp_path):
     assert len(findings) == 1
     assert findings[0]["path"] == "app.js"
     assert findings[0]["line"] == 1
+
+
+def test_invalid_utf8_discards_partial_lookups_from_that_file(tmp_path):
+    locales = tmp_path / "locales"
+    locales.mkdir()
+    (locales / "en.json").write_text('{"partial.key":"Present"}', encoding="utf-8")
+    (locales / "fr.json").write_text("{}", encoding="utf-8")
+    source = tmp_path / "app.py"
+    source.write_bytes(
+        b'title = gettext("partial.key")\n'
+        + b"#" + b"x" * (64 * 1024) + b"\n"
+        + bytes([0xFF])
+    )
+
+    result = check_internationalization(tmp_path)
+
+    assert result["findings"] == []
+    assert any("app.py: could not read UTF-8 text" in reason for reason in result["tools_skipped"])

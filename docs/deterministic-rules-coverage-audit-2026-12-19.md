@@ -5744,3 +5744,10 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 - YAML stream event budgets now validate from byte zero before the parser
   rewinds and loads. A stream already positioned at EOF can no longer bypass
   the alias-count check. The safe-YAML suite passed (**13 tests**).
+- Empty and partially dynamic `@WebServlet` pattern lists now remain
+  unresolved instead of claiming a resolved `/` route. Servlet endpoints also
+  retain class-qualified handler identity for graph entry-point matching.
+- Internationalization lookup results now commit per file only after the
+  complete streamed source decodes. A late UTF-8 error discards earlier lookup
+  matches from that file and reports the file as skipped; regression and
+  focused endpoint/internationalization suites pass (**30 tests**).

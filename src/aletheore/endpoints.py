@@ -3573,8 +3573,10 @@ def _extract_servlet_routes(root: Node, source: bytes, rel_path: str) -> list[di
                     paths = _spring_literal_strings(raw_paths, source)
                 elif positional:
                     paths = _spring_literal_strings(positional[0], source)
-            unresolved = paths is None
+            unresolved = paths is None or not paths
             paths = paths or ["/"]
+            class_name_node = cls.child_by_field_name("name")
+            class_name = source[class_name_node.start_byte:class_name_node.end_byte].decode(errors="replace") if class_name_node is not None else ""
             class_body = next((child for child in cls.named_children if child.type == "class_body"), None)
             if class_body is None:
                 continue
@@ -3588,8 +3590,10 @@ def _extract_servlet_routes(root: Node, source: bytes, rel_path: str) -> list[di
                     continue
                 for path in paths:
                     entries.append({"method": method, "path": path, "framework": "servlet", "file": rel_path,
-                                    "line": ann.start_point[0] + 1, "handler": handler, "unresolved": unresolved,
-                                    "note": "@WebServlet path is not a string literal" if unresolved else None})
+                                    "line": ann.start_point[0] + 1, "handler": handler,
+                                    "qualified_handler": f"{class_name}.{handler}" if class_name else handler,
+                                    "unresolved": unresolved,
+                                    "note": "@WebServlet path is empty or not a string literal" if unresolved else None})
     return entries
 
 

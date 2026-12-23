@@ -40,3 +40,17 @@ def test_dynamic_web_servlet_path_is_visible_as_unresolved(tmp_path):
 class Dynamic extends HttpServlet { void doPost() {} }
 '''
     assert _servlets(tmp_path, code) == [("POST", "/", "doPost", True)]
+
+
+def test_empty_web_servlet_patterns_are_not_reported_as_a_resolved_root_route(tmp_path):
+    code = '''@WebServlet(urlPatterns = {})
+class Empty extends HttpServlet { void doGet() {} }
+'''
+    assert _servlets(tmp_path, code) == [("GET", "/", "doGet", True)]
+
+
+def test_mixed_literal_and_dynamic_web_servlet_patterns_remain_unresolved(tmp_path):
+    code = '''@WebServlet(urlPatterns = {"/literal", PATH})
+class Mixed extends HttpServlet { void doGet() {} }
+'''
+    assert _servlets(tmp_path, code) == [("GET", "/", "doGet", True)]

@@ -271,11 +271,15 @@ def check_internationalization(repo_path: Path) -> dict:
         if language is None:
             continue
         patterns = _LOOKUP_PATTERNS.get(language, ())
+        file_usages: dict[str, list[tuple[str, int]]] = {}
         try:
             for key, line_number in _source_lookups(path, patterns):
-                usages.setdefault(key, []).append((relative, line_number))
+                file_usages.setdefault(key, []).append((relative, line_number))
         except (OSError, UnicodeDecodeError):
             tools_skipped.append(f"{relative}: could not read UTF-8 text")
+        else:
+            for key, locations in file_usages.items():
+                usages.setdefault(key, []).extend(locations)
 
     findings = []
     if catalogs:
