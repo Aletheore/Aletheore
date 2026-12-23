@@ -101,8 +101,8 @@ KNOWN_SOURCE_EXTENSIONS_WITHOUT_GRAMMAR = {
 
 
 
-def _read_bytes_bounded(path: Path, limit: int | None = None) -> bytes:
-    """Read source with a per-file budget, including files that grow mid-read."""
+def _read_source_bytes(path: Path, limit: int | None = None) -> bytes:
+    """Read complete source, or enforce an explicit format-specific limit."""
     return read_source_bytes(path, limit)
 
 
@@ -1613,7 +1613,7 @@ def _rust_test_target_dir(from_file: Path, rest: list[str]) -> Path | None:
     wanted = re.compile(rf"\bmod\s+{re.escape(rest[0])}\s*;")
     as_module = re.compile(rf"\bmod\s+{re.escape(from_file.stem)}\s*;")
     try:
-        own = rust_resolve.clean_source(_read_bytes_bounded(from_file).decode("utf-8", errors="ignore"))
+        own = rust_resolve.clean_source(_read_source_bytes(from_file).decode("utf-8", errors="ignore"))
     except OSError:
         own = ""
     if wanted.search(own):
@@ -1626,7 +1626,7 @@ def _rust_test_target_dir(from_file: Path, rest: list[str]) -> Path | None:
         if sibling == from_file:
             continue
         try:
-            text = rust_resolve.clean_source(_read_bytes_bounded(sibling).decode("utf-8", errors="ignore"))
+            text = rust_resolve.clean_source(_read_source_bytes(sibling).decode("utf-8", errors="ignore"))
         except OSError:
             continue
         # in a directory of independent test crates, only the root that declares both the module being named and
@@ -2238,7 +2238,7 @@ def _kotlin_class_file(root: Path, segments: list[str]) -> Path | None:
     )
     for candidate in sorted(directory.glob("*.kt")) + sorted(directory.glob("*.kts")):
         try:
-            if needle.search(_read_bytes_bounded(candidate).decode("utf-8", errors="ignore")):
+            if needle.search(_read_source_bytes(candidate).decode("utf-8", errors="ignore")):
                 return candidate
         except OSError:
             continue
@@ -4217,7 +4217,7 @@ def _parse_project_xml(path: Path) -> ET.Element:
     "parsing untrusted XML" warning is suppressed only at the parse itself, after those checks.
     """
     try:
-        data = _read_bytes_bounded(path, _PROJECT_XML_MAX_BYTES)
+        data = _read_source_bytes(path, _PROJECT_XML_MAX_BYTES)
     except FileTooLargeError as exc:
         raise ValueError("project file is too large") from exc
     head = data.lower()
@@ -5497,12 +5497,12 @@ def _resolve_js_import(
 
 
 def _package_json_main(directory: Path) -> Path | None:
-    """The file named by `main` in `directory/package.json`, or None (missing, unreadable, huge, not a string)."""
+    """The file named by `main` in `directory/package.json`, or None if unavailable or invalid."""
     manifest = directory / "package.json"
     try:
-        if not manifest.is_file() or manifest.stat().st_size > 1_000_000:
+        if not manifest.is_file():
             return None
-        data = json.loads(read_source_bytes(manifest, 1_000_000).decode("utf-8", errors="ignore"))
+        data = json.loads(read_source_bytes(manifest).decode("utf-8", errors="ignore"))
     except (OSError, ValueError):
         return None
     main = data.get("main") if isinstance(data, dict) else None
@@ -5892,7 +5892,7 @@ def _csharp_blank_header_directives(source: bytes) -> bytes:
 
 def _read_and_parse(path: Path, parser: Parser, ts_language: Language) -> tuple[bytes, Tree]:
     parser.language = ts_language
-    source = _read_bytes_bounded(path)
+    source = _read_source_bytes(path)
 
     if path.suffix == ".cs":
         source = _csharp_blank_header_directives(source)
@@ -6506,7 +6506,7 @@ def _add_ruby_constant_edges(repo_path: Path, modules: list[dict]) -> None:
     for module in ruby_modules:
         file_path = repo_path / module["path"]
         try:
-            defs, refs, autoloads = _ruby_constant_facts(_read_bytes_bounded(file_path), parser)
+            defs, refs, autoloads = _ruby_constant_facts(_read_source_bytes(file_path), parser)
         except OSError:
             continue
         per_file[module["path"]] = (defs, refs)
@@ -6727,7 +6727,7 @@ def _add_swift_type_edges(repo_path: Path, modules: list[dict], swift_target_fil
             continue
         try:
             file_path = repo_path / rel
-            data = _read_bytes_bounded(file_path)
+            data = _read_source_bytes(file_path)
             tree_root = parser.parse(data).root_node
             facts[rel] = _swift_type_facts(tree_root, data)
             member_facts[rel] = _swift_member_facts(tree_root, data)
@@ -7101,7 +7101,7 @@ def _compute_resolution_signatures(
             if path.suffix != ".php":
                 continue
             try:
-                text = _read_bytes_bounded(path).decode("utf-8", errors="ignore")
+                text = _read_source_bytes(path).decode("utf-8", errors="ignore")
             except OSError:
                 continue
             if text.lstrip().startswith("<?hh"):
@@ -7118,7 +7118,7 @@ def _compute_resolution_signatures(
             if path.suffix not in (".kt", ".kts"):
                 continue
             try:
-                kotlin_digests[rel(path)] = hashlib.blake2b(_read_bytes_bounded(path), digest_size=8).hexdigest()
+                kotlin_digests[rel(path)] = hashlib.blake2b(_read_source_bytes(path), digest_size=8).hexdigest()
             except OSError:
                 continue
         extras["kotlin"] = kotlin_digests
@@ -7130,7 +7130,7 @@ def _compute_resolution_signatures(
             if path.suffix != ".swift":
                 continue
             try:
-                digests[rel(path)] = hashlib.blake2b(_read_bytes_bounded(path), digest_size=8).hexdigest()
+                digests[rel(path)] = hashlib.blake2b(_read_source_bytes(path), digest_size=8).hexdigest()
             except OSError:
                 continue
         extras["swift"] = digests
@@ -7229,7 +7229,7 @@ def build_module_graph(
         if path.suffix != ".java":
             continue
         try:
-            pre_source = _read_bytes_bounded(path)
+            pre_source = _read_source_bytes(path)
         except OSError as exc:
             # A per-file OSError here (permission denied, a race with the
             # file being removed mid-scan, or - the real, reported trigger -
@@ -7270,7 +7270,7 @@ def build_module_graph(
         if path.suffix not in (".kt", ".kts"):
             continue
         try:
-            pre_source = _read_bytes_bounded(path)
+            pre_source = _read_source_bytes(path)
         except OSError as exc:
             # Same reasoning as the Java pre-pass above.
             unparseable.append({"path": _rel(repo_path, path), "reason": _source_read_error_reason(exc)})
@@ -7305,7 +7305,7 @@ def build_module_graph(
         if path.suffix != ".cs":
             continue
         try:
-            pre_source = _csharp_blank_header_directives(_read_bytes_bounded(path))
+            pre_source = _csharp_blank_header_directives(_read_source_bytes(path))
         except OSError as exc:
             # Same reasoning as the Java pre-pass above. Not added to
             # csharp_source_paths below - _load_csharp_implicit_usings only
@@ -7400,7 +7400,7 @@ def build_module_graph(
                 # csharp_prefix_map/swift_target_files to resolve any of these
                 # four languages' imports with.
                 parser.language = ts_language
-                source = _read_bytes_bounded(path)
+                source = _read_source_bytes(path)
                 if path.suffix == ".cs":
                     source = _csharp_blank_header_directives(source)
                 tree = parser.parse(source)
@@ -7669,7 +7669,7 @@ def _add_kotlin_name_edges(repo_path: Path, modules: list[dict]) -> None:
         rel = module["path"]
         try:
             file_path = repo_path / rel
-            data = _read_bytes_bounded(file_path)
+            data = _read_source_bytes(file_path)
         except OSError:
             continue
         tree_root = parser.parse(data).root_node

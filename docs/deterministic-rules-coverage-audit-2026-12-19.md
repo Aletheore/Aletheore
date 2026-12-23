@@ -4931,3 +4931,23 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   (**963 passed**). Ruff and `git diff --check` passed. This checks explicit
   branch and parse-error cases; it does not prove every Go parser recovery or
   package-shadowing shape.
+
+### Remove the default source-file scan size cap (2026-12-23)
+
+- This supersedes the earlier 64 MiB source-reader cap recorded above.
+- The shared source reader now reads the complete file by default; callers that
+  need a format-specific bound can still pass an explicit byte limit. Core
+  source parsing, AST pattern search, Semgrep finding-source reads, and
+  repository config parsing no longer inherit a 64 MiB default cap. JavaScript
+  directory resolution also reads `package.json` manifests above its former
+  1 MB limit.
+- Pytest's global timeout remains disabled (`timeout = 0`); no new outer test
+  timeout was added. A unit test verifies the default reader performs an
+  unbounded read, and a package-resolution regression uses a manifest larger
+  than 1 MB. The source I/O, graph, AST-pattern, JavaScript resolution, and
+  config-detection suites passed (**219 passed**). The Semgrep scanner module
+  passed 77 cases, including its greater-than-1 MB
+  target test; two real parser-recovery cases initially hit environment
+  settings-path errors and then passed on a targeted rerun (**2 passed**,
+  296.05 seconds) with the CA bundle and temporary Semgrep paths configured.
+  Ruff and `git diff --check` passed. The whole parser/graph suite was not run.

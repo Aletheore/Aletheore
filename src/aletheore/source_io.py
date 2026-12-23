@@ -1,8 +1,10 @@
-"""Resource-bounded reads for source files in repository-controlled trees."""
+"""Shared reads for source files in repository-controlled trees."""
 
 from pathlib import Path
 
-MAX_SOURCE_FILE_BYTES = 64 * 1024 * 1024
+# Source files are scanned regardless of size. Callers can still pass an
+# explicit limit when an individual non-source format has its own contract.
+MAX_SOURCE_FILE_BYTES: int | None = None
 
 
 class FileTooLargeError(OSError):
@@ -10,9 +12,12 @@ class FileTooLargeError(OSError):
 
 
 def read_source_bytes(path: Path, limit: int | None = None) -> bytes:
-    """Read at most ``limit + 1`` bytes, catching growth after discovery/stat."""
+    """Read the complete file unless a caller explicitly supplies a limit."""
     if limit is None:
         limit = MAX_SOURCE_FILE_BYTES
+    if limit is None:
+        with path.open("rb") as source_file:
+            return source_file.read()
     if limit < 0:
         raise ValueError("source read limit must be non-negative")
     with path.open("rb") as source_file:
