@@ -3719,6 +3719,27 @@ def test_go_graph_taint_seeds_gin_context_passed_to_cross_file_helper(tmp_path):
     assert finding["path"] == "db/db.go"
 
 
+def test_go_graph_taint_seeds_net_http_request_passed_to_cross_file_helper(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import ("net/http"; "example.test/app/db")\n'
+        'func Handler(w http.ResponseWriter, r *http.Request) { db.Run(r) }\n',
+        'import "net/http"\n'
+        'func Run(request *http.Request) { conn.Query("SELECT * FROM items WHERE id=" + request.URL.Query().Get("id")) }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/items", "framework": "go_net_http"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "go-graph-cross-file-sql-injection"
+    assert finding["flow_source"]["file"] == "api.go"
+    assert finding["path"] == "db/db.go"
+
+
 def test_go_graph_taint_does_not_seed_net_http_response_writer(tmp_path):
     repo = _go_repo(
         tmp_path,
@@ -3730,7 +3751,7 @@ def test_go_graph_taint_does_not_seed_net_http_response_writer(tmp_path):
 
     findings, skipped = find_go_graph_sql_candidates(
         repo, build_call_graph(repo, ["go"]),
-        [{"file": "api.go", "handler": "Handler", "path": "/items", "framework": "net_http"}],
+        [{"file": "api.go", "handler": "Handler", "path": "/items", "framework": "go_net_http"}],
     )
 
     assert findings == []

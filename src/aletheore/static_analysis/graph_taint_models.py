@@ -78,6 +78,11 @@ def is_framework_handler_parameter_source(language: str, text: str, framework: s
         context_types = {
             "net_http": {"http.Request", "Request"},
             "net/http": {"http.Request", "Request"},
+            "go_net_http": {"http.Request", "Request"},
+            "chi": {"http.Request", "Request"},
+            "gorilla_mux": {"http.Request", "Request"},
+            "httprouter": {"http.Request", "Request"},
+            "go_zero": {"http.Request", "Request"},
             "gin": {"gin.Context", "Context"},
             "echo": {"echo.Context", "Context"},
             "fiber": {"fiber.Ctx", "Ctx"},
