@@ -101,3 +101,35 @@ def test_archive_slip_result_reports_that_it_ran(tmp_path):
 
     assert result["checked"] is True
     assert result["reason"] is None
+
+
+def test_manual_javascript_archive_member_write_is_reported(tmp_path):
+    (tmp_path / "extract.js").write_text('''
+for (const entry of archive.getEntries()) {
+  const target = path.join(destination, entry.entryName);
+  fs.createWriteStream(target);
+}
+''', encoding="utf-8")
+
+    result = check_archive_slip(tmp_path)
+
+    finding, = result["findings"]
+    assert finding["rule_id"] == "javascript-archive-member-path-traversal"
+    assert finding["cwe"] == ["CWE-22"]
+    assert finding["line"] == 3
+
+
+def test_resolved_javascript_archive_path_containment_stays_quiet(tmp_path):
+    (tmp_path / "extract.ts").write_text('''
+for (const entry of archive.getEntries()) {
+  const target = path.resolve(destination, entry.entryName);
+  const root = path.resolve(destination);
+  if (target !== root && target.startsWith(root + path.sep)) {
+    fs.writeFileSync(target, entry.data);
+  }
+}
+''', encoding="utf-8")
+
+    result = check_archive_slip(tmp_path)
+
+    assert result["findings"] == []
