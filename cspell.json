@@ -22,6 +22,7 @@
   "words": [
     "Alamofire",
     "clikt",
+    "IDOR",
     "cxxopts",
     "kotlinpoet",
     "nameof",
