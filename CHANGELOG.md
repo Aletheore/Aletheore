@@ -5,7 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
-- Added: a native tree-sitter and AST file-read-in-loop hint for Python, JavaScript/TypeScript, Go, and Rust. Matching Semgrep reports corroborate the native finding instead of adding a duplicate.
+- Added: a native tree-sitter and AST file-read-in-loop hint for Python, JavaScript/TypeScript, Go, Rust, and Ruby. Matching Semgrep reports corroborate the native finding instead of adding a duplicate.
 
 - Fixed: Aletheore's shared code-graph symbol classification now bounds syntax-tree parent walks at 4,096 hops and treats an overlong chain conservatively as nested, preventing hostile source from causing an unbounded ancestor walk.
 - Added: a native Python AST check for parser error handlers that omit `RecursionError`; bounded JSON/YAML/TOML parse calls with parse-error-only handlers produce a low-confidence reliability hint, while recursion-aware and broad-handler controls stay quiet. Same-rule Semgrep results merge into the native finding.
