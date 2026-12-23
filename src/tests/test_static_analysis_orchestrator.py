@@ -1466,3 +1466,39 @@ def test_native_crlf_regex_scanner_runs_in_main_static_analysis(tmp_path, monkey
     assert "crlf_regexes" in result["tools_run"]
     assert finding["tool"] == "aletheore_crlf_regex"
     assert finding["line"] == 2
+
+
+
+def test_native_subprocess_encoding_and_semgrep_same_rule_merge_at_the_call():
+    native = {
+        "tool": "aletheore_subprocess_encoding", "rule_id": "python-subprocess-text-no-encoding",
+        "path": "worker.py", "line": 5, "category": "portability", "confidence": "HIGH",
+    }
+    semgrep = {
+        "tool": "semgrep", "rule_id": "python-subprocess-text-no-encoding",
+        "path": "worker.py", "line": 5, "category": "portability", "confidence": "HIGH",
+    }
+
+    for candidates in ([semgrep, native], [native, semgrep]):
+        finding, = _deduplicate_graph_candidates(candidates)
+
+        assert finding["tool"] == "aletheore_subprocess_encoding"
+        assert finding["corroborating_evidence"][0]["tool"] == "semgrep"
+
+
+def test_native_subprocess_encoding_scanner_runs_in_main_static_analysis(tmp_path, monkeypatch):
+    from aletheore.static_analysis.subprocess_encoding_scanner import check_subprocess_encoding
+
+    (tmp_path / "worker.py").write_text(
+        "import subprocess" + chr(10) + "subprocess.run(['tool'], text=True)" + chr(10),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(static_analysis_module, "_SCANNERS", (("subprocess_encoding", check_subprocess_encoding),))
+    monkeypatch.setattr(static_analysis_module, "_OPTIONAL_SCANNERS", ())
+
+    result = static_analysis_module.check_static_analysis(tmp_path)
+
+    finding, = result["findings"]
+    assert "subprocess_encoding" in result["tools_run"]
+    assert finding["tool"] == "aletheore_subprocess_encoding"
+    assert finding["line"] == 2
