@@ -262,7 +262,7 @@ def collect_settings(node: Node, spec: LanguageSpec, src: bytes, top: Node, call
     out: list[Setting] = []
 
     def put(at: int, target: str, key: str, text: str, form: str, op: str, value: Node | None, hide: Callable[[str], str]) -> None:
-        name = redact_text(f"{_CHAIN.sub("()", loose(target))}\n{loose(key)}\n{op}")
+        name = redact_text("\n".join((_CHAIN.sub("()", loose(target)), loose(key), op)))
         out.append(Setting(at, target[:_KEY_CAP], key[:_KEY_CAP], text, form, digest(name + "\n" + hide(forms.text(value)[:HASHED])) if value is not None else digest(name)))
 
     def add(target: str, key: str, value: Node, form: str, op: str = "") -> None:
