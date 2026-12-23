@@ -225,6 +225,22 @@ def test_native_archive_bomb_and_semgrep_same_sink_merge_with_native_primary():
         assert finding["also_matched_by"] == ["unbounded-archive-extraction"]
 
 
+
+def test_native_archive_bomb_finding_reaches_static_analysis_output(tmp_path, monkeypatch):
+    from aletheore.static_analysis.archive_bomb_scanner import check_archive_bombs
+
+    (tmp_path / "unpack.js").write_text("const output = gunzipSync(upload);\n", encoding="utf-8")
+    monkeypatch.setattr(static_analysis_module, "_SCANNERS", (("archive_bombs", check_archive_bombs),))
+    monkeypatch.setattr(static_analysis_module, "_OPTIONAL_SCANNERS", ())
+
+    result = static_analysis_module.check_static_analysis(tmp_path)
+
+    finding, = result["findings"]
+    assert "archive_bombs" in result["tools_run"]
+    assert finding["tool"] == "aletheore_archive_bombs"
+    assert finding["rule_id"] == "javascript-unbounded-archive-decompression"
+
+
 def test_check_static_analysis_merges_same_sink_joern_candidate_into_primary_finding(tmp_path, monkeypatch):
     semgrep = {
         "tool": "semgrep", "rule_id": "sql-injection-python", "severity": "major",
