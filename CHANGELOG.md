@@ -5,7 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
-- Added: Aletheore's native C/C++ graph taint follows external input across resolved helper calls into `syslog`, `fprintf(stderr, ...)`, and `fputs(..., stderr)`, plus `%s` substitutions in literal CGI response-header blocks before the header/body delimiter. Ordinary stdout and body-only values are excluded. Findings map to CLI header/log injection paths as low-confidence CWE-117/CWE-113 candidates; C/C++ CR/LF sanitizer proof remains unmodeled.
+- Added: Aletheore's native C/C++ graph taint follows external input across resolved helper calls into `syslog`, `fprintf(stderr, ...)`, and `fputs(..., stderr)`, plus `%s` substitutions in literal CGI response-header blocks before the header/body delimiter. Ordinary stdout and body-only values are excluded. Findings map to CLI header/log injection paths as low-confidence CWE-117/CWE-113 candidates. A direct C++ `std::regex_replace` that removes both CR and LF is recognized; C sanitizers and wrapped C++ sanitizer summaries remain unmodeled.
 
 - Added: Aletheore's native Java graph taint follows route input across resolved cross-file calls into logger methods and response headers. Chained literal replacements that remove both CR and LF stay quiet, and findings map to `request-input-to-header-log-injection` with CWE-117 or CWE-113.
 - Added: Aletheore's native PHP graph taint follows route input across resolved calls into `error_log`, recognized logger methods, and non-redirect `header` values. Literal `str_replace` calls that remove both CR and LF stay quiet; findings map to the CLI header/log category with CWE-117 or CWE-113.
