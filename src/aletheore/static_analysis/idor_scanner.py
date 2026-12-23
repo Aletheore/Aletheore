@@ -67,6 +67,57 @@ def _fetch_uses_variable(body: str, variable: str) -> re.Match[str] | None:
     return None
 
 
+_OWNER_BINDING = re.compile(
+    r"\b(?:owner|user|tenant|account|organization|org|created_by|"
+    r"owner_id|user_id|tenant_id|account_id|organization_id|org_id)"
+    r"\s*(?:=|:)\s*",
+    re.I,
+)
+_PRINCIPAL = re.compile(
+    r"\b(?:current_user|currentUser|principal|authenticated_user|"
+    r"authenticatedUser|request\s*\.\s*user|req\s*\.\s*user|"
+    r"ctx\s*\.\s*user|auth\s*\.\s*user|session\s*\.\s*user|"
+    r"current_tenant|currentTenant|request\s*\.\s*tenant|"
+    r"req\s*\.\s*tenant)\b",
+    re.I,
+)
+
+
+def _owner_scoped_lookup(body: str, match: re.Match[str]) -> bool:
+    """Recognize explicit owner/tenant constraints attached to the lookup.
+
+    This deliberately requires both an ownership field and a current-principal
+    expression in the same lookup arguments. Nearby comments or unrelated
+    authorization checks do not make a lookup owner-scoped.
+    """
+    opening = body.find("(", match.start(), match.end() + 2)
+    if opening < 0:
+        return False
+    depth = 0
+    quote: str | None = None
+    escaped = False
+    for index in range(opening, min(len(body), opening + 2048)):
+        char = body[index]
+        if quote is not None:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = None
+            continue
+        if char in "'\"`":
+            quote = char
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                arguments = body[opening + 1:index]
+                return bool(_OWNER_BINDING.search(arguments) and _PRINCIPAL.search(arguments))
+    return False
+
+
 def check_idor_hints(repo_path: Path, endpoints: list[dict]) -> dict:
     """Find route-parameter object lookups for ownership review.
 
@@ -112,7 +163,7 @@ def check_idor_hints(repo_path: Path, endpoints: list[dict]) -> dict:
         for parameter in parameters:
             for variable in _lookup_variables(body, parameter):
                 match = _fetch_uses_variable(body, variable)
-                if match is not None:
+                if match is not None and not _owner_scoped_lookup(body, match):
                     candidate = match
                     break
             if candidate is not None:

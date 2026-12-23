@@ -5441,3 +5441,15 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   string default such as `label="Depends(get_current_user)"` cannot stand in
   for a real dependency. That regression brings the route-auth scanner suite
   to **12 passed**.
+
+### Suppress explicitly owner-scoped IDOR lookup hints (2026-12-23)
+
+- IDOR route lookup hints now stay quiet when the same lookup binds an owner,
+  user, tenant, account, or organization field to a recognized current-principal
+  expression. The check is intentionally narrow: both the ownership binding and
+  principal expression must occur inside the lookup arguments.
+- A regression keeps hints for unscoped lookups even when comments or unrelated
+  string values mention owner and requester expressions. The webhook/signature,
+  route-auth, and IDOR scanner suite passed (**13 passed**); Ruff and
+  `git diff --check` passed. This check recognizes explicit same-query filters;
+  it does not prove authorization implemented in separate statements or helpers.

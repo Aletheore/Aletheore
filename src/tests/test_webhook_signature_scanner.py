@@ -274,6 +274,29 @@ def test_idor_hint_ignores_static_lookups_and_reports_unisolatable_handlers(tmp_
     assert any("could not be isolated" in reason for reason in result["tools_skipped"])
 
 
+def test_idor_hint_suppresses_explicit_owner_scoped_lookups_only(tmp_path):
+    (tmp_path / "routes.py").write_text(
+        "def scoped(request):\n"
+        '    return User.objects.get(pk=request.path_params["user_id"], owner=request.user)\n'
+        "def unscoped(request):\n"
+        '    # owner=request.user is documented here, not enforced\n'
+        '    return User.objects.get(pk=request.path_params["user_id"])\n'
+        "def unrelated(request):\n"
+        '    return User.objects.get(pk=request.path_params["user_id"], label="owner", note=request.user)\n',
+    )
+
+    result = check_idor_hints(tmp_path, [
+        {"method": "GET", "path": "/users/{user_id}", "file": "routes.py", "line": 1, "handler": "scoped"},
+        {"method": "GET", "path": "/users/{user_id}", "file": "routes.py", "line": 3, "handler": "unscoped"},
+        {"method": "GET", "path": "/users/{user_id}", "file": "routes.py", "line": 6, "handler": "unrelated"},
+    ])
+
+    assert [(finding["path"], finding["line"]) for finding in result["findings"]] == [
+        ("routes.py", 5),
+        ("routes.py", 7),
+    ]
+
+
 def test_idor_hint_reads_large_source_and_handler_without_size_caps(tmp_path):
     path = tmp_path / "routes.py"
     path.write_text(
