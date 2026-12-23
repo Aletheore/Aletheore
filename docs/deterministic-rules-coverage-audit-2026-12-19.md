@@ -5337,3 +5337,11 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   byte ceiling and added a late route regression. The C# project, endpoint,
   and OpenAPI suites passed (**190 passed**); Ruff and `git diff --check`
   passed.
+
+### Remove AsyncAPI document byte budgets (2026-12-23)
+
+- AsyncAPI documents and local references were individually capped at 4 MB,
+  with a 32 MB aggregate budget. Removed those byte limits and added a
+  regression resolving an operation through two >4 MB documents. AsyncAPI
+  and event contract suites passed (**10 passed**); Ruff and `git diff
+  --check` passed.

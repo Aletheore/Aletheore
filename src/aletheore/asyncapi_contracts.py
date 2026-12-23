@@ -18,12 +18,9 @@ from aletheore.scanner.detect import _iter_source_files
 _FILE = re.compile(r"(?:^|[-_.])async[-_]?api(?:[-_.][\w.-]+)?\.(?:json|ya?ml)$", re.I)
 _MAX_FILES = 100
 _MAX_CANDIDATES = 2_000
-_MAX_BYTES = 4_000_000
-_MAX_TOTAL_BYTES = 32_000_000
 _MAX_OPERATIONS = 50_000
 _SUPPORTED_SUFFIXES = {".json", ".yaml", ".yml"}
 _MAX_REFERENCE_FILES = 100
-_MAX_REFERENCE_BYTES = 32_000_000
 
 
 def _pointer(document: dict, ref: object) -> dict | None:
@@ -90,9 +87,6 @@ class _LocalReferenceResolver:
                 return None
             try:
                 size = resolved_path.stat().st_size
-                if size > _MAX_BYTES or self.reference_bytes + size > _MAX_REFERENCE_BYTES:
-                    self.unresolved_references += 1
-                    return None
                 raw = read_bytes_or_none(resolved_path)
                 if raw is None:
                     raise OSError("referenced file could not be read")
@@ -206,15 +200,7 @@ def extract_asyncapi_contracts(repo: Path, ignored_paths=None) -> dict:
         candidates_seen += 1
         rel = path.relative_to(repo).as_posix()
         try:
-            if path.stat().st_size > _MAX_BYTES:
-                if _FILE.search(path.name):
-                    unreadable.append({"file": rel, "reason": "file too large"})
-                continue
             total_bytes += path.stat().st_size
-            if total_bytes > _MAX_TOTAL_BYTES:
-                total_bytes -= path.stat().st_size
-                truncated = True
-                break
             text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeError):
             if _FILE.search(path.name):
