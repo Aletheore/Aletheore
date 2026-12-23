@@ -383,8 +383,10 @@ def replace_type_arguments(src: bytes, macros: dict[bytes, set[int]]) -> bytes:
         if not edits:
             continue
         for a, b in edits:
-            out.append(src[pos:a])
             body = src[a:b]
+            if b'"' in body:
+                continue          # a type never contains a string literal: this argument is a value (FMT_THROW(format_error("no date")))
+            out.append(src[pos:a])
             out.append(b" _T_" + b"\n" * body.count(b"\n"))
             pos = b
     out.append(src[pos:])

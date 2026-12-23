@@ -1,0 +1,987 @@
+[
+ {
+  "id": "php-01",
+  "kind": "route",
+  "difficulty": "easy",
+  "question": "Which handler serves POST /api/users/login, and what does the client receive if the credentials are wrong?",
+  "gold_facts": [
+   {
+    "fact": "POST users/login is routed to AuthController@login",
+    "evidence": "routes/api.php:16"
+   },
+   {
+    "fact": "The routes are loaded under the 'api' prefix by RouteServiceProvider",
+    "evidence": "app/Providers/RouteServiceProvider.php:68-71"
+   },
+   {
+    "fact": "login attempts Auth::once with the user.email and user.password credentials",
+    "evidence": "app/Http/Controllers/Api/AuthController.php:31-34"
+   },
+   {
+    "fact": "On failure it returns respondFailedLogin()",
+    "evidence": "app/Http/Controllers/Api/AuthController.php:34-36"
+   },
+   {
+    "fact": "respondFailedLogin returns HTTP 422 with body errors: {'email or password': 'is invalid'}",
+    "evidence": "app/Http/Controllers/Api/ApiController.php:158-165"
+   }
+  ],
+  "answer_summary": "POST /api/users/login goes to AuthController::login, which uses Auth::once. Bad credentials give a 422 with errors {'email or password': 'is invalid'}.",
+  "files_needed": [
+   "routes/api.php",
+   "app/Providers/RouteServiceProvider.php",
+   "app/Http/Controllers/Api/AuthController.php",
+   "app/Http/Controllers/Api/ApiController.php"
+  ],
+  "repo": "rw-php",
+  "verified": true
+ },
+ {
+  "id": "php-02",
+  "kind": "route",
+  "difficulty": "medium",
+  "question": "What auth does GET /api/articles require, and how does it differ from POST /api/articles?",
+  "gold_facts": [
+   {
+    "fact": "The ArticleController registers the 'auth.api' middleware for every action except index and show",
+    "evidence": "app/Http/Controllers/Api/ArticleController.php:25"
+   },
+   {
+    "fact": "index and show use 'auth.api:optional'",
+    "evidence": "app/Http/Controllers/Api/ArticleController.php:26"
+   },
+   {
+    "fact": "'auth.api' is the alias of AuthenticateWithJWT",
+    "evidence": "app/Http/Kernel.php:59"
+   },
+   {
+    "fact": "In the middleware, a missing token is only an error when the optional argument is null",
+    "evidence": "app/Http/Middleware/AuthenticateWithJWT.php:44-47"
+   },
+   {
+    "fact": "Articles routes are a Route::resource excluding create and edit, so store is POST /articles",
+    "evidence": "routes/api.php:30-34"
+   }
+  ],
+  "answer_summary": "GET (index/show) uses the optional variant of the JWT middleware so anonymous callers pass; POST needs a valid token and returns 401 if the token is absent.",
+  "files_needed": [
+   "app/Http/Controllers/Api/ArticleController.php",
+   "app/Http/Kernel.php",
+   "app/Http/Middleware/AuthenticateWithJWT.php",
+   "routes/api.php"
+  ],
+  "repo": "rw-php",
+  "verified": true
+ },
+ {
+  "id": "php-03",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "How does the JWT middleware read the token and what 401 messages can it produce?",
+  "gold_facts": [
+   {
+    "fact": "It calls parseToken('token') so the token name is 'token' rather than bearer",
+    "evidence": "app/Http/Middleware/AuthenticateWithJWT.php:37"
+   },
+   {
+    "fact": "If authenticate returns no user it responds 'JWT error: User not found'",
+    "evidence": "app/Http/Middleware/AuthenticateWithJWT.php:37-39"
+   },
+   {
+    "fact": "An expired token gives 'JWT error: Token has expired'",
+    "evidence": "app/Http/Middleware/AuthenticateWithJWT.php:40-41"
+   },
+   {
+    "fact": "An invalid token gives 'JWT error: Token is invalid'",
+    "evidence": "app/Http/Middleware/AuthenticateWithJWT.php:42-43"
+   },
+   {
+    "fact": "A generic JWTException gives 'JWT error: Token is absent' only when $optional is null; otherwise the request continues",
+    "evidence": "app/Http/Middleware/AuthenticateWithJWT.php:44-50"
+   },
+   {
+    "fact": "The error response is JSON errors.message and errors.status_code 401 with HTTP status 401",
+    "evidence": "app/Http/Middleware/AuthenticateWithJWT.php:59-67"
+   }
+  ],
+  "answer_summary": "The middleware parses the 'token' scheme and maps expired, invalid, missing-user and absent-token cases to 401 JSON errors; absent token passes through when optional.",
+  "files_needed": [
+   "app/Http/Middleware/AuthenticateWithJWT.php"
+  ],
+  "repo": "rw-php",
+  "verified": true
+ },
+ {
+  "id": "php-04",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "What happens in the article creation endpoint when tagList is supplied, and in what order are the article and tags written?",
+  "gold_facts": [
+   {
+    "fact": "The article is created first through the authenticated user's articles() relation with title, description and body",
+    "evidence": "app/Http/Controllers/Api/ArticleController.php:50-56"
+   },
+   {
+    "fact": "tagList is read from article.tagList",
+    "evidence": "app/Http/Controllers/Api/ArticleController.php:58"
+   },
+   {
+    "fact": "Tags are only processed when the input is truthy and non-empty",
+    "evidence": "app/Http/Controllers/Api/ArticleController.php:60"
+   },
+   {
+    "fact": "Each name is mapped through Tag::firstOrCreate to its id",
+    "evidence": "app/Http/Controllers/Api/ArticleController.php:62-64"
+   },
+   {
+    "fact": "The ids are attached with $article->tags()->attach",
+    "evidence": "app/Http/Controllers/Api/ArticleController.php:66"
+   },
+   {
+    "fact": "The response is the article via the transformer with default status 200",
+    "evidence": "app/Http/Controllers/Api/ArticleController.php:69;app/Http/Controllers/Api/ApiController.php:40-50"
+   }
+  ],
+  "answer_summary": "store creates the article, then firstOrCreate's each tag name and attaches the ids, returning the transformed article with status 200.",
+  "files_needed": [
+   "app/Http/Controllers/Api/ArticleController.php",
+   "app/Http/Controllers/Api/ApiController.php"
+  ],
+  "repo": "rw-php",
+  "verified": true
+ },
+ {
+  "id": "php-05",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "How is the article slug generated when a title is set, and what happens when the slug collides with an existing one?",
+  "gold_facts": [
+   {
+    "fact": "HasSlug overrides setAttribute and acts when the key equals the slug source column",
+    "evidence": "app/RealWorld/Slug/HasSlug.php:14-16"
+   },
+   {
+    "fact": "Article's slug source column is 'title'",
+    "evidence": "app/Article.php:104-106"
+   },
+   {
+    "fact": "It builds Slug with uniqueFor($this), without(banned values) and generate()",
+    "evidence": "app/RealWorld/Slug/HasSlug.php:17-20"
+   },
+   {
+    "fact": "Both title and slug attributes are written",
+    "evidence": "app/RealWorld/Slug/HasSlug.php:22-23"
+   },
+   {
+    "fact": "generate uses str_slug with separator '-'",
+    "evidence": "app/RealWorld/Slug/Slug.php:54;app/RealWorld/Slug/Slug.php:35"
+   },
+   {
+    "fact": "If the slug is not in the similar or banned list it is returned as is; otherwise a numeric suffix is appended",
+    "evidence": "app/RealWorld/Slug/Slug.php:58-64"
+   },
+   {
+    "fact": "The suffix is the max of existing numeric suffixes plus one, with the bare slug counting as 0",
+    "evidence": "app/RealWorld/Slug/Slug.php:78-87"
+   }
+  ],
+  "answer_summary": "Setting title triggers slug generation via str_slug; on collision it appends '-N' where N is max existing suffix + 1.",
+  "files_needed": [
+   "app/RealWorld/Slug/HasSlug.php",
+   "app/Article.php",
+   "app/RealWorld/Slug/Slug.php"
+  ],
+  "repo": "rw-php",
+  "verified": true
+ },
+ {
+  "id": "php-06",
+  "kind": "data",
+  "difficulty": "easy",
+  "question": "Which slug values can an article never have, and where is that declared?",
+  "gold_facts": [
+   {
+    "fact": "Article::getBannedSlugValues returns ['feed']",
+    "evidence": "app/Article.php:114-117"
+   },
+   {
+    "fact": "HasSlug default banned list is empty",
+    "evidence": "app/RealWorld/Slug/HasSlug.php:51-54"
+   },
+   {
+    "fact": "The banned values are passed to Slug via without()",
+    "evidence": "app/RealWorld/Slug/HasSlug.php:19"
+   },
+   {
+    "fact": "The banned list is merged into the not-allowed set in generate",
+    "evidence": "app/RealWorld/Slug/Slug.php:56"
+   },
+   {
+    "fact": "The route GET articles/feed is registered separately before the articles resource",
+    "evidence": "routes/api.php:26"
+   }
+  ],
+  "answer_summary": "'feed' is banned so a slug cannot clash with GET /articles/feed; a title 'feed' gets a suffix.",
+  "files_needed": [
+   "app/Article.php",
+   "app/RealWorld/Slug/HasSlug.php",
+   "app/RealWorld/Slug/Slug.php",
+   "routes/api.php"
+  ],
+  "repo": "rw-php",
+  "verified": true
+ },
+ {
+  "id": "php-07",
+  "kind": "route",
+  "difficulty": "medium",
+  "question": "Who is allowed to delete an article via DELETE /api/articles/{article}, and what happens to other users?",
+  "gold_facts": [
+   {
+    "fact": "destroy takes a DeleteArticle form request",
+    "evidence": "app/Http/Controllers/Api/ArticleController.php:106"
+   },
+   {
+    "fact": "DeleteArticle::authorize compares the route article's user_id to auth()->id()",
+    "evidence": "app/Http/Requests/Api/DeleteArticle.php:14-16"
+   },
+   {
+    "fact": "The base ApiRequest authorize returns true, overridden here",
+    "evidence": "app/Http/Requests/Api/ApiRequest.php:15-18"
+   },
+   {
+    "fact": "On success the article is deleted and respondSuccess returns a null JSON body with status 200",
+    "evidence": "app/Http/Controllers/Api/ArticleController.php:108-110;app/Http/Controllers/Api/ApiController.php:77-80"
+   },
+   {
+    "fact": "The route key for articles is slug",
+    "evidence": "app/Article.php:94-97"
+   }
+  ],
+  "answer_summary": "Only the article's author passes authorize; others fail the form request. Success returns null body with status 200 (not 204).",
+  "files_needed": [
+   "app/Http/Controllers/Api/ArticleController.php",
+   "app/Http/Requests/Api/DeleteArticle.php",
+   "app/Http/Requests/Api/ApiRequest.php",
+   "app/Http/Controllers/Api/ApiController.php",
+   "app/Article.php"
+  ],
+  "repo": "rw-php",
+  "verified": true
+ },
+ {
+  "id": "php-08",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "What does updating an article do if the request has no 'article' key, and which fields can be validated?",
+  "gold_facts": [
+   {
+    "fact": "update only calls $article->update when the request has 'article'",
+    "evidence": "app/Http/Controllers/Api/ArticleController.php:92-94"
+   },
+   {
+    "fact": "It always returns the transformed article",
+    "evidence": "app/Http/Controllers/Api/ArticleController.php:96"
+   },
+   {
+    "fact": "Validation data is the 'article' sub-array or []",
+    "evidence": "app/Http/Requests/Api/UpdateArticle.php:12-15"
+   },
+   {
+    "fact": "Rules are sometimes|string with max 255 for title and description, and sometimes|string for body",
+    "evidence": "app/Http/Requests/Api/UpdateArticle.php:36-40"
+   },
+   {
+    "fact": "authorize requires the route article's user_id to equal auth()->id()",
+    "evidence": "app/Http/Requests/Api/UpdateArticle.php:24-26"
+   },
+   {
+    "fact": "Article::$fillable restricts mass assignment to title, description and body",
+    "evidence": "app/Article.php:19-21"
+   }
+  ],
+  "answer_summary": "With no article key nothing is updated and the unchanged article returned; only title/description/body are updatable and only by the author.",
+  "files_needed": [
+   "app/Http/Controllers/Api/ArticleController.php",
+   "app/Http/Requests/Api/UpdateArticle.php",
+   "app/Article.php"
+  ],
+  "repo": "rw-php",
+  "verified": true
+ },
+ {
+  "id": "php-09",
+  "kind": "data",
+  "difficulty": "easy",
+  "question": "What validation rules apply when registering a user?",
+  "gold_facts": [
+   {
+    "fact": "Validation data comes from the 'user' key",
+    "evidence": "app/Http/Requests/Api/RegisterUser.php:12-15"
+   },
+   {
+    "fact": "username: required, max 50, alpha_num, unique in users.username",
+    "evidence": "app/Http/Requests/Api/RegisterUser.php:25"
+   },
+   {
+    "fact": "email: required, email, max 255, unique in users.email",
+    "evidence": "app/Http/Requests/Api/RegisterUser.php:26"
+   },
+   {
+    "fact": "password: required, min 6",
+    "evidence": "app/Http/Requests/Api/RegisterUser.php:27"
+   }
+  ],
+  "answer_summary": "Username alphanumeric up to 50 and unique, email valid and unique up to 255, password at least 6 chars.",
+  "files_needed": [
+   "app/Http/Requests/Api/RegisterUser.php"
+  ],
+  "repo": "rw-php",
+  "verified": true
+ },
+ {
+  "id": "php-10",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "When a validation error occurs on an API call, how is the message reshaped before it is returned?",
+  "gold_facts": [
+   {
+    "fact": "The custom render converts exceptions to JSON when the request is ajax or wants JSON",
+    "evidence": "app/Exceptions/Handler.php:55-57"
+   },
+   {
+    "fact": "ValidationException messages are collected per attribute",
+    "evidence": "app/Exceptions/Handler.php:77-79"
+   },
+   {
+    "fact": "Each message has its first 2 words removed via remove_words($message, 2)",
+    "evidence": "app/Exceptions/Handler.php:93-97"
+   },
+   {
+    "fact": "remove_words returns the text after the first $count words if there are more than $count words, else an empty string",
+    "evidence": "app/Helpers/Helper.php:11-18"
+   },
+   {
+    "fact": "The response is {errors: {...}} with HTTP 422",
+    "evidence": "app/Exceptions/Handler.php:99"
+   },
+   {
+    "fact": "Helper.php is loaded via composer autoload files",
+    "evidence": "composer.json:28-30"
+   }
+  ],
+  "answer_summary": "Laravel messages like 'The username has already been taken.' lose their first two words so the message becomes 'has already been taken.', returned under errors with 422.",
+  "files_needed": [
+   "app/Exceptions/Handler.php",
+   "app/Helpers/Helper.php",
+   "composer.json"
+  ],
+  "repo": "rw-php",
+  "verified": true
+ },
+ {
+  "id": "php-11",
+  "kind": "data",
+  "difficulty": "medium",
+  "question": "In the users table, what unique constraint exists and what are the column types of bio and image?",
+  "gold_facts": [
+   {
+    "fact": "A unique index is declared over the pair (username, email) together",
+    "evidence": "database/migrations/2014_10_12_000000_create_users_table.php:26"
+   },
+   {
+    "fact": "bio is a nullable string",
+    "evidence": "database/migrations/2014_10_12_000000_create_users_table.php:21"
+   },
+   {
+    "fact": "image is a nullable string with length 2048",
+    "evidence": "database/migrations/2014_10_12_000000_create_users_table.php:22"
+   },
+   {
+    "fact": "password is a plain string column",
+    "evidence": "database/migrations/2014_10_12_000000_create_users_table.php:20"
+   }
+  ],
+  "answer_summary": "The migration makes a composite unique on (username, email), not individual uniques; bio is nullable string and image nullable string(2048).",
+  "files_needed": [
+   "database/migrations/2014_10_12_000000_create_users_table.php"
+  ],
+  "repo": "rw-php",
+  "verified": true
+ },
+ {
+  "id": "php-12",
+  "kind": "data",
+  "difficulty": "medium",
+  "question": "What foreign keys and primary keys do the favorites and follows tables define?",
+  "gold_facts": [
+   {
+    "fact": "favorites has composite primary key (user_id, article_id)",
+    "evidence": "database/migrations/2017_04_27_200628_create_favorites_table.php:21"
+   },
+   {
+    "fact": "favorites foreign keys cascade on delete for user_id and article_id",
+    "evidence": "database/migrations/2017_04_27_200628_create_favorites_table.php:23-31"
+   },
+   {
+    "fact": "follows has composite primary key (follower_id, followed_id)",
+    "evidence": "database/migrations/2017_04_27_200850_create_follows_table.php:21"
+   },
+   {
+    "fact": "follows foreign keys both reference users.id with cascade delete",
+    "evidence": "database/migrations/2017_04_27_200850_create_follows_table.php:23-31"
+   },
+   {
+    "fact": "The article_tag pivot has primary (article_id, tag_id)",
+    "evidence": "database/migrations/2017_04_25_201944_create_tags_table.php:28"
+   }
+  ],
+  "answer_summary": "Pivot tables use composite primary keys and cascade deletes through foreign keys.",
+  "files_needed": [
+   "database/migrations/2017_04_27_200628_create_favorites_table.php",
+   "database/migrations/2017_04_27_200850_create_follows_table.php",
+   "database/migrations/2017_04_25_201944_create_tags_table.php"
+  ],
+  "repo": "rw-php",
+  "verified": true
+ },
+ {
+  "id": "php-13",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "What happens when a user follows themselves or follows someone already followed?",
+  "gold_facts": [
+   {
+    "fact": "follow() attaches only if not already following and the ids differ",
+    "evidence": "app/RealWorld/Follow/Followable.php:43-46"
+   },
+   {
+    "fact": "isFollowing queries the following() relation for followed_id",
+    "evidence": "app/RealWorld/Follow/Followable.php:86-89"
+   },
+   {
+    "fact": "following() is a belongsToMany on the follows table using follower_id and followed_id",
+    "evidence": "app/RealWorld/Follow/Followable.php:65-68"
+   },
+   {
+    "fact": "ProfileController::follow calls follow then returns the transformed target user regardless",
+    "evidence": "app/Http/Controllers/Api/ProfileController.php:42-46"
+   },
+   {
+    "fact": "The route is POST profiles/{user}/follow",
+    "evidence": "routes/api.php:23"
+   }
+  ],
+  "answer_summary": "The follow is silently skipped for self or duplicates; the profile of the target is still returned.",
+  "files_needed": [
+   "app/RealWorld/Follow/Followable.php",
+   "app/Http/Controllers/Api/ProfileController.php",
+   "routes/api.php"
+  ],
+  "repo": "rw-php",
+  "verified": true
+ },
+ {
+  "id": "php-14",
+  "kind": "route",
+  "difficulty": "medium",
+  "question": "How does GET /api/profiles/{user} find the user, and what is reported in the 'following' field for anonymous callers?",
+  "gold_facts": [
+   {
+    "fact": "User route key is username",
+    "evidence": "app/User.php:91-94"
+   },
+   {
+    "fact": "The profile show action uses optional auth",
+    "evidence": "app/Http/Controllers/Api/ProfileController.php:19-20"
+   },
+   {
+    "fact": "getFollowingAttribute returns false when not authenticated",
+    "evidence": "app/RealWorld/Follow/Followable.php:16-18"
+   },
+   {
+    "fact": "Otherwise it loads the followers relation filtered to the current follower if not loaded",
+    "evidence": "app/RealWorld/Follow/Followable.php:20-24"
+   },
+   {
+    "fact": "ProfileTransformer outputs username, bio, image and following wrapped under 'profile'",
+    "evidence": "app/RealWorld/Transformers/ProfileTransformer.php:7;app/RealWorld/Transformers/ProfileTransformer.php:11-16"
+   }
+  ],
+  "answer_summary": "Profiles are looked up by username; anonymous callers always see following false.",
+  "files_needed": [
+   "app/User.php",
+   "app/Http/Controllers/Api/ProfileController.php",
+   "app/RealWorld/Follow/Followable.php",
+   "app/RealWorld/Transformers/ProfileTransformer.php"
+  ],
+  "repo": "rw-php",
+  "verified": true
+ },
+ {
+  "id": "php-15",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "How is the article favorite flag and count computed in responses, and why can it avoid extra queries in lists?",
+  "gold_facts": [
+   {
+    "fact": "getFavoritedAttribute returns false when unauthenticated",
+    "evidence": "app/RealWorld/Favorite/Favoritable.php:17-19"
+   },
+   {
+    "fact": "If the favorited relation is not loaded, it is loaded filtered by the current user id",
+    "evidence": "app/RealWorld/Favorite/Favoritable.php:21-25"
+   },
+   {
+    "fact": "It returns true when the loaded relation contains the auth id",
+    "evidence": "app/RealWorld/Favorite/Favoritable.php:29-31"
+   },
+   {
+    "fact": "getFavoritesCountAttribute uses the favorited_count attribute if present, else counts the relation",
+    "evidence": "app/RealWorld/Favorite/Favoritable.php:43-47"
+   },
+   {
+    "fact": "scopeLoadRelations eager loads favorited filtered to the current user and withCount('favorited')",
+    "evidence": "app/Article.php:53-56"
+   },
+   {
+    "fact": "loadRelations also eager loads user.followers filtered to follower_id of the current user",
+    "evidence": "app/Article.php:50-52"
+   }
+  ],
+  "answer_summary": "loadRelations eager loads per-user relations and counts so the accessors find them preloaded; otherwise they query lazily.",
+  "files_needed": [
+   "app/RealWorld/Favorite/Favoritable.php",
+   "app/Article.php"
+  ],
+  "repo": "rw-php",
+  "verified": true
+ },
+ {
+  "id": "php-16",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "What does favoriting the same article twice do, and what does the endpoint return?",
+  "gold_facts": [
+   {
+    "fact": "POST articles/{article}/favorite goes to FavoriteController@add",
+    "evidence": "routes/api.php:27"
+   },
+   {
+    "fact": "The favorite controller requires auth.api for all actions",
+    "evidence": "app/Http/Controllers/Api/FavoriteController.php:19"
+   },
+   {
+    "fact": "HasFavorite::favorite attaches only if not already favorited",
+    "evidence": "app/RealWorld/Favorite/HasFavorite.php:17-19"
+   },
+   {
+    "fact": "hasFavorited counts matching rows in the favorites relation",
+    "evidence": "app/RealWorld/Favorite/HasFavorite.php:52"
+   },
+   {
+    "fact": "add returns the transformed article",
+    "evidence": "app/Http/Controllers/Api/FavoriteController.php:32-34"
+   }
+  ],
+  "answer_summary": "Second favorite is a no-op, and the article is returned either way.",
+  "files_needed": [
+   "routes/api.php",
+   "app/Http/Controllers/Api/FavoriteController.php",
+   "app/RealWorld/Favorite/HasFavorite.php"
+  ],
+  "repo": "rw-php",
+  "verified": true
+ },
+ {
+  "id": "php-17",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "How does the articles listing apply filters and pagination, including defaults?",
+  "gold_facts": [
+   {
+    "fact": "index builds Paginate around Article::loadRelations()->filter($filter)",
+    "evidence": "app/Http/Controllers/Api/ArticleController.php:37"
+   },
+   {
+    "fact": "Paginate defaults limit 20 and offset 0, overridden by request limit and offset",
+    "evidence": "app/RealWorld/Paginate/Paginate.php:30-34"
+   },
+   {
+    "fact": "The total is counted before pagination",
+    "evidence": "app/RealWorld/Paginate/Paginate.php:36"
+   },
+   {
+    "fact": "Data is ordered latest, skipped by offset and limited",
+    "evidence": "app/RealWorld/Paginate/Paginate.php:38"
+   },
+   {
+    "fact": "Filter::getFilters takes request parameters named after methods declared on the filter subclass and drops falsy values",
+    "evidence": "app/RealWorld/Filters/Filter.php:36-57"
+   },
+   {
+    "fact": "ArticleFilter defines author, favorited and tag",
+    "evidence": "app/RealWorld/Filters/ArticleFilter.php:17;app/RealWorld/Filters/ArticleFilter.php:33;app/RealWorld/Filters/ArticleFilter.php:49"
+   },
+   {
+    "fact": "Transformer::paginate returns plural resource name plus '<plural>Count' with the total",
+    "evidence": "app/RealWorld/Transformers/Transformer.php:49-61"
+   }
+  ],
+  "answer_summary": "Query params author, favorited, tag filter the builder; limit/offset paginate (default 20/0) and articlesCount holds the pre-pagination total.",
+  "files_needed": [
+   "app/Http/Controllers/Api/ArticleController.php",
+   "app/RealWorld/Paginate/Paginate.php",
+   "app/RealWorld/Filters/Filter.php",
+   "app/RealWorld/Filters/ArticleFilter.php",
+   "app/RealWorld/Transformers/Transformer.php"
+  ],
+  "repo": "rw-php",
+  "verified": true
+ },
+ {
+  "id": "php-18",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "What does the tag filter do when the tag does not exist?",
+  "gold_facts": [
+   {
+    "fact": "tag looks up Tag by name",
+    "evidence": "app/RealWorld/Filters/ArticleFilter.php:51"
+   },
+   {
+    "fact": "When the tag is missing the article id list is empty",
+    "evidence": "app/RealWorld/Filters/ArticleFilter.php:53"
+   },
+   {
+    "fact": "It filters with whereIn('id', ids)",
+    "evidence": "app/RealWorld/Filters/ArticleFilter.php:55"
+   },
+   {
+    "fact": "So an unknown tag yields no articles rather than all",
+    "evidence": "app/RealWorld/Filters/ArticleFilter.php:53-55"
+   }
+  ],
+  "answer_summary": "Unknown tag gives an empty id list so whereIn matches nothing and the response has zero articles.",
+  "files_needed": [
+   "app/RealWorld/Filters/ArticleFilter.php"
+  ],
+  "repo": "rw-php",
+  "verified": true
+ },
+ {
+  "id": "php-19",
+  "kind": "route",
+  "difficulty": "medium",
+  "question": "What does GET /api/articles/feed return and who may call it?",
+  "gold_facts": [
+   {
+    "fact": "The route goes to FeedController@index",
+    "evidence": "routes/api.php:26"
+   },
+   {
+    "fact": "FeedController requires auth.api",
+    "evidence": "app/Http/Controllers/Api/FeedController.php:19"
+   },
+   {
+    "fact": "index wraps $user->feed() in Paginate",
+    "evidence": "app/Http/Controllers/Api/FeedController.php:29-31"
+   },
+   {
+    "fact": "User::feed collects ids of followed users and queries Article::loadRelations()->whereIn('user_id', ids)",
+    "evidence": "app/User.php:81-83"
+   },
+   {
+    "fact": "The response uses respondWithPagination",
+    "evidence": "app/Http/Controllers/Api/FeedController.php:33"
+   }
+  ],
+  "answer_summary": "Authenticated callers get a paginated list of articles by users they follow.",
+  "files_needed": [
+   "routes/api.php",
+   "app/Http/Controllers/Api/FeedController.php",
+   "app/User.php"
+  ],
+  "repo": "rw-php",
+  "verified": true
+ },
+ {
+  "id": "php-20",
+  "kind": "impact",
+  "difficulty": "medium",
+  "question": "What would break if a controller forgot to set $transformer before responding with a model?",
+  "gold_facts": [
+   {
+    "fact": "checkTransformer throws an Exception 'Invalid data transformer.' when transformer is null or not a Transformer",
+    "evidence": "app/Http/Controllers/Api/ApiController.php:185-187"
+   },
+   {
+    "fact": "respondWithTransformer calls checkTransformer first",
+    "evidence": "app/Http/Controllers/Api/ApiController.php:42"
+   },
+   {
+    "fact": "respondWithPagination also calls it and additionally checkPaginated",
+    "evidence": "app/Http/Controllers/Api/ApiController.php:63-65"
+   },
+   {
+    "fact": "checkPaginated throws 'Expected instance of Paginate.' when the argument is not a Paginate",
+    "evidence": "app/Http/Controllers/Api/ApiController.php:198-200"
+   },
+   {
+    "fact": "Collections go through transformer->collection, other data through item",
+    "evidence": "app/Http/Controllers/Api/ApiController.php:44-48"
+   }
+  ],
+  "answer_summary": "It would throw 'Invalid data transformer.', which the exception handler turns into a JSON error.",
+  "files_needed": [
+   "app/Http/Controllers/Api/ApiController.php"
+  ],
+  "repo": "rw-php",
+  "verified": true
+ },
+ {
+  "id": "php-21",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "How does the exception handler format a non-validation error, including in debug mode?",
+  "gold_facts": [
+   {
+    "fact": "QueryException message is the real message only in debug, else 'Internal Server Error'",
+    "evidence": "app/Exceptions/Handler.php:106-112"
+   },
+   {
+    "fact": "Status code is the HTTP exception status or 500",
+    "evidence": "app/Exceptions/Handler.php:139-142"
+   },
+   {
+    "fact": "If no message is set and the exception message is empty, it is '<code> <status text>'",
+    "evidence": "app/Exceptions/Handler.php:116-118"
+   },
+   {
+    "fact": "The body is errors with message and status_code",
+    "evidence": "app/Exceptions/Handler.php:120-123"
+   },
+   {
+    "fact": "In debug mode it also adds exception class and trace lines",
+    "evidence": "app/Exceptions/Handler.php:125-128"
+   },
+   {
+    "fact": "The JSON response uses the computed status code",
+    "evidence": "app/Exceptions/Handler.php:130"
+   }
+  ],
+  "answer_summary": "errors.message and status_code always; debug adds exception and trace; DB errors hide details when debug is off.",
+  "files_needed": [
+   "app/Exceptions/Handler.php"
+  ],
+  "repo": "rw-php",
+  "verified": true
+ },
+ {
+  "id": "php-22",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "What happens when a user other than the author calls DELETE on a comment, and what does the comment list order look like?",
+  "gold_facts": [
+   {
+    "fact": "DeleteComment::authorize compares the comment's user_id to auth()->id()",
+    "evidence": "app/Http/Requests/Api/DeleteComment.php:14-16"
+   },
+   {
+    "fact": "The destroy method receives the article as an unused argument and deletes the comment",
+    "evidence": "app/Http/Controllers/Api/CommentController.php:64-68"
+   },
+   {
+    "fact": "Article::comments is hasMany ordered latest",
+    "evidence": "app/Article.php:74-77"
+   },
+   {
+    "fact": "Comment index uses $article->comments()->get()",
+    "evidence": "app/Http/Controllers/Api/CommentController.php:34"
+   },
+   {
+    "fact": "Comments are mounted via nested resource articles/{article}/comments with only index, store, destroy",
+    "evidence": "routes/api.php:36-40"
+   }
+  ],
+  "answer_summary": "Non-authors fail authorize; the comment list is newest first.",
+  "files_needed": [
+   "app/Http/Requests/Api/DeleteComment.php",
+   "app/Http/Controllers/Api/CommentController.php",
+   "app/Article.php",
+   "routes/api.php"
+  ],
+  "repo": "rw-php",
+  "verified": true
+ },
+ {
+  "id": "php-23",
+  "kind": "navigation",
+  "difficulty": "easy",
+  "question": "Where is the comment author eager loaded, and which file defines the JSON shape of a comment?",
+  "gold_facts": [
+   {
+    "fact": "Comment::$with eager loads 'user'",
+    "evidence": "app/Comment.php:23-25"
+   },
+   {
+    "fact": "CommentTransformer defines resource name 'comment'",
+    "evidence": "app/RealWorld/Transformers/CommentTransformer.php:7"
+   },
+   {
+    "fact": "It outputs id, body, createdAt, updatedAt and author with username, bio, image, following",
+    "evidence": "app/RealWorld/Transformers/CommentTransformer.php:11-21"
+   },
+   {
+    "fact": "Dates are formatted with toAtomString",
+    "evidence": "app/RealWorld/Transformers/CommentTransformer.php:14-15"
+   }
+  ],
+  "answer_summary": "Comment.php eager loads user; CommentTransformer shapes the output.",
+  "files_needed": [
+   "app/Comment.php",
+   "app/RealWorld/Transformers/CommentTransformer.php"
+  ],
+  "repo": "rw-php",
+  "verified": true
+ },
+ {
+  "id": "php-24",
+  "kind": "data",
+  "difficulty": "medium",
+  "question": "How is the user password stored and when is a token generated?",
+  "gold_facts": [
+   {
+    "fact": "setPasswordAttribute hashes with bcrypt only if the value is not already hashed (algo 0)",
+    "evidence": "app/User.php:41"
+   },
+   {
+    "fact": "AuthController::register also passes bcrypt of the password to User::create",
+    "evidence": "app/Http/Controllers/Api/AuthController.php:52"
+   },
+   {
+    "fact": "getTokenAttribute returns JWTAuth::fromUser($this)",
+    "evidence": "app/User.php:49-52"
+   },
+   {
+    "fact": "UserTransformer includes token in the response",
+    "evidence": "app/RealWorld/Transformers/UserTransformer.php:13"
+   },
+   {
+    "fact": "User hides password and remember_token",
+    "evidence": "app/User.php:30-32"
+   }
+  ],
+  "answer_summary": "Hashing is conditional in the mutator; token is an accessor computed per response via JWTAuth.",
+  "files_needed": [
+   "app/User.php",
+   "app/Http/Controllers/Api/AuthController.php",
+   "app/RealWorld/Transformers/UserTransformer.php"
+  ],
+  "repo": "rw-php",
+  "verified": true
+ },
+ {
+  "id": "php-25",
+  "kind": "impact",
+  "difficulty": "hard",
+  "question": "If the Filter base class changed how it discovers filter parameters, which classes and requests would be affected?",
+  "gold_facts": [
+   {
+    "fact": "Filter::apply is called from Filterable::scopeFilter",
+    "evidence": "app/RealWorld/Filters/Filterable.php:14-17"
+   },
+   {
+    "fact": "Article uses the Filterable trait",
+    "evidence": "app/Article.php:12"
+   },
+   {
+    "fact": "ArticleController::index passes an ArticleFilter into Article::filter",
+    "evidence": "app/Http/Controllers/Api/ArticleController.php:35-37"
+   },
+   {
+    "fact": "getFilterMethods reflects only methods declared on the concrete class",
+    "evidence": "app/RealWorld/Filters/Filter.php:38-47"
+   },
+   {
+    "fact": "apply invokes each matching method with the value",
+    "evidence": "app/RealWorld/Filters/Filter.php:70-77"
+   }
+  ],
+  "answer_summary": "Only GET /api/articles via ArticleFilter (author, favorited, tag) depends on it.",
+  "files_needed": [
+   "app/RealWorld/Filters/Filterable.php",
+   "app/Article.php",
+   "app/Http/Controllers/Api/ArticleController.php",
+   "app/RealWorld/Filters/Filter.php"
+  ],
+  "repo": "rw-php",
+  "verified": false
+ },
+ {
+  "id": "php-26",
+  "kind": "navigation",
+  "difficulty": "easy",
+  "question": "Where is the JWT token lifetime configured and what is its default?",
+  "gold_facts": [
+   {
+    "fact": "config/jwt.php sets ttl from JWT_TTL defaulting to 60",
+    "evidence": "config/jwt.php:104"
+   },
+   {
+    "fact": "refresh_ttl defaults to 20160",
+    "evidence": "config/jwt.php:123"
+   },
+   {
+    "fact": "algo defaults to HS256",
+    "evidence": "config/jwt.php:137"
+   },
+   {
+    "fact": "blacklist is enabled by default",
+    "evidence": "config/jwt.php:223"
+   }
+  ],
+  "answer_summary": "config/jwt.php: ttl 60 (minutes), refresh_ttl 20160, HS256.",
+  "files_needed": [
+   "config/jwt.php"
+  ],
+  "repo": "rw-php",
+  "verified": true
+ },
+ {
+  "id": "php-27",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "What does PUT/PATCH /api/user validate and how does it avoid false unique conflicts?",
+  "gold_facts": [
+   {
+    "fact": "Route matches put and patch on 'user'",
+    "evidence": "routes/api.php:20"
+   },
+   {
+    "fact": "username and email rules append the current user's id to the unique rule",
+    "evidence": "app/Http/Requests/Api/UpdateUser.php:25-26"
+   },
+   {
+    "fact": "password rule is sometimes|min:6",
+    "evidence": "app/Http/Requests/Api/UpdateUser.php:27"
+   },
+   {
+    "fact": "bio is sometimes nullable max 255 and image sometimes nullable url",
+    "evidence": "app/Http/Requests/Api/UpdateUser.php:28-29"
+   },
+   {
+    "fact": "The controller updates only if the 'user' key exists",
+    "evidence": "app/Http/Controllers/Api/UserController.php:42-44"
+   }
+  ],
+  "answer_summary": "Unique rules ignore the caller's own row; update is skipped without a 'user' key.",
+  "files_needed": [
+   "routes/api.php",
+   "app/Http/Requests/Api/UpdateUser.php",
+   "app/Http/Controllers/Api/UserController.php"
+  ],
+  "repo": "rw-php",
+  "verified": true
+ }
+]
