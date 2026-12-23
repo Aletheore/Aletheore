@@ -320,6 +320,7 @@ def test_parse_cargo_pins_reads_package_tables(tmp_path):
         "[[package]]\n"
         'name = "libc"\n'
         'version = "0.2.169"\n'
+        'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
     )
 
     pins = _parse_cargo_pins(repo)
@@ -425,6 +426,25 @@ def test_parse_pubspec_lock_pins_returns_nothing_for_malformed_yaml(tmp_path, co
     (tmp_path / "pubspec.lock").write_text(content, encoding="utf-8")
 
     assert _parse_pubspec_lock_pins(tmp_path) == []
+
+
+def test_parse_cargo_pins_skips_workspace_git_and_private_registry_crates(tmp_path):
+    from aletheore.vulnerabilities import _parse_cargo_pins
+
+    (tmp_path / "Cargo.toml").write_text('[dependencies]\nfork = { git = "https://github.com/acme/fork", version = "0.2" }\n')
+    lock = (
+        "version = 4\n\n"
+        '[[package]]\nname = "time"\nversion = "0.1.0"\n\n'
+        '[[package]]\nname = "fork"\nversion = "0.2.0"\nsource = "git+https://github.com/acme/fork#0123abc"\n\n'
+        '[[package]]\nname = "internal"\nversion = "1.0.0"\nsource = "sparse+https://crates.acme.test/index/"\n\n'
+    )
+    (tmp_path / "Cargo.lock").write_text(lock)
+    assert _parse_cargo_pins(tmp_path) == []
+
+    (tmp_path / "Cargo.lock").write_text(
+        lock + '[[package]]\nname = "serde"\nversion = "1.0.219"\nsource = "sparse+https://index.crates.io/"\n'
+    )
+    assert _parse_cargo_pins(tmp_path) == [("serde", "1.0.219", "crates.io")]
 
 
 def test_parse_cargo_pins_empty_when_no_cargo_lock(tmp_path):
@@ -1189,7 +1209,10 @@ def test_parse_cargo_pins_prefers_lockfile_over_cargo_toml(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
     (repo / "Cargo.toml").write_text('[dependencies]\nserde = "1.0.0"\n')
-    (repo / "Cargo.lock").write_text('[[package]]\nname = "serde"\nversion = "1.0.219"\n')
+    (repo / "Cargo.lock").write_text(
+        '[[package]]\nname = "serde"\nversion = "1.0.219"\n'
+        'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+    )
 
     assert _parse_cargo_pins(repo) == [("serde", "1.0.219", "crates.io")]
 
