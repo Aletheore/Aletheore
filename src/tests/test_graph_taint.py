@@ -140,6 +140,22 @@ def test_python_native_graph_follows_request_data_to_cross_file_header_assignmen
         assert finding["flow_hops"]
 
 
+def test_python_native_graph_does_not_treat_arbitrary_mapping_as_response_header(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\\n    value = request.args.get("message")\\n    run_query(value)\\n',
+        'def run_query(value):\\n    config["X-Message"] = value\\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert skipped == []
+    assert not any(
+        item["rule_id"] == "python-graph-cross-file-header-log-injection"
+        for item in findings
+    )
+
+
 @pytest.mark.parametrize("call", ["logger.log(20, value)", "logger.log(level=20, msg=value)"])
 def test_python_native_graph_tracks_log_message_but_not_level(tmp_path, call):
     repo = _repo(
