@@ -5,8 +5,13 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+from tree_sitter import Parser
+
 from aletheore.safe_io import read_text_or_none
-from aletheore.scanner.graph import _iter_source_files
+from aletheore.scanner.graph import (
+    LANGUAGE_BY_EXTENSION,
+    _iter_source_files,
+)
 
 
 def _walk_without_nested_functions(node: ast.AST):
@@ -149,17 +154,116 @@ def _analyze(path: Path, relative: str) -> tuple[list[dict], str | None]:
     return findings, None
 
 
+_UNBOUNDED_READS = {
+    "go": {"io.ReadAll", "ioutil.ReadAll", "os.ReadFile", "ioutil.ReadFile"},
+    "java": {"Files.readAllBytes", "Files.readAllLines", "Files.readString", "readAllBytes"},
+    "javascript": {"readFile", "readFileSync"},
+    "typescript": {"readFile", "readFileSync"},
+}
+
+
+def _walk_nodes(root):
+    pending = [root]
+    while pending:
+        node = pending.pop()
+        yield node
+        pending.extend(reversed(node.named_children))
+
+
+def _tree_call_name(node, source: bytes, language: str) -> str | None:
+    if language in {"javascript", "typescript", "go"} and node.type == "call_expression":
+        function = node.child_by_field_name("function")
+        return source[function.start_byte:function.end_byte].decode("utf-8", "replace") if function else None
+    if language == "java" and node.type == "method_invocation":
+        name = node.child_by_field_name("name")
+        receiver = node.child_by_field_name("object")
+        if name is None:
+            return None
+        method = source[name.start_byte:name.end_byte].decode("utf-8", "replace")
+        owner = source[receiver.start_byte:receiver.end_byte].decode("utf-8", "replace") if receiver else ""
+        return f"{owner}.{method}" if owner else method
+    return None
+
+
+def _contains_limited_reader(node, source: bytes) -> bool:
+    pending = [node]
+    while pending:
+        current = pending.pop()
+        if current.type == "call_expression":
+            function = current.child_by_field_name("function")
+            if function is not None and source[function.start_byte:function.end_byte].decode("utf-8", "replace").endswith("LimitReader"):
+                return True
+        pending.extend(current.named_children)
+    return False
+
+
+def _analyze_tree_language(path: Path, relative: str, language: str, grammar) -> tuple[list[dict], str | None]:
+    try:
+        source = path.read_bytes()
+        tree = Parser(grammar).parse(source)
+    except OSError:
+        return [], "source file could not be read"
+    except (ValueError, RecursionError) as exc:
+        return [], f"source file could not be parsed ({type(exc).__name__})"
+    if tree.root_node.has_error:
+        return [], "source file did not parse cleanly"
+
+    findings = []
+    supported = _UNBOUNDED_READS[language]
+    for node in _walk_nodes(tree.root_node):
+        if node.type not in {"call_expression", "method_invocation"}:
+            continue
+        name = _tree_call_name(node, source, language)
+        if name is None:
+            continue
+        normalized = name.replace(" ", "")
+        basename = normalized.rsplit(".", 1)[-1]
+        matches = normalized in supported or language in {"java", "javascript", "typescript"} and basename in supported
+        if not matches:
+            continue
+        arguments = node.child_by_field_name("arguments")
+        if language == "go" and arguments is not None and _contains_limited_reader(arguments, source):
+            continue
+        line = node.start_point.row + 1
+        findings.append({
+            "tool": "aletheore_unbounded_read",
+            "rule_id": f"{language}-whole-file-read-without-visible-size-cap",
+            "rule_name": "Whole-file read lacks a visible size check",
+            "severity": "info",
+            "type": "correctness",
+            "category": "correctness",
+            "cwe": ["CWE-400"],
+            "confidence": "LOW",
+            "hint": True,
+            "path": relative,
+            "line": line,
+            "message": (
+                "This whole-file read has no visible size limit. Bound repository-controlled input "
+                "or stream it to avoid excessive memory use."
+            ),
+        })
+    return findings, None
+
+
 def check_unbounded_python_reads(repo_path: Path) -> dict:
-    """Find Python whole-file reads that lack a dominating visible size guard."""
+    """Find common whole-file reads without a visible bound in supported languages."""
     repo = Path(repo_path).resolve()
     findings: list[dict] = []
     skipped: list[str] = []
     for path in _iter_source_files(repo):
-        if path.suffix.lower() != ".py":
+        extension = path.suffix.lower()
+        if extension != ".py" and extension not in LANGUAGE_BY_EXTENSION:
             continue
+        if extension != ".py":
+            language, grammar = LANGUAGE_BY_EXTENSION[extension]
+            if language not in _UNBOUNDED_READS:
+                continue
         relative = path.relative_to(repo).as_posix()
         try:
-            file_findings, reason = _analyze(path, relative)
+            if extension == ".py":
+                file_findings, reason = _analyze(path, relative)
+            else:
+                file_findings, reason = _analyze_tree_language(path, relative, language, grammar)
             findings.extend(file_findings)
             if reason:
                 skipped.append(f"{relative}: {reason}")
