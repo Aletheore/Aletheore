@@ -96,3 +96,16 @@ def test_invalid_python_is_reported_as_skipped(tmp_path):
     assert result["tools_skipped"] == [
         "broken.py: Python source could not be parsed (SyntaxError)"
     ]
+
+
+def test_native_parser_recursion_matches_the_existing_semgrep_fixture(tmp_path):
+    fixture = Path(__file__).parent / "fixtures" / "semgrep" / "python-parse-missing-recursionerror.py"
+    target = tmp_path / fixture.name
+    target.write_bytes(fixture.read_bytes())
+
+    result = check_parse_recursion(tmp_path)
+
+    assert {(item["path"], item["line"]) for item in result["findings"]} == {
+        (target.name, line) for line in (5, 21, 29, 37, 45, 53, 61)
+    }
+    assert result["tools_skipped"] == []
