@@ -474,6 +474,48 @@ def _ruby_event_stream_value(function: _Function, node, tainted: set[str], fx) -
     return value is not None and _ruby_flows(fx, value, function.source, tainted)
 
 
+def _ruby_header_log_sinks(function: _Function):
+    body = function.node.child_by_field_name("body")
+    if body is None:
+        return
+    for node in _walk(body):
+        if node.type == "assignment":
+            left = node.child_by_field_name("left")
+            right = node.child_by_field_name("right")
+            obj = left.child_by_field_name("object") if left is not None and left.type == "element_reference" else None
+            owner = _text(function.source, obj).casefold() if obj is not None else ""
+            if right is not None and re.search(r"(?:^|[.@])headers$", owner):
+                yield node, right
+        elif node.type == "call":
+            method = _ruby_call_name(node, function.source).casefold()
+            receiver = _text(function.source, node.child_by_field_name("receiver")).casefold()
+            args = _ruby_arguments(node)
+            if "logger" in receiver and method in {"error", "warn", "info", "debug", "trace", "fatal", "log"} and args:
+                yield node, args[0]
+
+
+def _ruby_header_log_sanitized(node, source: bytes) -> bool:
+    while node.type in {"parenthesized_statements", "argument_list"} and len(node.named_children) == 1:
+        node = node.named_children[0]
+    if node.type != "call":
+        return False
+    method = _ruby_call_name(node, source).casefold()
+    args = _ruby_arguments(node)
+    if not args:
+        return False
+    controls = _text(source, args[0]).casefold()
+    removes_controls = "\\r" in controls and "\\n" in controls
+    if method == "delete":
+        return removes_controls
+    if method not in {"gsub", "tr"} or not removes_controls or len(args) < 2:
+        return False
+    replacement_node = args[1]
+    if replacement_node.type != "string" or any(child.type == "interpolation" for child in _walk(replacement_node)):
+        return False
+    replacement = _text(source, replacement_node).strip("'\"").casefold()
+    return "\\r" not in replacement and "\\n" not in replacement and "\r" not in replacement and "\n" not in replacement
+
+
 def _ruby_edge_call(function: _Function, edge: CallEdge):
     possible = []
     for call in function.calls:
@@ -810,6 +852,45 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         "reject or encode CR and LF before writing event data."
                     ),
                     "flow_source": {"file": current.path if direct_sources else flow_source_file, "line": event_source_line},
+                    "flow_hops": list(hops),
+                })
+            for header_log_sink, value in _ruby_header_log_sinks(current):
+                if _ruby_header_log_sanitized(value, current.source):
+                    continue
+                header_log_tainted = _ruby_tainted_names_at(
+                    current, set(seed_names), header_log_sink.start_byte, fx["general"]
+                )
+                if not _ruby_flows(fx["general"], value, current.source, header_log_tainted):
+                    continue
+                line = header_log_sink.start_point[0] + 1
+                direct_sources = [
+                    source for source in _walk(value)
+                    if _ruby_is_source(source, current.source)
+                ]
+                header_source_line = min(
+                    (source.start_point[0] + 1 for source in direct_sources),
+                    default=source_line,
+                )
+                rule_id = "ruby-graph-header-log-injection"
+                identity = (current.path, line, root.path, header_source_line, rule_id)
+                if identity in seen:
+                    continue
+                seen.add(identity)
+                findings.append({
+                    "tool": "aletheore_graph", "rule_id": rule_id,
+                    "rule_name": "Request input may reach an HTTP header or log sink",
+                    "severity": "info", "type": "vulnerability", "category": "security",
+                    "cwe": ["CWE-113", "CWE-117"], "confidence": "LOW", "hint": True,
+                    "evidence_type": "internal_graph_taint_candidate", "request_input_flow": True,
+                    "path": current.path, "line": line,
+                    "message": (
+                        "Request-derived Ruby input may reach an HTTP header or logger without a recognized "
+                        "CR/LF removal check; reject control characters and use structured logging."
+                    ),
+                    "flow_source": {
+                        "file": current.path if direct_sources else flow_source_file,
+                        "line": header_source_line,
+                    },
                     "flow_hops": list(hops),
                 })
             if flow_source_file != root.path or current.path != root.path or any(hop["file"] != root.path for hop in hops):
