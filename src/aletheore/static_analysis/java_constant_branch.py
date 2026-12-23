@@ -624,7 +624,12 @@ def _helper_call_returns_independent_value(
     return True
 
 
-def _helper_returns_safe_literal_list_value(helper: Node, source: bytes, seeded_names: set[str]) -> bool:
+def _helper_returns_safe_literal_list_value(
+    helper: Node,
+    source: bytes,
+    seeded_names: set[str],
+    target_name: str | None = None,
+) -> bool:
     """Prove a local ArrayList lookup safe inside one no-else guard.
 
     The only modeled control flow is a single ``if`` with no ``else``. Its
@@ -633,9 +638,9 @@ def _helper_returns_safe_literal_list_value(helper: Node, source: bytes, seeded_
     are rejected.
     """
     returns = [node for node in _walk(helper) if node.type == "return_statement" and node.named_children]
-    if len(returns) != 1:
+    if target_name is None and len(returns) != 1:
         return False
-    returned_name = _identifier(returns[0].named_children[0])
+    returned_name = target_name or _identifier(returns[0].named_children[0])
     if returned_name is None:
         return False
 
@@ -752,7 +757,26 @@ def _helper_returns_safe_literal_list_value(helper: Node, source: bytes, seeded_
         elif _eval_constant(expression, source, {}) is not _UNKNOWN:
             values[name] = "safe"
         else:
-            values[name] = values.get(_identifier(expression) or "", "unknown")
+            identifiers = _expression_identifiers(expression)
+            if identifiers and all(values.get(identifier) == "safe" for identifier in identifiers):
+                values[name] = "safe"
+            else:
+                values[name] = values.get(_identifier(expression) or "", "unknown")
+        if (
+            values.get(name) == "safe"
+            and any(
+                parent.type in {
+                    "if_statement", "switch_expression", "switch_statement", "for_statement",
+                    "enhanced_for_statement", "while_statement", "do_statement", "try_statement",
+                }
+                for parent in _ancestors(node)
+                if parent is not helper
+            )
+            and name in seeded_names
+        ):
+            # A conditional safe overwrite cannot erase the tainted value from
+            # paths where the assignment does not execute.
+            values[name] = "tainted"
 
     return values.get(returned_name) == "safe"
 
@@ -902,12 +926,63 @@ def finding_uses_only_proven_dead_java_input(path: Path, line: int) -> bool:
             _offset, expression = max(assignments, key=lambda item: item[0])
             pending.extend(_expression_identifiers(expression) - dependencies)
 
+    # Semgrep correctly carries taint through collections but conservatively
+    # taints the whole collection after any add. Prove direct get() values from
+    # the ordered local list model before dropping such a finding.
+    tainted_names = _source_variables(method, source, cookie_source_present)
+    safe_list_outputs = {
+        name for name in sink_names
+        if _helper_returns_safe_literal_list_value(method, source, tainted_names, target_name=name)
+    }
+    if safe_list_outputs:
+        list_names = {
+            name
+            for node in _walk(method)
+            if node.type == "variable_declarator"
+            and (value := node.child_by_field_name("value")) is not None
+            and (name := _identifier(node.child_by_field_name("name")))
+            and ("ArrayList" in _text(source, value) or "LinkedList" in _text(source, value))
+        }
+        tainted_lists = {
+            _identifier(node.child_by_field_name("object"))
+            for node in _walk(method)
+            if node.type == "method_invocation"
+            and _identifier(node.child_by_field_name("name")) == "add"
+            and _identifier(node.child_by_field_name("object")) in list_names
+            and (arguments := node.child_by_field_name("arguments")) is not None
+            and _children(arguments)
+            and _is_tainted_expression(_children(arguments)[0], tainted_names, source, cookie_source_present)
+        }
+
+        def depends_on_tainted_list_get(name: str, visited: set[str] | None = None) -> bool:
+            visited = set() if visited is None else visited
+            if name in visited:
+                return False
+            visited.add(name)
+            for _offset, expression in before_sink.get(name, []):
+                if any(
+                    call.type == "method_invocation"
+                    and _identifier(call.child_by_field_name("name")) == "get"
+                    and _identifier(call.child_by_field_name("object")) in tainted_lists
+                    for call in _walk(expression)
+                ):
+                    return True
+                if any(depends_on_tainted_list_get(dep, visited) for dep in _expression_identifiers(expression)):
+                    return True
+            return False
+
+        potentially_tainted_outputs = {
+            name for name in sink_names
+            if name in tainted_names or depends_on_tainted_list_get(name)
+        }
+        if potentially_tainted_outputs and potentially_tainted_outputs <= safe_list_outputs:
+            return True
+
     if dependencies:
         methods = [
             node for node in _walk(root)
             if node.type == "method_declaration"
         ]
-        tainted_names = _source_variables(method, source, cookie_source_present)
         for assigned_name, assigned_expression in _assignment_pairs(method):
             if assigned_name not in dependencies or assigned_expression.start_byte >= _line_offset(source, line):
                 continue

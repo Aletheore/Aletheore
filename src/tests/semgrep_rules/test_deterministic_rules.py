@@ -1276,6 +1276,7 @@ CASES = [
     ("java-xss-taint", "xss/java.java"),
     ("java-xss-taint", "xss/java-safe.java"),
     ("java-xss-taint", "xss/java-servlet-sources.java"),
+    ("java-xss-taint", "xss/java-list-flow.java"),
     ("csharp-xss-taint", "xss/csharp.cs"),
     ("csharp-xss-taint", "xss/csharp-safe.cs"),
     ("kotlin-xss-taint", "xss/kotlin.kt"),

@@ -31,3 +31,7 @@ rules:
           - pattern: $WRITER.append($DATA)
           - pattern: $WRITER.printf(..., $DATA, ...)
           - pattern: $WRITER.format(..., $DATA, ...)
+    pattern-propagators:
+      - pattern: $COLLECTION.add($ITEM)
+        from: $ITEM
+        to: $COLLECTION
