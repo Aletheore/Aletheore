@@ -162,6 +162,7 @@ def test_c_sql_output_sanitizer_is_shared_and_language_scoped():
 
 
 def test_header_log_sanitizer_methods_are_shared_and_language_scoped():
+    assert is_header_log_sanitizer("python", "replace")
     assert is_header_log_sanitizer("ruby", "delete")
     assert is_header_log_sanitizer("ruby", "String.gsub")
     assert is_header_log_sanitizer("ruby", "tr")

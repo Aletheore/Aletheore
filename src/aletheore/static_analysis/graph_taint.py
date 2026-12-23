@@ -8,6 +8,7 @@ does not prove complete aliasing, control flow, or framework semantics.
 
 from __future__ import annotations
 
+import ast as python_ast
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,6 +24,7 @@ from aletheore.static_analysis.graph_taint_flow import (
     Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_flows, fx_steps, use_fx,
 )
 from aletheore.static_analysis.graph_taint_models import (
+    is_header_log_sanitizer,
     is_html_sanitizer,
     is_ldap_filter_sanitizer,
     is_structured_json_source,
@@ -45,6 +47,7 @@ _MAX_FLOW_STATES = 100_000
 _SQL_LITERAL = re.compile(r"\b(?:SELECT|INSERT|UPDATE|DELETE|REPLACE|ALTER|DROP|CREATE|CALL)\b", re.IGNORECASE)
 _SQL_SINKS = {"execute", "executemany", "executescript", "query", "raw", "executesql", "exec_driver_sql"}
 _HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "options", "request"}
+_LOG_METHODS = {"debug", "info", "warning", "warn", "error", "exception", "critical", "log"}
 _CALLABLES = {"function_definition", "async_function_definition"}
 _ROUTE_PARAMETER = re.compile(
     r"\{(?:[A-Za-z_]\w*:)?([A-Za-z_]\w*)\}"
@@ -555,6 +558,52 @@ def _call_arguments(node: Node, source: bytes) -> tuple[list[Node], dict[str, No
         else:
             positional.append(argument)
     return positional, keywords
+
+
+def _python_header_log_sanitized(node: Node, source: bytes) -> bool:
+    """Prove a complete chained replace removes both CR and LF from one value."""
+    controls: set[str] = set()
+    current = node
+    while current.type == "call":
+        function = current.child_by_field_name("function")
+        if function is None or function.type != "attribute":
+            return False
+        method = function.child_by_field_name("attribute")
+        receiver = function.child_by_field_name("object")
+        if method is None or receiver is None or _text(source, method).casefold() != "replace":
+            return False
+        if not is_header_log_sanitizer("python", "replace"):
+            return False
+        positional, _keywords = _call_arguments(current, source)
+        if len(positional) != 2 or any(argument.type != "string" for argument in positional):
+            return False
+        try:
+            control = python_ast.literal_eval(_text(source, positional[0]))
+            replacement = python_ast.literal_eval(_text(source, positional[1]))
+        except (RecursionError, SyntaxError, ValueError):
+            return False
+        if control not in {"\\r", "\\n", "\r", "\n"} or not isinstance(replacement, str):
+            return False
+        if "\\r" in replacement or "\\n" in replacement or "\r" in replacement or "\n" in replacement:
+            return False
+        controls.add(control)
+        current = receiver
+    return controls in ({"\\r", "\\n"}, {"\r", "\n"})
+
+
+def _python_header_log_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
+    qualified = _text(function.source, call.child_by_field_name("function")).casefold()
+    method = qualified.rsplit(".", 1)[-1]
+    receiver = qualified.rsplit(".", 1)[0] if "." in qualified else ""
+    if method not in _LOG_METHODS or not re.search(r"(?:^|\.)(?:log|logger|logging)$", receiver):
+        return False
+    positional, keywords = _call_arguments(call, function.source)
+    values = [*positional, *keywords.values()]
+    return any(
+        not _python_header_log_sanitized(value, function.source)
+        and (_is_request_source(value, function.source) or _contains_identifier(value, function.source, tainted))
+        for value in values
+    )
 
 
 def _html_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
@@ -1121,6 +1170,7 @@ def find_python_graph_sql_candidates(
                         )
                     with use_fx(fx["html"]):
                         xss_flow = _html_sink(current, sink, html_names)
+                    header_log_flow = _python_header_log_sink(current, sink, sink_names)
                     ldap_names = _ldap_tainted_names_at(current, set(current_names_frozen), sink.start_byte, fx["ldap"])
                     with use_fx(fx["ldap"]):
                         ldap_flow = _ldap_sink(current, sink, ldap_names)
@@ -1129,7 +1179,7 @@ def find_python_graph_sql_candidates(
                     )
                     with use_fx(fx["structured"]):
                         nosql_flow = _nosql_sink(current, sink, structured_names)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not xpath_flow and not redirect_flow and not template_flow and not ldap_flow and not nosql_flow:
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not xpath_flow and not redirect_flow and not template_flow and not ldap_flow and not nosql_flow and not header_log_flow:
                         continue
                     sink_line = sink.start_point[0] + 1
                     rule_id = (
@@ -1142,7 +1192,8 @@ def find_python_graph_sql_candidates(
                         if redirect_flow else "python-graph-cross-file-template-injection"
                         if template_flow else "python-graph-cross-file-ldap-injection"
                         if ldap_flow else "python-graph-cross-file-nosql-injection"
-                        if nosql_flow else "python-graph-cross-file-sql-injection"
+                        if nosql_flow else "python-graph-cross-file-header-log-injection"
+                        if header_log_flow else "python-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, sink_line, root.path, source_line, rule_id)
                     if identity in seen:
@@ -1171,12 +1222,14 @@ def find_python_graph_sql_candidates(
                             if ldap_flow else
                             "Client-controlled JSON structure may reach a document database query through a resolved cross-file call path"
                             if nosql_flow else
+                            "Request input may reach a Python logger through a resolved cross-file call path"
+                            if header_log_flow else
                             "Request input may reach dynamic SQL through a resolved cross-file call path"
                         ),
                         "severity": "info",
                         "type": "vulnerability",
                         "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-643" if xpath_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-90" if ldap_flow else "CWE-943" if nosql_flow else "CWE-89"],
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-643" if xpath_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-90" if ldap_flow else "CWE-943" if nosql_flow else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW",
                         "hint": True,
                         "evidence_type": "internal_graph_taint_candidate",
@@ -1202,6 +1255,8 @@ def find_python_graph_sql_candidates(
                             if ldap_flow else
                             "Client-controlled JSON structure reaches a document database query through Aletheore's resolved cross-file call graph; build query operators server-side and validate scalar values."
                             if nosql_flow else
+                            "Request-derived Python input reaches a logger through Aletheore's resolved cross-file call graph; remove CR and LF before logging and prefer structured fields."
+                            if header_log_flow else
                             "Request-derived Python input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters."
                         ),
                         "flow_source": {"file": flow_source_file, "line": source_line},

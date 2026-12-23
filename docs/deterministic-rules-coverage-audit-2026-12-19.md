@@ -130,6 +130,17 @@ route context when a path is resolved. This path evidence does not prove that
 the branch executes or that tainted data follows the path; dead-module
 reachability remains a separate demotion signal.
 
+Aletheore's native Python graph-taint pass now also follows request-derived
+values across resolved calls into recognized Python logger methods. It accepts
+only logging method names, treats a complete chained `replace` removing both
+CR and LF as a sanitizer, and keeps `logger.render` and the sanitized control
+quiet. Route-reachable findings receive the existing MEDIUM-confidence
+promotion and are mapped to the CLI's
+`request-input-to-header-log-injection` dataflow category. This covers Python
+logger flows; native Python HTTP-header assignment coverage remains separate
+work. The positive, sanitizer, non-logger, route-promotion, and CLI-path tests
+are part of `test_graph_taint.py`.
+
 The taint rules remain hints until sanitization and precision are validated
 per framework. Parameterized SQL APIs are modeled as safe sinks/controls,
 while arbitrary user-defined validators are intentionally not trusted as

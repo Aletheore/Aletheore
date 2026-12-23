@@ -1255,6 +1255,7 @@ runtime_models:
     numeric-sanitizers: [int, float, decimal, Decimal]
     path-sanitizers: [safe_join, secure_filename, relative_to]
     html-sanitizers: [html.escape, django.utils.html.escape]
+    header-log-sanitizers: [replace]
     ldap-filter-sanitizers: [escape_filter_chars]
     structured-json-sources: ['^\s*(?:request|req)\s*\.\s*json\s*$', '^\s*(?:request|req)\s*\.\s*get_json\s*\([^()]*\)\s*$']
     path-containment-guards: [is_relative_to, commonpath]

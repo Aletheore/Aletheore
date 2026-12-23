@@ -63,6 +63,57 @@ def test_internal_graph_taint_follows_request_input_to_cross_file_dynamic_sql(tm
     assert finding["path"] == "db.py" and finding["line"] == 2
 
 
+@pytest.mark.parametrize("method,expected", [("warning", True), ("render", False)])
+@pytest.mark.parametrize("sanitize,expect_flow", [(False, True), (True, False)])
+def test_python_native_graph_follows_request_data_to_cross_file_logger(tmp_path, method, expected, sanitize, expect_flow):
+    value = 'value.replace("\\r", "").replace("\\n", "")' if sanitize else "value"
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    message = request.args.get("message")\n    run_query(message)\n',
+        f'def run_query(value):\n    logger.{method}({value})\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert skipped == []
+    candidates = [item for item in findings if item["rule_id"] == "python-graph-cross-file-header-log-injection"]
+    assert bool(candidates) is (expected and expect_flow), (findings, skipped)
+    if expected and expect_flow:
+        finding, = candidates
+        assert finding["cwe"] == ["CWE-117"]
+        assert finding["flow_source"]["file"] == "app.py"
+        assert finding["flow_hops"]
+
+
+def test_python_native_header_log_flow_reaches_cli_dataflow_output(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    message = request.args.get("message")\n    run_query(message)\n',
+        'def run_query(value):\n    logger.warning(value)\n',
+    )
+    modules, _module_graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, _route(), repo, build_call_graph(repo),
+    )
+
+    finding, = [
+        item for item in evidence["findings"]
+        if item["rule_id"] == "python-graph-cross-file-header-log-injection"
+    ]
+    path, = [
+        item for item in evidence["dataflow_paths"]
+        if item["rule_id"] == "python-graph-cross-file-header-log-injection"
+    ]
+    assert finding["confidence"] == "MEDIUM"
+    assert finding["route_taint_candidate"] is True
+    assert path["category"] == "request-input-to-header-log-injection"
+    assert path["source"]["file"] == "app.py"
+    assert path["sink"]["file"] == "db.py"
+    assert path["hops"]
+
+
 def test_python_graph_taint_follows_helper_return_to_route_local_sql_sink(tmp_path):
     (tmp_path / "app.py").write_text(
         "from input_values import read_value\n"
