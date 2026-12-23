@@ -25,6 +25,9 @@ SINGLE_STRONG_SCORE = 12.0  # a lone matched identifier must be this specific (r
 PATH_MENTION_BONUS = 10.0
 PATH_NAME_BONUS = 2.0
 DEFAULT_DEADLINE_S = 3.0
+_FILE_SCAN_CHARS = 64 * 1024
+_IDENTIFIER_OVERLAP_CHARS = 4096
+_EXCERPT_LINE_CHARS = 4000
 
 _STOP = set(
     """python import print none true false return self class def function error errors test tests issue expected actual
@@ -111,6 +114,63 @@ def _git_files_containing(repo: Path, ident: str, candidates: set[str], timeout:
     return [f for f in r.stdout.splitlines() if f in candidates]
 
 
+def _iter_identifier_hits(path: Path, identifiers: list[str]):
+    """Yield (line, identifier) hits using bounded, overlapping text windows."""
+    patterns = [(identifier, re.compile(rf"\b{re.escape(identifier)}\b")) for identifier in identifiers]
+    overlap = min(_IDENTIFIER_OVERLAP_CHARS, max((len(item) + 2 for item in identifiers), default=2))
+    tail = ""
+    line_base = 1
+    with path.open("r", encoding="utf-8", errors="replace", newline=None) as source:
+        while True:
+            chunk = source.read(_FILE_SCAN_CHARS)
+            window = tail + chunk
+            at_eof = not chunk
+            safe_end = len(window) if at_eof else max(0, len(window) - overlap)
+            for identifier, pattern in patterns:
+                for match in pattern.finditer(window):
+                    if match.start() >= safe_end:
+                        break
+                    if "\n" not in match.group(0):
+                        yield line_base + window.count("\n", 0, match.start()), identifier
+            if at_eof:
+                break
+            line_base += window.count("\n", 0, safe_end)
+            tail = window[safe_end:]
+
+
+def _excerpt_lines(path: Path, wanted: set[int]) -> dict[int, str]:
+    """Read only wanted line prefixes; a single minified line stays bounded."""
+    selected: dict[int, str] = {}
+    if not wanted:
+        return selected
+    last_wanted = max(wanted)
+    line_number = 1
+    prefix = ""
+    pending = False
+    with path.open("r", encoding="utf-8", errors="replace", newline=None) as source:
+        while chunk := source.read(_FILE_SCAN_CHARS):
+            start = 0
+            while True:
+                newline = chunk.find("\n", start)
+                end = len(chunk) if newline < 0 else newline
+                if line_number in wanted:
+                    prefix += chunk[start:end][: max(0, _EXCERPT_LINE_CHARS - len(prefix))]
+                pending = pending or end > start
+                if newline < 0:
+                    break
+                if line_number in wanted:
+                    selected[line_number] = prefix
+                line_number += 1
+                if line_number > last_wanted:
+                    return selected
+                prefix = ""
+                pending = False
+                start = newline + 1
+        if line_number in wanted and pending:
+            selected[line_number] = prefix
+    return selected
+
+
 def locate(
     prompt: str,
     repo_path: Path,
@@ -140,15 +200,6 @@ def locate(
     n = len(by_path)
     candidate_set = set(by_path)
     use_git = (repo / ".git").exists()
-    texts: dict[str, str] = {}
-    if not use_git:
-        for rel in by_path:
-            try:
-                p = repo / rel
-                texts[rel] = p.read_text(errors="replace", encoding="utf-8")
-            except OSError:
-                continue
-
     scores = {rel: Candidate(rel) for rel in by_path}
     for ident, weight in ordered:
         # Real audit finding (Flash Review), two parts: (1) hitting the
@@ -171,8 +222,13 @@ def locate(
                 if hits is None:
                     continue
             else:
-                pat = re.compile(rf"\b{re.escape(ident)}\b")
-                hits = [rel for rel, text in texts.items() if pat.search(text)]
+                hits = []
+                for rel in by_path:
+                    try:
+                        if any(True for _line, _hit in _iter_identifier_hits(repo / rel, [ident])):
+                            hits.append(rel)
+                    except OSError:
+                        continue
         except (OSError, subprocess.SubprocessError):
             break
         if not hits or len(hits) > max(25, n // 6):  # absent, or too common to say anything
@@ -233,18 +289,17 @@ def _select_matches(
     for c in [c for c in cands if c.path_hit or c.score >= rel_cutoff * top][:max_files]:
         try:
             p = Path(repo_path) / c.path
-            text_lines = p.read_text(errors="replace", encoding="utf-8").split("\n")
         except OSError:
             continue
-        pats = {m: re.compile(rf"\b{re.escape(m)}\b") for m in c.matched}
         found: dict[tuple[int, int], tuple[Symbol, set[str]]] = {}
-        for i, text in enumerate(text_lines, start=1):
-            hit = {m for m, pat in pats.items() if pat.search(text)}
-            if not hit:
-                continue
-            sym = _innermost(i, c.symbols, "function") or _innermost(i, c.symbols, "class")
-            if sym:
-                found.setdefault((sym.start, sym.end), (sym, set()))[1].update(hit)
+        try:
+            line_hits = _iter_identifier_hits(p, c.matched)
+            for line, identifier in line_hits:
+                sym = _innermost(line, c.symbols, "function") or _innermost(line, c.symbols, "class")
+                if sym:
+                    found.setdefault((sym.start, sym.end), (sym, set()))[1].add(identifier)
+        except OSError:
+            continue
         # A symbol whose own name is a searched word is the definition being asked for; one that merely mentions
         # the word in its body (a caller) ranks below it, in this file and across files.
         defines = lambda sym: sym.name in c.matched  # noqa: E731
@@ -252,11 +307,22 @@ def _select_matches(
             found.values(),
             key=lambda t: (not defines(t[0]), -len(t[1]), t[0].end - t[0].start, t[0].start),
         )[:max_symbols]
+        source_ranges: dict[tuple[int, int], tuple[int, int]] = {}
+        wanted_lines: set[int] = set()
+        for sym, _hit in ranked:
+            end_line = sym.start if sym.kind == "class" and len(found) > 1 else sym.end
+            source_ranges[(sym.start, sym.end)] = (sym.start, end_line)
+            wanted_lines.update(range(sym.start, min(end_line, sym.start + max_lines - 1) + 1))
+        try:
+            excerpt_lines = _excerpt_lines(p, wanted_lines)
+        except OSError:
+            continue
         for sym, hit in sorted(ranked, key=lambda t: (not defines(t[0]), t[0].start)):
             owner = _innermost(sym.start, [s for s in c.symbols if s is not sym], "class") if sym.kind == "function" else None
             name = f"{owner.name}.{sym.name}" if owner else sym.name
-            # a class that merely contains the matching method is shown as its signature line, not its whole body
-            body = text_lines[sym.start - 1 : sym.start] if sym.kind == "class" and len(found) > 1 else text_lines[sym.start - 1 : sym.end]
+            start_line, end_line = source_ranges[(sym.start, sym.end)]
+            body = [excerpt_lines[line] for line in range(start_line, min(end_line, start_line + max_lines - 1) + 1)
+                    if line in excerpt_lines]
             match = {
                 "path": c.path,
                 "name": name,
@@ -264,7 +330,7 @@ def _select_matches(
                 "start_line": sym.start,
                 "end_line": sym.end,
                 "source": "\n".join(body[:max_lines]),
-                "lines_omitted": max(0, len(body) - max_lines),
+                "lines_omitted": max(0, end_line - start_line + 1 - max_lines),
             }
             blocks.append((0 if defines(sym) else 1, order, match))
             order += 1

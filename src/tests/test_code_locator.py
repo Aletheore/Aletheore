@@ -92,10 +92,15 @@ def test_locate_finds_the_file_that_defines_the_named_symbol(tmp_path):
     assert all("test" not in c.path for c in cands)
 
 
-def test_locate_and_render_include_source_past_one_megabyte(tmp_path):
+def test_locate_and_render_stream_source_past_one_megabyte(tmp_path, monkeypatch):
     padding = "#" + ("x" * (1_000_001)) + "\n"
     files = {"src/large.py": padding + "def distinctive_symbol():\n    return distinctive_marker\n"}
     repo = make_repo(tmp_path, files)
+
+    def reject_whole_file_read(_path):
+        raise AssertionError("code locator must stream source instead of copying the full file")
+
+    monkeypatch.setattr(Path, "read_text", reject_whole_file_read)
     candidates = locate(
         "distinctive_symbol distinctive_marker", repo, modules_for(files), all_words=True, min_score=1.0
     )
@@ -103,6 +108,22 @@ def test_locate_and_render_include_source_past_one_megabyte(tmp_path):
     rendered = render_locate(candidates, repo)
     assert "def distinctive_symbol" in rendered
     assert "distinctive_marker" in rendered
+
+
+def test_non_git_locate_streams_identifier_search(tmp_path, monkeypatch):
+    import shutil
+
+    files = {"src/large.py": "# " + ("padding " * 20_000) + "\ndef distinctive_symbol():\n    return distinctive_marker\n"}
+    repo = make_repo(tmp_path, files)
+    shutil.rmtree(repo / ".git")
+
+    def reject_whole_file_read(_path):
+        raise AssertionError("non-git locator must search source in bounded chunks")
+
+    monkeypatch.setattr(Path, "read_text", reject_whole_file_read)
+    candidates = locate("distinctive_symbol distinctive_marker", repo, modules_for(files), all_words=True, min_score=1.0)
+
+    assert candidates and candidates[0].path == "src/large.py"
 
 
 def test_locate_returns_nothing_for_a_query_that_matches_nothing(tmp_path):
