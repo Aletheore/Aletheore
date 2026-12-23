@@ -738,6 +738,9 @@ def _route_parameter_names(function: _Function, endpoints: list[dict] | dict[str
             continue
         route_names = {next(group for group in match.groups() if group) for match in _ROUTE_PARAMETER.finditer(route)}
         names.update(route_names.intersection(function.parameters))
+        # Django and some adapters expose matched path values in kwargs.
+        if route_names and any(parameter in {"kwargs", "path_params", "pathParameters"} for parameter in function.parameters):
+            names.update({parameter for parameter in function.parameters if parameter in {"kwargs", "path_params", "pathParameters"}})
     return names
 
 
