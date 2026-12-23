@@ -5443,7 +5443,9 @@ def _extract_phoenix_routes(text: str, rel_path: str) -> list[dict]:
             controller, rest = m.group(3), m.group(4)
             only = re.search(r"\bonly:\s*\[([^\]]*)\]", rest)
             exc = re.search(r"\bexcept:\s*\[([^\]]*)\]", rest)
-            listed = lambda grp: set(re.findall(r":(\w+)", grp.group(1)))
+            def listed(grp):
+                return set(re.findall(r":(\w+)", grp.group(1)))
+
             names = {a for a, _, _ in _PHX_ACTIONS}
             actions = listed(only) if only else names - (listed(exc) if exc else set())
             base = path.strip("/")
