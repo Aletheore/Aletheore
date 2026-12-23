@@ -207,10 +207,12 @@ def test_cycles_exits_0_when_it_finds_a_cycle(tmp_path):
     assert "a.py" in result.output
 
 
-def test_healthcheck_without_base_url_exits_1(tmp_path):
-    result = runner.invoke(app, ["healthcheck", str(tmp_path)])
+@pytest.mark.parametrize("extra_args", [[], ["--json"]])
+def test_healthcheck_without_base_url_exits_1(tmp_path, extra_args):
+    result = runner.invoke(app, ["healthcheck", str(tmp_path), *extra_args])
     assert result.exit_code == 1
-    assert "--base-url is required" in result.output
+    assert result.stdout == ""
+    assert "--base-url is required" in result.stderr
 
 
 def test_healthcheck_base_url_that_is_not_http_exits_1(tmp_path):
