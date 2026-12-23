@@ -22,8 +22,6 @@ MARKERS = {
     "ASSIGN": "settings", "LOCAL": "settings", "OBJ": "settings",
     "COND": "conditions", "TERN": "conditions", "WHILE": "conditions",
     "INDEX": "accesses", "DEL": "accesses",
-    "EMPTYCATCH": "errors", "RETERR": "errors",
-    "RET": "returns", "EXPR": "returns",
     "CONFIG": "types", "FIELD": "types", "CLASSDEC": "types",
     "PARAM": "signature_or_decorators",
 }
@@ -54,10 +52,6 @@ ABSENT: dict[tuple[str, str], str] = {
 # Constructs the scan does not record yet. The test for each is a strict expected failure, so closing a gap means deleting it here.
 _GAPS: dict[str, str] = {
     "NESTED": "python javascript typescript java kotlin csharp go rust php ruby swift c cpp",
-    "EMPTYCATCH": "python java kotlin csharp php ruby swift cpp",
-    "EXPR": "javascript typescript kotlin csharp ruby swift",
-    "RETERR": "go rust c",
-    "RET": "ruby",
 }
 KNOWN_GAPS = {(lang, marker) for marker, langs in _GAPS.items() for lang in langs.split()}
 

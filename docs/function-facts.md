@@ -77,6 +77,13 @@ with each of its cases. Next to the text as written there is a normal form witho
 brackets or trailing commas, so reformatting a condition does not count as changing it. Reads by key (`env["X"]`) and
 deletes (`del cache["k"]`, `unset`, `delete`) are stored too. Cards do not show these; they are there for comparing two versions.
 
+### Errors
+
+For each error a function raises, returns or catches, the index holds its type and what becomes of it: `raised`, `returned`
+(Go, Rust and C error values), `swallowed` (an empty handler, `pass`, `try?`, `.ok()`), `translated` into another error,
+`rethrown`, `retried` or `handled`. In Go, a dropped result counts as swallowed only when the function called is in the
+repository and returns an error last. Cards do not show these.
+
 ### Code outside a named function
 
 What runs when a file is loaded is recorded under `<module>`: top-level statements, static blocks and initialised globals.

@@ -76,6 +76,14 @@ class Condition:
 
 
 @dataclass(frozen=True)
+class ErrorFact:
+    line: int
+    type: str          # as written; "" when the code does not name one
+    how: str           # "raised" | "returned" | "swallowed" | "translated" | "rethrown" | "retried" | "handled"
+    to: str = ""       # for "translated": the error it becomes
+
+
+@dataclass(frozen=True)
 class FunctionFacts:
     file: str
     qualified_name: str
@@ -94,6 +102,7 @@ class FunctionFacts:
     settings: tuple[Setting, ...] = ()
     conditions: tuple[Condition, ...] = ()
     accesses: tuple[FieldAccess, ...] = ()
+    errors: tuple[ErrorFact, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -156,6 +165,7 @@ def file_from_dict(d: dict) -> FileFacts:
             fields=tuple(FieldAccess(**a) for a in fd["fields"]), flags=tuple(fd["flags"]), omitted=tuple((k, n) for k, n in fd.get("omitted", ())),
             settings=tuple(Setting(**s) for s in fd.get("settings", ())),
             conditions=tuple(Condition(**c) for c in fd.get("conditions", ())), accesses=tuple(FieldAccess(**a) for a in fd.get("accesses", ())),
+            errors=tuple(ErrorFact(**e) for e in fd.get("errors", ())),
         ))
     types = tuple(
         TypeFacts(

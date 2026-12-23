@@ -10,7 +10,8 @@ from dataclasses import replace
 
 from aletheore.call_edges.model import CallGraph
 
-from .model import Call, FileFacts, FunctionFacts
+from .errors import DISCARDED
+from .model import Call, ErrorFact, FileFacts, FunctionFacts
 
 _LAST = re.compile(r"[A-Za-z_$][\w$]*$")
 
@@ -30,6 +31,22 @@ def _defined_names(files: list[FileFacts]) -> set[str]:
     return names
 
 
+_GO_RETURNS_ERROR = re.compile(r"\berror\s*\)?$")
+
+
+def _discards(errors: tuple[ErrorFact, ...], calls: list[Call], signatures: dict[tuple[str, str], str]) -> tuple[ErrorFact, ...]:
+    """A result nobody looks at is a swallowed error when the function called is known to return one last."""
+    if not any(e.how == DISCARDED for e in errors):
+        return errors
+    out = []
+    for e in errors:
+        if e.how != DISCARDED:
+            out.append(e)
+        elif any(c.line == e.line and c.callee_text == e.to and _GO_RETURNS_ERROR.search(signatures.get((c.resolved_file or "", c.resolved_name or ""), "")) for c in calls):
+            out.append(replace(e, how="swallowed", to=""))
+    return tuple(out)
+
+
 def attach_callees(files: list[FileFacts], graph: CallGraph) -> list[FileFacts]:
     exact: dict[tuple[str, int, int], list] = {}
     by_name: dict[tuple[str, int, str], list] = {}
@@ -37,6 +54,7 @@ def attach_callees(files: list[FileFacts], graph: CallGraph) -> list[FileFacts]:
         exact.setdefault((e.caller_file, e.line, e.col), []).append(e)
         by_name.setdefault((e.caller_file, e.line, _last(e.callee)), []).append(e)
     defined = _defined_names(files)
+    signatures = {(fn.file, fn.qualified_name): fn.signature for f in files if f.language == "go" for fn in f.functions}
 
     out: list[FileFacts] = []
     for f in files:
@@ -55,6 +73,6 @@ def attach_callees(files: list[FileFacts], graph: CallGraph) -> list[FileFacts]:
                 else:
                     calls.append(replace(c, resolved_file=None, resolved_name=None, confidence="external"))
             flags = tuple(x for x in fn.flags if x != "unresolved_calls") + (("unresolved_calls",) if unresolved else ())
-            fns.append(replace(fn, calls=tuple(calls), flags=flags))
+            fns.append(replace(fn, calls=tuple(calls), flags=flags, errors=_discards(fn.errors, calls, signatures)))
         out.append(replace(f, functions=tuple(fns)))
     return out

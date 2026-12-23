@@ -12,14 +12,16 @@ from tree_sitter import Node, Parser
 from .conditions import ACCESS_NODES, CASE_NODES, CONDITION_NODES, accesses_of, condition_of
 from .cut import HASHED, digest, own_text, text_and_sha
 from .members import body_of, member_name, member_nodes, runs_on_load
-from .model import MODULE, Call, Condition, FieldAccess, FileFacts, FunctionFacts, Guard, Raise, Ret, Setting
+from .errors import DISCARDED, error_nodes, errors_of, raised
+from .implicit import implicit_returns
+from .model import MODULE, Call, Condition, ErrorFact, FieldAccess, FileFacts, FunctionFacts, Guard, Raise, Ret, Setting
 from .redact import redact_args, redact_text
 from .settings import SETTING_NODES, collect_settings, sets_something
 from .spec import LanguageSpec
 
 # Bump when what the extractors record changes: stored facts are keyed by file content, so without this an upgraded
 # scanner would keep serving the old facts for every file that did not change.
-EXTRACTOR_VERSION = "7"
+EXTRACTOR_VERSION = "8"
 
 # What a card shows by default; the store keeps four times as many so that a long function (a 700-line `main`) can still
 # surface the call or branch a question asks about: the card picks the lines that match the question when it must cut.
@@ -36,6 +38,7 @@ MAX_FIELDS = SHOW_FIELDS * 4
 MAX_SETTINGS = 160
 MAX_CONDITIONS = 120
 MAX_ACCESSES = 120
+MAX_ERRORS = 120
 TEXT_CAP = 160
 CONDITION_CAP = 160
 
@@ -91,6 +94,7 @@ class _Collector:
     more_settings: int = 0
     conditions: list[Condition] = field(default_factory=list)
     accesses: list[FieldAccess] = field(default_factory=list)
+    errors: list[ErrorFact] = field(default_factory=list)
     taken: set[int] = field(default_factory=set)         # ids of nodes already counted as deleted
     written: set[int] = field(default_factory=set)       # ids of nodes already counted as field writes
     seen_fields: set[tuple[str, str]] = field(default_factory=set)
@@ -164,6 +168,8 @@ def _exit_in(block: Node | None, spec: LanguageSpec, src: bytes) -> Node | None:
 
 def _raise_parts(node: Node, spec: LanguageSpec, src: bytes) -> Raise:
     expr = next((c for c in node.named_children if not c.type.endswith("_keyword")), None)
+    if node.type == "call":                                        # Ruby: the first child is the word `raise`
+        expr = node.child_by_field_name("arguments")
     args_after: Node | None = None
     if expr is not None and expr.type == "argument_list":          # Ruby: raise Foo, "message"
         args_after, expr = expr, (expr.named_children[0] if expr.named_children else None)
@@ -181,6 +187,9 @@ def _raise_parts(node: Node, spec: LanguageSpec, src: bytes) -> Raise:
     if args_after is not None and len(args_after.named_children) > 1:
         message = _first_string_node(args_after.named_children[1], src) or message
     exc = exc.removeprefix("new ").strip()
+    if node.type == "call":
+        said = _first_string_node(expr, src) if expr is not None else None
+        exc, message = ("RuntimeError", said) if said is not None else (exc.removesuffix(".new"), message)
     return Raise(node.start_point[0] + 1, exc, message, status_of(spec, text_of(node, src, 400)))
 
 
@@ -327,6 +336,8 @@ def _visit(node: Node, spec: LanguageSpec, src: bytes, coll: _Collector) -> None
         condition = condition_of(node, spec, src, _leaves(node, spec, src, len(coll.guards) > guards))
         if condition is not None:
             coll.conditions.append(condition)
+    if kind in error_nodes(spec):
+        coll.errors += errors_of(node, spec, src, _kind, _raise_parts)
     if kind in ACCESS_NODES:
         for access in accesses_of(node, src, coll.taken):
             if (access.target, access.mode) not in coll.seen_fields:
@@ -372,7 +383,11 @@ def _record(node: Node, spec: LanguageSpec, src: bytes, coll: _Collector) -> Non
         coll.returns.append(replace(_ret(node, body, spec, src), status=status_of(spec, text)))
         return
     if sk == "raise":
-        coll.raises.append(_raise_parts(node, spec, src))
+        fact = _raise_parts(node, spec, src)
+        coll.raises.append(fact)
+        error = raised(node, fact, spec)
+        if error is not None:
+            coll.errors.append(error)
         return
     if kind in spec.call_nodes:
         parts = _call_parts(node, spec, src)
@@ -548,12 +563,18 @@ def _build(path: str, c: _Collector, spec: LanguageSpec, src: bytes) -> Function
         tail = _tail_return(node, spec, src)
         if tail is not None:
             returns.append(tail)
+    elif not c.class_scope:
+        known = {r.line for r in returns}                         # `render json: ...` at the end of a Ruby action is one already
+        returns += [_ret(n, text_of(n, src, 400), spec, src) for n in implicit_returns(node, spec.name) if n.start_point[0] + 1 not in known]
+        returns.sort(key=lambda r: r.line)
+    errors = [e for e in c.errors if e.how != DISCARDED]
+    maybe = [e for e in c.errors if e.how == DISCARDED]           # settled once the calls are resolved
     flags: list[str] = []
     omitted = tuple(
         (kind, len(items) - cap + (c.more_settings if kind == "settings" else 0))
         for kind, items, cap in (("calls", calls, MAX_CALLS), ("guards", c.guards, MAX_GUARDS), ("returns", returns, MAX_RETURNS),
                                  ("raises", c.raises, MAX_RAISES), ("fields", c.fields, MAX_FIELDS), ("settings", c.settings, MAX_SETTINGS),
-                                 ("conditions", c.conditions, MAX_CONDITIONS), ("accesses", c.accesses, MAX_ACCESSES))
+                                 ("conditions", c.conditions, MAX_CONDITIONS), ("accesses", c.accesses, MAX_ACCESSES), ("errors", errors, MAX_ERRORS))
         if len(items) + (c.more_settings if kind == "settings" else 0) > cap
     )
     if omitted:
@@ -578,4 +599,5 @@ def _build(path: str, c: _Collector, spec: LanguageSpec, src: bytes) -> Function
         settings=tuple(sorted(c.settings, key=lambda s: s.line)[:MAX_SETTINGS]),
         conditions=tuple(c.conditions[:MAX_CONDITIONS]),
         accesses=tuple(c.accesses[:MAX_ACCESSES]),
+        errors=tuple(sorted((*errors[:MAX_ERRORS], *maybe[:MAX_CALLS]), key=lambda e: e.line)),
     )
