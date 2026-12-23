@@ -15,12 +15,12 @@ Everything is read from the syntax tree, never inferred, so each entry is a real
 summary counts every site, and `truncated` says when a list was cut.
 """
 import re
+import mmap
 from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
 from tree_sitter import Node, Parser
 
-from aletheore.safe_io import read_bytes_or_none
 from aletheore.scanner.graph import (
     LANGUAGE_BY_EXTENSION,
     PARALLEL_PARSE_MIN_FILES,
@@ -34,6 +34,8 @@ MAX_ERROR_TYPES = 200
 MAX_RAISE_SITES = 500
 MAX_HANDLERS = 300
 MAX_SUMMARY = 60
+_PARSE_CHUNK_BYTES = 64 * 1024
+_FALLBACK_READ_CHARS = 64 * 1024
 
 _PY_ERROR_SEEDS = {"BaseException", "KeyboardInterrupt", "StopIteration", "SystemExit"}
 _CPP_ERROR_SEEDS = {
@@ -163,7 +165,7 @@ def _cpp_type_name(node: Node | None) -> str:
     return "(expression)"
 
 
-def _cpp(root: Node, rel: str, classes: list, raises: list, handlers: list, text: str = "") -> None:
+def _cpp(root: Node, rel: str, classes: list, raises: list, handlers: list, path: Path | None = None) -> None:
     first_class = len(classes)
     for node in _walk(root):
         if node.type in ("class_specifier", "struct_specifier"):
@@ -205,19 +207,30 @@ def _cpp(root: Node, rel: str, classes: list, raises: list, handlers: list, text
             handlers.append({"file": rel, "line": node.start_point[0] + 1, "catches": names,
                              "function": _enclosing_function(node)})
 
-    if root.has_error and text:
+    if root.has_error and path is not None:
         # Text fallback for classes the grammar couldn't parse (a C++ header read
         # as C, macro-heavy code). Dedupe against this file's own parsed classes
         # only: building the set from every file's classes made this quadratic,
         # and on the Linux kernel's ~64k C/H files it ran for hours.
         parsed = {c["name"] for c in classes[first_class:]}
-        for number, line in enumerate(text.splitlines(), 1):
-            if line.lstrip().startswith(("//", "*", "/*")):
-                continue
-            match = _CPP_CLASS_TEXT.match(line)
-            if match and match.group(1) not in parsed:
-                classes.append({"name": match.group(1), "file": rel, "line": number,
-                                "bases": [match.group(2)], "seeds": _CPP_ERROR_SEEDS})
+        try:
+            with path.open("r", encoding="utf-8", errors="replace", newline=None) as source:
+                number = 1
+                first_fragment = True
+                while line := source.readline(_FALLBACK_READ_CHARS):
+                    complete = line.endswith("\n")
+                    if first_fragment:
+                        if not line.lstrip().startswith(("//", "*", "/*")):
+                            match = _CPP_CLASS_TEXT.match(line)
+                            if match and match.group(1) not in parsed:
+                                classes.append({"name": match.group(1), "file": rel, "line": number,
+                                                "bases": [match.group(2)], "seeds": _CPP_ERROR_SEEDS})
+                                parsed.add(match.group(1))
+                    first_fragment = complete
+                    if complete:
+                        number += 1
+        except OSError:
+            pass
 
 
 def _text(node: Node | None) -> str:
@@ -601,14 +614,25 @@ def _extract_one(job: tuple[Path, str]) -> tuple[list, list, list]:
     classes: list[dict] = []
     raises: list[dict] = []
     handlers: list[dict] = []
-    source = read_bytes_or_none(path)
-    if source is None:
+    try:
+        with path.open("rb") as source_file:
+            if path.stat().st_size == 0:
+                root = parser.parse(b"").root_node
+                if language_name == "cpp":
+                    _cpp(root, rel, classes, raises, handlers, path)
+                else:
+                    _EXTRACTORS[language_name](root, rel, classes, raises, handlers)
+            else:
+                with mmap.mmap(source_file.fileno(), 0, access=mmap.ACCESS_READ) as source:
+                    root = parser.parse(
+                        lambda byte_offset, _point: source[byte_offset:byte_offset + _PARSE_CHUNK_BYTES]
+                    ).root_node
+                    if language_name == "cpp":
+                        _cpp(root, rel, classes, raises, handlers, path)
+                    else:
+                        _EXTRACTORS[language_name](root, rel, classes, raises, handlers)
+    except OSError:
         return classes, raises, handlers
-    root = parser.parse(source).root_node
-    if language_name == "cpp":
-        _cpp(root, rel, classes, raises, handlers, source.decode(errors="replace"))
-    else:
-        _EXTRACTORS[language_name](root, rel, classes, raises, handlers)
     # Seeds as a sorted list, not a set, so the result is the same whether it
     # was just computed or read back from the per-file cache (JSON has no
     # sets); _is_errorish only does membership tests on it.

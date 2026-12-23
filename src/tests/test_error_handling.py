@@ -303,10 +303,15 @@ def test_plain_c_files_are_skipped(tmp_path):
     assert result["error_types"] == [] and result["raise_sites"] == [] and result["handlers"] == []
 
 
-def test_error_handling_scans_source_past_two_megabytes(tmp_path):
+def test_error_handling_maps_source_past_two_megabytes(tmp_path, monkeypatch):
     # Keep the padding as one comment line: the test exercises source reading,
     # not parser cost from millions of extra syntax nodes.
     _write(tmp_path, "large.py", "#" + ("x" * (2 * 1024 * 1024)) + "\nclass LargeError(Exception):\n    pass\n")
+
+    def reject_whole_file_read(_path):
+        raise AssertionError("error-handling scanner must parse mapped source")
+
+    monkeypatch.setattr(Path, "read_bytes", reject_whole_file_read)
     result = map_error_handling(tmp_path)
     assert "LargeError" in _names(result["error_types"])
 
