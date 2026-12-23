@@ -169,6 +169,17 @@ def test_resolve_owner_uses_last_matching_codeowners_rule(tmp_path):
     assert result["confidence"] == "inferred"
 
 
+def test_resolve_owner_reads_matching_rules_after_former_byte_limit(tmp_path):
+    repo = tmp_path
+    (repo / ".github").mkdir()
+    codeowners = repo / ".github" / "CODEOWNERS"
+    codeowners.write_text("# " + ("x" * (512 * 1024)) + "\nlate.py @late-owner\n")
+
+    result = resolve_owner(repo, "late.py")
+
+    assert result["owner"] == ["@late-owner"]
+
+
 def test_resolve_owner_returns_unavailable_without_codeowners(tmp_path):
     result = resolve_owner(tmp_path, "app/routes.py")
 

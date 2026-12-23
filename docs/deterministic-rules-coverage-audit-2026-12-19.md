@@ -5254,8 +5254,11 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   used 1 MB, 512 KB, and 128 KB byte caps. Removed those caps while keeping
   spec/client file counts and YAML structure budgets.
 - Added regressions for a >1 MB OpenAPI spec and a handler after the former
-  handler limit. The OpenAPI contract suite passed (**24 passed**); Ruff and
-  `git diff --check` passed.
+  handler limit. The OpenAPI contract suite passed (**24 passed**); cross-
+  scanner integration exposed three callers of the shared handler extractor
+  still passing the removed byte-budget argument. Updated IDOR, upload, and
+  webhook callers to use complete bodies. The OpenAPI, upload, and webhook
+  suites passed (**39 passed**), along with the two evidence route regressions.
 
 ### Remove test-assertion source byte budgets (2026-12-23)
 
@@ -5274,3 +5277,19 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 - Added a large-file regression with the finding line after the old cutoff.
   The focused fingerprint tests passed (**2 passed**); Ruff and
   `git diff --check` passed.
+
+### Remove Rails model source byte budgets (2026-12-23)
+
+- Rails association graph extraction skipped model files above 1 MB and
+  stopped after 50 MB aggregate. Removed both budgets.
+- Added a 51-file regression totaling over 50 MB, including one file over
+  1 MB, and verifies every source reaches the association extractor. The
+  regression and both previously failing route integration cases passed
+  (**3 passed**); Ruff and `git diff --check` passed.
+
+### Remove CODEOWNERS attribution byte budget (2026-12-23)
+
+- Owner resolution previously truncated `.github/CODEOWNERS` at 512 KB, which
+  could hide later matching ownership rules. Removed the cap and added a
+  regression with the matching rule after 512 KB of comments. The evidence
+  resolution suite passed (**34 passed**); Ruff and `git diff --check` passed.
