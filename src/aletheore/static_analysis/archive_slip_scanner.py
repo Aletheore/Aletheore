@@ -153,22 +153,47 @@ def _contained_before_write(
     for guard in ast.walk(loop):
         if not isinstance(guard, ast.If):
             continue
-        for check in ast.walk(guard.test):
+        rejecting = isinstance(guard.test, ast.UnaryOp) and isinstance(guard.test.op, ast.Not)
+        test = guard.test.operand if rejecting else guard.test
+        for check in ast.walk(test):
             if not isinstance(check, ast.Call) or not isinstance(check.func, ast.Attribute):
                 continue
             if check.func.attr != "is_relative_to" or not isinstance(check.func.value, ast.Name):
                 continue
             if check.func.value.id not in path_names.intersection(canonical_paths) or not check.args:
                 continue
-            if not any(
+            root_is_resolved_call = any(
                 isinstance(item, ast.Call) and isinstance(item.func, ast.Attribute)
                 and item.func.attr == "resolve"
                 and any(isinstance(name, ast.Name) and name.id in root_names for name in ast.walk(item.func.value))
                 for item in ast.walk(check.args[0])
-            ):
+            )
+            root_is_resolved_alias = (
+                isinstance(check.args[0], ast.Name)
+                and check.args[0].id in root_names
+                and any(
+                    isinstance(statement, (ast.Assign, ast.AnnAssign))
+                    and isinstance(statement.value, ast.Call)
+                    and isinstance(statement.value.func, ast.Attribute)
+                    and statement.value.func.attr == "resolve"
+                    and any(
+                        isinstance(target, ast.Name) and target.id == check.args[0].id
+                        for target in (statement.targets if isinstance(statement, ast.Assign) else [statement.target])
+                    )
+                    for statement in ast.walk(loop)
+                )
+            )
+            if not (root_is_resolved_call or root_is_resolved_alias):
                 continue
-            if _writes_path(ast.Module(body=guard.body, type_ignores=[]), path_names, ""):
+            if not rejecting and _writes_path(ast.Module(body=guard.body, type_ignores=[]), path_names, ""):
                 return True
+            if rejecting and any(
+                isinstance(item, (ast.Raise, ast.Return, ast.Continue)) for statement in guard.body
+                for item in ast.walk(statement)
+            ):
+                after_guard = [node for node in loop.body if node.lineno > guard.end_lineno]
+                if _writes_path(ast.Module(body=after_guard, type_ignores=[]), path_names, ""):
+                    return True
     return False
 
 
