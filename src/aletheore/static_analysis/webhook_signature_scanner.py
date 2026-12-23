@@ -154,7 +154,7 @@ def check_route_auth_siblings(repo_path: Path, endpoints: list[dict]) -> dict:
             code = _code_only(body)
             state = bool(_AUTH_SIGNAL.search(code))
             declaration = _handler_declaration(language, text, endpoint.get("handler"))
-            if declaration and _AUTH_DEPENDENCY.search(declaration):
+            if declaration and _AUTH_DEPENDENCY.search(_code_only(declaration)):
                 state = True
         key = (str(Path(file_name).parent), str(endpoint.get("framework") or ""))
         groups.setdefault(key, []).append((endpoint, state))

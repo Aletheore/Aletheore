@@ -156,6 +156,22 @@ def test_fastapi_auth_dependency_in_handler_signature_is_scoped_to_that_handler(
     assert result["tools_skipped"] == []
 
 
+def test_fastapi_auth_dependency_in_a_string_default_does_not_protect_route(tmp_path):
+    path = "routes.py"
+    (tmp_path / path).write_text(
+        "def protected_route(user = Depends(get_current_user)):\n    return user\n"
+        "def spoofed_route(label='Depends(get_current_user)'):\n    return label\n"
+    )
+    result = check_route_auth_siblings(tmp_path, [
+        {"method": "GET", "path": "/protected", "file": path,
+         "framework": "fastapi", "handler": "protected_route"},
+        {"method": "GET", "path": "/spoofed", "file": path,
+         "framework": "fastapi", "handler": "spoofed_route"},
+    ])
+
+    assert [finding["path"] for finding in result["findings"]] == [path]
+
+
 def test_route_auth_hints_ignore_comments_and_string_literals(tmp_path):
     path = "routes.py"
     (tmp_path / path).write_text(

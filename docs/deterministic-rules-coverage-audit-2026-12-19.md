@@ -5437,3 +5437,7 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 - A language matrix now verifies comment/string masking for every supported
   language, including Rust raw strings and C# verbatim strings. The expanded
   suite passed (**11 passed**).
+- FastAPI dependency recognition now masks the handler declaration too, so a
+  string default such as `label="Depends(get_current_user)"` cannot stand in
+  for a real dependency. That regression brings the route-auth scanner suite
+  to **12 passed**.
