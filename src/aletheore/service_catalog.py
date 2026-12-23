@@ -44,12 +44,7 @@ def extract_service_catalog(repo_path: Path, ignored_paths: list[str] | None = N
             break
         candidate_files.append(rel)
         try:
-            text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeError):
-            unreadable += 1
-            continue
-        try:
-            documents = safe_yaml.safe_load_all(text)
+            documents = safe_yaml.safe_load_all_file(path)
         except Exception:  # noqa: BLE001 - malformed catalog files are recorded, not fatal to scan
             unreadable += 1
             continue

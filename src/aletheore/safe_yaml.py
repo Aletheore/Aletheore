@@ -152,3 +152,9 @@ def safe_load_file(path: str | Path, *, Loader: type[yaml.SafeLoader] = yaml.Saf
     """Load a YAML file from a seekable stream without first reading all bytes."""
     with Path(path).open("r", encoding="utf-8", errors="strict", newline=None) as source:
         return safe_load(source, Loader=Loader)
+
+
+def safe_load_all_file(path: str | Path, *, Loader: type[yaml.SafeLoader] = yaml.SafeLoader) -> list:
+    """Load YAML documents from a seekable file stream without a full text copy."""
+    with Path(path).open("r", encoding="utf-8", errors="strict", newline=None) as source:
+        return safe_load_all(source, Loader=Loader)

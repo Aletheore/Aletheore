@@ -80,6 +80,15 @@ def test_bounded_loader_supports_files_without_reading_them_whole(tmp_path):
     assert len(result["items"]) == 1000
 
 
+def test_bounded_loader_supports_multiple_documents_from_file(tmp_path):
+    path = tmp_path / "catalog.yaml"
+    path.write_text("kind: Service\n---\nkind: Deployment\n")
+
+    assert safe_yaml.safe_load_all_file(path) == [
+        {"kind": "Service"}, {"kind": "Deployment"}
+    ]
+
+
 def test_bounded_loader_rejects_too_many_parser_events():
     document = "items:\n" + "".join("  - value\n" for _ in range(safe_yaml.MAX_YAML_EVENTS))
 

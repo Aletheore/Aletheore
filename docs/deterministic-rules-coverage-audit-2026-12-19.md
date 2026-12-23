@@ -5575,9 +5575,10 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 - Added `safe_load_file` to pass seekable UTF-8 file streams through the
   existing event, depth, alias, and expanded-node validation. PyYAML reads the
   stream incrementally, avoiding a separate full-file string allocation.
-- Pubspec manifests and YAML lockfiles now use this API. Added tests for
-  incremental reads, file-backed loading, and existing YAML budgets. The YAML
-  and dependency-lock scanner suites passed (**64 passed**); Ruff and
+- Pubspec manifests, YAML lockfiles, and Backstage catalog files now use
+  stream-backed YAML APIs. Added tests for incremental reads, file-backed
+  multi-document loading, and existing YAML budgets. The YAML, catalog, and
+  dependency-lock scanner suites passed (**69 passed**); Ruff and
   `git diff --check` passed. A single oversized YAML scalar is still
   materialized by PyYAML during parsing, so this change does not claim a hard
   memory bound for adversarial scalar sizes.
