@@ -10,6 +10,7 @@ def test_native_file_read_in_loop_scans_python_javascript_go_and_rust(tmp_path):
         "javascript-file-read-in-loop.js",
         "go-file-read-in-loop.go",
         "rust-file-read-in-loop.rs",
+        "ruby-file-read-in-loop.rb",
     )
     for name in names:
         (tmp_path / name).write_bytes((fixture_dir / name).read_bytes())
@@ -25,6 +26,17 @@ def test_native_file_read_in_loop_scans_python_javascript_go_and_rust(tmp_path):
         ("go-file-read-in-loop", "go-file-read-in-loop.go", 7),
         ("go-file-read-in-loop", "go-file-read-in-loop.go", 14),
         ("rust-file-read-in-loop", "rust-file-read-in-loop.rs", 3),
+        ("ruby-file-read-in-loop", "ruby-file-read-in-loop.rb", 2),
+        ("ruby-file-read-in-loop", "ruby-file-read-in-loop.rb", 7),
+        ("ruby-file-read-in-loop", "ruby-file-read-in-loop.rb", 16),
+        ("ruby-file-read-in-loop", "ruby-file-read-in-loop.rb", 19),
+        ("ruby-file-read-in-loop", "ruby-file-read-in-loop.rb", 22),
+        ("ruby-file-read-in-loop", "ruby-file-read-in-loop.rb", 26),
+        ("ruby-file-read-in-loop", "ruby-file-read-in-loop.rb", 30),
+        ("ruby-file-read-in-loop", "ruby-file-read-in-loop.rb", 33),
+        ("ruby-file-read-in-loop", "ruby-file-read-in-loop.rb", 36),
+        ("ruby-file-read-in-loop", "ruby-file-read-in-loop.rb", 39),
+        ("ruby-file-read-in-loop", "ruby-file-read-in-loop.rb", 42),
     }
 
 
