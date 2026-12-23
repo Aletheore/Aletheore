@@ -1375,6 +1375,42 @@ def test_parse_composer_pins_prefers_lockfile_over_composer_json(tmp_path):
     assert _parse_composer_pins(repo) == [("guzzlehttp/psr7", "2.7.1", "Packagist")]
 
 
+def test_parse_maven_pins_modules_inherit_versions_and_properties_from_their_parent(tmp_path):
+    from aletheore.vulnerabilities import _parse_maven_pins
+
+    def dependency(artifact, version=""):
+        version = f"<version>{version}</version>" if version else ""
+        return f"<dependency><groupId>g</groupId><artifactId>{artifact}</artifactId>{version}</dependency>"
+
+    def module(name, parent, body):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "pom.xml").write_text(
+            f"<project><parent><groupId>acme</groupId><artifactId>{parent}</artifactId><version>1</version></parent>"
+            f"<artifactId>{name}</artifactId>{body}</project>"
+        )
+
+    (tmp_path / "pom.xml").write_text(
+        "<project><groupId>acme</groupId><artifactId>root</artifactId><version>1</version>"
+        "<properties><b.version>2.0</b.version></properties>"
+        f"<dependencyManagement><dependencies>{dependency('a', '1.0')}{dependency('b', '${b.version}')}"
+        "</dependencies></dependencyManagement>"
+        "<modules><module>app</module><module>old</module><module>other</module></modules></project>"
+    )
+    app = dependency("a") + dependency("b") + dependency("c", "${b.version}")
+    module("app", "root", f"<dependencies>{app}</dependencies>")
+    # A module's own property also changes the version its parent manages with it.
+    module("old", "root", f"<properties><b.version>1.9</b.version></properties><dependencies>{dependency('b')}</dependencies>")
+    # Listed as a module, but with another parent: nothing is inherited.
+    module("other", "elsewhere", f"<dependencies>{dependency('a')}</dependencies>")
+
+    assert _parse_maven_pins(tmp_path) == [
+        ("g:a", "1.0", "Maven"),
+        ("g:b", "2.0", "Maven"),
+        ("g:c", "2.0", "Maven"),
+        ("g:b", "1.9", "Maven"),
+    ]
+
+
 def test_parse_nuget_pins_falls_back_to_csproj_package_references(tmp_path):
     from aletheore.vulnerabilities import _parse_nuget_pins
 
