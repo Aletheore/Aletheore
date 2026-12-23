@@ -1268,7 +1268,6 @@ CASES = [
     ("raw-html-output", "raw-html-output/react.jsx"),
     ("raw-html-output", "raw-html-output/vue.vue"),
     ("raw-html-output", "raw-html-output/go.go"),
-    ("raw-html-output", "raw-html-output/ruby.rb"),
     ("django-autoescape-disabled-hint", "raw-html-output/django-template.html"),
     ("go-xss-taint", "raw-html-output/go.go"),
     ("python-xss-taint", "raw-html-output/python.py"),

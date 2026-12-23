@@ -19,7 +19,8 @@ but the prior SAST corpus report lists OWASP Benchmark, CASTLE, and three
 different public snapshots as the rule-development/evaluation data. This
 cohort is held out from those SAST tuning runs. Any project-specific SAST
 inspection or rule change after examining these results invalidates its
-held-out status; record such reuse rather than silently retaining the label.
+held-out status for the affected rule; record such reuse rather than silently
+retaining the label.
 
 The evaluation report must record the scanner and Semgrep versions, rule
 catalog digest, each exact commit, scan errors/timeouts/skips, the complete
@@ -39,10 +40,12 @@ The projects were pinned before this catalog scan.
 The C++ crash fix was made after `fmt` exposed it; it did not change SAST
 rules. The catalog was then reviewed against the findings, which exposed two
 locale-related false-positive classes in the Trojan-source rule. AutoMapper
-and Zod are now consumed tuning projects and must not be reused as a blind
-precision cohort. The cookie-rule review also consumed axios, Sinatra,
-Symfony HttpFoundation, and Alamofire for that rule. The remaining seven
-projects have not been used for rule tuning.
+and Zod are consumed tuning projects for that rule. The cookie-rule review
+also consumed axios, Sinatra, Symfony HttpFoundation, and Alamofire for that
+rule. A follow-up raw-HTML hint review consumed Typer, Zod, and Sinatra for
+that rule. Only six projects remain unused for any rule tuning; rule-specific
+review history is listed above so those projects can still be used carefully
+for unrelated rules.
 
 Environment and scanner:
 
@@ -104,6 +107,25 @@ requires arguments for cookie setter calls; C and C++ `printf` positives
 remain covered. Four affected projects were rescanned, and Symfony's local
 catalog count fell from 30 to 27 cookie hints. This sample has no confirmed
 vulnerabilities, so the rule does not meet the 80% promotion gate.
+
+### Follow-up — 2026-12-23 raw HTML hint review
+
+The `raw-html-output` hint was then reviewed on the pinned Typer, Zod, and
+Sinatra snapshots. Semgrep 1.177.0 reported 12 findings in the saved cohort
+results: five in Typer, five in Zod, and two in Sinatra. Manual inspection
+found four Typer assignments and both Sinatra assignments set constant button
+or toggle text; the five Zod hits were calls to an ordinary data factory named
+`raw`, not HTML output. The remaining Typer hit builds HTML from a template
+string containing `line.value`, so it remains an unconfirmed hint rather than
+a proven vulnerability. The generic rule now ignores constant `innerHTML`
+assignments and no longer treats arbitrary `raw(...)` calls or `.html_safe`
+text as HTML sinks; Ruby request-to-HTML flows remain covered by the dedicated
+taint rule. A focused replay of the three snapshots returned one finding and
+no Semgrep errors. The deterministic fixture suite passed 13/13, including
+static-string safe controls, a dynamic template-string positive, and an
+ordinary TypeScript `raw()` safe control. This targeted reuse disqualifies
+Typer, Zod, and Sinatra from future blind precision claims for this rule; it
+does not provide a general precision estimate.
 
 The full static finding count combines rule families and confidence levels; it
 is not the Semgrep hit count and is not deduplicated into a precision

@@ -1,6 +1,6 @@
 def render
   user_input = params[:name]
-  raw(user_input) # ruleid: raw-html-output; ruleid: ruby-xss-taint
+  raw(user_input) # ruleid: ruby-xss-taint
 end
 
 def render_safe
