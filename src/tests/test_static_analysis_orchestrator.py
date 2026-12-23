@@ -1396,3 +1396,38 @@ def test_native_unbounded_read_scanner_runs_in_main_static_analysis(tmp_path, mo
     assert "unbounded_reads" in result["tools_run"]
     assert finding["tool"] == "aletheore_unbounded_read"
     assert finding["line"] == 1
+
+
+
+def test_native_relative_path_and_semgrep_same_rule_merge_at_the_path():
+    native = {
+        "tool": "aletheore_relative_path", "rule_id": "python-relative-path-not-normalized",
+        "path": "paths.py", "line": 7, "category": "correctness", "confidence": "MEDIUM",
+    }
+    semgrep = {
+        "tool": "semgrep", "rule_id": "python-relative-path-not-normalized",
+        "path": "paths.py", "line": 7, "category": "correctness", "confidence": "MEDIUM",
+    }
+
+    for candidates in ([semgrep, native], [native, semgrep]):
+        finding, = _deduplicate_graph_candidates(candidates)
+
+        assert finding["tool"] == "aletheore_relative_path"
+        assert finding["corroborating_evidence"][0]["tool"] == "semgrep"
+
+
+def test_native_relative_path_scanner_runs_in_main_static_analysis(tmp_path, monkeypatch):
+    from aletheore.static_analysis.relative_path_scanner import check_relative_path_normalization
+
+    (tmp_path / "paths.py").write_text(
+        "from pathlib import Path\\nvalue = (Path(base).parent / ref).as_posix()\\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(static_analysis_module, "_SCANNERS", (("relative_paths", check_relative_path_normalization),))
+    monkeypatch.setattr(static_analysis_module, "_OPTIONAL_SCANNERS", ())
+
+    result = static_analysis_module.check_static_analysis(tmp_path)
+
+    finding, = result["findings"]
+    assert "relative_paths" in result["tools_run"]
+    assert finding["tool"] == "aletheore_relative_path"
+    assert finding["line"] == 2
