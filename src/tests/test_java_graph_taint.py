@@ -404,6 +404,19 @@ def test_java_graph_clears_a_tainted_list_name_pointed_at_a_clean_list(tmp_path)
     assert _lines(tmp_path) == []
 
 
+def test_java_graph_keeps_field_list_taint_past_a_shadowing_local_in_a_branch(tmp_path):
+    _handler_with(
+        tmp_path,
+        '  String value = new RequestValue(request).read("q");\n'
+        "  values = new java.util.ArrayList<>();\n"
+        "  values.add(value);\n"
+        f'  if (request.getHeader("x") != null) {{ {_LIST} values = new java.util.ArrayList<>(); }}\n'
+        "  response.getWriter().println(values.get(0));\n",
+    )
+
+    assert _lines(tmp_path) == [10]
+
+
 def test_java_graph_keeps_branches_of_one_if_apart_in_the_list_model(tmp_path):
     _handler_with(
         tmp_path,

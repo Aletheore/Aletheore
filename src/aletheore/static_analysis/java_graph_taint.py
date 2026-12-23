@@ -450,6 +450,20 @@ def java_graph_xss_findings(repo_path: Path) -> list[dict]:
             if not left or right is None:
                 continue
             if left in list_values:
+                if is_declaration and conditional:
+                    # A local declared in a nested block can shadow a field
+                    # of the same name, which is what the name means again
+                    # once the block ends. Uses outside the block are then
+                    # about another list.
+                    scope = event.parent.parent if event.parent is not None else None
+                    if scope is not None and any(
+                        node.type == "identifier"
+                        and _identifier(node) == left
+                        and not (scope.start_byte <= node.start_byte < scope.end_byte)
+                        for node in _walk(method)
+                    ):
+                        unmodelled.update(aliases[left])
+                        continue
                 # A new list object starts empty; anything else is not modelled.
                 if (is_declaration or not conditional) and right.type == "object_creation_expression" and not (
                     right.child_by_field_name("arguments") is not None
