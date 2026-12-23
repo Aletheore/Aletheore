@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { spawn, execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
+import { launchBrowserWithRetry } from "./companion-browser.mjs";
 
 const candidates = [process.env.CHROME_BIN, process.env.CHROME_PATH,
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -34,7 +35,12 @@ try {
     }
     assert(ready, "Local test server did not become ready.");
   }
-  browser = await puppeteer.launch({ executablePath, headless: true, args: process.env.CI ? ["--no-sandbox"] : [] });
+  browser = await launchBrowserWithRetry((options) => puppeteer.launch(options), {
+    executablePath,
+    onRetry: (attempt, error) => {
+      console.warn(`Chrome launch attempt ${attempt} failed (${error instanceof Error ? error.message : String(error)}); retrying...`);
+    },
+  });
   const page = await browser.newPage();
   await page.setViewport({ width: 1440, height: 900 });
   await page.setRequestInterception(true);
