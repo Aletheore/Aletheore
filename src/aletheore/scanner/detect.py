@@ -1,5 +1,6 @@
 import json
 import logging
+import mmap
 import os
 import re
 import stat
@@ -212,6 +213,10 @@ _ENV_READ_PATTERNS = {
     ".cxx": re.compile(rf"\bgetenv\s*\(\s*{_ENV_QUOTED}"),
     ".cs": re.compile(rf"\bEnvironment\.GetEnvironmentVariable\s*\(\s*{_ENV_QUOTED}"),
     ".swift": re.compile(rf"\bProcessInfo\.processInfo\.environment\s*\[\s*{_ENV_QUOTED}"),
+}
+_ENV_READ_BYTES_PATTERNS = {
+    suffix: re.compile(pattern.pattern.encode("ascii"), pattern.flags & ~re.UNICODE)
+    for suffix, pattern in _ENV_READ_PATTERNS.items()
 }
 _ENV_DECLARATION_NAME = re.compile(r"^[A-Z_][A-Z0-9_]*$")
 _ENV_ASSIGNMENT = re.compile(r"^\s*(?:-\s*)?([A-Z_][A-Z0-9_]*)\s*(?::|=|$)")
@@ -978,54 +983,57 @@ def _detect_declared_env_vars(repo_path: Path, pruned_tree=None) -> list[dict]:
         if not any((is_env_file, is_dockerfile, is_deploy_yaml, is_terraform, is_documentation)):
             continue
         source = rel_path
+        names: list[str] = []
         try:
             if not stat.S_ISREG(path.lstat().st_mode):
                 continue
-            with path.open("rb") as source_file:
-                data = source_file.read()
-            lines = data.decode("utf-8", errors="ignore").splitlines()
+            with path.open("r", encoding="utf-8", errors="ignore", newline=None) as lines:
+                if is_env_file:
+                    for line in lines:
+                        stripped = line.strip()
+                        if not stripped or stripped.startswith("#"):
+                            continue
+                        name = stripped.split("=", 1)[0].strip()
+                        if _ENV_DECLARATION_NAME.fullmatch(name):
+                            names.append(name)
+                elif is_dockerfile:
+                    names.extend(
+                        match.group(1) for line in lines
+                        if (match := _DOCKER_ENV_DECLARATION.match(line))
+                    )
+                elif is_terraform:
+                    names.extend(
+                        match.group(1) for line in lines
+                        if (match := _TERRAFORM_ENV_DECLARATION.match(line))
+                    )
+                elif is_documentation:
+                    in_code_block = False
+                    for line in lines:
+                        if line.lstrip().startswith(("```", "~~~")):
+                            in_code_block = not in_code_block
+                            continue
+                        if in_code_block and (match := _ENV_ASSIGNMENT.match(line)):
+                            names.append(match.group(1))
+                else:
+                    env_indent: int | None = None
+                    for line in lines:
+                        stripped = line.strip()
+                        if not stripped or stripped.startswith("#"):
+                            continue
+                        indent = len(line) - len(line.lstrip())
+                        if re.match(r"^(?:environment|env|env_vars|envVariables)\s*:\s*(?:#.*)?$", stripped):
+                            env_indent = indent
+                            continue
+                        if env_indent is not None and indent <= env_indent:
+                            env_indent = None
+                        if env_indent is not None and (match := _ENV_ASSIGNMENT.match(line)):
+                            names.append(match.group(1))
+                        # Kubernetes-style list entries put the variable name beneath
+                        # `env:` rather than using it as the mapping key.
+                        elif env_indent is not None and (match := re.match(r"^\s*-\s*name\s*:\s*([A-Z_][A-Z0-9_]*)\b", line)):
+                            names.append(match.group(1))
         except OSError:
             continue
-
-        names: list[str] = []
-        if is_env_file:
-            for line in lines:
-                stripped = line.strip()
-                if not stripped or stripped.startswith("#"):
-                    continue
-                name = stripped.split("=", 1)[0].strip()
-                if _ENV_DECLARATION_NAME.fullmatch(name):
-                    names.append(name)
-        elif is_dockerfile:
-            names.extend(match.group(1) for line in lines if (match := _DOCKER_ENV_DECLARATION.match(line)))
-        elif is_terraform:
-            names.extend(match.group(1) for line in lines if (match := _TERRAFORM_ENV_DECLARATION.match(line)))
-        elif is_documentation:
-            in_code_block = False
-            for line in lines:
-                if line.lstrip().startswith("```") or line.lstrip().startswith("~~~"):
-                    in_code_block = not in_code_block
-                    continue
-                if in_code_block and (match := _ENV_ASSIGNMENT.match(line)):
-                    names.append(match.group(1))
-        else:
-            env_indent: int | None = None
-            for line in lines:
-                stripped = line.strip()
-                if not stripped or stripped.startswith("#"):
-                    continue
-                indent = len(line) - len(line.lstrip())
-                if re.match(r"^(?:environment|env|env_vars|envVariables)\s*:\s*(?:#.*)?$", stripped):
-                    env_indent = indent
-                    continue
-                if env_indent is not None and indent <= env_indent:
-                    env_indent = None
-                if env_indent is not None and (match := _ENV_ASSIGNMENT.match(line)):
-                    names.append(match.group(1))
-                # Kubernetes-style list entries put the variable name beneath
-                # `env:` rather than using it as the mapping key.
-                elif env_indent is not None and (match := re.match(r"^\s*-\s*name\s*:\s*([A-Z_][A-Z0-9_]*)\b", line)):
-                    names.append(match.group(1))
         results.extend({"name": name, "source": source} for name in names)
     # Stable sort by source only (not name too) - which file gets visited
     # first is what's filesystem-dependent and needs pinning down; each
@@ -1064,23 +1072,24 @@ def detect_environment_variables(repo_path: Path) -> dict:
     declared_names = {entry["name"] for entry in declared}
     used_by_name: dict[str, str] = {}
     for path, is_dir in pruned_tree:
-        pattern = _ENV_READ_PATTERNS.get(path.suffix.lower())
+        pattern = _ENV_READ_BYTES_PATTERNS.get(path.suffix.lower())
         if is_dir or pattern is None:
             continue
         try:
-            # Ignore symlinked/non-regular entries, but scan complete source.
+            # Memory-map complete source files so late env reads remain visible
+            # without copying a repository-controlled file into Python memory.
             if not stat.S_ISREG(path.lstat().st_mode):
                 continue
             with path.open("rb") as source_file:
-                data = source_file.read()
-            text = data.decode("utf-8", errors="ignore")
-        except OSError:
+                if path.stat().st_size == 0:
+                    continue
+                with mmap.mmap(source_file.fileno(), 0, access=mmap.ACCESS_READ) as source:
+                    for match in pattern.finditer(source):
+                        for group in match.groups():
+                            if group:
+                                used_by_name.setdefault(group.decode("ascii"), path.relative_to(repo_path).as_posix())
+        except (OSError, ValueError):
             continue
-        source = path.relative_to(repo_path).as_posix()
-        for match in pattern.finditer(text):
-            for group in match.groups():
-                if group:
-                    used_by_name.setdefault(group, source)
     used = [{"name": name, "source": used_by_name[name]} for name in sorted(used_by_name)]
     used_names = set(used_by_name)
     return {

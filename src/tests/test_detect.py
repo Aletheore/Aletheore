@@ -1046,6 +1046,51 @@ def test_detect_environment_variable_reads_large_files_and_skips_symlinks(tmp_pa
     assert result["undeclared"] == result["used"]
 
 
+def test_environment_variable_scanner_streams_declarations_and_maps_source_reads(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    env_file = repo / ".env.example"
+    env_file.write_text("# " + ("padding " * 100_000) + "\nDECLARED_TOKEN=value\n", encoding="utf-8")
+    source_file = repo / "large.py"
+    source_file.write_text("# " + ("padding " * 100_000) + '\nos.getenv("FOUND_LATE")\n', encoding="utf-8")
+    original_open = Path.open
+
+    class NoUnboundedRead:
+        def __init__(self, stream):
+            self.stream = stream
+
+        def read(self, size=-1):
+            if size < 0:
+                raise AssertionError("scanner must not copy the complete file into memory")
+            return self.stream.read(size)
+
+        def __enter__(self):
+            self.stream.__enter__()
+            return self
+
+        def __exit__(self, *args):
+            return self.stream.__exit__(*args)
+
+        def __iter__(self):
+            return iter(self.stream)
+
+        def __getattr__(self, name):
+            return getattr(self.stream, name)
+
+    def guarded_open(path, *args, **kwargs):
+        stream = original_open(path, *args, **kwargs)
+        if path in {env_file, source_file}:
+            return NoUnboundedRead(stream)
+        return stream
+
+    monkeypatch.setattr(Path, "open", guarded_open)
+
+    result = detect_environment_variables(repo)
+
+    assert result["declared"] == [{"name": "DECLARED_TOKEN", "source": ".env.example"}]
+    assert result["used"] == [{"name": "FOUND_LATE", "source": "large.py"}]
+
+
 def test_detect_environment_variable_declarations_from_deploy_and_docs(tmp_path):
     from aletheore.scanner.detect import detect_environment_variables
 
