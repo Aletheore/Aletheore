@@ -7958,11 +7958,11 @@ def test_c_cpp_graph_follows_external_xml_to_entity_processing_and_cli_category(
     null = "NULL" if suffix == ".c" else "nullptr"
     repo = _c_repo(
         tmp_path, suffix,
-        '#include <stdlib.h>\\nvoid parse_xml(const char *); '
-        f'int main() {{ parse_xml({source}); return 0; }}\\n',
-        '#include <libxml/parser.h>\\n#include <string.h>\\n'
+        '#include <stdlib.h>\nvoid parse_xml(const char *); '
+        f'int main() {{ parse_xml({source}); return 0; }}\n',
+        '#include <libxml/parser.h>\n#include <string.h>\n'
         'void parse_xml(const char *value) { xmlReadMemory(value, strlen(value), "input.xml", '
-        f'{null}, {unsafe_flags}); }}\\n',
+        f'{null}, {unsafe_flags}); }}\n',
     )
     findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
     assert skipped == []
@@ -7980,11 +7980,11 @@ def test_c_cpp_graph_follows_external_xml_to_entity_processing_and_cli_category(
     safe_dir.mkdir()
     safe_repo = _c_repo(
         safe_dir, suffix,
-        '#include <stdlib.h>\\nvoid parse_xml(const char *); '
-        f'int main() {{ parse_xml({source}); return 0; }}\\n',
-        '#include <libxml/parser.h>\\n#include <string.h>\\n'
+        '#include <stdlib.h>\nvoid parse_xml(const char *); '
+        f'int main() {{ parse_xml({source}); return 0; }}\n',
+        '#include <libxml/parser.h>\n#include <string.h>\n'
         'void parse_xml(const char *value) { xmlReadMemory(value, strlen(value), "input.xml", '
-        f'{null}, {safe_flags}); }}\\n',
+        f'{null}, {safe_flags}); }}\n',
     )
     safe_findings, safe_skipped = find_c_cpp_memory_candidates(safe_repo, build_call_graph(safe_repo, [language]))
     assert safe_skipped == []
