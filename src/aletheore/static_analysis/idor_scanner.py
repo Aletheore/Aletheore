@@ -113,9 +113,59 @@ def _owner_scoped_lookup(body: str, match: re.Match[str]) -> bool:
         elif char == ")":
             depth -= 1
             if depth == 0:
-                arguments = body[opening + 1:index]
+                arguments = _mask_lookup_non_code(body[opening + 1:index])
                 return bool(_OWNER_BINDING.search(arguments) and _PRINCIPAL.search(arguments))
     return False
+
+
+def _mask_lookup_non_code(source: str) -> str:
+    """Blank quoted literals and comments before recognizing lookup filters."""
+    output = list(source)
+    quote: str | None = None
+    escaped = False
+    line_comment = False
+    block_comment = False
+    index = 0
+    while index < len(source):
+        char = source[index]
+        following = source[index + 1] if index + 1 < len(source) else ""
+        if line_comment:
+            if char == "\n":
+                line_comment = False
+            else:
+                output[index] = " "
+        elif block_comment:
+            if char == "*" and following == "/":
+                output[index] = output[index + 1] = " "
+                index += 1
+                block_comment = False
+            elif char != "\n":
+                output[index] = " "
+        elif quote is not None:
+            if char != "\n":
+                output[index] = " "
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = None
+        elif char in "'\"`":
+            output[index] = " "
+            quote = char
+        elif char == "/" and following == "/":
+            output[index] = output[index + 1] = " "
+            index += 1
+            line_comment = True
+        elif char == "/" and following == "*":
+            output[index] = output[index + 1] = " "
+            index += 1
+            block_comment = True
+        elif char == "#":
+            output[index] = " "
+            line_comment = True
+        index += 1
+    return "".join(output)
 
 
 def check_idor_hints(repo_path: Path, endpoints: list[dict]) -> dict:

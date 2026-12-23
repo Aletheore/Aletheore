@@ -282,7 +282,7 @@ def test_idor_hint_suppresses_explicit_owner_scoped_lookups_only(tmp_path):
         '    # owner=request.user is documented here, not enforced\n'
         '    return User.objects.get(pk=request.path_params["user_id"])\n'
         "def unrelated(request):\n"
-        '    return User.objects.get(pk=request.path_params["user_id"], label="owner", note=request.user)\n',
+        '    return User.objects.get(pk=request.path_params["user_id"], label="owner=request.user", note=request.user)\n',
     )
 
     result = check_idor_hints(tmp_path, [

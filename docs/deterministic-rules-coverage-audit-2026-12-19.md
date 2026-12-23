@@ -5453,3 +5453,14 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   route-auth, and IDOR scanner suite passed (**13 passed**); Ruff and
   `git diff --check` passed. This check recognizes explicit same-query filters;
   it does not prove authorization implemented in separate statements or helpers.
+
+### Require code evidence for IDOR owner-scoped lookup hints (2026-12-23)
+
+- Tightened owner-scoped lookup recognition to blank quoted literals and
+  comments before looking for an owner/tenant binding and current principal in
+  the same call. This prevents text such as `label="owner=request.user"` from
+  suppressing a hint when no ownership predicate is present.
+- The route lookup regression now includes that deceptive string alongside an
+  unscoped lookup and a genuine owner filter. The scanner suite passed (**13
+  passed**); Ruff and `git diff --check` passed. Quoted field-name query keys
+  are conservatively not used as proof of ownership.
