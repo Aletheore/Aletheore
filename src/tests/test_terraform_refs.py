@@ -1,4 +1,5 @@
 from aletheore.scanner.terraform_refs import detect_terraform_references
+import aletheore.scanner.terraform_refs as terraform_refs
 
 
 def test_terraform_resource_references_are_local_and_exclude_values(tmp_path):
@@ -34,3 +35,38 @@ def test_terraform_references_scan_files_past_two_megabytes_without_read_bytes(t
     result = detect_terraform_references(tmp_path)
     assert any(edge["from"] == "aws_subnet.app" and edge["to"] == "aws_vpc.main" for edge in result["edges"])
     assert result["skipped_files"] == []
+
+
+def test_terraform_reference_edge_limit_stops_opening_later_files(tmp_path, monkeypatch):
+    (tmp_path / "a.tf").write_text('''resource "aws_vpc" "main" {}
+resource "aws_subnet" "app" {
+  vpc_id = aws_vpc.main.id
+  route_table_id = aws_vpc.main.default_route_table_id
+}
+''')
+    (tmp_path / "b.tf").write_text('''resource "aws_instance" "web" {
+  subnet_id = aws_subnet.app.id
+  vpc_id = aws_vpc.main.id
+}
+''')
+    monkeypatch.setattr(terraform_refs, "_MAX_EDGES", 1)
+    original = terraform_refs._mapped_source
+    opened: list[str] = []
+
+    # Wrap the context manager without changing the scanner's mmap behavior.
+    from contextlib import contextmanager
+
+    @contextmanager
+    def tracked(path):
+        opened.append(path.name)
+        with original(path) as source:
+            yield source
+
+    monkeypatch.setattr(terraform_refs, "_mapped_source", tracked)
+    result = detect_terraform_references(tmp_path)
+
+    assert len(result["edges"]) == 1
+    assert result["truncated"] is True
+    assert "edge limit (1) reached" in result["truncation_reason"]
+    assert opened.count("b.tf") == 2
+    assert opened.count("a.tf") == 1
