@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from aletheore.static_analysis.archive_bomb_scanner import check_archive_bombs
 
 
@@ -83,3 +85,26 @@ def test_archive_bomb_scanner_reports_that_it_ran(tmp_path):
     assert result["checked"] is True
     assert result["reason"] is None
     assert result["findings"] == []
+
+
+def test_native_archive_bomb_scanner_matches_existing_four_language_corpus():
+    fixture_dir = Path(__file__).parent / "fixtures" / "semgrep" / "decompression-bomb"
+
+    result = check_archive_bombs(fixture_dir)
+
+    expected_paths = {
+        "go.go": 3,
+        "java-files-copy.java": 1,
+        "java.java": 2,
+        "javascript.js": 2,
+        "python-aliases.py": 2,
+        "python.py": 4,
+        "typescript.ts": 2,
+    }
+    observed_paths = {}
+    for finding in result["findings"]:
+        observed_paths[finding["path"]] = observed_paths.get(finding["path"], 0) + 1
+
+    assert observed_paths == expected_paths
+    assert not any("bounded-control" in finding["path"] for finding in result["findings"])
+    assert result["tools_skipped"] == []
