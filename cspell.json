@@ -575,6 +575,7 @@
     "libxml2",
     "ldap3",
     "PerfectLDAP",
-    "downranks"
+    "downranks",
+    "gsub"
   ]
 }
