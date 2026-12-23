@@ -471,7 +471,7 @@ def _transport_error_label(exc: BaseException) -> str:
 def _weak_script_csp(policies: list[str]) -> list[str]:
     """Return risky script capabilities allowed by every enforcing CSP header."""
     if not policies:
-        return []
+        return ["no effective script directive"]
 
     allowed_by_policy: list[set[str]] = []
     has_script_policy = []
@@ -480,7 +480,8 @@ def _weak_script_csp(policies: list[str]) -> list[str]:
         for item in policy.split(";"):
             parts = item.strip().split()
             if parts:
-                directives[parts[0].lower()] = [part.lower() for part in parts[1:]]
+                # CSP ignores duplicate directives after the first occurrence.
+                directives.setdefault(parts[0].lower(), [part.lower() for part in parts[1:]])
         has_script_policy.append(any(
             name in directives for name in ("script-src-elem", "script-src", "default-src")
         ))
@@ -503,15 +504,16 @@ def _weak_script_csp(policies: list[str]) -> list[str]:
             issues.add("unsafe-eval")
         if attr_sources is None:
             issues.add("unsafe-inline")
-        for sources in (script_sources, attr_sources):
-            if sources is None:
-                continue
+        if script_sources is not None:
             nonce_or_hash = any(
                 re.fullmatch(r"'(?:nonce-[^']+|sha(?:256|384|512)-[^']+)'", source)
-                for source in sources
+                for source in script_sources
             )
-            if "'unsafe-inline'" in sources and not nonce_or_hash:
+            if "'unsafe-inline'" in script_sources and not nonce_or_hash:
                 issues.add("unsafe-inline")
+        # A nonce or hash cannot authorize an inline event-handler attribute.
+        if attr_sources is not None and "'unsafe-inline'" in attr_sources:
+            issues.add("unsafe-inline")
         allowed_by_policy.append(issues)
 
     risks = set.intersection(*allowed_by_policy)
@@ -899,10 +901,10 @@ def _inspect(endpoint: dict, base_url: str, timeout: float, request_headers: dic
     is_html = "text/html" in content_type or "application/xhtml+xml" in content_type
     if parsed.scheme == "https" and "strict-transport-security" not in lower_headers:
         findings.append(_finding("missing-hsts", "minor", "HTTPS response does not set Strict-Transport-Security.", endpoint, "header absent"))
-    if is_html and "content-security-policy" not in lower_headers:
-        findings.append(_finding("missing-csp", "minor", "Response does not set Content-Security-Policy.", endpoint, "header absent"))
-    elif is_html:
+    if is_html:
         csp_policies = headers.get_all("Content-Security-Policy", []) or []
+        if "content-security-policy" not in lower_headers:
+            findings.append(_finding("missing-csp", "minor", "Response does not set Content-Security-Policy.", endpoint, "header absent"))
         weak_csp = _weak_script_csp(csp_policies)
         if weak_csp:
             findings.append(_finding(

@@ -173,7 +173,7 @@ def test_dast_flags_unsafe_script_csp_but_accepts_nonce_policy(monkeypatch):
 
     monkeypatch.setattr(
         dast, "_NO_REDIRECT_OPENER",
-        _PolicyOpener("default-src 'self'; script-src 'self' 'unsafe-inline' 'nonce-abc123'"),
+        _PolicyOpener("default-src 'self'; script-src 'self' 'nonce-abc123'"),
     )
     safe = run_dast(endpoint, "http://example.test")
     assert not any(finding["rule_id"] == "weak-script-csp" for finding in safe["findings"])
@@ -210,10 +210,47 @@ def test_dast_flags_unsafe_script_csp_but_accepts_nonce_policy(monkeypatch):
 
     monkeypatch.setattr(
         dast, "_NO_REDIRECT_OPENER",
+        _PolicyOpener("script-src 'self'; script-src-elem 'self'; script-src-attr 'unsafe-inline' 'nonce-abc123'"),
+    )
+    nonce_attribute_policy = run_dast(endpoint, "http://example.test")
+    nonce_attribute_finding = next(
+        finding for finding in nonce_attribute_policy["findings"]
+        if finding["rule_id"] == "weak-script-csp"
+    )
+    assert nonce_attribute_finding["evidence"] == "unsafe-inline"
+
+    monkeypatch.setattr(
+        dast, "_NO_REDIRECT_OPENER",
+        _PolicyOpener("script-src 'unsafe-inline' 'nonce-abc123'"),
+    )
+    nonce_fallback_policy = run_dast(endpoint, "http://example.test")
+    nonce_fallback_finding = next(
+        finding for finding in nonce_fallback_policy["findings"]
+        if finding["rule_id"] == "weak-script-csp"
+    )
+    assert nonce_fallback_finding["evidence"] == "unsafe-inline"
+
+    monkeypatch.setattr(
+        dast, "_NO_REDIRECT_OPENER",
         _PolicyOpener(["script-src 'self'", "script-src 'unsafe-inline' *"]),
     )
     multiple_policies = run_dast(endpoint, "http://example.test")
     assert not any(finding["rule_id"] == "weak-script-csp" for finding in multiple_policies["findings"])
+
+
+def test_csp_uses_first_duplicate_directive_and_reports_missing_policy(monkeypatch):
+    import aletheore.dast as dast
+
+    assert dast._weak_script_csp(["script-src 'unsafe-inline'; script-src 'self'"]) == ["unsafe-inline"]
+    assert dast._weak_script_csp(["script-src 'self'; script-src 'unsafe-inline'"]) == []
+    assert dast._weak_script_csp([]) == ["no effective script directive"]
+
+    monkeypatch.setattr(dast, "_NO_REDIRECT_OPENER", _HtmlProbeOpener())
+    result = run_dast([{"method": "GET", "path": "/page"}], "http://example.test")
+    findings = {finding["rule_id"]: finding for finding in result["findings"]}
+
+    assert "missing-csp" in findings
+    assert findings["weak-script-csp"]["evidence"] == "no effective script directive"
 
 
 def test_dast_substitutes_route_parameters_and_keeps_original_path(monkeypatch):
