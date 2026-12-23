@@ -5037,3 +5037,13 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   suite also includes a Django model source larger than 1 MB with a field
   after the old read boundary. The migration scanner suite passed (**12
   passed**); these regressions cover the former SQL and Django source limits.
+
+### Remove SQL and ORM index source byte budgets (2026-12-23)
+
+- SQL schema/index checks retained a 2 MiB per-file limit and a 32 MiB total
+  limit for ORM model parsing. Removed both byte limits while retaining the
+  20,000 candidate SQL/source-file cap and the 2,000 ORM-file cap.
+- Added SQL and SQLAlchemy model fixtures larger than 2 MiB with the missing
+  index evidence at the end. The schema index scanner suite passed (**53
+  passed**); Ruff and `git diff --check` passed. These cases target the former
+  SQL/ORM source boundaries, not all database dialect semantics.

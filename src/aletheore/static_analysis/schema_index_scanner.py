@@ -17,10 +17,8 @@ from pathlib import Path
 from aletheore.static_analysis._exclusions import excluded_dir_names
 from aletheore.safe_io import read_text_or_none
 
-_MAX_FILE_BYTES = 2 * 1024 * 1024
 _MAX_FILES = 20_000
 _MAX_ORM_FILES = 2_000
-_MAX_ORM_TOTAL_BYTES = 32 * 1024 * 1024
 _SQL_SUFFIXES = {".sql", ".psql", ".pgsql", ".plsql", ".ddl", ".dml"}
 _QUERY_SUFFIXES = _SQL_SUFFIXES | {".py", ".js", ".jsx", ".ts", ".tsx", ".go", ".rs", ".java", ".kt", ".rb", ".php", ".cs", ".swift", ".c", ".h", ".cc", ".cpp", ".hpp"}
 _IDENT = r'(?:"(?:[^"]|"")*+"|`(?:[^`]|``)*+`|\[[^\]]++\]|[A-Za-z_]\w*+)'
@@ -245,7 +243,7 @@ def _index_catalog(repo: Path, sql_files: list[Path]) -> dict[str, list[_IndexDe
     catalog: dict[str, list[_IndexDefinition]] = {}
     schemas: list[tuple[Path, str]] = []
     for path in sql_files:
-        text = read_text_or_none(path, max_bytes=_MAX_FILE_BYTES)
+        text = read_text_or_none(path)
         if text is None:
             continue
         text = _mask_sql_comments(text)
@@ -424,30 +422,17 @@ def _python_orm_models(
     models: dict[str, tuple[str, list[tuple[str, ...]]]] = {}
     skipped: list[str] = []
     parsed_files = 0
-    parsed_bytes = 0
     for path in files:
         if path.suffix.lower() != ".py":
             continue
         if parsed_files >= _MAX_ORM_FILES:
             skipped.append(f"ORM index review was capped at {_MAX_ORM_FILES} Python files")
             break
-        try:
-            size = path.stat().st_size
-        except OSError:
-            skipped.append(f"{path.relative_to(repo).as_posix()}: could not stat ORM model source")
-            continue
-        if size > _MAX_FILE_BYTES:
-            skipped.append(f"{path.relative_to(repo).as_posix()}: ORM model source exceeds the {_MAX_FILE_BYTES}-byte limit")
-            continue
-        if parsed_bytes + size > _MAX_ORM_TOTAL_BYTES:
-            skipped.append(f"ORM index review was capped at {_MAX_ORM_TOTAL_BYTES} total Python source bytes")
-            break
-        source = read_text_or_none(path, max_bytes=_MAX_FILE_BYTES)
+        source = read_text_or_none(path)
         if source is None:
             skipped.append(f"{path.relative_to(repo).as_posix()}: ORM model source could not be read")
             continue
         parsed_files += 1
-        parsed_bytes += size
         try:
             tree = ast.parse(source)
         except (SyntaxError, ValueError, RecursionError):
@@ -623,7 +608,7 @@ def check_schema_indexes(repo_path: Path) -> dict:
     if not catalog and not orm_models:
         return {"checked": True, "reason": None, "findings": findings, "tools_skipped": skipped[:100]}
     for path in files:
-        text = read_text_or_none(path, max_bytes=_MAX_FILE_BYTES)
+        text = read_text_or_none(path)
         if text is None:
             skipped.append(f"{path.relative_to(repo).as_posix()}: SQL/query source could not be read")
             continue
