@@ -129,6 +129,39 @@ def test_non_git_locate_streams_identifier_search(tmp_path, monkeypatch):
     assert candidates and candidates[0].path == "src/large.py"
 
 
+def test_non_git_locate_scans_each_file_once_for_all_identifiers(tmp_path, monkeypatch):
+    import aletheore.code_locator as code_locator
+
+    files = {
+        "src/first.py": "def distinctive_symbol():\n    return distinctive_marker\n",
+        "src/second.py": "def related_helper():\n    return feature_flag\n",
+    }
+    repo = tmp_path / "repo"
+    for rel, text in files.items():
+        path = repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    scanned: list[str] = []
+    original = code_locator._iter_identifier_hits
+
+    def tracked(path, identifiers, **kwargs):
+        scanned.append(path.relative_to(repo).as_posix())
+        yield from original(path, identifiers, **kwargs)
+
+    monkeypatch.setattr(code_locator, "_iter_identifier_hits", tracked)
+    candidates = locate(
+        "distinctive_symbol distinctive_marker feature_flag",
+        repo,
+        modules_for(files),
+        all_words=True,
+        min_score=1.0,
+    )
+
+    assert candidates and candidates[0].path == "src/first.py"
+    assert sorted(scanned) == ["src/first.py", "src/second.py"]
+
+
 def test_locate_returns_nothing_for_a_query_that_matches_nothing(tmp_path):
     repo = make_repo(tmp_path, FILES)
     assert locate("nonexistent_function_name", repo, modules_for(FILES), all_words=True) == []
