@@ -56,7 +56,7 @@ def _arm_guard(node: Node, src: bytes) -> Guard | None:
     return Guard(node.start_point[0] + 1, cond, squash(text(value, src)), value.start_point[0] + 1)
 
 
-# Macros that only build a value or check one; the ones that stop the program are recorded as raises.
+# Macros that only build a value, check one or stop the program: `statements.py` records what they do and the calls inside them.
 _PLAIN_MACROS = frozenset({
     "vec", "format", "format_args", "matches", "concat", "stringify", "include_str", "include_bytes", "env", "option_env", "cfg", "line", "file", "column",
     "module_path", "assert", "assert_eq", "assert_ne", "debug_assert", "debug_assert_eq", "debug_assert_ne", "panic", "unreachable", "todo", "unimplemented",

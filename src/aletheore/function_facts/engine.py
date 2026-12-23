@@ -21,6 +21,7 @@ from .model import MODULE, Call, Condition, ErrorFact, FieldAccess, FileFacts, F
 from .passed_in import DYNAMIC, held_by
 from .redact import redact_args, redact_made, redact_text
 from .settings import SETTING_NODES, collect_settings, credential_made, sets_something
+from .statements import facts_of, statement_nodes
 from .spec import LanguageSpec
 from .work import allow, spend
 
@@ -354,7 +355,7 @@ def _relevant(spec: LanguageSpec) -> frozenset[str] | None:
 def _visited(spec: LanguageSpec) -> frozenset[str] | None:
     """Every node type `_visit` records something for; None when any type may be one."""
     relevant = _relevant(spec)
-    return relevant | SETTING_NODES | CONDITION_NODES | ACCESS_NODES | error_nodes(spec) if relevant is not None else None
+    return relevant | SETTING_NODES | CONDITION_NODES | ACCESS_NODES | error_nodes(spec) | statement_nodes(spec.name) if relevant is not None else None
 
 
 def _visit(node: Node, spec: LanguageSpec, src: bytes, coll: _Collector) -> None:
@@ -374,11 +375,30 @@ def _visit(node: Node, spec: LanguageSpec, src: bytes, coll: _Collector) -> None
             coll.conditions.append(condition)
     if kind in error_nodes(spec):
         coll.errors += errors_of(node, spec, src, _kind, lambda n, sp, s: _raise_parts(n, sp, s, coll.forms))
+    if kind in statement_nodes(spec.name):
+        _statement(node, spec, src, coll)
     if kind in ACCESS_NODES:
         for access in accesses_of(node, src, coll.taken, coll.forms):
             if (access.sha, access.mode) not in coll.seen_fields:
                 coll.seen_fields.add((access.sha, access.mode))
                 coll.accesses.append(access)
+
+
+def _statement(node: Node, spec: LanguageSpec, src: bytes, coll: _Collector) -> None:
+    for fact in facts_of(node, spec, src):
+        line, sha = fact.node.start_point[0] + 1, coll.forms.sha(*fact.code)
+        coll.dynamic = coll.dynamic or fact.dynamic
+        if fact.kind == "guard":
+            coll.guards.append(Guard(line, cap_condition(fact.text), cut_text(fact.detail, TEXT_CAP), line, sha))
+        elif fact.kind == "raise":
+            coll.raises.append(Raise(line, fact.text, cut_text(fact.detail, 120) or None, None, sha))
+        elif fact.kind == "yield":
+            coll.returns.append(Ret(line, cut_text(fact.text, TEXT_CAP), None, sha))
+        else:
+            context, when = call_context(fact.node, spec, src, coll.node, coll.shared, coll.forms)
+            tail = _NAME_TAIL.search(fact.text)
+            coll.calls.append((fact.at, Call(fact.at[0] + 1, cut_text(fact.text, 120), cut_text(fact.detail, 120), col=fact.at[1] - (len(tail.group()) if tail else 0), when=when, sha=sha,
+                                             context=context)))
 
 
 def _leaves(node: Node, spec: LanguageSpec, src: bytes, guarded: bool) -> bool:
@@ -601,7 +621,7 @@ def _tail_return(node: Node, spec: LanguageSpec, src: bytes, forms: Forms) -> Re
 def _build(path: str, c: _Collector, spec: LanguageSpec, src: bytes) -> FunctionFacts | None:
     node = c.node
     calls = [call for _, call in sorted(c.calls, key=lambda t: t[0])]
-    if c.class_scope and not calls and not (c.qual == MODULE and (c.errors or c.settings or c.guards or c.raises or c.conditions or c.accesses)):
+    if c.class_scope and not calls and not c.settings and not (c.qual == MODULE and (c.errors or c.guards or c.raises or c.conditions or c.accesses)):
         return None
     returns = list(c.returns)
     if spec.tail_returns and not c.class_scope:

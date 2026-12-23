@@ -23,7 +23,7 @@ _QUOTED_KEY = re.compile(r"""(?s)\[\s*(["'`])(.*)\1\s*\]""")
 
 _ASSIGN = frozenset({"assignment", "assignment_expression", "assignment_statement", "augmented_assignment", "augmented_assignment_expression", "compound_assignment_expr", "operator_assignment"})
 _UPDATE = frozenset({"update_expression", "inc_statement", "dec_statement", "postfix_unary_expression", "prefix_unary_expression", "unary_expression", "postfix_expression"})
-_DECLARE = frozenset({"variable_declarator", "short_var_declaration", "var_spec", "let_declaration", "property_declaration", "init_declarator"})
+_DECLARE = frozenset({"named_expression", "variable_declarator", "short_var_declaration", "var_spec", "let_declaration", "property_declaration", "init_declarator"})
 _PAIR = frozenset({
     "pair", "keyed_element", "field_initializer", "array_element_initializer", "initializer_pair", "keyword_argument", "value_argument", "argument", "infix_expression",
     "shorthand_property_identifier", "shorthand_field_initializer", "dictionary_literal", "anonymous_object_creation_expression",
@@ -237,6 +237,19 @@ def _holds(outer: Node, inner: Node) -> bool:
     return outer.start_byte <= inner.start_byte and inner.end_byte <= outer.end_byte
 
 
+def _recorded(value: Node, spec: LanguageSpec, src: bytes, call_parts: CallParts) -> bool:
+    """Whether the facts of what is inside `value` say all of it: a call, or options that each have a key."""
+    if value.type in spec.call_nodes:
+        return call_parts(value, spec, src) is not None
+    if value.type not in _CONTAINERS or value.type == "object_creation_expression":
+        return value.type in _CONTAINERS
+    body = next((c for c in value.named_children if c.type in ("literal_value", "initializer_list")), value)
+    kept = [c for c in body.named_children if c.type not in ("comment", "line_comment", "block_comment")]
+    if value.type in ("struct_expression", "dictionary_literal", "dictionary", "object", "hash", "anonymous_object_creation_expression", "implicit_object_creation_expression"):
+        return True
+    return all(_is_pair(c) and any(True for _ in _pairs(c, src)) for c in kept if c != value.child_by_field_name("type"))
+
+
 def sets_something(node: Node) -> bool:
     """A cheap reading of whether `collect_settings` would find anything, for counting what a limit leaves out."""
     if node.type in ("argument", "value_argument"):
@@ -294,7 +307,7 @@ def collect_settings(node: Node, spec: LanguageSpec, src: bytes, top: Node, call
             continue
         inner = _unwrap(value)
         built = node.type == "init_declarator" and value.type == "initializer_list" and not any(c.type == "=" for c in node.children)       # C++: `Client c{1}`
-        if _is_function(inner, spec) or (not built and form == "local" and not op and (inner.type in spec.call_nodes or inner.type in _CONTAINERS)):
+        if _is_function(inner, spec) or (not built and form == "local" and not op and _recorded(inner, spec, src, call_parts)):
             continue                # the call, its options and the function are recorded on their own
         add(target, key, value, form, op)
     return out
