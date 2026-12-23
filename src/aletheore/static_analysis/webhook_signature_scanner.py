@@ -41,24 +41,43 @@ _AUTH_DEPENDENCY = re.compile(
     r"authenticate(?:_user)?|verify_(?:token|jwt))\b",
     re.IGNORECASE,
 )
-_AUTH_NON_CODE = re.compile(
-    r"""(?P<raw>(?:r|R)\#{0,16}\".*?\"\#{0,16})|
+# Languages whose single quotes delimit strings. Elsewhere a single quote
+# starts a one-character literal, a Rust lifetime (``&'a str``) or a C++ digit
+# separator (``1'000'000``), none of which may swallow the code that follows.
+_SINGLE_QUOTE_STRING_LANGUAGES = frozenset({"python", "ruby", "php", "javascript", "typescript"})
+_SINGLE_QUOTE_STRING = r"'(?:\\.|[^'\\])*'"
+_CHARACTER_LITERAL = r"(?<![0-9A-Za-z_])'(?:\\[^'\r\n]{1,10}|[^'\\\r\n])'"
+# Rust raw strings end only at a quote followed by as many hashes as opened them.
+_RUST_RAW_STRING = r"(?<![0-9A-Za-z_])b?r(?P<hashes>\#{0,255})\".*?\"(?P=hashes)"
+_AUTH_NON_CODE_TEMPLATE = r"""{raw}
     (?P<triple>\"\"\".*?\"\"\"|'''.*?''')|
-    (?P<quoted>@\"(?:\"\"|[^\"])*\"|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|
+    (?P<quoted>@\"(?:\"\"|[^\"])*\"|\"(?:\\.|[^\"\\])*\"|{single}|`(?:\\.|[^`\\])*`)|
     (?P<block>/\*.*?\*/|<!--.*?-->)|
-    (?P<line>//[^\r\n]*|\#(?!\[)[^\r\n]*)""",
-    re.DOTALL | re.VERBOSE,
-)
+    (?P<line>//[^\r\n]*|\#(?!\[)[^\r\n]*)"""
+_AUTH_NON_CODE_CACHE: dict[str, re.Pattern[str]] = {}
 
 
-def _code_only(text: str) -> str:
+def _auth_non_code_pattern(language: str) -> re.Pattern[str]:
+    pattern = _AUTH_NON_CODE_CACHE.get(language)
+    if pattern is None:
+        raw = f"(?P<raw>{_RUST_RAW_STRING})|" if language == "rust" else ""
+        single = _SINGLE_QUOTE_STRING if language in _SINGLE_QUOTE_STRING_LANGUAGES else _CHARACTER_LITERAL
+        pattern = re.compile(
+            _AUTH_NON_CODE_TEMPLATE.format(raw=raw, single=single),
+            re.DOTALL | re.VERBOSE,
+        )
+        _AUTH_NON_CODE_CACHE[language] = pattern
+    return pattern
+
+
+def _code_only(text: str, language: str) -> str:
     """Mask comments and string literals before looking for auth signals.
 
     A comment such as ``// authenticate(request)`` or a log string containing
     ``require_auth`` is not an authorization check. Preserve line boundaries
     so callers can still use source locations from the original text.
     """
-    return _AUTH_NON_CODE.sub(
+    return _auth_non_code_pattern(language).sub(
         lambda match: "".join("\n" if char in "\r\n" else " " for char in match.group()),
         text,
     )
@@ -151,10 +170,10 @@ def check_route_auth_siblings(repo_path: Path, endpoints: list[dict]) -> dict:
             if reason not in skipped and len(skipped) < 100:
                 skipped.append(reason)
         else:
-            code = _code_only(body)
+            code = _code_only(body, language)
             state = bool(_AUTH_SIGNAL.search(code))
             declaration = _handler_declaration(language, text, endpoint.get("handler"))
-            if declaration and _AUTH_DEPENDENCY.search(_code_only(declaration)):
+            if declaration and _AUTH_DEPENDENCY.search(_code_only(declaration, language)):
                 state = True
         key = (str(Path(file_name).parent), str(endpoint.get("framework") or ""))
         groups.setdefault(key, []).append((endpoint, state))

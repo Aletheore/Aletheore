@@ -217,8 +217,30 @@ def test_route_auth_signal_masking_covers_every_supported_language():
     supported = {language for language, _grammar in LANGUAGE_BY_EXTENSION.values()}
     assert set(_AUTH_NON_CODE_BY_LANGUAGE) == supported
     for language, source in _AUTH_NON_CODE_BY_LANGUAGE.items():
-        assert _AUTH_SIGNAL.search(_code_only(source)) is None, language
+        assert _AUTH_SIGNAL.search(_code_only(source, language)) is None, language
 
+
+
+def test_rust_raw_string_mask_waits_for_matching_hashes():
+    sources = [
+        'let message = r#"say " authenticate "#;\n',
+        'let message = r##"a \\"# b authenticate"##;\n',
+        'let message = br#"say " require_auth "#;\n',
+    ]
+    for source in sources:
+        assert _AUTH_SIGNAL.search(_code_only(source, "rust")) is None, source
+
+
+def test_apostrophes_that_are_not_strings_do_not_hide_auth_calls():
+    sources = {
+        "rust": "fn handle<'a>(r: &Request) { authenticate(r); let x: &'a str = s; }\n",
+        "cpp": "int limit = 1'000; authenticate(request); int other = 2'000;\n",
+        "c": "char first = 'a'; authenticate(request); char last = 'z';\n",
+        "java": "char first = '\\n'; authenticate(request); char last = 'z';\n",
+    }
+    for language, source in sources.items():
+        assert _AUTH_SIGNAL.search(_code_only(source, language)), language
+    assert _AUTH_SIGNAL.search(_code_only("char c = 'x'; // authenticate\n", "c")) is None
 
 _IDOR_HANDLERS = [
     ("python", ".py", 'def get_user(request):\n user_id = request.path_params.get("user_id")\n user = User.objects.get(pk=user_id)\n return user\n', "get_user"),
