@@ -19,3 +19,14 @@ def test_nested_resource_block_is_not_a_terraform_declaration(tmp_path):
   subnet_id = aws_subnet.not_a_resource.id
 }''')
     assert detect_terraform_references(tmp_path)['edges'] == []
+
+
+def test_terraform_references_scan_files_past_two_megabytes(tmp_path):
+    source = tmp_path / "main.tf"
+    source.write_text(
+        "#" + ("x" * (2 * 1024 * 1024)) + '\nresource "aws_vpc" "main" {}\n'
+        'resource "aws_subnet" "app" { vpc_id = aws_vpc.main.id }\n'
+    )
+    result = detect_terraform_references(tmp_path)
+    assert any(edge["from"] == "aws_subnet.app" and edge["to"] == "aws_vpc.main" for edge in result["edges"])
+    assert result["skipped_files"] == []

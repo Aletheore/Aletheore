@@ -16,7 +16,6 @@ _LANGUAGE = Language(tree_sitter_hcl.language())
 _NAME = re.compile(r'^[A-Za-z_][A-Za-z0-9_-]*$')
 _MAX_SITES = 5
 _MAX_EDGES = 50_000
-_MAX_BYTES = 2 * 1024 * 1024
 
 
 def _text(node, source):
@@ -44,9 +43,6 @@ def detect_terraform_references(repo_path, ignored_paths=None):
             continue
         rel = path.relative_to(repo_path).as_posix()
         try:
-            if path.stat().st_size > _MAX_BYTES:
-                skipped.append({'path': rel, 'reason': 'file too large'})
-                continue
             source = read_bytes_or_none(path)
         except OSError:
             source = None

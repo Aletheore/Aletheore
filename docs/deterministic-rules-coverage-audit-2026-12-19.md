@@ -5191,3 +5191,12 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 - Added a >1,000,000-byte source with the requested symbol occurrence at the
   end. The usages suite passed (**14 passed**); Ruff and `git diff --check`
   passed.
+
+### Remove Terraform source byte budget (2026-12-23)
+
+- Terraform resource reference analysis skipped `.tf` files above 2 MiB.
+  Removed the per-file source cap while retaining the resource-site and edge
+  output limits.
+- Added a >2 MiB Terraform file whose resource declarations and reference are
+  after the old cutoff. The Terraform reference suite passed (**3 passed**);
+  Ruff and `git diff --check` passed.
