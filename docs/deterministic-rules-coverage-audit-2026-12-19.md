@@ -5476,3 +5476,14 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   no rule errors; the full deterministic catalog fixture gate passed (**1
   passed**). These remain LOW-confidence review hints because generic method
   names do not establish archive type or attacker control.
+
+### Recognize Java archive streams copied with Files.copy (2026-12-23)
+
+- Java archive entries are often expanded through `Files.copy(zipInputStream,
+  destination)` instead of `transferTo`. The decompression-bomb hint now
+  recognizes `Files.copy` when its source uses a conventional archive-stream
+  identifier (`zipInputStream`, `zis`, `gzipInputStream`, and related forms).
+- Added a positive fixture for `zipInputStream` and a quiet control for an
+  ordinary `InputStream`; Semgrep 1.177.0 reports only the archive-stream case.
+  Full catalog verification follows before this change is pushed. The rule
+  remains a LOW-confidence naming-based review hint.

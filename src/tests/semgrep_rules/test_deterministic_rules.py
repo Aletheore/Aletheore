@@ -1176,6 +1176,7 @@ CASES = [
     ("unbounded-archive-extraction", "decompression-bomb/typescript.ts"),
     ("unbounded-archive-extraction", "decompression-bomb/go.go"),
     ("unbounded-archive-extraction", "decompression-bomb/java.java"),
+    ("unbounded-archive-extraction", "decompression-bomb/java-files-copy.java"),
     ("unbounded-archive-extraction", "decompression-bomb/kotlin.kt"),
     ("unbounded-archive-extraction", "decompression-bomb/php.php"),
     ("unbounded-archive-extraction", "decompression-bomb/ruby.rb"),
