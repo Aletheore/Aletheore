@@ -51,7 +51,7 @@ class Raise:
 class FieldAccess:
     line: int
     target: str
-    mode: str  # "read" | "write"
+    mode: str  # "read" | "write" for a field of `self`; "key_read" (`d["k"]`) | "delete" in `accesses`
 
 
 @dataclass(frozen=True)
@@ -63,6 +63,16 @@ class Setting:
     value: str         # as written; "+= n" and "++" for an update
     form: str          # "assign" | "option" | "local"
     sha: str = ""      # as on Call
+
+
+@dataclass(frozen=True)
+class Condition:
+    line: int
+    text: str
+    normal: str        # the same with its formatting removed: what two versions are compared by
+    form: str          # "if" | "ternary" | "loop" | "switch" (what is matched on) | "case"
+    exits: bool        # the branch leaves the function or the loop
+    sha: str = ""      # as on Call, over the normal form
 
 
 @dataclass(frozen=True)
@@ -82,6 +92,8 @@ class FunctionFacts:
     flags: tuple[str, ...] = ()
     omitted: tuple[tuple[str, int], ...] = ()   # (kind, how many were dropped by the per-function caps)
     settings: tuple[Setting, ...] = ()
+    conditions: tuple[Condition, ...] = ()
+    accesses: tuple[FieldAccess, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -143,6 +155,7 @@ def file_from_dict(d: dict) -> FileFacts:
             returns=tuple(Ret(**r) for r in fd["returns"]), raises=tuple(Raise(**r) for r in fd["raises"]),
             fields=tuple(FieldAccess(**a) for a in fd["fields"]), flags=tuple(fd["flags"]), omitted=tuple((k, n) for k, n in fd.get("omitted", ())),
             settings=tuple(Setting(**s) for s in fd.get("settings", ())),
+            conditions=tuple(Condition(**c) for c in fd.get("conditions", ())), accesses=tuple(FieldAccess(**a) for a in fd.get("accesses", ())),
         ))
     types = tuple(
         TypeFacts(

@@ -54,11 +54,6 @@ ABSENT: dict[tuple[str, str], str] = {
 # Constructs the scan does not record yet. The test for each is a strict expected failure, so closing a gap means deleting it here.
 _GAPS: dict[str, str] = {
     "NESTED": "python javascript typescript java kotlin csharp go rust php ruby swift c cpp",
-    "COND": "python javascript typescript java kotlin csharp go rust php ruby swift c cpp",
-    "TERN": "python javascript typescript java kotlin csharp go rust php ruby swift c cpp",
-    "WHILE": "python javascript typescript java kotlin csharp go rust php ruby swift c cpp",
-    "INDEX": "python javascript typescript java kotlin csharp go rust php ruby swift c cpp",
-    "DEL": "python javascript typescript php",
     "EMPTYCATCH": "python java kotlin csharp php ruby swift cpp",
     "EXPR": "javascript typescript kotlin csharp ruby swift",
     "RETERR": "go rust c",

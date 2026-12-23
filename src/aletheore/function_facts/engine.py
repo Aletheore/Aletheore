@@ -9,16 +9,17 @@ from dataclasses import dataclass, field, replace
 
 from tree_sitter import Node, Parser
 
+from .conditions import ACCESS_NODES, CASE_NODES, CONDITION_NODES, accesses_of, condition_of
 from .cut import HASHED, digest, own_text, text_and_sha
 from .members import body_of, member_name, member_nodes, runs_on_load
-from .model import MODULE, Call, FieldAccess, FileFacts, FunctionFacts, Guard, Raise, Ret, Setting
+from .model import MODULE, Call, Condition, FieldAccess, FileFacts, FunctionFacts, Guard, Raise, Ret, Setting
 from .redact import redact_args, redact_text
 from .settings import SETTING_NODES, collect_settings, sets_something
 from .spec import LanguageSpec
 
 # Bump when what the extractors record changes: stored facts are keyed by file content, so without this an upgraded
 # scanner would keep serving the old facts for every file that did not change.
-EXTRACTOR_VERSION = "6"
+EXTRACTOR_VERSION = "7"
 
 # What a card shows by default; the store keeps four times as many so that a long function (a 700-line `main`) can still
 # surface the call or branch a question asks about: the card picks the lines that match the question when it must cut.
@@ -33,6 +34,8 @@ MAX_RETURNS = SHOW_RETURNS * 4
 MAX_RAISES = SHOW_RAISES * 4
 MAX_FIELDS = SHOW_FIELDS * 4
 MAX_SETTINGS = 160
+MAX_CONDITIONS = 120
+MAX_ACCESSES = 120
 TEXT_CAP = 160
 CONDITION_CAP = 160
 
@@ -86,6 +89,9 @@ class _Collector:
     fields: list[FieldAccess] = field(default_factory=list)
     settings: list[Setting] = field(default_factory=list)
     more_settings: int = 0
+    conditions: list[Condition] = field(default_factory=list)
+    accesses: list[FieldAccess] = field(default_factory=list)
+    taken: set[int] = field(default_factory=set)         # ids of nodes already counted as deleted
     written: set[int] = field(default_factory=set)       # ids of nodes already counted as field writes
     seen_fields: set[tuple[str, str]] = field(default_factory=set)
 
@@ -313,9 +319,33 @@ def _visit(node: Node, spec: LanguageSpec, src: bytes, coll: _Collector) -> None
             coll.settings += collect_settings(node, spec, src, coll.node, _call_parts)
         elif sets_something(node):
             coll.more_settings += 1        # counted, not read: a translation file has thousands
+    guards = len(coll.guards)
     relevant = _relevant(spec)
-    if relevant is not None and kind not in relevant:
-        return
+    if relevant is None or kind in relevant:
+        _record(node, spec, src, coll)
+    if kind in CONDITION_NODES:
+        condition = condition_of(node, spec, src, _leaves(node, spec, src, len(coll.guards) > guards))
+        if condition is not None:
+            coll.conditions.append(condition)
+    if kind in ACCESS_NODES:
+        for access in accesses_of(node, src, coll.taken):
+            if (access.target, access.mode) not in coll.seen_fields:
+                coll.seen_fields.add((access.target, access.mode))
+                coll.accesses.append(access)
+
+
+def _leaves(node: Node, spec: LanguageSpec, src: bytes, guarded: bool) -> bool:
+    """Whether the branch `node` tests for leaves the function or the loop."""
+    if node.type in spec.branch_nodes:
+        return guarded
+    if node.type == "let_declaration":
+        return True                                      # Rust: the `else` of a `let` has to
+    found = _exit_in(node, spec, src) if node.type in CASE_NODES else None
+    return found is not None and _kind(found, spec, src) != "jump"
+
+
+def _record(node: Node, spec: LanguageSpec, src: bytes, coll: _Collector) -> None:
+    kind = node.type
     line = node.start_point[0] + 1
 
     hook = spec.guard_nodes.get(kind)
@@ -511,7 +541,7 @@ def _tail_return(node: Node, spec: LanguageSpec, src: bytes) -> Ret | None:
 def _build(path: str, c: _Collector, spec: LanguageSpec, src: bytes) -> FunctionFacts | None:
     node = c.node
     calls = [call for _, call in sorted(c.calls, key=lambda t: t[0])]
-    if c.class_scope and not calls and not (c.qual == MODULE and (c.settings or c.guards or c.raises)):
+    if c.class_scope and not calls and not (c.qual == MODULE and (c.settings or c.guards or c.raises or c.conditions or c.accesses)):
         return None
     returns = list(c.returns)
     if spec.tail_returns and not c.class_scope:
@@ -522,7 +552,8 @@ def _build(path: str, c: _Collector, spec: LanguageSpec, src: bytes) -> Function
     omitted = tuple(
         (kind, len(items) - cap + (c.more_settings if kind == "settings" else 0))
         for kind, items, cap in (("calls", calls, MAX_CALLS), ("guards", c.guards, MAX_GUARDS), ("returns", returns, MAX_RETURNS),
-                                 ("raises", c.raises, MAX_RAISES), ("fields", c.fields, MAX_FIELDS), ("settings", c.settings, MAX_SETTINGS))
+                                 ("raises", c.raises, MAX_RAISES), ("fields", c.fields, MAX_FIELDS), ("settings", c.settings, MAX_SETTINGS),
+                                 ("conditions", c.conditions, MAX_CONDITIONS), ("accesses", c.accesses, MAX_ACCESSES))
         if len(items) + (c.more_settings if kind == "settings" else 0) > cap
     )
     if omitted:
@@ -545,4 +576,6 @@ def _build(path: str, c: _Collector, spec: LanguageSpec, src: bytes) -> Function
         flags=tuple(flags),
         omitted=omitted,
         settings=tuple(sorted(c.settings, key=lambda s: s.line)[:MAX_SETTINGS]),
+        conditions=tuple(c.conditions[:MAX_CONDITIONS]),
+        accesses=tuple(c.accesses[:MAX_ACCESSES]),
     )

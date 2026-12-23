@@ -70,6 +70,13 @@ follow_for_user  (app/api/routes/profiles.py:32-54)
 
 The status helper table lives in `src/aletheore/function_facts/spec.py` (`STATUS_HELPERS`).
 
+### Conditions, keyed reads and deletes
+
+Every condition is stored, whether or not its branch leaves: `if` in all its spellings, ternaries, loops, and a `switch`
+with each of its cases. Next to the text as written there is a normal form without formatting, comments, redundant outer
+brackets or trailing commas, so reformatting a condition does not count as changing it. Reads by key (`env["X"]`) and
+deletes (`del cache["k"]`, `unset`, `delete`) are stored too. Cards do not show these; they are there for comparing two versions.
+
 ### Code outside a named function
 
 What runs when a file is loaded is recorded under `<module>`: top-level statements, static blocks and initialised globals.
