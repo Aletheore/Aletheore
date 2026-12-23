@@ -5388,3 +5388,19 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   scanner output. AIR, CLI, orchestrator, and evidence suites passed (**202
   passed**). The local environment needed its declared `tree-sitter-golang`
   dependency installed before end-to-end scans could run.
+
+### Correct Go helper guard proofs (2026-12-23)
+
+- Guard revalidation exposed a lost Go `if` initializer: `if err := validate(x);
+  err != nil { return }` did not carry the helper's success-only validation
+  summary into the success branch. The Go tree-sitter field is
+  `init_statement`, so the structured interpreter now evaluates it alongside
+  other languages' `initializer` fields.
+- The same run showed unresolved method calls on `&pkg.Type{}` and
+  `new(pkg.Type)` receivers were reported unguarded even when that type's
+  method exists in the repository. Qualified Go type expressions are now
+  resolved to their declared type name for uncertainty tracking, keeping these
+  cases `unknown` when the method call graph edge is missing.
+- The targeted regressions passed (**3 passed**); the full graph guard facts,
+  helper, and static-analysis orchestrator suites passed (**486 passed**).
+  Ruff and `git diff --check` passed.

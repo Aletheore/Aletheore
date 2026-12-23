@@ -672,7 +672,11 @@ class GuardAnalysis:
 
     def _if(self, node: Node, state: _State) -> _State | None:
         kind = node.type
-        init = node.child_by_field_name("initializer")
+        # Go's grammar calls the statement before the semicolon in an if
+        # header ``init_statement`` (for example ``if err := check(x); ...``).
+        # Other grammars use ``initializer``. Both must update the same flow
+        # state so error-returning validator summaries can reach the condition.
+        init = node.child_by_field_name("initializer") or node.child_by_field_name("init_statement")
         if init is not None:
             state = self._stmt(init, state)
             if state is None:
@@ -2395,9 +2399,11 @@ def summaries_for(language: str, flow, function):
                         type_node = arguments.named_children[0]
                 while type_node is not None and type_node.type in {"pointer_type", "parenthesized_type"} and type_node.named_children:
                     type_node = type_node.named_children[-1]
-                if type_node is not None and type_node.type == "qualified_type":
-                    type_node = type_node.child_by_field_name("name")
-                if type_node is not None and type_node.type == "type_identifier":
+                if type_node is not None and type_node.type in {
+                    "qualified_type", "qualified_identifier", "selector_expression",
+                }:
+                    type_node = type_node.child_by_field_name("name") or type_node.child_by_field_name("field")
+                if type_node is not None and type_node.type in {"type_identifier", "field_identifier"}:
                     types.add(_text(function.source, type_node))
         return any(f"{type_name}.{name}" in method_names for type_name in types)
 
