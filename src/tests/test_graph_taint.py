@@ -2429,6 +2429,44 @@ def test_java_graph_taint_prunes_sql_flow_proven_dead_by_constant_branch(tmp_pat
     assert findings == []
 
 
+def test_java_graph_taint_prunes_xss_flow_proven_dead_by_constant_branch(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(javax.servlet.http.HttpServletRequest request, '
+        'javax.servlet.http.HttpServletResponse response) throws Exception {\n'
+        'String input = request.getParameter("id");\n'
+        'String output = true ? "fixed" : input;\n'
+        'response.getWriter().println(output);\n} }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/items", "framework": "servlet"}],
+    )
+
+    assert skipped == []
+    assert findings == []
+
+
+def test_java_graph_taint_keeps_live_xss_flow_after_constant_branch_proof(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(javax.servlet.http.HttpServletRequest request, '
+        'javax.servlet.http.HttpServletResponse response) throws Exception {\n'
+        'String input = request.getParameter("id");\n'
+        'String output = false ? "fixed" : input;\n'
+        'response.getWriter().println(output);\n} }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/items", "framework": "servlet"}],
+    )
+
+    assert skipped == []
+    assert [finding["rule_id"] for finding in findings] == ["java-graph-route-reflected-xss"]
+
+
 def test_java_graph_taint_traces_nested_helper_return_to_route_local_sql_sink(tmp_path):
     (tmp_path / "Controller.java").write_text(
         'class Controller { void handler(javax.servlet.http.HttpServletRequest request) { '

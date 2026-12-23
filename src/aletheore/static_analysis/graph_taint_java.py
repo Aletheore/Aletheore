@@ -1225,7 +1225,12 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow and not jndi_flow and not ldap_flow:
                         continue
                     line = sink.start_point[0] + 1
-                    if sql_flow and finding_uses_only_proven_dead_java_input(repo_path / current.path, line):
+                    # The local proof is sink-generic: it traces the value at
+                    # a sink through assignments, constant branches, and safe
+                    # collection reads. Apply it to every Java security sink,
+                    # not only SQL, so dead input paths do not become XSS,
+                    # LDAP, command, or path candidates either.
+                    if finding_uses_only_proven_dead_java_input(repo_path / current.path, line):
                         continue
                     flow_prefix = "java-graph-cross-file-" if flow_crosses_file else "java-graph-route-"
                     rule_id = (

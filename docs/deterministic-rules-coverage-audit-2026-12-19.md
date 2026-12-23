@@ -5709,3 +5709,20 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   found one path candidate in each. cJSON's candidate is its command-line
   fuzzing entry point; fmt's is in `test/gtest/` and now receives test-code
   hint treatment. This is a spot check, not a precision estimate.
+
+### Apply Java dead-input proofs across security sinks (2026-12-24)
+
+- The Java graph pass now uses the existing value-and-branch proof for every
+  security sink. Previously, only SQL candidates used the proof; response
+  writer candidates could survive even when the request-derived value only
+  reached an impossible branch or a proven-safe collection read.
+- Added paired graph regressions for constant-dead and live Java XSS flows.
+  The dead flow is dropped, while the live request-to-writer flow remains.
+- Re-scored the cached materialized Semgrep plus native-graph OWASP replay
+  after applying the same production proof to graph candidates. The all-CWE
+  case-level false positives fell from 174 to 151; true positives remained
+  660. For CWE-89, native graph coverage remained at 242 TP, 0 FP, and 30 FN
+  (1.0 precision, 0.890 recall). For CWE-79, the replay returned to the
+  Semgrep-only 220 TP, 9 FP, and 26 FN after safe graph duplicates were
+  removed. This is a planted benchmark signal, not a held-out repository
+  precision claim.
