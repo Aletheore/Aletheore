@@ -942,7 +942,10 @@ def test_javascript_graph_taint_seeds_nest_query_parameter_to_cross_file_sql(tmp
     ("sink", "expected"),
     [
         ("logger.warn(value)", True),
+        ("logger.log('info', value)", True),
         ("console.error(value)", True),
+        ("console.log(value)", True),
+        ("logger.log(value, 'constant message')", False),
         ("logger.render(value)", False),
         ("response.setHeader('X-Name', value)", True),
         ("response.headers.set('X-Name', value)", True),
