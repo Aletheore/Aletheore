@@ -9,9 +9,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { evaluateHostGate, hostBaseline, parseArgs } from './gate.mjs';
 
@@ -125,6 +125,8 @@ test('the command line needs a baseline and a measurement, and knows its flags',
   assert.throws(() => parseArgs(['--baseline', 'b.json']), /usage: gate\.mjs/);
   assert.throws(() => parseArgs(['--measured', 'm.json']), /usage: gate\.mjs/);
   assert.throws(() => parseArgs(['--baseline', 'b.json', '--measure', 'm.json']), /unknown flag --measure;/);
+  assert.throws(() => parseArgs(['--baseline=b.json', '--measured', 'm.json']), /pass the value as the next argument \(--baseline b\.json\)/);
+  assert.throws(() => parseArgs(['--write-baseline=true', '--baseline', 'b.json', '--measured', 'm.json']), /--write-baseline does not take a value/);
   assert.throws(() => parseArgs(['--baseline', '--measured', 'm.json']), /--baseline needs a value/);
   assert.throws(
     () => parseArgs(['--baseline', 'b.json', '--measured', 'a.json', '--measured', 'c.json']),
@@ -171,4 +173,15 @@ test('the process exits 0 on a pass, 1 on a regression and 2 on a bad input', (t
   assert.match(otherBuild.stderr, /vscodeVersion 1\.150\.0 and this run has 1\.151\.0/);
   assert.equal(run('--baseline', join(dir, 'missing.json'), '--measured', join(dir, 'clean.json')).status, 2);
   assert.equal(run('--baseline', recorded).status, 2);
+});
+
+test('host/gate.mjs still runs when invoked through a symlinked path', (t) => {
+  const gate = fileURLToPath(new URL('./gate.mjs', import.meta.url));
+  const dir = mkdtempSync(join(tmpdir(), 'host-gate-link-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const linkedDir = join(dir, 'linked-host');
+  symlinkSync(dirname(gate), linkedDir, process.platform === 'win32' ? 'junction' : 'dir');
+  const run = spawnSync(process.execPath, [resolve(linkedDir, 'gate.mjs'), '--baseline', 'b.json'], { encoding: 'utf8' });
+  assert.equal(run.status, 2, `symlinked invocation exited ${run.status}: ${run.stderr}`);
+  assert.match(run.stderr, /HOST GATE FAILED:/);
 });

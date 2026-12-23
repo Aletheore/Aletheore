@@ -19,9 +19,9 @@
  * Exit codes: 0 the gate passed (or the baseline was written), 1 a regression,
  * 2 the command line, an input file or the baseline's host was wrong.
  */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { median } from '../gate.mjs';
 
 /**
@@ -139,13 +139,20 @@ const USAGE = 'usage: gate.mjs --baseline <file> --measured <file> [--measured <
 export function parseArgs(argv) {
   const args = { measured: [], writeBaseline: false };
   for (let i = 0; i < argv.length; i += 1) {
-    const flag = argv[i];
+    const token = argv[i];
+    const [flag] = token.split('=');
     if (flag === '--write-baseline') {
+      if (token !== flag) {
+        throw new Error(`${token}: --write-baseline does not take a value`);
+      }
       args.writeBaseline = true;
       continue;
     }
     if (!['--baseline', '--measured', '--out'].includes(flag)) {
-      throw new Error(`unknown flag ${flag}; ${USAGE}`);
+      throw new Error(`unknown flag ${token}; ${USAGE}`);
+    }
+    if (token !== flag) {
+      throw new Error(`${token}: pass the value as the next argument (${token.replace('=', ' ')})`);
     }
     const value = argv[i + 1];
     if (value === undefined || value.trim() === '' || value.startsWith('--')) {
@@ -196,8 +203,16 @@ function main() {
   console.log(`host gate: passed (${gate.rows.length} metric(s) within the baseline's limits)`);
 }
 
-const invokedDirectly = process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url;
-if (invokedDirectly) {
+function isMainModule(entryArg = process.argv[1], moduleUrl = import.meta.url) {
+  if (!entryArg) return false;
+  try {
+    return realpathSync(resolve(entryArg)) === realpathSync(fileURLToPath(moduleUrl));
+  } catch {
+    return pathToFileURL(resolve(entryArg)).href === moduleUrl;
+  }
+}
+
+if (isMainModule()) {
   try {
     main();
   } catch (error) {
