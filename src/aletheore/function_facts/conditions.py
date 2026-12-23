@@ -133,7 +133,7 @@ def _between(node: Node) -> tuple[int, int] | None:
     end = body.start_byte if body is not None else node.end_byte
     opened = next((k for k in kids if k.type == "("), None)
     if opened is not None:
-        if any(k.type == ";" for k in kids):
+        if any(k.type == ";" and k.start_byte < end for k in kids):      # not the one after `endforeach`
             return None                                     # `for (;;)`
         closed = next((k for k in reversed(kids) if k.type == ")" and k.end_byte <= end), None)
         return (opened.end_byte, closed.start_byte) if closed is not None else None

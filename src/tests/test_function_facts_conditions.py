@@ -183,3 +183,13 @@ def test_conditions_and_accesses_survive_storage():
 def test_what_the_caps_drop_is_counted():
     fn = _fn("a.py", "\n    ".join(f"if a{i}: g(d[{i}])" for i in range(130)))
     assert len(fn.conditions) == 120 and dict(fn.omitted)["conditions"] == 10 and dict(fn.omitted)["accesses"] == 10
+
+
+@pytest.mark.parametrize("code,want", [
+    ("foreach ($xs as $x): go($x); endforeach;", "$xs as $x"), ("while ($a): go(); endwhile;", "$a"), ("for ($i = 0; $i < 3; $i++): go(); endfor;", "$i < 3"), ("if ($a): go(); endif;", "$a"),
+    ("foreach ($xs as $x) go($x);", "$xs as $x"),
+])
+def test_php_loops_without_braces_have_conditions_too(code, want):
+    facts = extract_file("a.php", f"<?php function f() {{ {code} }}".encode(), spec_for("a.php"))
+    assert [c.text for fn in facts.functions for c in fn.conditions] == [want]
+    assert [c.context[0].kind for fn in facts.functions for c in fn.calls if c.callee_text == "go"] == ["if" if code.startswith("if") else "loop"]
