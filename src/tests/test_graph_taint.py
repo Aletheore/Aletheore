@@ -4296,6 +4296,17 @@ def test_go_graph_taint_follows_request_input_to_cross_file_header_or_logger(tmp
             path, = [item for item in evidence["dataflow_paths"] if item["rule_id"] == finding["rule_id"]]
             assert path["category"] == "request-input-to-header-log-injection"
 
+        if expected == "log":
+            modules, _module_graph, _warnings = build_module_graph(tmp_path)
+            evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+            annotate_route_reachable_findings(
+                evidence, modules,
+                [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/items", "framework": "aspnet"}],
+                tmp_path, build_call_graph(tmp_path, ["csharp"]),
+            )
+            path, = [item for item in evidence["dataflow_paths"] if item["rule_id"] == finding["rule_id"]]
+            assert path["category"] == "request-input-to-header-log-injection"
+
 
 
 
