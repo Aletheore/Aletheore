@@ -98,6 +98,21 @@ _SEMGREP_CACHE_MAX_MISSING_FILES = 1000
 _SEMGREP_CACHE_MAX_TARGET_BYTES = 96_000
 
 
+def _repo_has_java_files(repo_path: Path) -> bool:
+    """Say whether the repository holds a Java file outside excluded folders.
+
+    The Java call-graph enrichment builds a whole call graph, so it only runs
+    when there is Java to look at.
+    """
+    root = repo_path.resolve()
+    excluded = set(excluded_dir_names(root))
+    for _dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        dirnames[:] = [name for name in dirnames if name not in excluded]
+        if any(filename.endswith(".java") for filename in filenames):
+            return True
+    return False
+
+
 def _cache_candidate_files(repo_path: Path) -> list[tuple[Path, str]]:
     """List regular files that can be supplied to a targeted Semgrep run.
 
@@ -1218,7 +1233,7 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
             payload["results"].extend(test_payload.get("results") or [])
             payload["errors"].extend(test_payload.get("errors") or [])
 
-    if "java-xss-taint" in custom_rule_ids:
+    if "java-xss-taint" in custom_rule_ids and _repo_has_java_files(repo_path):
         try:
             from aletheore.static_analysis.java_graph_taint import java_graph_xss_findings
 
