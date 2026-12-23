@@ -1,0 +1,137 @@
+"""Fact records. All frozen, so a stored fact and a freshly extracted one compare equal."""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+
+FLAGS = frozenset({"truncated", "partial_parse", "unresolved_calls", "dynamic"})
+
+
+@dataclass(frozen=True)
+class Call:
+    line: int
+    callee_text: str
+    args_text: str
+    resolved_file: str | None = None
+    resolved_name: str | None = None
+    confidence: str = "unresolved"  # "resolved" | "inferred" | "unresolved" | "external"
+    col: int = 0                    # 0-based column of the callee name, to match call-edge rows
+    when: str = ""                  # the nearest enclosing branch the call sits in: `if x != null`, `else of if x != null`
+
+
+@dataclass(frozen=True)
+class Guard:
+    line: int
+    condition: str
+    action: str
+    action_line: int
+
+
+@dataclass(frozen=True)
+class Ret:
+    line: int
+    text: str
+    status: str | None = None
+
+
+@dataclass(frozen=True)
+class Raise:
+    line: int
+    exc_type: str
+    message: str | None = None
+    status: str | None = None
+
+
+@dataclass(frozen=True)
+class FieldAccess:
+    line: int
+    target: str
+    mode: str  # "read" | "write"
+
+
+@dataclass(frozen=True)
+class FunctionFacts:
+    file: str
+    qualified_name: str
+    start_line: int
+    end_line: int
+    signature: str
+    decorators: tuple[str, ...] = ()
+    docstring: str | None = None
+    calls: tuple[Call, ...] = ()
+    guards: tuple[Guard, ...] = ()
+    returns: tuple[Ret, ...] = ()
+    raises: tuple[Raise, ...] = ()
+    fields: tuple[FieldAccess, ...] = ()
+    flags: tuple[str, ...] = ()
+    omitted: tuple[tuple[str, int], ...] = ()   # (kind, how many were dropped by the per-function caps)
+
+
+@dataclass(frozen=True)
+class FieldFacts:
+    name: str
+    type_text: str = ""
+    constraints: tuple[str, ...] = ()     # annotations, attributes, struct tags, `Field(...)` and modifiers such as `static final`
+    default: str | None = None
+    line: int = 0
+
+
+@dataclass(frozen=True)
+class TypeFacts:
+    file: str
+    name: str
+    kind: str                              # class, interface, struct, enum, record, type
+    start_line: int
+    fields: tuple[FieldFacts, ...] = ()
+    bases: tuple[str, ...] = ()
+    relations: tuple[str, ...] = ()        # `author: User (ManyToOne)`: fields that point at another type
+    annotations: tuple[str, ...] = ()      # on the type itself: `@Entity`, `#[derive(...)]`, `@dataclass`
+    end_line: int = 0
+    truncated: int = 0                     # fields dropped by the per-type cap
+
+
+@dataclass(frozen=True)
+class TestFact:
+    __test__ = False                       # not a pytest class
+    test_file: str
+    test_name: str
+    line: int
+    target_file: str | None
+    target_name: str | None
+    route: str | None                      # `PUT /api/user` when the test calls a route by its literal path
+    expectation: str                       # the test's name in words, then the statuses and exceptions it asserts
+
+
+@dataclass(frozen=True)
+class FileFacts:
+    file: str
+    language: str
+    functions: tuple[FunctionFacts, ...]
+    partial: bool = False
+    types: tuple[TypeFacts, ...] = ()
+    tests: tuple[TestFact, ...] = ()
+
+
+def file_to_dict(f: FileFacts) -> dict:
+    return asdict(f)
+
+
+def file_from_dict(d: dict) -> FileFacts:
+    fns = []
+    for fd in d["functions"]:
+        fns.append(FunctionFacts(
+            file=fd["file"], qualified_name=fd["qualified_name"], start_line=fd["start_line"], end_line=fd["end_line"],
+            signature=fd["signature"], decorators=tuple(fd["decorators"]), docstring=fd["docstring"],
+            calls=tuple(Call(**c) for c in fd["calls"]), guards=tuple(Guard(**g) for g in fd["guards"]),
+            returns=tuple(Ret(**r) for r in fd["returns"]), raises=tuple(Raise(**r) for r in fd["raises"]),
+            fields=tuple(FieldAccess(**a) for a in fd["fields"]), flags=tuple(fd["flags"]), omitted=tuple((k, n) for k, n in fd.get("omitted", ())),
+        ))
+    types = tuple(
+        TypeFacts(
+            file=t["file"], name=t["name"], kind=t["kind"], start_line=t["start_line"],
+            fields=tuple(FieldFacts(name=f["name"], type_text=f["type_text"], constraints=tuple(f["constraints"]), default=f["default"], line=f["line"]) for f in t["fields"]),
+            bases=tuple(t["bases"]), relations=tuple(t["relations"]), annotations=tuple(t["annotations"]), end_line=t["end_line"], truncated=t["truncated"],
+        )
+        for t in d.get("types", ())
+    )
+    tests = tuple(TestFact(**t) for t in d.get("tests", ()))
+    return FileFacts(d["file"], d["language"], tuple(fns), bool(d["partial"]), types, tests)

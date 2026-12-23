@@ -177,7 +177,7 @@
     {
       "name": "aletheore_explain",
       "group": "Other",
-      "description": "One symbol: callers, callees, tests, churn, owners and what the scan found inside it."
+      "description": "One symbol: callers, callees, tests, churn, owners, what the scan found inside it and what it does (calls, guards, returns)."
     },
     {
       "name": "aletheore_find_evidence_for_dependency",

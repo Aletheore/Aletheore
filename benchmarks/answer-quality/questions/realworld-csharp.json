@@ -1,0 +1,1141 @@
+[
+ {
+  "id": "csharp-01",
+  "kind": "route",
+  "difficulty": "easy",
+  "question": "What happens when a client POSTs to the user registration endpoint with a username that is already taken, and what status does a successful registration return?",
+  "gold_facts": [
+   {
+    "fact": "POST on the users controller's Create action returns StatusCode 201 Created.",
+    "evidence": "src/Conduit/Features/Users/UsersController.cs:12-20"
+   },
+   {
+    "fact": "The Create handler first checks whether any Person already has the submitted username and throws RestException with HttpStatusCode.Conflict on field 'username'.",
+    "evidence": "src/Conduit/Features/Users/Create.cs:64-71"
+   },
+   {
+    "fact": "The conflict message is Constants.IN_USE, which is 'has already been taken'.",
+    "evidence": "src/Conduit/Features/Users/Create.cs:70;src/Conduit/Infrastructure/Errors/Constants.cs:6"
+   },
+   {
+    "fact": "The email uniqueness check runs after the username check and also throws Conflict, on field 'email'.",
+    "evidence": "src/Conduit/Features/Users/Create.cs:73-80"
+   },
+   {
+    "fact": "On success the handler saves the Person and returns a UserEnvelope with a freshly created JWT token.",
+    "evidence": "src/Conduit/Features/Users/Create.cs:93-98"
+   }
+  ],
+  "answer_summary": "A taken username gives a 409 with errors.username = ['has already been taken']; email is checked second with the same message. Success returns 201 with the user and token.",
+  "files_needed": [
+   "src/Conduit/Features/Users/UsersController.cs",
+   "src/Conduit/Features/Users/Create.cs",
+   "src/Conduit/Infrastructure/Errors/Constants.cs"
+  ],
+  "repo": "rw-csharp",
+  "verified": true
+ },
+ {
+  "id": "csharp-02",
+  "kind": "route",
+  "difficulty": "medium",
+  "question": "What are the validation rules and error messages for the POST registration body (username, email, password), and what HTTP status do validation failures produce?",
+  "gold_facts": [
+   {
+    "fact": "Create.CommandValidator requires the User object to be non-null.",
+    "evidence": "src/Conduit/Features/Users/Create.cs:26"
+   },
+   {
+    "fact": "Username must be non-empty (message \"can't be blank\") and at most 256 characters.",
+    "evidence": "src/Conduit/Features/Users/Create.cs:31-34;src/Conduit/Infrastructure/Errors/Constants.cs:7"
+   },
+   {
+    "fact": "Email uses CascadeMode.Stop, must be non-empty, at most 320 chars, and a valid address with message 'is invalid'.",
+    "evidence": "src/Conduit/Features/Users/Create.cs:35-41;src/Conduit/Infrastructure/Errors/Constants.cs:8"
+   },
+   {
+    "fact": "Password must be non-empty and at least 8 characters, with message 'is too short (minimum is 8 characters)'.",
+    "evidence": "src/Conduit/Features/Users/Create.cs:42-46;src/Conduit/Infrastructure/Errors/Constants.cs:10"
+   },
+   {
+    "fact": "A FluentValidation ValidationException is translated by ErrorHandlingMiddleware into HTTP 422 with errors grouped by lower-camel-case field name.",
+    "evidence": "src/Conduit/Infrastructure/Errors/ErrorHandlingMiddleware.cs:51-64;src/Conduit/Infrastructure/Errors/ErrorHandlingMiddleware.cs:79-83"
+   }
+  ],
+  "answer_summary": "Username max 256, email max 320 and valid, password min 8; all required. Failures become 422 with a field-keyed errors object.",
+  "files_needed": [
+   "src/Conduit/Features/Users/Create.cs",
+   "src/Conduit/Infrastructure/Errors/Constants.cs",
+   "src/Conduit/Infrastructure/Errors/ErrorHandlingMiddleware.cs"
+  ],
+  "repo": "rw-csharp",
+  "verified": true
+ },
+ {
+  "id": "csharp-03",
+  "kind": "route",
+  "difficulty": "medium",
+  "question": "What does POST /api/users/login return when the email is unknown versus when the password is wrong, and what extra work happens for accounts with legacy password hashes?",
+  "gold_facts": [
+   {
+    "fact": "When no Person has the submitted email, the handler throws RestException 401 Unauthorized with field 'credentials' and message 'invalid'.",
+    "evidence": "src/Conduit/Features/Users/Login.cs:60-66"
+   },
+   {
+    "fact": "When PasswordHasher.Verify returns Failed, the same 401 'credentials invalid' error is thrown, so the two cases are indistinguishable.",
+    "evidence": "src/Conduit/Features/Users/Login.cs:68-77"
+   },
+   {
+    "fact": "When Verify returns SuccessRehashNeeded, the handler re-hashes the plain password, stores the new Hash, sets Salt to empty and saves.",
+    "evidence": "src/Conduit/Features/Users/Login.cs:79-84"
+   },
+   {
+    "fact": "The response is a UserEnvelope with a new token created from the person id.",
+    "evidence": "src/Conduit/Features/Users/Login.cs:86-88"
+   },
+   {
+    "fact": "The login route is HttpPost('login') on the 'users' controller and takes no Authorize attribute.",
+    "evidence": "src/Conduit/Features/Users/UsersController.cs:9;src/Conduit/Features/Users/UsersController.cs:22-26"
+   }
+  ],
+  "answer_summary": "Both unknown email and bad password give 401 errors.credentials=['invalid']. A legacy hash that verifies is upgraded in place before the token is issued.",
+  "files_needed": [
+   "src/Conduit/Features/Users/Login.cs",
+   "src/Conduit/Features/Users/UsersController.cs"
+  ],
+  "repo": "rw-csharp",
+  "verified": true
+ },
+ {
+  "id": "csharp-04",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "Explain how PasswordHasher verifies a stored hash, including how legacy hashes are recognised and why a successful legacy check triggers a rehash.",
+  "gold_facts": [
+   {
+    "fact": "Verify treats a hash of exactly 64 bytes with a 16-byte salt as a legacy HMAC-SHA512 hash.",
+    "evidence": "src/Conduit/Infrastructure/Security/PasswordHasher.cs:24-26"
+   },
+   {
+    "fact": "The legacy check computes HMACSHA512 with key 'realworld' over password bytes concatenated with the salt and compares with FixedTimeEquals.",
+    "evidence": "src/Conduit/Infrastructure/Security/PasswordHasher.cs:27-32"
+   },
+   {
+    "fact": "A matching legacy hash returns SuccessRehashNeeded, a mismatch returns Failed.",
+    "evidence": "src/Conduit/Infrastructure/Security/PasswordHasher.cs:32-34"
+   },
+   {
+    "fact": "An empty hash returns Failed; otherwise the base64 of the hash is verified through ASP.NET Identity's PasswordHasher.",
+    "evidence": "src/Conduit/Infrastructure/Security/PasswordHasher.cs:37-39"
+   },
+   {
+    "fact": "New hashes come from Identity's hasher configured with IterationCount 210_000 and the salt argument is ignored.",
+    "evidence": "src/Conduit/Infrastructure/Security/PasswordHasher.cs:13-20"
+   }
+  ],
+  "answer_summary": "Legacy 64-byte HMAC hashes are verified and reported as needing a rehash so Login upgrades them to an Identity hash. Everything else is delegated to Identity's PasswordHasher with 210000 iterations.",
+  "files_needed": [
+   "src/Conduit/Infrastructure/Security/PasswordHasher.cs"
+  ],
+  "repo": "rw-csharp",
+  "verified": true
+ },
+ {
+  "id": "csharp-05",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "In PUT /api/user, how does the update handler distinguish a field that is absent from one that is explicitly null or empty, and what happens for each of username, bio, image and password?",
+  "gold_facts": [
+   {
+    "fact": "UserData setters record whether each property was present in the body, via UsernameSet, EmailSet, PasswordSet, BioSet and ImageSet flags marked JsonIgnore.",
+    "evidence": "src/Conduit/Features/Users/Edit.cs:29-37;src/Conduit/Features/Users/Edit.cs:79-92"
+   },
+   {
+    "fact": "Validation rules for username, email and password only run when the corresponding Set flag is true.",
+    "evidence": "src/Conduit/Features/Users/Edit.cs:102-120"
+   },
+   {
+    "fact": "Username is only changed if it was set and differs from the current one; a taken username throws Conflict on 'username'.",
+    "evidence": "src/Conduit/Features/Users/Edit.cs:146-157"
+   },
+   {
+    "fact": "Bio and image set to an empty string or null are stored as null.",
+    "evidence": "src/Conduit/Features/Users/Edit.cs:175-183"
+   },
+   {
+    "fact": "A password is only re-hashed when it was set and is not null or whitespace; Salt is reset to empty.",
+    "evidence": "src/Conduit/Features/Users/Edit.cs:185-189"
+   },
+   {
+    "fact": "If the current person cannot be found the handler throws 404 on field 'user'.",
+    "evidence": "src/Conduit/Features/Users/Edit.cs:141-144"
+   }
+  ],
+  "answer_summary": "Absent fields are untouched; present fields are validated and applied, with empty bio and image normalised to null and blank passwords ignored.",
+  "files_needed": [
+   "src/Conduit/Features/Users/Edit.cs"
+  ],
+  "repo": "rw-csharp",
+  "verified": true
+ },
+ {
+  "id": "csharp-06",
+  "kind": "route",
+  "difficulty": "easy",
+  "question": "What does GET /api/user require and what does it return?",
+  "gold_facts": [
+   {
+    "fact": "UserController is routed at 'user' and requires JWT authentication via Authorize(AuthenticationSchemes = JwtIssuerOptions.Schemes).",
+    "evidence": "src/Conduit/Features/Users/UserController.cs:11-12"
+   },
+   {
+    "fact": "GetCurrent sends Details.Query with the current person id, using 0 if no id is available.",
+    "evidence": "src/Conduit/Features/Users/UserController.cs:15-20"
+   },
+   {
+    "fact": "Details.QueryValidator requires PersonId greater than 0.",
+    "evidence": "src/Conduit/Features/Users/Details.cs:20"
+   },
+   {
+    "fact": "If the person is not found the handler throws 404 on field 'user' with message 'not found'.",
+    "evidence": "src/Conduit/Features/Users/Details.cs:38-41"
+   },
+   {
+    "fact": "The response is a UserEnvelope with a newly generated token rather than the one presented.",
+    "evidence": "src/Conduit/Features/Users/Details.cs:43-45"
+   },
+   {
+    "fact": "JwtIssuerOptions.Schemes is the string 'Bearer'.",
+    "evidence": "src/Conduit/Infrastructure/Security/JwtIssuerOptions.cs:8"
+   }
+  ],
+  "answer_summary": "It needs a valid bearer JWT and returns the user plus a newly issued token, or 404 if the user vanished; an id of 0 would fail validation with 422.",
+  "files_needed": [
+   "src/Conduit/Features/Users/UserController.cs",
+   "src/Conduit/Features/Users/Details.cs",
+   "src/Conduit/Infrastructure/Security/JwtIssuerOptions.cs"
+  ],
+  "repo": "rw-csharp",
+  "verified": true
+ },
+ {
+  "id": "csharp-07",
+  "kind": "data",
+  "difficulty": "medium",
+  "question": "What claims does the JWT generator put in a token, and how long is a token valid for by default?",
+  "gold_facts": [
+   {
+    "fact": "CreateToken throws ArgumentOutOfRangeException for a person id of zero or negative.",
+    "evidence": "src/Conduit/Infrastructure/Security/JwtTokenGenerator.cs:15"
+   },
+   {
+    "fact": "The claims are conduit_token_version = '2', sub = 'user:<id>', a jti from the options generator, and an iat in unix seconds.",
+    "evidence": "src/Conduit/Infrastructure/Security/JwtTokenGenerator.cs:16-29"
+   },
+   {
+    "fact": "The jti is a new GUID string.",
+    "evidence": "src/Conduit/Infrastructure/Security/JwtIssuerOptions.cs:96"
+   },
+   {
+    "fact": "ValidFor defaults to 5 minutes and Expiration is IssuedAt plus ValidFor.",
+    "evidence": "src/Conduit/Infrastructure/Security/JwtIssuerOptions.cs:71;src/Conduit/Infrastructure/Security/JwtIssuerOptions.cs:83"
+   },
+   {
+    "fact": "The token is built with issuer, audience, not-before, expiration and signing credentials from the options and written by JwtSecurityTokenHandler.",
+    "evidence": "src/Conduit/Infrastructure/Security/JwtTokenGenerator.cs:30-40"
+   }
+  ],
+  "answer_summary": "Tokens carry version, 'user:id' subject, jti and iat, and expire after 5 minutes by default.",
+  "files_needed": [
+   "src/Conduit/Infrastructure/Security/JwtTokenGenerator.cs",
+   "src/Conduit/Infrastructure/Security/JwtIssuerOptions.cs"
+  ],
+  "repo": "rw-csharp",
+  "verified": true
+ },
+ {
+  "id": "csharp-08",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "What checks run after a JWT signature validates successfully, and when does the request end up rejected?",
+  "gold_facts": [
+   {
+    "fact": "OnTokenValidated fails the token if there is no sub claim or more than one sub claim.",
+    "evidence": "src/Conduit/ServicesExtensions.cs:165-168"
+   },
+   {
+    "fact": "It also fails if conduit_token_version is not present exactly once with value '2'.",
+    "evidence": "src/Conduit/ServicesExtensions.cs:168-169"
+   },
+   {
+    "fact": "The subject must start with 'user:' and the remainder must parse as digits only into a positive int.",
+    "evidence": "src/Conduit/ServicesExtensions.cs:170-177"
+   },
+   {
+    "fact": "Failure calls context.Fail('Invalid user identity').",
+    "evidence": "src/Conduit/ServicesExtensions.cs:180"
+   },
+   {
+    "fact": "If no Person with that id exists in the database, it fails with 'User no longer exists'.",
+    "evidence": "src/Conduit/ServicesExtensions.cs:183-194"
+   },
+   {
+    "fact": "Token validation parameters require HmacSha256, signed tokens, an expiration, matching issuer and audience, and ClockSkew of zero.",
+    "evidence": "src/Conduit/ServicesExtensions.cs:133-151"
+   }
+  ],
+  "answer_summary": "Beyond signature, issuer, audience and expiry, tokens must have a single sub of form user:<positive int>, version 2, and the user must still exist.",
+  "files_needed": [
+   "src/Conduit/ServicesExtensions.cs"
+  ],
+  "repo": "rw-csharp",
+  "verified": true
+ },
+ {
+  "id": "csharp-09",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "The API clients send 'Authorization: Token xxx'. How does the server handle that scheme and what does an unauthenticated request to a protected endpoint receive?",
+  "gold_facts": [
+   {
+    "fact": "OnMessageReceived reads the Authorization header and, if it starts with 'Token ' (case-insensitive), uses the remainder as the JWT.",
+    "evidence": "src/Conduit/ServicesExtensions.cs:196-203"
+   },
+   {
+    "fact": "The default JwtBearer scheme is registered via AddAuthentication(JwtBearerDefaults.AuthenticationScheme).",
+    "evidence": "src/Conduit/ServicesExtensions.cs:153-154"
+   },
+   {
+    "fact": "OnChallenge suppresses the default response with HandleResponse and sets status 401.",
+    "evidence": "src/Conduit/ServicesExtensions.cs:209-210"
+   },
+   {
+    "fact": "The 401 response has content type application/json and body {\"errors\":{\"token\":[\"is missing\"]}}.",
+    "evidence": "src/Conduit/ServicesExtensions.cs:211-214"
+   }
+  ],
+  "answer_summary": "'Token ' prefixed headers are accepted; challenges return 401 with a JSON token-is-missing error body.",
+  "files_needed": [
+   "src/Conduit/ServicesExtensions.cs"
+  ],
+  "repo": "rw-csharp",
+  "verified": true
+ },
+ {
+  "id": "csharp-10",
+  "kind": "data",
+  "difficulty": "hard",
+  "question": "What constraints does AddJwt place on the configured Jwt:SigningKey, and what happens at startup if they are not met?",
+  "gold_facts": [
+   {
+    "fact": "The key is read as base64 from Jwt:SigningKey, and a FormatException is converted to an InvalidOperationException.",
+    "evidence": "src/Conduit/ServicesExtensions.cs:97-107"
+   },
+   {
+    "fact": "The key must be at least 32 bytes.",
+    "evidence": "src/Conduit/ServicesExtensions.cs:109"
+   },
+   {
+    "fact": "The key must contain at least 16 distinct byte values.",
+    "evidence": "src/Conduit/ServicesExtensions.cs:110"
+   },
+   {
+    "fact": "The key's UTF-8 text must not contain the placeholder 'somethinglongerforthisdumbalgorithmisrequired'.",
+    "evidence": "src/Conduit/ServicesExtensions.cs:111-113"
+   },
+   {
+    "fact": "A key made of a repeating byte pattern (period up to half its length) is rejected by HasRepeatedPattern.",
+    "evidence": "src/Conduit/ServicesExtensions.cs:114;src/Conduit/ServicesExtensions.cs:220-243"
+   },
+   {
+    "fact": "Violations throw InvalidOperationException stating default and placeholder keys are not allowed.",
+    "evidence": "src/Conduit/ServicesExtensions.cs:117-119"
+   },
+   {
+    "fact": "Tokens are signed with HmacSha256.",
+    "evidence": "src/Conduit/ServicesExtensions.cs:121-122"
+   }
+  ],
+  "answer_summary": "The key must be base64, 32+ bytes, varied, not the placeholder and not periodic, otherwise startup fails with InvalidOperationException.",
+  "files_needed": [
+   "src/Conduit/ServicesExtensions.cs"
+  ],
+  "repo": "rw-csharp",
+  "verified": true
+ },
+ {
+  "id": "csharp-11",
+  "kind": "route",
+  "difficulty": "medium",
+  "question": "How does GET /api/articles filter and page results, and what is the default page size and ordering?",
+  "gold_facts": [
+   {
+    "fact": "The controller maps query parameters tag, author, favorited, limit and offset into List.Query.",
+    "evidence": "src/Conduit/Features/Articles/ArticlesController.cs:14-22"
+   },
+   {
+    "fact": "Tag, author and favorited filters are ignored when null or whitespace.",
+    "evidence": "src/Conduit/Features/Articles/List.cs:49;src/Conduit/Features/Articles/List.cs:54;src/Conduit/Features/Articles/List.cs:61"
+   },
+   {
+    "fact": "The favorited filter matches articles with an ArticleFavorite whose Person.Username equals the value.",
+    "evidence": "src/Conduit/Features/Articles/List.cs:61-68"
+   },
+   {
+    "fact": "Results are ordered by CreatedAt descending, then ArticleId descending.",
+    "evidence": "src/Conduit/Features/Articles/List.cs:72-73"
+   },
+   {
+    "fact": "Offset defaults to 0 and Limit defaults to 20.",
+    "evidence": "src/Conduit/Features/Articles/List.cs:74-75"
+   },
+   {
+    "fact": "The response carries articlesCount computed from the filtered query before paging.",
+    "evidence": "src/Conduit/Features/Articles/List.cs:70;src/Conduit/Features/Articles/List.cs:105"
+   }
+  ],
+  "answer_summary": "Filters narrow by tag, author and favoriting user; ordering is newest first with id tiebreak; default is 20 results from offset 0, with the total count of matches returned.",
+  "files_needed": [
+   "src/Conduit/Features/Articles/ArticlesController.cs",
+   "src/Conduit/Features/Articles/List.cs"
+  ],
+  "repo": "rw-csharp",
+  "verified": true
+ },
+ {
+  "id": "csharp-12",
+  "kind": "route",
+  "difficulty": "medium",
+  "question": "What does GET /api/articles/feed require and how does it choose which articles to return?",
+  "gold_facts": [
+   {
+    "fact": "The feed action carries Authorize with the JWT scheme.",
+    "evidence": "src/Conduit/Features/Articles/ArticlesController.cs:24-25"
+   },
+   {
+    "fact": "It builds the same List.Query but sets IsFeed = true.",
+    "evidence": "src/Conduit/Features/Articles/ArticlesController.cs:34-37"
+   },
+   {
+    "fact": "In the handler, IsFeed with no current person id throws 401 Unauthorized with field 'token' and message 'is missing'.",
+    "evidence": "src/Conduit/Features/Articles/List.cs:35-40"
+   },
+   {
+    "fact": "With a current user the query is restricted to articles whose author is followed by that user via FollowedPeople.",
+    "evidence": "src/Conduit/Features/Articles/List.cs:41-46"
+   },
+   {
+    "fact": "Other filters (tag, author, favorited) and paging are still applied after the feed restriction.",
+    "evidence": "src/Conduit/Features/Articles/List.cs:49-75"
+   }
+  ],
+  "answer_summary": "The feed returns only articles by followed authors, newest first, with the usual filters; without identity the handler gives 401.",
+  "files_needed": [
+   "src/Conduit/Features/Articles/ArticlesController.cs",
+   "src/Conduit/Features/Articles/List.cs"
+  ],
+  "repo": "rw-csharp",
+  "verified": true
+ },
+ {
+  "id": "csharp-13",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "Walk through what the article create handler does with the tag list and the slug when the title duplicates an existing article.",
+  "gold_facts": [
+   {
+    "fact": "Tags are deduplicated with Distinct(StringComparer.Ordinal) and a null tag list is treated as empty.",
+    "evidence": "src/Conduit/Features/Articles/Create.cs:59"
+   },
+   {
+    "fact": "Each unknown tag is created and saved immediately so it can be reused.",
+    "evidence": "src/Conduit/Features/Articles/Create.cs:61-68"
+   },
+   {
+    "fact": "The slug comes from GenerateSlug on the title.",
+    "evidence": "src/Conduit/Features/Articles/Create.cs:72"
+   },
+   {
+    "fact": "While any article already has the candidate slug, it appends -1, -2, ... to the base slug until unique.",
+    "evidence": "src/Conduit/Features/Articles/Create.cs:73-82"
+   },
+   {
+    "fact": "The article is created with CreatedAt and UpdatedAt set to DateTime.UtcNow and the current user as author, then ArticleTags rows are added.",
+    "evidence": "src/Conduit/Features/Articles/Create.cs:84-101"
+   },
+   {
+    "fact": "The controller returns it with status 201.",
+    "evidence": "src/Conduit/Features/Articles/ArticlesController.cs:43-48"
+   }
+  ],
+  "answer_summary": "Duplicate titles are allowed; later articles get slugs with numeric suffixes. Tags are deduplicated and created on demand.",
+  "files_needed": [
+   "src/Conduit/Features/Articles/Create.cs",
+   "src/Conduit/Features/Articles/ArticlesController.cs"
+  ],
+  "repo": "rw-csharp",
+  "verified": true
+ },
+ {
+  "id": "csharp-14",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "How does GenerateSlug turn a title into a slug, including its length limit?",
+  "gold_facts": [
+   {
+    "fact": "A null phrase returns null.",
+    "evidence": "src/Conduit/Infrastructure/Slug.cs:10-13"
+   },
+   {
+    "fact": "The text is lowercased and every character outside a-z, 0-9, whitespace and hyphen is removed.",
+    "evidence": "src/Conduit/Infrastructure/Slug.cs:14-16;src/Conduit/Infrastructure/Slug.cs:25"
+   },
+   {
+    "fact": "Runs of whitespace collapse to a single space and the string is trimmed.",
+    "evidence": "src/Conduit/Infrastructure/Slug.cs:17-18"
+   },
+   {
+    "fact": "The result is cut to at most 45 characters and trimmed again.",
+    "evidence": "src/Conduit/Infrastructure/Slug.cs:19-20"
+   },
+   {
+    "fact": "Remaining whitespace characters are replaced one by one with hyphens.",
+    "evidence": "src/Conduit/Infrastructure/Slug.cs:21;src/Conduit/Infrastructure/Slug.cs:31"
+   }
+  ],
+  "answer_summary": "Lowercase, strip punctuation, collapse spaces, truncate to 45 characters, then convert spaces to hyphens.",
+  "files_needed": [
+   "src/Conduit/Infrastructure/Slug.cs"
+  ],
+  "repo": "rw-csharp",
+  "verified": true
+ },
+ {
+  "id": "csharp-15",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "When PUT /api/articles/{slug} is called, how are title, slug, tags and UpdatedAt handled, and who may call it?",
+  "gold_facts": [
+   {
+    "fact": "Unknown slug gives 404 on field 'article'.",
+    "evidence": "src/Conduit/Features/Articles/Edit.cs:74-77"
+   },
+   {
+    "fact": "If the article's author is not the current person, a 403 Forbidden is thrown with message 'forbidden'.",
+    "evidence": "src/Conduit/Features/Articles/Edit.cs:79-82;src/Conduit/Infrastructure/Errors/Constants.cs:9"
+   },
+   {
+    "fact": "Description and body keep their old values when the request value is null.",
+    "evidence": "src/Conduit/Features/Articles/Edit.cs:84-85"
+   },
+   {
+    "fact": "A title change (non-empty and different) also regenerates the slug and appends -1, -2... while another article has that slug.",
+    "evidence": "src/Conduit/Features/Articles/Edit.cs:86-107"
+   },
+   {
+    "fact": "When tagList is absent the existing tags are kept; when present it replaces them, and an explicit null is rejected by the validator.",
+    "evidence": "src/Conduit/Features/Articles/Edit.cs:109-116;src/Conduit/Features/Articles/Edit.cs:54-56"
+   },
+   {
+    "fact": "UpdatedAt is set to UtcNow only if the entity is Modified or tags were added or removed.",
+    "evidence": "src/Conduit/Features/Articles/Edit.cs:121-129"
+   },
+   {
+    "fact": "The response is reloaded with GetAllData and favorited populated for the current user.",
+    "evidence": "src/Conduit/Features/Articles/Edit.cs:153-163"
+   }
+  ],
+  "answer_summary": "Only the author can edit. Slug changes only with the title, tags are preserved when omitted, and UpdatedAt is bumped only on real changes.",
+  "files_needed": [
+   "src/Conduit/Features/Articles/Edit.cs",
+   "src/Conduit/Infrastructure/Errors/Constants.cs"
+  ],
+  "repo": "rw-csharp",
+  "verified": true
+ },
+ {
+  "id": "csharp-16",
+  "kind": "route",
+  "difficulty": "easy",
+  "question": "What does DELETE /api/articles/{slug} return in each case: missing article, someone else's article, and success?",
+  "gold_facts": [
+   {
+    "fact": "Missing slug throws 404 on 'article'.",
+    "evidence": "src/Conduit/Features/Articles/Delete.cs:26-30"
+   },
+   {
+    "fact": "An article whose Author.PersonId differs from the current person throws 403 Forbidden.",
+    "evidence": "src/Conduit/Features/Articles/Delete.cs:32-35"
+   },
+   {
+    "fact": "Otherwise the article is removed and saved.",
+    "evidence": "src/Conduit/Features/Articles/Delete.cs:37-38"
+   },
+   {
+    "fact": "The controller returns NoContent (204).",
+    "evidence": "src/Conduit/Features/Articles/ArticlesController.cs:58-64"
+   },
+   {
+    "fact": "The route requires JWT authentication.",
+    "evidence": "src/Conduit/Features/Articles/ArticlesController.cs:58-59"
+   }
+  ],
+  "answer_summary": "404 when absent, 403 for non-authors, 204 No Content on success.",
+  "files_needed": [
+   "src/Conduit/Features/Articles/Delete.cs",
+   "src/Conduit/Features/Articles/ArticlesController.cs"
+  ],
+  "repo": "rw-csharp",
+  "verified": true
+ },
+ {
+  "id": "csharp-17",
+  "kind": "route",
+  "difficulty": "medium",
+  "question": "What happens when POST /api/articles/{slug}/comments is called with a blank body or for an unknown article?",
+  "gold_facts": [
+   {
+    "fact": "The route requires JWT authentication and returns status 201 on success.",
+    "evidence": "src/Conduit/Features/Comments/CommentsController.cs:14-24"
+   },
+   {
+    "fact": "Validator requires Comment.Body to be non-empty with message \"can't be blank\".",
+    "evidence": "src/Conduit/Features/Comments/Create.cs:24-25"
+   },
+   {
+    "fact": "An unknown slug throws 404 on field 'article'.",
+    "evidence": "src/Conduit/Features/Comments/Create.cs:36-43"
+   },
+   {
+    "fact": "The comment author is the current person and CreatedAt and UpdatedAt are set to UtcNow.",
+    "evidence": "src/Conduit/Features/Comments/Create.cs:45-56"
+   },
+   {
+    "fact": "The comment is added to the article's Comments collection and saved.",
+    "evidence": "src/Conduit/Features/Comments/Create.cs:57-61"
+   }
+  ],
+  "answer_summary": "Blank body gives 422; unknown article gives 404; success gives 201 with the comment.",
+  "files_needed": [
+   "src/Conduit/Features/Comments/CommentsController.cs",
+   "src/Conduit/Features/Comments/Create.cs"
+  ],
+  "repo": "rw-csharp",
+  "verified": true
+ },
+ {
+  "id": "csharp-18",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "In what order does comment deletion check things and which error does each failure produce?",
+  "gold_facts": [
+   {
+    "fact": "The article is looked up by slug with comments and authors included; missing gives 404 'article'.",
+    "evidence": "src/Conduit/Features/Comments/Delete.cs:27-32"
+   },
+   {
+    "fact": "The comment is searched among that article's comments by id; missing gives 404 'comment'.",
+    "evidence": "src/Conduit/Features/Comments/Delete.cs:34-36"
+   },
+   {
+    "fact": "If the comment's author is not the current person, a 403 Forbidden on 'comment' is thrown.",
+    "evidence": "src/Conduit/Features/Comments/Delete.cs:38-41"
+   },
+   {
+    "fact": "Otherwise the comment is removed, and the controller replies 204.",
+    "evidence": "src/Conduit/Features/Comments/Delete.cs:43-45;src/Conduit/Features/Comments/CommentsController.cs:30-40"
+   }
+  ],
+  "answer_summary": "Article lookup, then comment lookup scoped to that article, then ownership check; success is 204.",
+  "files_needed": [
+   "src/Conduit/Features/Comments/Delete.cs",
+   "src/Conduit/Features/Comments/CommentsController.cs"
+  ],
+  "repo": "rw-csharp",
+  "verified": true
+ },
+ {
+  "id": "csharp-19",
+  "kind": "route",
+  "difficulty": "medium",
+  "question": "Is favoriting an article idempotent, and what does DELETE /api/articles/{slug}/favorite do when the user has not favorited it?",
+  "gold_facts": [
+   {
+    "fact": "Add looks up an existing favorite and only creates one if none exists.",
+    "evidence": "src/Conduit/Features/Favorites/Add.cs:51-66"
+   },
+   {
+    "fact": "Delete only removes and saves when a favorite exists, otherwise it does nothing.",
+    "evidence": "src/Conduit/Features/Favorites/Delete.cs:46-55"
+   },
+   {
+    "fact": "Both reload the article with GetAllData and populate the favorited flag for the current user.",
+    "evidence": "src/Conduit/Features/Favorites/Add.cs:69-77;src/Conduit/Features/Favorites/Delete.cs:57-65"
+   },
+   {
+    "fact": "An unknown slug throws 404 'article'; a missing current person also throws 404 on 'article'.",
+    "evidence": "src/Conduit/Features/Favorites/Add.cs:36-49"
+   },
+   {
+    "fact": "Both routes require JWT authentication.",
+    "evidence": "src/Conduit/Features/Favorites/FavoritesController.cs:14-26"
+   }
+  ],
+  "answer_summary": "Both are idempotent: repeating a favorite adds nothing and unfavoriting when absent does nothing; both return the article.",
+  "files_needed": [
+   "src/Conduit/Features/Favorites/Add.cs",
+   "src/Conduit/Features/Favorites/Delete.cs",
+   "src/Conduit/Features/Favorites/FavoritesController.cs"
+  ],
+  "repo": "rw-csharp",
+  "verified": true
+ },
+ {
+  "id": "csharp-20",
+  "kind": "route",
+  "difficulty": "medium",
+  "question": "What are the error cases when following or unfollowing a profile, and is following the same user twice an error?",
+  "gold_facts": [
+   {
+    "fact": "Unknown target username throws 404 on field 'profile'.",
+    "evidence": "src/Conduit/Features/Followers/Add.cs:34-42"
+   },
+   {
+    "fact": "If the current user's person cannot be found, 404 on field 'user' is thrown.",
+    "evidence": "src/Conduit/Features/Followers/Add.cs:44-52"
+   },
+   {
+    "fact": "A FollowedPeople row is only added when none exists, so repeated follows are not errors.",
+    "evidence": "src/Conduit/Features/Followers/Add.cs:54-70"
+   },
+   {
+    "fact": "Unfollow removes a row only if present and otherwise silently succeeds.",
+    "evidence": "src/Conduit/Features/Followers/Delete.cs:53-62"
+   },
+   {
+    "fact": "Both return the target's profile via IProfileReader.ReadProfile.",
+    "evidence": "src/Conduit/Features/Followers/Add.cs:72;src/Conduit/Features/Followers/Delete.cs:64"
+   },
+   {
+    "fact": "Routes are POST and DELETE on profiles/{username}/follow, both requiring JWT.",
+    "evidence": "src/Conduit/Features/Followers/FollowersController.cs:11-26"
+   }
+  ],
+  "answer_summary": "Follow and unfollow are idempotent; errors are 404 for a missing target or user. Both return the profile.",
+  "files_needed": [
+   "src/Conduit/Features/Followers/Add.cs",
+   "src/Conduit/Features/Followers/Delete.cs",
+   "src/Conduit/Features/Followers/FollowersController.cs"
+  ],
+  "repo": "rw-csharp",
+  "verified": true
+ },
+ {
+  "id": "csharp-21",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "How does ProfileReader decide whether the 'following' flag is true for a profile, and what if the caller is anonymous or no longer exists?",
+  "gold_facts": [
+   {
+    "fact": "The target person is loaded by username with AsNoTracking; missing gives 404 'profile'.",
+    "evidence": "src/Conduit/Features/Profiles/ProfileReader.cs:24-30"
+   },
+   {
+    "fact": "The profile is mapped from the Person with IsFollowed left at its default value.",
+    "evidence": "src/Conduit/Features/Profiles/ProfileReader.cs:32;src/Conduit/Features/ConduitMapper.cs:29-30"
+   },
+   {
+    "fact": "If there is no current person id (anonymous), the flag stays false and no further lookup is done.",
+    "evidence": "src/Conduit/Features/Profiles/ProfileReader.cs:34"
+   },
+   {
+    "fact": "With a current id, the current person is loaded including Following and Followers; if missing, 404 'user'.",
+    "evidence": "src/Conduit/Features/Profiles/ProfileReader.cs:36-44"
+   },
+   {
+    "fact": "The flag is set true when currentPerson.Followers contains an entry whose TargetId equals the profile's person id.",
+    "evidence": "src/Conduit/Features/Profiles/ProfileReader.cs:46-49"
+   },
+   {
+    "fact": "In the model, Person.Followers is mapped with ObserverId as foreign key, so those rows are ones where the current person is the observer.",
+    "evidence": "src/Conduit/Infrastructure/ConduitContext.cs:92-95"
+   }
+  ],
+  "answer_summary": "Anonymous callers always see false; authenticated callers get true when a follow row exists with them as observer and the profile owner as target.",
+  "files_needed": [
+   "src/Conduit/Features/Profiles/ProfileReader.cs",
+   "src/Conduit/Features/ConduitMapper.cs",
+   "src/Conduit/Infrastructure/ConduitContext.cs"
+  ],
+  "repo": "rw-csharp",
+  "verified": true
+ },
+ {
+  "id": "csharp-22",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "How does the DbContext convert unique-constraint failures into API errors, and what is returned when the violated index is not one of the known identity fields?",
+  "gold_facts": [
+   {
+    "fact": "SaveChangesAsync catches DbUpdateException only when the inner exception is a SQLite unique error (2067 or 1555) or SQL Server error 2601 or 2627.",
+    "evidence": "src/Conduit/Infrastructure/ConduitContext.cs:177-181"
+   },
+   {
+    "fact": "It inspects the message for Persons.X, Articles.X, IX_Persons_X or IX_Articles_X for X in Username, Email, Slug.",
+    "evidence": "src/Conduit/Infrastructure/ConduitContext.cs:18;src/Conduit/Infrastructure/ConduitContext.cs:185-190"
+   },
+   {
+    "fact": "When no known field matches, the original exception is rethrown.",
+    "evidence": "src/Conduit/Infrastructure/ConduitContext.cs:191-194"
+   },
+   {
+    "fact": "A match throws RestException 409 Conflict with the lower-cased field name and 'has already been taken'.",
+    "evidence": "src/Conduit/Infrastructure/ConduitContext.cs:195-199"
+   },
+   {
+    "fact": "Unique indexes exist on Person.Username, Person.Email and Article.Slug.",
+    "evidence": "src/Conduit/Infrastructure/ConduitContext.cs:35-36;src/Conduit/Infrastructure/ConduitContext.cs:43"
+   }
+  ],
+  "answer_summary": "Concurrent duplicate usernames, emails or slugs surface as 409 with the field name; other constraint errors stay server errors.",
+  "files_needed": [
+   "src/Conduit/Infrastructure/ConduitContext.cs"
+  ],
+  "repo": "rw-csharp",
+  "verified": true
+ },
+ {
+  "id": "csharp-23",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "What does the mediator pipeline do around each request, and which requests skip the transaction?",
+  "gold_facts": [
+   {
+    "fact": "Pipeline behaviors are ValidationPipelineBehavior then DBContextTransactionPipelineBehavior, registered with scoped lifetime.",
+    "evidence": "src/Conduit/ServicesExtensions.cs:72-80"
+   },
+   {
+    "fact": "Validation runs every registered validator and throws ValidationException if there are any failures.",
+    "evidence": "src/Conduit/Infrastructure/ValidationPipelineBehavior.cs:23-33"
+   },
+   {
+    "fact": "Requests implementing IReadOnlyRequest skip the transaction entirely.",
+    "evidence": "src/Conduit/Infrastructure/DBContextTransactionPipelineBehavior.cs:24-27"
+   },
+   {
+    "fact": "Other requests begin a transaction, run the handler, commit, and on any exception roll back and rethrow.",
+    "evidence": "src/Conduit/Infrastructure/DBContextTransactionPipelineBehavior.cs:30-42"
+   },
+   {
+    "fact": "BeginTransactionAsync uses Serializable isolation for SQLite and ReadCommitted otherwise, and only for relational databases.",
+    "evidence": "src/Conduit/Infrastructure/ConduitContext.cs:118-123"
+   }
+  ],
+  "answer_summary": "Validate first, then wrap non-read-only requests in a transaction with rollback on error.",
+  "files_needed": [
+   "src/Conduit/ServicesExtensions.cs",
+   "src/Conduit/Infrastructure/ValidationPipelineBehavior.cs",
+   "src/Conduit/Infrastructure/DBContextTransactionPipelineBehavior.cs",
+   "src/Conduit/Infrastructure/ConduitContext.cs"
+  ],
+  "repo": "rw-csharp",
+  "verified": true
+ },
+ {
+  "id": "csharp-24",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "How does ErrorHandlingMiddleware map exceptions to HTTP responses?",
+  "gold_facts": [
+   {
+    "fact": "A RestException uses its Code as the status and serializes {errors: re.Errors}.",
+    "evidence": "src/Conduit/Infrastructure/Errors/ErrorHandlingMiddleware.cs:47-50"
+   },
+   {
+    "fact": "A FluentValidation ValidationException becomes 422 with errors grouped by field name and distinct messages.",
+    "evidence": "src/Conduit/Infrastructure/Errors/ErrorHandlingMiddleware.cs:51-63"
+   },
+   {
+    "fact": "Any other exception becomes 500, logs 'Unhandled Exception', and returns a localized InternalServerError string.",
+    "evidence": "src/Conduit/Infrastructure/Errors/ErrorHandlingMiddleware.cs:65-71"
+   },
+   {
+    "fact": "Field names are the last dot segment with the first letter lowercased.",
+    "evidence": "src/Conduit/Infrastructure/Errors/ErrorHandlingMiddleware.cs:79-83"
+   },
+   {
+    "fact": "The response content type is application/json.",
+    "evidence": "src/Conduit/Infrastructure/Errors/ErrorHandlingMiddleware.cs:74-75"
+   },
+   {
+    "fact": "RestException can be built with a single field and message, which becomes a dictionary of field to one-element array.",
+    "evidence": "src/Conduit/Infrastructure/Errors/RestException.cs:9-10"
+   }
+  ],
+  "answer_summary": "RestException keeps its status, validation failures become 422, anything else is a logged 500.",
+  "files_needed": [
+   "src/Conduit/Infrastructure/Errors/ErrorHandlingMiddleware.cs",
+   "src/Conduit/Infrastructure/Errors/RestException.cs"
+  ],
+  "repo": "rw-csharp",
+  "verified": true
+ },
+ {
+  "id": "csharp-25",
+  "kind": "navigation",
+  "difficulty": "easy",
+  "question": "Where is the '/api' prefix applied to all routes, and how can it be changed?",
+  "gold_facts": [
+   {
+    "fact": "Program.cs adds ApiRoutePrefixConvention with the ApiPrefix configuration value or 'api' by default.",
+    "evidence": "src/Conduit/Program.cs:52-54"
+   },
+   {
+    "fact": "The convention prefixes every controller selector, combining with existing attribute routes.",
+    "evidence": "src/Conduit/Infrastructure/ApiRoutePrefixConvention.cs:17-25"
+   },
+   {
+    "fact": "GroupByApiRootConvention sets each controller's Swagger group from the first segment of its Route template.",
+    "evidence": "src/Conduit/Infrastructure/GroupByApiRootConvention.cs:11-15"
+   }
+  ],
+  "answer_summary": "ApiRoutePrefixConvention applies the prefix; setting ApiPrefix changes it.",
+  "files_needed": [
+   "src/Conduit/Program.cs",
+   "src/Conduit/Infrastructure/ApiRoutePrefixConvention.cs",
+   "src/Conduit/Infrastructure/GroupByApiRootConvention.cs"
+  ],
+  "repo": "rw-csharp",
+  "verified": true
+ },
+ {
+  "id": "csharp-26",
+  "kind": "data",
+  "difficulty": "medium",
+  "question": "Which database providers does the app support, how is the provider selected, and what are the defaults?",
+  "gold_facts": [
+   {
+    "fact": "The provider comes from Database:Provider, then Conduit_DatabaseProvider, defaulting to 'sqlite'.",
+    "evidence": "src/Conduit/ServicesExtensions.cs:32-35"
+   },
+   {
+    "fact": "The connection string comes from ConnectionStrings:Conduit or Conduit_ConnectionString.",
+    "evidence": "src/Conduit/ServicesExtensions.cs:36-38"
+   },
+   {
+    "fact": "SQLite falls back to 'Data Source=realworld.db' when no connection string is given.",
+    "evidence": "src/Conduit/ServicesExtensions.cs:41-44"
+   },
+   {
+    "fact": "SQL Server requires a non-blank connection string, otherwise InvalidOperationException.",
+    "evidence": "src/Conduit/ServicesExtensions.cs:49-55"
+   },
+   {
+    "fact": "Any other provider value throws InvalidOperationException saying it must be sqlite or sqlserver.",
+    "evidence": "src/Conduit/ServicesExtensions.cs:63-66"
+   },
+   {
+    "fact": "ConduitContext is registered as a scoped alias of the chosen concrete context.",
+    "evidence": "src/Conduit/ServicesExtensions.cs:45-47"
+   }
+  ],
+  "answer_summary": "sqlite by default (realworld.db) or sqlserver with a required connection string; other values throw at startup.",
+  "files_needed": [
+   "src/Conduit/ServicesExtensions.cs"
+  ],
+  "repo": "rw-csharp",
+  "verified": true
+ },
+ {
+  "id": "csharp-27",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "What does DatabaseInitializer do at startup and when does it refuse to proceed?",
+  "gold_facts": [
+   {
+    "fact": "It only runs when Database:ApplyMigrations is true, which is the default.",
+    "evidence": "src/Conduit/Program.cs:91-95"
+   },
+   {
+    "fact": "If no migrations are recorded as applied and the database is reachable, it checks whether a Persons table already exists.",
+    "evidence": "src/Conduit/Infrastructure/DatabaseInitializer.cs:16-25"
+   },
+   {
+    "fact": "An existing Persons table with no migration history throws InvalidOperationException saying the database predates EF migrations.",
+    "evidence": "src/Conduit/Infrastructure/DatabaseInitializer.cs:26-36"
+   },
+   {
+    "fact": "Otherwise it calls MigrateAsync.",
+    "evidence": "src/Conduit/Infrastructure/DatabaseInitializer.cs:43"
+   }
+  ],
+  "answer_summary": "On a legacy unbaselined database startup fails with an explanatory error; otherwise migrations are applied.",
+  "files_needed": [
+   "src/Conduit/Program.cs",
+   "src/Conduit/Infrastructure/DatabaseInitializer.cs"
+  ],
+  "repo": "rw-csharp",
+  "verified": true
+ },
+ {
+  "id": "csharp-28",
+  "kind": "data",
+  "difficulty": "medium",
+  "question": "Which fields of Person are hidden from JSON serialization, and what do the User response model and the mapper expose?",
+  "gold_facts": [
+   {
+    "fact": "Person marks PersonId, Email, collections, Hash and Salt with JsonIgnore.",
+    "evidence": "src/Conduit/Domain/Person.cs:9-10;src/Conduit/Domain/Person.cs:14-15;src/Conduit/Domain/Person.cs:35-39"
+   },
+   {
+    "fact": "The User response contains Username, Email, Bio, Image and Token.",
+    "evidence": "src/Conduit/Features/Users/User.cs:5-13"
+   },
+   {
+    "fact": "PersonToUser ignores Hash and Salt on the source and leaves Token to be set by the handler.",
+    "evidence": "src/Conduit/Features/ConduitMapper.cs:15-18"
+   },
+   {
+    "fact": "PersonToProfile ignores Email and does not map IsFollowed.",
+    "evidence": "src/Conduit/Features/ConduitMapper.cs:22;src/Conduit/Features/ConduitMapper.cs:29"
+   }
+  ],
+  "answer_summary": "Hash, Salt and ids never serialize; User exposes email and token, while Profile omits email.",
+  "files_needed": [
+   "src/Conduit/Domain/Person.cs",
+   "src/Conduit/Features/Users/User.cs",
+   "src/Conduit/Features/ConduitMapper.cs"
+  ],
+  "repo": "rw-csharp",
+  "verified": true
+ },
+ {
+  "id": "csharp-29",
+  "kind": "data",
+  "difficulty": "medium",
+  "question": "How are Article and Comment timestamps, slug length and body serialization configured?",
+  "gold_facts": [
+   {
+    "fact": "Article.Slug has a maximum length of 450 and a unique index.",
+    "evidence": "src/Conduit/Infrastructure/ConduitContext.cs:42-43"
+   },
+   {
+    "fact": "CreatedAt and UpdatedAt are converted on read with DateTimeKind.Utc for articles and comments.",
+    "evidence": "src/Conduit/Infrastructure/ConduitContext.cs:44-47;src/Conduit/Infrastructure/ConduitContext.cs:52-55"
+   },
+   {
+    "fact": "Article.Body is omitted from JSON when null.",
+    "evidence": "src/Conduit/Domain/Article.cs:21-22"
+   },
+   {
+    "fact": "Program configures JSON with DefaultIgnoreCondition.Never, so nullable fields serialize as explicit nulls.",
+    "evidence": "src/Conduit/Program.cs:57-65"
+   },
+   {
+    "fact": "Comment's CommentId is serialized as 'id'.",
+    "evidence": "src/Conduit/Domain/Comment.cs:8-9"
+   }
+  ],
+  "answer_summary": "Slugs max 450 chars unique, UTC kinds are restored, nulls serialized explicitly.",
+  "files_needed": [
+   "src/Conduit/Infrastructure/ConduitContext.cs",
+   "src/Conduit/Domain/Article.cs",
+   "src/Conduit/Program.cs",
+   "src/Conduit/Domain/Comment.cs"
+  ],
+  "repo": "rw-csharp",
+  "verified": true
+ },
+ {
+  "id": "csharp-30",
+  "kind": "impact",
+  "difficulty": "medium",
+  "question": "Which handlers call PopulateFavorited, and what would change in responses if it were removed?",
+  "gold_facts": [
+   {
+    "fact": "PopulateFavorited sets Favorited to true only if personId has a value and the article has a favorite from that person.",
+    "evidence": "src/Conduit/Features/Articles/ArticleViewerExtensions.cs:9-17"
+   },
+   {
+    "fact": "Article details calls it with the current person id.",
+    "evidence": "src/Conduit/Features/Articles/Details.cs:37"
+   },
+   {
+    "fact": "Article edit calls it after reloading the article.",
+    "evidence": "src/Conduit/Features/Articles/Edit.cs:162"
+   },
+   {
+    "fact": "Favorites Add and Delete call it before returning.",
+    "evidence": "src/Conduit/Features/Favorites/Add.cs:77;src/Conduit/Features/Favorites/Delete.cs:65"
+   },
+   {
+    "fact": "The article list does not use it and computes Favorited inside its projection.",
+    "evidence": "src/Conduit/Features/Articles/List.cs:85-87"
+   }
+  ],
+  "answer_summary": "Details, edit and the favorite endpoints would always report favorited=false; list responses would be unaffected.",
+  "files_needed": [
+   "src/Conduit/Features/Articles/ArticleViewerExtensions.cs",
+   "src/Conduit/Features/Articles/Details.cs",
+   "src/Conduit/Features/Articles/Edit.cs",
+   "src/Conduit/Features/Favorites/Add.cs",
+   "src/Conduit/Features/Favorites/Delete.cs",
+   "src/Conduit/Features/Articles/List.cs"
+  ],
+  "repo": "rw-csharp",
+  "verified": false
+ },
+ {
+  "id": "csharp-31",
+  "kind": "behavior",
+  "difficulty": "easy",
+  "question": "How does the app resolve the current user's id on each request and what does it return if the token subject is malformed?",
+  "gold_facts": [
+   {
+    "fact": "CurrentUserAccessor reads the 'sub' claim from HttpContext.User.",
+    "evidence": "src/Conduit/Infrastructure/CurrentUserAccessor.cs:10"
+   },
+   {
+    "fact": "The subject must start with 'user:' and the remainder must parse as digits only into an int greater than 0.",
+    "evidence": "src/Conduit/Infrastructure/CurrentUserAccessor.cs:12-20"
+   },
+   {
+    "fact": "Otherwise it returns null.",
+    "evidence": "src/Conduit/Infrastructure/CurrentUserAccessor.cs:21-22"
+   }
+  ],
+  "answer_summary": "Returns the id from 'user:<id>' subjects, null otherwise (including anonymous requests).",
+  "files_needed": [
+   "src/Conduit/Infrastructure/CurrentUserAccessor.cs"
+  ],
+  "repo": "rw-csharp",
+  "verified": true
+ },
+ {
+  "id": "csharp-32",
+  "kind": "data",
+  "difficulty": "easy",
+  "question": "What does the tags endpoint return and in what order?",
+  "gold_facts": [
+   {
+    "fact": "GET tags dispatches Tags.List.Query.",
+    "evidence": "src/Conduit/Features/Tags/TagsController.cs:11-13"
+   },
+   {
+    "fact": "Handler loads all tags ordered by TagId.",
+    "evidence": "src/Conduit/Features/Tags/List.cs:22-25"
+   },
+   {
+    "fact": "Response is a list of TagId strings, with null ids replaced by empty string.",
+    "evidence": "src/Conduit/Features/Tags/List.cs:26-29"
+   }
+  ],
+  "answer_summary": "All tags alphabetically by id as a flat string list.",
+  "files_needed": [
+   "src/Conduit/Features/Tags/TagsController.cs",
+   "src/Conduit/Features/Tags/List.cs"
+  ],
+  "repo": "rw-csharp",
+  "verified": true
+ }
+]

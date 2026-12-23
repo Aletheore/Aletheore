@@ -1,0 +1,138 @@
+# Function facts
+
+Every scan records, for each function in the repository, what a developer would read the code to find out: the calls it
+makes in source order, the conditions under which it stops early and what it does then, what it returns, raises and
+which HTTP status goes with each, and which fields of `self`/`this` it reads and writes. It also records the types
+(classes, structs, interfaces, enums, records) with their fields, defaults and constraints, and the literal constants in
+a file (error strings, settings, limits).
+
+None of this uses a model. It is read from the syntax tree with tree-sitter and joined to the call graph the scan
+already builds, so the same code always gives the same facts, and a facts card can be read by a person or handed to a
+model as evidence.
+
+```text
+aletheore scan .
+aletheore facts app/api/routes/users.py        # every function in a file
+aletheore facts update_current_user --json     # one function, as JSON
+```
+
+The MCP tool `aletheore_explain` returns the same card next to a symbol's callers, callees and tests.
+
+## What a card says
+
+```text
+follow_for_user  (app/api/routes/profiles.py:32-54)
+  async def follow_for_user( profile: Profile = Depends(get_profile_by_username_from_path), user: User = ...
+  @router.post( "/{username}/follow", response_model=ProfileInResponse, name="profiles:follow-user", )
+  guards:
+    L37 if user.username == profile.username -> raise HTTPException( status_code=HTTP_400_BAD_REQUEST, ... )
+    L43 if profile.following -> raise HTTPException( status_code=HTTP_400_BAD_REQUEST, ... )
+  calls:
+    L49 profiles_repo.add_user_into_followers( target_user=profile, requested_user=user, ) -> app/db/repositories/profiles.py:ProfilesRepository.add_user_into_followers
+  returns:
+    L54 ProfileInResponse(profile=profile.copy(update={"following": True}))
+  raises:
+    L38 HTTPException [status 400] 'user can not follow him self'
+  handed on without a call here (dependencies, middleware, callbacks):
+    get_profile_by_username_from_path (app/api/dependencies/profiles.py:15-29); raises HTTPException [status 404]
+```
+
+- **guards**: a branch whose body leaves (return, raise, continue, break, a response call, `exit`) and the condition under
+  which it does. `catch` and `except` clauses are guards with the caught type as the condition. Also: Go
+  `if err != nil { return err }`, Rust `?` and match arms that return, Kotlin `x ?: throw`, `require(...)`/`check(...)` and
+  `when` branches that leave, Swift `guard ... else`, Ruby `unless`/`if` modifiers and `rescue`.
+- **calls**: in source order, with the line, the arguments as written and, when the call graph resolved it, the
+  definition it reaches (`-> file:Name`).
+- **status**: a status code written as a number, or a named constant folded to its number (`HTTP_400_BAD_REQUEST`,
+  `HttpStatus.NOT_FOUND`, `http.StatusNotFound`, `StatusCodes.Status409Conflict`, `StatusCode::NOT_FOUND`) when the
+  constant is defined once in the repository or is a standard HTTP status name.
+- **types**: fields with type, default and constraints (annotations, attributes, struct tags, `Field(...)`), the base
+  types, and fields that point at another type (`author: User (ManyToOne)`).
+
+## What each language covers
+
+| Language | Functions | Guards and exits | Status helpers | Types and fields |
+| --- | --- | --- | --- | --- |
+| Python | defs, methods, nested | `if`, `except` | `status_code=`, `HTTPException(404)`, `status.HTTP_...` | classes, dataclasses, Pydantic, ORM models |
+| TypeScript, JavaScript | declarations, methods, arrows, inline route handlers (named `router.post('/users')`) | `if`, `catch` | `res.status(201).json(...)`, `sendStatus`, `HttpStatus.X` | classes, interfaces, enums, object type aliases |
+| Java | methods, constructors | `if`, `catch` | `ResponseEntity.ok()` and friends, `HttpStatus.X` | classes, records, enums, JPA relations |
+| Kotlin | functions, constructors | `if`, `?: throw`, `require`/`check`, `when`, `catch` | as Java, ktor `call.respond` | classes, data classes, enums |
+| C# | methods, constructors, local functions | `if`, `catch` | `Ok()`, `NotFound()`, `StatusCode(409)` and friends | classes, structs, records, enums |
+| Go | functions, methods, literals | `if err != nil`, `if` | `http.Error`, `c.JSON(200, x)`, `WriteHeader` | structs with tags |
+| Rust | functions in `impl` and trait blocks | `if`, `?`, match arms | `HttpResponse::NotFound()` and friends, `StatusCode::X` | structs, enums, derive and attributes |
+| PHP | functions, methods | `if`, `catch` | `abort(404)`, `response()->json($x, 201)` | classes, properties and class constants; `return [...]` config files and `define()` |
+| Ruby | methods, class bodies (`before_action`, `rescue_from`) | `if`/`unless`, modifiers, `rescue` | `render ... status:`, `head 404` | model macros (`validates`, `has_many`, `devise`, `enum`, `attr_*`, constants), `Devise.setup`-style configuration blocks, jbuilder views (`*.json.jbuilder`) |
+| Swift | functions, initializers | `guard`, `if`, `try` | none | structs, classes, enums |
+| C, C++ | functions, methods | `if`, `catch`, `exit()`/`abort()` and throwing helpers | none | structs, classes, enums with their values, `#define` constants, constant tables |
+
+The status helper table lives in `src/aletheore/function_facts/spec.py` (`STATUS_HELPERS`).
+
+### Values that are not functions or types
+
+Configuration and data are often neither: `val local = AppConfig(port = 9000, jwtConfig = JwtConfig(secret = "..."))`,
+`DEFAULTS = Settings(port=9000)`, `export const config = { port: 9000 }`, `var cfg = Config{Port: 9000}`,
+`const CFG: Config = Config { port: 9000 }`, `let cfg = Config(port: 9000)`, a PHP `return [...]` config file, a Rails
+initializer. Each becomes a record of kind `value` whose fields are the literal leaves, named by their dotted path
+(`jwtConfig.expirationMillis = 36_000_000`); a jbuilder view is a `template` (key = expression); C and C++ enums, `#define`
+constants and file-scope constant tables are `enum` and `value` records. Files a tool wrote (a Bison parser, a protobuf
+stub, anything marked "generated by" or "do not edit") contribute none of these. Go structs with an anonymous nested
+struct (a `User` struct whose `Name` field carries the tag `binding:"required"`) list the inner fields with their tags as `User.Name`.
+
+A pack finds these line by line (words that appear on few lines weigh more), so a question about a port or a password
+rule gets the one matching line, not a whole config file. It also lists the enum members and constants that the shown
+functions mention by name.
+
+Credential values are not kept. A string set to something named like a credential (`secret`, `db_password`, `API_TOKEN`),
+a password inside a URL, a bearer token, and any token shape the secrets check knows are stored and shown as `[redacted]`,
+with the name and line kept. This goes by name and shape, so a credential with an unrelated name and no known shape can
+still appear.
+
+## What a card does not say
+
+A card never claims more than it knows. Where it leaves something out, it says so:
+
+- `…(N more calls not shown)`: the per-function caps (40 calls, 20 guards, 10 returns, 10 raises, 30 fields, 40 type
+  fields) cut the list.
+- `some calls in this function could not be resolved to a definition`: a call whose name is defined in the repository but
+  that the call graph could not pin to one definition (ambiguous, untyped or dynamic). Calls to names defined nowhere in
+  the repository are marked external, not unresolved.
+- `part of this function did not parse`: tree-sitter reported a syntax error inside the function. The functions around it
+  are still extracted, and the file is marked partial.
+- Not extracted at all: values computed at run time, reflection and dynamic dispatch (`getattr`, `send`,
+  `Class.forName`), macros, and generated, minified or very large files (over 1 MB, or very long lines).
+- A status or message that is a constant is folded only when its definition is found; otherwise the name is shown as
+  written.
+
+## Where the facts live and what they cost
+
+Facts are stored in the code-graph index (`.aletheore/`), in their own table, so an index written by an earlier version
+still opens. Unchanged files are not parsed again: each file's facts carry the hash of the content they came from.
+
+Measured on 824 Python files (Aletheore's own source, 11,000 functions), one run each:
+
+| | scan time |
+| --- | --- |
+| without the facts pass (`ALETHEORE_NO_FUNCTION_FACTS=1`) | 85 s |
+| with it, `aletheore scan` (worker pool) | 92 s (+6%) |
+| with it, one process (the default for library callers) | 99 s (+16%) |
+
+A rescan with no changed files spends about 4 s in the facts pass (reading and writing the stored facts, and re-resolving
+callees against the new call graph).
+
+| Setting | Effect |
+| --- | --- |
+| `ALETHEORE_NO_FUNCTION_FACTS=1` | skip the facts pass |
+| `ALETHEORE_FACTS_WORKERS=N` or `auto` | extract changed files in N worker processes (`aletheore scan` sets `auto`; library callers default to one process, because a spawn-based pool re-imports the calling script) |
+
+## Answering questions
+
+`aletheore_explain` returns the card for a symbol. `aletheore_ask` returns a facts pack for an open-ended question the
+router has no rule for. A pack picks the best-matching functions and types by name, path, decorators, field names and call
+proximity (no embeddings), keeps room for the small helpers (and the helpers' helpers) the best matches lean on, shows
+the statements of short functions as written, picks the lines of a long function that match the question, lays them out for the kind of question (route, behavior, data, impact, navigation, cross),
+and ends with what was not checked. Checking an answer's cited files and lines, named functions and status claims
+against the index is available as `aletheore.function_facts.claim_guard.check_answer` (a Python function; it is not wired
+into a command yet). It flags only what the index can settle, so a clean result is not a proof the answer is right.
+
+How much this helps a model answer is measured in `benchmarks/answer-quality/`; see its README for the results and what
+they do and do not show.

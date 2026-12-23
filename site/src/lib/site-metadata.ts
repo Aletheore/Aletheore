@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 
 export const siteMetadata: Metadata = {
   metadataBase: new URL("https://www.aletheore.com"),
-  title: { default: "Aletheore | Evidence-Grounded Code Audits & GitHub Automation", template: "%s | Aletheore" },
+  title: { default: "Aletheore | Open-Source Code Intelligence for AI Agents and PR Review", template: "%s | Aletheore" },
   description:
-    "Evidence-grounded GitHub audits: secrets, vulnerabilities, dead code, live endpoint monitoring, AIRview architecture maps, AI-generated Docs, and automated PR reviews.",
+    "Open-source code intelligence for AI agents and PR review. Map dependencies, trace change impact, and find vulnerabilities and secrets from the CLI, MCP or GitHub.",
   // Google wants a square favicon in a multiple of 48 px, crawlable, ideally also at /favicon.ico.
   icons: {
     icon: [

@@ -1,0 +1,114 @@
+"""Hard-coded credentials must not reach the stored facts or anything rendered from them."""
+import json
+import sqlite3
+
+import pytest
+
+from aletheore.call_edges import build_call_graph
+from aletheore.function_facts import scan, store
+from aletheore.function_facts.redact import REDACTED, redact_text, redact_value
+from aletheore.function_facts.render import render_pack
+
+_GH = "gh" + "p_" + "0123456789abcdefghijABCDEFGHIJ012345"
+
+
+@pytest.mark.parametrize("text", [
+    'password = "hunter2"', "db_password: str = 'hunter2'", '{"api_key": "hunter2"}', 'config["SECRET"] = "hunter2"',
+    'os.getenv("DB_PASSWORD", "hunter2")', 'process.env.JWT_SECRET || "hunter2"', 'process.env.API_TOKEN ?? `hunter2`',
+    'if token == "hunter2"', 'client.setPassword("hunter2")', 'JwtConfig(secret = "hunter2")', 'secret => "hunter2"',
+    "connect('postgres://app:hunter2@db/prod')", 'char password[] = "hunter2"', 'clientSecret := "hunter2"',
+    'headers = {"Authorization": "Bearer hunter2hunter2hunter2"}',
+])
+def test_credentials_in_source_text_are_replaced(text):
+    out = redact_text(text)
+    assert "hunter2" not in out and REDACTED in out
+    assert redact_text(out) == out
+
+
+@pytest.mark.parametrize("text", [
+    "port = 9000", "password_length = 8", 'max_tokens = "4096"', 'password = os.environ["DB_PASSWORD"]',
+    'password = "${DB_PASSWORD}"', 'PASSWORD = "password"', 'INVALID_TOKEN = "Token has expired"',
+    'RESET_PASSWORD = "/auth/reset-password"', 'raise ValueError("password too short")', 'type = "password"',
+    'token_url = "https://auth.example.com/token"', "verify_password(plain, user.hashed_password)", 'if password == ""',
+    'if token == "("', 'while token[0] != "fragment"', 'if token === "--port"', "the link's secret: `claim_key` is checked",
+    'api_token: str = "Optional API token; by default the saved one is used"',
+])
+def test_harmless_text_is_kept(text):
+    assert redact_text(text) == text
+
+
+def test_a_value_is_judged_by_the_name_it_is_set_to():
+    assert redact_value("jwtConfig.secret", '"Top Secret"') == f'"{REDACTED}"'
+    assert redact_value("jwtConfig.issuer", '"Top Secret"') == '"Top Secret"'
+    assert redact_value("API_TOKEN", "make_token()") == "make_token()"
+
+
+def test_no_credential_reaches_the_store_or_a_pack(tmp_path):
+    (tmp_path / "config.py").write_text(
+        'SETTINGS = Settings(port=9000, jwt=Jwt(secret="hunter2-value"), db_password="Tr0ub4dor")\n'
+        'DB_PASSWORD = "hunter2-value"\nAPI = "' + _GH + '"\nLIMIT = 10\n'
+    )
+    (tmp_path / "db.py").write_text(
+        "from config import DB_PASSWORD\n\n\n"
+        'def connect_database(password="Tr0ub4dor"):\n'
+        '    if password == "hunter2-value":\n'
+        "        raise ValueError(DB_PASSWORD)\n"
+        '    return open_connection(password="hunter2-value")\n'
+    )
+    scan.refresh(tmp_path, build_call_graph(tmp_path))
+
+    files = store.load(tmp_path)
+    assert {f.file for f in files} == {"config.py", "db.py"}
+    assert "9000" in repr(files)
+    raw = "\n".join(
+        str(row)
+        for path in tmp_path.rglob("*.db")
+        for con in [sqlite3.connect(path)]
+        for row in con.execute("select * from function_facts")
+    )
+    packs = "\n".join(render_pack(q, tmp_path) for q in (
+        "what port, jwt secret and db password does SETTINGS hold by default", "how does connect_database check the password",
+    ))
+    for text in (raw, json.dumps([repr(f) for f in files]), packs):
+        assert "connect_database" in text and REDACTED in text
+        assert "hunter2-value" not in text and "Tr0ub4dor" not in text and _GH not in text
+
+
+@pytest.mark.parametrize("name,value", [("DB_PASSWORD", "12345678"), ("api_token", "99887766"), ("pin_secret", " 123456 ")])
+def test_a_credential_written_as_a_number_is_replaced(name, value):
+    assert redact_value(name, value) == REDACTED
+
+
+@pytest.mark.parametrize("name,value", [("max_token", "4096"), ("port", "12345678"), ("db_password", "DEFAULT_PASSWORD"), ("token", "None")])
+def test_limits_other_names_and_references_are_kept(name, value):
+    assert redact_value(name, value) == value
+
+
+@pytest.mark.parametrize("text", ["connect(password=12345678)", "if token == 12345678", '{"api_key": 12345678}', "password: int = 12345678"])
+def test_a_numeric_credential_inside_an_expression_is_replaced(text):
+    assert "12345678" not in redact_text(text) and REDACTED in redact_text(text)
+
+
+@pytest.mark.parametrize("text", ["max_tokens=1000000", "token = 4096", "secret = 12345678.5", "token_limit = 12345678"])
+def test_a_number_that_is_not_a_credential_is_kept(text):
+    assert redact_text(text) == text
+
+
+def test_extract_repo_returns_redacted_facts(tmp_path):
+    from aletheore.function_facts.build import extract_repo
+
+    (tmp_path / "a.py").write_text('class S:\n    db_password: str = "hunter2-value"\n    pin_secret: int = 99887766\n    port: int = 9000\n')
+    (tmp_path / "b.c").write_text("#define DB_PASSWORD 12345678\nint f(void) { return 0; }\n")
+    text = repr(extract_repo(tmp_path))
+    assert "hunter2-value" not in text and "99887766" not in text and "12345678" not in text
+    assert "9000" in text and REDACTED in text
+
+
+@pytest.mark.parametrize("text", ["#define DB_PASSWORD 12345678", "#  define API_TOKEN (12345678UL)", '#define API_TOKEN "hunter2-12345678"'])
+def test_a_credential_in_a_quoted_define_is_replaced(text):
+    assert "12345678" not in redact_text(text) and REDACTED in redact_text(text)
+
+
+@pytest.mark.parametrize("text", ["#define MAX_TOKEN 4096", "#define PORT 12345678", "#define DB_PASSWORD DEFAULT_PASSWORD", '#define PASSWORD "password"', "the token 12345678 was seen"])
+def test_a_define_that_holds_no_credential_is_kept(text):
+    assert redact_text(text) == text

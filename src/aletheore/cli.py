@@ -450,6 +450,7 @@ _COMMAND_SUMMARIES = [
     ("query", "answer a targeted question from existing evidence"),
     ("locate", "find where names are defined and print their source"),
     ("usages", "every call site and reference to a function or class"),
+    ("facts", "what a function does: ordered calls, guards, returns, raises and fields, from the scan"),
     ("explain", "what a symbol is, who calls it, what it calls, and the tests that reach it"),
     ("path", "the chain of calls from one symbol to another, with each hop's confidence"),
     ("neighbors", "the symbols within a few calls of one symbol"),
@@ -495,7 +496,7 @@ _COMMAND_DESCRIPTIONS = dict(_COMMAND_SUMMARIES + _PICKER_ONLY_SUMMARIES)
 _COMMAND_GROUPS = [
     (
         "Scan and explore",
-        ["scan", "demo", "index", "query", "locate", "usages", "explain", "path", "neighbors", "dependents", "tests-for", "cycles", "diff", "verify", "healthcheck", "ingest-traces", "runtime-error", "impact"],
+        ["scan", "demo", "index", "query", "locate", "usages", "facts", "explain", "path", "neighbors", "dependents", "tests-for", "cycles", "diff", "verify", "healthcheck", "ingest-traces", "runtime-error", "impact"],
     ),
     ("Dataflow, intent and services", ["ingest-sarif", "query-dataflow", "intent", "messaging", "service-graph"]),
     ("Agents and skills", ["mcp", "mcp-install", "audit", "hallbook", "skill-hub", "hook", "tokens", "shield", "council"]),
@@ -1700,9 +1701,9 @@ def _healthcheck(repo_path: str, base_url: str, as_json: bool = False) -> int:
     else:
         print(f"\n{healthy} of {checked} endpoint(s) healthy (2xx or 3xx).")
         if unhealthy:
-            print(f"{len(unhealthy)} responded with an error status (4xx or 5xx).")
+            print(f"{unhealthy} responded with an error status (4xx or 5xx).")
         if unreachable:
-            print(f"{len(unreachable)} unreachable (no HTTP response).")
+            print(f"{unreachable} unreachable (no HTTP response).")
     if not checked:
         return 0
     return 0 if healthy == checked else 1
@@ -2741,6 +2742,7 @@ _COMMAND_PROMPTS = {
     "healthcheck": ["Base URL of the running server (for example http://localhost:8000)"],
     "locate": ["Symbol or definition to find"],
     "usages": ["Symbol to find usages of"],
+    "facts": ["File path or function name to show facts for (run `aletheore scan` first)"],
     "explain": ["Symbol to explain (run `aletheore scan` first)"],
     "path": ["Symbol the chain starts at (run `aletheore scan` first)", "Symbol the chain ends at"],
     "neighbors": ["Symbol to expand (run `aletheore scan` first)"],
@@ -3356,6 +3358,7 @@ def scan(
 ) -> None:
     path = _resolve_path(path, path_option)
     _checked_dir(path)
+    os.environ.setdefault("ALETHEORE_FACTS_WORKERS", "auto")   # a CLI process has a guarded main, so a worker pool is safe here
     for scip_file in exact_index or []:
         if not scip_file.is_file():
             _stderr_console.print(_markup('[bold red]error:[/bold red] exact-edges index not found: {}', scip_file))
@@ -4251,6 +4254,40 @@ def _one_symbol(store, selector: str, repo: Path | None = None):
 
 def _edge_line(row: dict) -> str:
     return f"  {row['id'] or row['path'] + '::' + row['name'] + ' (unresolved)'}  [{row['confidence']}]  line {row['line']}"
+
+
+@app.command(help="what a function does: ordered calls, guards, returns, raises and fields, from the scan")
+def facts(
+    target: str = typer.Argument(..., help="a repo-relative file path, or a function name (Class.method or just method)"),
+    path: str = typer.Argument(".", help="repository path"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
+    path_option: Optional[str] = _PATH_OPTION,
+) -> None:
+    from dataclasses import asdict
+
+    from aletheore.function_facts import store as facts_store
+    from aletheore.function_facts.render import render_function
+
+    repo = Path(_resolve_path(path, path_option)).resolve()
+    files = facts_store.load(repo)
+    if not files:
+        print("not indexed yet, run aletheore scan")
+        raise typer.Exit(code=1)
+    wanted = target.replace("\\", "/").lstrip("./")
+    by_file = [f for f in files if f.file == wanted]
+    funcs = [fn for f in by_file for fn in f.functions] or [
+        fn for f in files for fn in f.functions
+        if fn.qualified_name == target or fn.qualified_name.endswith("." + target)
+    ]
+    if not funcs:
+        print(f"no facts for {target}", file=sys.stderr)
+        raise typer.Exit(code=1)
+    if as_json:
+        typer.echo(json.dumps([asdict(fn) for fn in funcs], ensure_ascii=False, indent=2))
+        return
+    for fn in funcs:
+        print(render_function(fn, budget_chars=4000))
+        print()
 
 
 @app.command(help="what a symbol is, who calls it, what it calls and the tests that reach it, from the code graph index")

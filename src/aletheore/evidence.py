@@ -986,7 +986,8 @@ def scan_repository(
 
         # stamped with the evidence's own scan time, so a long scan does not make a fresh index look old
         refresh_code_graph(repo_path, modules, uncapped_graph, scanned_at, EVIDENCE_VERSION, state.get("commit"), call_graph_data, {
-            "repository.api_endpoints": api_endpoints_data, "repository.error_handling": error_handling_data,
+            "repository.api_endpoints": api_endpoints_data, "repository.http_clients": http_clients_data,
+            "repository.error_handling": error_handling_data,
             "repository.dead_code": dead_code_data, "security.secrets": secrets_data, "security.static_analysis": static_analysis_data,
             "repository.database": {**database, "schema": schema_data}, "repository.infrastructure": infrastructure,
             "repository.environment_variables": environment_variables, "security.dependency_vulnerabilities": vulnerabilities_data,
@@ -994,6 +995,9 @@ def scan_repository(
             **{f"git.{k}": git_data[k] for k in ("hotspots", "high_risk_files", "file_ownership") if isinstance(git_data, dict) and k in git_data},
         }, architecture={"inputs": architecture_in, "fingerprint": architecture_fingerprint(dependency_graph, architecture_in),
                          **architecture_out})
+        from aletheore.function_facts.scan import refresh as refresh_function_facts
+
+        refresh_function_facts(repo_path, uncapped_graph)  # never raises: the facts are an extra, like the index
 
     return {
         "aletheore_version": EVIDENCE_VERSION,
