@@ -8324,7 +8324,10 @@ def test_c_cpp_graph_memory_use_after_free_is_mapped_into_cli_dataflow(tmp_path)
     assert evidence["dataflow_paths"][0]["category"] == "use-after-free"
 
 
-@pytest.mark.parametrize("operation", [\n    "replaceOne", "findOneAndUpdate", "findOneAndReplace", "findOneAndDelete",\n    "updateFirst", "updateMulti",\n])
+@pytest.mark.parametrize("operation", [
+    "replaceOne", "findOneAndUpdate", "findOneAndReplace", "findOneAndDelete",
+    "updateFirst", "updateMulti",
+])
 def test_java_graph_follows_request_filter_into_cross_file_mongo_mutation(tmp_path, operation):
     (tmp_path / "Controller.java").write_text(
         'class Controller { void handler(javax.servlet.http.HttpServletRequest request) { '
@@ -8348,7 +8351,10 @@ def test_java_graph_follows_request_filter_into_cross_file_mongo_mutation(tmp_pa
     assert finding["path"] == "Db.java"
 
 
-@pytest.mark.parametrize("operation", [\n    "replaceOne", "findOneAndUpdate", "findOneAndReplace", "findOneAndDelete",\n    "updateFirst", "updateMulti",\n])
+@pytest.mark.parametrize("operation", [
+    "replaceOne", "findOneAndUpdate", "findOneAndReplace", "findOneAndDelete",
+    "updateFirst", "updateMulti",
+])
 def test_java_graph_keeps_scalar_mongo_mutation_filters_quiet(tmp_path, operation):
     (tmp_path / "Controller.java").write_text(
         'class Controller { void handler(javax.servlet.http.HttpServletRequest request) { '
