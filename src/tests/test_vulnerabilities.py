@@ -1375,6 +1375,42 @@ def test_parse_composer_pins_prefers_lockfile_over_composer_json(tmp_path):
     assert _parse_composer_pins(repo) == [("guzzlehttp/psr7", "2.7.1", "Packagist")]
 
 
+def test_parse_maven_pins_modules_inherit_versions_and_properties_from_their_parent(tmp_path):
+    from aletheore.vulnerabilities import _parse_maven_pins
+
+    def dependency(artifact, version=""):
+        version = f"<version>{version}</version>" if version else ""
+        return f"<dependency><groupId>g</groupId><artifactId>{artifact}</artifactId>{version}</dependency>"
+
+    def module(name, parent, body):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "pom.xml").write_text(
+            f"<project><parent><groupId>acme</groupId><artifactId>{parent}</artifactId><version>1</version></parent>"
+            f"<artifactId>{name}</artifactId>{body}</project>"
+        )
+
+    (tmp_path / "pom.xml").write_text(
+        "<project><groupId>acme</groupId><artifactId>root</artifactId><version>1</version>"
+        "<properties><b.version>2.0</b.version></properties>"
+        f"<dependencyManagement><dependencies>{dependency('a', '1.0')}{dependency('b', '${b.version}')}"
+        "</dependencies></dependencyManagement>"
+        "<modules><module>app</module><module>old</module><module>other</module></modules></project>"
+    )
+    app = dependency("a") + dependency("b") + dependency("c", "${b.version}")
+    module("app", "root", f"<dependencies>{app}</dependencies>")
+    # A module's own property also changes the version its parent manages with it.
+    module("old", "root", f"<properties><b.version>1.9</b.version></properties><dependencies>{dependency('b')}</dependencies>")
+    # Listed as a module, but with another parent: nothing is inherited.
+    module("other", "elsewhere", f"<dependencies>{dependency('a')}</dependencies>")
+
+    assert _parse_maven_pins(tmp_path) == [
+        ("g:a", "1.0", "Maven"),
+        ("g:b", "2.0", "Maven"),
+        ("g:c", "2.0", "Maven"),
+        ("g:b", "1.9", "Maven"),
+    ]
+
+
 def test_parse_nuget_pins_falls_back_to_csproj_package_references(tmp_path):
     from aletheore.vulnerabilities import _parse_nuget_pins
 
@@ -1408,6 +1444,30 @@ def test_parse_nuget_pins_reads_central_package_management_versions(tmp_path):
     )
 
     assert _parse_nuget_pins(repo) == [("Newtonsoft.Json", "13.0.3", "NuGet")]
+
+
+def test_parse_nuget_pins_reads_version_elements_and_overrides(tmp_path):
+    from aletheore.vulnerabilities import _parse_nuget_pins
+
+    (tmp_path / "Directory.Packages.props").write_text(
+        "<Project><ItemGroup>"
+        '<PackageVersion Include="Serilog"><Version>3.1.0</Version></PackageVersion>'
+        '<PackageVersion Include="Dapper" Version="2.1.0" />'
+        "</ItemGroup></Project>"
+    )
+    (tmp_path / "App.csproj").write_text(
+        "<Project><ItemGroup>"
+        '<PackageReference Include="Newtonsoft.Json">\n  <Version>12.0.1</Version>\n</PackageReference>'
+        '<PackageReference Include="Serilog" />'
+        '<PackageReference Include="Dapper" VersionOverride="2.0.0" />'
+        "</ItemGroup></Project>"
+    )
+
+    assert _parse_nuget_pins(tmp_path) == [
+        ("Newtonsoft.Json", "12.0.1", "NuGet"),
+        ("Serilog", "3.1.0", "NuGet"),
+        ("Dapper", "2.0.0", "NuGet"),
+    ]
 
 
 def test_parse_nuget_pins_prefers_lockfile_over_project_files(tmp_path):
@@ -2765,6 +2825,22 @@ def test_parse_pip_pins_follows_requirements_includes(tmp_path):
     names = {p[0] for p in pins}
     assert {"flask", "requests", "urllib3", "certifi"} <= names
     assert "ignored-pkg" not in names
+
+
+def test_parse_pip_pins_skips_bare_urls_and_paths(tmp_path):
+    from aletheore.vulnerabilities import _parse_pip_pins
+
+    (tmp_path / "requirements.txt").write_text(
+        "git+https://github.com/acme/tool.git@v1.0\n"
+        "https://example.test/acme-1.0-py3-none-any.whl\n"
+        ".\n"
+        "./local\n"
+        "vendor/pkg\n"
+        "requests==2.31.0\n"
+        "acme @ git+https://github.com/acme/acme.git\n"
+    )
+
+    assert _parse_pip_pins(tmp_path) == [("requests", "2.31.0", "PyPI"), ("acme", "*", "PyPI")]
 
 
 def test_parse_pip_pins_handles_include_cycles_and_outside_repo(tmp_path):

@@ -6,15 +6,19 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 ## Unreleased
 
 - Fixed: `aletheore healthcheck` no longer ends in a traceback when an endpoint is unreachable or answers with an error status. The text report now prints how many of each there were; `--json` was not affected.
+- Fixed: a default `aletheore mcp-install` no longer exits 1 when `.gemini/settings.json` has comments or is not valid JSON. The file is skipped with a note, as for Zed; `--target gemini-cli` still reports it as an error ([#1914](https://github.com/Aletheore/Aletheore/issues/1914)).
 - Fixed: the vulnerability check reads an aliased npm package in `package-lock.json` (`"old": "npm:lodash@4.17.20"`) under its real name, as it already did for pnpm and Yarn. Git and local-file packages in that file are no longer looked up on npm.
 - Added: the vulnerability check reads PEP 735 `[dependency-groups]` from `pyproject.toml`, the table `uv add --dev` writes, and uv's older `[tool.uv] dev-dependencies` list ([#2021](https://github.com/Aletheore/Aletheore/issues/2021)).
 - Fixed: a Rust workspace's own crates, path and git dependencies and private-registry crates in `Cargo.lock` are no longer looked up on crates.io, where a published crate with the same name gave them advisories that do not apply.
 - Added: the vulnerability check reads `renv.lock`, so R projects are checked on their pinned CRAN packages. GitHub, local, Bioconductor and other non-CRAN sources are skipped ([#1978](https://github.com/Aletheore/Aletheore/issues/1978)).
+- Fixed: the vulnerability and license checks read a NuGet version written as a child element (`<Version>1.0.0</Version>` inside `<PackageReference>`), which was skipped, and use `VersionOverride` over the central version.
 - Added: a static analysis rule for Kotlin `ObjectInputStream` reading a Ktor or Spring request body or upload (`kotlin-object-input-stream-untrusted`, [#1922](https://github.com/Aletheore/Aletheore/issues/1922)).
 - Fixed: the vulnerability and license checks read every Gradle subproject. An `include ':app', ':lib'` without parentheses, the usual Groovy form, was not read at all, and only the first project of `include(":app", ":lib")` was.
 - Added: a static analysis rule for Ruby request data flowing into `constantize`, `safe_constantize`, or `const_get` (`ruby-constantize-request`).
+- Fixed: a bare URL or path in `requirements.txt` (`git+https://...`, `./local`) is no longer read as a package named `git`, `https` or `.` and looked up on PyPI.
 - Fixed: the vulnerability and license checks read a version 1 `Package.resolved`, which Swift 5.5 and earlier write; every pin in it was skipped. Packages added by SSH URL (`git@github.com:apple/swift-nio.git`) are now looked up by the right name too.
 - Added: a static analysis rule for PHP request data from superglobals (`$_GET`, `$_POST`, `$_REQUEST`, `$_COOKIE`) flowing into `mysqli_query`, `mysql_query`, or PDO `query`/`exec` SQL calls (`php-sql-user-input`).
+- Fixed: the vulnerability and license checks read Maven modules that take a dependency's version from their parent's `dependencyManagement` or properties, the usual layout of a multi-module project. Those dependencies were skipped.
 - Added: the vulnerability check reads Julia's `Manifest.toml` next to a `Project.toml`, so pinned Julia packages are checked for known vulnerabilities. Standard-library and path entries are skipped ([#1980](https://github.com/Aletheore/Aletheore/issues/1980)).
 - Fixed: a precompiled gem in `Gemfile.lock` (`google-protobuf (3.25.1-x86_64-linux)`) is looked up by its version alone, once. The platform was sent as part of the version, which then read as a pre-release older than 3.25.1.
 

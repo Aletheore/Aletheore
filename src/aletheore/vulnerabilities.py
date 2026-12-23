@@ -65,8 +65,11 @@ def _clean_range_version(version: str) -> str | None:
 
 def _parse_pep508_dependency(dependency: str) -> tuple[str, str, str] | None:
     dependency = dependency.split(";", 1)[0].strip()
-    name_match = re.match(r"^([A-Za-z0-9_.-]+)(?:\[[^\]]+\])?", dependency)
-    if not name_match:
+    name_match = re.match(r"^([A-Za-z0-9][A-Za-z0-9_.-]*)(?:\[[^\]]+\])?", dependency)
+    # requirements.txt may list a bare URL or path instead of a package:
+    # "git+https://...", "https://.../a.whl", "./local", "vendor/pkg". Its first
+    # word is not a package name.
+    if not name_match or dependency[name_match.end():].startswith(("+", ":", "/", "\\")):
         return None
     name = name_match.group(1).lower().replace("_", "-")
     specifiers = dependency[name_match.end():]
@@ -882,7 +885,13 @@ def _parse_pubspec_lock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
-def _parse_maven_pom(pom: Path, seen: set[Path]) -> list[tuple[str, str, str]]:
+def _parse_maven_pom(
+    pom: Path,
+    seen: set[Path],
+    parent: tuple[str | None, dict[str, str], dict[tuple[str, str], str]] | None = None,
+) -> list[tuple[str, str, str]]:
+    """`parent` is the POM that lists this one as a module: its artifactId, properties
+    and managed versions. A module that names it as its <parent> inherits both."""
     if not pom.exists():
         return []
     pom = pom.resolve()
@@ -894,21 +903,23 @@ def _parse_maven_pom(pom: Path, seen: set[Path]) -> list[tuple[str, str, str]]:
     except ElementTree.ParseError:
         return []
     root = _strip_xml_namespace_prefixes(root)
-    properties = {
-        child.tag: child.text.strip()
+    properties: dict[str, str] = {}
+    managed_versions: dict[tuple[str, str], str] = {}
+    if parent is not None and parent[0] and _maven_text(root.find("parent/artifactId")) == parent[0]:
+        properties.update(parent[1])
+        managed_versions.update(parent[2])
+    properties.update(
+        (child.tag, child.text.strip())
         for child in root.findall("properties/*")
         if child.text and child.text.strip()
-    }
-    managed_versions = {}
+    )
     management = root.find("dependencyManagement/dependencies")
     if management is not None:
         for dep in management.findall("dependency"):
             group = _maven_text(_maven_child(dep, "groupId"))
             artifact = _maven_text(_maven_child(dep, "artifactId"))
-            version = _maven_resolve_property(
-                _maven_text(_maven_child(dep, "version")),
-                properties,
-            )
+            # Resolved where it is used: a module may set the property again.
+            version = _maven_text(_maven_child(dep, "version"))
             if group and artifact and version:
                 managed_versions[(group, artifact)] = version
 
@@ -923,17 +934,18 @@ def _parse_maven_pom(pom: Path, seen: set[Path]) -> list[tuple[str, str, str]]:
             version = _maven_resolve_property(
                 _maven_text(_maven_child(dep, "version")),
                 properties,
-            ) or managed_versions.get((group, artifact))
+            ) or _maven_resolve_property(managed_versions.get((group, artifact)), properties)
             if version:
                 pins.append((f"{group}:{artifact}", version, "Maven"))
 
+    inherited = (_maven_text(root.find("artifactId")), properties, managed_versions)
     modules = root.find("modules")
     if modules is not None:
         for module in modules.findall("module"):
             module_name = _maven_text(module)
             if not module_name:
                 continue
-            pins.extend(_parse_maven_pom(pom.parent / module_name / "pom.xml", seen))
+            pins.extend(_parse_maven_pom(pom.parent / module_name / "pom.xml", seen, inherited))
     return pins
 
 
@@ -1035,6 +1047,18 @@ def _xml_descendants(element: ElementTree.Element, name: str) -> list[ElementTre
     return [child for child in element.iter() if _xml_local_name(child.tag) == name]
 
 
+def _nuget_reference_version(package: ElementTree.Element) -> str | None:
+    """The version a PackageReference or PackageVersion gives itself. MSBuild reads
+    item metadata from an attribute and from a child element alike, and a
+    VersionOverride wins over the version set in Directory.Packages.props."""
+    for name in ("VersionOverride", "Version"):
+        values = [package.attrib.get(name), *(child.text for child in _xml_children(package, name))]
+        for value in values:
+            if value and value.strip():
+                return value.strip()
+    return None
+
+
 def _parse_directory_package_versions(repo_path: Path) -> dict[str, str]:
     props = repo_path / "Directory.Packages.props"
     if not props.exists():
@@ -1046,7 +1070,7 @@ def _parse_directory_package_versions(repo_path: Path) -> dict[str, str]:
     versions = {}
     for package in _xml_descendants(root, "PackageVersion"):
         name = package.attrib.get("Include") or package.attrib.get("Update")
-        version = package.attrib.get("Version")
+        version = _nuget_reference_version(package)
         if name and version:
             versions[name] = version
     return versions
@@ -1077,7 +1101,7 @@ def _parse_nuget_pins(repo_path: Path) -> list[tuple[str, str, str]]:
             continue
         for package in _xml_descendants(root, "PackageReference"):
             name = package.attrib.get("Include") or package.attrib.get("Update")
-            version = package.attrib.get("Version") or central_versions.get(name)
+            version = _nuget_reference_version(package) or central_versions.get(name)
             if name and version:
                 pins.append((name, version, "NuGet"))
     return pins
