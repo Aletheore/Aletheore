@@ -190,3 +190,14 @@ def test_missing_await_is_detached_in_csharp(modes):
 def test_context_survives_storage():
     facts = extract_file("a.py", b"async def f():\n    if a:\n        await g()\n", spec_for("a.py"))
     assert facts.functions[0].calls[0].context and file_from_dict(file_to_dict(facts)) == facts
+
+
+def test_a_swift_do_is_not_a_loop():
+    assert _kinds("a.swift", "do { try save() } catch { log() }", "save") == ["try"]
+    facts = extract_file("a.swift", WRAP["a.swift"].format("do { do { try save() } catch { log() } } catch { }").encode(), spec_for("a.swift"))
+    assert "retried" not in {e.how for f in facts.functions for e in f.errors}
+    assert _kinds("a.swift", "repeat { save() } while x", "save") == ["loop"]
+
+
+def test_a_using_statement_is_kept_whole():
+    assert _context("a.cs", "using (var t = db.BeginTransaction()) { go(); }", "go") == [("transaction", "var t = db.BeginTransaction()")]

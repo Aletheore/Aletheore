@@ -132,3 +132,11 @@ def test_the_facts_command_says_why_a_file_has_none(repo):
     _scan(repo)
     result = CliRunner().invoke(app, ["facts", "bad.py", str(repo)])
     assert result.exit_code == 1 and "minified" in result.output
+
+
+def test_a_change_far_inside_a_long_argument_shows(tmp_path):
+    def sha(word):
+        (tmp_path / "a.py").write_text("def f():\n    g([" + "'value',\n" * 5000 + f"'{word}'])\n")
+        [facts] = build.extract_repo(tmp_path)
+        return next(c.sha for fn in facts.functions for c in fn.calls)
+    assert sha("one") != sha("two")

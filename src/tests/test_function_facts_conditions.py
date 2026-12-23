@@ -193,3 +193,15 @@ def test_php_loops_without_braces_have_conditions_too(code, want):
     facts = extract_file("a.php", f"<?php function f() {{ {code} }}".encode(), spec_for("a.php"))
     assert [c.text for fn in facts.functions for c in fn.conditions] == [want]
     assert [c.context[0].kind for fn in facts.functions for c in fn.calls if c.callee_text == "go"] == ["if" if code.startswith("if") else "loop"]
+
+
+def test_a_line_continuation_is_formatting():
+    def normal(source):
+        [fn] = [f for f in extract_file("a.py", source.encode(), spec_for("a.py")).functions if f.qualified_name == "f"]
+        return [c.normal for c in fn.conditions if c.form == "if"]
+    assert normal("def f():\n    if a and \\\n        b:\n        g()\n") == normal("def f():\n    if (a and\n        b):\n        g()\n") == ["a and b"]
+
+
+def test_a_php_namespace_separator_is_not_a_line_continuation():
+    facts = extract_file("a.php", b"<?php function f($r) { foreach (\\App\\Rule::all() as $r) { g(); } }", spec_for("a.php"))
+    assert [c.text for fn in facts.functions for c in fn.conditions] == ["\\App\\Rule::all() as $r"]

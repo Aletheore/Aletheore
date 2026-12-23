@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass
 FLAGS = frozenset({"truncated", "partial_parse", "unresolved_calls", "dynamic"})
 
 
+SCRIPT = "<script>"        # and that of the loose code in a page's `<script>` blocks
 MODULE = "<module>"        # the qualified name of a file's code outside every function, as the call graph names it
 
 

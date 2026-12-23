@@ -66,7 +66,7 @@ def _tokens(node: Node, src: bytes, start: int, end: int, spec: LanguageSpec | N
     def add(s: int, e: int) -> None:
         s, e = max(s, start), min(e, end)
         text = one_line(src[s:e]) if s < e else ""
-        if text:
+        if text and not (text == "\\" and b"\n" in src[s:e + 2]):        # a line continuation is a line break
             out.append((text, s, e))
 
     stack: list[Node | tuple[int, int]] = [node]

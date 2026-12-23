@@ -11,12 +11,14 @@ from tree_sitter import Node
 
 from .cut import one_line, text_and_sha
 from .model import Setting
-from .redact import redact_args, redact_value
+from .redact import names_credential, redact_args, redact_value
 from .spec import LanguageSpec
 
 VALUE_CAP = 160
 _KEY_CAP = 80
 _MAX_DEPTH = 3
+_MAX_CLIMB = 60       # nodes between an option and what it is passed to; more is generated or hostile
+_QUOTED_KEY = re.compile(r"""(?s)\[\s*(["'`])(.*)\1\s*\]""")
 
 _ASSIGN = frozenset({"assignment", "assignment_expression", "assignment_statement", "augmented_assignment", "augmented_assignment_expression", "compound_assignment_expr", "operator_assignment"})
 _UPDATE = frozenset({"update_expression", "inc_statement", "dec_statement", "postfix_unary_expression", "prefix_unary_expression", "unary_expression", "postfix_expression"})
@@ -57,7 +59,9 @@ def _short(node: Node, src: bytes) -> str:
 
 
 def _key(node: Node, src: bytes) -> str:
-    return _short(node, src).strip("\"'`").lstrip(":.")
+    text = _short(node, src)
+    quoted = _QUOTED_KEY.fullmatch(text)        # C#: `["key"] = value`
+    return quoted.group(2) if quoted is not None else text.strip("\"'`").lstrip(":.")
 
 
 def _unwrap(node: Node) -> Node:
@@ -162,7 +166,9 @@ def _owner(node: Node, spec: LanguageSpec, src: bytes, top: Node, call_parts: Ca
     """What an option belongs to (the call or type it is passed to, or the name it is stored under) and the keys around it."""
     around: list[str] = []
     child, cur = node, node.parent
-    while cur is not None and cur != top:
+    for _ in range(_MAX_CLIMB):
+        if cur is None or cur == top or len(around) >= _MAX_DEPTH:
+            break
         if cur.type in spec.call_nodes:
             parts = call_parts(cur, spec, src)
             return (parts[0].removeprefix("new ")[:_KEY_CAP] if parts else ""), around
@@ -184,6 +190,32 @@ def _owner(node: Node, spec: LanguageSpec, src: bytes, top: Node, call_parts: Ca
     return "", around
 
 
+def credential_made(node: Node, spec: LanguageSpec, src: bytes) -> str:
+    """The credential-like name that the value `node` is part of is kept under, or ""."""
+    if node.end_byte - node.start_byte < 4_000 and not any(q in src[node.start_byte:node.end_byte] for q in (b'"', b"'", b"`")):
+        return ""
+    child, cur = node, node.parent
+    for _ in range(12):
+        if cur is None or _is_function(cur, spec):
+            return ""
+        keys: list[str] = []
+        if cur.type in ("dictionary_literal", "anonymous_object_creation_expression"):       # keys and values are siblings
+            before = child.prev_named_sibling
+            keys = [_key(before, src)] if before is not None else []
+        elif _is_pair(cur):
+            keys = [k for k, v in _pairs(cur, src) if _holds(v, child)]
+        elif cur.type in _ASSIGN or cur.type in _DECLARE:
+            return next((key for (_, key, _form), value, _op in _written(cur, src) if value is not None and _holds(value, child) and names_credential(key)), "")
+        if keys and names_credential(keys[0]):
+            return keys[0]
+        child, cur = cur, cur.parent
+    return ""
+
+
+def _holds(outer: Node, inner: Node) -> bool:
+    return outer.start_byte <= inner.start_byte and inner.end_byte <= outer.end_byte
+
+
 def sets_something(node: Node) -> bool:
     """A cheap reading of whether `collect_settings` would find anything, for counting what a limit leaves out."""
     if node.type in ("argument", "value_argument"):
@@ -199,8 +231,8 @@ def collect_settings(node: Node, spec: LanguageSpec, src: bytes, top: Node, call
         if value.type in ("argument_list", "initializer_list") and node.type == "init_declarator":      # C++: `Type name(args)`
             kind = _field(node.parent, "type") if node.parent is not None else None
             made = _short(kind, src) if kind is not None else ""
-            raw, sha = text_and_sha(value, spec, src, VALUE_CAP, lambda t: redact_args(made, t))
-            text = redact_args(made, raw)
+            raw, sha = text_and_sha(value, spec, src, VALUE_CAP, lambda t: redact_value(key, redact_args(made, t)))
+            text = redact_value(key, redact_args(made, raw))
             if value.type == "argument_list" and len(value.named_children) == 1:
                 text = text[1:-1].strip() if text.endswith(")") else text
             out.append(Setting(line, made, key, text, form, sha))
@@ -214,8 +246,9 @@ def collect_settings(node: Node, spec: LanguageSpec, src: bytes, top: Node, call
         if spec.name == "cpp" and made is not None and made.type == "function_declarator" and node.parent is not None and node.parent.type == "compound_statement":
             kind, args = _short(node.child_by_field_name("type"), src), made.child_by_field_name("parameters")
             if args is not None and args.named_children:
-                text, sha = text_and_sha(args, spec, src, VALUE_CAP)
-                out.append(Setting(line, kind, _short(made.child_by_field_name("declarator"), src), redact_args(kind, text), "local", sha))
+                key = _short(made.child_by_field_name("declarator"), src)
+                text, sha = text_and_sha(args, spec, src, VALUE_CAP, lambda t: redact_value(key, redact_args(kind, t)))
+                out.append(Setting(line, kind, key, redact_args(kind, text), "local", sha))
         return out
     if _is_pair(node):
         pairs = list(_pairs(node, src))

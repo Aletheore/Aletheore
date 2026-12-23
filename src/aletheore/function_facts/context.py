@@ -142,7 +142,7 @@ def _targets(node: Node, src: bytes) -> list[_Entry]:
         return [("lock", _short(one_line(src[held.start_byte:held.end_byte]).strip("()")), False)]
     if node.type == "using_statement":
         head = one_line(src[node.start_byte:node.named_children[-1].start_byte])
-        return [("transaction", _short(head[head.find("(") + 1:].rstrip(") ")), False)] if re.search(r"BeginTransaction|TransactionScope", head) else []
+        return [("transaction", _short(head[head.find("(") + 1:].rstrip().removesuffix(")").rstrip()), False)] if re.search(r"BeginTransaction|TransactionScope", head) else []
     clause = next((c for c in node.named_children if c.type == "with_clause"), None)
     out: list[_Entry] = []
     for item in clause.named_children if clause is not None else ():
@@ -199,7 +199,7 @@ def _branch(cur: Node, child: Node, spec: LanguageSpec, src: bytes) -> _Entry | 
         if _within(child, cond):
             return None
         text = one_line(src[cond.start_byte:cond.end_byte])
-        text = text if len(text) <= 120 else text[:119] + "…"
+        text = redact_text(text if len(text) <= 120 else text[:119] + "…")        # before it is cut to what a card shows
     if text.startswith("(") and text.endswith(")"):
         text = text[1:-1].strip()
     return "if" if _within(child, body) else "else", text[:90], True
@@ -226,7 +226,7 @@ def _own(cur: Node, child: Node, spec: LanguageSpec, src: bytes, shared: dict) -
         if spans is None:
             spans = shared[cur.id] = _spans(cur, spec.name, src)
         out += [entry for start, end, entry in spans if start <= child.start_byte and child.end_byte <= end]
-    if kind in LOOP_NODES:
+    if kind in LOOP_NODES and not (kind == "do_statement" and spec.name == "swift"):       # Swift: `do { try ... } catch`
         body = cur.child_by_field_name("body") or next((c for c in reversed(cur.named_children) if c.type in _BLOCKS), None)
         if _within(child, body):
             return [("loop", _short(loop_text(cur, src)), False)]

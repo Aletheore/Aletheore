@@ -17,13 +17,14 @@ from .dynamic import is_dynamic
 from .errors import DISCARDED, error_nodes, errors_of, raised
 from .implicit import implicit_returns
 from .model import MODULE, Call, Condition, ErrorFact, FieldAccess, FileFacts, FunctionFacts, Guard, Raise, Ret, Setting
-from .redact import redact_args, redact_text
-from .settings import SETTING_NODES, collect_settings, sets_something
+from .redact import redact_args, redact_made, redact_text
+from .settings import SETTING_NODES, collect_settings, credential_made, sets_something
 from .spec import LanguageSpec
+from .work import allow, spend
 
 # Bump when what the extractors record changes: stored facts are keyed by file content, so without this an upgraded
 # scanner would keep serving the old facts for every file that did not change.
-EXTRACTOR_VERSION = "13"
+EXTRACTOR_VERSION = "14"
 
 # What a card shows by default; the store keeps four times as many so that a long function (a 700-line `main`) can still
 # surface the call or branch a question asks about: the card picks the lines that match the question when it must cut.
@@ -265,16 +266,19 @@ def extract_file(path: str, source: bytes, spec: LanguageSpec, root: Node | None
     """Facts for every function in the file. Pass `root` (from `parse`) to share one parse with other extractors."""
     if root is None:
         root = parse(path, source, spec)
+    allow(len(source))
     shared: dict = {}
     module = _Collector(root, MODULE, class_scope=True, shared=shared) if spec.name != "c" else None      # C runs nothing at file level
     done: list[_Collector] = []
     members = member_nodes(spec.name)
     visited = _visited(spec)
-    # (node, class names, collector)
-    stack: list[tuple[Node, tuple[str, ...], _Collector | None]] = [(root, (), module)]
+    # (node, class names, collector, depth)
+    stack: list[tuple[Node, tuple[str, ...], _Collector | None, int]] = [(root, (), module, 0)]
     while stack:
-        node, classes, coll = stack.pop()
+        node, classes, coll, depth = stack.pop()
         kind = node.type
+        if depth > 200:
+            spend(depth // 4)             # the parser finds a node's parent by walking down from the root
         child_classes, child_coll = classes, coll
 
         local = _local_name(node, spec, source) if kind in spec.function_nodes else member_name(node, source) if kind in members else None
@@ -301,7 +305,7 @@ def extract_file(path: str, source: bytes, spec: LanguageSpec, root: Node | None
 
         # named nodes only: the token `return` shares its name with the `return` statement
         for child in reversed(node.named_children):
-            stack.append((child, child_classes, child_coll))
+            stack.append((child, child_classes, child_coll, depth + 1))
 
     if module is not None:
         done.append(module)
@@ -406,13 +410,19 @@ def _record(node: Node, spec: LanguageSpec, src: bytes, coll: _Collector) -> Non
         parts = _call_parts(node, spec, src)
         if parts is not None:
             callee_text, end, args = parts
-            args_text, sha = text_and_sha(args, spec, src, 120, lambda t: redact_args(callee_text, t)) if args is not None else ("", "")
+            made = credential_made(node, spec, src)
+            hide = (lambda t: redact_made(made, callee_text, redact_args(callee_text, t))[1]) if made else (lambda t: redact_args(callee_text, t))
+            args_text, sha = text_and_sha(args, spec, src, 120, hide) if args is not None else ("", "")
+            if made:
+                args_text, shown = hide(args_text), redact_made(made, callee_text, "")[0]
+            else:
+                shown = callee_text
             if args_text.startswith("(") and args_text.endswith(")"):
                 args_text = args_text[1:-1]
             tail = _NAME_TAIL.search(callee_text.rstrip("!"))
             col = end[1] - len(tail.group()) if tail else end[1]
             context, when = call_context(node, spec, src, coll.node, coll.shared)
-            coll.calls.append(((end[0], end[1]), Call(end[0] + 1, callee_text, args_text, col=col, when=when, sha=sha, context=context, mode=call_mode(node, spec, src))))
+            coll.calls.append(((end[0], end[1]), Call(end[0] + 1, shown, args_text, col=col, when=when, sha=sha, context=context, mode=call_mode(node, spec, src))))
     elif kind in spec.assign_nodes:
         left = spec.assign_left(node) if spec.assign_left is not None else node.child_by_field_name("left")
         target = _field_target(left, spec, src) if left is not None else None
@@ -442,6 +452,9 @@ def _ret(node: Node, text: str, spec: LanguageSpec, src: bytes) -> Ret:
 
 
 def cap_condition(text: str) -> str:
+    if len(text) <= CONDITION_CAP:
+        return text
+    text = redact_text(text)
     return text if len(text) <= CONDITION_CAP else text[: CONDITION_CAP - 1] + "…"
 
 
@@ -474,7 +487,7 @@ def _action_text(action: Node, src: bytes) -> str:
         return text_of(action, src)
     before = [c for c in parent.named_children if c.end_byte <= action.start_byte and c.type != "comment"]
     parts = [text_of(c, src, 90) for c in before[-2:]] + [text_of(action, src)]
-    joined = " ".join(parts)
+    joined = redact_text(" ".join(parts))
     return joined if len(joined) <= 200 else joined[:199] + "…"
 
 
@@ -546,7 +559,7 @@ def _tail_return(node: Node, spec: LanguageSpec, src: bytes) -> Ret | None:
 def _build(path: str, c: _Collector, spec: LanguageSpec, src: bytes) -> FunctionFacts | None:
     node = c.node
     calls = [call for _, call in sorted(c.calls, key=lambda t: t[0])]
-    if c.class_scope and not calls and not (c.qual == MODULE and (c.settings or c.guards or c.raises or c.conditions or c.accesses)):
+    if c.class_scope and not calls and not (c.qual == MODULE and (c.errors or c.settings or c.guards or c.raises or c.conditions or c.accesses)):
         return None
     returns = list(c.returns)
     if spec.tail_returns and not c.class_scope:

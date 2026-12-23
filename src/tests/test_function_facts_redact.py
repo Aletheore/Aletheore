@@ -122,11 +122,11 @@ def test_the_cheap_prechecks_let_every_credential_through():
     from aletheore.function_facts import redact
 
     words = re.sub(r"[_\-]\]\?", "", redact._WORD)
-    for word in ("password", "passwd", "passphrase", "pwd", "secret", "token", "credential", "credentials", "api_key", "secretkey", "access-key", "jwt_key"):
+    for word in ("password", "passwd", "passphrase", "pwd", "secret", "token", "credential", "credentials", "api_key", "secretkey", "access-key", "jwt_key", "pass"):
         assert re.fullmatch(f"(?i){redact._WORD}", word) and any(stem in word for stem in redact._STEMS)
     assert {w for w in re.findall(r"[a-z]{3,}", words)} <= {
         "password", "passwd", "passphrase", "pwd", "secret", "token", "credentials", "api", "access", "private", "signing", "encryption", "auth", "client", "jwt", "master",
-        "service", "key",
+        "service", "key", "pass", "ass",      # `pass`, and `Pass` inside a longer name
     }
     for pattern, _group in redact._SHAPES:
         if "PRIVATE KEY" not in pattern.pattern:

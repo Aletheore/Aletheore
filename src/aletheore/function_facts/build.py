@@ -8,9 +8,10 @@ from dataclasses import replace
 from .datamodel import extract_types
 from .embedded import EMBEDDED_SUFFIXES, MAX_NOTEBOOK_BYTES, SUFFIX_OF, Inside, embedded_source, is_embedded, on_real_lines, page_scripts
 from .engine import MODULE, extract_file
-from .model import FileFacts
+from .model import SCRIPT, FileFacts
 from .redact import redact_facts
 from .spec import _REGISTRY, spec_for
+from .work import TooMuchWork
 
 MAX_FILE_BYTES = 1_000_000          # larger files are almost always generated or vendored
 MAX_LINE_BYTES = 2_000              # a file whose average line is this long is minified
@@ -33,10 +34,18 @@ def skipped_file(rel: str, reason: str) -> FileFacts:
 def add_scripts(facts: FileFacts, how: Inside) -> FileFacts:
     """With the functions of the `<script>` blocks in the same file. Code in no function there belongs to `<script>`."""
     if how.scripts is None:
-        return facts
+        return replace(facts, partial=True) if how.cut else facts
     page = extract_file(facts.file, how.scripts, spec_for("x.js"))
-    functions = [replace(fn, qualified_name="<script>") if fn.qualified_name == MODULE else fn for fn in page.functions]
+    functions = [replace(fn, qualified_name=SCRIPT) if fn.qualified_name == MODULE else fn for fn in page.functions]
     return replace(facts, functions=(*facts.functions, *functions), partial=facts.partial or page.partial)
+
+
+def _scripts_in(rel: str, data: bytes) -> tuple[bytes | None, bool]:
+    """(the page's JavaScript, whether it was given up on): the rest of the page is still worth reading."""
+    try:
+        return page_scripts(rel, data), False
+    except TooMuchWork:
+        return None, True
 
 
 def read_sources(repo: Path) -> tuple[dict[str, bytes], dict[str, str], dict[str, Inside]]:
@@ -65,11 +74,11 @@ def read_sources(repo: Path) -> tuple[dict[str, bytes], dict[str, str], dict[str
                 continue
             if found is None:
                 continue                           # a notebook in a language that is not read
-            inside[rel] = Inside("x" + SUFFIX_OF[found[1]], found[2], page_scripts(rel, data))
+            inside[rel] = Inside("x" + SUFFIX_OF[found[1]], found[2], *_scripts_in(rel, data))
             data = found[0]
             reason = _skip(data) if book else ""
-        elif rel.lower().endswith((".php", ".phtml")) and (scripts := page_scripts(rel, data)) is not None:
-            inside[rel] = Inside(rel, None, scripts)
+        elif not reason and rel.lower().endswith((".php", ".phtml")) and (scripts := _scripts_in(rel, data)) != (None, False):
+            inside[rel] = Inside(rel, None, *scripts)
         if reason:
             skipped[rel] = reason
         else:

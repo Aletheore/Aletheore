@@ -21,7 +21,7 @@ _SWIFT_NO_VALUE = frozenset({
 
 
 def _named(node: Node) -> list[Node]:
-    return [c for c in node.named_children if c.type not in _COMMENTS]
+    return [c for c in node.named_children if c.type not in _COMMENTS and c.type != "heredoc_body"]
 
 
 def _ruby(node: Node) -> Iterator[Node]:

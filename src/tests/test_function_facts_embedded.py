@@ -264,3 +264,22 @@ def test_a_scan_stores_them_and_notices_moved_lines(tmp_path, monkeypatch):
     assert ("save", _line(NOTEBOOK, "save(1)")) in lines(NOTEBOOK)
     moved = NOTEBOOK.replace('"output_only()\\n"', '"output_only()\\n",\n     "more\\n"')
     assert ("save", _line(NOTEBOOK, "save(1)") + 1) in lines(moved)
+
+
+def test_lines_stay_right_after_a_loop_over_several_lines(read):
+    vue = '<template>\n  <li\n    :class="cls()"\n    v-for="\n      (item, i) in\n        items()\n    "\n    @click\n      =\n      "open(item)"\n  >{{ show(item) }}</li>\n</template>\n<script>\nfunction later() { return g() }\n</script>\n'
+    assert {("cls", 3), ("items", 6), ("open", 10), ("show", 11), ("g", 14)} <= _calls(read("a.vue", vue))
+    svelte = "{#each\n  items()\n  as\n  { id,\n    name }\n  (key(id))}\n  {show(id)}\n{/each}\n<script>\nfunction later() { return g() }\n</script>\n"
+    facts = read("a.svelte", svelte)
+    assert {("items", 2), ("show", 7), ("g", 10)} <= _calls(facts) and not facts.partial
+
+
+def test_a_percent_sign_inside_an_expression_is_not_a_magic(read):
+    source = ["msg = fmt('%s'\n", "    % name)\n", "text = \"\"\"\n", "!not_code\n", "\"\"\"\n", "n = a \\\n", "  % b\n", "%time run()\n", "def go():\n", "    return h()\n"]
+    facts = read("a.ipynb", json.dumps({"cells": [{"cell_type": "code", "source": source}]}, indent=1))
+    assert {c for c, _ in _calls(facts)} == {"fmt", "h"} and "go" in {f.qualified_name for f in facts.functions} and not facts.partial
+
+
+def test_a_page_whose_scripts_cannot_be_read_says_so(read):
+    facts = read("a.php", "<?php top(); ?>\n" + "<script <!--\n" * 5000)
+    assert ("top", 1) in _calls(facts) and facts.partial

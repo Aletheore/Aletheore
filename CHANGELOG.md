@@ -19,6 +19,8 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 - Added: function facts keep everything around a call (conditions, loops, transactions, locks, cleanup), whether it is awaited, and async calls nobody waits for.
 - Fixed: a Go call in `if err := g(); err != nil` was marked as running only in the else branch. It always runs.
 - Fixed: a Ruby `raise ApiError, "gone"` is recorded with its error and message. It was recorded as `raise`.
+- Fixed: function facts hide a credential wherever it is in a value (`env("DB_PASSWORD") || "..."`, `String::from("...")`, `password ??= "..."`), also when the text is cut, and leave it out of the stored hash.
+- Changed: a Ruby call in function facts includes the text of its heredocs, so a change in an SQL statement shows.
 - Fixed: a private key quoted in code is redacted whole in function facts. Only its header line was, so the start of the key was stored.
 - Added: `benchmarks/answer-quality/`, a harness that measures how well a model answers questions about a repository from different evidence packs, with 64 questions (56 with verified gold facts) and a model-free pack-recall screen. On that screen the facts pack holds as much of the gold answer as raw source at the same size (0.78 each, against 0.61 for the scan evidence alone). Judged answer quality has not been measured yet.
 - Fixed: a default `aletheore mcp-install` no longer exits 1 when `.gemini/settings.json` has comments or is not valid JSON. The file is skipped with a note, as for Zed; `--target gemini-cli` still reports it as an error ([#1914](https://github.com/Aletheore/Aletheore/issues/1914)).

@@ -102,9 +102,10 @@ def _retries(node: Node, body: Node | None, spec: LanguageSpec, src: bytes, kind
     while whole is not None and whole.type not in _TRY:
         whole = whole.parent
     around = whole.parent if whole is not None else None
-    while around is not None and around.type not in _LOOPS and around.type not in spec.function_nodes:
+    loops = _LOOPS - {"do_statement"} if spec.name == "swift" else _LOOPS
+    while around is not None and around.type not in loops and around.type not in spec.function_nodes:
         around = around.parent
-    if whole is None or around is None or around.type not in _LOOPS:
+    if whole is None or around is None or around.type not in loops:
         return False
     if any((kind := kind_of(s, spec, src)) and not (kind == "jump" and _text(s, src).startswith(("continue", "next"))) for s in _leaves(body, spec)):
         return False

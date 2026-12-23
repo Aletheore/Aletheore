@@ -166,3 +166,10 @@ def test_the_error_a_rust_closure_builds_is_named():
 def test_go_calls_that_may_drop_an_error_do_not_push_out_the_ones_known():
     fn = _fn("a.go", "\n\t".join(["g()"] * 200 + ["return ErrGone"]))
     assert ("ErrGone", "returned", "") in [(e.type, e.how, e.to) for e in fn.errors] and "errors" not in dict(fn.omitted)
+
+
+def test_a_file_whose_only_fact_is_an_error_keeps_it():
+    from aletheore.function_facts.engine import extract_file
+    from aletheore.function_facts.spec import spec_for
+    facts = extract_file("a.rb", b"LIMIT rescue nil\n", spec_for("a.rb"))
+    assert [e.how for f in facts.functions for e in f.errors] == ["swallowed"]

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import store
-from .model import MODULE, FunctionFacts
+from .model import MODULE, SCRIPT, FunctionFacts
 
 KINDS = ("route", "behavior", "data", "impact", "navigation", "cross")
 
@@ -147,7 +147,7 @@ def _paths_in(question: str) -> list[str]:
 
 
 def rank(question: str, repo: Path, k: int = 8) -> list[Candidate]:
-    fns = [fn for fn in load_functions(repo) if fn.qualified_name != MODULE]        # file-level code answers no question about a function
+    fns = [fn for fn in load_functions(repo) if fn.qualified_name not in (MODULE, SCRIPT)]        # file-level code answers no question about a function
     q_tokens = set(tokens(question))
     paths = _paths_in(question)
     words = set(re.findall(r"[A-Za-z_]\w*", question))

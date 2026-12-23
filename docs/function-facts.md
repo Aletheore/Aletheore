@@ -133,8 +133,10 @@ functions mention by name.
 
 Credential values are not kept. A string set to something named like a credential (`secret`, `db_password`, `API_TOKEN`),
 a value handed to a credentials constructor (`new BasicAWSCredentials("...")`), a password inside a URL, a bearer token, and any token shape the secrets check knows are stored and shown as `[redacted]`,
-with the name and line kept. This goes by name and shape, so a credential with an unrelated name and no known shape can
-still appear.
+with the name and line kept. The value may be anywhere in what the name is set to: a fallback (`env("DB_PASSWORD") || "..."`), a
+conversion (`String::from("...")`), an option, a comparison. Text is replaced before it is cut or hashed. This goes by name and shape,
+so a credential with an unrelated name and no known shape can still appear, as can a word handed to a call that only finds the
+value (`token = $("input[name=token]").val()`), unless it looks random.
 
 ## What a card does not say
 
@@ -150,7 +152,8 @@ A card never claims more than it knows. Where it leaves something out, it says s
 - `this function uses dynamic dispatch or reflection`: it calls something worked out at run time, such as `getattr` with a
   computed name, `eval`, `handlers[key](...)`, `send(name)`, `Method.invoke` or a C function pointer. What that runs is not known.
 - Not extracted at all: values computed at run time, macros, and minified or very large files (over 1 MB, or very long
-  lines). A file that was not read is still listed, with the reason: `too_large`, `minified`, `unreadable` or `failed`.
+  lines). A file that was not read is still listed, with the reason: `too_large`, `minified`, `unreadable` or `failed`. `failed` includes a file
+  whose brackets, quotes or tags would take too long to pair.
   `aletheore facts FILE` prints it.
 - A status or message that is a constant is folded only when its definition is found; otherwise the name is shown as
   written.

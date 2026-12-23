@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from .model import MODULE, FileFacts, FunctionFacts, TestFact, TypeFacts
+from .model import MODULE, SCRIPT, FileFacts, FunctionFacts, TestFact, TypeFacts
 
 _ANON = {"", "<inline handler>", "<anonymous>", "<unresolved>", None}
 _AUTH = re.compile(
@@ -70,7 +70,7 @@ class ServiceCard:
 
 
 def _outside_functions(fn: FunctionFacts) -> bool:
-    return fn.qualified_name == MODULE or "<class body>" in fn.qualified_name
+    return fn.qualified_name in (MODULE, SCRIPT) or "<class body>" in fn.qualified_name
 
 
 def _handler_tail(name: str) -> str:
