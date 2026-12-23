@@ -5,6 +5,8 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Added: Aletheore's native C/C++ graph taint follows external input across resolved helper calls into `syslog`, `fprintf(stderr, ...)`, and `fputs(..., stderr)`. Ordinary stdout is excluded, and findings map to the CLI's `external-input-to-log-injection` category as low-confidence CWE-117 candidates. C/C++ log sanitizers and response-header sinks remain unmodeled.
+
 - Added: Aletheore's native Java graph taint follows route input across resolved cross-file calls into logger methods and response headers. Chained literal replacements that remove both CR and LF stay quiet, and findings map to `request-input-to-header-log-injection` with CWE-117 or CWE-113.
 - Added: Aletheore's native PHP graph taint follows route input across resolved calls into `error_log`, recognized logger methods, and non-redirect `header` values. Literal `str_replace` calls that remove both CR and LF stay quiet; findings map to the CLI header/log category with CWE-117 or CWE-113.
 - Added: Aletheore's native Kotlin graph taint follows route input across resolved calls into logger methods and response-header builders. A complete chained literal `replace` removing both CR and LF stays quiet; findings map to the CLI header/log category with CWE-117 or CWE-113.
