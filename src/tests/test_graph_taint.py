@@ -8018,6 +8018,34 @@ def test_c_cpp_graph_follows_external_input_to_log_sink_and_cli_dataflow(
     assert path["sink"] == {"file": mapped["path"], "line": mapped["line"]}
 
 
+@pytest.mark.parametrize(
+    ("suffix", "language", "source", "sink"),
+    [
+        (".c", "c", 'getenv("QUERY_STRING")', 'fprintf(stderr, "%s", value);'),
+        (".c", "c", 'getenv("QUERY_STRING")', 'fputs(value, stderr);'),
+        (".cpp", "cpp", 'std::getenv("QUERY_STRING")', 'std::fprintf(stderr, "%s", value);'),
+        (".cpp", "cpp", 'std::getenv("QUERY_STRING")', 'std::fputs(value, stderr);'),
+    ],
+)
+def test_c_cpp_graph_detects_external_input_at_standard_error_log_sinks(
+    tmp_path, suffix, language, source, sink,
+):
+    repo = _c_repo(
+        tmp_path,
+        suffix,
+        '#include <stdlib.h>\n#include <stdio.h>\nvoid write_log(const char *); '
+        f'int main() {{ write_log({source}); return 0; }}\n',
+        '#include <stdio.h>\nvoid write_log(const char *value) { ' + sink + ' }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "c-cpp-graph-log-injection"]
+    assert finding["cwe"] == ["CWE-117"]
+    assert finding["path"] == "helper" + suffix
+
+
 def test_c_cpp_graph_does_not_treat_ordinary_stdout_as_a_log_sink(tmp_path):
     repo = _c_repo(
         tmp_path,
