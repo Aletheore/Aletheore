@@ -1,3 +1,5 @@
+import pytest
+
 from aletheore.static_analysis.java_constant_branch import finding_uses_only_proven_dead_java_input
 from aletheore.static_analysis.semgrep_scanner import _filter_proven_dead_java_findings
 
@@ -525,3 +527,58 @@ def test_java_xss_filter_keeps_same_file_helper_that_returns_raw_input(tmp_path)
         "start": {"line": 6, "col": 1},
     }
     assert _filter_proven_dead_java_findings([finding], tmp_path) == [finding]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "return org.springframework.web.util.HtmlUtils.htmlEscape(raw) + raw;",
+        "return raw.isEmpty() ? org.springframework.web.util.HtmlUtils.htmlEscape(raw) : raw;",
+        "return String.join(\",\", org.springframework.web.util.HtmlUtils.htmlEscape(raw), raw);",
+        "String safe = org.springframework.web.util.HtmlUtils.htmlEscape(raw) + raw; return safe;",
+    ],
+)
+def test_java_xss_filter_keeps_helper_that_mixes_encoded_and_raw_input(tmp_path, body):
+    path = tmp_path / "Example.java"
+    path.write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "class Example {\n"
+        " void run(HttpServletRequest request, javax.servlet.http.HttpServletResponse response) throws Exception {\n"
+        '  String input = request.getParameter("q");\n'
+        '  String value = new Helper().clean(input);\n'
+        "  response.getWriter().println(value);\n"
+        " }\n"
+        f" class Helper {{ String clean(String raw) {{ {body} }} }}\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    finding = {
+        "check_id": "local.java-xss-taint",
+        "path": str(path),
+        "start": {"line": 6, "col": 1},
+    }
+    assert _filter_proven_dead_java_findings([finding], tmp_path) == [finding]
+
+
+def test_java_xss_filter_follows_parenthesized_html_encoding_return(tmp_path):
+    path = tmp_path / "Example.java"
+    path.write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "class Example {\n"
+        " void run(HttpServletRequest request, javax.servlet.http.HttpServletResponse response) throws Exception {\n"
+        '  String input = request.getParameter("q");\n'
+        '  String value = new Helper().clean(input);\n'
+        "  response.getWriter().println(value);\n"
+        " }\n"
+        " class Helper { String clean(String raw) {\n"
+        "  return (org.springframework.web.util.HtmlUtils.htmlEscape(raw));\n"
+        " } }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    finding = {
+        "check_id": "local.java-xss-taint",
+        "path": str(path),
+        "start": {"line": 6, "col": 1},
+    }
+    assert _filter_proven_dead_java_findings([finding], tmp_path) == []

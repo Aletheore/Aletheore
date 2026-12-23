@@ -984,14 +984,17 @@ def _helper_returns_html_sanitized_value(helper: Node, source: bytes, seeded_nam
     else:
         expression = returned
 
-    calls = [
-        node for node in _walk(expression)
-        if node.type == "method_invocation"
-        and _identifier(node.child_by_field_name("name")) in _JAVA_HTML_SANITIZERS
-    ]
-    if len(calls) != 1:
+    # The whole value must be the sanitizer's result. A sanitizer call that
+    # only forms part of it (concatenation, a ternary, another call's
+    # argument) can still pass raw input through.
+    while expression.type == "parenthesized_expression" and len(_children(expression)) == 1:
+        expression = _children(expression)[0]
+    if (
+        expression.type != "method_invocation"
+        or _identifier(expression.child_by_field_name("name")) not in _JAVA_HTML_SANITIZERS
+    ):
         return False
-    arguments = calls[0].child_by_field_name("arguments")
+    arguments = expression.child_by_field_name("arguments")
     sanitizer_args = _children(arguments) if arguments is not None else []
     return bool(
         len(sanitizer_args) == 1
