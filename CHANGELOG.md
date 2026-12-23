@@ -5,6 +5,13 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Added: a native multiline-regex portability hint for Python, JavaScript, and Go patterns whose unescaped `# Changelog
+
+Notable changes to Aletheore, by release. The working code lives in `src/` — see
+[`src/README.md`](src/README.md) for the full command reference.
+
+ anchor lacks `\r?`. Escaped dollars, character classes, non-multiline regexes, and CRLF-tolerant controls stay quiet.
+
 - Added: a native Python check for parent-relative `Path(...).parent / ref` keys converted to POSIX text without normalization. `posixpath.normpath`, imported aliases, and unrelated `as_posix()` calls are handled as controls.
 
 - Added: a native Python whole-file-read hint for unbounded `Path.read_text`, `Path.read_bytes`, zero-argument stream reads, full CSV loads, and zero-length memory maps. A prior same-path size check that rejects oversized input and bounded stream reads stay quiet; matching Semgrep results corroborate the native finding.
