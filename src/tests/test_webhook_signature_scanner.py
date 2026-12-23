@@ -232,13 +232,15 @@ def test_rust_raw_string_mask_waits_for_matching_hashes():
 
 
 def test_apostrophes_that_are_not_strings_do_not_hide_auth_calls():
-    sources = {
-        "rust": "fn handle<'a>(r: &Request) { authenticate(r); let x: &'a str = s; }\n",
-        "cpp": "int limit = 1'000; authenticate(request); int other = 2'000;\n",
-        "c": "char first = 'a'; authenticate(request); char last = 'z';\n",
-        "java": "char first = '\\n'; authenticate(request); char last = 'z';\n",
-    }
-    for language, source in sources.items():
+    sources = [
+        ("rust", "fn handle<'a>(r: &Request) { authenticate(r); let x: &'a str = s; }\n"),
+        ("rust", "fn handle(r: &Request) { let quote = b'\"'; authenticate(r); }\n"),
+        ("cpp", "int limit = 1'000; authenticate(request); int other = 2'000;\n"),
+        ("cpp", "wchar_t quote = L'\"'; authenticate(request);\n"),
+        ("c", "char first = 'a'; authenticate(request); char last = 'z';\n"),
+        ("java", "char first = '\\n'; authenticate(request); char last = 'z';\n"),
+    ]
+    for language, source in sources:
         assert _AUTH_SIGNAL.search(_code_only(source, language)), language
     assert _AUTH_SIGNAL.search(_code_only("char c = 'x'; // authenticate\n", "c")) is None
 

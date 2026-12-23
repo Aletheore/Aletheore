@@ -46,7 +46,11 @@ _AUTH_DEPENDENCY = re.compile(
 # separator (``1'000'000``), none of which may swallow the code that follows.
 _SINGLE_QUOTE_STRING_LANGUAGES = frozenset({"python", "ruby", "php", "javascript", "typescript"})
 _SINGLE_QUOTE_STRING = r"'(?:\\.|[^'\\])*'"
-_CHARACTER_LITERAL = r"(?<![0-9A-Za-z_])'(?:\\[^'\r\n]{1,10}|[^'\\\r\n])'"
+_CHARACTER_LITERAL_BODY = r"(?:\\[^'\r\n]{1,10}|[^'\\\r\n])"
+_CHARACTER_LITERAL = (
+    rf"(?:\b(?:u8|[LuUbB])'{_CHARACTER_LITERAL_BODY}'|"
+    rf"(?<![0-9A-Za-z_])'{_CHARACTER_LITERAL_BODY}')"
+)
 # Rust raw strings end only at a quote followed by as many hashes as opened them.
 _RUST_RAW_STRING = r"(?<![0-9A-Za-z_])b?r(?P<hashes>\#{0,255})\".*?\"(?P=hashes)"
 _AUTH_NON_CODE_TEMPLATE = r"""{raw}
