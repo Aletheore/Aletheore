@@ -1009,11 +1009,11 @@ def test_find_secrets_ignores_ignored_dirs_and_binary_extensions(tmp_path):
     assert result["scanned_files"] == 1
 
 
-def test_find_secrets_skips_files_over_the_size_cap(tmp_path, monkeypatch):
+def test_find_secrets_streams_files_over_the_whole_file_cap(tmp_path, monkeypatch):
     # A single unusually large committed file (a data dump, a vendored
     # bundle) read in full would risk OOMing the shared scan-worker
-    # container - files over the cap are excluded from the walk entirely,
-    # the same way binary extensions already are.
+    # container - files over the hard streaming cap are excluded from the walk and recorded as skipped;
+    # files between the two caps are scanned in windows (see test_hostile_trust_boundary).
     monkeypatch.setattr(secrets_module, "MAX_SCANNED_FILE_BYTES", 10)
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -1022,8 +1022,10 @@ def test_find_secrets_skips_files_over_the_size_cap(tmp_path, monkeypatch):
 
     result = find_secrets(repo)
 
-    assert result["scanned_files"] == 1
-    assert result["findings"] == []
+    # Over the whole-file cap means "read in windows", not "skipped": padding a file must not hide a secret.
+    assert result["scanned_files"] == 2
+    assert {finding["path"] for finding in result["findings"]} == {"huge.py"}
+    assert len(result["findings"]) == 5
 
 
 def test_find_secrets_no_matches_in_ordinary_file(tmp_path):

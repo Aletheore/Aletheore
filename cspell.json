@@ -21,6 +21,8 @@
   ],
   "words": [
     "Alamofire",
+    "semgrepignore",
+    "passthru",
     "clikt",
     "cxxopts",
     "kotlinpoet",

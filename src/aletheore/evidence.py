@@ -36,6 +36,7 @@ from aletheore.git_intel.analyzer import (
 from aletheore.licenses import check_dependency_licenses
 from aletheore.model_associations import rails_model_association_edges
 from aletheore.manifests import clear_manifest_cache
+from aletheore.config_suppression import describe_suppressions
 from aletheore.repo_config import config_scip_paths, load_repo_config, load_repo_config_warnings
 from aletheore.safe_io import collect_unreadable, reset_unreadable
 from aletheore.schema_map import extract_schema, skipped_schema
@@ -658,6 +659,8 @@ def scan_repository(
     # warned on stderr and recorded in the evidence (`config_warnings`); the
     # scan itself carries on with the defaults for whatever was invalid.
     config_warnings = load_repo_config_warnings(repo_path)
+    # The config is read from the scanned tree, so a pull request author controls it: say so when it hides a lot.
+    config_warnings = [*config_warnings, *describe_suppressions(repo_path, repo_config)["warnings"]]
     for problem in config_warnings:
         warnings.warn(problem, UserWarning, stacklevel=2)
     reset_unreadable()
@@ -810,6 +813,11 @@ def scan_repository(
 
     report("Scanning working tree for secrets")
     secrets_data = find_secrets(repo_path, baseline=secrets_baseline)
+    accepted_live = sum(1 for finding in secrets_data.get("findings", []) if finding.get("accepted"))
+    if accepted_live:
+        # accepted_secrets is repository-controlled, so a hostile change can accept a real credential and have it
+        # vanish from the report; make the number visible (and diffable) instead of silent.
+        config_warnings = [*config_warnings, f".aletheore.json accepted_secrets marks {accepted_live} live secret finding(s) as accepted; review each entry"]
     # Symbol attribution only applies to the working-tree findings above, not
     # the history_findings merged in below: those have no line number (a
     # historical diff hunk, not a location in the current tree) and, even if

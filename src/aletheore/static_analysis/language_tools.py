@@ -36,7 +36,86 @@ for _extension, (_language, _grammar) in LANGUAGE_BY_EXTENSION.items():
         _EXTENSIONS_BY_LANGUAGE.setdefault(_language, set()).add(_extension)
 
 
+# Compile-time include constructs. A compiler diagnostic quotes the text it could not parse, so a source
+# file that includes a file outside the repository (an absolute path, "..", a symlink out, or a path built
+# by a macro) can make the checker copy that file into a finding. Such files are never handed to a
+# compiler; each one is reported instead, because the construct is a hostile indicator in itself.
+_RUST_INCLUDE = re.compile(r"\b(?:include_str|include_bytes|include)\s*!|#\s*!?\s*\[\s*path\b")
+_RUST_LITERAL_INCLUDE = re.compile(r'\b(?:include_str|include_bytes|include)\s*!\s*[(\[{]\s*"([^"\\\n]*)"\s*[)\]}]')
+_RUST_LITERAL_PATH = re.compile(r'#\s*!?\s*\[\s*path\s*=\s*"([^"\\\n]*)"\s*\]')
+_C_INCLUDE = re.compile(r"^[ \t]*(?:%:|#)[ \t]*(include_next|include|import|embed)\b(.*)$", re.MULTILINE)
+_C_INCLUDE_TARGET = re.compile(r'^\s*(?:"([^"\n]*)"|<([^>\n]*)>)')
+_OUTSIDE_FINDING_ID = "source-reads-outside-repository"
+
+
+def _path_stays_inside(reference: str, source: Path, repo: Path) -> bool:
+    if not reference or "\x00" in reference or "\\" in reference or reference.startswith(("/", "~")) or ":" in reference:
+        return False
+    if ".." in reference.split("/"):
+        return False
+    try:
+        resolved = (source.parent / reference).resolve()
+    except (OSError, RuntimeError):
+        return False
+    return resolved == repo or repo in resolved.parents
+
+
+def _outside_include_hazards(language: str, source: Path, repo: Path) -> list[tuple[int, str]]:
+    """(line, reason) for each include construct that may reach outside the repository."""
+    if language not in {"rust", "c", "cpp"}:
+        return []
+    try:
+        text = source.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return [(1, "unreadable source")]
+    hazards: list[tuple[int, str]] = []
+    if language == "rust":
+        literal_spans = {m.start(): m.group(1) for m in _RUST_LITERAL_INCLUDE.finditer(text)}
+        literal_spans.update({m.start(): m.group(1) for m in _RUST_LITERAL_PATH.finditer(text)})
+        for match in _RUST_INCLUDE.finditer(text):
+            line = text.count("\n", 0, match.start()) + 1
+            reference = literal_spans.get(match.start())
+            if reference is None or not _path_stays_inside(reference, source, repo):
+                hazards.append((line, "include path is not a plain relative path inside the repository"))
+        return hazards
+    for match in _C_INCLUDE.finditer(text):
+        line = text.count("\n", 0, match.start()) + 1
+        target = _C_INCLUDE_TARGET.match(match.group(2))
+        if target is None:
+            hazards.append((line, "include target is built by a macro"))
+            continue
+        quoted, angled = target.group(1), target.group(2)
+        reference = quoted if quoted is not None else angled
+        if reference.startswith("/") or ".." in reference.split("/") or "\\" in reference or ":" in reference:
+            hazards.append((line, "include path is absolute or leaves the repository"))
+        elif quoted is not None and (source.parent / reference).exists() and not _path_stays_inside(reference, source, repo):
+            hazards.append((line, "include resolves outside the repository"))
+    return hazards
+
+
+def _drop_hazardous_sources(inventory: dict[str, list[Path]], repo: Path) -> list[dict]:
+    findings: list[dict] = []
+    for language, files in inventory.items():
+        safe: list[Path] = []
+        for path in files:
+            hazards = _outside_include_hazards(language, path, repo)
+            if not hazards:
+                safe.append(path)
+                continue
+            line, reason = hazards[0]
+            findings.append({
+                "tool": "language_tools", "rule_id": _OUTSIDE_FINDING_ID, "severity": "major", "type": "security",
+                "path": path.relative_to(repo).as_posix(), "line": line,
+                "message": f"Compile-time include may read files outside the repository ({reason}); "
+                           "the file was not passed to the compiler.",
+                "hint": False,
+            })
+        inventory[language] = safe
+    return findings
+
+
 def _source_inventory(repo: Path) -> tuple[dict[str, list[Path]], list[str]]:
+
     excluded = excluded_dir_names(repo)
     result: dict[str, list[Path]] = {language: [] for language in _SOURCE_LANGUAGES}
     skipped: list[str] = []
@@ -378,7 +457,8 @@ def _parse_diagnostics(text: str, repo: Path, command_name: str, base_dir: Path 
 def check_language_tools(repo_path: Path) -> dict:
     repo = Path(repo_path).resolve()
     inventory, inventory_skips = _source_inventory(repo)
-    if not any(inventory.values()):
+    guard_findings = _drop_hazardous_sources(inventory, repo)
+    if not any(inventory.values()) and not guard_findings:
         if inventory_skips:
             return {
                 "checked": False,
@@ -388,7 +468,7 @@ def check_language_tools(repo_path: Path) -> dict:
             }
         return {"checked": True, "reason": None, "findings": [], "not_applicable": "no supported source files"}
 
-    findings: list[dict] = []
+    findings: list[dict] = list(guard_findings)
     commands_run: list[str] = []
     skipped: list[str] = list(inventory_skips)
     with tempfile.TemporaryDirectory(prefix="aletheore-language-tools-") as scratch_dir:
@@ -447,7 +527,7 @@ def check_language_tools(repo_path: Path) -> dict:
                 commands_run.append(f"{language}:{label}")
                 findings.extend(parsed)
 
-    if not commands_run:
+    if not commands_run and not guard_findings:
         return {
             "checked": False,
             "reason": "; ".join(skipped[:12]) or "no compatible language checker installed",

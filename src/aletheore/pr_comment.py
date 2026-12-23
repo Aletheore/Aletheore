@@ -19,9 +19,42 @@ def _secret_suffix(finding: dict) -> str:
     return ""
 
 
+_MAX_UNTRUSTED_CHARS = 300
+_LINE_BREAKS = re.compile(r"[\r\n\u2028\u2029\x00-\x08\x0b\x0c\x0e-\x1f\x7f]+")
+
+
+def _untrusted(value: object, limit: int = _MAX_UNTRUSTED_CHARS) -> str:
+    """Render repository-controlled free text as inert Markdown.
+
+    File names, package names, tool messages and compiler diagnostics all come
+    from the scanned repository, so a pull request author controls them. The
+    result cannot start a link, image, HTML tag, mention, heading or list item,
+    cannot close our <details> blocks, and stays on one line.
+    """
+    text = _LINE_BREAKS.sub(" ", str(value))
+    if len(text) > limit:
+        text = text[:limit] + "..."
+    text = text.replace("&", "&amp;")
+    for char, replacement in (
+        ("\\", "\\\\"), ("`", "\\`"), ("[", "\\["), ("]", "\\]"), ("<", "&lt;"), (">", "&gt;"),
+    ):
+        text = text.replace(char, replacement)
+    # Zero-width spaces stop GitHub resolving a mention, team ping or bare-URL autolink.
+    text = text.replace("@", "@\u200b").replace("://", ":\u200b//")
+    return re.sub(r"(?i)\bwww\.", "www\u200b.", text)
+
+
+def _location(finding: dict) -> str:
+    return f"{finding.get('path')}:{finding.get('line')}"
+
+
+def _flat(value: object) -> str:
+    """One line, bounded; for text that goes inside a code span."""
+    return _LINE_BREAKS.sub(" ", str(value))[:_MAX_UNTRUSTED_CHARS * 2]
+
+
 def _inline_code(value: object) -> str:
-    text = str(value).replace("\r", " ").replace("\n", " ")
-    return "`" + text.replace("`", "\\`") + "`"
+    return _code_span(_LINE_BREAKS.sub(" ", str(value))[:_MAX_UNTRUSTED_CHARS * 2])
 
 
 def _bullets(title: str, entries: dict, formatter) -> list[str]:
@@ -59,7 +92,10 @@ def _static_analysis_section(diff: dict) -> list[str]:
     for finding in confirmed[:STATIC_FINDING_COMMENT_CAP]:
         location = f"{finding.get('path', '?')}:{finding.get('line', '?')}"
         rule = finding.get("rule_id", finding.get("tool", "static analysis"))
-        lines.append(f"- **{finding_tier(finding)}** `{location}` ({rule}): {finding.get('message', '')}")
+        lines.append(
+            f"- **{finding_tier(finding)}** {_code_span(_flat(location))} "
+            f"({_untrusted(rule, 80)}): {_untrusted(finding.get('message', ''))}"
+        )
     if len(confirmed) > STATIC_FINDING_COMMENT_CAP:
         lines.append(f"- {len(confirmed) - STATIC_FINDING_COMMENT_CAP} additional confirmed finding(s) omitted")
     if hints:
@@ -67,13 +103,16 @@ def _static_analysis_section(diff: dict) -> list[str]:
         for finding in hints[:STATIC_HINT_COMMENT_CAP]:
             location = f"{finding.get('path', '?')}:{finding.get('line', '?')}"
             rule = finding.get("rule_id", finding.get("tool", "static analysis"))
-            lines.append(f"- `{location}` ({rule}): {finding.get('message', '')}")
+            lines.append(
+                f"- {_code_span(_flat(location))} ({_untrusted(rule, 80)}): "
+                f"{_untrusted(finding.get('message', ''))}"
+            )
         if len(hints) > STATIC_HINT_COMMENT_CAP:
             lines.append(f"- {len(hints) - STATIC_HINT_COMMENT_CAP} additional hint(s) omitted")
         lines.extend(["", "</details>"])
     skips = section.get("unexpected_tool_skips", [])
     for skip in skips[:20]:
-        lines.append(f"- ⚠️ Partial static-analysis coverage: {skip}")
+        lines.append(f"- ⚠️ Partial static-analysis coverage: {_untrusted(skip)}")
     if len(skips) > 20:
         lines.append(f"- {len(skips) - 20} additional coverage warning(s) omitted")
     lines.append("")
@@ -233,29 +272,35 @@ def format_diff_comment(diff: dict, file_overview: str = "", change_diagram: str
     body += _bullets(
         "Secrets",
         diff.get("secrets", {}),
-        lambda f: f"`{f.get('path')}:{f.get('line')}` ({f.get('pattern')})"
+        lambda f: f"{_code_span(_flat(_location(f)))} ({_untrusted(f.get('pattern'), 80)})"
         + _secret_suffix(f),
     )
     body += _bullets(
         "Secrets in git history",
         diff.get("history_secrets", {}),
-        lambda f: f"`{f.get('path')}` in {str(f.get('commit'))[:8]} ({f.get('pattern')})"
-        + _secret_suffix(f),
+        lambda f: f"{_code_span(_flat(f.get('path')))} in {_untrusted(str(f.get('commit'))[:8], 12)} "
+        f"({_untrusted(f.get('pattern'), 80)})" + _secret_suffix(f),
     )
     body += _bullets(
         "Dependency vulnerabilities",
         diff.get("vulnerabilities", {}),
         lambda f: (
-            f"{f.get('package')} {f.get('installed_version')} - "
-            f"{f.get('advisory_id')} ({f.get('ecosystem')})"
+            f"{_untrusted(f.get('package'), 120)} {_untrusted(f.get('installed_version'), 60)} - "
+            f"{_untrusted(f.get('advisory_id'), 60)} ({_untrusted(f.get('ecosystem'), 40)})"
         ),
     )
     body += _bullets(
         "Layer violations",
         diff.get("layer_violations", {}),
-        lambda f: f"`{f.get('from')}` -> `{f.get('to')}`: {f.get('reason')}",
+        lambda f: f"{_code_span(_flat(f.get('from')))} -> {_code_span(_flat(f.get('to')))}: "
+        f"{_untrusted(f.get('reason'))}",
     )
     body += _static_analysis_section(diff)
+    body += _bullets(
+        "Scan configuration changed",
+        {"new": [w for w in (diff.get("config_changes") or {}).get("new", []) if isinstance(w, str)][:20]},
+        lambda warning: _untrusted(warning),
+    )
 
     route_impact = diff.get("removed_route_callers")
     if isinstance(route_impact, dict):
@@ -281,7 +326,7 @@ def format_diff_comment(diff: dict, file_overview: str = "", change_diagram: str
             else:
                 body.append("- No exact literal callers in another detected service were found.")
         for reason in route_impact.get("tools_skipped", []):
-            body.append(f"- Caller matching was partial: {reason}")
+            body.append(f"- Caller matching was partial: {_untrusted(reason)}")
         body.append("")
 
     deltas = diff.get("aggregate_deltas", {})

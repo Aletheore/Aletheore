@@ -105,6 +105,19 @@ class FileTooLargeError(OSError):
     """A repository-controlled file exceeded its per-file read budget."""
 
 
+class SourceTooComplexError(OSError):
+    """A repository-controlled file nested or expanded past what an extractor can follow."""
+
+
+def _extract_module_bounded(*args, **kwargs):
+    # A hostile file (tens of thousands of nested brackets, say) can exhaust the interpreter's recursion limit or
+    # memory inside any one language extractor. That must cost the file, never the scan: report it as skipped.
+    try:
+        return _extract_module(*args, **kwargs)
+    except (RecursionError, MemoryError) as exc:
+        raise SourceTooComplexError(f"nesting or size exceeds analyzer limits ({type(exc).__name__})") from exc
+
+
 def _read_bytes_bounded(path: Path, limit: int = MAX_SOURCE_FILE_BYTES) -> bytes:
     """Read at most ``limit`` bytes, detecting growth during the read.
 
@@ -123,6 +136,8 @@ def _read_bytes_bounded(path: Path, limit: int = MAX_SOURCE_FILE_BYTES) -> bytes
 def _source_read_error_reason(exc: OSError) -> str:
     if isinstance(exc, FileTooLargeError):
         return "file exceeds size limit"
+    if isinstance(exc, SourceTooComplexError):
+        return f"file too complex to analyze: {exc}"
     return f"could not read file: {exc}"
 
 
@@ -5955,7 +5970,7 @@ def _parse_and_extract_one(
     so no java_source_roots/csharp_* state is threaded through here."""
     language_name, ts_language = LANGUAGE_BY_EXTENSION[path.suffix]
     source, tree = _read_and_parse(path, parser, ts_language)
-    return _extract_module(
+    return _extract_module_bounded(
         path,
         repo_path,
         tree,
@@ -7477,8 +7492,8 @@ def build_module_graph(
             unparseable.append({"path": rel_path, "reason": _source_read_error_reason(exc)})
             continue
 
-        modules.append(
-            _extract_module(
+        try:
+            module = _extract_module_bounded(
                 path,
                 repo_path,
                 tree,
@@ -7494,7 +7509,10 @@ def build_module_graph(
                 java_root_sizes=java_root_sizes,
                 csharp_index=csharp_index,
             )
-        )
+        except SourceTooComplexError as exc:
+            unparseable.append({"path": rel_path, "reason": _source_read_error_reason(exc)})
+            continue
+        modules.append(module)
 
     # Three independent gates, all must pass: the file-count threshold
     # (pool-creation cost isn't worth it below PARALLEL_PARSE_MIN_FILES),

@@ -514,6 +514,15 @@ def _compute_curated_diff(old: dict, new: dict, renamed_paths: dict[str, str] | 
         "unexpected_tool_skips": _unexpected_tool_skips(new_static_analysis_tool_skips),
     }
 
+    # .aletheore.json is read from the scanned tree, so a pull request can add suppressions (ignored paths,
+    # disabled checks). Warnings present in the new scan but not the old one are surfaced, never dropped.
+    old_config_warnings = {w for w in old.get("config_warnings") or [] if isinstance(w, str)}
+    added_config_warnings = [
+        w for w in new.get("config_warnings") or [] if isinstance(w, str) and w not in old_config_warnings
+    ]
+    if added_config_warnings:
+        result["config_changes"] = {"new": added_config_warnings}
+
     new_violations, resolved_violations = _new_and_resolved(
         old["architecture"]["layer_violations"]["violations"],
         new["architecture"]["layer_violations"]["violations"],
