@@ -5464,3 +5464,15 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   unscoped lookup and a genuine owner filter. The scanner suite passed (**13
   passed**); Ruff and `git diff --check` passed. Quoted field-name query keys
   are conservatively not used as proof of ownership.
+
+### Detect common Python archive extraction aliases (2026-12-23)
+
+- The decompression-bomb review hint recognized archive extraction only when
+  the receiver had an archive-like name, and missed the standard library's
+  `shutil.unpack_archive` API. It now recognizes `unpack_archive()` and
+  generic receiver names on Python's `extractall()`/`extract_all()` methods.
+- Added a fixture for an imported `unpack_archive` alias and a `ZipFile` held
+  in the common `zf` variable. Semgrep 1.177.0 reported both marked cases with
+  no rule errors; the full deterministic catalog fixture gate passed (**1
+  passed**). These remain LOW-confidence review hints because generic method
+  names do not establish archive type or attacker control.

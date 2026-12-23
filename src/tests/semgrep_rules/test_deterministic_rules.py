@@ -1171,6 +1171,7 @@ CASES = [
     ("unbounded-request-stream-read", "unbounded-stream-read/swift.swift"),
     ("python-unbounded-request-body-read", "unbounded-stream-read/python-request-body.py"),
     ("unbounded-archive-extraction", "decompression-bomb/python.py"),
+    ("unbounded-archive-extraction", "decompression-bomb/python-aliases.py"),
     ("unbounded-archive-extraction", "decompression-bomb/javascript.js"),
     ("unbounded-archive-extraction", "decompression-bomb/typescript.ts"),
     ("unbounded-archive-extraction", "decompression-bomb/go.go"),
