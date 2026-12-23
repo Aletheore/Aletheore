@@ -1,4 +1,7 @@
 import csv
+from pathlib import Path
+
+import pytest
 
 from aletheore.static_analysis.joern_crossfile_taint import (
     extract_csharp_request_sql_flows,
@@ -729,3 +732,10 @@ def test_java_cpg_extracts_runtime_exec_but_ignores_unrelated_exec(tmp_path):
         assert path["source"]["file"] == "Controller.java"
         assert path["sink"]["file"] == "Commands.java"
 
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["forward", "reverse"])
+def test_extraction_does_not_depend_on_directory_order(tmp_path, monkeypatch, reverse):
+    listed = Path.rglob
+    monkeypatch.setattr(Path, "rglob", lambda self, pattern: iter(sorted(listed(self, pattern), reverse=reverse)))
+    test_csharp_cpg_extracts_request_to_process_start_arguments_across_files(tmp_path)
