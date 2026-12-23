@@ -66,6 +66,11 @@ _REDIRECT_PARAMETER_NAMES = {
     "callback", "continue", "destination", "next", "next_url", "redirect",
     "redirect_to", "redirect_uri", "return", "return_to", "return_url", "url",
 }
+_DAST_RULE_CWES = {
+    "authorization-boundary-violation": ["CWE-862"],
+    "cors-reflected-origin-credentials": ["CWE-942"],
+    "external-open-redirect": ["CWE-601"],
+}
 
 
 AGENT_ALLOWED_HOSTS_ENV = "ALETHEORE_DAST_ALLOWED_HOSTS"
@@ -144,6 +149,9 @@ def _finding(
     }
     if parameter is not None:
         finding["parameter"] = parameter
+    cwe = _DAST_RULE_CWES.get(rule_id)
+    if cwe:
+        finding["cwe"] = list(cwe)
     return finding
 
 
@@ -400,7 +408,18 @@ def _endpoint_url(endpoint: dict, base_url: str) -> tuple[str | None, str | None
 
 def _public_endpoint(endpoint: dict) -> dict:
     """Remove crawl-only parameter values before results are serialized."""
-    return {key: value for key, value in endpoint.items() if key != "query_value_hints"}
+    public = {key: value for key, value in endpoint.items() if key != "query_value_hints"}
+    # Route inventories normally keep query names separate from paths. Still,
+    # callers can provide arbitrary endpoint dictionaries; don't let an
+    # accidentally embedded query string turn a report into a value store.
+    path = public.get("path")
+    if isinstance(path, str) and "?" in path:
+        route, query = path.split("?", 1)
+        names = list(dict.fromkeys(
+            name for name, _value in urllib.parse.parse_qsl(query, keep_blank_values=True)
+        ))
+        public["path"] = route + ("?" + urllib.parse.urlencode([(name, "[redacted]") for name in names]) if names else "")
+    return public
 
 
 def _query_url(url: str, endpoint: dict, updates: dict[str, str] | None = None) -> str:
@@ -418,6 +437,18 @@ def _query_url(url: str, endpoint: dict, updates: dict[str, str] | None = None) 
             values = [(old_name, old_value) for old_name, old_value in values if old_name != name]
             values.append((name, value))
     return urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, urllib.parse.urlencode(values), ""))
+
+
+def _validated_timeout(timeout: float) -> float:
+    """Keep direct API and MCP callers within the CLI's finite request budget."""
+    if (
+        isinstance(timeout, bool)
+        or not isinstance(timeout, (int, float))
+        or not math.isfinite(timeout)
+        or not 0 < timeout <= MAX_DAST_TIMEOUT_SECONDS
+    ):
+        raise ValueError(f"timeout must be greater than zero and at most {MAX_DAST_TIMEOUT_SECONDS:g} seconds")
+    return float(timeout)
 
 
 def _transport_error_label(exc: BaseException) -> str:
@@ -598,6 +629,7 @@ def discover_web_routes(
     _include_query_value_hints: bool = False,
 ) -> dict:
     """Discover same-origin links, GET forms, and opt-in POST form routes."""
+    timeout = _validated_timeout(timeout)
     _require_http_scheme(base_url)
     parts_base = urllib.parse.urlsplit(base_url)
     if not parts_base.hostname:
@@ -612,7 +644,6 @@ def discover_web_routes(
         raise ValueError(f"max_pages must be between 1 and {MAX_DAST_CRAWL_PAGES}")
     if not 0 <= max_depth <= MAX_DAST_CRAWL_DEPTH:
         raise ValueError(f"max_depth must be between 0 and {MAX_DAST_CRAWL_DEPTH}")
-    timeout = _validate_dast_timeout(timeout)
     root = parts_base
     root_origin = _origin(root)
     base_path = root.path.rstrip("/")
@@ -1306,6 +1337,7 @@ def run_dast(
     access_rules: dict[str, list[str]] | None = None,
 ) -> dict:
     """Run bounded checks; body probes require explicit opt-in and caller-provided payloads."""
+    timeout = _validated_timeout(timeout)
     _require_http_scheme(base_url)
     parsed_base = urllib.parse.urlsplit(base_url)
     if not parsed_base.hostname:
@@ -1318,7 +1350,6 @@ def run_dast(
         raise ValueError("base_url must be a root URL without a query string or fragment")
     if render_javascript and not crawl:
         raise ValueError("JavaScript rendering requires crawl=True")
-    timeout = _validate_dast_timeout(timeout)
     if bool(request_bodies) != allow_write_methods:
         raise ValueError("request body probes require both allow_write_methods=True and a nonempty request_bodies map")
     normalized_bodies = {}
@@ -1529,7 +1560,9 @@ def load_openapi_endpoints(spec_path: Path, *, include_write_methods: bool = Fal
     if spec_path.stat().st_size > MAX_OPENAPI_BYTES:
         raise ValueError(f"OpenAPI spec exceeds the {MAX_OPENAPI_BYTES}-byte size limit")
     try:
-        document = yaml.safe_load(spec_path.read_text(encoding="utf-8"))
+        from aletheore import safe_yaml
+
+        document = safe_yaml.safe_load(spec_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, yaml.YAMLError) as exc:
         raise ValueError(f"could not read OpenAPI spec: {exc}") from exc
     if not isinstance(document, dict):
@@ -1773,12 +1806,16 @@ def dast_to_sarif(result: dict) -> dict:
             "id": rule_id,
             "name": rule_id.rsplit("/", 1)[-1],
             "shortDescription": {"text": f"Dynamic security check: {rule_id}"},
-            "properties": {"tags": ["security", "dynamic-analysis"]},
+            "properties": {
+                "tags": ["security", "dynamic-analysis"],
+                **({"cwe": _DAST_RULE_CWES[rule_id]} if rule_id in _DAST_RULE_CWES else {}),
+            },
         }
         for rule_id in rule_ids
     ]
     sarif_results = []
     for finding in findings:
+        cwe = finding.get("cwe") or _DAST_RULE_CWES.get(finding.get("rule_id"))
         finding_result = {
             "ruleId": finding.get("rule_id", "aletheore/dast"),
             "level": severity_level.get(finding.get("severity"), "note"),
@@ -1788,6 +1825,9 @@ def dast_to_sarif(result: dict) -> dict:
                 "path": finding.get("path"),
                 "parameter": finding.get("parameter"),
                 "evidence": finding.get("evidence"),
+                "hint": finding.get("hint", False),
+                "evidenceType": finding.get("evidence_type"),
+                **({"cwe": cwe} if cwe else {}),
             },
         }
         file_path = finding.get("file")
