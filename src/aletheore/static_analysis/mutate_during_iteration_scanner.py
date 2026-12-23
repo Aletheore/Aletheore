@@ -180,7 +180,12 @@ def check_mutate_during_iteration(repo_path: Path) -> dict:
     per_file = cached_per_file(
         repo,
         "static_mutate_during_iteration",
-        code_version(__file__, parses=True),
+        code_version(
+            __file__,
+            str(Path(__file__).parents[1] / "safe_io.py"),
+            str(Path(__file__).parents[1] / "scanner" / "graph.py"),
+            parses=True,
+        ),
         jobs,
         analyze_many,
     )
