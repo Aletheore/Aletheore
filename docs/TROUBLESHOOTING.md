@@ -352,3 +352,63 @@ model than the one available for the query. Even when two models both output
 
 **Fix:** rebuild the index with `aletheore index ./my-project` so stored
 vectors and query vectors come from the same embedder, then rerun the query.
+
+## Code graph index errors
+
+`aletheore explain`, `aletheore path`, `aletheore neighbors`, and the
+`aletheore_explain` MCP tool read the SQLite code graph index written by
+`aletheore scan` at `.aletheore/graph.db`.
+
+### Missing, unreadable, or incompatible code graph index
+
+**Example messages:**
+
+```text
+error: no code graph index; run 'aletheore scan' first
+error: the code graph index was written by a different version; run 'aletheore scan' first
+error: the code graph index cannot be read (DatabaseError); run 'aletheore scan' first
+```
+
+**Why:** `.aletheore/graph.db` does not exist yet, has no metadata yet, was
+written by another schema version after an Aletheore upgrade, or could not be
+opened in read-only mode.
+
+**Fix:** run `aletheore scan ./my-project` (or `aletheore scan` from inside the
+project directory) to build or refresh `.aletheore/graph.db`.
+
+### Stale code graph index warning
+
+**Example messages** (reason varies):
+
+```text
+warning: the code graph index may be stale (the repository is at a different commit than the one that was scanned); run 'aletheore scan'
+warning: the code graph index may be stale (files changed in the working tree since the scan); run 'aletheore scan'
+warning: the code graph index may be stale (the index is older than the last scan); run 'aletheore scan'
+```
+
+**Why:** the command still returns results from the stored graph, but the
+repository's `HEAD` commit changed, tracked files changed in the working tree
+since a clean scan, or `.aletheore/air.json` was rebuilt more than two minutes
+after `.aletheore/graph.db`.
+
+**Fix:** rerun `aletheore scan` so symbol definitions and call edges match the
+current files.
+
+### Unknown or ambiguous symbol selector
+
+**Example messages:**
+
+```text
+error: no symbol matches 'process_orders'; did you mean process_order?
+error: 'run' names 2 definitions; pick one by its full id (FILE:NAME can still be ambiguous):
+  src/a.py::run  (function, src/a.py:1)
+  src/b.py::run  (function, src/b.py:10)
+```
+
+**Why:** the selector did not match any indexed symbol, or matched multiple
+definitions across files or within the same file (for example nested functions
+or overloads).
+
+**Fix:** pass one of the listed full symbol IDs (`path::Qualified.name`), or
+narrow an ambiguous name with `FILE:NAME` or `Class.method` (note that `FILE:NAME`
+can still match multiple definitions inside the same file).
