@@ -5372,6 +5372,50 @@ def test_php_graph_xss_is_integrated_into_route_dataflow(tmp_path):
     assert evidence["dataflow_paths"][0]["category"] == "request-input-to-xss"
 
 
+@pytest.mark.parametrize("sink,expected_cwe", [
+    ('error_log($value)', "CWE-117"),
+    ('$logger->info($value)', "CWE-117"),
+    ('header("X-User: " . $value)', "CWE-113"),
+])
+def test_php_native_header_log_flow_is_mapped_to_cli_dataflow(tmp_path, sink, expected_cwe):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($value) { Emitter::send($value); } }\n',
+        'class Emitter { public static function send($value) { ' + sink + '; } }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.php", "handler": "Controller::handler", "path": "/emit/{value}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["php"]))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "php-graph-cross-file-header-log-injection"
+    assert finding["cwe"] == [expected_cwe]
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-header-log-injection"
+
+
+@pytest.mark.parametrize("sink", [
+    'error_log(str_replace(["\\r", "\\n"], "", $value))',
+    'header(str_replace(["\\r", "\\n"], "", "X-User: " . $value))',
+    'header("Location: /fixed")',
+    '$cache->info($value)',
+])
+def test_php_native_header_log_flow_keeps_sanitized_or_unrelated_calls_quiet(tmp_path, sink):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($value) { Emitter::send($value); } }\n',
+        'class Emitter { public static function send($value) { ' + sink + '; } }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.php", "handler": "Controller::handler", "path": "/emit/{value}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["php"]))
+
+    assert evidence["findings"] == []
+
+
 def test_php_graph_follows_request_input_to_cross_file_open_redirect(tmp_path):
     repo = _php_repo(
         tmp_path,
@@ -8940,4 +8984,5 @@ def test_c_cpp_graph_memory_use_after_free_is_mapped_into_cli_dataflow(tmp_path)
 
     assert evidence["findings"][0]["rule_id"] == "c-cpp-graph-use-after-free"
     assert evidence["dataflow_paths"][0]["category"] == "use-after-free"
+
 

@@ -5818,3 +5818,4 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 - `tests/semgrep_rules/test_deterministic_rules.py` passes (**13 tests**).
 - The native Ruby graph follows route request input through resolved cross-file calls to response-header assignments and recognized logger methods, as well as `<<` writes inside `stream :keep_open` and `connections.each`. Positive/control tests verify `logger.render` and ordinary collection appends stay quiet. Whole-value `delete`, `gsub`, and `tr` CR/LF removal is recognized; a mixed expression with an additional unsanitized request value remains a candidate. The orchestrator integration test confirms a route-reachable candidate receives the existing MEDIUM-confidence promotion. **29 Ruby graph-taint tests pass.** These are still candidates, not proven exploits, and branch-sensitive sanitizer proof remains open. Native coverage for these sink classes in the other 12 languages remains open.
 
+

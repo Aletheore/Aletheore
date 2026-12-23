@@ -1322,6 +1322,7 @@ runtime_models:
     laravel: ['\b(?:request|req)\s*->\s*(?:input|query|all|get)\b']
     path-sanitizers: [basename]
     html-sanitizers: [htmlspecialchars, htmlentities]
+    header-log-sanitizers: [str_replace]
   ruby:
     common: ['\bparams\b', '\brequest\s*\.\s*(?:params|query_parameters|request_parameters)\b', '\b(?:request|req)\s*\.\s*(?:GET|POST)\b']
     rails: ['\bparams\b', '\brequest\s*\.\s*(?:query_parameters|request_parameters)\b']
@@ -1358,4 +1359,5 @@ runtime_models:
     sql-output-sanitizers: [mysql_real_escape_string]
     path-sanitizers: [filename, basename]
     html-sanitizers: [xmlEncodeSpecialChars]
+
 

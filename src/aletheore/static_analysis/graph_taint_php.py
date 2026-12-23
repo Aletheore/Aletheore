@@ -29,7 +29,7 @@ from aletheore.static_analysis.graph_taint_flow import (
     Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx,
 )
 from aletheore.static_analysis.graph_taint_models import (
-    is_framework_handler_parameter_source, is_html_sanitizer, is_path_sanitizer, request_source_text,
+    is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer, is_path_sanitizer, request_source_text,
 )
 
 _PHP_FUNCTIONS = {"function_definition", "method_declaration"}
@@ -325,6 +325,68 @@ def _php_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
     if not (_php_is_source(query, function.source) or _php_contains(query, function.source, tainted)):
         return False
     return any(node.type in {"string", "encapsed_string", "string_content"} and _SQL_LITERAL.search(_text(function.source, node)) for node in _walk(query))
+
+
+def _php_header_log_sanitized(node, source: bytes) -> bool:
+    current = node
+    while current.type == "argument" and current.named_children:
+        current = current.named_children[0]
+    if current.type != "function_call_expression" or _php_call_name(current, source).casefold() != "str_replace":
+        return False
+    if not is_header_log_sanitizer("php", "str_replace"):
+        return False
+    args = _php_arguments(current)
+    if len(args) != 3 or _text(source, args[1]).strip() not in {'""', "''"}:
+        return False
+    patterns = args[0]
+    literals = []
+    for item in _walk(patterns):
+        if item.type != "encapsed_string":
+            continue
+        raw = _text(source, item)
+        # PHP single-quoted strings do not interpret CR/LF escapes.
+        if len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"':
+            body = raw[1:-1]
+            if body == r"\r":
+                literals.append("\r")
+            elif body == r"\n":
+                literals.append("\n")
+    return set(literals) == {"\r", "\n"} and len(literals) == 2
+
+
+def _php_header_log_sink(function: _Function, call, tainted: set[str]) -> str | None:
+    name = _php_call_name(call, function.source).casefold()
+    args = _php_arguments(call)
+    if not args:
+        return None
+    if name == "header":
+        value = args[0]
+        if re.search(r"\bLocation\s*:", _text(function.source, value), re.IGNORECASE):
+            return None
+        kind = "header"
+    elif name == "error_log":
+        value, kind = args[0], "log"
+    elif call.type in {"member_call_expression", "nullsafe_member_call_expression"} and name in {
+        "debug", "info", "notice", "warning", "error", "critical", "alert", "emergency", "log",
+    }:
+        receiver = _text(function.source, call.child_by_field_name("object")).casefold()
+        if not re.search(r"(?:^|\$)(?:logger|logging|log)(?:$|->|\.)", receiver):
+            return None
+        # PSR-3 log($level, $message, $context) does not log the level as content.
+        values = args[1:2] if name == "log" and len(args) > 1 else args[:1]
+        if any(
+            not _php_header_log_sanitized(value, function.source)
+            and (_php_is_source(value, function.source) or _php_contains(value, function.source, tainted))
+            for value in values
+        ):
+            return "log"
+        return None
+    else:
+        return None
+    return kind if (
+        not _php_header_log_sanitized(value, function.source)
+        and (_php_is_source(value, function.source) or _php_contains(value, function.source, tainted))
+    ) else None
 
 
 # -- return-value and alias flow adapter ---------------------------------------
@@ -628,7 +690,8 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
                         path_flow = _php_is_path_sink(current, sink, path_tainted)
                     with use_fx(fx["html"]):
                         xss_flow = _php_is_xss_sink(current, sink, html_tainted)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow:
+                    header_log_flow = _php_header_log_sink(current, sink, tainted)
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not header_log_flow:
                         continue
                     line = sink.start_point[0] + 1
                     rule_id = (
@@ -637,6 +700,7 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
                         "php-graph-cross-file-path-traversal" if path_flow else
                         "php-graph-cross-file-reflected-xss" if xss_flow else
                         "php-graph-cross-file-open-redirect" if redirect_flow else
+                        "php-graph-cross-file-header-log-injection" if header_log_flow else
                         "php-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, line, root.path, source_line, rule_id)
@@ -653,9 +717,10 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
                             if path_flow else "Request input may reach unsafe HTML output through a resolved cross-file call path"
                             if xss_flow else "Request input may reach an HTTP redirect destination through a resolved cross-file call path"
                             if redirect_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                            if not header_log_flow else "Request input may reach an HTTP response header or log message through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-89"],
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "message": (
@@ -665,6 +730,7 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
                             if path_flow else "Request-derived PHP input reaches raw HTML output through Aletheore's resolved cross-file call graph; escape it with htmlspecialchars or htmlentities."
                             if xss_flow else "Request-derived PHP input reaches an HTTP redirect destination through Aletheore's resolved cross-file call graph; accept only local paths or validate against an explicit origin allowlist."
                             if redirect_flow else "Request-derived PHP input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
+                            if not header_log_flow else "Request-derived PHP input reaches an HTTP header or log message through Aletheore's resolved cross-file call graph; remove both carriage returns and line feeds before emitting it."
                         ),
                         "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
                     })
@@ -688,3 +754,4 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
             skipped.append({"reason": f"PHP graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
             break
     return findings, skipped
+

@@ -6,6 +6,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 ## Unreleased
 
 - Added: Aletheore's native Java graph taint follows route input across resolved cross-file calls into logger methods and response headers. Chained literal replacements that remove both CR and LF stay quiet, and findings map to `request-input-to-header-log-injection` with CWE-117 or CWE-113.
+- Added: Aletheore's native PHP graph taint follows route input across resolved calls into `error_log`, recognized logger methods, and non-redirect `header` values. Literal `str_replace` calls that remove both CR and LF stay quiet; findings map to the CLI header/log category with CWE-117 or CWE-113.
 - Added: Aletheore's native C# graph taint follows mapped request input across resolved calls into `ILogger` methods and ASP.NET response-header writes. It treats `logger.Log`'s level argument as metadata and proves a complete literal `Replace` chain removes both CR and LF; route-reachable paths use the CLI header/log category.
 
 - Added: Aletheore's native Go graph taint follows request input across resolved cross-file calls into standard and named logger methods and `http.ResponseWriter` header writes. It proves chained literal `strings.ReplaceAll` calls remove both CR and LF and maps route-reachable results to the CLI's header/log dataflow category.
@@ -2623,4 +2624,5 @@ symbols, all functions, with the `Flask` class itself invisible.
   scan`/`audit`/`query`/`diff`, an MCP server (13 tools), and a local live dashboard.
 - Added: Recognize Apache HttpClient 4.x/5.x `execute(new HttpGet(...))` style calls when the client type, request type, verb, and path are statically identifiable. Dynamic request destinations remain unresolved.
 - Added: low-confidence cache-growth review hints for cache-like storage across all 13 supported languages, with bounded-cache controls in the deterministic fixture suite.
+
 

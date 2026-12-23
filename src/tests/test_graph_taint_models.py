@@ -166,6 +166,7 @@ def test_header_log_sanitizer_methods_are_shared_and_language_scoped():
     assert is_header_log_sanitizer("javascript", "replaceAll")
     assert is_header_log_sanitizer("go", "strings.ReplaceAll")
     assert is_header_log_sanitizer("csharp", "Replace")
+    assert is_header_log_sanitizer("php", "str_replace")
     assert is_header_log_sanitizer("ruby", "delete")
     assert is_header_log_sanitizer("ruby", "String.gsub")
     assert is_header_log_sanitizer("ruby", "tr")
@@ -202,4 +203,5 @@ def test_html_sanitizer_model_is_exact_and_language_scoped():
 @pytest.mark.parametrize("name", ["is_relative_to", "commonpath"])
 def test_shared_python_path_containment_guard_models(name):
     assert is_path_containment_guard("python", name)
+
 
