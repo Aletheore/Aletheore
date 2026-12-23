@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import ast as python_ast
 import re
-import ast as python_ast
 from dataclasses import dataclass
 from pathlib import Path
 
