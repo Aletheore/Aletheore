@@ -5836,7 +5836,7 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   category `external-input-to-log-injection`.
 - C and C++ positives, a non-log output control, and CLI dataflow mapping are
   covered by graph-taint tests. The matching graph-taint and orchestrator suites
-  passed (**805 tests**, including sanitizer-model regressions).
+  passed (**809 tests**, including sanitizer-model and all modeled logger sink regressions).
 - C `strcspn(value, "\\r\\n")` truncation is accepted only when the resulting
   indexed write stores NUL unconditionally and remains the latest write to
   that value before the sink. Conditional-only truncation and later raw writes
