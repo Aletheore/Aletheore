@@ -34,6 +34,7 @@ _GO_WRITE_CALL = re.compile(
     r"\b(?:os|ioutil|fs)\s*\.\s*(?P<method>Create|OpenFile|WriteFile)\s*\(\s*"
     r"(?P<path>[A-Za-z_]\w*)\b(?P<args>[^;\n]*)"
 )
+_NATIVE_ARCHIVE_TOOL = "aletheore_archive_slip"
 _JAVA_MEMBER_PATH = re.compile(
     r"\b(?:File|Path)\s+(?P<path>[A-Za-z_]\w*)\s*=\s*"
     r"(?:new\s+File|Paths\s*\.\s*get|Path\s*\.\s*of)\s*\(\s*"
@@ -146,6 +147,39 @@ def _writes_path(node: ast.AST, path_names: set[str], member: str) -> bool:
     return False
 
 
+def _write_line(node: ast.AST, path_names: set[str], member: str) -> int | None:
+    calls = sorted(
+        (item for item in ast.walk(node) if isinstance(item, ast.Call)),
+        key=lambda item: (item.lineno, item.col_offset),
+    )
+    for item in calls:
+        function = item.func
+        if isinstance(function, ast.Attribute) and function.attr in _WRITE_METHODS:
+            if isinstance(function.value, ast.Name) and function.value.id in path_names:
+                return item.lineno
+        if isinstance(function, ast.Attribute) and function.attr == "open":
+            path_argument = function.value
+        elif _call_name(item) == "open" and item.args:
+            path_argument = item.args[0]
+        else:
+            continue
+        if isinstance(path_argument, ast.Name) and path_argument.id in path_names:
+            mode_node = item.args[1] if len(item.args) > 1 else next(
+                (keyword.value for keyword in item.keywords if keyword.arg == "mode"), None,
+            )
+            mode = mode_node.value if isinstance(mode_node, ast.Constant) else "r"
+            if mode in _WRITE_MODES:
+                return item.lineno
+        elif not isinstance(function, ast.Attribute) and item.args and _member_value(item.args[0], member):
+            mode_node = item.args[1] if len(item.args) > 1 else next(
+                (keyword.value for keyword in item.keywords if keyword.arg == "mode"), None,
+            )
+            mode = mode_node.value if isinstance(mode_node, ast.Constant) else "r"
+            if mode in _WRITE_MODES:
+                return item.lineno
+    return None
+
+
 def _contained_before_write(
     loop: ast.For, path_names: set[str], root_names: set[str], canonical_paths: set[str],
 ) -> bool:
@@ -221,8 +255,11 @@ def _analyze_file(path: Path, relative: str) -> tuple[list[dict], str | None]:
             continue
         if _contained_before_write(loop, path_names, roots, canonical_paths):
             continue
-        line = min(line for line, _root_names in paths.values())
+        line = _write_line(loop, path_names, member)
+        if line is None:
+            continue
         findings.append({
+            "tool": _NATIVE_ARCHIVE_TOOL,
             "rule_id": "python-archive-member-path-traversal",
             "rule_name": "Archive member path may escape its extraction directory",
             "severity": "info",
@@ -333,15 +370,17 @@ def _analyze_javascript_file(path: Path, relative: str) -> tuple[list[dict], str
             if not re.search(rf"\b{re.escape(member)}\b", args):
                 continue
             # A member-derived path must be the path consumed by a write API.
-            if not any(match.group("path") == target for match in _JS_WRITE_CALL.finditer(body)):
+            write = next((match for match in _JS_WRITE_CALL.finditer(body) if match.group("path") == target), None)
+            if write is None:
                 continue
             call = re.search(r"\b(?:path|paths)\s*\.\s*(?:join|resolve)\s*\(\s*([A-Za-z_$][\w$]*)\s*,", assignment.group(0))
             root_name = call.group(1) if call is not None else ""
             resolved = assignment.group("module") == "path" and re.search(r"\bresolve\b", assignment.group(0))
             if resolved and root_name and _js_contained(body, target, root_name):
                 continue
-            absolute_line = source[:body_node.start_byte + assignment.start()].count(b"\n") + 1
+            absolute_line = source[:body_node.start_byte + write.start()].count(b"\n") + 1
             findings.append({
+                "tool": _NATIVE_ARCHIVE_TOOL,
                 "rule_id": "javascript-archive-member-path-traversal",
                 "rule_name": "Archive member path may escape its extraction directory",
                 "severity": "info",
@@ -437,8 +476,9 @@ def _analyze_go_file(path: Path, relative: str) -> tuple[list[dict], str | None]
                 continue
             if _go_contained(body, target, root):
                 continue
-            line = source[:body_node.start_byte + assignment.start()].count(b"\n") + 1
+            line = source[:body_node.start_byte + write.start()].count(b"\n") + 1
             findings.append({
+                "tool": _NATIVE_ARCHIVE_TOOL,
                 "rule_id": "go-archive-member-path-traversal",
                 "rule_name": "Archive member path may escape its extraction directory",
                 "severity": "info",
@@ -509,8 +549,12 @@ def _analyze_java_file(path: Path, relative: str) -> tuple[list[dict], str | Non
                 continue
             if _java_contained(body, target, root):
                 continue
-            line = source[:body_node.start_byte].count(b"\n") + 1 + body[:assignment.start()].count("\n")
+            write = next((match for match in _JAVA_WRITE_CALL.finditer(body) if match.group("path") == target), None)
+            if write is None:
+                continue
+            line = source[:body_node.start_byte].count(b"\n") + 1 + body[:write.start()].count("\n")
             findings.append({
+                "tool": _NATIVE_ARCHIVE_TOOL,
                 "rule_id": "java-archive-member-path-traversal",
                 "rule_name": "Archive member path may escape its extraction directory",
                 "severity": "info",
