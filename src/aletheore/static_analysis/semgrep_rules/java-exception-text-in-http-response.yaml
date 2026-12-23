@@ -21,3 +21,6 @@ rules:
           - pattern: $RESPONSE.getWriter().append($DATA)
           - pattern: $RESPONSE.getWriter().format(..., $DATA, ...)
           - pattern: new ResponseEntity<>($DATA, ...)
+          - pattern: ResponseEntity.status(...).body($DATA)
+          - pattern: $RESPONSE.status(...).body($DATA)
+          - pattern: $RESPONSE.status(...).entity($DATA)

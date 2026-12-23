@@ -5497,3 +5497,14 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   fixed-message `PlainTextResponse` control. Full deterministic catalog
   verification is running; the rule remains a LOW-confidence hint because
   framework and response-wrapper coverage is not exhaustive.
+
+### Cover Spring ResponseEntity exception leak chains (2026-12-23)
+
+- The Java CWE-209 sink model now recognizes Spring's
+  `ResponseEntity.status(...).body(...)` pattern, plus status/body and
+  status/entity response builder chains. This covers common framework response
+  paths that did not use `HttpServletResponse.getWriter()` or the constructor
+  form.
+- Added a Spring-style leaked `getMessage()` case and a fixed public-message
+  control. Full deterministic catalog verification follows; confidence remains
+  LOW because this is syntax-level sink coverage.
