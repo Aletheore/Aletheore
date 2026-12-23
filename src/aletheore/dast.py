@@ -437,6 +437,64 @@ def _transport_error_label(exc: BaseException) -> str:
     return type(reason).__name__
 
 
+def _weak_script_csp(policies: list[str]) -> list[str]:
+    """Return risky script capabilities allowed by every enforcing CSP header."""
+    if not policies:
+        return ["no effective script directive"]
+
+    allowed_by_policy: list[set[str]] = []
+    has_script_policy = []
+    for policy in policies:
+        directives: dict[str, list[str]] = {}
+        for item in policy.split(";"):
+            parts = item.strip().split()
+            if parts:
+                # CSP ignores duplicate directives after the first occurrence.
+                directives.setdefault(parts[0].lower(), [part.lower() for part in parts[1:]])
+        has_script_policy.append(any(
+            name in directives for name in ("script-src-elem", "script-src", "default-src")
+        ))
+        issues: set[str] = set()
+        script_sources = next(
+            (directives[name] for name in ("script-src-elem", "script-src", "default-src") if name in directives),
+            None,
+        )
+        eval_sources = next(
+            (directives[name] for name in ("script-src", "default-src") if name in directives),
+            None,
+        )
+        attr_sources = next(
+            (directives[name] for name in ("script-src-attr", "script-src", "default-src") if name in directives),
+            None,
+        )
+        if script_sources is None or any(
+            source == "*" or re.fullmatch(r"[a-z][a-z0-9+.-]*:", source)
+            for source in script_sources
+        ):
+            issues.add("wildcard script source")
+        if eval_sources is None or "'unsafe-eval'" in eval_sources:
+            issues.add("unsafe-eval")
+        if attr_sources is None:
+            issues.add("unsafe-inline")
+        if script_sources is not None:
+            nonce_or_hash = any(
+                re.fullmatch(r"'(?:nonce-[^']+|sha(?:256|384|512)-[^']+)'", source)
+                for source in script_sources
+            )
+            if "'unsafe-inline'" in script_sources and not nonce_or_hash:
+                issues.add("unsafe-inline")
+        # A nonce or hash cannot authorize an inline event-handler attribute.
+        if attr_sources is not None and "'unsafe-inline'" in attr_sources:
+            issues.add("unsafe-inline")
+        allowed_by_policy.append(issues)
+
+    risks = set.intersection(*allowed_by_policy)
+    if not any(has_script_policy):
+        risks.add("no effective script directive")
+    order = ("no effective script directive", "unsafe-eval", "unsafe-inline", "wildcard script source")
+    return [issue for issue in order if issue in risks]
+
+
 def _resolve_openapi_object(document: dict, value, *, max_depth: int = 16):
     """Resolve bounded local JSON pointers only; remote references are ignored."""
     current_value = value
@@ -815,8 +873,17 @@ def _inspect(endpoint: dict, base_url: str, timeout: float, request_headers: dic
     is_html = "text/html" in content_type or "application/xhtml+xml" in content_type
     if parsed.scheme == "https" and "strict-transport-security" not in lower_headers:
         findings.append(_finding("missing-hsts", "minor", "HTTPS response does not set Strict-Transport-Security.", endpoint, "header absent"))
-    if is_html and "content-security-policy" not in lower_headers:
-        findings.append(_finding("missing-csp", "minor", "Response does not set Content-Security-Policy.", endpoint, "header absent"))
+    if is_html:
+        csp_policies = headers.get_all("Content-Security-Policy", []) or []
+        if "content-security-policy" not in lower_headers:
+            findings.append(_finding("missing-csp", "minor", "Response does not set Content-Security-Policy.", endpoint, "header absent"))
+        weak_csp = _weak_script_csp(csp_policies)
+        if weak_csp:
+            findings.append(_finding(
+                "weak-script-csp", "minor",
+                f"Content-Security-Policy permits risky script behavior: {', '.join(weak_csp)}.",
+                endpoint, ", ".join(weak_csp),
+            ))
     if is_html and "x-content-type-options" not in lower_headers:
         findings.append(_finding("missing-nosniff", "minor", "Response does not set X-Content-Type-Options.", endpoint, "header absent"))
     if is_html and "x-frame-options" not in lower_headers and "frame-ancestors" not in lower_headers.get("content-security-policy", "").lower():
