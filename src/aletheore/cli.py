@@ -2417,7 +2417,7 @@ def _mcp_install(path: str, targets: list[str], yes: bool = False, dry_run: bool
         elif not (
             (target in _GLOBAL_MCP_CLIENTS and not targets and _GLOBAL_MCP_CLIENTS[target][1]() is None)
             or (
-                target in ("zed", "kilo-code")
+                target in ("zed", "kilo-code", "gemini-cli")
                 and not targets
                 and message.startswith((
                     "skipped (existing file has comments",

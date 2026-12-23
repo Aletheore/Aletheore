@@ -7,11 +7,13 @@ import { test } from 'node:test';
 import { encode } from '@toon-format/toon';
 import {
   decodeToolText,
+  isNoIndexToolError,
   isNoScanToolError,
   McpClientLike,
   McpClientPool,
   McpToolError,
   McpTransportError,
+  NO_INDEX_ERROR_CODE,
   NO_SCAN_ERROR_CODE,
   parseToolError,
 } from '../src/mcp';
@@ -237,4 +239,17 @@ test('no-scan detection uses the server error code and ignores unrelated scan/ev
 
   const transport = new McpTransportError('no evidence found at /repo/.aletheore/air.json');
   assert.equal(isNoScanToolError(transport), false);
+});
+
+test('no-index detection uses the server error code and ignores transport errors', () => {
+  const structured = parseToolError(
+    encode({ result: { error: "no code graph index; ask the user/operator to run 'aletheore scan /repo'", code: NO_INDEX_ERROR_CODE } }),
+    'fallback',
+  );
+  assert.equal(structured.code, NO_INDEX_ERROR_CODE);
+  assert.equal(isNoIndexToolError(structured), true);
+  assert.equal(isNoScanToolError(structured), false);
+
+  assert.equal(isNoIndexToolError(new McpToolError('other error', NO_SCAN_ERROR_CODE)), false);
+  assert.equal(isNoIndexToolError(new McpTransportError('no code graph index')), false);
 });

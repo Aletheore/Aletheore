@@ -20,6 +20,7 @@ const calls = {
   commands: {} as Record<string, () => Promise<void>>,
   output: [] as string[], information: [] as string[], errors: [] as string[],
   cli: [] as Array<{ args: string[]; cwd: string }>,
+  mcp: [] as Array<{ name: string; args: Record<string, unknown> }>,
 };
 
 const folder = { uri: { fsPath: "/repo", scheme: "file" }, name: "repo", index: 0 };
@@ -100,6 +101,14 @@ const cliStub = {
   runText: async (): Promise<string> => "",
 };
 
+const realMcp = require("../src/mcp") as typeof import("../src/mcp");
+const mcpStub = {
+  callTool: async <T>(name: string, args: Record<string, unknown>): Promise<T> => {
+    calls.mcp.push({ name, args });
+    return {} as T;
+  },
+};
+
 const nodeModule = require("node:module") as {
   _load: (request: string, parent: unknown, isMain: boolean) => unknown;
 };
@@ -110,6 +119,21 @@ nodeModule._load = function (request: string, parent: unknown, isMain: boolean):
   }
   if (request === "./cli") {
     return cliStub;
+  }
+  if (request === "./mcp") {
+    return {
+      ...realMcp,
+      McpClient: class FakeMcpClient {
+        alive = true;
+        async start(): Promise<void> {}
+        dispose(): void {
+          this.alive = false;
+        }
+        async callTool<T>(name: string, args: Record<string, unknown>): Promise<T> {
+          return mcpStub.callTool<T>(name, args);
+        }
+      },
+    };
   }
   return originalLoad.call(this, request, parent, isMain);
 };
@@ -126,6 +150,7 @@ function start(): void {
   calls.information.length = 0;
   calls.errors.length = 0;
   calls.cli.length = 0;
+  calls.mcp.length = 0;
   calls.commands = {};
   windowState.activeTextEditor = editor;
   windowState.folder = folder;
@@ -247,6 +272,95 @@ test("showUsages explains when the cursor is not on a symbol or the repo has no 
     assert.deepEqual(calls.cli, []);
     assert.match(calls.information.join("\n"), /No Aletheore scan for this repository yet/);
   } finally {
+    editor.document.getText = origGetText;
+    editor.document.getWordRangeAtPosition = origWordRange;
+  }
+});
+
+test("explainSymbol calls aletheore_explain and writes the formatted explanation", async () => {
+  start();
+  const origCallTool = mcpStub.callTool;
+  const origGetText = editor.document.getText;
+  const origWordRange = editor.document.getWordRangeAtPosition;
+  try {
+    editor.document.getWordRangeAtPosition = () => ({ start: 0, end: 4 });
+    editor.document.getText = () => "main";
+    mcpStub.callTool = async <T>(name: string, args: Record<string, unknown>): Promise<T> => {
+      calls.mcp.push({ name, args });
+      return {
+        symbol: { id: "src/app.py::main", kind: "function", path: "src/app.py", start_line: 1, end_line: 2, public: true },
+        callers: { total: 1, by_confidence: { resolved: 1 }, rows: [{ id: "src/cli.py::run", confidence: "resolved", line: 9 }], left_out: 0 },
+        callees: { total: 0, by_confidence: {}, rows: [], left_out: 0 },
+        tests: ["tests/test_app.py"],
+        signals: null,
+        facts: { total: 0, rows: [], left_out: 0 },
+        note: null,
+      } as T;
+    };
+
+    const run = calls.commands["aletheore.explainSymbol"];
+    assert.ok(run, "the explain command is registered");
+    await run();
+
+    assert.deepEqual(calls.mcp, [{ name: "aletheore_explain", args: { symbol: "src/app.py:main" } }]);
+    const text = calls.output.join("\n");
+    assert.match(text, /— Explain main/);
+    assert.match(text, /src\/app\.py::main \(function, src\/app\.py:1-2, public\)/);
+    assert.match(text, /Callers \(1: 1 resolved\):/);
+    assert.match(text, /Tests reaching it \(1\): tests\/test_app\.py/);
+  } finally {
+    mcpStub.callTool = origCallTool;
+    editor.document.getText = origGetText;
+    editor.document.getWordRangeAtPosition = origWordRange;
+  }
+});
+
+test("explainSymbol falls back to unscoped symbol on miss and turns no_index into a readable message", async () => {
+  start();
+  const origCallTool = mcpStub.callTool;
+  const origGetText = editor.document.getText;
+  const origWordRange = editor.document.getWordRangeAtPosition;
+  try {
+    editor.document.getWordRangeAtPosition = () => undefined;
+    editor.document.getText = () => "";
+    await calls.commands["aletheore.explainSymbol"]();
+    assert.deepEqual(calls.mcp, []);
+    assert.match(calls.information.join("\n"), /Place the cursor on a function, method or class/);
+
+    calls.information.length = 0;
+    editor.document.getWordRangeAtPosition = () => ({ start: 0, end: 6 });
+    editor.document.getText = () => "helper";
+    mcpStub.callTool = async <T>(name: string, args: Record<string, unknown>): Promise<T> => {
+      calls.mcp.push({ name, args });
+      if (args.symbol === "src/app.py:helper") {
+        throw new realMcp.McpToolError("no symbol matches 'src/app.py:helper'");
+      }
+      return {
+        symbol: { id: "src/util.py::helper", kind: "function", path: "src/util.py", start_line: 3, end_line: 6, public: true },
+        callers: { total: 0, by_confidence: {}, rows: [], left_out: 0 },
+        callees: { total: 0, by_confidence: {}, rows: [], left_out: 0 },
+        tests: [],
+        signals: null,
+        facts: { total: 0, rows: [], left_out: 0 },
+        note: null,
+      } as T;
+    };
+    await calls.commands["aletheore.explainSymbol"]();
+    assert.deepEqual(calls.mcp, [
+      { name: "aletheore_explain", args: { symbol: "src/app.py:helper" } },
+      { name: "aletheore_explain", args: { symbol: "helper" } },
+    ]);
+    assert.match(calls.output.join("\n"), /src\/util\.py::helper/);
+
+    calls.mcp.length = 0;
+    mcpStub.callTool = async () => {
+      throw new realMcp.McpToolError("no code graph index; ask the user/operator to run 'aletheore scan /repo'", realMcp.NO_INDEX_ERROR_CODE);
+    };
+    await calls.commands["aletheore.explainSymbol"]();
+    assert.deepEqual(calls.errors, []);
+    assert.match(calls.information.join("\n"), /No Aletheore code graph index for this repository yet/);
+  } finally {
+    mcpStub.callTool = origCallTool;
     editor.document.getText = origGetText;
     editor.document.getWordRangeAtPosition = origWordRange;
   }

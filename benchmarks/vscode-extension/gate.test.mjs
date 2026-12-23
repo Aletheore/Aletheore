@@ -8,6 +8,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { isAbsolute, resolve } from 'node:path';
 import { evaluateGate, median, medianBaseline, parseArgs } from './gate.mjs';
 
 /** A run object shaped like bench.mjs's output, with only the p50s that matter. */
@@ -133,9 +134,10 @@ test('kebab-case flags land on the camelCase keys the gate reads', () => {
 
   assert.equal(args.floorMs, 2);
   assert.equal(args.maxRegression, 0.1);
-  assert.equal(args.runDir, '/tmp/runs');
-  // `--repo` and `--baseline` are resolved to absolute paths; the rest is untouched.
-  assert.ok(args.repo.startsWith('/'));
+  assert.equal(args.runDir, resolve('/tmp/runs'));
+  assert.equal(args.repo, resolve('/tmp/repo'));
+  assert.equal(args.baseline, resolve('/tmp/baseline.json'));
+  assert.ok(isAbsolute(args.repo));
 });
 
 test('a recorded baseline is the median of its runs, not the first run', () => {

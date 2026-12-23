@@ -8,6 +8,7 @@ import * as vscode from 'vscode';
 import { AletheoreCliError, Executable, resolveExecutable, runJson, runText, UntrustedWorkspaceError } from './cli';
 import {
   AletheoreNotFoundError,
+  isNoIndexToolError,
   isNoScanToolError,
   McpClient,
   McpClientPool,
@@ -85,6 +86,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
   register('aletheore.showCallers', (target) => showCalls(target, 'callers'));
   register('aletheore.showCallees', (target) => showCalls(target, 'callees'));
+  register('aletheore.explainSymbol', (target) => explainSymbol(target));
   register('aletheore.showUsages', async (target) => {
     const symbol = await symbolAtCursor();
     if (!symbol) {
@@ -271,6 +273,11 @@ async function tool<T>(target: Target, name: string, args: Record<string, unknow
       // client and any concurrent requests on it are kept.
       throw new NoScanError();
     }
+    if (isNoIndexToolError(error)) {
+      // A tool that reads the code graph index without an index yet gets the
+      // same scan prompt instead of a raw error or stack trace.
+      throw new NoIndexError();
+    }
     throw error;
   }
 }
@@ -279,6 +286,13 @@ class NoScanError extends Error {
   constructor() {
     super(model.NO_SCAN_MESSAGE);
     this.name = 'NoScanError';
+  }
+}
+
+class NoIndexError extends Error {
+  constructor() {
+    super(model.NO_INDEX_MESSAGE);
+    this.name = 'NoIndexError';
   }
 }
 
@@ -296,6 +310,32 @@ async function showCalls(target: Target, direction: 'callers' | 'callees'): Prom
     direction,
   });
   show(direction === 'callers' ? `Callers of ${symbol}` : `Callees of ${symbol}`, model.formatCalls(payload, direction));
+}
+
+async function explainSymbol(target: Target): Promise<void> {
+  const symbol = await symbolAtCursor();
+  if (!symbol) {
+    void vscode.window.showInformationMessage(
+      'Place the cursor on a function, method or class to ask Aletheore to explain it.',
+    );
+    return;
+  }
+  const payload = await fetchExplain(target, symbol);
+  show(`Explain ${symbol}`, model.formatExplain(payload));
+}
+
+async function fetchExplain(target: Target, symbol: string): Promise<model.ExplainPayload> {
+  const scoped = !symbol.includes(':') && target.relPath ? `${target.relPath}:${symbol}` : symbol;
+  try {
+    return await tool<model.ExplainPayload>(target, 'aletheore_explain', { symbol: scoped });
+  } catch (error) {
+    // When the cursor is on a call to a symbol defined in another file, retry
+    // without the current file prefix so the index can still resolve it.
+    if (scoped !== symbol && error instanceof McpToolError && !(error instanceof McpTransportError)) {
+      return tool<model.ExplainPayload>(target, 'aletheore_explain', { symbol });
+    }
+    throw error;
+  }
 }
 
 /** `Class.method` for a method, the plain name for a top-level symbol. */
@@ -450,20 +490,28 @@ function show(title: string, lines: string[]): void {
   output.show(true);
 }
 
+async function offerScan(message: string, target: Target): Promise<void> {
+  const action = await vscode.window.showInformationMessage(message, 'Scan now');
+  if (action === 'Scan now') {
+    try {
+      await scan(target);
+      await refreshFindings(target);
+    } catch (scanError) {
+      await report(scanError, target);
+    }
+  }
+}
+
 async function report(error: unknown, target: Target): Promise<void> {
   if (error instanceof NoScanError) {
     // Told once per repository per session, whichever path noticed first: the
     // save handler should not repeat what a command already said.
     noScanNotified.add(target.repoPath);
-    const action = await vscode.window.showInformationMessage(model.NO_SCAN_MESSAGE, 'Scan now');
-    if (action === 'Scan now') {
-      try {
-        await scan(target);
-        await refreshFindings(target);
-      } catch (scanError) {
-        await report(scanError, target);
-      }
-    }
+    await offerScan(model.NO_SCAN_MESSAGE, target);
+    return;
+  }
+  if (error instanceof NoIndexError) {
+    await offerScan(model.NO_INDEX_MESSAGE, target);
     return;
   }
   if (error instanceof UntrustedWorkspaceError) {

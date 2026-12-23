@@ -49,6 +49,10 @@
         "title": "Aletheore: Show Usages of Symbol Under Cursor"
       },
       {
+        "command": "aletheore.explainSymbol",
+        "title": "Aletheore: Explain Symbol Under Cursor"
+      },
+      {
         "command": "aletheore.refreshFindings",
         "title": "Aletheore: Refresh Findings for This File"
       },
