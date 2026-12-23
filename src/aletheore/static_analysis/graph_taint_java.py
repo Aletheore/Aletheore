@@ -43,8 +43,9 @@ _JAVA_SQL_SINKS = {
     "prepareCall", "createQuery", "createNativeQuery",
 }
 _JAVA_NOSQL_QUERY_METHODS = {
-    "find", "findone", "countdocuments", "distinct", "updateone", "updatemany", "replaceone",
-    "deleteone", "deletemany", "aggregate", "findandmodify", "findoneandupdate", "findoneanddelete",
+    "find", "findone", "countdocuments", "distinct", "updateone", "updatemany", "updatefirst",
+    "updatemulti", "replaceone", "upsert", "remove", "deleteone", "deletemany", "aggregate",
+    "findandmodify", "findandremove", "findoneandupdate", "findoneandreplace", "findoneanddelete",
 }
 
 
@@ -884,7 +885,8 @@ def _java_nosql_sink(function: _Function, call, tainted: set[str]) -> bool:
     # Mongo update and replacement APIs accept both a filter and a document
     # whose keys/operators change database behavior. Other query APIs use arg 0.
     query_indexes = {0, 1} if method in {
-        "updateone", "updatemany", "replaceone", "findandmodify", "findoneandupdate",
+        "updateone", "updatemany", "updatefirst", "updatemulti", "replaceone", "upsert",
+        "findandmodify", "findoneandupdate", "findoneandreplace",
     } else {0}
     for index in query_indexes:
         if index >= len(arguments):
