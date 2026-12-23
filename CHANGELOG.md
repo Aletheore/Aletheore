@@ -5,6 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Fixed: C/C++ path traversal analysis now uses a separate path-taint model across resolved helper calls. `std::filesystem::path(...).filename()` and basename sanitizers clear path taint in safe returns, while mixed safe and unsafe return paths remain candidates.
 - Fixed: native graph taint preserves path-specific taint and sanitizer summaries across resolved cross-file helper calls in Python, JavaScript, Go, Java, Kotlin, C#, PHP, Ruby, Rust, and Swift. Safe-helper controls stay quiet while mixed-return flows remain findings.
 - Fixed: Swift Kitura graph taint now seeds typed `RouterRequest` handler parameters before cross-file helpers, while excluding response objects.
 - Fixed: Swift Vapor graph taint now seeds typed `Request` handler parameters before cross-file helper calls, while excluding response objects.

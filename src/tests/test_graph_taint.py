@@ -6602,6 +6602,37 @@ def test_cpp_graph_memory_taint_follows_getenv_to_cross_file_sprintf(tmp_path):
     assert finding["cwe"] == ["CWE-120"]
 
 
+def test_cpp_graph_taint_keeps_cross_file_filename_sanitizer_return_quiet(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".cpp",
+        '#include <cstdlib>\nvoid read_file(const char *); int main() { read_file(std::getenv("INPUT")); }\n',
+        '#include <filesystem>\n#include <cstdio>\n'
+        'std::string safe_name(const char *value) { return std::filesystem::path(value).filename().string(); }\n'
+        'void read_file(const char *value) { auto safe = safe_name(value); std::fopen(safe.c_str(), "r"); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+
+    assert skipped == []
+    assert not any(item["rule_id"] == "c-cpp-graph-external-input-path-traversal" for item in findings)
+
+
+def test_cpp_graph_taint_keeps_mixed_cross_file_filename_return_tainted(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".cpp",
+        '#include <cstdlib>\nvoid read_file(const char *); int main() { read_file(std::getenv("INPUT")); }\n',
+        '#include <filesystem>\n#include <cstdio>\n'
+        'std::string maybe_safe(const char *value, bool safe) { '
+        'if (safe) return std::filesystem::path(value).filename().string(); return value; }\n'
+        'void read_file(const char *value) { auto path = maybe_safe(value, false); std::fopen(path.c_str(), "r"); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+
+    assert skipped == []
+    assert any(item["rule_id"] == "c-cpp-graph-external-input-path-traversal" for item in findings), findings
+
+
 def test_cpp_graph_memory_taint_ignores_forward_declarations_without_bodies(tmp_path):
     repo = _c_repo(
         tmp_path, ".cpp",

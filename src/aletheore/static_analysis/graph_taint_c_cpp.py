@@ -27,6 +27,7 @@ from aletheore.static_analysis.graph_taint_flow import (
 
 from aletheore.static_analysis.graph_taint_models import (
     is_html_sanitizer,
+    is_path_sanitizer,
     is_sql_output_sanitizer,
     request_source_text,
 )
@@ -433,6 +434,7 @@ def _tainted_names(
     numeric_validators: set[str] | None = None,
     fx=None,
     proven_safe: set[str] | None = None,
+    path_sanitizers: bool = False,
 ) -> set[str]:
     names = set(seeds)
     proofs = proven_safe if proven_safe is not None else set()
@@ -463,6 +465,10 @@ def _tainted_names(
             flowing = fx.flows(right, names) if fx is not None else (
                 _is_external_source(_text(function["source"], right)) or _contains_base(right, function["source"], names)
             )
+            if path_sanitizers and right.type == "call_expression":
+                sanitizer_name = _call_name(right, function["source"])
+                if is_path_sanitizer("c_cpp", sanitizer_name):
+                    flowing = False
             safely_flowing = _contains_base(right, function["source"], proofs)
             if _is_compound(item, function["source"]):
                 if flowing:
@@ -1895,6 +1901,18 @@ def _c_model(index: dict[tuple[str, str], dict]) -> ClassModel:
     return ClassModel("general", names_at, _node_is_source, _contains_base, lambda node, source: False)
 
 
+def _c_path_model(index: dict[tuple[str, str], dict]) -> ClassModel:
+    def names_at(function, seeds, before_byte=None, fx=None):
+        return _tainted_names(index[function.key], seeds, before_byte, None, fx, path_sanitizers=True)
+
+    def clean(node, source: bytes) -> bool:
+        return node.type == "call_expression" and is_path_sanitizer(
+            "c_cpp", _call_name(node, source),
+        )
+
+    return ClassModel("path", names_at, _node_is_source, _contains_base, clean)
+
+
 def _c_html_model(index: dict[tuple[str, str], dict]) -> ClassModel:
     def names_at(function, seeds, before_byte=None, fx=None):
         return _tainted_names(index[function.key], seeds, before_byte, None, fx)
@@ -2101,7 +2119,7 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
         numeric_validators_by_caller.setdefault(caller_key, set()).add(
             (edge.callee.rsplit(".", 1)[-1], call.start_point[0] + 1, callee_column)
         )
-    models = {"general": _c_model(unique)}
+    models = {"general": _c_model(unique), "path": _c_path_model(unique)}
     model = models["general"]
     by_fn = {value["fn"].key: value["fn"] for value in unique.values()}
     flow = Flow(_C_ADAPTER, by_fn, outgoing, models)
@@ -2143,11 +2161,14 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                 continue
             flow_source_file = returned_sources[0].source_file or root["path"]
             source_line = returned_sources[0].source_line
-        pending: list[tuple[dict, frozenset[str], tuple[dict, ...]]] = [(root, frozenset(seeds), ())]
+        pending: list[tuple[dict, frozenset[str], frozenset[str], tuple[dict, ...]]] = [
+            (root, frozenset(seeds), frozenset(seeds), ())
+        ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
-            current, tainted_names, hops = pending.pop()
+            current, tainted_names, path_names, hops = pending.pop()
             fx = flow.effects(current["fn"], model)
-            state = (current["path"], current["name"], tainted_names, root["path"], source_line)
+            path_fx = flow.effects(current["fn"], models["path"])
+            state = (current["path"], current["name"], tainted_names, path_names, root["path"], source_line)
             if state in states_seen:
                 continue
             states_seen.add(state)
@@ -2157,11 +2178,14 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                         (current["path"], current["name"]), set()
                     ) if root_has_nul_terminated_source else set()
                     tainted = _tainted_names(current, set(tainted_names), sink.start_byte, numeric_validators, fx)
+                    path_tainted = _tainted_names(
+                        current, set(path_names), sink.start_byte, None, path_fx, path_sanitizers=True,
+                    )
                     with use_fx(fx):
                         vulnerable, cwe = _sink_tainted(current, sink, tainted)
                         ssrf = _ssrf_sink_tainted(current, sink, tainted)
                         command = _command_sink_tainted(current, sink, tainted)
-                        path_flow = _path_sink_tainted(current, sink, tainted)
+                        path_flow = _path_sink_tainted(current, sink, path_tainted)
                         sql = _sql_sink_tainted(current, sink, tainted)
                     if not vulnerable and not ssrf and not command and not path_flow and not sql:
                         continue
@@ -2214,8 +2238,15 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                     continue
                 tainted = _tainted_names(current, set(tainted_names), call.start_byte, None, fx)
                 transferred = flow.transfer(current["fn"], call, target["fn"], tainted, model)
-                if transferred:
-                    pending.append((target, frozenset(transferred), (*hops, {"file": current["path"], "line": edge.line, "callee": edge.callee})))
+                path_tainted = _tainted_names(
+                    current, set(path_names), call.start_byte, None, path_fx, path_sanitizers=True,
+                )
+                path_transferred = flow.transfer(current["fn"], call, target["fn"], path_tainted, models["path"])
+                if transferred or path_transferred:
+                    pending.append((
+                        target, frozenset(transferred), frozenset(path_transferred),
+                        (*hops, {"file": current["path"], "line": edge.line, "callee": edge.callee}),
+                    ))
         if len(states_seen) >= _MAX_FLOW_STATES:
             skipped.append({"reason": f"C/C++ graph-memory pass reached its {_MAX_FLOW_STATES}-state limit"})
             break

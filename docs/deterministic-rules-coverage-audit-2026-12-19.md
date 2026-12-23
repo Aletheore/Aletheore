@@ -5686,3 +5686,13 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   mixed safe/unsafe returns continue to produce findings.
 - The graph-taint, return-flow, shared-model, and materializer suites passed
   (**804 passed**). Ruff and `git diff --check` passed.
+
+### Add path-specific helper summaries to C/C++ graph taint (2026-12-24)
+
+- C/C++ path sinks now use the shared path return model separately from general
+  taint. `filename` and `basename` sanitizer calls retain their evidence across
+  resolved helper returns; an unsafe branch in a mixed return stays tainted.
+- Added C++ helper-return controls for `std::filesystem::path(...).filename()`
+  and a mixed safe/unsafe return. The graph-taint, return-flow, shared-model,
+  and materializer suites passed (**806 passed**); Ruff and
+  `git diff --check` passed.
