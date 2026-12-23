@@ -25,6 +25,15 @@ _JS_WRITE_CALL = re.compile(
     r"\b(?:[A-Za-z_$][\w$]*\s*\.\s*)?(?:createWriteStream|writeFileSync|writeFile|writeFileAsync)\s*\(\s*"
     r"(?P<path>[A-Za-z_$][\w$]*)\b"
 )
+_GO_ARCHIVE_RANGE = re.compile(rb"range\s+[^{}\n]*\.(?:File|Entries|Members)\b")
+_GO_PATH_ASSIGNMENT = re.compile(
+    r"\b(?P<path>[A-Za-z_]\w*)\s*:=\s*(?:filepath|path)\s*\.\s*Join\s*\(\s*"
+    r"(?P<root>[A-Za-z_]\w*)\s*,(?P<args>[^;\n]*)"
+)
+_GO_WRITE_CALL = re.compile(
+    r"\b(?:os|ioutil|fs)\s*\.\s*(?P<method>Create|OpenFile|WriteFile)\s*\(\s*"
+    r"(?P<path>[A-Za-z_]\w*)\b(?P<args>[^;\n]*)"
+)
 
 
 def _call_name(call: ast.Call) -> str:
@@ -312,6 +321,101 @@ def _analyze_javascript_file(path: Path, relative: str) -> tuple[list[dict], str
     return findings, None
 
 
+def _go_contained(body: str, target: str, root: str) -> bool:
+    relation = re.search(
+        rf"\b[A-Za-z_]\w*\s*,\s*[A-Za-z_]\w*\s*:=\s*filepath\s*\.\s*Rel\s*\(\s*"
+        rf"{re.escape(root)}\s*,\s*{re.escape(target)}\s*\)",
+        body,
+    )
+    if relation is None:
+        return False
+    relative, error = re.match(
+        r"\s*([A-Za-z_]\w*)\s*,\s*([A-Za-z_]\w*)", relation.group(0)
+    ).groups()
+    guard = re.search(r"if\s*(?P<condition>[^{}]+)\{(?P<body>[^{}]*)\}", body)
+    if guard is None or not re.search(rf"\b{re.escape(error)}\s*!=\s*nil\b", guard.group("condition")):
+        return False
+    if not re.search(rf"\b{re.escape(relative)}\s*==\s*\"\.\.\"", guard.group("condition")):
+        return False
+    if not re.search(
+        rf"strings\s*\.\s*HasPrefix\s*\(\s*{re.escape(relative)}\s*,\s*\"\.\.(?:/|\\\\)?\"",
+        guard.group("condition"),
+    ):
+        return False
+    return re.search(r"\b(?:return|continue|panic)\b", guard.group("body")) is not None
+
+
+def _analyze_go_file(path: Path, relative: str) -> tuple[list[dict], str | None]:
+    source = read_bytes_or_none(path)
+    if source is None:
+        return [], "file could not be read"
+    if not _GO_ARCHIVE_RANGE.search(source):
+        return [], None
+    language_info = LANGUAGE_BY_EXTENSION.get(path.suffix.lower())
+    if language_info is None:
+        return [], None
+    parser = Parser()
+    parser.language = language_info[1]
+    try:
+        tree = parser.parse(source)
+    except (RecursionError, ValueError) as exc:
+        return [], f"Go source could not be parsed ({type(exc).__name__})"
+    if tree.root_node.has_error:
+        return [], "Go source did not parse cleanly"
+    findings: list[dict] = []
+    for loop in _walk_nodes(tree.root_node):
+        if loop.type != "for_statement":
+            continue
+        range_clause = next((child for child in loop.named_children if child.type == "range_clause"), None)
+        body_node = loop.child_by_field_name("body")
+        if range_clause is None or body_node is None:
+            continue
+        left = range_clause.child_by_field_name("left")
+        if left is None:
+            continue
+        left_names = [
+            _js_node_text(node, source) for node in _walk_nodes(left)
+            if node.type == "identifier" and _js_node_text(node, source) != "_"
+        ]
+        if not left_names:
+            continue
+        member = left_names[-1]
+        body = _js_node_text(body_node, source)
+        for assignment in _GO_PATH_ASSIGNMENT.finditer(body):
+            target, root = assignment.group("path"), assignment.group("root")
+            if not re.search(rf"\b{re.escape(member)}\s*\.\s*(?:Name|name|FileName)\b", assignment.group("args")):
+                continue
+            write = next((match for match in _GO_WRITE_CALL.finditer(body) if match.group("path") == target), None)
+            if write is None:
+                continue
+            if write.group("method") == "OpenFile" and not re.search(
+                r"\b(?:O_CREATE|O_WRONLY|O_RDWR)\b", write.group("args"),
+            ):
+                continue
+            if _go_contained(body, target, root):
+                continue
+            line = source[:body_node.start_byte + assignment.start()].count(b"\n") + 1
+            findings.append({
+                "rule_id": "go-archive-member-path-traversal",
+                "rule_name": "Archive member path may escape its extraction directory",
+                "severity": "info",
+                "type": "vulnerability",
+                "category": "security",
+                "cwe": ["CWE-22"],
+                "confidence": "LOW",
+                "hint": True,
+                "path": relative,
+                "line": line,
+                "message": (
+                    "A Go archive member name is joined to an output path and passed to a filesystem write "
+                    "without a recognized filepath.Rel containment guard. Verify the cleaned relative path "
+                    "stays beneath the extraction root before writing."
+                ),
+            })
+            break
+    return findings, None
+
+
 def check_archive_slip(repo_path: Path) -> dict:
     """Flag manual Python ZIP/TAR member writes without a recognized path guard."""
     findings: list[dict] = []
@@ -321,6 +425,8 @@ def check_archive_slip(repo_path: Path) -> dict:
             analyzer = _analyze_file
         elif path.suffix.lower() in {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"}:
             analyzer = _analyze_javascript_file
+        elif path.suffix.lower() == ".go":
+            analyzer = _analyze_go_file
         else:
             continue
         relative = path.relative_to(repo_path).as_posix()
