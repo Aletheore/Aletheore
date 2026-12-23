@@ -180,6 +180,25 @@ def test_find_symbol_source_returns_exact_lines(tmp_path):
     assert result["source"] == "def login():\n    return config.load()"
 
 
+def test_find_symbol_source_reads_large_source_to_symbol_at_end(tmp_path):
+    repo = tmp_path
+    (repo / "app").mkdir()
+    (repo / "app" / "auth.py").write_text(
+        "#" + ("x" * (2 * 1024 * 1024)) + "\ndef login():\n    return 'late source'\n",
+        encoding="utf-8",
+    )
+    evidence = {
+        "repository": {
+            "modules": [{
+                "path": "app/auth.py", "imports": [], "imported_by": [],
+                "symbols": {"functions": [{"name": "login", "start_line": 2, "end_line": 3}], "classes": []},
+            }],
+        },
+    }
+    result = find_symbol_source(evidence, repo, "app/auth.py", "login")
+    assert result["source"] == "def login():\n    return 'late source'"
+
+
 def test_find_symbol_source_indexes_by_real_newline_lines(tmp_path):
     # Real gap found in a backward audit: this used content.splitlines()
     # instead of content.split("\n"). Python's splitlines() also breaks on

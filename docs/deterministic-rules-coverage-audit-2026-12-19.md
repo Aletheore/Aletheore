@@ -5236,5 +5236,14 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 - Environment declaration and source-read discovery skipped files above 2 MiB.
   Removed the byte limit while keeping regular-file and symlink checks.
 - Updated the former oversized-file skip control to prove a use after the old
-  limit is found while a symlink remains excluded. Focused test execution is
-  passed (**4 passed**); Ruff and `git diff --check` passed.
+  limit is found while a symlink remains excluded. The focused tests passed
+  (**4 passed**); Ruff and `git diff --check` passed.
+
+### Remove symbol-source and caller-search byte budgets (2026-12-23)
+
+- CLI/MCP symbol-source extraction and blast-radius caller confirmation stopped
+  reading source after 2 MiB. Removed those caps so a symbol or call at the
+  end of a large file remains available.
+- Added a >2 MiB symbol-source regression with the complete function after the
+  old cutoff. The query suite passed (**74 passed**); Ruff and
+  `git diff --check` passed.
