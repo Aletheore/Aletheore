@@ -5146,3 +5146,12 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 - Added a >2 MiB SQL migration with a table declaration after the old cutoff.
   The schema-map suite passed (**63 passed**); Ruff and `git diff --check`
   passed.
+
+### Remove code-locator source byte budgets (2026-12-23)
+
+- Repository code lookup skipped files above 1,000,000 bytes in both fallback
+  matching and snippet rendering. Removed those limits; rendered snippets stay
+  bounded by existing output line and character caps.
+- Added a >1,000,000-byte source with searched identifiers at the end and
+  verifies both ranking and snippet output. The code-locator suite passed
+  (**12 passed**); Ruff and `git diff --check` passed.

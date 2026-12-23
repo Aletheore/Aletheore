@@ -92,6 +92,19 @@ def test_locate_finds_the_file_that_defines_the_named_symbol(tmp_path):
     assert all("test" not in c.path for c in cands)
 
 
+def test_locate_and_render_include_source_past_one_megabyte(tmp_path):
+    padding = "#" + ("x" * (1_000_001)) + "\n"
+    files = {"src/large.py": padding + "def distinctive_symbol():\n    return distinctive_marker\n"}
+    repo = make_repo(tmp_path, files)
+    candidates = locate(
+        "distinctive_symbol distinctive_marker", repo, modules_for(files), all_words=True, min_score=1.0
+    )
+    assert candidates and candidates[0].path == "src/large.py"
+    rendered = render_locate(candidates, repo)
+    assert "def distinctive_symbol" in rendered
+    assert "distinctive_marker" in rendered
+
+
 def test_locate_returns_nothing_for_a_query_that_matches_nothing(tmp_path):
     repo = make_repo(tmp_path, FILES)
     assert locate("nonexistent_function_name", repo, modules_for(FILES), all_words=True) == []

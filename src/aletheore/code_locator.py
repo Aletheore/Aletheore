@@ -17,7 +17,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from aletheore.git_exec import git_executable
-from aletheore.safe_io import read_text_or_none
 
 TOP_K = 3
 MAX_IDENTIFIERS = 25
@@ -26,7 +25,6 @@ SINGLE_STRONG_SCORE = 12.0  # a lone matched identifier must be this specific (r
 PATH_MENTION_BONUS = 10.0
 PATH_NAME_BONUS = 2.0
 DEFAULT_DEADLINE_S = 3.0
-MAX_FILE_BYTES = 1_000_000
 
 _STOP = set(
     """python import print none true false return self class def function error errors test tests issue expected actual
@@ -147,8 +145,7 @@ def locate(
         for rel in by_path:
             try:
                 p = repo / rel
-                if p.stat().st_size <= MAX_FILE_BYTES:
-                    texts[rel] = p.read_text(errors="replace", encoding="utf-8")
+                texts[rel] = p.read_text(errors="replace", encoding="utf-8")
             except OSError:
                 continue
 
@@ -236,8 +233,6 @@ def _select_matches(
     for c in [c for c in cands if c.path_hit or c.score >= rel_cutoff * top][:max_files]:
         try:
             p = Path(repo_path) / c.path
-            if p.stat().st_size > MAX_FILE_BYTES:
-                continue
             text_lines = p.read_text(errors="replace", encoding="utf-8").split("\n")
         except OSError:
             continue
