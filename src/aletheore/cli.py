@@ -4268,10 +4268,10 @@ def facts(
     from aletheore.function_facts import store as facts_store
     from aletheore.function_facts.render import render_function
 
-    repo = Path(_resolve_path(path, path_option)).resolve()
+    repo = Path(_checked_dir(_resolve_path(path, path_option))).resolve()
     files = facts_store.load(repo)
     if not files:
-        print("not indexed yet, run aletheore scan")
+        print("not indexed yet, run aletheore scan", file=sys.stderr)
         raise typer.Exit(code=1)
     wanted = target.replace("\\", "/").lstrip("./")
     by_file = [f for f in files if f.file == wanted]
