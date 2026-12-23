@@ -1361,3 +1361,38 @@ def test_native_file_read_in_loop_scanner_runs_in_main_static_analysis(tmp_path,
     assert "file_reads_in_loops" in result["tools_run"]
     assert finding["tool"] == "aletheore_file_read_in_loop"
     assert finding["line"] == 2
+
+
+
+def test_native_unbounded_read_and_semgrep_same_rule_merge_at_the_call():
+    native = {
+        "tool": "aletheore_unbounded_read",
+        "rule_id": "python-repository-file-read-without-visible-size-cap",
+        "path": "reader.py", "line": 7, "category": "correctness", "confidence": "LOW",
+    }
+    semgrep = {
+        "tool": "semgrep",
+        "rule_id": "python-repository-file-read-without-visible-size-cap",
+        "path": "reader.py", "line": 7, "category": "correctness", "confidence": "LOW",
+    }
+
+    for candidates in ([semgrep, native], [native, semgrep]):
+        finding, = _deduplicate_graph_candidates(candidates)
+
+        assert finding["tool"] == "aletheore_unbounded_read"
+        assert finding["corroborating_evidence"][0]["tool"] == "semgrep"
+
+
+def test_native_unbounded_read_scanner_runs_in_main_static_analysis(tmp_path, monkeypatch):
+    from aletheore.static_analysis.unbounded_read_scanner import check_unbounded_python_reads
+
+    (tmp_path / "reader.py").write_text("payload = Path(path).read_bytes()\\n", encoding="utf-8")
+    monkeypatch.setattr(static_analysis_module, "_SCANNERS", (("unbounded_reads", check_unbounded_python_reads),))
+    monkeypatch.setattr(static_analysis_module, "_OPTIONAL_SCANNERS", ())
+
+    result = static_analysis_module.check_static_analysis(tmp_path)
+
+    finding, = result["findings"]
+    assert "unbounded_reads" in result["tools_run"]
+    assert finding["tool"] == "aletheore_unbounded_read"
+    assert finding["line"] == 1
