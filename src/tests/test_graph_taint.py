@@ -5064,6 +5064,30 @@ def test_ruby_native_graph_follows_request_data_to_cross_file_logger(tmp_path, s
         assert candidates[0]["flow_source"]["file"] == "controller.rb"
 
 
+def test_ruby_native_header_flow_gets_route_context_and_confidence_promotion(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler\n'
+        '    response.headers["X-Name"] = params[:name]\n  end\nend\n',
+        "",
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    call_graph = build_call_graph(repo, ["ruby"])
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules,
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/profile"}],
+        repo, call_graph,
+    )
+
+    finding, = [item for item in evidence["findings"] if item["rule_id"] == "ruby-graph-header-log-injection"]
+    assert finding["route_handler_context"] is True
+    assert finding["route_taint_candidate"] is True
+    assert finding["confidence"] == "MEDIUM"
+    assert finding["hint"] is False
+
+
 def test_ruby_graph_taint_follows_route_parameter_to_cross_file_html_safe(tmp_path):
     repo = _ruby_repo(
         tmp_path,
