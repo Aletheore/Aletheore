@@ -14,7 +14,7 @@
  */
 import { execFileSync, execSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { performance } from 'node:perf_hooks';
@@ -578,7 +578,16 @@ async function main() {
   }
 }
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+function isMainModule(entryArg = process.argv[1], moduleUrl = import.meta.url) {
+  if (!entryArg) return false;
+  try {
+    return realpathSync(resolve(entryArg)) === realpathSync(fileURLToPath(moduleUrl));
+  } catch {
+    return pathToFileURL(resolve(entryArg)).href === moduleUrl;
+  }
+}
+
+if (isMainModule()) {
   main().catch((error) => {
     if (error instanceof UsageError) {
       console.error(`UsageError: ${error.message}`);

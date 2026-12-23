@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { resolve } from 'node:path';
+import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, UsageError } from './bench.mjs';
 import { DEFAULT_FLOOR_MS } from './gate.mjs';
@@ -127,5 +129,19 @@ test('bench.mjs exits 2 on invalid arguments before running benchmarks', () => {
     assert.equal(res.status, 2, `${argv.join(' ')} exited ${res.status}: ${res.stderr}`);
     assert.match(res.stderr, /UsageError:/);
     assert.equal(res.stdout, '');
+  }
+});
+
+test('bench.mjs still runs when invoked through a symlinked path', () => {
+  const script = fileURLToPath(new URL('./bench.mjs', import.meta.url));
+  const tmpDir = mkdtempSync(join(tmpdir(), 'aletheore-bench-link-'));
+  const linkedDir = join(tmpDir, 'linked-bench');
+  try {
+    symlinkSync(dirname(script), linkedDir, process.platform === 'win32' ? 'junction' : 'dir');
+    const res = spawnSync(process.execPath, [resolve(linkedDir, 'bench.mjs'), '--repo', '.'], { encoding: 'utf8' });
+    assert.equal(res.status, 2, `symlinked invocation exited ${res.status}: ${res.stderr}`);
+    assert.match(res.stderr, /UsageError:/);
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
   }
 });
