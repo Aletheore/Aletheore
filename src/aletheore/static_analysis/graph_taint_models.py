@@ -97,6 +97,10 @@ def is_framework_handler_parameter_source(language: str, text: str, framework: s
         if framework_key not in {"spring", "spring_boot", "servlet", "jaxrs"}:
             return False
         return bool(re.search(r"\b(?:javax|jakarta)\.servlet\.http\.HttpServletRequest\b|\bHttpServletRequest\b", text))
+    if language_key == "csharp":
+        if framework_key not in {"aspnet", "aspnet_attribute", "aspnet_minimal"}:
+            return False
+        return bool(re.search(r"\b(?:Microsoft\.AspNetCore\.Http\.)?HttpRequest\b", text))
     if language_key != "python":
         return False
     if framework_key == "django":

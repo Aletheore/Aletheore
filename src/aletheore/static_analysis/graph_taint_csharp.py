@@ -30,7 +30,8 @@ from aletheore.static_analysis.graph_taint_flow import (
     Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx, constructor_suffix, pick_constructor,
 )
 from aletheore.static_analysis.graph_taint_models import (
-    is_html_sanitizer, is_numeric_sanitizer, is_path_sanitizer, request_source_text,
+    is_framework_handler_parameter_source, is_html_sanitizer, is_numeric_sanitizer,
+    is_path_sanitizer, request_source_text,
 )
 
 _contains_identifier = fx_contains(_contains_identifier_base)
@@ -898,10 +899,24 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
         route_params = _route_parameter_names(root, route_endpoints)
         annotated = set()
         params = root.node.child_by_field_name("parameters")
+        frameworks = {
+            endpoint["framework"] for endpoint in route_endpoints.get(root.path, [])
+            if isinstance(endpoint, dict) and endpoint.get("file") == root.path
+            and isinstance(endpoint.get("handler"), str)
+            and endpoint["handler"].rsplit(".", 1)[-1] == root.name.rsplit(".", 1)[-1]
+            and isinstance(endpoint.get("framework"), str)
+        }
         if params is not None:
             for parameter in params.named_children:
                 name = parameter.child_by_field_name("name")
-                if name is not None and request_source_text("csharp", _text(root.source, parameter)):
+                parameter_text = _text(root.source, parameter)
+                if name is not None and (
+                    request_source_text("csharp", parameter_text)
+                    or any(
+                        is_framework_handler_parameter_source("csharp", parameter_text, framework)
+                        for framework in frameworks
+                    )
+                ):
                     annotated.add(_text(root.source, name))
         seeds = route_params | annotated
         returned_sources = flow.returned_sources(root)

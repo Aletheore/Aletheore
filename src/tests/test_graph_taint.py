@@ -3094,6 +3094,49 @@ def test_csharp_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     assert finding["path"] == "Db.cs"
 
 
+def test_csharp_graph_taint_seeds_aspnet_request_object_before_helper(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public void Handler(HttpRequest request) { Db.Run(request); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Db.cs").write_text(
+        'class Db { public static void Run(HttpRequest req) { '
+        'context.Database.ExecuteSqlRaw("SELECT * FROM Items WHERE Id = " + req.Query["id"].ToString()); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/items", "framework": "aspnet_attribute"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "csharp-graph-cross-file-sql-injection"
+    assert finding["flow_source"]["file"] == "Controller.cs"
+    assert finding["path"] == "Db.cs"
+
+
+def test_csharp_graph_taint_does_not_seed_aspnet_response_object(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public void Handler(HttpResponse response) { Db.Run(response); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Db.cs").write_text(
+        'class Db { public static void Run(HttpResponse response) { '
+        'context.Database.ExecuteSqlRaw("SELECT * FROM Items WHERE Id = " + response.Headers["X-Id"]); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/items", "framework": "aspnet_attribute"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
 def test_csharp_graph_taint_parses_primary_constructor_project_syntax(tmp_path):
     (tmp_path / "Controller.cs").write_text(
         'class Controller(string prefix) { public void Handler([FromRoute] string itemId) { Db.Run(itemId); } }\n',
