@@ -221,3 +221,58 @@ func unpack(reader *zip.Reader, destination string) error {
     result = check_archive_slip(tmp_path)
 
     assert result["findings"] == []
+
+
+def test_manual_java_archive_member_write_is_reported(tmp_path):
+    (tmp_path / "Extract.java").write_text('''
+import java.io.File;
+import java.io.FileOutputStream;
+import java.util.Enumeration;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+
+class Extract {
+    void unpack(ZipFile zip, File root) throws Exception {
+        Enumeration<? extends ZipEntry> entries = zip.entries();
+        while (entries.hasMoreElements()) {
+            ZipEntry entry = entries.nextElement();
+            File target = new File(root, entry.getName());
+            try (FileOutputStream out = new FileOutputStream(target)) {}
+        }
+    }
+}
+''', encoding="utf-8")
+
+    result = check_archive_slip(tmp_path)
+
+    finding, = result["findings"]
+    assert finding["rule_id"] == "java-archive-member-path-traversal"
+    assert finding["cwe"] == ["CWE-22"]
+
+
+def test_java_canonical_rejection_guard_keeps_archive_write_quiet(tmp_path):
+    (tmp_path / "Extract.java").write_text('''
+import java.io.File;
+import java.io.FileOutputStream;
+import java.util.Enumeration;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+
+class Extract {
+    void unpack(ZipFile zip, File root) throws Exception {
+        Enumeration<? extends ZipEntry> entries = zip.entries();
+        while (entries.hasMoreElements()) {
+            ZipEntry entry = entries.nextElement();
+            File target = new File(root, entry.getName());
+            if (!target.getCanonicalPath().startsWith(root.getCanonicalPath() + File.separator)) {
+                throw new SecurityException();
+            }
+            try (FileOutputStream out = new FileOutputStream(target)) {}
+        }
+    }
+}
+''', encoding="utf-8")
+
+    result = check_archive_slip(tmp_path)
+
+    assert result["findings"] == []
