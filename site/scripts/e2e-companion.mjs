@@ -1,20 +1,18 @@
 // No model calls: the browser's API requests are intercepted with public fixtures.
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import { spawn, execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 import { launchBrowserWithRetry } from "./companion-browser.mjs";
+import { findChromeExecutable } from "./chrome-lookup.mjs";
 
-const candidates = [process.env.CHROME_BIN, process.env.CHROME_PATH,
-  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-  "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
-  process.env.PROGRAMFILES && join(process.env.PROGRAMFILES, "Google/Chrome/Application/chrome.exe"),
-  process.env["PROGRAMFILES(X86)"] && join(process.env["PROGRAMFILES(X86)"], "Google/Chrome/Application/chrome.exe"),
-  process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, "Google/Chrome/Application/chrome.exe")];
-const executablePath = candidates.find((path) => path && existsSync(path));
-if (!executablePath) throw new Error("Chrome not found; set CHROME_BIN to its executable path.");
+let executablePath;
+try {
+  executablePath = findChromeExecutable();
+} catch {
+  throw new Error("Chrome not found; set CHROME_BIN to its executable path.");
+}
+
 const base = process.env.COMPANION_TEST_BASE ?? "http://127.0.0.1:3102";
 if (!["127.0.0.1", "localhost"].includes(new URL(base).hostname)) throw new Error("Browser checks require a local test server.");
 let server;
