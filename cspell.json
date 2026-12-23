@@ -576,6 +576,7 @@
     "ldap3",
     "PerfectLDAP",
     "downranks",
-    "gsub"
+    "gsub",
+    "strcspn"
   ]
 }
