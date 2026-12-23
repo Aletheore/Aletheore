@@ -6,6 +6,7 @@
  * Shapes are the ones the server and CLI actually return (captured on
  * aletheore 0.15.0):
  *   aletheore_imported_by   -> string[]
+ *   aletheore_get_blast_radius -> { target, affected_total, affected_test_files, direct_total, transitive_total, direct_dependents[], direct_dependents_truncated, transitive_dependents[], transitive_dependents_truncated, layer_violations[] }
  *   aletheore_calls         -> { target?, callers: CallEdge[], callees: CallEdge[], note? }
  *   aletheore_explain       -> { symbol, callers, callees, tests[], signals, facts, note, referenced_by, references, stale?, stale_reason? } | { definitions[], note, freshness }
  *   aletheore_static_analysis -> { checked, tools_run, tools_skipped, findings: Finding[] }
@@ -14,6 +15,29 @@
  *   usages --json           -> { symbol, name, definitions[], usages[], total, left_out, truncated, search, groups[], remainder, resolved_left_out, coverage }
  */
 import * as path from 'node:path';
+
+export interface LayerViolation {
+  from?: string;
+  to?: string;
+  reason?: string;
+}
+
+export interface BlastRadiusPayload {
+  target?: string;
+  affected_total?: number;
+  affected_test_files?: number;
+  direct_total?: number;
+  transitive_total?: number;
+  direct_dependents?: string[];
+  direct_dependents_truncated?: boolean;
+  direct_dependents_non_test?: string[];
+  transitive_dependents?: string[];
+  transitive_dependents_truncated?: boolean;
+  symbol?: string;
+  confirmed_callers?: string[];
+  same_file_caller?: boolean;
+  layer_violations?: LayerViolation[];
+}
 
 export interface CallEdge {
   from?: string;
@@ -234,6 +258,69 @@ export function formatDependents(dependents: string[] | undefined): string[] {
     return ['No module in the scan imports this file.'];
   }
   return rows.map(shortLabel);
+}
+
+export function formatBlastRadius(payload: BlastRadiusPayload | undefined): string[] {
+  if (!payload) {
+    return ['No blast radius data returned.'];
+  }
+  const target = payload.target ? shortLabel(payload.target) : 'this file';
+  const direct = (payload.direct_dependents || [])
+    .filter((item) => typeof item === 'string' && item.length > 0)
+    .map(shortLabel);
+  const transitive = (payload.transitive_dependents || [])
+    .filter((item) => typeof item === 'string' && item.length > 0)
+    .map(shortLabel);
+  const directTotal = typeof payload.direct_total === 'number' ? payload.direct_total : direct.length;
+  const transitiveTotal = typeof payload.transitive_total === 'number' ? payload.transitive_total : transitive.length;
+  const affectedTotal =
+    typeof payload.affected_total === 'number' ? payload.affected_total : directTotal + transitiveTotal;
+  const violations = payload.layer_violations || [];
+
+  const lines: string[] = [`Blast radius for ${target}`];
+  if (affectedTotal === 0 && direct.length === 0 && transitive.length === 0) {
+    lines.push('No module in the scan depends on this file.');
+  } else {
+    const testCount =
+      typeof payload.affected_test_files === 'number' && payload.affected_test_files > 0
+        ? ` (${payload.affected_test_files} test file(s))`
+        : '';
+    lines.push(`Affected: ${affectedTotal} module(s)${testCount} — ${directTotal} direct, ${transitiveTotal} transitive`);
+  }
+
+  if (direct.length > 0) {
+    const cap =
+      payload.direct_dependents_truncated || directTotal > direct.length
+        ? ` (showing ${direct.length} of ${directTotal})`
+        : '';
+    lines.push(`Direct dependents${cap}:`);
+    for (const file of direct) {
+      lines.push(`  ${file}`);
+    }
+  }
+
+  if (transitive.length > 0) {
+    const cap =
+      payload.transitive_dependents_truncated || transitiveTotal > transitive.length
+        ? ` (showing ${transitive.length} of ${transitiveTotal})`
+        : '';
+    lines.push(`Transitive dependents${cap}:`);
+    for (const file of transitive) {
+      lines.push(`  ${file}`);
+    }
+  }
+
+  if (violations.length > 0) {
+    lines.push(`Existing layer violations (${violations.length}):`);
+    for (const violation of violations) {
+      const from = violation.from ? shortLabel(violation.from) : '(unknown)';
+      const to = violation.to ? shortLabel(violation.to) : '(unknown)';
+      const reason = violation.reason ? ` — ${violation.reason}` : '';
+      lines.push(`  ${from} -> ${to}${reason}`);
+    }
+  }
+
+  return lines;
 }
 
 function edgeLine(edge: CallEdge, direction: 'caller' | 'callee'): string {

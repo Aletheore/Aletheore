@@ -7,6 +7,7 @@ analysis.
 | Feature | Command | Transport |
 | --- | --- | --- |
 | Dependents of this file | `Aletheore: Show Dependents of This File` | MCP `aletheore_imported_by` |
+| Blast radius of this file | `Aletheore: Show Blast Radius` | MCP `aletheore_get_blast_radius` |
 | Tests for this file | `Aletheore: Show Tests for This File` | CLI `aletheore tests-for --json` |
 | Callers of the symbol under the cursor | `Aletheore: Show Callers of Symbol Under Cursor` | MCP `aletheore_calls` |
 | Callees of the symbol under the cursor | `Aletheore: Show Callees of Symbol Under Cursor` | MCP `aletheore_calls` |
@@ -14,7 +15,7 @@ analysis.
 | Explain the symbol under the cursor | `Aletheore: Explain Symbol Under Cursor` | MCP `aletheore_explain` |
 | Findings for this file | `Aletheore: Refresh Findings for This File` (also on save) | MCP `aletheore_static_analysis` + `aletheore_secrets` |
 
-Why MCP for five of the seven: the server returns structured answers (path
+Why MCP for six of the eight: the server returns structured answers (path
 lists, call edges with `from`/`to`/`confidence`, symbol explanations with
 callers/callees/tests, findings with severity and line), so nothing parses the
 CLI's human-readable text. `tests-for` and `usages` have no MCP tool yet, and

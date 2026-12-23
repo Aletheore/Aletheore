@@ -17,6 +17,75 @@ test('dependents list is formatted, and an empty one says so', () => {
   assert.deepEqual(model.formatDependents(undefined), ['No module in the scan imports this file.']);
 });
 
+test('blast radius formats direct, transitive, test counts, and layer violations', () => {
+  const lines = model.formatBlastRadius({
+    target: './src/core.py',
+    affected_total: 3,
+    affected_test_files: 1,
+    direct_total: 1,
+    transitive_total: 2,
+    direct_dependents: ['src/service.py'],
+    direct_dependents_truncated: false,
+    transitive_dependents: ['./src/api.py', 'tests/test_api.py'],
+    transitive_dependents_truncated: false,
+    layer_violations: [
+      {
+        from: 'src/core.py',
+        to: 'src/api.py',
+        reason: "inner layer 'core' imports outer layer 'api'",
+      },
+    ],
+  });
+  assert.deepEqual(lines, [
+    'Blast radius for src/core.py',
+    'Affected: 3 module(s) (1 test file(s)) — 1 direct, 2 transitive',
+    'Direct dependents:',
+    '  src/service.py',
+    'Transitive dependents:',
+    '  src/api.py',
+    '  tests/test_api.py',
+    'Existing layer violations (1):',
+    "  src/core.py -> src/api.py — inner layer 'core' imports outer layer 'api'",
+  ]);
+});
+
+test('blast radius shows truncation caps and handles empty or missing payloads', () => {
+  assert.deepEqual(model.formatBlastRadius(undefined), ['No blast radius data returned.']);
+  assert.deepEqual(
+    model.formatBlastRadius({
+      target: 'src/leaf.py',
+      affected_total: 0,
+      affected_test_files: 0,
+      direct_total: 0,
+      transitive_total: 0,
+      direct_dependents: [],
+      transitive_dependents: [],
+      layer_violations: [],
+    }),
+    ['Blast radius for src/leaf.py', 'No module in the scan depends on this file.'],
+  );
+
+  const truncated = model.formatBlastRadius({
+    target: 'src/hub.py',
+    affected_total: 50,
+    affected_test_files: 0,
+    direct_total: 10,
+    transitive_total: 40,
+    direct_dependents: ['src/a.py'],
+    direct_dependents_truncated: true,
+    transitive_dependents: ['src/b.py'],
+    transitive_dependents_truncated: true,
+  });
+  assert.deepEqual(truncated, [
+    'Blast radius for src/hub.py',
+    'Affected: 50 module(s) — 10 direct, 40 transitive',
+    'Direct dependents (showing 1 of 10):',
+    '  src/a.py',
+    'Transitive dependents (showing 1 of 40):',
+    '  src/b.py',
+  ]);
+});
+
 test('call edges name the symbol and its site in both directions', () => {
   const payload = {
     target: 'src/t.py:tests_for_data',
