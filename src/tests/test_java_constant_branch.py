@@ -582,3 +582,57 @@ def test_java_xss_filter_follows_parenthesized_html_encoding_return(tmp_path):
         "start": {"line": 6, "col": 1},
     }
     assert _filter_proven_dead_java_findings([finding], tmp_path) == []
+
+
+def test_list_helper_with_indexed_insert_of_tainted_item_keeps_sql_hit(tmp_path):
+    path = tmp_path / "ListExample.java"
+    path.write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "class ListExample {\n"
+        "  static class Test {\n"
+        "    String choose(String input) {\n"
+        '      java.util.ArrayList<String> values = new java.util.ArrayList<>();\n'
+        '      String result = "safe";\n'
+        "      if (input != null) {\n"
+        '        values.add("safe"); values.add(0, input);\n'
+        "        result = values.get(0);\n"
+        "      }\n"
+        "      return result;\n"
+        "    }\n"
+        "  }\n"
+        "  void run(HttpServletRequest request, java.sql.Statement statement) {\n"
+        '    String input = request.getParameter("q");\n'
+        "    String query = new Test().choose(input);\n"
+        "    statement.execute(query);\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    assert not finding_uses_only_proven_dead_java_input(path, 17)
+
+
+def test_java_xss_filter_keeps_list_value_inserted_at_an_index(tmp_path):
+    path = tmp_path / "Example.java"
+    path.write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "import javax.servlet.http.HttpServletResponse;\n"
+        "import java.util.ArrayList;\n"
+        "import java.util.List;\n"
+        "class Example {\n"
+        " void run(HttpServletRequest request, HttpServletResponse response) throws Exception {\n"
+        '  String input = request.getParameter("q");\n'
+        "  List<String> values = new ArrayList<>();\n"
+        '  values.add("safe");\n'
+        "  values.add(0, input);\n"
+        "  String output = values.get(0);\n"
+        "  response.getWriter().write(output);\n"
+        " }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    finding = {
+        "check_id": "local.java-xss-taint",
+        "path": str(path),
+        "start": {"line": 12, "col": 1},
+    }
+    assert _filter_proven_dead_java_findings([finding], tmp_path) == [finding]

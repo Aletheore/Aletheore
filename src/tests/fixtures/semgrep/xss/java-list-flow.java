@@ -19,5 +19,11 @@ class ListProfileServlet {
         safeValues.remove(0);
         String safeOutput = safeValues.get(0);
         response.getWriter().write(safeOutput); // ok: java-xss-taint
+
+        List<String> indexed = new ArrayList<>();
+        indexed.add("safe");
+        indexed.add(0, input);
+        String indexedOutput = indexed.get(0);
+        response.getWriter().write(indexedOutput); // ruleid: java-xss-taint
     }
 }

@@ -35,3 +35,6 @@ rules:
       - pattern: $COLLECTION.add($ITEM)
         from: $ITEM
         to: $COLLECTION
+      - pattern: $COLLECTION.add($INDEX, $ITEM)
+        from: $ITEM
+        to: $COLLECTION

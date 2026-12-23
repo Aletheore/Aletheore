@@ -711,6 +711,9 @@ def _helper_returns_safe_literal_list_value(
             if receiver not in lists or not args:
                 return False
             if method_name == "add":
+                if len(args) != 1:
+                    # add(index, item) inserts at a position this model does not track.
+                    return False
                 arg = args[0]
                 tainted_names = {name for name, status in values.items() if status == "tainted"}
                 if _is_tainted_expression(arg, tainted_names, source, False):
@@ -951,7 +954,8 @@ def finding_uses_only_proven_dead_java_input(path: Path, line: int) -> bool:
             and _identifier(node.child_by_field_name("object")) in list_names
             and (arguments := node.child_by_field_name("arguments")) is not None
             and _children(arguments)
-            and _is_tainted_expression(_children(arguments)[0], tainted_names, source, cookie_source_present)
+            # The item is the last argument, also for add(index, item).
+            and _is_tainted_expression(_children(arguments)[-1], tainted_names, source, cookie_source_present)
         }
 
         def depends_on_tainted_list_get(name: str, visited: set[str] | None = None) -> bool:
