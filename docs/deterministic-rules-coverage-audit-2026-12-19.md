@@ -5518,3 +5518,12 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   values, plus a fixed-value control after reading a request header. The
   deterministic catalog gate is running to verify marked hits and safe
   controls across the shared catalog.
+
+### Include asynchronous Node whole-file reads in R23 hints
+
+- The JavaScript/TypeScript whole-file read hint recognized `fs.readFile` and
+  `fs.readFileSync`, but missed the common `fs.promises.readFile` form. The
+  generic rule now recognizes both promise and synchronous namespaces.
+- Added JavaScript and TypeScript positives for `fs.promises.readFile` and
+  streaming `createReadStream` controls that remain quiet. Full deterministic
+  catalog verification follows.
