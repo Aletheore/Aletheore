@@ -945,12 +945,37 @@ def finding_uses_only_proven_dead_java_input(path: Path, line: int) -> bool:
     # from local collection models before dropping such a finding.
     tainted_names = _source_variables(method, source, cookie_source_present)
     safe_collection_outputs = {
-        name for name in sink_names
+        name
+        for name in before_sink
         if (
             _helper_returns_safe_literal_list_value(method, source, tainted_names, target_name=name)
             or _helper_returns_safe_literal_map_value(method, source, tainted_names, target_name=name)
         )
     }
+    # Preserve the proof through local aliases such as `Object[] args = {value,
+    # "constant"}` or `String output = value.toString()`. Only propagate from
+    # already-proven-safe locals; unknown expressions remain untouched.
+    changed = True
+    while changed:
+        changed = False
+        for name, assignments in before_sink.items():
+            if name in safe_collection_outputs:
+                continue
+            _offset, expression = max(assignments, key=lambda item: item[0])
+            identifiers = _expression_identifiers(expression)
+            calls = [
+                _identifier(node.child_by_field_name("name"))
+                for node in _walk(expression)
+                if node.type == "method_invocation"
+            ]
+            alias_dependencies = identifiers - set(calls)
+            if (
+                alias_dependencies
+                and alias_dependencies <= safe_collection_outputs
+                and all(call in {"toCharArray", "toString", "length"} for call in calls)
+            ):
+                safe_collection_outputs.add(name)
+                changed = True
     if safe_collection_outputs:
         list_names = {
             name

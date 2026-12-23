@@ -372,6 +372,35 @@ def test_unique_helper_map_lookup_of_tainted_value_keeps_sql_hit(tmp_path):
     assert not _check_map_helper(tmp_path, "user-key")
 
 
+def _check_map_array_alias(tmp_path, key: str) -> bool:
+    path = tmp_path / "MapArrayAlias.java"
+    path.write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "import javax.servlet.http.HttpServletResponse;\n"
+        "class MapArrayAlias {\n"
+        "  void run(HttpServletRequest request, HttpServletResponse response) throws Exception {\n"
+        '    String input = request.getParameter("q");\n'
+        '    java.util.HashMap<String, String> values = new java.util.HashMap<>();\n'
+        '    values.put("safe-key", "safe");\n'
+        '    values.put("user-key", input);\n'
+        f'    String result = values.get("{key}");\n'
+        '    Object[] args = {result, "constant"};\n'
+        '    response.getWriter().printf("%s", args);\n'
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    return finding_uses_only_proven_dead_java_input(path, 11)
+
+
+def test_safe_map_value_proof_follows_local_array_alias(tmp_path):
+    assert _check_map_array_alias(tmp_path, "safe-key")
+
+
+def test_tainted_map_value_proof_does_not_follow_as_safe_alias(tmp_path):
+    assert not _check_map_array_alias(tmp_path, "user-key")
+
+
 def _check_list_helper(tmp_path, remove_tainted: bool) -> bool:
     path = tmp_path / "ListExample.java"
     remove = 'values.remove(1);' if remove_tainted else ''

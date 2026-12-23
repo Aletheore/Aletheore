@@ -278,6 +278,7 @@ def java_graph_xss_findings(repo_path: Path) -> list[dict]:
         # from it are tainted if a tainted item ever went in, unknown if not.
         unmodelled: set[str] = set()
         ever_tainted: set[str] = set()
+        list_contexts: dict[str, tuple[int, ...] | None] = {name: None for name in list_names}
         # Names that point at the same list object, so a tainted item put in
         # through one name shows through every other.
         aliases: dict[str, set[str]] = {name: {name} for name in list_names}
@@ -286,6 +287,17 @@ def java_graph_xss_findings(repo_path: Path) -> list[dict]:
             ever_tainted.update(aliases.get(name, {name}))
 
         writers = writer_names(method, source)
+
+        def list_context(node: Node) -> tuple[int, ...]:
+            return tuple(
+                parent.start_byte
+                for parent in _ancestors(node)
+                if parent is not method and parent.type in {
+                    "if_statement", "switch_statement", "switch_expression", "for_statement",
+                    "enhanced_for_statement", "while_statement", "do_statement", "try_statement",
+                    "ternary_expression",
+                }
+            )
 
         def list_reads(
             expression: Node, list_values: dict[str, list[str]] = list_values, is_sanitizer_call=is_sanitizer_call,
@@ -314,6 +326,8 @@ def java_graph_xss_findings(repo_path: Path) -> list[dict]:
         ) -> str:
             receiver = _identifier(call.child_by_field_name("object"))
             if receiver in unmodelled:
+                return "tainted" if receiver in ever_tainted else "unknown"
+            if list_contexts[receiver] != list_context(call):
                 return "tainted" if receiver in ever_tainted else "unknown"
             arguments = call.child_by_field_name("arguments")
             args = _children(arguments) if arguments is not None else []
@@ -387,15 +401,15 @@ def java_graph_xss_findings(repo_path: Path) -> list[dict]:
                     mark_tainted(receiver)
                 if receiver in unmodelled:
                     continue
-                conditional = any(parent.type in {
-                    "if_statement", "switch_statement", "switch_expression", "for_statement", "enhanced_for_statement",
-                    "while_statement", "do_statement", "try_statement", "ternary_expression",
-                } for parent in _ancestors(event) if parent is not method)
-                values = list_values[receiver]
-                if conditional:
-                    # The change may or may not run, so positions are unknown.
+                context = list_context(event)
+                previous_context = list_contexts[receiver]
+                if previous_context is None:
+                    list_contexts[receiver] = context
+                elif previous_context != context:
                     unmodelled.add(receiver)
-                elif method_name == "clear" and not args:
+                    continue
+                values = list_values[receiver]
+                if method_name == "clear" and not args:
                     values.clear()
                 elif method_name == "add" and len(args) in {1, 2}:
                     index = len(values) if len(args) == 1 else _eval_constant(args[0], source, {})
@@ -428,7 +442,7 @@ def java_graph_xss_findings(repo_path: Path) -> list[dict]:
                 continue
             if left in list_values:
                 # A new list object starts empty; anything else is not modelled.
-                if not conditional and right.type == "object_creation_expression" and not (
+                if (is_declaration or not conditional) and right.type == "object_creation_expression" and not (
                     right.child_by_field_name("arguments") is not None
                     and _children(right.child_by_field_name("arguments"))
                 ):

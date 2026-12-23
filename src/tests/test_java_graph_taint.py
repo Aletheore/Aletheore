@@ -168,6 +168,22 @@ def _handler_with(tmp_path, replacement: str) -> None:
     )
 
 
+def test_java_graph_tracks_list_mutations_inside_one_guarded_branch(tmp_path):
+    _handler_with(
+        tmp_path,
+        '  String value = new RequestValue(request).read("q");\n'
+        '  String output = "safe";\n'
+        "  if (value != null) {\n"
+        "   java.util.List<String> values = new java.util.ArrayList<>();\n"
+        '   values.add("safe"); values.add(value); values.add("fixed");\n'
+        "   values.remove(0); output = values.get(1);\n"
+        "  }\n"
+        "  response.getWriter().println(output);\n",
+    )
+
+    assert _lines(tmp_path) == []
+
+
 def _lines(tmp_path) -> list[int]:
     return sorted(item["start"]["line"] for item in java_graph_xss_findings(tmp_path))
 
