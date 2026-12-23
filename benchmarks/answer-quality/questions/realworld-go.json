@@ -1,0 +1,1061 @@
+[
+ {
+  "id": "go-01",
+  "kind": "route",
+  "difficulty": "medium",
+  "question": "What happens when a client calls GET /api/articles/feed without a token, and what does the handler itself do when the authenticated user model has no ID?",
+  "gold_facts": [
+   {
+    "fact": "The feed route is registered by ArticlesRegister, which is mounted after v1.Use(users.AuthMiddleware(true)).",
+    "evidence": "articles/routers.go:15; hello.go:48-52"
+   },
+   {
+    "fact": "With auto401 true, a request with no token is aborted by the middleware with 401 and the error body token: is missing.",
+    "evidence": "users/middlewares.go:48-51"
+   },
+   {
+    "fact": "ArticleFeed itself returns 401 via AbortWithError when my_user_model.ID == 0.",
+    "evidence": "articles/routers.go:84-88"
+   },
+   {
+    "fact": "On success it responds 200 with articles and articlesCount.",
+    "evidence": "articles/routers.go:96"
+   },
+   {
+    "fact": "If GetArticleFeed returns an error the handler answers 404 with an articles error 'Invalid param'.",
+    "evidence": "articles/routers.go:90-94"
+   }
+  ],
+  "answer_summary": "Without a token the auth middleware aborts with 401 'token is missing'. The handler adds its own 401 check for a zero user ID and otherwise returns 200 with articles and articlesCount.",
+  "files_needed": [
+   "hello.go",
+   "articles/routers.go",
+   "users/middlewares.go"
+  ],
+  "repo": "rw-go",
+  "verified": true
+ },
+ {
+  "id": "go-02",
+  "kind": "route",
+  "difficulty": "easy",
+  "question": "Which HTTP statuses can POST /api/users return and under which conditions?",
+  "gold_facts": [
+   {
+    "fact": "A binding/validation failure returns 422 with the validator error body.",
+    "evidence": "users/routers.go:82-84"
+   },
+   {
+    "fact": "An existing username returns 409 with username: has already been taken.",
+    "evidence": "users/routers.go:87-90"
+   },
+   {
+    "fact": "An existing email returns 409 with email: has already been taken.",
+    "evidence": "users/routers.go:91-94"
+   },
+   {
+    "fact": "A duplicated-key error from SaveOne also returns 409; any other SaveOne error returns 422 with a database error.",
+    "evidence": "users/routers.go:96-110"
+   },
+   {
+    "fact": "Success returns 201 with a user object.",
+    "evidence": "users/routers.go:112-114"
+   }
+  ],
+  "answer_summary": "422 for invalid input or other save errors, 409 for taken username or email (including a duplicate-key race), and 201 on success.",
+  "files_needed": [
+   "users/routers.go"
+  ],
+  "repo": "rw-go",
+  "verified": true
+ },
+ {
+  "id": "go-03",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "In UsersRegistration, how does the code decide which field to blame when saving fails with a duplicate-key error, and why is that needed?",
+  "gold_facts": [
+   {
+    "fact": "The pre-checks for username and email race with concurrent registrations, so the unique constraint is the real guarantee.",
+    "evidence": "users/routers.go:97-98"
+   },
+   {
+    "fact": "The translated gorm.ErrDuplicatedKey sentinel carries no column information.",
+    "evidence": "users/routers.go:99-100"
+   },
+   {
+    "fact": "The handler defaults the field to email and switches to username if FindOneUser by that username succeeds.",
+    "evidence": "users/routers.go:101-105"
+   },
+   {
+    "fact": "It responds 409 with that field: has already been taken.",
+    "evidence": "users/routers.go:106"
+   },
+   {
+    "fact": "Translation to ErrDuplicatedKey exists because gorm is opened with TranslateError: true.",
+    "evidence": "common/database.go:57-61"
+   }
+  ],
+  "answer_summary": "On ErrDuplicatedKey it re-queries by username: if found the field is username, otherwise email. This is needed because the translated error does not say which column collided.",
+  "files_needed": [
+   "users/routers.go",
+   "common/database.go"
+  ],
+  "repo": "rw-go",
+  "verified": true
+ },
+ {
+  "id": "go-04",
+  "kind": "behavior",
+  "difficulty": "easy",
+  "question": "How does POST /api/users/login respond to an unknown email versus a wrong password?",
+  "gold_facts": [
+   {
+    "fact": "A validation failure on the login payload returns 422.",
+    "evidence": "users/routers.go:119-122"
+   },
+   {
+    "fact": "The user is looked up by email only; a lookup error returns 401 with credentials: invalid.",
+    "evidence": "users/routers.go:123-128"
+   },
+   {
+    "fact": "A failed bcrypt password check returns the same 401 credentials: invalid.",
+    "evidence": "users/routers.go:130-133"
+   },
+   {
+    "fact": "On success it refreshes the context user via UpdateContextUserModel and returns 200 with a user object.",
+    "evidence": "users/routers.go:134-136"
+   },
+   {
+    "fact": "checkPassword uses bcrypt.CompareHashAndPassword against the stored hash.",
+    "evidence": "users/models.go:74-78"
+   }
+  ],
+  "answer_summary": "Both unknown email and wrong password give the same 401 credentials invalid, so the two cases cannot be told apart. Success returns 200 with the user and a token.",
+  "files_needed": [
+   "users/routers.go",
+   "users/models.go"
+  ],
+  "repo": "rw-go",
+  "verified": true
+ },
+ {
+  "id": "go-05",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "How does AuthMiddleware behave for a missing token, an invalid token and a valid token, and what is the difference between AuthMiddleware(false) and AuthMiddleware(true)?",
+  "gold_facts": [
+   {
+    "fact": "Every request first gets an empty user model in the context (id 0) via UpdateContextUserModel(c, 0).",
+    "evidence": "users/middlewares.go:45"
+   },
+   {
+    "fact": "A missing token aborts with 401 'token is missing' only when auto401 is true; otherwise the handler chain continues anonymously.",
+    "evidence": "users/middlewares.go:48-53"
+   },
+   {
+    "fact": "A token failing jwt.Parse aborts with 401 'token is invalid' only when auto401 is true.",
+    "evidence": "users/middlewares.go:55-68"
+   },
+   {
+    "fact": "The key function rejects any signing method that is not HMAC and uses common.JWTSecret as key.",
+    "evidence": "users/middlewares.go:57-60"
+   },
+   {
+    "fact": "A valid token's id claim, cast from float64 to uint, is used to load the user into the context.",
+    "evidence": "users/middlewares.go:70-73"
+   }
+  ],
+  "answer_summary": "AuthMiddleware(false) never rejects and just leaves an anonymous (ID 0) user model; AuthMiddleware(true) answers 401 for missing or invalid tokens. Valid tokens load the user from the id claim.",
+  "files_needed": [
+   "users/middlewares.go"
+  ],
+  "repo": "rw-go",
+  "verified": true
+ },
+ {
+  "id": "go-06",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "Which request forms does extractToken accept for the auth token, and what exactly must the Authorization header look like?",
+  "gold_facts": [
+   {
+    "fact": "The header must be longer than 6 characters and its first six characters, upper-cased, must equal 'TOKEN ' (so the scheme is case-insensitive).",
+    "evidence": "users/middlewares.go:15-16"
+   },
+   {
+    "fact": "The token is the header value after the first six characters.",
+    "evidence": "users/middlewares.go:17"
+   },
+   {
+    "fact": "If the header does not match, the access_token query parameter is used when non-empty.",
+    "evidence": "users/middlewares.go:20-24"
+   },
+   {
+    "fact": "Otherwise it returns an empty string.",
+    "evidence": "users/middlewares.go:26"
+   },
+   {
+    "fact": "A 'Bearer' scheme is not recognised by this function.",
+    "evidence": "users/middlewares.go:16"
+   }
+  ],
+  "answer_summary": "The header must start with 'Token ' in any case; otherwise the access_token query parameter is used, and failing that the token is empty. Bearer is not accepted.",
+  "files_needed": [
+   "users/middlewares.go"
+  ],
+  "repo": "rw-go",
+  "verified": true
+ },
+ {
+  "id": "go-07",
+  "kind": "data",
+  "difficulty": "medium",
+  "question": "How are JWTs created and validated in this app: algorithm, claims, lifetime and secret?",
+  "gold_facts": [
+   {
+    "fact": "GenToken signs with jwt.SigningMethodHS256.",
+    "evidence": "common/utils.go:47"
+   },
+   {
+    "fact": "The claims are id (the user id) and exp set to now plus 24 hours.",
+    "evidence": "common/utils.go:47-50"
+   },
+   {
+    "fact": "The signing secret is the hard-coded constant JWTSecret.",
+    "evidence": "common/utils.go:43"
+   },
+   {
+    "fact": "If signing fails GenToken prints a message and returns an empty string.",
+    "evidence": "common/utils.go:52-56"
+   },
+   {
+    "fact": "Validation in the middleware only accepts HMAC signing methods and uses the same JWTSecret.",
+    "evidence": "users/middlewares.go:57-60"
+   }
+  ],
+  "answer_summary": "HS256 tokens carry id and a 24 hour exp, signed with a hard-coded secret constant. The middleware accepts only HMAC methods with the same secret.",
+  "files_needed": [
+   "common/utils.go",
+   "users/middlewares.go"
+  ],
+  "repo": "rw-go",
+  "verified": true
+ },
+ {
+  "id": "go-08",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "Walk through PUT /api/user: in what order does UserUpdate validate, apply fields and respond, and how are null, empty and wrong-typed values treated?",
+  "gold_facts": [
+   {
+    "fact": "The current user model is taken from the context and the update validator is bound; a bind failure gives 422 with errors where invalid-typed fields are marked 'is invalid'.",
+    "evidence": "users/routers.go:148-155"
+   },
+   {
+    "fact": "A second check returns 422 when invalidFields() is non-empty even if binding passed.",
+    "evidence": "users/routers.go:158-163"
+   },
+   {
+    "fact": "Username, Email, Bio are assigned only when the field is Set; bio takes the zero value on null.",
+    "evidence": "users/routers.go:166-174"
+   },
+   {
+    "fact": "Image is set to nil when null or empty string, otherwise to a pointer to the value.",
+    "evidence": "users/routers.go:175-182"
+   },
+   {
+    "fact": "A Set password goes through setPassword; failure gives 422 with a password error.",
+    "evidence": "users/routers.go:183-188"
+   },
+   {
+    "fact": "After SaveOne (422 database on error) it refreshes the context user and returns 200 with the user.",
+    "evidence": "users/routers.go:190-196"
+   }
+  ],
+  "answer_summary": "It binds and validates (422), applies only the Set fields (null or empty image clears it, a password is re-hashed), saves, refreshes the context and returns 200 with the user.",
+  "files_needed": [
+   "users/routers.go"
+  ],
+  "repo": "rw-go",
+  "verified": true
+ },
+ {
+  "id": "go-09",
+  "kind": "data",
+  "difficulty": "medium",
+  "question": "What constraints does the UserModel schema declare, and which fields are unique at the database level?",
+  "gold_facts": [
+   {
+    "fact": "Email has a uniqueIndex.",
+    "evidence": "users/models.go:19"
+   },
+   {
+    "fact": "Username only has a column tag, with no unique index.",
+    "evidence": "users/models.go:18"
+   },
+   {
+    "fact": "Bio has size 1024.",
+    "evidence": "users/models.go:20"
+   },
+   {
+    "fact": "Image is a *string so that null and empty string can be told apart.",
+    "evidence": "users/models.go:15; users/models.go:21"
+   },
+   {
+    "fact": "PasswordHash is stored in column 'password' and is not null.",
+    "evidence": "users/models.go:22"
+   }
+  ],
+  "answer_summary": "Only email carries a unique index; username uniqueness depends on the application pre-check. Bio is size 1024, image is a nullable pointer and the password hash is not null.",
+  "files_needed": [
+   "users/models.go"
+  ],
+  "repo": "rw-go",
+  "verified": true
+ },
+ {
+  "id": "go-10",
+  "kind": "data",
+  "difficulty": "medium",
+  "question": "What binding rules apply to the registration payload fields, and what error text does the app produce for each kind of failed rule?",
+  "gold_facts": [
+   {
+    "fact": "Username is required with min=4 and max=255.",
+    "evidence": "users/validators.go:14"
+   },
+   {
+    "fact": "Email is required and must be an email; Password is required with min=8 and max=255.",
+    "evidence": "users/validators.go:15-16"
+   },
+   {
+    "fact": "Bio has max=1024 and Image is omitempty,url.",
+    "evidence": "users/validators.go:17-18"
+   },
+   {
+    "fact": "The 'required' tag maps to \"can't be blank\", min to 'is too short (minimum is N characters)' and max to 'is too long (maximum is N characters)'.",
+    "evidence": "common/utils.go:83-90"
+   },
+   {
+    "fact": "Any other tag (for example email or url) maps to 'is invalid'.",
+    "evidence": "common/utils.go:91-92"
+   }
+  ],
+  "answer_summary": "Username needs 4 to 255 characters, email a valid address, password 8 to 255, bio at most 1024, image a URL if present. Failures map to can't be blank, too short, too long or is invalid.",
+  "files_needed": [
+   "users/validators.go",
+   "common/utils.go"
+  ],
+  "repo": "rw-go",
+  "verified": true
+ },
+ {
+  "id": "go-11",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "How does NewValidatorError turn a bind error into the response body, including which field names come out?",
+  "gold_facts": [
+   {
+    "fact": "If the error is not a validator.ValidationErrors it returns a single body: is invalid entry.",
+    "evidence": "common/utils.go:101-105"
+   },
+   {
+    "fact": "Each field error is keyed by errorFieldName and its messages are appended per field.",
+    "evidence": "common/utils.go:106-109"
+   },
+   {
+    "fact": "errorFieldName maps Tags and TagList to tagList.",
+    "evidence": "common/utils.go:69-72; common/utils.go:75-77"
+   },
+   {
+    "fact": "All other field names are lower-cased with strings.ToLower.",
+    "evidence": "common/utils.go:78"
+   },
+   {
+    "fact": "The result is the RealWorld shape {errors: {field: [messages]}}.",
+    "evidence": "common/utils.go:64-66"
+   }
+  ],
+  "answer_summary": "Non-validation errors become body: is invalid; validation errors are grouped per lower-cased field (Tags and TagList become tagList) with one message per failed tag.",
+  "files_needed": [
+   "common/utils.go"
+  ],
+  "repo": "rw-go",
+  "verified": true
+ },
+ {
+  "id": "go-12",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "How do the Nullable type and the registered valuer let binding tags such as omitnil, required and notnull distinguish an absent field, an explicit null and a wrong-typed value?",
+  "gold_facts": [
+   {
+    "fact": "Nullable records Set, Valid and Invalid; UnmarshalJSON sets Set=true and, for a literal null, returns without setting Valid.",
+    "evidence": "common/nullable.go:21-26; common/nullable.go:31-35"
+   },
+   {
+    "fact": "A decode failure sets Invalid=true and returns nil rather than an error.",
+    "evidence": "common/nullable.go:36-39"
+   },
+   {
+    "fact": "For Nullable[string] the valuer returns a typed nil pointer when absent, an empty string when null or invalid, and the value otherwise.",
+    "evidence": "common/nullable.go:67-74"
+   },
+   {
+    "fact": "For Nullable[[]string] null or invalid becomes a nullMarker struct.",
+    "evidence": "common/nullable.go:79-81"
+   },
+   {
+    "fact": "The notnull validation fails only for a nullMarker, so it does nothing on string fields.",
+    "evidence": "common/nullable.go:90-93"
+   },
+   {
+    "fact": "The valuer and the notnull tag are registered on gin's validator in init, which panics if registration fails.",
+    "evidence": "common/nullable.go:97-103"
+   }
+  ],
+  "answer_summary": "Absent is projected to a nil pointer (skipped by omitnil), null or invalid strings to an empty string (failing required) and null slices to a marker caught by notnull.",
+  "files_needed": [
+   "common/nullable.go"
+  ],
+  "repo": "rw-go",
+  "verified": true
+ },
+ {
+  "id": "go-13",
+  "kind": "route",
+  "difficulty": "medium",
+  "question": "What does GET /api/user require and return, and how are bio, image and the token filled in the response?",
+  "gold_facts": [
+   {
+    "fact": "UserRegister is mounted after AuthMiddleware(true), so a token is required.",
+    "evidence": "hello.go:48-49; users/routers.go:18-23"
+   },
+   {
+    "fact": "UserRetrieve just serialises the context user and returns 200 with a user key.",
+    "evidence": "users/routers.go:139-142"
+   },
+   {
+    "fact": "Bio is serialised as null when empty via nullableString.",
+    "evidence": "users/serializers.go:24-29; users/serializers.go:68"
+   },
+   {
+    "fact": "Image is null when nil or empty via nullableStringPtr.",
+    "evidence": "users/serializers.go:31-36; users/serializers.go:69"
+   },
+   {
+    "fact": "The token field is freshly generated with common.GenToken for the user id.",
+    "evidence": "users/serializers.go:70"
+   }
+  ],
+  "answer_summary": "It needs a valid token and returns 200 with username, email, bio, image and a newly generated token; empty bio and image show as null.",
+  "files_needed": [
+   "hello.go",
+   "users/routers.go",
+   "users/serializers.go"
+  ],
+  "repo": "rw-go",
+  "verified": true
+ },
+ {
+  "id": "go-14",
+  "kind": "route",
+  "difficulty": "medium",
+  "question": "What does POST /api/profiles/:username/follow do, and what makes repeated calls safe?",
+  "gold_facts": [
+   {
+    "fact": "It is registered by ProfileRegister after AuthMiddleware(true).",
+    "evidence": "hello.go:48-50; users/routers.go:29-32"
+   },
+   {
+    "fact": "An unknown username returns 404 with profile: not found.",
+    "evidence": "users/routers.go:47-51"
+   },
+   {
+    "fact": "It calls following() on the current user with the target.",
+    "evidence": "users/routers.go:52-53"
+   },
+   {
+    "fact": "following() uses FirstOrCreate on a FollowModel (FollowingID target, FollowedByID me), so repeats do not duplicate rows.",
+    "evidence": "users/models.go:102-110"
+   },
+   {
+    "fact": "A failure returns 422 with a database error; success returns 200 with the profile.",
+    "evidence": "users/routers.go:54-59"
+   }
+  ],
+  "answer_summary": "It needs auth, 404s for an unknown user, and creates the follow row with FirstOrCreate so repeated follows are idempotent. It answers 200 with the profile.",
+  "files_needed": [
+   "hello.go",
+   "users/routers.go",
+   "users/models.go"
+  ],
+  "repo": "rw-go",
+  "verified": true
+ },
+ {
+  "id": "go-15",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "For an anonymous GET /api/profiles/:username, how is the following flag computed, and can it come out true for a visitor with no token?",
+  "gold_facts": [
+   {
+    "fact": "GET /profiles/:username is registered before AuthMiddleware(true), under AuthMiddleware(false), so anonymous access works.",
+    "evidence": "hello.go:43-46; users/routers.go:25-27"
+   },
+   {
+    "fact": "Without a token the context user model is an empty UserModel with ID 0.",
+    "evidence": "users/middlewares.go:30-37; users/middlewares.go:45"
+   },
+   {
+    "fact": "The profile serializer sets Following from myUserModel.isFollowing(target).",
+    "evidence": "users/serializers.go:46"
+   },
+   {
+    "fact": "isFollowing queries with Where(FollowModel{FollowingID: v.ID, FollowedByID: u.ID}) and returns follow.ID != 0.",
+    "evidence": "users/models.go:118-122"
+   },
+   {
+    "fact": "A struct condition in gorm ignores zero-valued fields, so with u.ID == 0 the filter reduces to FollowingID only and any follower would match.",
+    "evidence": "users/models.go:118-121"
+   }
+  ],
+  "answer_summary": "Following is computed by isFollowing with a struct-condition query. Because the anonymous user has ID 0 and gorm drops zero-value struct fields, the query likely matches anyone's follow of the target, so an anonymous viewer can get following true.",
+  "files_needed": [
+   "hello.go",
+   "users/routers.go",
+   "users/middlewares.go",
+   "users/serializers.go",
+   "users/models.go"
+  ],
+  "repo": "rw-go",
+  "verified": false
+ },
+ {
+  "id": "go-16",
+  "kind": "impact",
+  "difficulty": "hard",
+  "question": "Which code paths populate the my_user_model value in the gin context, and which handlers or serializers read it with MustGet?",
+  "gold_facts": [
+   {
+    "fact": "UpdateContextUserModel sets my_user_id and my_user_model in the context.",
+    "evidence": "users/middlewares.go:30-38"
+   },
+   {
+    "fact": "AuthMiddleware calls it for every request, with 0 first and then the token's id.",
+    "evidence": "users/middlewares.go:45; users/middlewares.go:72"
+   },
+   {
+    "fact": "UsersLogin and UserUpdate call it after succeeding.",
+    "evidence": "users/routers.go:134; users/routers.go:194"
+   },
+   {
+    "fact": "UsersRegistration sets my_user_model directly with c.Set.",
+    "evidence": "users/routers.go:112"
+   },
+   {
+    "fact": "Handlers such as ProfileFollow, UserUpdate and ArticleFeed read it with MustGet(...).(UserModel), as do the serializers.",
+    "evidence": "users/routers.go:52; users/routers.go:148; articles/routers.go:84; users/serializers.go:40; articles/serializers.go:68"
+   }
+  ],
+  "answer_summary": "The middleware, login, update and registration set it; follow, update, feed, article handlers and the serializers read it via MustGet and would panic if it were missing.",
+  "files_needed": [
+   "users/middlewares.go",
+   "users/routers.go",
+   "users/serializers.go",
+   "articles/routers.go",
+   "articles/serializers.go"
+  ],
+  "repo": "rw-go",
+  "verified": false
+ },
+ {
+  "id": "go-17",
+  "kind": "route",
+  "difficulty": "medium",
+  "question": "What are the possible outcomes of DELETE /api/articles/:slug, and is the article really removed from the database?",
+  "gold_facts": [
+   {
+    "fact": "An unknown slug returns 404 with article: not found.",
+    "evidence": "articles/routers.go:195-200"
+   },
+   {
+    "fact": "A user who is not the author gets 403 with article: forbidden, comparing AuthorID with the caller's ArticleUserModel ID.",
+    "evidence": "articles/routers.go:201-206"
+   },
+   {
+    "fact": "A database error returns 422 with a database error.",
+    "evidence": "articles/routers.go:207-210"
+   },
+   {
+    "fact": "Success returns 204 No Content.",
+    "evidence": "articles/routers.go:211"
+   },
+   {
+    "fact": "ArticleModel embeds gorm.Model, so Delete is a soft delete that sets DeletedAt; the row still holds its slug in the unique index.",
+    "evidence": "articles/models.go:12-14; articles/models.go:382-386; articles/models.go:296-298"
+   }
+  ],
+  "answer_summary": "404 for a missing article, 403 for a non-author, 422 on a database error and 204 on success; because ArticleModel uses gorm.Model the delete is soft.",
+  "files_needed": [
+   "articles/routers.go",
+   "articles/models.go"
+  ],
+  "repo": "rw-go",
+  "verified": true
+ },
+ {
+  "id": "go-18",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "How does ArticleCreate generate and persist the slug when two articles have the same title, including retries?",
+  "gold_facts": [
+   {
+    "fact": "The validator sets the base slug with slug.Make(title).",
+    "evidence": "articles/validators.go:37"
+   },
+   {
+    "fact": "Duplicate titles are allowed; each attempt calls makeUniqueSlug(baseSlug) before SaveOne.",
+    "evidence": "articles/routers.go:45-52"
+   },
+   {
+    "fact": "makeUniqueSlug returns the base slug or base-N with N starting at 2, counting Unscoped rows so soft-deleted articles still occupy a slug.",
+    "evidence": "articles/models.go:296-310"
+   },
+   {
+    "fact": "On a duplicated-key error it retries only while attempt < 2, giving up to three attempts.",
+    "evidence": "articles/routers.go:49; articles/routers.go:55-57"
+   },
+   {
+    "fact": "Other errors, or a third failure, return 422 with a database error; success returns 201 with the article.",
+    "evidence": "articles/routers.go:58-62"
+   }
+  ],
+  "answer_summary": "The slug comes from the title, made unique by suffixing -2, -3 and so on (soft-deleted rows included), with up to three save attempts on a unique-index collision.",
+  "files_needed": [
+   "articles/routers.go",
+   "articles/models.go",
+   "articles/validators.go"
+  ],
+  "repo": "rw-go",
+  "verified": true
+ },
+ {
+  "id": "go-19",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "In ArticleUpdate, in what order are lookup, authorisation and validation done, which fields are updated, and when is the slug regenerated?",
+  "gold_facts": [
+   {
+    "fact": "The article is looked up first (404), then the author check returns 403 before the body is bound.",
+    "evidence": "articles/routers.go:115-126; articles/routers.go:128-129"
+   },
+   {
+    "fact": "Bind failures return 422 with invalid fields marked 'is invalid'.",
+    "evidence": "articles/routers.go:129-134"
+   },
+   {
+    "fact": "Only Set title, description and body go into the updates map; a Set tagList is applied separately with ReplaceTags.",
+    "evidence": "articles/routers.go:136-150; articles/routers.go:178-183"
+   },
+   {
+    "fact": "If a title is given, the slug is regenerated when makeSlug(title) differs from the article's current slug.",
+    "evidence": "articles/routers.go:155-161"
+   },
+   {
+    "fact": "Updates retry up to twice on a duplicated-key error when a new slug was generated, recomputing a unique slug.",
+    "evidence": "articles/routers.go:163-176"
+   },
+   {
+    "fact": "The response reloads the article by the final slug and returns 200.",
+    "evidence": "articles/routers.go:185-191"
+   }
+  ],
+  "answer_summary": "It checks existence, then ownership, then validates; only provided fields are updated, a changed title regenerates the slug, and the final article is reloaded by its final slug.",
+  "files_needed": [
+   "articles/routers.go",
+   "articles/validators.go"
+  ],
+  "repo": "rw-go",
+  "verified": true
+ },
+ {
+  "id": "go-20",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "How does DELETE /api/articles/:slug/comments/:id decide between 404, 403 and 204?",
+  "gold_facts": [
+   {
+    "fact": "An unknown article slug returns 404 article: not found.",
+    "evidence": "articles/routers.go:269-274"
+   },
+   {
+    "fact": "The id is parsed with strconv.ParseUint(base 10, 32 bits); a parse error returns 404 comment: not found.",
+    "evidence": "articles/routers.go:275-279"
+   },
+   {
+    "fact": "The comment is looked up by id and ArticleID of that article; a miss returns 404, so a comment from another article is not found.",
+    "evidence": "articles/routers.go:281-285"
+   },
+   {
+    "fact": "If the comment's AuthorID differs from the caller's ArticleUserModel ID, it returns 403 comment: forbidden.",
+    "evidence": "articles/routers.go:286-291"
+   },
+   {
+    "fact": "Otherwise DeleteCommentModel([]uint{id}) is called and the response is 204.",
+    "evidence": "articles/routers.go:292-296"
+   }
+  ],
+  "answer_summary": "Missing article, unparseable id or a comment not belonging to the article give 404; a non-author gets 403; the author's delete returns 204.",
+  "files_needed": [
+   "articles/routers.go"
+  ],
+  "repo": "rw-go",
+  "verified": true
+ },
+ {
+  "id": "go-21",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "How does FindManyArticle apply the tag, author and favorited filters and pagination, and what comes back when the tag or user does not exist?",
+  "gold_facts": [
+   {
+    "fact": "An unparsable offset defaults to 0 and an unparsable limit defaults to 20.",
+    "evidence": "articles/models.go:182-190"
+   },
+   {
+    "fact": "The filters are an if / else-if chain, so tag takes precedence over author, which takes precedence over favorited.",
+    "evidence": "articles/models.go:197; articles/models.go:205; articles/models.go:215"
+   },
+   {
+    "fact": "If the tag, the user or the user's ArticleUserModel is not found, buildQuery returns false and the function returns an empty list with count 0 and a nil error.",
+    "evidence": "articles/models.go:199-201; articles/models.go:207-213; articles/models.go:231-234"
+   },
+   {
+    "fact": "The total count comes from a separate query built with the same filters.",
+    "evidence": "articles/models.go:231-238"
+   },
+   {
+    "fact": "Results are ordered by article_models.created_at DESC with Offset and Limit applied.",
+    "evidence": "articles/models.go:244-248"
+   }
+  ],
+  "answer_summary": "Offset defaults to 0 and limit to 20; only one filter applies (tag, then author, then favorited); an unknown tag or user gives an empty list and zero count rather than an error.",
+  "files_needed": [
+   "articles/models.go"
+  ],
+  "repo": "rw-go",
+  "verified": true
+ },
+ {
+  "id": "go-22",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "How does GetArticleFeed build the feed for a user, and what does it return when the user follows nobody?",
+  "gold_facts": [
+   {
+    "fact": "Offset and limit default to 0 and 20 when they do not parse.",
+    "evidence": "articles/models.go:257-264"
+   },
+   {
+    "fact": "It opens a transaction and gets the followed users via GetFollowings.",
+    "evidence": "articles/models.go:266-267"
+   },
+   {
+    "fact": "It finds the ArticleUserModel rows for the followed user IDs in one query and collects their IDs as authors.",
+    "evidence": "articles/models.go:270-282"
+   },
+   {
+    "fact": "Count and articles are only queried when there is at least one author ID; otherwise count stays 0 and the list empty.",
+    "evidence": "articles/models.go:284-289"
+   },
+   {
+    "fact": "Articles are ordered by created_at desc with offset and limit, and the transaction is committed at the end.",
+    "evidence": "articles/models.go:288; articles/models.go:292-293"
+   }
+  ],
+  "answer_summary": "The feed lists articles of followed authors, newest first with offset/limit defaults 0 and 20. With no followings it returns an empty list and count 0.",
+  "files_needed": [
+   "articles/models.go"
+  ],
+  "repo": "rw-go",
+  "verified": true
+ },
+ {
+  "id": "go-23",
+  "kind": "data",
+  "difficulty": "medium",
+  "question": "What fields does the list article response have versus the single article response, and how are timestamps and tags rendered?",
+  "gold_facts": [
+   {
+    "fact": "ArticleResponse includes body while ArticleListResponse omits it.",
+    "evidence": "articles/serializers.go:48-60; articles/serializers.go:92-105"
+   },
+   {
+    "fact": "Timestamps are formatted in UTC with the layout 2006-01-02T15:04:05.999Z.",
+    "evidence": "articles/serializers.go:76-78; articles/serializers.go:115-116"
+   },
+   {
+    "fact": "Tags always start as an empty slice and are sorted alphabetically with sort.Strings.",
+    "evidence": "articles/serializers.go:83-88; articles/serializers.go:121-126"
+   },
+   {
+    "fact": "The article ID is excluded from JSON (json:\"-\").",
+    "evidence": "articles/serializers.go:49"
+   },
+   {
+    "fact": "ArticlesSerializer.Response returns an empty list immediately for no articles.",
+    "evidence": "articles/serializers.go:131-134"
+   }
+  ],
+  "answer_summary": "The single article response contains body; the list response does not. Both use UTC timestamps formatted with milliseconds and return a sorted, never-null tagList.",
+  "files_needed": [
+   "articles/serializers.go"
+  ],
+  "repo": "rw-go",
+  "verified": true
+ },
+ {
+  "id": "go-24",
+  "kind": "impact",
+  "difficulty": "hard",
+  "question": "Who consumes BatchGetFavoriteCounts and BatchGetFavoriteStatus, and what happens to favorited for an anonymous caller listing articles?",
+  "gold_facts": [
+   {
+    "fact": "ArticlesSerializer.Response calls BatchGetFavoriteCounts with the IDs of the listed articles.",
+    "evidence": "articles/serializers.go:137-142"
+   },
+   {
+    "fact": "It resolves the caller via GetArticleUserModel and calls BatchGetFavoriteStatus with that ID.",
+    "evidence": "articles/serializers.go:144-146"
+   },
+   {
+    "fact": "GetArticleUserModel returns an empty ArticleUserModel without touching the DB when the user ID is 0.",
+    "evidence": "articles/models.go:57-59"
+   },
+   {
+    "fact": "BatchGetFavoriteStatus returns an empty map when userID is 0, so favorited is false for anonymous callers.",
+    "evidence": "articles/models.go:114-116; articles/serializers.go:150"
+   },
+   {
+    "fact": "Each list item then gets its favorited flag and count through ResponseWithPreloaded.",
+    "evidence": "articles/serializers.go:151-152"
+   }
+  ],
+  "answer_summary": "Only the list serializer uses the batch helpers. An anonymous caller has user ID 0, status is an empty map, and every article shows favorited false with its real count.",
+  "files_needed": [
+   "articles/serializers.go",
+   "articles/models.go"
+  ],
+  "repo": "rw-go",
+  "verified": true
+ },
+ {
+  "id": "go-25",
+  "kind": "data",
+  "difficulty": "medium",
+  "question": "What tables and constraints do the article models define and which models does the app migrate at startup?",
+  "gold_facts": [
+   {
+    "fact": "ArticleModel embeds gorm.Model and has a uniqueIndex on Slug.",
+    "evidence": "articles/models.go:12-14"
+   },
+   {
+    "fact": "Description and Body are size 2048.",
+    "evidence": "articles/models.go:16-17"
+   },
+   {
+    "fact": "Articles and tags are linked through a many2many join table article_tags.",
+    "evidence": "articles/models.go:20; articles/models.go:43"
+   },
+   {
+    "fact": "TagModel.Tag has a uniqueIndex.",
+    "evidence": "articles/models.go:42"
+   },
+   {
+    "fact": "Migrate runs users.AutoMigrate then migrates ArticleModel, TagModel, FavoriteModel, ArticleUserModel and CommentModel.",
+    "evidence": "hello.go:15-22"
+   },
+   {
+    "fact": "users.AutoMigrate migrates UserModel and FollowModel.",
+    "evidence": "users/models.go:45-50"
+   }
+  ],
+  "answer_summary": "Slug and tag names are unique, description and body capped at 2048, tags use an article_tags join table; Migrate covers users, follows, articles, tags, favorites, article users and comments.",
+  "files_needed": [
+   "articles/models.go",
+   "hello.go",
+   "users/models.go"
+  ],
+  "repo": "rw-go",
+  "verified": true
+ },
+ {
+  "id": "go-26",
+  "kind": "route",
+  "difficulty": "medium",
+  "question": "What does POST /api/articles/:slug/favorite return, and how is a repeated favourite or an unfavourite handled?",
+  "gold_facts": [
+   {
+    "fact": "An unknown slug returns 404 article: not found.",
+    "evidence": "articles/routers.go:215-220"
+   },
+   {
+    "fact": "favoriteBy uses FirstOrCreate on FavoriteModel, so favouriting twice does not duplicate rows.",
+    "evidence": "articles/models.go:129-136"
+   },
+   {
+    "fact": "A failure returns 422 with a database error; success returns 200 with the article object.",
+    "evidence": "articles/routers.go:222-227"
+   },
+   {
+    "fact": "The unfavourite route DELETE /:slug/favorite calls unFavoriteBy, which deletes by favorite_id and favorite_by_id and also returns 200 with the article.",
+    "evidence": "articles/routers.go:22; articles/routers.go:238-243; articles/models.go:139-143"
+   }
+  ],
+  "answer_summary": "Favouriting is idempotent via FirstOrCreate and returns 200 with the article; unfavouriting deletes the row and also returns 200 with the article.",
+  "files_needed": [
+   "articles/routers.go",
+   "articles/models.go"
+  ],
+  "repo": "rw-go",
+  "verified": true
+ },
+ {
+  "id": "go-27",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "How does buildTagModels create tags for an article, and what happens to errors from setTags when an article is created?",
+  "gold_facts": [
+   {
+    "fact": "An empty tag list returns an empty slice immediately.",
+    "evidence": "articles/models.go:337-339"
+   },
+   {
+    "fact": "Existing tags are fetched in one query with tag IN ? and put into a map.",
+    "evidence": "articles/models.go:344-351"
+   },
+   {
+    "fact": "Missing tags are created one by one with db.Create.",
+    "evidence": "articles/models.go:360-361"
+   },
+   {
+    "fact": "If creation fails it tries to load the existing tag by name and uses it, and only returns the error when that also fails.",
+    "evidence": "articles/models.go:362-368"
+   },
+   {
+    "fact": "ArticleModelValidator.Bind calls setTags but ignores its returned error.",
+    "evidence": "articles/validators.go:42"
+   }
+  ],
+  "answer_summary": "Tags are looked up in a batch, missing ones created, and a creation race falls back to fetching the existing tag. On article creation any setTags error is discarded.",
+  "files_needed": [
+   "articles/models.go",
+   "articles/validators.go"
+  ],
+  "repo": "rw-go",
+  "verified": true
+ },
+ {
+  "id": "go-28",
+  "kind": "route",
+  "difficulty": "easy",
+  "question": "Is GET /api/ping/ protected by authentication, and what does it return?",
+  "gold_facts": [
+   {
+    "fact": "The route is on r.Group('/api/ping'), not on the v1 group that carries the auth middlewares.",
+    "evidence": "hello.go:41-48; hello.go:54"
+   },
+   {
+    "fact": "It is registered with the path '/' so the full path has a trailing slash.",
+    "evidence": "hello.go:56"
+   },
+   {
+    "fact": "It returns 200 with JSON {message: pong}.",
+    "evidence": "hello.go:56-60"
+   },
+   {
+    "fact": "RedirectTrailingSlash is disabled so a request without the slash is not redirected.",
+    "evidence": "hello.go:39"
+   }
+  ],
+  "answer_summary": "It is public (not under the v1 group) and returns 200 {\"message\": \"pong\"}. Trailing-slash redirects are disabled.",
+  "files_needed": [
+   "hello.go"
+  ],
+  "repo": "rw-go",
+  "verified": true
+ },
+ {
+  "id": "go-29",
+  "kind": "route",
+  "difficulty": "medium",
+  "question": "What does POST /api/articles/:slug/comments check and in what order, and what does it return?",
+  "gold_facts": [
+   {
+    "fact": "It is registered in ArticlesRegister, after AuthMiddleware(true).",
+    "evidence": "articles/routers.go:23; hello.go:48-52"
+   },
+   {
+    "fact": "The article is looked up first; a missing article returns 404 before the body is validated.",
+    "evidence": "articles/routers.go:247-253"
+   },
+   {
+    "fact": "Body validation then follows; a failure returns 422 with validator errors; the comment body is required with max 2048.",
+    "evidence": "articles/routers.go:254-257; articles/validators.go:89"
+   },
+   {
+    "fact": "The validator sets the comment author from the caller's ArticleUserModel.",
+    "evidence": "articles/validators.go:99; articles/validators.go:106"
+   },
+   {
+    "fact": "A save error returns 422 with a database error; success returns 201 with a comment object.",
+    "evidence": "articles/routers.go:260-265"
+   }
+  ],
+  "answer_summary": "The article 404 comes before body validation (422); the comment needs a body up to 2048 characters and is created as the caller, returning 201.",
+  "files_needed": [
+   "articles/routers.go",
+   "articles/validators.go",
+   "hello.go"
+  ],
+  "repo": "rw-go",
+  "verified": true
+ },
+ {
+  "id": "go-30",
+  "kind": "navigation",
+  "difficulty": "medium",
+  "question": "Where does the app turn a database unique-constraint violation into a portable error that handlers can test, and which handlers rely on it?",
+  "gold_facts": [
+   {
+    "fact": "The gorm config sets TranslateError: true when the database is opened in Init.",
+    "evidence": "common/database.go:57-61"
+   },
+   {
+    "fact": "The test database initialiser sets the same option.",
+    "evidence": "common/database.go:84-87"
+   },
+   {
+    "fact": "UsersRegistration checks errors.Is(err, gorm.ErrDuplicatedKey) to return 409.",
+    "evidence": "users/routers.go:101-107"
+   },
+   {
+    "fact": "ArticleCreate retries slug generation on gorm.ErrDuplicatedKey.",
+    "evidence": "articles/routers.go:55-57"
+   },
+   {
+    "fact": "ArticleUpdate retries on gorm.ErrDuplicatedKey only when a new slug was generated.",
+    "evidence": "articles/routers.go:169-173"
+   }
+  ],
+  "answer_summary": "It happens in common/database.go via TranslateError true. Registration (409) and article create/update (slug retry) rely on gorm.ErrDuplicatedKey.",
+  "files_needed": [
+   "common/database.go",
+   "users/routers.go",
+   "articles/routers.go"
+  ],
+  "repo": "rw-go",
+  "verified": true
+ }
+]

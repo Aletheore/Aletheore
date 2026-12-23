@@ -1733,7 +1733,7 @@ def _register_change_impact_tool(mcp_instance: MCPServer, repo_path: Path) -> No
 def _register_explain_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
     @mcp_instance.tool(name="aletheore_explain", annotations=READ_ONLY_ANNOTATIONS)
     def aletheore_explain(symbol: str) -> str:
-        """One symbol: callers, callees, tests, churn, owners and what the scan found inside it."""
+        """One symbol: callers, callees, tests, churn, owners, what the scan found inside it and what it does (calls, guards, returns)."""
         from aletheore.code_graph import queries
         from aletheore.code_graph.store import CodeGraphUnavailable, SQLiteCodeGraphStore, default_code_graph_path
 
@@ -1758,12 +1758,30 @@ def _register_explain_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
                     return _toon_result({"definitions": [{"id": s.id, "kind": s.kind, "line": s.start_line} for s in found[:20]],
                                          "note": "several definitions; call again with one id", "freshness": fresh})
                 answer = dict(queries.explain(store, found[0]))
+                card = _function_card(repo_path, found[0])
+                if card:
+                    answer["facts"] = card
                 if fresh.get("stale"):
                     answer["stale"] = True
                     answer["stale_reason"] = fresh.get("reason")
                 return _toon_result(answer)
         finally:
             store.close()
+
+
+def _function_card(repo_path: Path, symbol) -> str | None:
+    """The function-facts card for a definition, or None (not a function, or the index holds no facts)."""
+    try:
+        from aletheore.function_facts import store as facts_store
+        from aletheore.function_facts.render import render_function
+
+        for f in facts_store.load(repo_path, symbol.path):
+            same = [fn for fn in f.functions if fn.qualified_name == symbol.qualname]
+            if same:      # decorated or nested definitions can disagree on the start line: take the closest
+                return render_function(min(same, key=lambda fn: abs(fn.start_line - symbol.start_line)), budget_chars=3000)
+    except Exception:  # noqa: BLE001 - facts are an extra
+        return None
+    return None
 
 
 def _register_runtime_error_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
