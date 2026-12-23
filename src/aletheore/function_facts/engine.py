@@ -10,6 +10,7 @@ from dataclasses import dataclass, field, replace
 from tree_sitter import Node, Parser
 
 from .conditions import ACCESS_NODES, CASE_NODES, CONDITION_NODES, accesses_of, condition_of
+from .context import call_context, call_mode, is_async
 from .cut import HASHED, digest, own_text, text_and_sha
 from .members import body_of, member_name, member_nodes, runs_on_load
 from .errors import DISCARDED, error_nodes, errors_of, raised
@@ -21,7 +22,7 @@ from .spec import LanguageSpec
 
 # Bump when what the extractors record changes: stored facts are keyed by file content, so without this an upgraded
 # scanner would keep serving the old facts for every file that did not change.
-EXTRACTOR_VERSION = "8"
+EXTRACTOR_VERSION = "9"
 
 # What a card shows by default; the store keeps four times as many so that a long function (a 700-line `main`) can still
 # surface the call or branch a question asks about: the card picks the lines that match the question when it must cut.
@@ -85,6 +86,7 @@ class _Collector:
     node: Node
     qual: str
     class_scope: bool = False
+    shared: dict = field(default_factory=dict)           # what `call_context` works out once for each file
     calls: list[tuple[tuple[int, int], Call]] = field(default_factory=list)
     guards: list[Guard] = field(default_factory=list)
     returns: list[Ret] = field(default_factory=list)
@@ -261,7 +263,8 @@ def extract_file(path: str, source: bytes, spec: LanguageSpec, root: Node | None
     """Facts for every function in the file. Pass `root` (from `parse`) to share one parse with other extractors."""
     if root is None:
         root = parse(path, source, spec)
-    module = _Collector(root, MODULE, class_scope=True) if spec.name != "c" else None      # C runs nothing at file level
+    shared: dict = {}
+    module = _Collector(root, MODULE, class_scope=True, shared=shared) if spec.name != "c" else None      # C runs nothing at file level
     done: list[_Collector] = []
     members = member_nodes(spec.name)
     # (node, class names, collector)
@@ -274,7 +277,7 @@ def extract_file(path: str, source: bytes, spec: LanguageSpec, root: Node | None
         local = _local_name(node, spec, source) if kind in spec.function_nodes else member_name(node, source) if kind in members else None
         if local is not None:
             qual = f"{coll.qual}.{local}" if coll is not None and not coll.class_scope else ".".join((*classes, local))
-            child_coll = _Collector(node, qual)
+            child_coll = _Collector(node, qual, shared=shared)
             done.append(child_coll)
             child_classes = ()
         elif kind in spec.class_nodes:
@@ -283,7 +286,7 @@ def extract_file(path: str, source: bytes, spec: LanguageSpec, root: Node | None
             if coll is module:
                 child_coll = None         # a class declares; only what `runs_on_load` names runs with the file
             if spec.class_scopes:
-                child_coll = _Collector(node, ".".join((*child_classes, "<class body>")), class_scope=True)
+                child_coll = _Collector(node, ".".join((*child_classes, "<class body>")), class_scope=True, shared=shared)
                 done.append(child_coll)
         elif kind == "decorator":
             continue
@@ -398,7 +401,8 @@ def _record(node: Node, spec: LanguageSpec, src: bytes, coll: _Collector) -> Non
                 args_text = args_text[1:-1]
             tail = _NAME_TAIL.search(callee_text.rstrip("!"))
             col = end[1] - len(tail.group()) if tail else end[1]
-            coll.calls.append(((end[0], end[1]), Call(end[0] + 1, callee_text, args_text, col=col, when=_enclosing_branch(node, spec, src, coll.node), sha=sha)))
+            context, when = call_context(node, spec, src, coll.node, coll.shared)
+            coll.calls.append(((end[0], end[1]), Call(end[0] + 1, callee_text, args_text, col=col, when=when, sha=sha, context=context, mode=call_mode(node, spec, src))))
     elif kind in spec.assign_nodes:
         left = spec.assign_left(node) if spec.assign_left is not None else node.child_by_field_name("left")
         target = _field_target(left, spec, src) if left is not None else None
@@ -429,30 +433,6 @@ def _ret(node: Node, text: str, spec: LanguageSpec, src: bytes) -> Ret:
 
 def cap_condition(text: str) -> str:
     return text if len(text) <= CONDITION_CAP else text[: CONDITION_CAP - 1] + "…"
-
-
-def _enclosing_branch(node: Node, spec: LanguageSpec, src: bytes, top: Node) -> str:
-    """The nearest `if` the node sits inside (in its body, or in its else part), as short text. A call that only runs when a
-    condition holds reads as unconditional without this, and a reader then claims the function has no check for it."""
-    child, cur = node, node.parent
-    while cur is not None and cur != top:
-        if cur.type in spec.branch_nodes:
-            if spec.branch_parts is not None:
-                parts = spec.branch_parts(cur, src)
-            else:
-                parts = (cur.child_by_field_name("condition"), cur.child_by_field_name("consequence") or cur.child_by_field_name("body"))
-            if parts is not None and parts[0] is not None:
-                cond, body = parts
-                text = cond if isinstance(cond, str) else text_of(cond, src, 120)
-                if text.startswith("(") and text.endswith(")"):
-                    text = text[1:-1].strip()
-                text = cap_condition(text)[:90]
-                in_cond = not isinstance(cond, str) and cond.start_byte <= child.start_byte and child.end_byte <= cond.end_byte
-                if not in_cond:
-                    in_body = body is not None and body.start_byte <= child.start_byte and child.end_byte <= body.end_byte
-                    return f"if {text}" if in_body else f"else of if {text}"
-        child, cur = cur, cur.parent
-    return ""
 
 
 def _guard_from_branch(node: Node, spec: LanguageSpec, src: bytes, coll: _Collector) -> None:
@@ -581,12 +561,13 @@ def _build(path: str, c: _Collector, spec: LanguageSpec, src: bytes) -> Function
         flags.append("truncated")
     if node.has_error:
         flags.append("partial_parse")
+    signature = "" if c.qual == MODULE else _signature(node, spec, src)
     return FunctionFacts(
         file=path,
         qualified_name=c.qual,
         start_line=node.start_point[0] + 1,
         end_line=max(node.start_point[0] + 1, node.end_point[0] + (node.end_point[1] > 0)),
-        signature="" if c.qual == MODULE else _signature(node, spec, src),
+        signature=signature,
         decorators=() if c.class_scope else spec.decorators(node, src),
         docstring=None if c.class_scope else spec.docstring(node, src),
         calls=tuple(calls[:MAX_CALLS]),
@@ -600,4 +581,5 @@ def _build(path: str, c: _Collector, spec: LanguageSpec, src: bytes) -> Function
         conditions=tuple(c.conditions[:MAX_CONDITIONS]),
         accesses=tuple(c.accesses[:MAX_ACCESSES]),
         errors=tuple(sorted((*errors[:MAX_ERRORS], *maybe[:MAX_CALLS]), key=lambda e: e.line)),
+        is_async=is_async(signature, spec.name),
     )

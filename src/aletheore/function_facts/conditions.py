@@ -5,6 +5,7 @@ normal form in which formatting does not show, so two versions of a condition co
 The node types are shared by the 13 grammars; no two of them use one name for different things here."""
 from __future__ import annotations
 
+import re
 from typing import Iterator
 
 from tree_sitter import Node
@@ -19,8 +20,8 @@ TEXT_CAP = 160
 
 _IF = frozenset({"if_statement", "if_expression", "elif_clause", "else_if_clause", "if", "unless", "elsif", "if_modifier", "unless_modifier", "guard_statement"})
 _FILTER = frozenset({"if_clause", "catch_filter_clause"})                       # `for q in xs if q`, `catch (E) when (x)`
-_TERNARY = frozenset({"conditional_expression", "ternary_expression", "conditional"})
-_LOOP = frozenset({
+TERNARY_NODES = frozenset({"conditional_expression", "ternary_expression", "conditional"})
+LOOP_NODES = frozenset({
     "while_statement", "while_expression", "do_statement", "do_while_statement", "repeat_while_statement", "for_statement", "for_expression", "enhanced_for_statement",
     "foreach_statement", "for_range_loop", "for_in_statement", "while", "until", "for", "while_modifier", "until_modifier",
 })
@@ -35,7 +36,7 @@ CASE_NODES = frozenset({
 _SHORT_CIRCUIT = frozenset({"binary_expression", "boolean_operator", "binary"})
 _AS_STATEMENT = frozenset({"expression_statement", "body_statement", "then", "else", "do"})
 _NEGATED = frozenset({"unless", "unless_modifier", "guard_statement", "until", "until_modifier"})
-CONDITION_NODES = _IF | _FILTER | _TERNARY | _LOOP | _SWITCH | CASE_NODES | _SHORT_CIRCUIT | {"let_declaration"}
+CONDITION_NODES = _IF | _FILTER | TERNARY_NODES | LOOP_NODES | _SWITCH | CASE_NODES | _SHORT_CIRCUIT | {"let_declaration"}
 
 _KEYED = frozenset({"subscript", "subscript_expression", "array_access", "index_expression", "element_access_expression", "element_reference"})
 _DELETE = frozenset({"delete_statement", "unset_statement", "delete_expression"})
@@ -149,6 +150,21 @@ def _case_label(node: Node) -> tuple[int, int]:
     return node.start_byte, ends[0] if ends else body.start_byte if body is not None else node.end_byte
 
 
+def label_text(node: Node, src: bytes) -> tuple[str, int]:
+    """(the label of a case as written, where the label ends)."""
+    start, end = _case_label(node)
+    return re.sub(r"^(?:case|when|in)\b\s*", "", one_line(src[start:end])).rstrip(" :"), end
+
+
+def loop_text(node: Node, src: bytes) -> str:
+    span = _span(node, src)
+    if span is None:
+        return ""
+    text = one_line(src[span[0]:span[1]])
+    text = text[1:-1] if text.startswith("(") and text.endswith(")") else text
+    return f"not ({text})" if span[3] else text
+
+
 def _span(node: Node, src: bytes) -> tuple[int, int, str, bool] | None:
     """(start, end, form, negated) of the condition `node` tests, or None."""
     kind = node.type
@@ -172,7 +188,7 @@ def _span(node: Node, src: bytes) -> tuple[int, int, str, bool] | None:
         if subject is None or subject.type in CASE_NODES:
             return None
         return subject.start_byte, subject.end_byte, "switch", False
-    form = "loop" if kind in _LOOP else "ternary" if kind in _TERNARY else "if"
+    form = "loop" if kind in LOOP_NODES else "ternary" if kind in TERNARY_NODES else "if"
     holder = next((k for k in node.named_children if k.type == "for_clause"), node) if form == "loop" else node
     conds = [c for c in holder.children_by_field_name("condition") if c.type not in (";", "empty_statement")]
     if conds:

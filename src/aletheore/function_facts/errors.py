@@ -66,7 +66,7 @@ def _head(node: Node | None, src: bytes) -> str:
     return m.group() if m else text[:60]
 
 
-def _caught(node: Node, body: Node | None, src: bytes) -> str:
+def caught(node: Node, body: Node | None, src: bytes) -> str:
     """The error types a catch clause names, as written."""
     for name in ("type", "exceptions"):
         found = node.child_by_field_name(name)
@@ -149,13 +149,13 @@ def _what_becomes(node: Node, body: Node | None, spec: LanguageSpec, src: bytes,
 def _catch(node: Node, spec: LanguageSpec, src: bytes, kind_of: KindOf, raise_of: RaiseOf) -> tuple[str, str, str]:
     body = node.child_by_field_name("body") or next((c for c in reversed(node.named_children) if c.type in _BODIES), None)
     how, to = _what_becomes(node, body, spec, src, kind_of, raise_of)
-    return _caught(node, body, src), how, to
+    return caught(node, body, src), how, to
 
 
 def _in_catch(node: Node, spec: LanguageSpec) -> bool:
     cur = node.parent
     while cur is not None and cur.type not in spec.function_nodes:
-        if cur.type in _HANDLERS or cur.type in spec.catch_nodes:
+        if cur.type in HANDLER_NODES or cur.type in spec.catch_nodes:
             return True
         cur = cur.parent
     return False
@@ -230,7 +230,7 @@ def _c(node: Node, src: bytes) -> Iterator[tuple[str, str, str]]:
             yield right, "returned", ""
 
 
-_HANDLERS = frozenset({"catch_clause", "catch_block", "except_clause", "except_group_clause", "rescue"})
+HANDLER_NODES = frozenset({"catch_clause", "catch_block", "except_clause", "except_group_clause", "rescue"})
 _OTHER: dict[str, frozenset[str]] = {
     "python": frozenset({"with_item"}),
     "ruby": frozenset({"rescue_modifier"}),
@@ -245,7 +245,7 @@ _OTHER: dict[str, frozenset[str]] = {
 
 
 def error_nodes(spec: LanguageSpec) -> frozenset[str]:
-    return _HANDLERS | _OTHER.get(spec.name, frozenset())
+    return HANDLER_NODES | _OTHER.get(spec.name, frozenset())
 
 
 def _other(node: Node, spec: LanguageSpec, src: bytes, kind_of: KindOf, raise_of: RaiseOf) -> Iterator[tuple[str, str, str]]:
@@ -281,7 +281,7 @@ def _other(node: Node, spec: LanguageSpec, src: bytes, kind_of: KindOf, raise_of
 
 
 def errors_of(node: Node, spec: LanguageSpec, src: bytes, kind_of: KindOf, raise_of: RaiseOf) -> Iterator[ErrorFact]:
-    found = [_catch(node, spec, src, kind_of, raise_of)] if node.type in _HANDLERS else _other(node, spec, src, kind_of, raise_of)
+    found = [_catch(node, spec, src, kind_of, raise_of)] if node.type in HANDLER_NODES else _other(node, spec, src, kind_of, raise_of)
     for kind, how, to in found:
         yield ErrorFact(node.start_point[0] + 1, kind[:120], how, to[:120])
 

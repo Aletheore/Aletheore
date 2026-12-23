@@ -84,6 +84,18 @@ For each error a function raises, returns or catches, the index holds its type a
 `rethrown`, `retried` or `handled`. In Go, a dropped result counts as swallowed only when the function called is in the
 repository and returns an error last. Cards do not show these.
 
+### Where a call runs
+
+Each call keeps everything around it, outermost first: `if`, `else`, `case`, `loop`, `transaction`, `lock`, `cleanup`
+(`finally`, `ensure`, `defer`), `try`, `catch` and `spawn`. A callback keeps what is around the call that runs it, when that
+call is one that runs its callback (a loop, a transaction, a lock, a spawn). A callback given to anything else starts afresh.
+Transactions and locks are recognised by name, so one behind a helper with another name is missed. Cards show only the nearest
+`if`, as `[only if ...]`.
+
+A call is also marked `awaited`, `spawned`, `deferred` or `detached`. `detached` means an async function in the repository is
+called as a statement and nobody waits for it (Python, JavaScript, TypeScript, C#). It is not set when the function called is
+unknown.
+
 ### Code outside a named function
 
 What runs when a file is loaded is recorded under `<module>`: top-level statements, static blocks and initialised globals.

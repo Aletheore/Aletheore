@@ -10,6 +10,7 @@ from dataclasses import replace
 
 from aletheore.call_edges.model import CallGraph
 
+from .context import UNAWAITED
 from .errors import DISCARDED
 from .model import Call, ErrorFact, FileFacts, FunctionFacts
 
@@ -54,6 +55,7 @@ def attach_callees(files: list[FileFacts], graph: CallGraph) -> list[FileFacts]:
         exact.setdefault((e.caller_file, e.line, e.col), []).append(e)
         by_name.setdefault((e.caller_file, e.line, _last(e.callee)), []).append(e)
     defined = _defined_names(files)
+    waited_for = {(fn.file, fn.qualified_name) for f in files for fn in f.functions if fn.is_async}
     signatures = {(fn.file, fn.qualified_name): fn.signature for f in files if f.language == "go" for fn in f.functions}
 
     out: list[FileFacts] = []
@@ -72,6 +74,7 @@ def attach_callees(files: list[FileFacts], graph: CallGraph) -> list[FileFacts]:
                     unresolved = True
                 else:
                     calls.append(replace(c, resolved_file=None, resolved_name=None, confidence="external"))
+            calls = [c if c.mode != UNAWAITED else replace(c, mode="detached" if (c.resolved_file, c.resolved_name) in waited_for else "") for c in calls]
             flags = tuple(x for x in fn.flags if x != "unresolved_calls") + (("unresolved_calls",) if unresolved else ())
             fns.append(replace(fn, calls=tuple(calls), flags=flags, errors=_discards(fn.errors, calls, signatures)))
         out.append(replace(f, functions=tuple(fns)))

@@ -14,6 +14,8 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 - Added: function facts record every condition (`if`, ternary, loop, `switch` and its cases), not only the ones whose branch leaves, in a form that formatting does not change. Reads by key (`env["X"]`) and deletes are recorded as well.
 - Added: function facts say what becomes of an error: raised, returned as a value (Go, Rust, C), swallowed, turned into another, passed on, retried or handled.
 - Added: function facts list what a function returns without a `return`: the last expression in Ruby, and one-expression bodies in JavaScript, TypeScript, Kotlin, C# and Swift.
+- Added: function facts keep everything around a call (conditions, loops, transactions, locks, cleanup), whether it is awaited, and async calls nobody waits for.
+- Fixed: a Go call in `if err := g(); err != nil` was marked as running only in the else branch. It always runs.
 - Fixed: a Ruby `raise ApiError, "gone"` is recorded with its error and message. It was recorded as `raise`.
 - Fixed: a private key quoted in code is redacted whole in function facts. Only its header line was, so the start of the key was stored.
 - Added: `benchmarks/answer-quality/`, a harness that measures how well a model answers questions about a repository from different evidence packs, with 64 questions (56 with verified gold facts) and a model-free pack-recall screen. On that screen the facts pack holds as much of the gold answer as raw source at the same size (0.78 each, against 0.61 for the scan evidence alone). Judged answer quality has not been measured yet.

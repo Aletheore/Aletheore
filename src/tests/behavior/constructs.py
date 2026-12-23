@@ -18,7 +18,6 @@ LANGUAGES = tuple(FILES)
 
 MARKERS = {
     "TOP": "calls", "CATCH": "calls", "BLOCK": "calls", "LOOP": "calls", "LAMBDA": "calls", "ASYNC": "calls",
-    "NESTED": "context",                       # the outer of two conditions around a call
     "ASSIGN": "settings", "LOCAL": "settings", "OBJ": "settings",
     "COND": "conditions", "TERN": "conditions", "WHILE": "conditions",
     "INDEX": "accesses", "DEL": "accesses",
@@ -51,7 +50,6 @@ ABSENT: dict[tuple[str, str], str] = {
 
 # Constructs the scan does not record yet. The test for each is a strict expected failure, so closing a gap means deleting it here.
 _GAPS: dict[str, str] = {
-    "NESTED": "python javascript typescript java kotlin csharp go rust php ruby swift c cpp",
 }
 KNOWN_GAPS = {(lang, marker) for marker, langs in _GAPS.items() for lang in langs.split()}
 

@@ -10,6 +10,12 @@ MODULE = "<module>"        # the qualified name of a file's code outside every f
 
 
 @dataclass(frozen=True)
+class Context:
+    kind: str          # "if" | "else" | "case" | "loop" | "transaction" | "lock" | "cleanup" | "try" | "catch" | "spawn"
+    text: str = ""
+
+
+@dataclass(frozen=True)
 class Call:
     line: int
     callee_text: str
@@ -20,6 +26,8 @@ class Call:
     col: int = 0                    # 0-based column of the callee name, to match call-edge rows
     when: str = ""                  # the nearest enclosing branch the call sits in: `if x != null`, `else of if x != null`
     sha: str = ""                   # hash of the whole (redacted) argument text, only when `args_text` was cut
+    context: tuple[Context, ...] = ()   # everything around the call, outermost first
+    mode: str = ""                  # "awaited" | "spawned" | "deferred" | "detached" (async, and nobody waits for it)
 
 
 @dataclass(frozen=True)
@@ -103,6 +111,7 @@ class FunctionFacts:
     conditions: tuple[Condition, ...] = ()
     accesses: tuple[FieldAccess, ...] = ()
     errors: tuple[ErrorFact, ...] = ()
+    is_async: bool = False
 
 
 @dataclass(frozen=True)
@@ -160,12 +169,12 @@ def file_from_dict(d: dict) -> FileFacts:
         fns.append(FunctionFacts(
             file=fd["file"], qualified_name=fd["qualified_name"], start_line=fd["start_line"], end_line=fd["end_line"],
             signature=fd["signature"], decorators=tuple(fd["decorators"]), docstring=fd["docstring"],
-            calls=tuple(Call(**c) for c in fd["calls"]), guards=tuple(Guard(**g) for g in fd["guards"]),
+            calls=tuple(Call(**{**c, "context": tuple(Context(**x) for x in c.get("context", ()))}) for c in fd["calls"]), guards=tuple(Guard(**g) for g in fd["guards"]),
             returns=tuple(Ret(**r) for r in fd["returns"]), raises=tuple(Raise(**r) for r in fd["raises"]),
             fields=tuple(FieldAccess(**a) for a in fd["fields"]), flags=tuple(fd["flags"]), omitted=tuple((k, n) for k, n in fd.get("omitted", ())),
             settings=tuple(Setting(**s) for s in fd.get("settings", ())),
             conditions=tuple(Condition(**c) for c in fd.get("conditions", ())), accesses=tuple(FieldAccess(**a) for a in fd.get("accesses", ())),
-            errors=tuple(ErrorFact(**e) for e in fd.get("errors", ())),
+            errors=tuple(ErrorFact(**e) for e in fd.get("errors", ())), is_async=bool(fd.get("is_async", False)),
         ))
     types = tuple(
         TypeFacts(
