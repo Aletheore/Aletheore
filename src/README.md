@@ -832,6 +832,15 @@ scan was written (`truncated`). Other kinds reject these flags.
 `answer` retrieves code chunks from that same index, gates low-confidence matches, and then
 uses the selected provider's simple completion path to answer with citations.
 
+**Exit codes.** `query` exits 0 when it printed an answer, including an empty one, when no kind was
+given and it listed them, when `changes` has no earlier snapshot to compare against, and when you
+decline the consent prompt of `answer`. It exits 1 when there is no answer to give: the kind is
+unknown, the path does not exist, there is no usable scan (or no search index, for
+`search-codebase` and `answer`), a required target or `--language` is missing or not valid, the
+target is not in the scan, `schema` was not mapped by the scan, no agent is available for `answer`,
+or `--under`, `--exclude` or `--no-tests` is used with a kind that does not support it. It exits 2
+when an option value or the path itself is invalid, such as `--k 0`.
+
 ### `aletheore locate <query> [path] [--json]`
 
 Finds where the names in `query` are defined and prints the code for each match: a `path::Name Lstart-end` header and the
@@ -866,6 +875,11 @@ aletheore dependents src/click/_compat.py --under src --exclude tests
   modules were indexed, how many files could not be parsed, and whether any listed file changed after the scan.
   Imports built at run time (`importlib`, `__import__`) are not tracked.
 
+**Exit codes.** `dependents` exits 0 when it printed the list, also when nothing imports the file. It
+exits 1 when the path does not exist or is not a directory, when there is no usable scan, or when
+`<file>` is not in the scan. It exits 2 when `<file>` is missing, the positional PATH and `--path`
+name different folders, or the path is invalid.
+
 ### `aletheore cycles [path]`
 
 Lists every circular import dependency in the repo, with an example chain for each group of files that
@@ -882,6 +896,11 @@ aletheore cycles --under src/billing --exclude tests
 - `--exclude` matches whole path parts, so `--exclude locale` does not drop `middleware/locale.py`.
 - The closing paragraph states the coverage: static imports only, modules considered, and whether any listed file
   changed after the scan. Imports built at run time (`importlib`, `__import__`) are not tracked.
+
+**Exit codes.** `cycles` exits 0 when it printed the report, whether or not it found any cycles, so the
+exit code alone cannot be used to fail a build on a cycle. It exits 1 when the path does not exist or
+is not a directory, or when there is no usable scan. It exits 2 when the positional PATH and `--path`
+name different folders, or the path is invalid.
 
 ### `aletheore usages <symbol> [path] [--under DIR] [--exclude NAME] [--resolved-only] [--json]`
 
@@ -1037,6 +1056,12 @@ report and the exit code are the same either way.
 ```bash
 aletheore healthcheck . --base-url http://127.0.0.1:5000 --json
 ```
+
+**Exit codes.** `healthcheck` exits 0 when every endpoint it probed answered with a 2xx or 3xx status,
+and when there was nothing to probe. It exits 1 when any probed endpoint was unreachable or answered
+with another status, and when it could not run: the path does not exist or is not a directory,
+`--base-url` is missing or is not an http(s) URL, or there is no usable scan. It exits 2 when the
+positional PATH and `--path` name different folders, or the path is invalid.
 
 ### `aletheore runtime-error [path] [--file <trace>] [--commit <sha>] [--json]`
 
@@ -1581,6 +1606,12 @@ MCP tools available for the repo.
 ```bash
 aletheore dashboard . --port 8420
 ```
+
+**Exit codes.** `dashboard` runs until you stop it. It exits 1 when it cannot start: the path does not
+exist or is not a directory, `--port` is outside 1-65535 or already in use, or there is no scan and
+none was made. It exits 2 when the positional PATH and `--path` name different folders, the path is
+invalid, or a broad non-project folder is used without `--yes` when there is no terminal to ask. With
+`--export` it exits 0 when the file was written and 1 when there is no usable scan to export.
 
 ## GitHub Action
 

@@ -7,6 +7,7 @@ import { Reel, type ReelCard } from "@/components/site/reel";
 import { SubscribedNotice } from "@/components/site/subscribed-notice";
 import { Testimonial } from "@/components/sections/testimonial";
 import { home } from "@/content/home";
+import { brandJsonLd } from "@/data/brand-jsonld";
 import ld from "@/data/jsonld.json";
 import { pricingHead } from "@/data/pricing";
 
@@ -26,6 +27,7 @@ export default function Home() {
     <>
       <SubscribedNotice />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(ld) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(brandJsonLd) }} />
       <HeroChain />
       <div className="strip" aria-label={`${home.evidenceStrip.label} ${home.evidenceStrip.items.join(", ")}`}>
         <div className="strip__row" aria-hidden="true">

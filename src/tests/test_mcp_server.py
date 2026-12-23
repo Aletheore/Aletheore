@@ -2615,7 +2615,8 @@ def test_server_instructions_tell_agents_to_search_hallbook_before_specialist_ta
 # aletheore_http_clients adds the paged HTTP evidence query, 51 in all: 29,447 measured.
 # The environment-variables and http-clients targets are now described: 29,541 plus the longest wording change.
 # aletheore_explain (one symbol from the code graph index) adds one more tool, 52 in all: 29,887 characters measured.
-FULL_PROFILE_DEFINITION_CHAR_BUDGET = 29_900
+# aletheore_explain also returns the function card (what it does): 56 characters more in its description, 29,960.
+FULL_PROFILE_DEFINITION_CHAR_BUDGET = 29_960
 
 
 async def _full_profile_tools(tmp_path):
