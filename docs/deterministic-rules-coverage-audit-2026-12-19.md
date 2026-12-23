@@ -5755,3 +5755,8 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   for empty files and report mapping races (`ValueError` after concurrent
   truncation) as skipped paths instead of failing the scan silently. Focused
   scanner tests pass (**59 tests**); Ruff and whitespace checks are clean.
+- Java native graph taint now tracks request-derived text across a resolved
+  helper call into `Document.parse(...)` at MongoDB query methods (CWE-943).
+  A paired scalar `Filters.eq` control remains quiet, and CLI dataflow uses the
+  existing NoSQL category. The complete graph-taint and return-flow suites
+  passed (**742 tests**); the added CLI integration and negative controls pass.

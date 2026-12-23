@@ -1922,6 +1922,59 @@ def test_java_graph_taint_follows_spring_path_parameter_to_cross_file_sql(tmp_pa
     assert finding["path"] == "Db.java" and finding["line"] == 3
 
 
+def test_java_graph_follows_request_filter_into_cross_file_mongo_document_query(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(javax.servlet.http.HttpServletRequest request) { '
+        'Db.query(request.getParameter("filter")); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static Collection<Document> collection; '
+        'static void query(String filter) { collection.find(Document.parse(filter)); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/search"}],
+    )
+
+    assert skipped == []
+    finding, = [item for item in findings if item["cwe"] == ["CWE-943"]]
+    assert finding["rule_id"] == "java-graph-cross-file-nosql-injection"
+    assert finding["flow_source"]["file"] == "Controller.java"
+    assert finding["path"] == "Db.java"
+
+    modules, _module_graph, _warnings = build_module_graph(tmp_path)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    annotate_route_reachable_findings(
+        evidence, modules,
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/search"}],
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+    )
+    path, = [item for item in evidence["dataflow_paths"] if item["sink"]["file"] == "Db.java"]
+    assert path["category"] == "request-input-to-nosql-injection"
+
+
+def test_java_graph_keeps_scalar_mongo_filter_builder_quiet(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(javax.servlet.http.HttpServletRequest request) { '
+        'Db.query(request.getParameter("name")); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static Collection<Document> collection; '
+        'static void query(String name) { collection.find(Filters.eq("name", name)); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/search"}],
+    )
+
+    assert skipped == []
+    assert not any(item["cwe"] == ["CWE-943"] for item in findings)
+
+
 def test_java_graph_taint_seeds_servlet_request_object_before_cross_file_helper(tmp_path):
     (tmp_path / "Controller.java").write_text(
         'class Controller { void handler(javax.servlet.http.HttpServletRequest request) { Db.run(request); } }\n',

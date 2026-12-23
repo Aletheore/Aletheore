@@ -42,6 +42,9 @@ _JAVA_SQL_SINKS = {
     "execute", "executeQuery", "executeUpdate", "executeLargeUpdate", "addBatch", "prepareStatement",
     "prepareCall", "createQuery", "createNativeQuery",
 }
+_JAVA_NOSQL_QUERY_METHODS = {
+    "find", "findone", "updateone", "updatemany", "deleteone", "deletemany", "aggregate", "findandmodify",
+}
 
 
 def _walk_java_scope(node):
@@ -869,6 +872,20 @@ def _java_jndi_sink(function: _Function, call, tainted: set[str]) -> bool:
     )
 
 
+def _java_nosql_sink(function: _Function, call, tainted: set[str]) -> bool:
+    """Detect tainted serialized documents used as Mongo query structures."""
+    if call.type != "method_invocation" or _java_call_name(call, function.source).casefold() not in _JAVA_NOSQL_QUERY_METHODS:
+        return False
+    arguments = _java_arguments(call, function.source)
+    if not arguments:
+        return False
+    query = arguments[0]
+    query_text = _text(function.source, query)
+    if not re.search(r"\b(?:Document|BsonDocument|BasicDBObject)\s*\.\s*parse\s*\(", query_text):
+        return False
+    return _java_is_source(query, function.source) or _contains_identifier(query, function.source, tainted)
+
+
 # -- return-value and alias flow adapter ---------------------------------------
 
 _JAVA_MUTATORS = frozenset({
@@ -1214,6 +1231,7 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         redirect_flow = _java_open_redirect_sink(current, sink, names)
                         template_flow = _java_template_sink(current, sink, names)
                         jndi_flow = _java_jndi_sink(current, sink, names)
+                        nosql_flow = _java_nosql_sink(current, sink, names)
                     ldap_names = _java_ldap_tainted_names_at(current, set(seed_names), sink.start_byte, fx["ldap"])
                     with use_fx(fx["ldap"]):
                         ldap_flow = _java_ldap_sink(current, sink, ldap_names)
@@ -1222,7 +1240,7 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         path_flow = _java_path_traversal_sink(current, sink, path_names)
                     with use_fx(fx["html"]):
                         xss_flow = _java_is_xss_sink(current, sink, html_names)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow and not jndi_flow and not ldap_flow:
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow and not jndi_flow and not ldap_flow and not nosql_flow:
                         continue
                     line = sink.start_point[0] + 1
                     # The local proof is sink-generic: it traces the value at
@@ -1242,6 +1260,7 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         flow_prefix + "template-injection" if template_flow else
                         flow_prefix + "jndi-injection" if jndi_flow else
                         flow_prefix + "ldap-injection" if ldap_flow else
+                        flow_prefix + "nosql-injection" if nosql_flow else
                         flow_prefix + "sql-injection"
                     )
                     identity = (current.path, line, root.path, source_line, rule_id)
@@ -1260,10 +1279,11 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                             if redirect_flow else "Request input may reach dynamic template source through Aletheore's resolved route call graph"
                             if template_flow else "Request input may reach a JNDI lookup name through Aletheore's resolved route call graph"
                             if jndi_flow else "Request input may reach an LDAP search filter through Aletheore's resolved route call graph"
-                            if ldap_flow else "Request input may reach dynamic SQL through Aletheore's resolved route call graph"
+                            if ldap_flow else "Request input may reach a request-controlled MongoDB document query through Aletheore's resolved route call graph"
+                            if nosql_flow else "Request input may reach dynamic SQL through Aletheore's resolved route call graph"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-90" if jndi_flow or ldap_flow else "CWE-89"],
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-90" if jndi_flow or ldap_flow else "CWE-943" if nosql_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "message": (
@@ -1275,7 +1295,8 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                             if redirect_flow else "Request-derived Java input reaches dynamic template source through Aletheore's resolved route call graph; keep template source static and pass untrusted values as context data."
                             if template_flow else "Request-derived Java input reaches a JNDI lookup name through Aletheore's resolved route call graph; resolve only server-owned names or allowlisted identifiers."
                             if jndi_flow else "Request-derived Java input reaches an LDAP search filter through Aletheore's resolved route call graph; escape assertion values and keep filter structure server-controlled."
-                            if ldap_flow else "Request-derived Java input reaches dynamic SQL through Aletheore's resolved route call graph; bind values as parameters."
+                            if ldap_flow else "Request-derived Java input is parsed into a MongoDB query document and reaches a database operation through Aletheore's resolved route call graph; build the filter with server-owned operators and validated scalar fields."
+                            if nosql_flow else "Request-derived Java input reaches dynamic SQL through Aletheore's resolved route call graph; bind values as parameters."
                         ),
                         "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
                     })
