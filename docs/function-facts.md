@@ -89,7 +89,7 @@ repository and returns an error last. Cards do not show these.
 Each call keeps everything around it, outermost first: `if`, `else`, `case`, `loop`, `transaction`, `lock`, `cleanup`
 (`finally`, `ensure`, `defer`), `try`, `catch` and `spawn`. A callback keeps what is around the call that runs it, when that
 call is one that runs its callback (a loop, a transaction, a lock, a spawn). A callback given to anything else starts afresh.
-Transactions and locks are recognised by name, so one behind a helper with another name is missed. Cards show only the nearest
+Transactions and locks are recognized by name, so one behind a helper with another name is missed. Cards show only the nearest
 `if`, as `[only if ...]`.
 
 A call is also marked `awaited`, `spawned`, `deferred` or `detached`. `detached` means an async function in the repository is
@@ -98,9 +98,9 @@ unknown.
 
 ### Code outside a named function
 
-What runs when a file is loaded is recorded under `<module>`: top-level statements, static blocks and initialised globals.
+What runs when a file is loaded is recorded under `<module>`: top-level statements, static blocks and initialized globals.
 It is shown by `aletheore facts <file>` and never offered as the answer to a question. C has none. Code in a property
-accessor, an initialiser block, a destructor, an operator or an indexer is an entry of its own: `User.name.get`,
+accessor, an initializer block, a destructor, an operator or an indexer is an entry of its own: `User.name.get`,
 `Order.<init>`, `Buffer.~Buffer`, `Money.operator +`, `Grid.this[].get`.
 
 ### Code inside other files

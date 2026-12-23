@@ -58,6 +58,9 @@ or moved to "Known limits" with a reason.
 
 ### A. What is lost inside code
 
+All 25 rows are closed. `src/tests/behavior/constructs.py` holds a fixture for each construct in each language and its list of known
+gaps is empty. Rows A18 to A20 and A25 are covered by `test_function_facts_embedded.py` and `test_function_facts_completeness.py`.
+
 | # | Gap | Where | Source |
 | --- | --- | --- | --- |
 | A1 | Top-level statements (`cron.schedule(...)`, app setup, static initialisers) | All except C, where it does not apply; Ruby class bodies are kept | Probe |

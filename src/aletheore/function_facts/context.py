@@ -300,9 +300,9 @@ def call_context(node: Node, spec: LanguageSpec, src: bytes, top: Node, shared: 
 
 
 def call_mode(node: Node, spec: LanguageSpec, src: bytes) -> str:
-    cur, parent = node, node.parent
+    parent = node.parent
     while parent is not None and parent.type in _PASSES:
-        cur, parent = parent, parent.parent
+        parent = parent.parent
     if parent is None:
         return ""
     if parent.type in _AWAIT:
