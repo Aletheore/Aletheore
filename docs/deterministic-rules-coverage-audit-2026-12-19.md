@@ -5164,3 +5164,12 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 - Added a large JSON manifest with its dependency after the old boundary and a
   large YAML document with a value at the end. The safe-YAML and dependency
   lockfile suites passed (**62 passed**); Ruff and `git diff --check` passed.
+
+### Remove search-index source byte budget (2026-12-23)
+
+- Search-index chunk construction skipped source above 2 MiB. Removed the
+  per-file source cap; chunk line and character budgets still bound index
+  entries.
+- Added a >2 MiB Python file whose indexed function appears at the end.
+  The targeted search-index regression pair passed (**2 passed**); Ruff and
+  `git diff --check` passed.
