@@ -5060,3 +5060,14 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   run used an earlier 100,000-line fixture and has not returned yet; no result
   from that run is counted as passing evidence. The smaller one-line padding
   fixture avoids that excessive parser workload.
+
+### Remove environment-variable source byte budgets (2026-12-23)
+
+- Environment-variable analysis skipped source/config files above 256,000 bytes
+  and stopped after 16 MiB total. Removed both byte budgets while retaining the
+  2,000-file inventory cap.
+- Added a >256,000-byte Python source with an environment read at the end, and
+  updated the skip-control test to exercise the file-count cap. The
+  environment-variable scanner suite passed (**49 passed**); Ruff and
+  `git diff --check` passed. This covers the former source-file boundary and
+  supported-language fixtures.

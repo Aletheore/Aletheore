@@ -203,7 +203,25 @@ def test_scanner_reports_when_bounded_inventory_skips_files(tmp_path, monkeypatc
     (tmp_path / ".env.example").write_text("KEY=value\n", encoding="utf-8")
     from aletheore.static_analysis import environment_variable_scanner
 
-    monkeypatch.setattr(environment_variable_scanner, "_MAX_FILE_BYTES", 2)
+    monkeypatch.setattr(environment_variable_scanner, "_MAX_FILES", 0)
     result = check_environment_variables(tmp_path)
     assert result["checked"] is True
-    assert any("environment scan file limit" in reason for reason in result["tools_skipped"])
+    assert any("environment scan inventory limit" in reason for reason in result["tools_skipped"])
+
+
+def test_environment_scan_reads_source_beyond_previous_per_file_cap(tmp_path):
+    source = tmp_path / "settings.py"
+    source.write_text(
+        "# " + ("large source padding " * 20_000) + "\n"
+        + 'import os\nvalue = os.getenv("LATE_ENV_KEY")\n',
+        encoding="utf-8",
+    )
+    assert source.stat().st_size > 256_000
+
+    result = check_environment_variables(tmp_path)
+
+    assert [finding["rule_id"] for finding in result["findings"]] == [
+        "environment-variable-undeclared"
+    ]
+    assert "LATE_ENV_KEY" in result["findings"][0]["message"]
+    assert result["tools_skipped"] == []

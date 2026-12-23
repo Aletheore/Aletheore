@@ -18,8 +18,6 @@ from aletheore.static_analysis.graph_dataflow_edges import export_dataflow_edges
 from aletheore.static_analysis._exclusions import excluded_dir_names
 
 _MAX_FILES = 2_000
-_MAX_FILE_BYTES = 256_000
-_MAX_TOTAL_BYTES = 16 * 1024 * 1024
 _NAME = r"([A-Z][A-Z0-9_]{1,127})"
 def _patterns(*patterns: str) -> tuple[re.Pattern[str], ...]:
     return tuple(re.compile(pattern.replace("{NAME}", _NAME)) for pattern in patterns)
@@ -172,7 +170,6 @@ def _walk_files(repo: Path) -> tuple[list[Path], list[str]]:
     excluded = excluded_dir_names(repo)
     paths: list[Path] = []
     skipped: list[str] = []
-    total_bytes = 0
     for current, dirs, names in os.walk(repo, followlinks=False):
         dirs[:] = [name for name in dirs if name not in excluded and not (Path(current) / name).is_symlink()]
         for name in sorted(names):
@@ -181,19 +178,10 @@ def _walk_files(repo: Path) -> tuple[list[Path], list[str]]:
                 continue
             if path.suffix.lower() not in LANGUAGE_BY_EXTENSION and not _is_declaration_file(path, repo):
                 continue
-            try:
-                size = path.stat().st_size
-            except OSError:
-                skipped.append(f"{path.relative_to(repo).as_posix()}: could not stat file")
-                continue
-            if size > _MAX_FILE_BYTES:
-                skipped.append(f"{path.relative_to(repo).as_posix()}: exceeds environment scan file limit")
-                continue
-            if len(paths) >= _MAX_FILES or total_bytes + size > _MAX_TOTAL_BYTES:
+            if len(paths) >= _MAX_FILES:
                 skipped.append(f"{path.relative_to(repo).as_posix()}: environment scan inventory limit reached")
                 return paths, skipped[:100]
             paths.append(path)
-            total_bytes += size
     return paths, skipped[:100]
 
 
