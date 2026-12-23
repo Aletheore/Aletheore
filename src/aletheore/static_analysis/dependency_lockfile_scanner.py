@@ -142,7 +142,7 @@ def _dependency_lock_declarations(directory: Path, filenames: list[str]) -> list
 
     if "pubspec.yaml" in filenames:
         try:
-            data = safe_yaml.safe_load(_read(directory / "pubspec.yaml") or "")
+            data = safe_yaml.safe_load_file(directory / "pubspec.yaml")
         except (OSError, ValueError, yaml.YAMLError, RecursionError):
             data = None
         if isinstance(data, dict) and any(
@@ -769,7 +769,7 @@ def _resolved_consistency_finding(
 
 def _pubspec_manifest_dependencies(directory: Path) -> dict[str, str | None]:
     try:
-        data = safe_yaml.safe_load(_read(directory / "pubspec.yaml") or "")
+        data = safe_yaml.safe_load_file(directory / "pubspec.yaml")
     except (OSError, ValueError, yaml.YAMLError, RecursionError):
         return {}
     declarations: dict[str, str | None] = {}
@@ -1091,7 +1091,7 @@ def _pipfile_locked_versions(path: Path) -> dict[str, set[str]]:
 
 def _yaml_locked_versions(path: Path, *, key: str) -> dict[str, set[str]]:
     try:
-        data = safe_yaml.safe_load(_read(path) or "")
+        data = safe_yaml.safe_load_file(path)
     except (OSError, ValueError, yaml.YAMLError, RecursionError):
         return {}
     versions: dict[str, set[str]] = {}

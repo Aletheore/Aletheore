@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+from typing import TextIO
+
 import yaml
 from yaml.events import AliasEvent, MappingEndEvent, MappingStartEvent, SequenceEndEvent, SequenceStartEvent
 from yaml.nodes import MappingNode, Node, SequenceNode
@@ -16,8 +19,12 @@ class YamlBudgetError(yaml.YAMLError):
     """A YAML document exceeded a parser resource budget."""
 
 
-def _check_source(source: str | bytes) -> str | bytes:
+def _check_source(source: str | bytes | TextIO) -> str | bytes | TextIO:
     if isinstance(source, bytes):
+        return source
+    if not isinstance(source, str):
+        if not source.seekable():
+            raise YamlBudgetError("YAML stream must support seeking for bounded validation")
         return source
     text = source
     try:
@@ -27,7 +34,7 @@ def _check_source(source: str | bytes) -> str | bytes:
     return text
 
 
-def _check_events(text: str | bytes, loader: type[yaml.SafeLoader]) -> None:
+def _check_events(text: str | bytes | TextIO, loader: type[yaml.SafeLoader]) -> None:
     depth = event_count = aliases = 0
     try:
         for event in yaml.parse(text, Loader=loader):
@@ -86,10 +93,12 @@ def _validate_expansion(root: Node | None) -> None:
     visit(root)
 
 
-def safe_compose(source: str | bytes, *, Loader: type[yaml.SafeLoader] = yaml.SafeLoader) -> Node | None:
+def safe_compose(source: str | bytes | TextIO, *, Loader: type[yaml.SafeLoader] = yaml.SafeLoader) -> Node | None:
     """Compose one safe YAML document while preserving source marks."""
     text = _check_source(source)
     _check_events(text, Loader)
+    if not isinstance(text, (str, bytes)):
+        text.seek(0)
     loader = Loader(text)
     try:
         root = loader.get_single_node()
@@ -101,7 +110,7 @@ def safe_compose(source: str | bytes, *, Loader: type[yaml.SafeLoader] = yaml.Sa
         loader.dispose()
 
 
-def safe_load(source: str | bytes, *, Loader: type[yaml.SafeLoader] = yaml.SafeLoader):
+def safe_load(source: str | bytes | TextIO, *, Loader: type[yaml.SafeLoader] = yaml.SafeLoader):
     """Load one safe YAML document within byte, depth, event and alias budgets."""
     root = safe_compose(source, Loader=Loader)
     if root is None:
@@ -116,13 +125,15 @@ def safe_load(source: str | bytes, *, Loader: type[yaml.SafeLoader] = yaml.SafeL
 
 
 def safe_load_all(
-    source: str | bytes,
+    source: str | bytes | TextIO,
     *,
     Loader: type[yaml.SafeLoader] = yaml.SafeLoader,
 ) -> list:
     """Load all documents eagerly after applying aggregate resource budgets."""
     text = _check_source(source)
     _check_events(text, Loader)
+    if not isinstance(text, (str, bytes)):
+        text.seek(0)
     loader = Loader(text)
     documents = []
     try:
@@ -135,3 +146,9 @@ def safe_load_all(
         raise YamlBudgetError("YAML parser exceeded its recursion limit") from exc
     finally:
         loader.dispose()
+
+
+def safe_load_file(path: str | Path, *, Loader: type[yaml.SafeLoader] = yaml.SafeLoader):
+    """Load a YAML file from a seekable stream without first reading all bytes."""
+    with Path(path).open("r", encoding="utf-8", errors="strict", newline=None) as source:
+        return safe_load(source, Loader=Loader)
