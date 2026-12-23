@@ -102,3 +102,13 @@ def test_extract_repo_returns_redacted_facts(tmp_path):
     text = repr(extract_repo(tmp_path))
     assert "hunter2-value" not in text and "99887766" not in text and "12345678" not in text
     assert "9000" in text and REDACTED in text
+
+
+@pytest.mark.parametrize("text", ["#define DB_PASSWORD 12345678", "#  define API_TOKEN (12345678UL)", '#define API_TOKEN "hunter2-12345678"'])
+def test_a_credential_in_a_quoted_define_is_replaced(text):
+    assert "12345678" not in redact_text(text) and REDACTED in redact_text(text)
+
+
+@pytest.mark.parametrize("text", ["#define MAX_TOKEN 4096", "#define PORT 12345678", "#define DB_PASSWORD DEFAULT_PASSWORD", '#define PASSWORD "password"', "the token 12345678 was seen"])
+def test_a_define_that_holds_no_credential_is_kept(text):
+    assert redact_text(text) == text

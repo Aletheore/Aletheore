@@ -30,9 +30,11 @@ _NAMED = re.compile(
       | \b(?:set|with)_?\w{{0,20}}?{_WORD} \( \s*
     ) {_QUOTED}""",
 )
-# A credential written as a bare number (`DB_PASSWORD 12345678`, `password: 12345678`). Six digits or more: shorter numbers
+# A credential written as a bare number (`password: 12345678`). Six digits or more: shorter numbers
 # after such a name are limits and counts (`max_token = 4096`).
 _NAMED_NUMBER = re.compile(rf"""(?ix) ( {_WORD} (?![a-z0-9_-]) ["'`]? \]? \s* (?::\s*\w{{1,40}}\s*)? (?:=>|[=!]==?|:=|=|:) \s* ) \d{{6,}} (?![\w.])""")
+# `#define DB_PASSWORD 12345678` and `#define API_TOKEN "x"` in quoted source: no operator stands between name and value.
+_DEFINED = re.compile(rf"""(?i)(?P<head>\#[ \t]*define[ \t]+(?P<name>\w{{0,60}}?{_WORD})[ \t]+\(?)(?P<value>\d{{6,}}\w*|"(?:\\.|[^"\\\n])+")""")
 _NUMBER_VALUE = re.compile(r"\d{6,}")
 _NAME = re.compile(rf"(?i){_WORD}$")
 _QUOTED_VALUE = re.compile(rf"(?s)[bfru&]{{0,2}}{_QUOTED}")
@@ -74,11 +76,19 @@ def _named(match: re.Match) -> str:
     return f"{head}{match.group('q')}{REDACTED}{match.group('q')}"
 
 
+def _defined(match: re.Match) -> str:
+    value = match.group("value")
+    if not value.startswith('"'):
+        return match.group("head") + REDACTED
+    return match.group() if _is_plain(match.group("name"), value[1:-1]) else f'{match.group("head")}"{REDACTED}"'
+
+
 def redact_text(text: str) -> str:
     """`text` with each credential value in it replaced."""
     if _MAYBE.search(text):
         text = _NAMED.sub(_named, text)
         text = _NAMED_NUMBER.sub(rf"\1{REDACTED}", text)
+        text = _DEFINED.sub(_defined, text)
         text = _URL_PASSWORD.sub(rf"\1{REDACTED}", text)
         text = _BEARER.sub(rf"\1{REDACTED}", text)
     for pattern, group in _SHAPES if len(text) >= 16 and _ANY_SHAPE.search(text) else ():
