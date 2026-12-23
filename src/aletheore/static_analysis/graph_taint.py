@@ -1080,12 +1080,12 @@ def find_python_graph_sql_candidates(
         if not root_sources and not parameter_source_lines and returned_sources:
             first = returned_sources[0]
             flow_source_file, source_line = first.source_file or root.path, first.source_line or root.line
-        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
-            (root, frozenset(route_parameters), frozenset(route_parameters), frozenset(), flow.returned_source_hops(root, flow_source_file))
+        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
+            (root, frozenset(route_parameters), frozenset(route_parameters), frozenset(), frozenset(route_parameters), flow.returned_source_hops(root, flow_source_file))
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
-            current, current_names_frozen, html_names_frozen, structured_names_frozen, path = pending.pop()
-            state = (current.key, current_names_frozen, html_names_frozen, structured_names_frozen, root.path, source_line)
+            current, current_names_frozen, html_names_frozen, structured_names_frozen, path_names_frozen, path = pending.pop()
+            state = (current.key, current_names_frozen, html_names_frozen, structured_names_frozen, path_names_frozen, root.path, source_line)
             if state in states_seen:
                 continue
             states_seen.add(state)
@@ -1102,7 +1102,7 @@ def find_python_graph_sql_candidates(
                         xpath_flow = _xpath_sink(current, sink, sink_names)
                         redirect_flow = _redirect_sink(current, sink, sink_names)
                         template_flow = _template_sink(current, sink, sink_names)
-                    path_names = _path_tainted_names_at(current, set(current_names_frozen), sink.start_byte, fx["path"])
+                    path_names = _path_tainted_names_at(current, set(path_names_frozen), sink.start_byte, fx["path"])
                     with use_fx(fx["path"]):
                         path_flow = _path_traversal_sink(current, sink, path_names) and not _python_path_is_guarded(
                             current, sink, path_names,
@@ -1210,12 +1210,14 @@ def find_python_graph_sql_candidates(
                 structured_names = _structured_json_names_at(
                     current, set(structured_names_frozen), call.start_byte, fx["structured"],
                 )
+                path_names = _path_tainted_names_at(current, set(path_names_frozen), call.start_byte, fx["path"])
                 transferred = flow.transfer(current, call, target, call_names, models["general"])
                 html_transferred = flow.transfer(current, call, target, html_names, models["html"])
                 structured_transferred = flow.transfer(current, call, target, structured_names, models["structured"])
-                if transferred:
+                path_transferred = flow.transfer(current, call, target, path_names, models["path"])
+                if transferred or html_transferred or structured_transferred or path_transferred:
                     next_path = (*path, {"file": current.path, "line": edge.line, "callee": edge.callee})
-                    pending.append((target, frozenset(transferred), frozenset(html_transferred), frozenset(structured_transferred), next_path))
+                    pending.append((target, frozenset(transferred), frozenset(html_transferred), frozenset(structured_transferred), frozenset(path_transferred), next_path))
         if len(states_seen) >= _MAX_FLOW_STATES:
             skips.append({"reason": f"Python graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
             break

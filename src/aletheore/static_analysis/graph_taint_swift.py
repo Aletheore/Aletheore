@@ -700,13 +700,13 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
         if not sources and not seeds and returned_sources:
             flow_source_file = returned_sources[0].source_file or root.path
             source_line = returned_sources[0].source_line or root.line
-        pending: list[tuple[_Function, frozenset[str], frozenset[str], tuple[dict, ...]]] = [
-            (root, frozenset(seeds), frozenset(seeds), flow.returned_source_hops(root, flow_source_file))
+        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
+            (root, frozenset(seeds), frozenset(seeds), frozenset(seeds), flow.returned_source_hops(root, flow_source_file))
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
-            current, seed_names, html_seed_names, hops = pending.pop()
+            current, seed_names, html_seed_names, path_seed_names, hops = pending.pop()
             fx = {name: flow.effects(current, model) for name, model in models.items()}
-            state = (current.key, seed_names, html_seed_names, root.path, source_line)
+            state = (current.key, seed_names, html_seed_names, path_seed_names, root.path, source_line)
             if state in states_seen:
                 continue
             states_seen.add(state)
@@ -718,7 +718,7 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
                         sql_flow = _swift_is_sql_sink(current, sink, tainted)
                         ssrf_flow = _swift_is_ssrf_sink(current, sink, tainted)
                         command_flow = _swift_is_command_sink(current, sink, tainted)
-                    path_tainted = _swift_path_tainted_names_at(current, set(seed_names), sink.start_byte, fx["path"])
+                    path_tainted = _swift_path_tainted_names_at(current, set(path_seed_names), sink.start_byte, fx["path"])
                     with use_fx(fx["path"]):
                         path_flow = _swift_is_path_sink(current, sink, path_tainted)
                     with use_fx(fx["html"]):
@@ -770,10 +770,15 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
                     continue
                 tainted = _swift_tainted_names_at(current, set(seed_names), call.start_byte, fx["general"])
                 html_tainted = _swift_html_tainted_names_at(current, set(html_seed_names), call.start_byte, fx["html"])
+                path_tainted = _swift_path_tainted_names_at(current, set(path_seed_names), call.start_byte, fx["path"])
                 transferred = flow.transfer(current, call, target, tainted, models["general"])
                 html_transferred = flow.transfer(current, call, target, html_tainted, models["html"])
-                if transferred:
-                    pending.append((target, frozenset(transferred), frozenset(html_transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
+                path_transferred = flow.transfer(current, call, target, path_tainted, models["path"])
+                if transferred or html_transferred or path_transferred:
+                    pending.append((
+                        target, frozenset(transferred), frozenset(html_transferred), frozenset(path_transferred),
+                        (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee}),
+                    ))
         if len(states_seen) >= _MAX_FLOW_STATES:
             skipped.append({"reason": f"Swift graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
             break

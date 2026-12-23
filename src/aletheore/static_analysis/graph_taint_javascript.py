@@ -762,13 +762,13 @@ def find_javascript_graph_sql_candidates(
         if not sources and not route_parameters and not framework_parameters and returned_sources:
             flow_source_file = returned_sources[0].source_file or root.path
             source_line = returned_sources[0].source_line or root.line
-        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
-            (root, frozenset(seeds), frozenset(seeds), frozenset(), flow.returned_source_hops(root, flow_source_file))
+        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
+            (root, frozenset(seeds), frozenset(seeds), frozenset(), frozenset(seeds), flow.returned_source_hops(root, flow_source_file))
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
-            current, seeds, html_seeds, structured_seeds, path = pending.pop()
+            current, seeds, html_seeds, structured_seeds, path_seeds, path = pending.pop()
             fx = {name: flow.effects(current, model) for name, model in models.items()}
-            state = (current.key, seeds, html_seeds, structured_seeds, root.path, source_line)
+            state = (current.key, seeds, html_seeds, structured_seeds, path_seeds, root.path, source_line)
             if state in states_seen:
                 continue
             states_seen.add(state)
@@ -794,7 +794,7 @@ def find_javascript_graph_sql_candidates(
                         command_flow = is_call and _js_command_injection_sink(current, sink, tainted)
                         redirect_flow = _js_open_redirect_sink(current, sink, tainted)
                         template_flow = is_call and _js_template_sink(current, sink, tainted)
-                    path_tainted = _js_path_tainted_names_at(current, set(seeds), sink.start_byte, fx["path"])
+                    path_tainted = _js_path_tainted_names_at(current, set(path_seeds), sink.start_byte, fx["path"])
                     with use_fx(fx["path"]):
                         path_flow = is_call and _js_path_traversal_sink(current, sink, path_tainted)
                     with use_fx(fx["html"]):
@@ -861,11 +861,13 @@ def find_javascript_graph_sql_candidates(
                 tainted = _js_tainted_names_at(current, set(seeds), call.start_byte, fx["general"])
                 html_tainted = _js_html_tainted_names_at(current, set(html_seeds), call.start_byte, fx["html"])
                 structured_names = _js_structured_names_at(current, set(structured_seeds), call.start_byte, fx["structured"])
+                path_tainted = _js_path_tainted_names_at(current, set(path_seeds), call.start_byte, fx["path"])
                 transferred = flow.transfer(current, call, target, tainted, models["general"])
                 html_transferred = flow.transfer(current, call, target, html_tainted, models["html"])
                 structured_transferred = flow.transfer(current, call, target, structured_names, models["structured"])
-                if transferred:
-                    pending.append((target, frozenset(transferred), frozenset(html_transferred), frozenset(structured_transferred), (*path, {"file": current.path, "line": edge.line, "callee": edge.callee})))
+                path_transferred = flow.transfer(current, call, target, path_tainted, models["path"])
+                if transferred or html_transferred or structured_transferred or path_transferred:
+                    pending.append((target, frozenset(transferred), frozenset(html_transferred), frozenset(structured_transferred), frozenset(path_transferred), (*path, {"file": current.path, "line": edge.line, "callee": edge.callee})))
         if len(states_seen) >= _MAX_FLOW_STATES:
             skipped.append({"reason": f"JavaScript/TypeScript graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
             break

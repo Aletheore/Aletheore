@@ -5,6 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Fixed: native graph taint preserves path-specific taint and sanitizer summaries across resolved cross-file helper calls in Python, JavaScript, Go, Java, Kotlin, C#, PHP, Ruby, Rust, and Swift. Safe-helper controls stay quiet while mixed-return flows remain findings.
 - Fixed: Swift Kitura graph taint now seeds typed `RouterRequest` handler parameters before cross-file helpers, while excluding response objects.
 - Fixed: Swift Vapor graph taint now seeds typed `Request` handler parameters before cross-file helper calls, while excluding response objects.
 - Fixed: Rust graph taint now seeds Actix `HttpRequest` parameters before cross-file helper calls, while keeping `HttpResponse` objects out of request sources.

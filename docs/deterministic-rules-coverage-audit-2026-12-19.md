@@ -5673,3 +5673,16 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   `git diff --check` passed. This closes implicit handler-parameter sources for
   these frameworks only; aliases, framework wrappers, custom sanitizers, and
   held-out precision measurement remain open.
+
+### Preserve path sanitizer facts across graph calls (2026-12-24)
+
+- Native graph-taint walkers now carry path-specific taint independently from
+  general, HTML, and structured taint. Resolved helper calls transfer the path
+  state through each language's shared path model, so helper return summaries
+  retain sanitizer evidence without erasing unsafe mixed-return paths.
+- Added cross-file safe and unsafe helper-return regressions for Python,
+  JavaScript, Go, Java, Kotlin, C#, PHP, Ruby, Rust, and Swift. The safe
+  `safe_join`, `basename`, and `lastPathComponent` helper cases stay quiet;
+  mixed safe/unsafe returns continue to produce findings.
+- The graph-taint, return-flow, shared-model, and materializer suites passed
+  (**804 passed**). Ruff and `git diff --check` passed.

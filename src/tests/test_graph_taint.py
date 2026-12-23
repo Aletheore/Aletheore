@@ -161,6 +161,41 @@ def test_python_graph_taint_keeps_safe_join_path_quiet(tmp_path):
     assert skipped == []
 
 
+def test_python_graph_taint_keeps_cross_file_safe_join_return_quiet(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'from db import normalize\n'
+        'def handler(request):\n    run_query(normalize(request.args.get("name")))\n',
+        'from werkzeug.utils import safe_join\n'
+        'def normalize(name):\n    return safe_join("/srv/items", name)\n'
+        'def run_query(name):\n    return open(name).read()\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_python_graph_taint_keeps_mixed_cross_file_path_return_tainted(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'from db import normalize\n'
+        'def handler(request):\n    run_query(normalize(request.args.get("name"), True))\n',
+        'from werkzeug.utils import safe_join\n'
+        'def normalize(name, trusted):\n'
+        '    if trusted:\n        return safe_join("/srv/items", name)\n'
+        '    return name\n'
+        'def run_query(name):\n    return open(name).read()\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    finding, = [item for item in findings if item["rule_id"] == "python-graph-cross-file-path-traversal"]
+    assert finding["path"] == "db.py"
+    assert skipped == []
+
+
 def test_python_graph_taint_keeps_resolved_relative_to_guard_quiet(tmp_path):
     repo = _repo(
         tmp_path,
@@ -1255,6 +1290,25 @@ def test_javascript_graph_taint_keeps_basename_control_quiet(tmp_path):
         'const fs = require("fs");\nconst path = require("path");\n'
         'function runQuery(file) { const safe = path.basename(file); return fs.readFileSync(safe); }\n'
         'module.exports = { runQuery };\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/files/:name"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_javascript_graph_taint_keeps_cross_file_basename_return_quiet(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { normalize, read } = require("./db");\nfunction handler(req) { read(normalize(req.query.name)); }\n',
+        'const fs = require("fs");\nconst path = require("path");\n'
+        'function normalize(name) { return path.basename(name); }\n'
+        'function read(name) { return fs.readFileSync(name); }\n'
+        'module.exports = { normalize, read };\n',
     )
 
     findings, skipped = find_javascript_graph_sql_candidates(
@@ -2713,6 +2767,26 @@ def test_java_graph_taint_keeps_path_filename_control_quiet(tmp_path):
     assert skipped == []
 
 
+def test_java_graph_taint_keeps_cross_file_path_helper_return_quiet(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { String handler(String fileName) { return Storage.read(Storage.safe(fileName)); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Storage.java").write_text(
+        'class Storage { static java.nio.file.Path safe(String name) { return java.nio.file.Path.of(name).getFileName(); } '
+        'static String read(java.nio.file.Path name) throws Exception { return java.nio.file.Files.readString(name); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/files/{fileName}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
 def test_java_native_path_flow_is_mapped_into_cli_dataflow(tmp_path):
     (tmp_path / "Controller.java").write_text(
         'class Controller { String handler(String fileName) { return Storage.read(fileName); } }\n', encoding="utf-8"
@@ -3593,6 +3667,26 @@ def test_csharp_graph_taint_keeps_get_filename_control_quiet(tmp_path):
     assert skipped == []
 
 
+def test_csharp_graph_taint_keeps_cross_file_path_helper_return_quiet(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public string Handler([FromRoute] string fileName) { return Storage.Read(Storage.Safe(fileName)); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Storage.cs").write_text(
+        'class Storage { public static string Safe(string name) { return System.IO.Path.GetFileName(name); } '
+        'public static string Read(string name) { return System.IO.File.ReadAllText(name); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/files/{fileName}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
 def test_csharp_graph_taint_keeps_fixed_outbound_url_quiet(tmp_path):
     (tmp_path / "Controller.cs").write_text(
         'class Controller { public Task Handler([FromRoute] string url) { return Fetcher.Load(url); } }\n',
@@ -4121,6 +4215,24 @@ def test_go_graph_taint_keeps_filepath_base_control_quiet(tmp_path):
     assert skipped == []
 
 
+def test_go_graph_taint_keeps_cross_file_filepath_base_return_quiet(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(fileName string) { db.Read(db.Safe(fileName)) }\n',
+        'import ("os"; "path/filepath")\n'
+        'func Safe(name string) string { return filepath.Base(name) }\n'
+        'func Read(name string) { os.ReadFile(name) }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/files/{fileName}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
 def test_go_native_path_flow_is_mapped_into_cli_dataflow(tmp_path):
     repo = _go_repo(
         tmp_path,
@@ -4342,6 +4454,23 @@ def test_php_graph_taint_keeps_basename_delete_control_quiet(tmp_path):
         tmp_path,
         'class Controller { public function handler($fileName) { Storage::remove($fileName); } }\n',
         'class Storage { public static function remove($name) { $safe = basename($name); unlink($safe); } }\n',
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/files/{fileName}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_php_graph_taint_keeps_cross_file_basename_return_quiet(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($fileName) { Storage::remove(Storage::safe($fileName)); } }\n',
+        'class Storage { public static function safe($name) { return basename($name); } '
+        'public static function remove($name) { unlink($name); } }\n',
     )
 
     findings, skipped = find_php_graph_sql_candidates(
@@ -4869,6 +4998,23 @@ def test_ruby_graph_taint_keeps_file_basename_control_quiet(tmp_path):
         tmp_path,
         'class Controller\n  def handler(file_name)\n    Storage.read(file_name)\n  end\nend\n',
         'class Storage\n  def self.read(name)\n    safe = File.basename(name)\n    File.read(safe)\n  end\nend\n',
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/files/{file_name}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_ruby_graph_taint_keeps_cross_file_basename_return_quiet(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(file_name)\n    Storage.read(Storage.safe(file_name))\n  end\nend\n',
+        'class Storage\n  def self.safe(name)\n    File.basename(name)\n  end\n'
+        '  def self.read(name)\n    File.read(name)\n  end\nend\n',
     )
 
     findings, skipped = find_ruby_graph_sql_candidates(
@@ -5495,6 +5641,23 @@ def test_rust_graph_taint_resolves_impl_method_as_route_handler(tmp_path):
     assert finding["path"] == "src/db.rs"
 
 
+def test_rust_graph_taint_keeps_cross_file_file_name_return_quiet(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'pub fn handler(file_name: String) { db::read_file(db::safe_name(file_name)); }\n',
+        'pub fn safe_name(name: String) -> String { std::path::Path::new(&name).file_name().unwrap_or_default().to_string_lossy().into_owned() }\n'
+        'pub fn read_file(name: String) { std::fs::read_to_string(name); }\n',
+    )
+
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/files/{file_name}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
 def test_rust_graph_taint_is_integrated_into_route_dataflow(tmp_path):
     repo = _rust_repo(
         tmp_path,
@@ -5770,6 +5933,23 @@ def test_kotlin_graph_taint_keeps_file_name_control_quiet(tmp_path):
         tmp_path,
         'class Controller { fun handler(fileName: String) { Db.read(fileName) } }\n',
         'object Db { fun read(name: String) { val safe = java.io.File(name).name; java.io.File(safe).readText() } }\n',
+    )
+
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        repo, build_call_graph(repo, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/files/{fileName}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_kotlin_graph_taint_keeps_cross_file_file_name_return_quiet(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(fileName: String) { Db.read(Db.safe(fileName)) } }\n',
+        'object Db { fun safe(name: String): String { return java.io.File(name).name } '
+        'fun read(name: String) { java.io.File(name).readText() } }\n',
     )
 
     findings, skipped = find_kotlin_graph_sql_candidates(
@@ -6212,6 +6392,45 @@ def test_swift_graph_taint_keeps_last_path_component_control_quiet(tmp_path):
 
     assert findings == []
     assert skipped == []
+
+
+def test_swift_graph_taint_keeps_cross_file_path_sanitizer_return_quiet(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(fileName: String) { Storage.read(name: Storage.safe(name: fileName)) } }\n',
+        'struct Storage { static func safe(name: String) -> String { '
+        'return URL(fileURLWithPath: name).lastPathComponent }; '
+        'static func read(name: String) { FileManager.default.contents(atPath: name) } }\n',
+    )
+
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/files/{fileName}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_swift_graph_taint_keeps_mixed_cross_file_path_sanitizer_return_tainted(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(fileName: String) { Storage.read(name: Storage.safe(name: fileName, '
+        'trusted: true)) } }\n',
+        'struct Storage { static func safe(name: String, trusted: Bool) -> String { '
+        'if trusted { return URL(fileURLWithPath: name).lastPathComponent }; return name }; '
+        'static func read(name: String) { FileManager.default.contents(atPath: name) } }\n',
+    )
+
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/files/{fileName}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "swift-graph-cross-file-path-traversal"
+    assert finding["path"] == "Db.swift"
 
 
 def test_swift_graph_taint_keeps_fixed_outbound_url_quiet(tmp_path):
