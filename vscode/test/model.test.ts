@@ -402,3 +402,100 @@ test('the freshness note gives the scan time and flags a file saved during the s
   const stale = model.scanFreshnessNote('src/a.py', start + 10_000, start, end);
   assert.match(stale, /src\/a\.py changed since the last scan \(2026-12-11T10:00:00\.000Z\)/);
 });
+
+test('formatExplain formats symbol, callers, callees, tests, signals, facts, refs, and warnings', () => {
+  const lines = model.formatExplain({
+    symbol: {
+      id: 'src/app.py::MyClass.run',
+      kind: 'method',
+      path: './src/app.py',
+      start_line: 12,
+      end_line: 24,
+      public: true,
+    },
+    callers: {
+      total: 2,
+      by_confidence: { resolved: 2 },
+      rows: [{ id: 'src/cli.py::main', path: 'src/cli.py', name: 'main', confidence: 'resolved', line: 9 }],
+      left_out: 1,
+    },
+    callees: {
+      total: 1,
+      by_confidence: { inferred: 1 },
+      rows: [{ id: null, path: 'src/ext.py', name: 'helper', confidence: 'inferred', line: 18 }],
+      left_out: 0,
+    },
+    tests: ['src/tests/test_app.py'],
+    signals: { churn_count: 4, owners: [{ email: 'dev@example.com', commit_count: 3 }] },
+    facts: { total: 2, rows: [{ kind: 'calls.call', line: 18, name: 'helper' }], left_out: 1 },
+    referenced_by: {
+      total: 1,
+      by_kind: { value_ref: 1 },
+      rows: [{ id: 'src/reg.py::HANDLERS', path: 'src/reg.py', name: 'HANDLERS', confidence: 'resolved', line: 5, kind: 'value_ref' }],
+      left_out: 0,
+    },
+    references: { total: 0, by_kind: {}, rows: [], left_out: 0 },
+    note: 'partial language note',
+    stale: true,
+    stale_reason: 'files changed in the working tree since the scan',
+  });
+  assert.deepEqual(lines, [
+    'src/app.py::MyClass.run (method, src/app.py:12-24, public)',
+    'Callers (2: 2 resolved):',
+    '  src/cli.py::main [resolved] line 9',
+    '  ... 1 more',
+    'Callees (1: 1 inferred):',
+    '  src/ext.py::helper (unresolved) [inferred] line 18',
+    'Tests reaching it (1): src/tests/test_app.py',
+    'File churn: 4 change(s); owners: dev@example.com',
+    'Recorded inside it (2):',
+    '  call line 18 helper',
+    '  ... 1 more',
+    'Referenced by, without a call (1: 1 value_ref):',
+    '  src/reg.py::HANDLERS [resolved] line 5 (value_ref)',
+    'Note: partial language note',
+    'Warning: code graph index may be stale (files changed in the working tree since the scan). Run "Aletheore: Scan This Repository" to update it.',
+  ]);
+});
+
+test('formatExplain handles empty relations, multiple definitions, and missing payload', () => {
+  assert.deepEqual(model.formatExplain(undefined), ['No explanation returned.']);
+
+  assert.deepEqual(
+    model.formatExplain({
+      symbol: { id: 'src/a.py::fn', kind: 'function', path: 'src/a.py', start_line: 1, end_line: 3, public: false },
+      callers: { total: 0, by_confidence: {}, rows: [], left_out: 0 },
+      callees: { total: 0, by_confidence: {}, rows: [], left_out: 0 },
+      tests: [],
+      signals: null,
+      facts: { total: 0, rows: [], left_out: 0 },
+      note: null,
+    }),
+    [
+      'src/a.py::fn (function, src/a.py:1-3, not public)',
+      'Callers (0):',
+      '  none',
+      'Callees (0):',
+      '  none',
+      'Tests reaching it: none found within two calls.',
+    ],
+  );
+
+  assert.deepEqual(
+    model.formatExplain({
+      definitions: [
+        { id: 'src/a.py::run', kind: 'function', line: 1 },
+        { id: 'src/b.py::run', kind: 'function', line: 10 },
+      ],
+      note: 'several definitions; call again with one id',
+      freshness: { stale: true, reason: 'index is older' },
+    }),
+    [
+      'Multiple definitions found (2):',
+      '  src/a.py::run (function, line 1)',
+      '  src/b.py::run (function, line 10)',
+      'several definitions; call again with one id',
+      'Warning: code graph index may be stale (index is older). Run "Aletheore: Scan This Repository" to update it.',
+    ],
+  );
+});
