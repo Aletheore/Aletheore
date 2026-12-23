@@ -1427,6 +1427,8 @@ CASES = [
     ("python-saml-strict-validation-disabled", "saml/unsafe.py"),
     ("python-saml-strict-validation-disabled", "saml/unsafe-variable.py"),
     ("python-saml-strict-validation-disabled", "saml/safe.py"),
+    ("php-saml-strict-validation-disabled", "saml/unsafe.php"),
+    ("php-saml-strict-validation-disabled", "saml/safe.php"),
     ("javascript-saml-inresponse-to-disabled", "saml/unsafe.js"),
     ("javascript-saml-inresponse-to-disabled", "saml/safe.js"),
     ("javascript-saml-inresponse-to-disabled", "saml/unsafe.ts"),
@@ -2088,7 +2090,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 508
+    assert len(rules) == 509
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")
