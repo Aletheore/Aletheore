@@ -752,45 +752,103 @@ def _log_sink_tainted(function: dict, call, tainted: set[str]) -> bool:
     )
 
 
-def _c_cpp_header_log_sanitized(node, source: bytes, tainted: set[str]) -> bool:
-    """Prove direct std::regex_replace removes both CR and LF from tainted text."""
-    if not is_header_log_sanitizer("c_cpp", "std::regex_replace"):
+def _c_cpp_header_log_sanitized(
+    node, source: bytes, tainted: set[str], function: dict | None = None, before_byte: int | None = None,
+) -> bool:
+    """Prove direct C++ regex removal or a dominating C strcspn truncation."""
+    if is_header_log_sanitizer("c_cpp", "std::regex_replace"):
+        for call in _walk(node):
+            if call.type != "call_expression":
+                continue
+            called = re.sub(r"\s+", "", _text(source, call.child_by_field_name("function")))
+            args = _arguments(call)
+            if called != "std::regex_replace" or len(args) != 3 or not _contains(args[0], source, tainted):
+                continue
+            tainted_identifiers = [
+                item for item in _walk(node)
+                if item.type in {"identifier", "field_identifier"} and _text(source, item) in tainted
+            ]
+            if any(
+                item.start_byte < args[0].start_byte or item.end_byte > args[0].end_byte
+                for item in tainted_identifiers
+            ):
+                continue
+            regex_call = args[1]
+            regex_name = re.sub(r"\s+", "", _text(source, regex_call.child_by_field_name("function"))) if regex_call.type == "call_expression" else ""
+            regex_args = _arguments(regex_call) if regex_call.type == "call_expression" else []
+            if regex_name != "std::regex" or len(regex_args) != 1:
+                continue
+            try:
+                pattern = ast.literal_eval(_text(source, regex_args[0]))
+                replacement = ast.literal_eval(_text(source, args[2]))
+            except (RecursionError, SyntaxError, ValueError):
+                continue
+            if not isinstance(pattern, str) or not isinstance(replacement, str):
+                continue
+            normalized = pattern.replace(r"\r", "\r").replace(r"\n", "\n")
+            normalized = normalized.replace("\\r", "\r").replace("\\n", "\n")
+            if normalized not in {"[\r\n]", "[\r\n]+"}:
+                continue
+            if any(char in replacement for char in ("\r", "\n")) or r"\r" in replacement or r"\n" in replacement:
+                continue
+            return True
+    if function is None or before_byte is None:
         return False
-    for call in _walk(node):
-        if call.type != "call_expression":
+    names = {
+        _text(source, item) for item in _walk(node)
+        if item.type == "identifier" and _text(source, item) in tainted
+    }
+    return bool(names) and all(
+        _c_cpp_strcspn_crlf_truncation_proven(function, name, source, before_byte)
+        for name in names
+    )
+
+
+def _c_cpp_strcspn_crlf_truncation_proven(
+    function: dict, name: str, source: bytes, before_byte: int,
+) -> bool:
+    """Prove the latest write to a C string truncates at the first CR or LF."""
+    if not is_header_log_sanitizer("c_cpp", "strcspn"):
+        return False
+    writes = []
+    for assignment in function["assignments"]:
+        if assignment.start_byte >= before_byte:
             continue
-        called = re.sub(r"\s+", "", _text(source, call.child_by_field_name("function")))
+        left = assignment.child_by_field_name("left") or assignment.child_by_field_name("declarator")
+        if _text(source, _decl_identifier(left)).strip() != name:
+            continue
+        writes.append(assignment)
+    if not writes:
+        return False
+    latest = max(writes, key=lambda item: item.start_byte)
+    if latest.type != "assignment_expression" or _text(source, latest.child_by_field_name("operator")) != "=":
+        return False
+    left = latest.child_by_field_name("left")
+    right = latest.child_by_field_name("right")
+    if left is None or right is None or left.type != "subscript_expression":
+        return False
+    base = left.child_by_field_name("argument")
+    index = left.child_by_field_name("index")
+    if base is None or index is None or _text(source, base).strip() != name:
+        return False
+    try:
+        terminal = ast.literal_eval(_text(source, right))
+    except (RecursionError, SyntaxError, ValueError):
+        return False
+    if terminal not in {"\0", 0}:
+        return False
+    for call in _walk(index):
+        if call.type != "call_expression" or _call_name(call, source) != "strcspn":
+            continue
         args = _arguments(call)
-        if called != "std::regex_replace" or len(args) != 3 or not _contains(args[0], source, tainted):
-            continue
-        tainted_identifiers = [
-            item for item in _walk(node)
-            if item.type in {"identifier", "field_identifier"} and _text(source, item) in tainted
-        ]
-        if any(
-            item.start_byte < args[0].start_byte or item.end_byte > args[0].end_byte
-            for item in tainted_identifiers
-        ):
-            continue
-        regex_call = args[1]
-        regex_name = re.sub(r"\s+", "", _text(source, regex_call.child_by_field_name("function"))) if regex_call.type == "call_expression" else ""
-        regex_args = _arguments(regex_call) if regex_call.type == "call_expression" else []
-        if regex_name != "std::regex" or len(regex_args) != 1:
+        if len(args) != 2 or _text(source, args[0]).strip() != name:
             continue
         try:
-            pattern = ast.literal_eval(_text(source, regex_args[0]))
-            replacement = ast.literal_eval(_text(source, args[2]))
+            rejected = ast.literal_eval(_text(source, args[1]))
         except (RecursionError, SyntaxError, ValueError):
             continue
-        if not isinstance(pattern, str) or not isinstance(replacement, str):
-            continue
-        normalized = pattern.replace(r"\r", "\r").replace(r"\n", "\n")
-        normalized = normalized.replace("\\r", "\r").replace("\\n", "\n")
-        if normalized not in {"[\r\n]", "[\r\n]+"}:
-            continue
-        if any(char in replacement for char in ("\r", "\n")) or r"\r" in replacement or r"\n" in replacement:
-            continue
-        return True
+        if isinstance(rejected, str) and "\r" in rejected and "\n" in rejected:
+            return True
     return False
 
 
