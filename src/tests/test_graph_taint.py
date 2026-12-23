@@ -8050,6 +8050,72 @@ def test_c_cpp_graph_xss_flow_is_mapped_to_cli_dataflow(tmp_path):
     assert result["dataflow_paths"][0]["sink"] == {"file": finding["path"], "line": finding["line"]}
 
 
+def test_cpp_graph_recognizes_literal_regex_crlf_removal_for_header_and_logs(tmp_path):
+    repo = _c_repo(
+        tmp_path,
+        ".cpp",
+        '#include <cstdlib>\n#include <cstdio>\n#include <string>\n#include <regex>\n'
+        '#include <syslog.h>\nvoid emit(const char *); '
+        'int main() { emit(std::getenv("QUERY_STRING")); return 0; }\n',
+        '#include <cstdio>\n#include <string>\n#include <regex>\n#include <syslog.h>\n'
+        'void emit(const char *value) { '
+        'syslog(LOG_INFO, "user=%s", std::regex_replace(std::string(value), std::regex("[\\r\\n]"), "").c_str()); '
+        'printf("X-User: %s\\r\\n\\r\\n", std::regex_replace(std::string(value), std::regex("[\\r\\n]"), "").c_str()); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+
+    assert skipped == []
+    assert not any(
+        item["rule_id"] in {"c-cpp-graph-log-injection", "c-cpp-graph-header-injection"}
+        for item in findings
+    )
+
+
+@pytest.mark.parametrize("pattern, replacement", [
+    ("[\\r]", ""),
+    ("[\\r\\n]", "\\r"),
+])
+def test_cpp_graph_does_not_trust_partial_or_repolluting_regex_sanitizers(tmp_path, pattern, replacement):
+    repo = _c_repo(
+        tmp_path,
+        ".cpp",
+        '#include <cstdlib>\n#include <string>\n#include <regex>\n#include <syslog.h>\n'
+        'void emit(const char *); int main() { emit(std::getenv("QUERY_STRING")); return 0; }\n',
+        '#include <cstdio>\n#include <string>\n#include <regex>\n#include <syslog.h>\n'
+        'void emit(const char *value) { '
+        'syslog(LOG_INFO, "user=%s", std::regex_replace(std::string(value), std::regex("' + pattern + '"), "' + replacement + '").c_str()); '
+        'printf("X-User: %s\\r\\n\\r\\n", std::regex_replace(std::string(value), std::regex("' + pattern + '"), "' + replacement + '").c_str()); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+
+    assert skipped == []
+    assert {item["rule_id"] for item in findings} >= {
+        "c-cpp-graph-log-injection", "c-cpp-graph-header-injection",
+    }
+
+
+def test_cpp_graph_does_not_trust_sanitized_subexpression_with_raw_copy(tmp_path):
+    repo = _c_repo(
+        tmp_path,
+        ".cpp",
+        '#include <cstdlib>\n#include <string>\n#include <regex>\n#include <syslog.h>\n'
+        'void emit(const char *); int main() { emit(std::getenv("QUERY_STRING")); return 0; }\n',
+        '#include <cstdio>\n#include <string>\n#include <regex>\n#include <syslog.h>\n'
+        'void emit(const char *value) { '
+        'syslog(LOG_INFO, "user=%s", (std::regex_replace(std::string(value), std::regex("[\\r\\n]"), "") + std::string(value)).c_str()); '
+        'printf("X-User: %s\\r\\n\\r\\n", (std::regex_replace(std::string(value), std::regex("[\\r\\n]"), "") + std::string(value)).c_str()); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+
+    assert skipped == []
+    assert {item["rule_id"] for item in findings} >= {
+        "c-cpp-graph-log-injection", "c-cpp-graph-header-injection",
+    }
+
+
 @pytest.mark.parametrize(
     ("suffix", "language", "input_expression"),
     [(".c", "c", 'getenv("QUERY")'), (".cpp", "cpp", 'std::getenv("QUERY")')],
