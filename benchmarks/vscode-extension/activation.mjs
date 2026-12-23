@@ -11,7 +11,7 @@
  */
 import Module from 'node:module';
 import { createRequire } from 'node:module';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { performance } from 'node:perf_hooks';
@@ -169,8 +169,16 @@ function main() {
   console.log(JSON.stringify(result, null, 2));
 }
 
-const invokedDirectly = process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url;
-if (invokedDirectly) {
+function isMainModule(entryArg = process.argv[1], moduleUrl = import.meta.url) {
+  if (!entryArg) return false;
+  try {
+    return realpathSync(resolve(entryArg)) === realpathSync(fileURLToPath(moduleUrl));
+  } catch {
+    return pathToFileURL(resolve(entryArg)).href === moduleUrl;
+  }
+}
+
+if (isMainModule()) {
   try {
     main();
   } catch (error) {

@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from './activation.mjs';
 
@@ -34,5 +37,19 @@ test('activation.mjs exits 2 on invalid arguments before measuring', () => {
     assert.equal(res.status, 2, `${argv.join(' ')} exited ${res.status}: ${res.stderr}`);
     assert.match(res.stderr, /UsageError/);
     assert.equal(res.stdout, '');
+  }
+});
+
+test('activation.mjs still runs when invoked through a symlinked path', () => {
+  const script = fileURLToPath(new URL('./activation.mjs', import.meta.url));
+  const tmpDir = mkdtempSync(join(tmpdir(), 'aletheore-activation-link-'));
+  const linkedDir = join(tmpDir, 'linked-bench');
+  try {
+    symlinkSync(dirname(script), linkedDir, process.platform === 'win32' ? 'junction' : 'dir');
+    const res = spawnSync(process.execPath, [resolve(linkedDir, 'activation.mjs'), '--runs', '0'], { encoding: 'utf8' });
+    assert.equal(res.status, 2, `symlinked invocation exited ${res.status}: ${res.stderr}`);
+    assert.match(res.stderr, /UsageError/);
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
   }
 });
