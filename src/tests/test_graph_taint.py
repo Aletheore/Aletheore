@@ -938,6 +938,73 @@ def test_javascript_graph_taint_seeds_nest_query_parameter_to_cross_file_sql(tmp
     assert finding["path"] == "db.ts"
 
 
+@pytest.mark.parametrize(
+    ("sink", "expected"),
+    [
+        ("logger.warn(value)", True),
+        ("logger.render(value)", False),
+        ("response.setHeader('X-Name', value)", True),
+        ("response.headers.set('X-Name', value)", True),
+    ],
+)
+@pytest.mark.parametrize("sanitize,expect_flow", [(False, True), (True, False)])
+def test_javascript_native_graph_tracks_cross_file_header_log_flows(tmp_path, sink, expected, sanitize, expect_flow):
+    value = 'value.replaceAll("\\r", "").replaceAll("\\n", "")' if sanitize else "value"
+    sink = sink.replace("value", value)
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { write } = require("./db");\nfunction handler(req) { write(req.query.message); }\n',
+        f'function write(value) {{ {sink}; }}\nmodule.exports = {{ write }};\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/log", "framework": "express"}],
+    )
+
+    assert skipped == []
+    candidates = [
+        item for item in findings
+        if item["rule_id"] == "javascript-graph-cross-file-header-log-injection"
+    ]
+    assert bool(candidates) is (expected and expect_flow)
+    if expected and expect_flow:
+        assert candidates[0]["cwe"] == (["CWE-117"] if sink.startswith("logger.") else ["CWE-113"])
+        assert candidates[0]["flow_source"]["file"] == "app.js"
+        assert candidates[0]["flow_hops"]
+
+
+def test_javascript_native_header_log_flow_maps_to_cli_dataflow(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { write } = require("./db");\nfunction handler(req) { write(req.query.message); }\n',
+        'function write(value) { logger.warn(value); }\nmodule.exports = { write };\n',
+    )
+    modules, _module_graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules,
+        [{"file": "app.js", "handler": "handler", "path": "/log", "framework": "express"}],
+        repo, build_call_graph(repo, ["javascript"]),
+    )
+
+    finding, = [
+        item for item in evidence["findings"]
+        if item["rule_id"] == "javascript-graph-cross-file-header-log-injection"
+    ]
+    path, = [
+        item for item in evidence["dataflow_paths"]
+        if item["rule_id"] == "javascript-graph-cross-file-header-log-injection"
+    ]
+    assert finding["confidence"] == "MEDIUM"
+    assert path["category"] == "request-input-to-header-log-injection"
+    assert path["source"]["file"] == "app.js"
+    assert path["sink"]["file"] == "db.js"
+
+
+
+
 def test_javascript_graph_taint_follows_request_input_to_cross_file_dynamic_sql(tmp_path):
     repo = _js_repo(
         tmp_path, ".js",

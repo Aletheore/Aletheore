@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast as python_ast
 import re
 from pathlib import Path
 
@@ -33,6 +34,7 @@ from aletheore.static_analysis.graph_taint_flow import (
     Binding, ClassModel, Flow, LanguageAdapter, Step, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx,
 )
 from aletheore.static_analysis.graph_taint_models import (
+    is_header_log_sanitizer,
     is_framework_handler_parameter_source,
     is_html_sanitizer,
     is_numeric_sanitizer,
@@ -48,6 +50,8 @@ from aletheore.static_analysis.source_normalization import (
 _contains_identifier = fx_contains(_contains_identifier_base)
 _JS_EXTENSIONS = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"}
 _HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "options"}
+_JS_LOG_METHODS = {"debug", "info", "warn", "error", "fatal", "trace", "log"}
+_JS_HEADER_METHODS = {"setheader", "appendheader", "header", "set", "append"}
 _JS_SQL_SINKS = _SQL_SINKS | {"$queryrawunsafe", "$executerawunsafe", "queryrawunsafe", "executerawunsafe"}
 _JS_FUNCTIONS = {
     "function_declaration", "function_expression", "generator_function",
@@ -222,6 +226,70 @@ def _js_is_html_sanitized(node, source: bytes) -> bool:
     qualified = _text(source, function).replace(" ", "").casefold()
     return is_html_sanitizer("javascript", qualified)
 
+
+def _js_arguments(call, source: bytes) -> list:
+    arguments = call.child_by_field_name("arguments")
+    return list(arguments.named_children) if arguments is not None else []
+
+
+def _js_header_log_sanitized(node, source: bytes) -> bool:
+    """Prove a complete replaceAll chain removes both CR and LF from one value."""
+    controls: set[str] = set()
+    current = node
+    while current.type == "call_expression":
+        function = current.child_by_field_name("function")
+        if function is None or function.type != "member_expression":
+            return False
+        method = function.child_by_field_name("property")
+        receiver = function.child_by_field_name("object")
+        if method is None or receiver is None or _text(source, method).casefold() != "replaceall":
+            return False
+        if not is_header_log_sanitizer("javascript", "replaceAll"):
+            return False
+        args = _js_arguments(current, source)
+        if len(args) != 2 or any(argument.type != "string" for argument in args):
+            return False
+        try:
+            control = python_ast.literal_eval(_text(source, args[0]))
+            replacement = python_ast.literal_eval(_text(source, args[1]))
+        except (RecursionError, SyntaxError, ValueError):
+            return False
+        if control not in {"\\r", "\\n", "\r", "\n"} or not isinstance(replacement, str):
+            return False
+        if "\\r" in replacement or "\\n" in replacement or "\r" in replacement or "\n" in replacement:
+            return False
+        controls.add(control)
+        current = receiver
+    return controls in ({"\\r", "\\n"}, {"\r", "\n"})
+
+
+def _js_header_log_sink(function: _Function, call, tainted: set[str]) -> str | None:
+    if call.type != "call_expression":
+        return None
+    method, receiver_node = _js_call_parts(call, function.source)
+    method = method.casefold()
+    receiver = _text(function.source, receiver_node).replace(" ", "").casefold()
+    args = _js_arguments(call, function.source)
+    if method in _JS_LOG_METHODS and re.search(r"(?:^|\\.)(?:log|logger|logging)$", receiver):
+        return "log" if any(
+            not _js_header_log_sanitized(value, function.source)
+            and (_js_is_source(value, function.source) or _contains_identifier(value, function.source, tainted))
+            for value in args
+        ) else None
+    header_receiver = receiver.endswith(".headers") or receiver in {"res", "response", "reply", "c", "ctx", "context"}
+    if method not in _JS_HEADER_METHODS or not args or not header_receiver:
+        return None
+    if method in {"setheader", "appendheader"} and not receiver.endswith(".headers") and receiver not in {"res", "response", "reply"}:
+        return None
+    if method in {"set", "append"} and not receiver.endswith(".headers") and receiver not in {"res", "reply"}:
+        return None
+    if method == "header" and not receiver.endswith(".headers") and receiver not in {"res", "response", "reply", "c", "ctx", "context"}:
+        return None
+    value = args[-1]
+    return "header" if (
+        not _js_header_log_sanitized(value, function.source)
+        and (_js_is_source(value, function.source) or _contains_identifier(value, function.source, tainted))
+    ) else None
 
 def _js_flows(fx, node, source: bytes, names: set[str]) -> bool:
     if fx is None:
@@ -802,12 +870,13 @@ def find_javascript_graph_sql_candidates(
                         path_flow = is_call and _js_path_traversal_sink(current, sink, path_tainted)
                     with use_fx(fx["html"]):
                         xss_flow = _js_xss_sink(current, sink, html_tainted)
+                    header_log_flow = _js_header_log_sink(current, sink, tainted)
                     structured_names = _js_structured_names_at(
                         current, set(structured_seeds), sink.start_byte, fx["structured"],
                     )
                     with use_fx(fx["structured"]):
                         nosql_flow = is_call and _js_nosql_sink(current, sink, structured_names)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow and not nosql_flow:
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow and not nosql_flow and not header_log_flow:
                         continue
                     sink_line = sink.start_point[0] + 1
                     rule_id = (
@@ -818,7 +887,8 @@ def find_javascript_graph_sql_candidates(
                         if xss_flow else "javascript-graph-cross-file-open-redirect"
                         if redirect_flow else "javascript-graph-cross-file-template-injection"
                         if template_flow else "javascript-graph-cross-file-nosql-injection"
-                        if nosql_flow else "javascript-graph-cross-file-sql-injection"
+                        if nosql_flow else "javascript-graph-cross-file-header-log-injection"
+                        if header_log_flow else "javascript-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, sink_line, root.path, source_line, rule_id)
                     if identity in seen:
@@ -835,10 +905,11 @@ def find_javascript_graph_sql_candidates(
                             if xss_flow else "Request input may reach a redirect destination through a resolved cross-file call path"
                             if redirect_flow else "Request input may reach dynamic template source through a resolved cross-file call path"
                             if template_flow else "Client-controlled JSON structure may reach a document database query through a resolved cross-file call path"
-                            if nosql_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                            if nosql_flow else "Request input may reach a response header or logger through a resolved cross-file call path"
+                            if header_log_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-943" if nosql_flow else "CWE-89"], "confidence": "LOW", "hint": True,
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-943" if nosql_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"], "confidence": "LOW", "hint": True,
                         "evidence_type": "internal_graph_taint_candidate", "request_input_flow": True,
                         "path": current.path, "line": sink_line,
                         "message": (
@@ -849,7 +920,9 @@ def find_javascript_graph_sql_candidates(
                             if xss_flow else "Request-derived JavaScript/TypeScript input reaches a redirect destination through Aletheore's resolved cross-file call graph; accept only local paths or validate against an explicit origin allowlist."
                             if redirect_flow else "Request-derived JavaScript/TypeScript input reaches dynamic template source through Aletheore's resolved cross-file call graph; keep the template static and pass input as escaped context data."
                             if template_flow else "Client-controlled JSON structure reaches a document database query through Aletheore's resolved cross-file call graph; build query operators server-side and validate scalar values."
-                            if nosql_flow else "Request-derived JavaScript/TypeScript input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters."
+                            if nosql_flow else "Request-derived JavaScript/TypeScript input reaches a response header through Aletheore's resolved cross-file call graph; remove CR and LF before writing the header."
+                            if header_log_flow == "header" else "Request-derived JavaScript/TypeScript input reaches a logger through Aletheore's resolved cross-file call graph; remove CR and LF before logging and prefer structured fields."
+                            if header_log_flow else "Request-derived JavaScript/TypeScript input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters."
                         ),
                         "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(path),
                     })
