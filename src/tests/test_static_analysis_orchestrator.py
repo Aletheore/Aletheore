@@ -1326,3 +1326,20 @@ except ValueError:
     assert "parse_recursion" in result["tools_run"]
     assert finding["tool"] == "aletheore_parse_recursion"
     assert finding["line"] == 3
+
+
+def test_native_file_read_and_semgrep_same_rule_merge_with_native_primary():
+    native = {
+        "tool": "aletheore_file_read_in_loop", "rule_id": "python-file-read-in-loop",
+        "path": "worker.py", "line": 9, "category": "performance", "confidence": "LOW",
+    }
+    semgrep = {
+        "tool": "semgrep", "rule_id": "python-file-read-in-loop",
+        "path": "worker.py", "line": 9, "category": "performance", "confidence": "LOW",
+    }
+
+    for candidates in ([semgrep, native], [native, semgrep]):
+        finding, = _deduplicate_graph_candidates(candidates)
+
+        assert finding["tool"] == "aletheore_file_read_in_loop"
+        assert finding["corroborating_evidence"][0]["tool"] == "semgrep"
