@@ -5247,3 +5247,12 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 - Added a >2 MiB symbol-source regression with the complete function after the
   old cutoff. The query suite passed (**74 passed**); Ruff and
   `git diff --check` passed.
+
+### Remove OpenAPI source byte budgets (2026-12-23)
+
+- OpenAPI specs, client/response shape sources, and route handler extraction
+  used 1 MB, 512 KB, and 128 KB byte caps. Removed those caps while keeping
+  spec/client file counts and YAML structure budgets.
+- Added regressions for a >1 MB OpenAPI spec and a handler after the former
+  handler limit. The OpenAPI contract suite passed (**24 passed**); Ruff and
+  `git diff --check` passed.

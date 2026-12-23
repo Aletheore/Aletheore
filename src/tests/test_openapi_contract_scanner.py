@@ -504,3 +504,22 @@ def test_openapi_request_and_response_shapes_compare_client_with_mapped_handler(
     assert "api-client-field-not-read-by-handler" in rules
     assert "api-client-omits-handler-read-field" in rules
     assert "api-client-reads-field-not-returned-by-handler" in rules
+
+
+def test_openapi_spec_is_scanned_past_one_megabyte(tmp_path):
+    (tmp_path / "openapi.json").write_text(
+        '{"openapi":"3.0.0","padding":"' + ("x" * 1_000_001)
+        + '","paths":{"/health":{"get":{"responses":{}}}}}',
+        encoding="utf-8",
+    )
+    result = check_openapi_contracts(tmp_path, [_endpoint("/health", "GET", "routes.py")])
+    assert result["findings"] == []
+    assert result["tools_skipped"] == []
+
+
+def test_handler_body_extraction_reads_past_old_byte_limit():
+    from aletheore.static_analysis.openapi_contract_scanner import _handler_body
+
+    text = "#" + ("x" * 600_000) + '\ndef create(request):\n    return {"accepted": request.json()["accepted"]}\n'
+    body = _handler_body("python", text, "create")
+    assert body is not None and 'request.json()["accepted"]' in body
