@@ -24,7 +24,7 @@ _ALWAYS = {
     "csharp": re.compile(r"\??\.(?:Invoke|DynamicInvoke|InvokeMember)$"),
     "go": re.compile(r"\.MethodByName\s*\(.*\)\s*\.Call$|\breflect\.\w+\s*\(.*\)\s*\.Call$"),
     "php": re.compile(r"^\\?(?:eval|call_user_func(?:_array)?)$|^\$\w+$|(?:->|::)\s*\{?\s*\$\w+\s*\}?$|^new \$"),
-    "ruby": re.compile(r"^(?:Kernel\.)?eval$|\]\s*&?\.call$"),
+    "ruby": re.compile(r"^(?:Kernel\.)?eval$|\]\s*&?\.call$|&?\.$"),           # `cb.(1)`
     "swift": re.compile(r"^NS(?:SelectorFromString|ClassFromString)$"),
     "c": re.compile(r"(?:->|\.)\s*\w+$"),                    # a function pointer kept in a struct
 }

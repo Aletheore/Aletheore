@@ -17,6 +17,9 @@ from .model import Call, ErrorFact, FileFacts, FunctionFacts
 _LAST = re.compile(r"[A-Za-z_$][\w$]*$")
 
 
+_KEPT = re.compile(r"(?:self|this)\??\.([A-Za-z_$][\w$]*)")       # `self.on_done(x)` calls what was stored there
+
+
 def _last(name: str) -> str:
     m = _LAST.search(name.rstrip("!"))        # a Rust macro is defined under its bare name
     return m.group() if m else name
@@ -61,6 +64,7 @@ def attach_callees(files: list[FileFacts], graph: CallGraph) -> list[FileFacts]:
     out: list[FileFacts] = []
     for f in files:
         fns: list[FunctionFacts] = []
+        stored = {m.group(1) for fn in f.functions for a in fn.fields if a.mode == "write" and (m := _KEPT.fullmatch(a.target))}
         for fn in f.functions:
             calls: list[Call] = []
             unresolved = False
@@ -69,7 +73,7 @@ def attach_callees(files: list[FileFacts], graph: CallGraph) -> list[FileFacts]:
                 if cands:
                     e = sorted(cands, key=lambda x: (x.confidence != "resolved", x.callee_file, x.callee))[0]
                     calls.append(replace(c, resolved_file=e.callee_file, resolved_name=e.callee, confidence=e.confidence))
-                elif _last(c.callee_text) in defined:
+                elif _last(c.callee_text) in defined or (c.made_by and _last(c.made_by) in defined) or ((kept := _KEPT.fullmatch(c.callee_text)) and kept.group(1) in stored):
                     calls.append(replace(c, resolved_file=None, resolved_name=None, confidence="unresolved"))
                     unresolved = True
                 else:

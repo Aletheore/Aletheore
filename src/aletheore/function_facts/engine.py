@@ -18,6 +18,7 @@ from .errors import DISCARDED, error_nodes, errors_of, raised
 from .forms import COMMENTS, Forms
 from .implicit import implicit_returns
 from .model import MODULE, Call, Condition, ErrorFact, FieldAccess, FileFacts, FunctionFacts, Guard, Raise, Ret, Setting
+from .passed_in import DYNAMIC, held_by
 from .redact import redact_args, redact_made, redact_text
 from .settings import SETTING_NODES, collect_settings, credential_made, sets_something
 from .spec import LanguageSpec
@@ -444,7 +445,10 @@ def _record(node: Node, spec: LanguageSpec, src: bytes, coll: _Collector) -> Non
             tail = _NAME_TAIL.search(callee_text.rstrip("!"))
             col = end[1] - len(tail.group()) if tail else end[1]
             context, when = call_context(node, spec, src, coll.node, coll.shared, coll.forms)
-            coll.calls.append(((end[0], end[1]), Call(end[0] + 1, callee_shown, args_text, col=col, when=when, sha=sha, context=context, mode=call_mode(node, spec, src))))
+            held = held_by(node, callee_text, spec, src, coll.shared)
+            coll.dynamic = coll.dynamic or held == DYNAMIC
+            coll.calls.append(((end[0], end[1]), Call(end[0] + 1, callee_shown, args_text, col=col, when=when, sha=sha, context=context, mode=call_mode(node, spec, src),
+                                                      made_by=held if held != DYNAMIC else "")))
     elif kind in spec.assign_nodes:
         left = spec.assign_left(node) if spec.assign_left is not None else node.child_by_field_name("left")
         target = _field_target(left, spec, src) if left is not None else None

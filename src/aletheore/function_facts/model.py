@@ -30,6 +30,7 @@ class Call:
     sha: str = ""                   # as on Context, over the callee and the arguments. A call that the callee is reached through has its own
     context: tuple[Context, ...] = ()   # everything around the call, outermost first
     mode: str = ""                  # "awaited" | "spawned" | "deferred" | "detached" (async, and nobody waits for it)
+    made_by: str = ""               # the callee whose result is called, when the call is through a name that holds it: `h = make(); h()`
 
 
 @dataclass(frozen=True)
@@ -172,7 +173,7 @@ def gaps(fn: FunctionFacts) -> tuple[str, ...]:
     return tuple(sorted(set(fn.flags) & FLAGS))
 
 
-_AS_WRITTEN = frozenset(("line", "col", "action_line", "text", "normal", "callee_text", "args_text", "when", "condition", "action", "exc_type", "message", "target", "key", "value", "type", "to"))
+_AS_WRITTEN = frozenset(("made_by", "line", "col", "action_line", "text", "normal", "callee_text", "args_text", "when", "condition", "action", "exc_type", "message", "target", "key", "value", "type", "to"))
 
 
 def compared(fn: FunctionFacts) -> dict[str, tuple]:

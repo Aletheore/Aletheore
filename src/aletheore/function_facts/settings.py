@@ -102,10 +102,15 @@ def _each(node: Node) -> list[Node]:
 
 def _written(node: Node, src: bytes) -> Iterator[tuple[tuple[str, str, str], Node | None, str]]:
     """((target, key, form), value, operator) for each place an assignment, update or declaration writes."""
+    for left, value, op in _sides(node, src):
+        yield _place(left, src), value, op
+
+
+def _sides(node: Node, src: bytes) -> Iterator[tuple[Node, Node | None, str]]:
     if node.type in _UPDATE:
         op = next((c.type for c in node.children if c.type in ("++", "--")), None)
         if op and node.named_children:
-            yield _place(node.named_children[0], src), None, op
+            yield node.named_children[0], None, op
         return
     if node.type in _ASSIGN:
         left, right = _field(node, "left", "target"), _field(node, "right", "result", "value")
@@ -126,7 +131,17 @@ def _written(node: Node, src: bytes) -> Iterator[tuple[tuple[str, str, str], Nod
         return
     lefts, rights = _each(left), _each(right)
     for i, part in enumerate(lefts):
-        yield _place(part, src), rights[i] if len(rights) == len(lefts) else right, "" if op in ("=", ":=") else op
+        yield part, rights[i] if len(rights) == len(lefts) else right, "" if op in ("=", ":=") else op
+
+
+DECLARES = _ASSIGN | _DECLARE
+
+
+def sides(node: Node, src: bytes) -> Iterator[tuple[Node, Node]]:
+    """(what is written, value) for each part of an assignment or declaration."""
+    for left, right, _op in _sides(node, src):
+        if right is not None:
+            yield left, right
 
 
 def _pairs(node: Node, src: bytes) -> Iterator[tuple[str, Node]]:
