@@ -27,6 +27,7 @@
     "usleep",
     "shutil",
     "extractall",
+    "nonblank",
     "cxxopts",
     "kotlinpoet",
     "nameof",
