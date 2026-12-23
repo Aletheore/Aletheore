@@ -277,6 +277,25 @@ def _js_html_tainted_names_at(
 
 
 def _js_xss_sink(function: _Function, call, tainted: set[str]) -> bool:
+    if call.type == "jsx_attribute":
+        children = call.named_children
+        if not children or _text(function.source, children[0]).casefold() != "dangerouslysetinnerhtml":
+            return False
+        value = next((child for child in children[1:] if child.type == "jsx_expression"), None)
+        body = value.named_children[0] if value is not None and value.named_children else value
+        if body is not None and body.type == "object":
+            body = next(
+                (
+                    pair.child_by_field_name("value")
+                    for pair in _walk(body)
+                    if pair.type == "pair"
+                    and _text(function.source, pair.child_by_field_name("key")).strip("'\" ").casefold() == "__html"
+                ),
+                body,
+            )
+        return body is not None and not _js_is_html_sanitized(body, function.source) and (
+            _js_is_source(body, function.source) or _contains_identifier(body, function.source, tainted)
+        )
     if call.type == "assignment_expression":
         left = call.child_by_field_name("left")
         body = call.child_by_field_name("right")
@@ -748,7 +767,16 @@ def find_javascript_graph_sql_candidates(
             states_seen.add(state)
             cross_file = flow_source_file != root.path or current.path != root.path or any(item["file"] != root.path for item in path)
             if cross_file:
-                sink_nodes = [*current.calls, *(item for item in current.assignments if item.type == "assignment_expression")]
+                sink_nodes = [
+                    *current.calls,
+                    *(item for item in current.assignments if item.type == "assignment_expression"),
+                    *(
+                        item for item in _walk(current.node)
+                        if item.type == "jsx_attribute"
+                        and item.named_children
+                        and _text(current.source, item.named_children[0]).casefold() == "dangerouslysetinnerhtml"
+                    ),
+                ]
                 for sink in sink_nodes:
                     is_call = sink.type == "call_expression"
                     tainted = _js_tainted_names_at(current, set(seeds), sink.start_byte, fx["general"])

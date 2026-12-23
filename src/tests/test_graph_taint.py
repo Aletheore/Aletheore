@@ -993,6 +993,44 @@ def test_javascript_graph_keeps_sanitized_cross_file_dom_sink_quiet(tmp_path):
     assert findings == []
 
 
+def test_typescript_graph_follows_request_input_to_cross_file_react_jsx_html_sink(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".tsx",
+        'import { render } from "./db";\nfunction handler(req) { render(req.query.name); }\n',
+        'export function render(value) { return <div dangerouslySetInnerHTML={{ __html: value }} />; }\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo,
+        build_call_graph(repo, ["javascript"]),
+        [{"file": "app.tsx", "handler": "handler", "path": "/hello"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "javascript-graph-cross-file-reflected-xss"
+    assert finding["cwe"] == ["CWE-79"]
+    assert finding["path"] == "db.tsx"
+
+
+def test_typescript_graph_keeps_sanitized_react_jsx_html_sink_quiet(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".tsx",
+        'import { render } from "./db";\nimport DOMPurify from "dompurify";\n'
+        'function handler(req) { render(DOMPurify.sanitize(req.query.name)); }\n',
+        'export function render(value) { return <div dangerouslySetInnerHTML={{ __html: value }} />; }\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo,
+        build_call_graph(repo, ["javascript"]),
+        [{"file": "app.tsx", "handler": "handler", "path": "/hello"}],
+    )
+
+    assert skipped == []
+    assert findings == []
+
+
 def test_javascript_html_sanitizer_does_not_hide_a_separate_sql_flow(tmp_path):
     repo = _js_repo(
         tmp_path, ".js",
