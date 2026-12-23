@@ -5,7 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
-- Added: The DAST scanner reports weak script Content-Security-Policy directives, including ineffective script restrictions, unsafe-eval, unsafe-inline, and wildcard or scheme-wide script sources. It respects first-directive-wins parsing, nonce/hash behavior, and multiple enforcing policy headers.
+- Added: The DAST scanner reports weak script Content-Security-Policy directives, including ineffective script restrictions, unsafe-eval, unsafe-inline, and wildcard or scheme-wide script sources. It respects first-directive-wins parsing, nonce/hash behavior, and multiple enforcing policy headers. Rendered crawling now follows redirects hop by hop within the configured origin/path scope, caps redirect chains, and skips/report GET links that look state-changing.
 
 - Added: a static analysis rule for PHP request data from superglobals (`$_GET`, `$_POST`, `$_REQUEST`, `$_COOKIE`) flowing into `mysqli_query`, `mysql_query`, or PDO `query`/`exec` SQL calls (`php-sql-user-input`).
 
