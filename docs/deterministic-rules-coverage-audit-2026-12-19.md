@@ -5209,3 +5209,15 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 - Added a >2 MiB standalone GraphQL client document with its operation after
   the old cutoff. The API protocol client suite passed (**44 passed**); Ruff
   and `git diff --check` passed.
+
+### Remove cross-file HTTP client source byte budgets (2026-12-23)
+
+- HTTP client route mapping, URL constants, and imported wrapper analysis used
+  2 MiB limits across supported languages. Removed those byte checks while
+  retaining endpoint, call, path traversal, and graph-depth/output limits.
+- Added large Python and Ruby source regressions with client calls and module
+  declarations after the old cutoff. The complete HTTP client test module
+  passed (**271 passed**). Ruff reports 23 pre-existing F841/E701/F601 issues
+  in this large module; comparing the untouched branch version produces the
+  same findings. Ruff with those baseline categories excluded and
+  `git diff --check` passed.
