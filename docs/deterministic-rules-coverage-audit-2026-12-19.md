@@ -5360,3 +5360,12 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   and 64 MB from npm package JSON. Removed both ceilings and added a Python
   manifest regression with a pin after 2 MB. The vulnerability suite passed
   (**135 passed**); Ruff and `git diff --check` passed.
+
+### Collapse duplicate Semgrep findings at one sink (2026-12-23)
+
+- Exact path, line, and CWE matches from two Semgrep rules previously remained
+  separate findings even when both referred to one sink. Same-engine Semgrep
+  duplicates now retain the first row, list the second rule in
+  `also_matched_by`, and preserve its evidence. Distinct CWEs, locations,
+  tools, and graph candidates remain independent. The orchestrator suite
+  passed (**42 passed**); Ruff and `git diff --check` passed.

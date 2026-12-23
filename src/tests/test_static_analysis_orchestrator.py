@@ -103,6 +103,23 @@ def test_two_candidates_from_one_graph_engine_on_one_sink_stay_separate():
     assert len(_deduplicate_graph_candidates([graph, other])) == 2
 
 
+def test_duplicate_semgrep_rules_on_same_sink_and_cwe_merge_with_both_rule_ids():
+    first = {
+        "tool": "semgrep", "rule_id": "custom-python-sql", "path": "db.py", "line": 22,
+        "category": "security", "cwe": ["CWE-89"], "message": "SQL input reaches execute",
+    }
+    second = {
+        **first, "rule_id": "registry.python.lang.security.sql-injection",
+        "message": "Potential SQL injection",
+    }
+
+    finding, = _deduplicate_graph_candidates([first, second])
+
+    assert finding["rule_id"] == first["rule_id"]
+    assert finding["also_matched_by"] == [second["rule_id"]]
+    assert finding["corroborating_evidence"][0]["rule_id"] == second["rule_id"]
+
+
 def test_cross_engine_dedup_keeps_distinct_locations_and_cwes():
     base = {
         "tool": "semgrep", "rule_id": "sql-rule", "path": "app.py", "line": 18,

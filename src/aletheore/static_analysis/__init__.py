@@ -207,11 +207,9 @@ def _add_content_fingerprints(findings: list[dict], repo_path: Path) -> list[dic
 def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
     """Merge graph candidates into same-sink, same-CWE scanner findings.
 
-    The exact sink line and a shared CWE are required. Keep the rule-engine
-    finding as the primary row and retain Joern or Aletheore graph paths as
-    corroborating evidence. When only graph engines reach a sink, the first
-    one stays primary and the other engine's path is kept as corroboration;
-    other cross-tool or same-line findings remain independent.
+    The exact sink line and a shared CWE are required. Same-sink Semgrep rules
+    and graph candidates corroborate one primary row; unrelated engines and
+    graph candidates from the same engine remain independent.
     """
     merged: list[dict] = []
     index_by_sink: dict[tuple[str, int, str], list[int]] = {}
@@ -250,10 +248,16 @@ def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
                 key = (path, line, cwe)
                 for previous_index in index_by_sink.get(key, ()):
                     previous = merged[previous_index]
-                    # A rule finding and a graph candidate on one sink are one finding; so are two graph engines
-                    # (Joern and Aletheore's own graph) reaching the same sink. Two rules stay separate rows.
+                    # Merge duplicate rule IDs only within the same rule engine; retain other cross-engine and
+                    # same-engine graph candidates as separate rows.
                     previous_graph = is_graph_candidate(previous)
-                    if previous_graph != graph_candidate or (
+                    same_semgrep_sink = (
+                        not previous_graph
+                        and not graph_candidate
+                        and previous.get("tool") == "semgrep"
+                        and finding.get("tool") == "semgrep"
+                    )
+                    if same_semgrep_sink or previous_graph != graph_candidate or (
                         graph_candidate and previous_graph and previous.get("tool") != finding.get("tool")
                     ):
                         duplicate_index = previous_index
@@ -272,9 +276,15 @@ def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
             continue
 
         existing = merged[duplicate_index]
-        candidate = finding if graph_candidate else existing
-        primary = existing if graph_candidate else finding
-        if not graph_candidate:
+        same_semgrep_sink = (
+            not graph_candidate
+            and not is_graph_candidate(existing)
+            and existing.get("tool") == "semgrep"
+            and finding.get("tool") == "semgrep"
+        )
+        candidate = finding if graph_candidate or same_semgrep_sink else existing
+        primary = existing if graph_candidate or same_semgrep_sink else finding
+        if not graph_candidate and not same_semgrep_sink:
             merged[duplicate_index] = primary
         rule_ids = {str(primary.get("rule_id"))} if primary.get("rule_id") else set()
         previous_rule_ids = primary.get("also_matched_by", [])
