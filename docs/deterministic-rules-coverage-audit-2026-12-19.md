@@ -5137,3 +5137,12 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 - Added a direct reader regression above 2 MiB with a sentinel at end of file.
   The dead-code suite passed (**113 passed**); Ruff and `git diff --check`
   passed.
+
+### Remove schema migration byte budgets (2026-12-23)
+
+- Schema dialect config and migration replay used 2 MiB read limits. Removed
+  those source-document limits while keeping per-statement output summaries
+  bounded.
+- Added a >2 MiB SQL migration with a table declaration after the old cutoff.
+  The schema-map suite passed (**63 passed**); Ruff and `git diff --check`
+  passed.
