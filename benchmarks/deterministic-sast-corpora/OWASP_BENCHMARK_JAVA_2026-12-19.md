@@ -631,3 +631,32 @@ case-level score JSON SHA-256 is
 `e618782963d0f964007a9f478d328548ff75a712182893715961bfe81fc2283e`. This is
 still a retuning of the same inspected planted corpus, not held-out precision
 evidence or rule-promotion proof.
+
+## Java XSS graph and collection-model replay — PR head `4b0815509` (2026-12-23)
+
+The replay uses the same pinned BenchmarkJava checkout
+`86d670ff5ef683a73ba81926c7ba69412e77d364` and Benchmark 1.2 labels
+(SHA-256 `1809f6a690c6cf7dd6685df6ebe2eef8fe3ca93d19a7ca0ce45987ca4f5d78e1`).
+The Semgrep XSS payload contains 844 results with zero scan errors. Aletheore's
+Java call-graph pass produced 31 sink-deduplicated candidates before removing
+hits already present in Semgrep. The production Java constant-branch filter
+then applied the proven map/list and local-alias proofs. No BenchmarkJava code
+was built or executed.
+
+| CWE-79 case-level outcome | Combined Semgrep and graph |
+| --- | ---: |
+| True positives | 246 |
+| False positives | 9 |
+| False negatives | 0 |
+| True negatives | 200 |
+| Precision | 96.47% |
+| Recall | 100.0% |
+| Specificity | 95.69% |
+| F1 | 98.20% |
+
+The input Semgrep JSON SHA-256 is
+`d2ae262c16038b14f73a9db7debed1d3e069db011d08e775344b55330ca1ed52`; the
+combined and filtered JSON SHA-256 is
+`e0f01dce00219cea3ac3891ba1268fb1d9290926ee1b5f8b1f821640b54f0fe7`. The
+result is case-level development evidence from this planted corpus. It is not
+held-out repository precision evidence or a rule-promotion result.
