@@ -196,6 +196,21 @@ test('a CLI that prints prose for --json is told to update, naming the flag', as
   );
 });
 
+test('a CLI missing a subcommand is told to update, naming the command', async (t) => {
+  const repo = tempRepo(t);
+  const cli = {
+    command: process.execPath,
+    args: ['-e', "console.error('Usage: aletheore [OPTIONS] COMMAND\\nError: No such command \\x27facts\\x27.'); process.exit(2);"],
+  };
+  await assert.rejects(
+    runJson<unknown>(cli, ['facts', 'a.py', '--json'], { cwd: repo }),
+    (error: unknown) =>
+      error instanceof AletheoreCliError
+      && /does not have the `facts` command/.test(error.message)
+      && /update aletheore/i.test(error.message),
+  );
+});
+
 /**
  * The rule this PR is about: a cloned repository controls both its settings and
  * its `.venv`, so in a workspace the user has not trusted nothing is resolved —

@@ -41,6 +41,10 @@
         "title": "Aletheore: Show Tests for This File"
       },
       {
+        "command": "aletheore.showFacts",
+        "title": "Aletheore: Show Function Facts for This File"
+      },
+      {
         "command": "aletheore.showCallers",
         "title": "Aletheore: Show Callers of Symbol Under Cursor"
       },

@@ -108,6 +108,14 @@ export function runJson<T>(executable: Executable, args: string[], options: RunO
     child.on('close', (code) => {
       clearTimeout(timer);
       if (code !== 0) {
+        if (/no such command\b/i.test(stderr)) {
+          reject(
+            new AletheoreCliError(
+              `aletheore does not have the \`${args[0]}\` command — update Aletheore (pip install -U aletheore).`,
+            ),
+          );
+          return;
+        }
         const detail = firstLine(stderr) || `exit code ${code}`;
         reject(new AletheoreCliError(detail));
         return;
