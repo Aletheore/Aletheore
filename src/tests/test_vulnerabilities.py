@@ -598,6 +598,28 @@ def test_parse_gemfile_lock_pins_reads_gem_specs_only(tmp_path):
     assert not any(p[0] == "mini_portile2" for p in pins)
 
 
+def test_parse_gemfile_lock_pins_drops_the_platform_of_a_precompiled_gem(tmp_path):
+    from aletheore.vulnerabilities import _parse_gemfile_lock_pins
+
+    (tmp_path / "Gemfile.lock").write_text(
+        "GEM\n"
+        "  remote: https://rubygems.org/\n"
+        "  specs:\n"
+        "    nokogiri (1.15.4-arm64-darwin)\n"
+        "      racc (~> 1.4)\n"
+        "    nokogiri (1.15.4-x86_64-linux)\n"
+        "      racc (~> 1.4)\n"
+        "    racc (1.7.1)\n"
+        "    rails (7.1.0.rc1)\n"
+    )
+
+    assert _parse_gemfile_lock_pins(tmp_path) == [
+        ("nokogiri", "1.15.4", "RubyGems"),
+        ("racc", "1.7.1", "RubyGems"),
+        ("rails", "7.1.0.rc1", "RubyGems"),
+    ]
+
+
 def test_parse_gemfile_lock_pins_empty_when_no_gemfile_lock(tmp_path):
     from aletheore.vulnerabilities import _parse_gemfile_lock_pins
 
