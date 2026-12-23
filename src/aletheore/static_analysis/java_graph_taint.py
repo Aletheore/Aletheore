@@ -27,6 +27,14 @@ from .java_constant_branch import (
 
 _JAVA_WRITER_METHODS = {"print", "println", "write", "append", "printf", "format"}
 _JAVA_HTML_SANITIZERS = {"forHtml", "htmlEscape", "escapeHtml", "escapeHtml4", "encodeForHTML"}
+# List methods whose last argument is the item that goes into the list.
+_LIST_ITEM_METHODS = {"add", "set", "addAll", "addFirst", "addLast", "offer", "offerFirst", "offerLast", "push"}
+# List methods that change a list without putting a new item in it.
+_LIST_NON_INSERTING_METHODS = {
+    "clear", "remove", "removeAll", "removeIf", "retainAll", "sort", "ensureCapacity", "trimToSize",
+    "removeFirst", "removeLast", "poll", "pollFirst", "pollLast", "pop", "reversed", "lastIndexOf",
+    "containsAll", "iterator", "listIterator", "stream", "forEach", "toArray", "subList", "equals", "hashCode",
+}
 
 
 def java_graph_xss_findings(repo_path: Path) -> list[dict]:
@@ -270,6 +278,13 @@ def java_graph_xss_findings(repo_path: Path) -> list[dict]:
         # from it are tainted if a tainted item ever went in, unknown if not.
         unmodelled: set[str] = set()
         ever_tainted: set[str] = set()
+        # Names that point at the same list object, so a tainted item put in
+        # through one name shows through every other.
+        aliases: dict[str, set[str]] = {name: {name} for name in list_names}
+
+        def mark_tainted(name: str, aliases: dict[str, set[str]] = aliases, ever_tainted: set[str] = ever_tainted) -> None:
+            ever_tainted.update(aliases.get(name, {name}))
+
         writers = writer_names(method, source)
 
         def list_reads(
@@ -360,8 +375,16 @@ def java_graph_xss_findings(repo_path: Path) -> list[dict]:
                     continue
                 if receiver not in list_values or method_name in {"get", "size", "isEmpty", "contains", "indexOf"}:
                     continue
-                if any(expression_status(arg) == "tainted" for arg in args):
-                    ever_tainted.add(receiver)
+                # Only the item that goes in can taint the list, never an
+                # index, a predicate or a comparator.
+                if method_name in _LIST_ITEM_METHODS:
+                    item_args = args[-1:]
+                elif method_name in _LIST_NON_INSERTING_METHODS:
+                    item_args = []
+                else:
+                    item_args = args
+                if any(expression_status(arg) == "tainted" for arg in item_args):
+                    mark_tainted(receiver)
                 if receiver in unmodelled:
                     continue
                 conditional = any(parent.type in {
@@ -409,13 +432,31 @@ def java_graph_xss_findings(repo_path: Path) -> list[dict]:
                     right.child_by_field_name("arguments") is not None
                     and _children(right.child_by_field_name("arguments"))
                 ):
+                    aliases[left].discard(left)
+                    aliases[left] = {left}
                     list_values[left] = []
                     unmodelled.discard(left)
                     ever_tainted.discard(left)
+                elif right.type == "identifier" and _identifier(right) in list_values:
+                    # Both names now point at one list object. After a
+                    # conditional alias either object may be the one read, so
+                    # the old contents of the left name still count.
+                    was_tainted = conditional and left in ever_tainted
+                    aliases[left].discard(left)
+                    shared = aliases[_identifier(right)]
+                    shared.add(left)
+                    aliases[left] = shared
+                    unmodelled.update(shared)
+                    if was_tainted or shared & ever_tainted:
+                        ever_tainted.update(shared)
                 else:
                     unmodelled.add(left)
                     if expression_status(right) == "tainted":
-                        ever_tainted.add(left)
+                        mark_tainted(left)
+                continue
+            if right.type == "identifier" and _identifier(right) in list_values and _identifier(right) in ever_tainted:
+                # A plain copy of a list that holds a tainted item.
+                tainted.add(left)
                 continue
             status = expression_status(right)
             if status == "tainted":

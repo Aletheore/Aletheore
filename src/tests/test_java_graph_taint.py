@@ -326,3 +326,47 @@ def test_java_graph_checks_list_read_passed_straight_to_the_writer(tmp_path):
     )
 
     assert _lines(tmp_path) == [9]
+
+
+def test_java_graph_ignores_tainted_index_into_a_safe_list(tmp_path):
+    _handler_with(
+        tmp_path,
+        '  String value = new RequestValue(request).read("q");\n'
+        "  int index = value.length();\n"
+        f"  {_LIST} values = new java.util.ArrayList<>();\n"
+        '  values.add("a"); values.add("b");\n'
+        '  values.add(index, "c");\n'
+        "  values.remove(index);\n"
+        "  String output = values.get(0);\n"
+        "  response.getWriter().println(output);\n",
+    )
+
+    assert _lines(tmp_path) == []
+
+
+def test_java_graph_follows_taint_through_a_list_alias(tmp_path):
+    _handler_with(
+        tmp_path,
+        '  String value = new RequestValue(request).read("q");\n'
+        f"  {_LIST} first = new java.util.ArrayList<>();\n"
+        "  first.add(value);\n"
+        f"  {_LIST} second = new java.util.ArrayList<>();\n"
+        "  second = first;\n"
+        "  response.getWriter().println(second.get(0));\n",
+    )
+
+    assert _lines(tmp_path) == [11]
+
+
+def test_java_graph_follows_taint_added_after_a_list_alias(tmp_path):
+    _handler_with(
+        tmp_path,
+        '  String value = new RequestValue(request).read("q");\n'
+        f"  {_LIST} first = new java.util.ArrayList<>();\n"
+        f"  {_LIST} second = new java.util.ArrayList<>();\n"
+        "  second = first;\n"
+        "  first.add(value);\n"
+        "  response.getWriter().println(second.get(0));\n",
+    )
+
+    assert _lines(tmp_path) == [11]
