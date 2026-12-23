@@ -5404,3 +5404,22 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 - The targeted regressions passed (**3 passed**); the full graph guard facts,
   helper, and static-analysis orchestrator suites passed (**486 passed**).
   Ruff and `git diff --check` passed.
+
+### Close PHP XML entity-expansion gaps (2026-12-23)
+
+- The PHP XML rule only caught `libxml_disable_entity_loader(false)`. It now
+  also catches `LIBXML_NOENT` and `LIBXML_DTDLOAD` supplied to SimpleXML and
+  `DOMDocument::load`/`loadXML`, including flag combinations. Fixtures cover
+  each parser API and retain quiet controls for disabled entity loading and
+  default parser options.
+- The uncapped deterministic catalog fixture run passed (**1 passed**),
+  confirming every marked rule hit and no unmarked hit after materializing the
+  shared taint models.
+
+### Recognize PHP retry backoff calls (2026-12-23)
+
+- The retry-loop hint treated a capped PHP loop with `usleep()` as missing
+  backoff because its delay matcher only recognized `sleep()`. Added
+  `usleep()` and `time_nanosleep()` to delay recognition; the existing PHP
+  fixture verifies the delayed loop stays quiet while no-delay loops still
+  alert. The full deterministic catalog fixture run passed (**1 passed**).
