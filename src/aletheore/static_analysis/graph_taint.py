@@ -605,6 +605,18 @@ def _route_functions(
     for routes in routes_by_file.values():
         for endpoint in routes:
             path, handler = endpoint["file"], endpoint["handler"]
+            qualified_handler = endpoint.get("qualified_handler")
+            if isinstance(qualified_handler, str) and qualified_handler:
+                matches = [
+                    function
+                    for (file_path, qualified_name), values in functions.items()
+                    if file_path == path
+                    and (qualified_name == qualified_handler or qualified_name.endswith("." + qualified_handler))
+                    for function in values
+                ]
+                if len(matches) == 1:
+                    roots.append(matches[0])
+                continue
             terminal = re.split(r"[.#:\\\\]", handler)[-1]
             matches = functions_by_file_and_name.get((path, terminal), [])
             if len(matches) == 1:

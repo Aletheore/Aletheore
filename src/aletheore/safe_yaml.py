@@ -55,6 +55,15 @@ def _check_events(text: str | bytes | TextIO, loader: type[yaml.SafeLoader]) -> 
         raise YamlBudgetError("YAML parser exceeded its recursion limit") from exc
 
 
+def _validate_events(text: str | bytes | TextIO, loader: type[yaml.SafeLoader]) -> None:
+    """Validate the same full stream that the loader will parse."""
+    if not isinstance(text, (str, bytes)):
+        text.seek(0)
+    _check_events(text, loader)
+    if not isinstance(text, (str, bytes)):
+        text.seek(0)
+
+
 def _validate_expansion(root: Node | None) -> None:
     """Reject cycles and alias graphs whose expanded tree would be too large."""
     if root is None:
@@ -96,9 +105,7 @@ def _validate_expansion(root: Node | None) -> None:
 def safe_compose(source: str | bytes | TextIO, *, Loader: type[yaml.SafeLoader] = yaml.SafeLoader) -> Node | None:
     """Compose one safe YAML document while preserving source marks."""
     text = _check_source(source)
-    _check_events(text, Loader)
-    if not isinstance(text, (str, bytes)):
-        text.seek(0)
+    _validate_events(text, Loader)
     loader = Loader(text)
     try:
         root = loader.get_single_node()
@@ -137,9 +144,7 @@ def safe_load_all(
 ) -> list:
     """Load all documents eagerly after applying aggregate resource budgets."""
     text = _check_source(source)
-    _check_events(text, Loader)
-    if not isinstance(text, (str, bytes)):
-        text.seek(0)
+    _validate_events(text, Loader)
     loader = Loader(text)
     documents = []
     try:

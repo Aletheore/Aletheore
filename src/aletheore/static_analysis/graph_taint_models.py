@@ -55,7 +55,7 @@ def request_source_text(language: str, text: str, framework: str | None = None) 
                for patterns in selected for pattern in patterns)
 
 
-def is_framework_handler_parameter_source(language: str, text: str, framework: str) -> bool:
+def is_framework_handler_parameter_source(language: str, text: str, framework: str | None) -> bool:
     """Model request-bound handler parameters that carry values into the graph.
 
     FastAPI treats ordinary handler parameters as request fields unless they
@@ -63,6 +63,8 @@ def is_framework_handler_parameter_source(language: str, text: str, framework: s
     request object directly to a view. Other frameworks must use their more
     explicit source models or matched route parameter names.
     """
+    if not isinstance(framework, str) or not framework:
+        return False
     language_key = _language_key(language)
     framework_key = framework.casefold().replace("-", "_")
     if language_key == "javascript":
@@ -119,9 +121,12 @@ def is_framework_handler_parameter_source(language: str, text: str, framework: s
         return bool(re.match(r"^\s*(?:\*{0,2})?(?:request|req)\b", text))
     if framework_key not in {"fastapi", "starlette"}:
         return False
+    name_match = re.match(r"^\s*(?:\*{0,2})?([A-Za-z_$][\w$]*)\b", text)
+    if name_match and name_match.group(1) in {"self", "cls"}:
+        return False
     if re.search(r"\b(?:Depends|Security)\s*\(", text):
         return False
-    if re.search(r"\b(?:BackgroundTasks|Response|StreamingResponse|JSONResponse|RedirectResponse)\b", text):
+    if re.search(r"\b(?:BackgroundTasks|[A-Za-z_]\w*Response)\b", text):
         return False
     return True
 

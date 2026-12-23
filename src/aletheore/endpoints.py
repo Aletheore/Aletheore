@@ -5818,10 +5818,13 @@ def _extract_aspnet_attribute_routes(root: Node, source: bytes, rel_path: str) -
         class_node = _aspnet_enclosing_class(n)
         class_template, has_class_route = _aspnet_class_template(class_node, source)
         controller = ""
+        qualified_handler = handler
         if class_node is not None:
             class_name = class_node.child_by_field_name("name")
             if class_name is not None:
-                controller = source[class_name.start_byte : class_name.end_byte].decode(errors="replace").removesuffix("Controller")
+                class_name_text = source[class_name.start_byte : class_name.end_byte].decode(errors="replace")
+                controller = class_name_text.removesuffix("Controller")
+                qualified_handler = f"{class_name_text}.{handler}"
 
         verb_attrs: list[tuple[str, str | None, Node]] = []
         route_template: str | None = None
@@ -5856,6 +5859,7 @@ def _extract_aspnet_attribute_routes(root: Node, source: bytes, rel_path: str) -
                     "file": rel_path,
                     "line": attr.start_point[0] + 1,
                     "handler": handler,
+                    "qualified_handler": qualified_handler,
                     "unresolved": class_unresolved,  # the class route could not be read: the path is partial
                     "note": note,
                 }

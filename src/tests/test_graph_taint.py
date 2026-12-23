@@ -1172,6 +1172,26 @@ def test_typescript_graph_keeps_sanitized_react_jsx_html_sink_quiet(tmp_path):
     assert findings == []
 
 
+@pytest.mark.parametrize("sink", [
+    "return <div dangerouslySetInnerHTML={{ other: value }} />;",
+    "return <div dangerouslySetInnerHTML={{ wrapper: { __html: value } }} />;",
+])
+def test_typescript_graph_ignores_non_top_level_react_html_properties(tmp_path, sink):
+    repo = _js_repo(
+        tmp_path, ".tsx",
+        'import { render } from "./db";\nfunction handler(req) { render(req.query.name); }\n',
+        f"export function render(value) {{ {sink} }}\n",
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.tsx", "handler": "handler", "path": "/hello"}],
+    )
+
+    assert skipped == []
+    assert findings == []
+
+
 def test_javascript_html_sanitizer_does_not_hide_a_separate_sql_flow(tmp_path):
     repo = _js_repo(
         tmp_path, ".js",
@@ -3203,6 +3223,30 @@ def test_csharp_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     assert skipped == []
     finding, = findings
     assert finding["rule_id"] == "csharp-graph-cross-file-sql-injection"
+    assert finding["path"] == "Db.cs"
+
+
+def test_csharp_graph_taint_uses_qualified_route_handler_when_method_names_collide(tmp_path):
+    (tmp_path / "Controllers.cs").write_text(
+        'class ValuesController { public void Get(HttpRequest request) { Db.Run(request.Query["id"].ToString()); } }\n'
+        'class Helper { public void Get(HttpRequest request) { Db.Run(request.Query["other"].ToString()); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Db.cs").write_text(
+        'class Db { public static void Run(string value) { '
+        'context.Database.ExecuteSqlRaw("SELECT * FROM Items WHERE Id = " + value); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controllers.cs", "handler": "Get", "qualified_handler": "ValuesController.Get",
+          "path": "/items", "framework": "aspnet_attribute"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["flow_source"]["file"] == "Controllers.cs"
     assert finding["path"] == "Db.cs"
 
 

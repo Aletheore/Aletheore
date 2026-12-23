@@ -2,6 +2,7 @@ import pytest
 
 from aletheore.static_analysis.graph_taint_models import (
     is_html_sanitizer,
+    is_framework_handler_parameter_source,
     is_ldap_filter_sanitizer,
     is_numeric_sanitizer,
     is_path_containment_guard,
@@ -52,6 +53,23 @@ def test_fastapi_parameter_factories_are_not_generic_python_sources():
     assert request_source_text("python", "item: str = Path(...) ", "fastapi")
     assert not request_source_text("python", "item: str = Path(...) ")
     assert not request_source_text("python", 'Path("/srv/items").resolve()')
+
+
+@pytest.mark.parametrize("parameter", [
+    "self",
+    "cls",
+    "response: PlainTextResponse",
+    "response: HTMLResponse",
+    "response: FileResponse",
+    "background_tasks: BackgroundTasks",
+])
+def test_fastapi_handler_model_excludes_method_receivers_and_response_helpers(parameter):
+    assert not is_framework_handler_parameter_source("python", parameter, "fastapi")
+
+
+def test_fastapi_handler_model_keeps_request_fields_and_rejects_missing_framework_metadata():
+    assert is_framework_handler_parameter_source("python", "item_id: int", "fastapi")
+    assert not is_framework_handler_parameter_source("python", "item_id: int", None)
 
 
 def test_rust_framework_extractors_are_not_generic_rust_sources():

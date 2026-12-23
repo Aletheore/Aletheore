@@ -283,6 +283,21 @@ def _js_html_tainted_names_at(
     return names
 
 
+def _js_react_html_value(body, source: bytes):
+    """Return only a top-level React `__html` property value, or None when absent."""
+    if body is None or body.type != "object":
+        return None
+    values = []
+    for pair in body.named_children:
+        if pair.type != "pair":
+            continue
+        key = pair.child_by_field_name("key")
+        value = pair.child_by_field_name("value")
+        if key is not None and value is not None and _text(source, key).strip("'\" ").casefold() == "__html":
+            values.append(value)
+    return values[-1] if values else None
+
+
 def _js_xss_sink(function: _Function, call, tainted: set[str]) -> bool:
     if call.type == "jsx_attribute":
         children = call.named_children
@@ -291,15 +306,7 @@ def _js_xss_sink(function: _Function, call, tainted: set[str]) -> bool:
         value = next((child for child in children[1:] if child.type == "jsx_expression"), None)
         body = value.named_children[0] if value is not None and value.named_children else value
         if body is not None and body.type == "object":
-            body = next(
-                (
-                    pair.child_by_field_name("value")
-                    for pair in _walk(body)
-                    if pair.type == "pair"
-                    and _text(function.source, pair.child_by_field_name("key")).strip("'\" ").casefold() == "__html"
-                ),
-                body,
-            )
+            body = _js_react_html_value(body, function.source)
         return body is not None and not _js_is_html_sanitized(body, function.source) and (
             _js_is_source(body, function.source) or _contains_identifier(body, function.source, tainted)
         )
@@ -313,11 +320,7 @@ def _js_xss_sink(function: _Function, call, tainted: set[str]) -> bool:
         ):
             return False
         if target.endswith(".dangerouslysetinnerhtml"):
-            html_values = [
-                pair.child_by_field_name("value") for pair in _walk(body)
-                if pair.type == "pair" and _text(function.source, pair.child_by_field_name("key")).strip("'\" ").casefold() == "__html"
-            ]
-            body = next((value for value in html_values if value is not None), body)
+            body = _js_react_html_value(body, function.source)
         return not _js_is_html_sanitized(body, function.source) and (
             _js_is_source(body, function.source) or _contains_identifier(body, function.source, tainted)
         )

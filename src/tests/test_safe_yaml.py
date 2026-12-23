@@ -71,6 +71,16 @@ def test_bounded_loader_reads_seekable_stream_incrementally():
     assert 0 < stream.max_read <= 4096
 
 
+@pytest.mark.parametrize("loader", [safe_yaml.safe_load, safe_yaml.safe_load_all])
+def test_bounded_loader_validates_the_full_stream_even_when_cursor_is_at_end(monkeypatch, loader):
+    monkeypatch.setattr(safe_yaml, "MAX_YAML_ALIASES", 2)
+    stream = io.StringIO("base: &base [value]\nitems: [*base, *base, *base]\n")
+    stream.seek(0, io.SEEK_END)
+
+    with pytest.raises(safe_yaml.YamlBudgetError, match="alias limit"):
+        loader(stream)
+
+
 def test_bounded_loader_supports_files_without_reading_them_whole(tmp_path):
     path = tmp_path / "manifest.yaml"
     path.write_text("items:\n" + "".join(f"  - value-{i}\n" for i in range(1000)))

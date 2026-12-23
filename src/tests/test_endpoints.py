@@ -1708,7 +1708,8 @@ def test_extract_laravel_resource_only_and_except_as_options_or_chained():
     )
 
     entries = _extract_laravel_routes(root, source, "routes/web.php")
-    by = lambda h: {e["handler"].split("@")[1] for e in entries if e["handler"].startswith(h)}
+    def by(handler_prefix):
+        return {entry["handler"].split("@")[1] for entry in entries if entry["handler"].startswith(handler_prefix)}
 
     assert by("AC") == {"index", "show"}
     assert by("BC") == {"index", "store", "show", "update", "destroy"}
@@ -1763,6 +1764,7 @@ def test_extract_aspnet_httpget_attribute():
             "file": "UsersController.cs",
             "line": 2,
             "handler": "GetUser",
+            "qualified_handler": "UsersController.GetUser",
             "unresolved": False,
             "note": None,
         }

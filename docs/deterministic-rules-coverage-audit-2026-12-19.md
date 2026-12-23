@@ -5726,3 +5726,21 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   Semgrep-only 220 TP, 9 FP, and 26 FN after safe graph duplicates were
   removed. This is a planted benchmark signal, not a held-out repository
   precision claim.
+
+### Tighten route-source and React sink matching (2026-12-24)
+
+- Framework handler parameters with absent metadata now stay unclassified;
+  FastAPI method receivers, response types, and background-task helpers are
+  not treated as request input. Ordinary route fields remain sources.
+- React `dangerouslySetInnerHTML` follows only the top-level `__html` key.
+  Missing keys and nested lookalikes no longer create an XSS sink.
+- ASP.NET attribute routes now carry a qualified controller and handler name.
+  Native graph roots use that identity when present, avoiding collisions with
+  same-named methods in another class in the same file.
+- Added focused positive and negative regressions. C# graph taint passed
+  (**25 tests**), JavaScript/TypeScript graph taint passed (**52 tests**),
+  framework model tests passed (**73 tests**), and endpoint suites passed
+  (**163 tests**). Ruff and `git diff --check` passed.
+- YAML stream event budgets now validate from byte zero before the parser
+  rewinds and loads. A stream already positioned at EOF can no longer bypass
+  the alias-count check. The safe-YAML suite passed (**13 tests**).
