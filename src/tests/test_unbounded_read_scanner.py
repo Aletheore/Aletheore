@@ -1,0 +1,82 @@
+from pathlib import Path
+
+from aletheore.static_analysis.unbounded_read_scanner import check_unbounded_python_reads
+
+
+def test_native_unbounded_read_scanner_matches_existing_python_positive_fixtures(tmp_path):
+    fixture_dir = Path(__file__).parent / "fixtures" / "semgrep" / "unbounded-whole-file-read"
+    names = ("python.py", "python-variable-positive.py")
+    for name in names:
+        (tmp_path / name).write_bytes((fixture_dir / name).read_bytes())
+    (tmp_path / "json_reader.py").write_text("payload = json.load(open(path))\n", encoding="utf-8")
+
+    result = check_unbounded_python_reads(tmp_path)
+
+    assert result["checked"] is True
+    assert result["tools_skipped"] == []
+    assert {(item["path"], item["line"]) for item in result["findings"]} == {
+        ("python.py", 3),
+        ("python-variable-positive.py", 2),
+        ("python-variable-positive.py", 6),
+        ("python-variable-positive.py", 9),
+        ("json_reader.py", 1),
+    }
+    assert all(item["cwe"] == ["CWE-400"] for item in result["findings"])
+
+
+def test_native_unbounded_read_scanner_stays_quiet_on_bounded_controls(tmp_path):
+    fixture_dir = Path(__file__).parent / "fixtures" / "semgrep" / "unbounded-whole-file-read"
+    names = ("python-variable-control.py", "python-capped-read-control.py")
+    for name in names:
+        (tmp_path / name).write_bytes((fixture_dir / name).read_bytes())
+
+    result = check_unbounded_python_reads(tmp_path)
+
+    assert result["findings"] == []
+
+
+def test_native_unbounded_read_scanner_requires_same_path_size_guard_and_prior_rejection(tmp_path):
+    (tmp_path / "reader.py").write_text(
+        """def guarded(path, maximum):
+    size = path.stat().st_size
+    if size > maximum:
+        raise ValueError("too large")
+    return path.read_bytes()
+
+def wrong_path(path, other, maximum):
+    size = other.stat().st_size
+    if size > maximum:
+        raise ValueError("too large")
+    return path.read_bytes()
+
+def check_after_read(path, maximum):
+    data = path.read_text()
+    if path.stat().st_size > maximum:
+        raise ValueError("too large")
+    return data
+""",
+        encoding="utf-8",
+    )
+
+    result = check_unbounded_python_reads(tmp_path)
+
+    assert [(item["line"], item["rule_id"]) for item in result["findings"]] == [
+        (11, "python-repository-file-read-without-visible-size-cap"),
+        (14, "python-repository-file-read-without-visible-size-cap"),
+    ]
+
+
+def test_native_unbounded_read_scanner_distinguishes_bounded_stream_from_zero_arg_read(tmp_path):
+    (tmp_path / "stream.py").write_text(
+        """def consume(path):
+    return open(path).read(4096)
+
+def consume_all(path):
+    return open(path).read()
+""",
+        encoding="utf-8",
+    )
+
+    result = check_unbounded_python_reads(tmp_path)
+
+    assert [(item["line"], item["path"]) for item in result["findings"]] == [(5, "stream.py")]
