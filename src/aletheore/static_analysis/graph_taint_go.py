@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast as python_ast
 import re
 from dataclasses import replace
 from pathlib import Path
@@ -33,7 +34,7 @@ from aletheore.static_analysis.graph_taint_flow import (
     Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx,
 )
 from aletheore.static_analysis.graph_taint_models import (
-    is_framework_handler_parameter_source, is_html_sanitizer, is_numeric_sanitizer, is_path_sanitizer,
+    is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer, is_numeric_sanitizer, is_path_sanitizer,
     request_source_text,
 )
 
@@ -41,6 +42,7 @@ _contains_identifier = fx_contains(_contains_identifier_base)
 _GO_FUNCTIONS = {"function_declaration", "method_declaration"}
 _GO_SQL_SINKS = {"Query", "QueryContext", "QueryRow", "QueryRowContext", "Exec", "ExecContext", "Prepare", "PrepareContext", "Raw"}
 _GO_HTTP_METHODS = {"Get", "Post", "PostForm"}
+_GO_LOG_METHODS = {"debug", "info", "warn", "warning", "error", "print", "printf", "println", "fatal", "fatalf", "fatalln", "panic", "panicf", "panicln", "log", "logattrs", "infocontext", "warncontext", "errorcontext", "debugcontext"}
 _GO_STANDARD_IMPORT_ROOTS = frozenset({
     "archive", "bufio", "bytes", "cmp", "compress", "container", "context", "crypto", "database", "debug",
     "embed", "encoding", "errors", "expvar", "flag", "fmt", "go", "hash", "html", "image", "index",
@@ -396,6 +398,69 @@ def _go_edge_call(function: _Function, edge: CallEdge):
 def _go_arguments(call):
     arguments = call.child_by_field_name("arguments")
     return list(arguments.named_children) if arguments is not None else []
+
+
+def _go_string_literal(node, source: bytes) -> str | None:
+    value = _text(source, node)
+    try:
+        if value.startswith("`") and value.endswith("`"):
+            return value[1:-1]
+        parsed = python_ast.literal_eval(value)
+    except (RecursionError, SyntaxError, ValueError):
+        return None
+    return parsed if isinstance(parsed, str) else None
+
+
+def _go_header_log_sanitized(node, source: bytes) -> bool:
+    """Prove strings.ReplaceAll removes CR and LF from one complete value."""
+    controls: set[str] = set()
+    current = node
+    while current.type == "call_expression":
+        function = current.child_by_field_name("function")
+        args = _go_arguments(current)
+        if function is None or _text(source, function) != "strings.ReplaceAll" or len(args) != 3:
+            return False
+        if not is_header_log_sanitizer("go", "strings.ReplaceAll"):
+            return False
+        control = _go_string_literal(args[1], source)
+        replacement = _go_string_literal(args[2], source)
+        if control not in {"\\r", "\\n", "\r", "\n"} or replacement is None:
+            return False
+        if any(character in replacement for character in ("\\r", "\\n", "\r", "\n")):
+            return False
+        controls.add(control)
+        current = args[0]
+    return controls in ({"\\r", "\\n"}, {"\r", "\n"})
+
+
+def _go_header_log_sink(function: _Function, call, tainted: set[str]) -> str | None:
+    qualified = _text(function.source, call.child_by_field_name("function"))
+    method = _go_call_name(call, function.source).casefold()
+    args = _go_arguments(call)
+    if not args:
+        return None
+    receiver = qualified.rsplit(".", 1)[0].casefold() if "." in qualified else ""
+    is_logger = (
+        receiver in {"log", "slog"}
+        or bool(re.search(r"(?:^|\.)(?:log|logger|logging)$", receiver))
+    )
+    if method in _GO_LOG_METHODS and is_logger:
+        offset = 2 if method in {"log", "logattrs"} else 1 if method.endswith("context") else 0
+        values = args[offset:]
+        return "log" if any(
+            not _go_header_log_sanitized(value, function.source)
+            and (_go_is_source(value, function.source) or _contains_identifier(value, function.source, tainted))
+            for value in values
+        ) else None
+    if method not in {"set", "add"} or len(args) < 2 or not re.search(r"\.Header(?:\(\))?\.(?:Set|Add)$", qualified):
+        return None
+    value = args[1]
+    return "header" if (
+        not _go_header_log_sanitized(value, function.source)
+        and (_go_is_source(value, function.source) or _contains_identifier(value, function.source, tainted))
+    ) else None
+
+
 
 
 def _go_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
@@ -819,7 +884,8 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
                         path_flow = _go_is_path_sink(current, sink, path_tainted)
                     with use_fx(fx["html"]):
                         xss_flow = _go_is_xss_sink(current, sink, html_tainted)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow:
+                    header_log_flow = _go_header_log_sink(current, sink, tainted)
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not header_log_flow:
                         continue
                     line = sink.start_point[0] + 1
                     rule_id = (
@@ -828,6 +894,7 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
                         "go-graph-cross-file-path-traversal" if path_flow else
                         "go-graph-cross-file-reflected-xss" if xss_flow else
                         "go-graph-cross-file-open-redirect" if redirect_flow else
+                        "go-graph-cross-file-header-log-injection" if header_log_flow else
                         "go-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, line, root.path, source_line, rule_id)
@@ -843,10 +910,11 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
                             if command_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
                             if path_flow else "Request input may reach Go's raw HTML type through a resolved cross-file call path"
                             if xss_flow else "Request input may reach a redirect destination through a resolved cross-file call path"
-                            if redirect_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                            if redirect_flow else "Request input may reach a response header or logger through a resolved cross-file call path"
+                            if header_log_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-89"],
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "message": (
@@ -855,7 +923,9 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
                             if command_flow else "Request-derived Go input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
                             if path_flow else "Request-derived Go input reaches template.HTML through Aletheore's resolved cross-file call graph; keep html/template autoescaping or escape input before marking it as trusted HTML."
                             if xss_flow else "Request-derived Go input reaches a redirect destination through Aletheore's resolved cross-file call graph; accept only local paths or validate against an explicit origin allowlist."
-                            if redirect_flow else "Request-derived Go input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
+                            if redirect_flow else "Request-derived Go input reaches a response header through Aletheore's resolved cross-file call graph; remove CR and LF before writing the header."
+                            if header_log_flow == "header" else "Request-derived Go input reaches a logger through Aletheore's resolved cross-file call graph; remove CR and LF before logging and prefer structured fields."
+                            if header_log_flow else "Request-derived Go input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
                         ),
                         "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
                     })

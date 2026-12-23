@@ -4212,6 +4212,72 @@ def test_go_graph_taint_parses_go_126_new_expression(tmp_path):
     assert skipped == []
 
 
+@pytest.mark.parametrize(
+    ("sink", "expected", "sanitize"),
+    [
+        ('log.Printf("user=%s", value)', "log", False),
+        ('logger.Warn("user", value)', "log", False),
+        ('w.Header().Set("X-Name", value)', "header", False),
+        ('log.Print(strings.ReplaceAll(strings.ReplaceAll(value, "\\r", ""), "\\n", ""))', None, True),
+    ],
+)
+def test_go_graph_taint_follows_request_input_to_cross_file_header_or_logger(tmp_path, sink, expected, sanitize):
+    repo = _go_repo(
+        tmp_path,
+        'import ("net/http"; "example.test/app/db")\n'
+        'func Handler(w http.ResponseWriter, r *http.Request) { db.Write(w, r.URL.Query().Get("name")) }\n',
+        'import ("log"; "net/http"; "strings")\n'
+        f'func Write(w http.ResponseWriter, value string) {{ {sink}; }}\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/items"}],
+    )
+
+    assert skipped == []
+    candidates = [item for item in findings if item["rule_id"] == "go-graph-cross-file-header-log-injection"]
+    if expected is None:
+        assert candidates == []
+    else:
+        finding, = candidates
+        assert finding["cwe"] == (["CWE-117"] if expected == "log" else ["CWE-113"])
+        assert finding["flow_source"]["file"] == "api.go"
+        assert finding["flow_hops"]
+        if expected == "log":
+            modules, _module_graph, _warnings = build_module_graph(repo)
+            evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+            annotate_route_reachable_findings(
+                evidence, modules,
+                [{"file": "api.go", "handler": "Handler", "path": "/items"}],
+                repo, build_call_graph(repo, ["go"]),
+            )
+            path, = [item for item in evidence["dataflow_paths"] if item["rule_id"] == finding["rule_id"]]
+            assert path["category"] == "request-input-to-header-log-injection"
+
+
+
+
+def test_go_graph_taint_does_not_treat_slog_context_as_logged_content(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import ("example.test/app/db"; "github.com/labstack/echo/v4")\n'
+        'func Handler(ctx echo.Context) { db.Write(ctx) }\n',
+        'import ("github.com/labstack/echo/v4"; "log/slog")\n'
+        'func Write(ctx echo.Context) { slog.Log(ctx, slog.LevelInfo, "constant message") }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/items", "framework": "echo"}],
+    )
+
+    assert skipped == []
+    assert not any(item["rule_id"] == "go-graph-cross-file-header-log-injection" for item in findings)
+
+
+
+
 def test_go_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     repo = _go_repo(
         tmp_path,

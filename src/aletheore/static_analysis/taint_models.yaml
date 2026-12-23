@@ -1314,6 +1314,7 @@ runtime_models:
     numeric-sanitizers: [Atoi, ParseInt, ParseUint, ParseFloat]
     path-sanitizers: [Base]
     html-sanitizers: [template.HTMLEscapeString, html.EscapeString]
+    header-log-sanitizers: [strings.ReplaceAll]
   php:
     common: ['\$_(?:GET|POST|REQUEST|COOKIE|FILES)\b', '\bfilter_input\s*\(\s*INPUT_(?:GET|POST|COOKIE)\b', '\b(?:request|req)\s*(?:->|\.)\s*(?:query|request|input|all|get)\b']
     laravel: ['\b(?:request|req)\s*->\s*(?:input|query|all|get)\b']

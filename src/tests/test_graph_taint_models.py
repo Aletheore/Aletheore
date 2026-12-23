@@ -167,6 +167,7 @@ def test_header_log_sanitizer_methods_are_shared_and_language_scoped():
     assert is_header_log_sanitizer("ruby", "String.gsub")
     assert is_header_log_sanitizer("ruby", "tr")
     assert is_header_log_sanitizer("javascript", "replaceAll")
+    assert is_header_log_sanitizer("go", "strings.ReplaceAll")
     assert not is_header_log_sanitizer("javascript", "replace")
     assert not is_header_log_sanitizer("ruby", "strip")
 
