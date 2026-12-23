@@ -711,8 +711,11 @@ class GuardAnalysis:
 
     def _branches(self, node: Node, cond: Node) -> tuple[list[Node], list[Node]]:
         then = node.child_by_field_name("consequence") or node.child_by_field_name("body")
+        # Go's grammar labels the alternate block ``else``; several other
+        # grammars call the same branch ``alternative``. Preserve both so
+        # checks in an else branch receive the false-condition facts.
         alternatives = [child for index, child in enumerate(node.children)
-                        if node.field_name_for_child(index) == "alternative"]
+                        if node.field_name_for_child(index) in {"alternative", "else"}]
         if then is None:
             rest = [
                 child for child in node.named_children

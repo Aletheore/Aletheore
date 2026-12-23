@@ -4916,3 +4916,18 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   (**326 passed**). Ruff and `git diff --check` passed. This validates the
   covered Go shapes and existing safe controls, not every Go alias or struct
   mutation pattern.
+
+### Close Go path-guard and malformed-sibling proof gaps (2026-12-23)
+
+- Go `if_statement` nodes label the alternate body `else`; the shared guard
+  interpreter now reads that field alongside grammars' `alternative` field, so
+  a validation that fails into a terminating branch protects the sink in the
+  surviving else branch.
+- Go files with unrecoverable syntax and no function node are now reported as
+  skipped. Their unknown package declarations conservatively disable builtin
+  `panic` proofs. Recoverable file errors continue to report the specific
+  malformed function while retaining clean sibling functions.
+- The full graph-taint, path-sensitive guard, and return-flow suites passed
+  (**963 passed**). Ruff and `git diff --check` passed. This checks explicit
+  branch and parse-error cases; it does not prove every Go parser recovery or
+  package-shadowing shape.

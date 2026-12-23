@@ -137,10 +137,14 @@ def _go_functions(repo_path: Path):
                             # resolves to Go's predeclared builtin.
                             if raw_path.split("/", 1)[0] not in _GO_STANDARD_IMPORT_ROOTS:
                                 package_names.add("panic")
+        function_parse_error = False
+        function_node_found = False
         for node in _walk(tree.root_node):
             if node.type not in _GO_FUNCTIONS:
                 continue
+            function_node_found = True
             if node.has_error:
+                function_parse_error = True
                 skipped.append({
                     "path": relative,
                     "line": node.start_point[0] + 1,
@@ -156,6 +160,11 @@ def _go_functions(repo_path: Path):
                 tuple(sorted((item for item in scoped if item.type == "call_expression"), key=lambda item: item.start_byte)),
             )
             indexed.setdefault(fn.key, []).append(fn)
+        if tree.root_node.has_error and not function_parse_error and not function_node_found:
+            # A malformed sibling can hide a package-level declaration that
+            # shadows Go's predeclared panic, even when the parser cannot
+            # recover a function node for the broken syntax.
+            skipped.append({"path": relative, "reason": "Go file did not parse cleanly for graph-taint analysis"})
     if skipped:
         # An unreadable, malformed, or over-limit sibling may contain a
         # package-scope declaration that shadows the builtin.
