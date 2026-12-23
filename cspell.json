@@ -23,6 +23,8 @@
     "Alamofire",
     "clikt",
     "IDOR",
+    "nanosleep",
+    "usleep",
     "cxxopts",
     "kotlinpoet",
     "nameof",
