@@ -1,6 +1,6 @@
 """The construct matrix: which record must hold each planted marker, in every language.
 
-Each file in `constructs/` holds the same constructs in one language, and each construct holds a marker `M_<NAME>`. A marker
+Each file in `tests/fixtures/behavior/constructs/` holds the same constructs in one language, and each construct holds a marker `M_<NAME>`. A marker
 counts as recorded only when the right kind of record holds it: one that merely shows up in a neighbour's text does not."""
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from pathlib import Path
 
 from aletheore.function_facts.model import FileFacts
 
-DIR = Path(__file__).parent / "constructs"
+DIR = Path(__file__).parents[1] / "fixtures" / "behavior" / "constructs"
 FILES = {
     "python": "a.py", "javascript": "a.js", "typescript": "a.ts", "java": "A.java", "kotlin": "a.kt", "csharp": "a.cs", "go": "a.go",
     "rust": "a.rs", "php": "a.php", "ruby": "a.rb", "swift": "a.swift", "c": "a.c", "cpp": "a.cpp",

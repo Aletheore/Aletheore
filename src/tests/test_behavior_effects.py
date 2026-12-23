@@ -1,6 +1,7 @@
 """The effect samples are complete and valid. Finding the effects in them is tested by the effects layer (part 2)."""
 import importlib.util
 import json
+from pathlib import Path
 
 import pytest
 
@@ -58,6 +59,6 @@ def test_the_scorer_checks_the_target_only_when_the_label_has_one():
 
 
 def test_two_pinned_repositories_per_language():
-    repos = json.loads((DIR.parent / "labelled" / "repos.json").read_text(encoding="utf-8"))
+    repos = json.loads((Path(__file__).parent / "behavior" / "labelled" / "repos.json").read_text(encoding="utf-8"))
     assert sorted((r["language"], r["kind"]) for r in repos) == sorted((lang, k) for lang in LANGUAGES for k in ("service", "library"))
     assert all(len(r["commit"]) == 40 for r in repos)
