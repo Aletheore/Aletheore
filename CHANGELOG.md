@@ -11,6 +11,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 - Added: Aletheore's native archive-bomb scan checks Python, JavaScript/TypeScript, Go, and Java for unbounded decompression output and whole-archive extraction, with explicit bounded-output controls.
 - Improved: Same-line CWE-409 matches from the native archive-bomb scanner and Semgrep merge into one finding, preserving the native result and recording the Semgrep rule as corroborating evidence.
 - Improved: Exact-line CWE-22 matches from the native archive-slip scanner and Semgrep also merge into one finding with the native path analysis retained.
+- Improved: Native archive-slip findings now point to the filesystem write sink, making same-line rule corroboration and source navigation exact.
 - Verified: The native archive-bomb scanner matches all 15 unsafe cases in the existing four-language corpus and stays quiet on its bounded-control files; Python import aliases such as `from shutil import unpack_archive` are resolved.
 - Improved: Native archive-slip checks now also cover Go ZIP member paths joined to extraction roots and written through filesystem APIs, with `filepath.Rel` traversal rejection controls.
 - Improved: Native archive-slip checks now cover Java ZIP member paths written through filesystem APIs, with canonical-path rejection controls.
