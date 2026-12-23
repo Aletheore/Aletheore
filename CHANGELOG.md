@@ -10,6 +10,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 - Added: Aletheore's native Python and JavaScript/TypeScript archive-extraction checks find manually written ZIP/TAR member paths that reach writes without resolved-root containment, and leave standard safe extraction APIs and resolved-root controls quiet.
 - Improved: Native archive-slip checks now also cover Go ZIP member paths joined to extraction roots and written through filesystem APIs, with `filepath.Rel` traversal rejection controls.
 - Improved: Native archive-slip checks now cover Java ZIP member paths written through filesystem APIs, with canonical-path rejection controls.
+- Fixed: Python archive-slip analysis now recognizes resolved-path guards that reject escaping members before a later write, and drops stale member-path taint after a safe overwrite.
 
 - Added: Aletheore's native Python graph taint follows request-derived values across resolved helper calls into response-header setters and mapping assignments, including `response.headers.set/add/append`, `response` or `resp` `set_header/add_header`, and `response.headers["X"] = value` or `response["X"] = value`. Complete literal CR/LF removal chains stay quiet, and response-header findings carry CWE-113 while logger findings retain CWE-117.
 
