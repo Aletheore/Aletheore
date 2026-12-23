@@ -5779,5 +5779,9 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   recorded call hop is in a test, fixture, spec, or fuzzing path. Findings are
   retained; the annotation downranks their PR presentation without claiming
   the flow is absent.
+- A live graph replay on the held-out cJSON checkout reproduced all 19
+  findings and marked all 19 as test code, including the 18 whose sinks are in
+  `cJSON.c`. The annotation also runs when the module graph is empty; that case
+  had previously returned before test-context marking.
 - This specifically addresses test-origin flow noise. It does not prove that
   the production sink is safe for production callers.

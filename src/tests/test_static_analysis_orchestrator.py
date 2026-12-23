@@ -581,6 +581,23 @@ def test_request_flow_with_test_only_source_or_helper_is_marked_test_code(tmp_pa
     assert finding["test_code_basis"] == "flow source or call path uses a test, fixture, spec, or fuzzing path"
 
 
+def test_request_flow_test_context_is_marked_without_module_graph():
+    result = {"findings": [{
+        "tool": "aletheore_graph", "path": "src/cJSON.c", "line": 566,
+        "rule_id": "c-cpp-graph-untrusted-buffer-operation",
+        "request_input_flow": True, "confidence": "LOW", "hint": True,
+        "flow_source": {"file": "fuzzing/afl.c", "line": 85},
+        "flow_hops": [{"file": "src/cJSON.c", "line": 1338, "callee": "print_value"}],
+        "category": "security", "cwe": ["CWE-120"],
+    }]}
+
+    annotate_route_reachable_findings(result, [], [])
+
+    finding = result["findings"][0]
+    assert finding["test_code"] is True
+    assert finding["hint"] is True
+
+
 def test_route_call_context_resolves_self_calls_within_class_scope(tmp_path):
     source = tmp_path / "Controller.java"
     source.write_text(

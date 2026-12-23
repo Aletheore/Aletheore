@@ -464,7 +464,7 @@ def annotate_route_reachable_findings(
             skipped = static_analysis.setdefault("tools_skipped", [])
             if isinstance(skipped, list):
                 skipped.extend({"tool": "internal_graph_memory", **item} for item in memory_skips)
-    if not isinstance(findings, list) or not modules:
+    if not isinstance(findings, list):
         return
 
     if repo_path is not None and call_graph is not None:
@@ -627,6 +627,9 @@ def annotate_route_reachable_findings(
                 marked_test_code = True
         if marked_test_code:
             refresh_finding_summary(static_analysis)
+
+    if not modules:
+        return
 
     if not findings:
         return
