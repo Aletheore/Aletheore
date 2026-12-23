@@ -15,6 +15,7 @@ _LOOPS = {
     "typescript": {"for_statement", "for_in_statement", "while_statement", "do_statement"},
     "go": {"for_statement"},
     "rust": {"for_expression", "while_expression", "loop_expression"},
+    "ruby": {"for", "while", "do_block", "block"},
 }
 _READ_SUFFIXES = {
     "python": {"read_text", "read_bytes"},
@@ -22,6 +23,7 @@ _READ_SUFFIXES = {
     "typescript": {"readFile", "readFileSync"},
     "go": {"ReadFile"},
     "rust": {"read", "read_to_string"},
+    "ruby": {"read", "binread", "require_relative"},
 }
 _CALL_NODES = {"call", "call_expression"}
 
@@ -31,6 +33,23 @@ def _node_text(node, source: bytes) -> str:
 
 
 def _read_call(node, language: str, source: bytes) -> bool:
+    if language == "ruby":
+        method = node.child_by_field_name("method")
+        receiver = node.child_by_field_name("receiver")
+        method_name = _node_text(method, source).strip() if method is not None else ""
+        if method_name == "require_relative" and receiver is None:
+            return True
+        if method_name in {"read", "binread"} and receiver is not None:
+            if _node_text(receiver, source).strip() == "File":
+                return True
+            if receiver.type == "call":
+                open_method = receiver.child_by_field_name("method")
+                open_receiver = receiver.child_by_field_name("receiver")
+                return (
+                    open_method is not None and _node_text(open_method, source).strip() == "open"
+                    and open_receiver is not None and _node_text(open_receiver, source).strip() == "File"
+                )
+        return False
     function = node.child_by_field_name("function")
     if function is None:
         function = node.child_by_field_name("name")
@@ -58,6 +77,8 @@ def _read_call(node, language: str, source: bytes) -> bool:
 
 
 def _body(loop):
+    if loop.type in {"do_block", "block"}:
+        return loop.child_by_field_name("body")
     body = loop.child_by_field_name("body")
     if body is not None:
         return body
@@ -67,6 +88,13 @@ def _body(loop):
 
 
 def _loop_reads(loop, language: str, source: bytes) -> list:
+    if language == "ruby" and loop.type in {"do_block", "block"}:
+        caller = loop.parent
+        method = caller.child_by_field_name("method") if caller is not None and caller.type == "call" else None
+        if method is None or _node_text(method, source).strip() not in {
+            "each", "each_with_index", "each_with_object", "map", "collect", "flat_map", "times", "find_each",
+        }:
+            return []
     body = _body(loop)
     if body is None:
         return []
@@ -109,6 +137,7 @@ def _analyze(path: Path, relative: str, language: str, grammar) -> tuple[list[di
                     "typescript": "javascript-file-read-in-loop",
                     "go": "go-file-read-in-loop",
                     "rust": "rust-file-read-in-loop",
+                    "ruby": "ruby-file-read-in-loop",
                 }[language]
                 findings.append({
                     "tool": "aletheore_file_read_in_loop",
