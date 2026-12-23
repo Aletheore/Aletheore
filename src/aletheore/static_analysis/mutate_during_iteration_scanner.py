@@ -158,18 +158,42 @@ def _analyze(path: Path, relative: str) -> tuple[list[dict], str | None]:
 
 def check_mutate_during_iteration(repo_path: Path) -> dict:
     """Find structural changes to a dict or set traversed by the same loop."""
+    from aletheore.file_cache import cached_per_file, code_version
+
     repo = Path(repo_path).resolve()
+    jobs = [
+        (path, path.relative_to(repo).as_posix())
+        for path in _iter_source_files(repo)
+        if path.suffix.lower() == ".py"
+    ]
+
+    def analyze_many(missing: list[tuple[Path, str]]) -> list[dict]:
+        results = []
+        for path, relative in missing:
+            try:
+                findings, reason = _analyze(path, relative)
+                results.append({"findings": findings, "skip": reason})
+            except Exception as exc:  # malformed repository input must not abort a scan
+                results.append({"findings": [], "skip": f"analysis failed ({type(exc).__name__})"})
+        return results
+
+    per_file = cached_per_file(
+        repo,
+        "static_mutate_during_iteration",
+        code_version(__file__, parses=True),
+        jobs,
+        analyze_many,
+    )
     findings: list[dict] = []
     skipped: list[str] = []
-    for path in _iter_source_files(repo):
-        if path.suffix.lower() != ".py":
+    for (_path, relative), result in zip(jobs, per_file):
+        if not isinstance(result, dict):
+            skipped.append(f"{relative}: cached analysis result was malformed")
             continue
-        relative = path.relative_to(repo).as_posix()
-        try:
-            file_findings, reason = _analyze(path, relative)
-            findings.extend(file_findings)
-            if reason:
-                skipped.append(f"{relative}: {reason}")
-        except Exception as exc:  # malformed repository input must not abort a scan
-            skipped.append(f"{relative}: mutation-during-iteration analysis failed ({type(exc).__name__})")
+        file_findings = result.get("findings")
+        if isinstance(file_findings, list):
+            findings.extend(finding for finding in file_findings if isinstance(finding, dict))
+        reason = result.get("skip")
+        if isinstance(reason, str) and reason:
+            skipped.append(f"{relative}: {reason}")
     return {"checked": True, "reason": None, "findings": findings, "tools_skipped": skipped}
