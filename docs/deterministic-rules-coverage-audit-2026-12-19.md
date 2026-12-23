@@ -5623,3 +5623,15 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 - Added regressions for all four review cases. The complete route-auth,
   webhook, and IDOR scanner module passed (**17 passed**); Ruff and
   `git diff --check` passed.
+
+### Stream Terraform source into the HCL parser (2026-12-23)
+
+- Terraform reference scanning now memory-maps each `.tf` file and passes
+  64 KiB slices to tree-sitter's read callback. It no longer creates and
+  retains a complete Python `bytes` copy for every Terraform source file; the
+  second pass also reopens the mapping instead of retaining raw inputs.
+- The >2 MiB reference regression now fails if `Path.read_bytes` is used. The
+  Terraform reference suite passed (**3 passed**); Ruff and `git diff
+  --check` passed. Tree-sitter still constructs a full syntax tree, so this
+  bounds raw-input copies but does not establish a hard AST memory ceiling for
+  adversarial high-node-count files.

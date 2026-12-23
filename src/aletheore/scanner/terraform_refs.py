@@ -4,22 +4,44 @@ No Terraform commands, credentials, state, values, or expressions are read
 beyond the source syntax needed to identify the named resources.
 """
 import re
+import mmap
 from collections import defaultdict
+from contextlib import contextmanager
+from pathlib import Path
 
 from tree_sitter import Language, Parser
 import tree_sitter_hcl
 
-from aletheore.safe_io import read_bytes_or_none
 from aletheore.scanner.detect import _iter_source_files
 
 _LANGUAGE = Language(tree_sitter_hcl.language())
 _NAME = re.compile(r'^[A-Za-z_][A-Za-z0-9_-]*$')
 _MAX_SITES = 5
 _MAX_EDGES = 50_000
+_PARSE_CHUNK_BYTES = 64 * 1024
 
 
 def _text(node, source):
     return source[node.start_byte:node.end_byte].decode('utf-8', 'replace')
+
+
+@contextmanager
+def _mapped_source(path: Path):
+    """Expose a file through a read-only mapping instead of copying all bytes."""
+    with path.open('rb') as stream:
+        if path.stat().st_size == 0:
+            yield b''
+            return
+        with mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as source:
+            yield source
+
+
+def _parse(source):
+    """Parse through a callback so tree-sitter requests bounded source slices."""
+    tree = Parser(_LANGUAGE).parse(
+        lambda byte_offset, _point: source[byte_offset:byte_offset + _PARSE_CHUNK_BYTES]
+    )
+    return tree.root_node
 
 
 def _resource(node, source):
@@ -43,54 +65,68 @@ def detect_terraform_references(repo_path, ignored_paths=None):
             continue
         rel = path.relative_to(repo_path).as_posix()
         try:
-            source = read_bytes_or_none(path)
+            with _mapped_source(path) as source:
+                root = _parse(source)
+                spans = []
+                for body in root.named_children:
+                    if body.type != 'body':
+                        continue
+                    for node in body.named_children:
+                        if node.type != 'block':
+                            continue
+                        address = _resource(node, source)
+                        if address:
+                            resources[(path.parent, address)].append({'source': rel, 'line': node.start_point.row + 1})
+                            spans.append((node.start_byte, node.end_byte, address))
+                if spans:
+                    files.append((path, rel, spans))
         except OSError:
-            source = None
-        if source is None:
             skipped.append({'path': rel, 'reason': 'unreadable'})
             continue
-        root = Parser(_LANGUAGE).parse(source).root_node
         if root.has_error:
             skipped.append({'path': rel, 'reason': 'parse errors; partial results'})
-        # Only top-level blocks declare resources. A nested block named
-        # "resource" is just provider configuration, not a declaration.
-        for body in root.named_children:
-            if body.type != 'body':
-                continue
-            for node in body.named_children:
-                if node.type != 'block':
-                    continue
-                address = _resource(node, source)
-                if address:
-                    resources[(path.parent, address)].append({'source': rel, 'line': node.start_point.row + 1})
-                    files.append((path, rel, source, node, address))
     edges = []
-    for path, rel, source, block, address in files:
-        stack = [block]
-        while stack:
-            node = stack.pop()
-            stack.extend(reversed(node.named_children))
-            if node.type != 'expression':
-                continue
-            children = node.named_children
-            if not children or children[0].type != 'variable_expr':
-                continue
-            parts = [_text(children[0], source)]
-            for child in children[1:]:
-                if child.type != 'get_attr':
-                    break
-                parts.append(_text(child, source).lstrip('.'))
-            count = 3 if parts[0] == 'data' else 2
-            if len(parts) < count:
-                continue
-            target = '.'.join(parts[:count])
-            sites = resources.get((path.parent, target), [])[:_MAX_SITES]  # the same address declared many times
-            if len(edges) >= _MAX_EDGES:
-                break
-            for site in sites:
-                edges.append({'from': address, 'to': target, 'source': rel, 'line': node.start_point.row + 1,
-                              'target_source': site['source'], 'target_line': site['line'],
-                              'evidence_type': 'static', 'parser': 'tree-sitter-hcl', 'confidence': 'matched'})
+    for path, rel, spans in files:
+        selected = {(start, end): address for start, end, address in spans}
+        try:
+            with _mapped_source(path) as source:
+                root = _parse(source)
+                for body in root.named_children:
+                    if body.type != 'body':
+                        continue
+                    for block in body.named_children:
+                        address = selected.get((block.start_byte, block.end_byte))
+                        if address is None:
+                            continue
+                        stack = [block]
+                        while stack:
+                            node = stack.pop()
+                            stack.extend(reversed(node.named_children))
+                            if node.type != 'expression':
+                                continue
+                            children = node.named_children
+                            if not children or children[0].type != 'variable_expr':
+                                continue
+                            parts = [_text(children[0], source)]
+                            for child in children[1:]:
+                                if child.type != 'get_attr':
+                                    break
+                                parts.append(_text(child, source).lstrip('.'))
+                            count = 3 if parts[0] == 'data' else 2
+                            if len(parts) < count:
+                                continue
+                            target = '.'.join(parts[:count])
+                            sites = resources.get((path.parent, target), [])[:_MAX_SITES]
+                            for site in sites:
+                                if len(edges) >= _MAX_EDGES:
+                                    break
+                                edges.append({'from': address, 'to': target, 'source': rel, 'line': node.start_point.row + 1,
+                                              'target_source': site['source'], 'target_line': site['line'],
+                                              'evidence_type': 'static', 'parser': 'tree-sitter-hcl', 'confidence': 'matched'})
+                            if len(edges) >= _MAX_EDGES:
+                                break
+        except OSError:
+            skipped.append({'path': rel, 'reason': 'unreadable'})
     edges.sort(key=lambda item: (item['source'], item['line'], item['from'], item['to'], item['target_source'], item['target_line']))
     return {'edges': edges, 'skipped_files': sorted(skipped, key=lambda x: (x['path'], x['reason'])),
             'limitations': 'Literal references between declared resources in the same module directory only; no evaluation, state or plan.'}
