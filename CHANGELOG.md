@@ -14,7 +14,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 - Added: function facts record every condition (`if`, ternary, loop, `switch` and its cases), not only the ones whose branch leaves, in a form that formatting does not change. Reads by key (`env["X"]`) and deletes are recorded as well.
 - Added: function facts say what becomes of an error: raised, returned as a value (Go, Rust, C), swallowed, turned into another, passed on, retried or handled.
 - Added: function facts list what a function returns without a `return`: the last expression in Ruby, and one-expression bodies in JavaScript, TypeScript, Kotlin, C# and Swift.
-- Added: function facts read the code inside Vue and Svelte components, ERB, Razor, JSP and Blade templates, and notebooks, on its real lines.
+- Added: function facts read the code inside Vue and Svelte components, ERB, Razor, JSP and Blade templates, and notebooks, on its real lines. This includes component markup and `<script>` blocks in server-side pages.
 - Added: function facts list the files that were not read (too large, minified, unreadable, failed) and mark functions whose calls are worked out at run time. `aletheore facts FILE` says why a file has none.
 - Added: function facts keep everything around a call (conditions, loops, transactions, locks, cleanup), whether it is awaited, and async calls nobody waits for.
 - Fixed: a Go call in `if err := g(); err != nil` was marked as running only in the else branch. It always runs.

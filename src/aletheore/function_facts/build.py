@@ -6,8 +6,8 @@ from pathlib import Path
 from dataclasses import replace
 
 from .datamodel import extract_types
-from .embedded import EMBEDDED_SUFFIXES, MAX_NOTEBOOK_BYTES, SUFFIX_OF, embedded_source, is_embedded, on_real_lines
-from .engine import extract_file
+from .embedded import EMBEDDED_SUFFIXES, MAX_NOTEBOOK_BYTES, SUFFIX_OF, Inside, embedded_source, is_embedded, on_real_lines, page_scripts
+from .engine import MODULE, extract_file
 from .model import FileFacts
 from .redact import redact_facts
 from .spec import _REGISTRY, spec_for
@@ -30,15 +30,24 @@ def skipped_file(rel: str, reason: str) -> FileFacts:
     return FileFacts(rel, spec.name if spec is not None else "", (), skipped=reason)
 
 
-def read_sources(repo: Path) -> tuple[dict[str, bytes], dict[str, str], dict[str, tuple[str, list[int] | None]]]:
+def add_scripts(facts: FileFacts, how: Inside) -> FileFacts:
+    """With the functions of the `<script>` blocks in the same file. Code in no function there belongs to `<script>`."""
+    if how.scripts is None:
+        return facts
+    page = extract_file(facts.file, how.scripts, spec_for("x.js"))
+    functions = [replace(fn, qualified_name="<script>") if fn.qualified_name == MODULE else fn for fn in page.functions]
+    return replace(facts, functions=(*facts.functions, *functions), partial=facts.partial or page.partial)
+
+
+def read_sources(repo: Path) -> tuple[dict[str, bytes], dict[str, str], dict[str, Inside]]:
     """By repo-relative path: the source of each file to extract; the reason for each one left out; and, for a file that holds
-    code among other things, (a path in the language of that code, its line map). Its source is then that code alone."""
+    code among other things, how to read it. Its source is then that code alone."""
     from aletheore.call_edges.model import source_files
 
     spec_for("x.py")  # registers the language modules before the registry is read
     sources: dict[str, bytes] = {}
     skipped: dict[str, str] = {}
-    inside: dict[str, tuple[str, list[int] | None]] = {}
+    inside: dict[str, Inside] = {}
     for path in source_files(repo, {*_REGISTRY, *EMBEDDED_SUFFIXES}):
         rel = path.relative_to(repo).as_posix()
         try:
@@ -56,9 +65,11 @@ def read_sources(repo: Path) -> tuple[dict[str, bytes], dict[str, str], dict[str
                 continue
             if found is None:
                 continue                           # a notebook in a language that is not read
-            data, language, lines = found
-            inside[rel] = ("x" + SUFFIX_OF[language], lines)
+            inside[rel] = Inside("x" + SUFFIX_OF[found[1]], found[2], page_scripts(rel, data))
+            data = found[0]
             reason = _skip(data) if book else ""
+        elif rel.lower().endswith((".php", ".phtml")) and (scripts := page_scripts(rel, data)) is not None:
+            inside[rel] = Inside(rel, None, scripts)
         if reason:
             skipped[rel] = reason
         else:
@@ -73,17 +84,17 @@ def extract_repo(repo: Path, only: set[str] | None = None) -> list[FileFacts]:
 
     sources, skipped, inside = read_sources(repo)
     specs, ctx, _ = cpp_prep.plan(sources)
-    specs.update({rel: spec_for(alias) for rel, (alias, _) in inside.items()})
+    specs.update({rel: spec_for(i.alias) for rel, i in inside.items()})
     out: list[FileFacts] = []
     for rel, source in sources.items():
         spec = specs.get(rel)
         if spec is None or (only is not None and rel not in only):
             continue
         try:
-            alias, lines = inside.get(rel, (rel, None))
-            src, root = cpp_prep.parse(alias, source, spec, ctx if rel.lower().endswith(cpp_prep.C_FAMILY) else None)
-            facts = redact_facts(replace(extract_file(rel, src, spec, root), types=tuple(extract_types(rel, src, spec, root))))
-            out.append(on_real_lines(facts, lines) if lines is not None else facts)
+            how = inside.get(rel, Inside(rel))
+            src, root = cpp_prep.parse(how.alias, source, spec, ctx if rel.lower().endswith(cpp_prep.C_FAMILY) else None)
+            facts = add_scripts(replace(extract_file(rel, src, spec, root), types=tuple(extract_types(rel, src, spec, root))), how)
+            out.append(on_real_lines(redact_facts(facts), how.lines))
         except Exception:  # noqa: BLE001 - a file the grammar chokes on must not stop the scan
             skipped[rel] = "failed"
     out += [skipped_file(rel, reason) for rel, reason in skipped.items() if only is None or rel in only]

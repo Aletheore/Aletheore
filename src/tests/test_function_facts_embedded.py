@@ -30,7 +30,7 @@ def _context(facts, callee: str) -> list[tuple[str, str]]:
     return [(c.kind, c.text) for c in call.context]
 
 
-VUE = "<template>\n  <p>{{ not_code() }}</p>\n</template>\n<!-- <script>not_code()</script> -->\n<script%s>\nimport a from 'a'\nif (ok) {\n  save(1)\n}\n</script>\n<style>\n.not_code { }\n</style>\n"
+VUE = "<template>\n  <p>not_code()</p>\n</template>\n<!-- <script>not_code()</script> -->\n<script%s>\nimport a from 'a'\nif (ok) {\n  save(1)\n}\n</script>\n<style>\n.not_code { }\n</style>\n"
 NOTEBOOK = json.dumps({
     "cells": [
         {"cell_type": "markdown", "source": ["not_code()\n"]},
@@ -98,6 +98,84 @@ def test_shell_lines_in_a_notebook_do_not_spoil_the_rest(read):
 def test_two_scripts_in_one_component(read):
     facts = read("a.vue", '<script lang="ts">\nexport const a = first()\n</script>\n<script setup lang="ts">\nconst b: number = second()\n</script>\n')
     assert {("first", 2), ("second", 5)} <= _calls(facts) and not facts.partial
+
+
+VUE_MARKUP = """<template>
+  <p v-if="user.isAdmin()">{{ label(1) }} not_code()</p>
+  <p v-else-if="ok">{{ other() }}</p>
+  <b v-else>{{ rest() }}</b>
+  <li v-for="(x, i) in items()" :key="x.id" @click="open(x)">{{ show(x) }}<br></li>
+  <button @click="save" v-on:keyup.enter="a = 1; b()" :class="{ on: isOn() }">x > y</button>
+  <c :d="n &amp;&amp; both(&quot;x&quot;)" title="not_code()" #item="{ not_code }"/>
+</template>
+<script setup lang="ts">
+const t: number = setup()
+</script>
+"""
+
+
+def test_vue_markup_expressions(read):
+    facts = read("a.vue", VUE_MARKUP)
+    want = {("user.isAdmin", 2), ("label", 2), ("other", 3), ("rest", 4), ("items", 5), ("open", 5), ("show", 5), ("save", 6), ("b", 6), ("isOn", 6), ("both", 7), ("setup", 10)}
+    assert want <= _calls(facts) and "not_code" not in repr(facts) and not facts.partial
+    assert _context(facts, "label") == [("if", "user.isAdmin()")] and _context(facts, "other") == [("else", "user.isAdmin()"), ("if", "ok")]
+    assert [k for k, _ in _context(facts, "show")] == ["loop"] and _context(facts, "setup") == []
+
+
+def test_a_vue_binding_named_like_a_keyword(read):
+    facts = read("a.vue", '<template>\n  <i :class="class" :for="for">{{ show(1) }}</i>\n</template>\n')
+    assert _calls(facts) == {("show", 2)} and not facts.partial
+
+
+SVELTE_MARKUP = """<script>
+  let a = setup()
+</script>
+{#if user.isAdmin()}
+  <button on:click={save} onclick={() => go(1)} title="a {tip()}">not_code() don't</button>
+{:else if ok}
+  {@html raw(x)}
+{:else}
+  {rest()}
+{/if}
+{#each items() as item, i (item.id)}
+  <Row {item} {...props()} bind:value={item.v}/>
+{:else}
+  {none()}
+{/each}
+{#await load() then v}{use(v)}{:catch e}{fail(e)}{/await}
+<style>.a { color: not_code }</style>
+"""
+
+
+def test_svelte_markup_expressions(read):
+    facts = read("a.svelte", SVELTE_MARKUP)
+    want = {("setup", 2), ("user.isAdmin", 4), ("save", 5), ("go", 5), ("tip", 5), ("raw", 7), ("rest", 9), ("items", 11), ("props", 12), ("none", 14), ("load", 16), ("use", 16), ("fail", 16)}
+    assert want <= _calls(facts) and "not_code" not in repr(facts) and not facts.partial
+    assert _context(facts, "raw") == [("else", "user.isAdmin()"), ("if", "ok")] and [k for k, _ in _context(facts, "props")] == ["loop"]
+    assert _context(facts, "none") == []
+
+
+@pytest.mark.parametrize("path,source", [
+    ("a.erb", "<% top() %>\n<script>\n  if (ok) { track(<%= id() %>, '<%= x %>'); }\n  function f() { return g(); }\n</script>\n"),
+    ("a.jsp", "<% top(); %>\n<script>\n  if (ok) { track(<%= id() %>, '<%= x %>'); }\n  function f() { return g(); }\n</script>\n"),
+    ("a.blade.php", "@php top(); @endphp\n<script>\n  if (ok) { track({{ id() }}, '{{ $x }}'); }\n  function f() { return g(); }\n</script>\n"),
+    ("a.cshtml", "@{ top(); }\n<script>\n  if (ok) { track(@id(), '@Model.X'); }\n  function f() { return g(); }\n</script>\n"),
+    ("a.php", "<?php top(); $s = '<script>not_code()</script>'; ?>\n<script>\n  if (ok) { track(<?= id() ?>, '<?= $x ?>'); }\n  function f() { return g(); }\n</script>\n"),
+])
+def test_a_script_inside_a_server_template(read, path, source):
+    facts = read(path, source)
+    assert {("top", 1), ("id", 3), ("track", 3), ("g", 4)} <= _calls(facts) and "not_code()" not in {c for c, _ in _calls(facts)}
+    assert _context(facts, "track") == [("if", "ok")] and not facts.partial
+    assert {"<module>", "<script>", "f"} <= {fn.qualified_name for fn in facts.functions}
+
+
+def test_a_scan_reads_scripts_in_templates_too(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    repo = tmp_path / "r"
+    repo.mkdir()
+    (repo / "a.erb").write_text("<% top() %>\n<script>track()</script>\n")
+    assert scan.refresh(repo, build_call_graph(repo)) is not None
+    assert _calls(store.load(repo)[0]) == {("top", 1), ("track", 2)}
 
 
 def test_a_data_block_is_not_a_script(read):

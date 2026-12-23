@@ -7,11 +7,19 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import fields, is_dataclass, replace
+from dataclasses import dataclass, fields, is_dataclass, replace
 
 EMBEDDED_SUFFIXES = (".vue", ".svelte", ".erb", ".cshtml", ".razor", ".jsp", ".blade.php", ".ipynb")
 MAX_NOTEBOOK_BYTES = 20_000_000          # most of a notebook is pictures; its code is measured on its own
 SUFFIX_OF = {"javascript": ".js", "typescript": ".ts", "tsx": ".tsx", "ruby": ".rb", "csharp": ".cs", "java": ".java", "php": ".php", "python": ".py"}
+
+
+@dataclass(frozen=True)
+class Inside:
+    """How to read a file that holds code among other things."""
+    alias: str                            # a path whose suffix is the one of the code's language
+    lines: list[int] | None = None        # a notebook's line for each line of code
+    scripts: bytes | None = None          # the JavaScript of a server-side template
 
 
 def is_embedded(path: str) -> bool:
@@ -29,7 +37,7 @@ def _stem(path: str) -> bytes:
 
 # ---- brackets -----------------------------------------------------------------------------------------------------
 _CLOSES = {b"(": b")", b"[": b"]", b"{": b"}"}
-_QUIET = re.compile(rb"""@"(?:[^"]|"")*"|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|//[^\n]*|/\*.*?\*/""", re.S)
+_QUIET = re.compile(rb"""@"(?:[^"]|"")*"|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|//[^\n]*|/\*.*?\*/|`(?:[^`\\]|\\.)*`""", re.S)
 _CHAR = re.compile(rb"""'(?:[^'\\\n]|\\.)'""")
 
 
@@ -39,7 +47,7 @@ def _end(src: bytes, start: int, chars: bool = False) -> int:
     depth, i = 0, start
     while i < len(src):
         ch = src[i:i + 1]
-        if ch in b"\"'/@":
+        if ch in b"\"'/@`":
             quiet = (_CHAR if chars and ch == b"'" else _QUIET).match(src, i)
             if quiet is not None and not (chars and quiet.group().startswith(b"//")):
                 i = quiet.end()
@@ -57,10 +65,140 @@ _LANG = re.compile(rb"""\blang\s*=\s*["']?(\w+)""", re.I)
 _TYPE = re.compile(rb"""(?<![\w-])type\s*=\s*["']?([\w/+.\-]+)""", re.I)
 
 
-def _component(source: bytes) -> tuple[bytes, str]:
-    out = bytearray(_blank(source))
-    langs = set()
+_TAGS = re.compile(rb"""<!--.*?-->|<(/?)([A-Za-z][\w:.\-]*)((?:[^>"'{]|"[^"]*"|'[^']*'|\{(?:[^{}]|\{[^{}]*\})*\})*)>""", re.S)
+_ATTR = re.compile(rb"""([^\s=>"'/{][^\s=>"'/]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'))?""", re.S)
+_PATH = re.compile(rb"\s*[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*\s*")
+_FOR = re.compile(rb"\s*(\(.*?\)|\{.*?\}|\[.*?\]|[\w$]+)\s+(?:in|of)\s+(.*)", re.S)
+_NOTHING_TO_READ = frozenset(b" class for default new in if switch".split(b" "))       # `:class="class"`: a prop named like a keyword
+_ENTITIES = ((b"&quot;", b'"'), (b"&#39;", b"'"), (b"&lt;", b"<"), (b"&gt;", b">"), (b"&amp;", b"&"))
+
+
+def _handler(code: bytes) -> bytes:
+    """What an event runs. It runs later, so it is a function; a bare name there is called."""
+    return b"(()=>{" + code + (b"()" if _PATH.fullmatch(code) else b"") + b"});"
+
+
+def _one_binding(names: bytes) -> bytes:
+    """`(item, index)` as something a `for` can bind."""
+    return b"[" + names[1:-1] + b"]" if names.startswith(b"(") else names
+
+
+def _vue(source: bytes) -> bytes:
+    """The template as statements: `v-if` and `v-for` hold what is inside their element."""
+    text = re.compile(rb"\{\{(.*?)\}\}", re.S)
+
+    def words(part: bytes) -> bytes:
+        out, at = [], 0
+        for m in text.finditer(part):
+            out += [_blank(part[at:m.start()]), b"(", m[1], b");"]
+            at = m.end()
+        return b"".join(out) + _blank(part[at:])
+    out: list[bytes] = []
+    at = 0
+    open_tags: list[tuple[bytes, bytes]] = []
+    for m in _TAGS.finditer(source):
+        out.append(words(source[at:m.start()]))
+        at = m.end()
+        if m[2] is None:
+            out.append(_blank(m[0]))
+            continue
+        if m[1]:
+            out.append(_blank(m[0]))
+            if any(name == m[2] for name, _ in open_tags):
+                while open_tags:
+                    name, close = open_tags.pop()
+                    out.append(close)
+                    if name == m[2]:
+                        break
+            continue
+        head, rest, close, done = b"", [], b"", 0
+        for a in _ATTR.finditer(m[3]):
+            rest.append(_blank(m[3][done:a.start()]))
+            done = a.end()
+            name, value = a[1], a[2] if a[2] is not None else a[3]
+            for entity, char in _ENTITIES:
+                value = value.replace(entity, char) if value is not None else None
+            if name == b"v-else":
+                head, close = b"else {" + head, close + b"}"
+            elif value is None or value.strip() in _NOTHING_TO_READ:
+                rest.append(_blank(a[0]))
+            elif name in (b"v-if", b"v-else-if"):
+                head, close = (b"else " if name != b"v-if" else b"") + b"if (" + value + b") {" + head, close + b"}"
+            elif name == b"v-for" and (loop := _FOR.fullmatch(value)) is not None:
+                head, close = head + b"for (const " + _one_binding(loop[1]) + b" of " + loop[2] + b") {", close + b"}"
+            elif name.startswith((b"@", b"v-on:")):
+                rest.append(_handler(value))
+            elif name.startswith((b":", b"v-bind", b"v-show", b"v-model", b"v-html", b"v-text", b"v-memo")):
+                rest.append(b"(" + value + b");")
+            else:
+                rest.append(_blank(a[0]))
+        out += [head, *rest, _blank(m[3][done:])]
+        if m[3].rstrip().endswith(b"/") or m[2].lower() in _VOID:
+            out.append(close)
+        else:
+            open_tags.append((m[2], close))
+    out.append(words(source[at:]))
+    return b"".join(out) + b"".join(close for _, close in reversed(open_tags))
+
+
+_EACH = re.compile(rb"#each\s+(.*?)\s+as\s+(\{.*?\}|\[.*?\]|[\w$]+)(.*)", re.S)
+_SVELTE_ON = re.compile(rb"(?:\bon:?[\w|:]+)\s*=\s*[\"']?$")
+
+
+def _svelte(source: bytes) -> bytes:
+    """Everything in braces, with the block tags as the statements they stand for."""
+    out: list[bytes] = []
+    blocks: list[bytes] = []
+    at = 0
+    while (start := source.find(b"{", at)) != -1:
+        end = _end(source, start)
+        out.append(_blank(source[at:start]))
+        if end == -1:
+            out.append(b" ")
+            at = start + 1
+            continue
+        code = source[start + 1:end - 1]
+        at = end
+        word = code.lstrip()
+        if word.startswith(b"#"):
+            kind = re.match(rb"#(\w*)", word)[1]
+            blocks.append(kind)
+            each = _EACH.fullmatch(code) if kind == b"each" else None
+            if kind == b"if":
+                out.append(b"if (" + code.replace(b"#if", b"", 1) + b") {")
+            elif each is not None:
+                out.append(b"for (const " + each[2] + b" of " + each[1] + b") {" + _blank(each[3]))
+            else:                                 # await, key, snippet
+                body = re.split(rb"\s+then\b|\s+catch\b", code.replace(b"#" + kind, b"", 1))[0]
+                out.append(b"{" + (b"" if kind == b"snippet" else b"(" + body + b");") + b"\n" * (code.count(b"\n") - body.count(b"\n")))
+        elif word.startswith(b":"):
+            other = re.match(rb"\s*:else\s+if\b(.*)", code, re.S)
+            if other is not None:
+                out.append(b"} else if (" + other[1] + b") {")
+            else:                                 # the `else` of an `each`, and the parts of an `await`, are plain blocks
+                out.append((b"} else {" if blocks and blocks[-1] == b"if" else b"} {") + _blank(code))
+        elif word.startswith(b"/") and word[1:2] not in (b"/", b"*"):
+            if blocks:
+                blocks.pop()
+                out.append(b"}")
+        elif word.startswith(b"@"):
+            tag = re.match(rb"\s*@(\w+)", code)
+            body = code[tag.end():] if tag is not None else b""
+            out.append(b"const " + body + b";" if tag is not None and tag[1] == b"const" else b"(" + body + b");" if body.strip() and tag[1] != b"debug" else _blank(code))
+        elif not word:
+            out.append(_blank(code))
+        elif _SVELTE_ON.search(source, max(0, start - 60), start) is not None:
+            out.append(_handler(code))
+        else:
+            out.append(b"(" + code.replace(b"...", b"", 1) + b");" if word.startswith(b"...") else b"(" + code + b");")
+    return b"".join(out) + _blank(source[at:]) + b"}" * len(blocks)
+
+
+def _scripts(source: bytes) -> tuple[list[tuple[int, int]], set[bytes], bytes]:
+    """(where each script's code is, the languages named, the source without scripts, styles and comments)."""
+    spans, langs, rest = [], set(), bytearray(source)
     for m in _SCRIPT.finditer(source):
+        rest[m.start():m.end()] = _blank(m[0])
         if m[2] is None:
             continue
         kind = _TYPE.search(m[1])
@@ -68,9 +206,25 @@ def _component(source: bytes) -> tuple[bytes, str]:
             continue
         lang = _LANG.search(m[1])
         langs.add(lang[1].lower() if lang is not None else b"js")
-        out[m.start(2):m.end(2)] = m[2]
+        spans.append(m.span(2))
+    return spans, langs, bytes(rest)
+
+
+def _component(source: bytes, svelte: bool) -> tuple[bytes, str]:
+    spans, langs, markup = _scripts(source)
+    if not svelte:                                # only the template is markup; other blocks hold docs or translations
+        template = re.search(rb"<template\b[^>]*>(.*)</template\s*>", markup, re.S | re.I)
+        plain = template is not None and re.search(rb"\blang\s*=\s*[\"']?pug", markup[template.start():template.start(1)]) is None
+        markup = _blank(markup[:template.start(1)]) + markup[template.start(1):template.end(1)] + _blank(markup[template.end(1):]) if plain else _blank(markup)
+    read = _svelte if svelte else _vue
+    out, at = [], 0
+    for start, end in spans:                      # a script stands between two pieces of markup
+        out += [markup[at:start], source[start:end]]
+        at = end
+    pieces = [*out, markup[at:]]
+    pieces[::2] = [read(p) for p in pieces[::2]]
     language = "tsx" if langs & {b"tsx", b"jsx"} else "typescript" if langs & {b"ts", b"typescript"} else "javascript"
-    return bytes(out), language
+    return b"".join(pieces), language
 
 
 # ---- <% %> --------------------------------------------------------------------------------------------------------
@@ -335,7 +489,7 @@ def embedded_source(path: str, source: bytes) -> tuple[bytes, str, list[int] | N
     that is read. Raises when a notebook is not valid JSON."""
     low = path.lower()
     if low.endswith((".vue", ".svelte")):
-        return (*_component(source), None)
+        return (*_component(source, low.endswith(".svelte")), None)
     if low.endswith(".erb"):
         return _erb(source), "ruby", None
     if low.endswith(".jsp"):
@@ -349,11 +503,49 @@ def embedded_source(path: str, source: bytes) -> tuple[bytes, str, list[int] | N
     return None
 
 
+_HOLES = {
+    ".erb": re.compile(rb"<%.*?%>", re.S), ".jsp": re.compile(rb"<%.*?%>", re.S), ".php": re.compile(rb"<\?.*?(?:\?>|\Z)", re.S),
+    ".blade.php": re.compile(rb"\{\{.*?\}\}|\{!!.*?!!\}|<\?.*?(?:\?>|\Z)|@php\b.*?@endphp|(?<![\w@])@[a-zA-Z]+(?P<args>\s*\()?", re.S),
+    ".cshtml": re.compile(rb"@\*.*?\*@|(?<![\w@])@(?=[A-Za-z_({])", re.S), ".razor": re.compile(rb"@\*.*?\*@|(?<![\w@])@(?=[A-Za-z_({])", re.S),
+}
+
+
+def page_scripts(path: str, source: bytes) -> bytes | None:
+    """The JavaScript in the `<script>` blocks of a server-side template, or None. What the server fills in becomes `_`."""
+    low = path.lower()
+    kind = next((k for k in (".blade.php", ".erb", ".jsp", ".cshtml", ".razor") if low.endswith(k)), ".php" if low.endswith((".php", ".phtml")) else None)
+    if kind is None or b"<script" not in source.lower():
+        return None
+    out, at = [], 0
+    while (m := _HOLES[kind].search(source, at)) is not None:
+        out.append(source[at:m.start()])
+        end, value = m.end(), b"_"
+        if kind == ".blade.php" and m[0].startswith(b"@"):
+            close = _end(source, end - 1) if m["args"] else -1
+            end = close if close != -1 else m.end()
+            value = b"_" if m[0].rstrip(b"( \t") in (b"@json", b"@js") else b""
+        elif m[0] == b"@":
+            code, end = _razor_code(source, end, b"_")
+            value = b"" if code[:1] in (b"{", b"c", b"i", b"f") and code.rstrip().endswith(b"}") else b"_"
+        elif re.match(rb"<%(?![=\-])|<\?(?!=)|@php|@\*", m[0]):
+            value = b""                           # a statement or a comment fills in nothing
+        out += [value, _blank(source[m.start():max(end, m.end())])[len(value):]]
+        at = max(end, m.end())
+    page = b"".join((*out, source[at:]))
+    spans, _, _ = _scripts(page)
+    code = bytearray(_blank(page))
+    for start, end in spans:
+        code[start:end] = page[start:end]
+    return bytes(code) if code.strip() else None
+
+
 _LINE_FIELDS = frozenset({"line", "start_line", "end_line"})
 
 
-def on_real_lines(facts, lines: list[int]):
+def on_real_lines(facts, lines: list[int] | None):
     """The same facts with each line number moved from the code to the notebook it came from."""
+    if lines is None:
+        return facts
     if isinstance(facts, tuple):
         return tuple(on_real_lines(x, lines) for x in facts)
     if not is_dataclass(facts):

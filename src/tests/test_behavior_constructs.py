@@ -25,5 +25,9 @@ def test_the_fixture_parses(language):
     assert all_facts()[language].partial is False
 
 
+def test_no_known_gaps_remain():
+    assert KNOWN_GAPS == set()
+
+
 def test_only_real_cells_are_listed_as_gaps():
     assert KNOWN_GAPS <= set(CELLS)
