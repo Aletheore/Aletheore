@@ -698,7 +698,7 @@ def test_route_handler_context_reports_import_graph_budget_exhaustion(monkeypatc
 # to be replaced. check_sonarqube is looked up fresh by name on every call
 # instead (see check_static_analysis's own body), which is why that one
 # still works patched individually - see the last test below.
-def _patch_required_scanners(monkeypatch, dependency_lockfiles=None, dependency_lifecycle=None, schema_indexes=None, structured_syntax=None, duplicate_code=None, lock_order=None, semantic_hints=None, test_assertions=None, cli_docs=None, semgrep=None, gosec=None, bandit=None, trivy=None, pmd=None, environment_variables=None, vendored_code=None):
+def _patch_required_scanners(monkeypatch, dependency_lockfiles=None, dependency_lifecycle=None, schema_indexes=None, structured_syntax=None, archive_slip=None, duplicate_code=None, lock_order=None, semantic_hints=None, test_assertions=None, cli_docs=None, semgrep=None, gosec=None, bandit=None, trivy=None, pmd=None, environment_variables=None, vendored_code=None):
     monkeypatch.setattr(
         static_analysis_module,
         "_SCANNERS",
@@ -707,6 +707,7 @@ def _patch_required_scanners(monkeypatch, dependency_lockfiles=None, dependency_
             ("dependency_lifecycle", dependency_lifecycle or (lambda repo_path: _checked([]))),
             ("schema_indexes", schema_indexes or (lambda repo_path: _checked([]))),
             ("structured_syntax", structured_syntax or (lambda repo_path: _checked([]))),
+            ("archive_slip", archive_slip or (lambda repo_path: _checked([]))),
             ("duplicate_code", duplicate_code or (lambda repo_path: _checked([]))),
             ("lock_order", lock_order or (lambda repo_path: _checked([]))),
             ("semantic_hints", semantic_hints or (lambda repo_path: _checked([]))),
@@ -774,7 +775,7 @@ def test_check_static_analysis_aggregates_tools_run_and_skipped(tmp_path, monkey
         "security": 1, "correctness": 0, "supply-chain": 0, "performance": 0,
         "portability": 0, "reliability": 0, "other": 3,
     }
-    assert sorted(result["tools_run"]) == ["bandit", "cli_docs", "dependency_lifecycle", "dependency_lockfiles", "duplicate_code", "environment_variables", "gosec", "lock_order", "pmd", "schema_indexes", "semantic_hints", "semgrep", "structured_syntax", "test_assertions", "trivy", "vendored_code"]
+    assert sorted(result["tools_run"]) == ["archive_slip", "bandit", "cli_docs", "dependency_lifecycle", "dependency_lockfiles", "duplicate_code", "environment_variables", "gosec", "lock_order", "pmd", "schema_indexes", "semantic_hints", "semgrep", "structured_syntax", "test_assertions", "trivy", "vendored_code"]
     assert result["tools_skipped"] == [
         {
             "tool": "bearer",
@@ -1138,7 +1139,7 @@ def test_default_scanners_run_concurrently_but_report_in_fixed_order(tmp_path, m
     import time
 
     monkeypatch.delenv("ALETHEORE_DISABLE_PARALLEL_PARSE", raising=False)
-    started = threading.Barrier(16, timeout=5)
+    started = threading.Barrier(17, timeout=5)
 
     def scanner(name, delay):
         def run(repo_path):
@@ -1152,6 +1153,7 @@ def test_default_scanners_run_concurrently_but_report_in_fixed_order(tmp_path, m
         dependency_lifecycle=scanner("dependency_lifecycle", 0.03),
         schema_indexes=scanner("schema_indexes", 0.035),
         structured_syntax=scanner("structured_syntax", 0.033),
+        archive_slip=scanner("archive_slip", 0.027),
         duplicate_code=scanner("duplicate_code", 0.028), cli_docs=scanner("cli_docs", 0.045),
         lock_order=scanner("lock_order", 0.019),
         semantic_hints=scanner("semantic_hints", 0.022),
@@ -1163,8 +1165,8 @@ def test_default_scanners_run_concurrently_but_report_in_fixed_order(tmp_path, m
     )
     _patch_optional_scanners(monkeypatch)
     result = static_analysis_module.check_static_analysis(tmp_path)
-    assert result["tools_run"] == ["dependency_lockfiles", "dependency_lifecycle", "schema_indexes", "structured_syntax", "duplicate_code", "lock_order", "semantic_hints", "test_assertions", "cli_docs", "semgrep", "gosec", "bandit", "trivy", "pmd", "environment_variables", "vendored_code"]
-    assert [f["tool"] for f in result["findings"]] == ["dependency_lockfiles", "dependency_lifecycle", "schema_indexes", "structured_syntax", "duplicate_code", "lock_order", "semantic_hints", "test_assertions", "cli_docs", "semgrep", "gosec", "bandit", "trivy", "pmd", "environment_variables", "vendored_code"]
+    assert result["tools_run"] == ["dependency_lockfiles", "dependency_lifecycle", "schema_indexes", "structured_syntax", "archive_slip", "duplicate_code", "lock_order", "semantic_hints", "test_assertions", "cli_docs", "semgrep", "gosec", "bandit", "trivy", "pmd", "environment_variables", "vendored_code"]
+    assert [f["tool"] for f in result["findings"]] == ["dependency_lockfiles", "dependency_lifecycle", "schema_indexes", "structured_syntax", "archive_slip", "duplicate_code", "lock_order", "semantic_hints", "test_assertions", "cli_docs", "semgrep", "gosec", "bandit", "trivy", "pmd", "environment_variables", "vendored_code"]
 
 
 def test_default_scanners_stay_sequential_when_parallelism_is_disabled(tmp_path, monkeypatch):
