@@ -574,6 +574,7 @@
     "sxd_xpath",
     "libxml2",
     "ldap3",
-    "PerfectLDAP"
+    "PerfectLDAP",
+    "downranks"
   ]
 }
