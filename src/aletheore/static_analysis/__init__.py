@@ -261,7 +261,13 @@ def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
                         and previous.get("tool") == "semgrep"
                         and finding.get("tool") == "semgrep"
                     )
-                    if same_semgrep_sink or previous_graph != graph_candidate or (
+                    archive_semgrep_sink = (
+                        not previous_graph
+                        and not graph_candidate
+                        and {previous.get("tool"), finding.get("tool")}
+                        == {"semgrep", "aletheore_archive_bombs"}
+                    )
+                    if same_semgrep_sink or archive_semgrep_sink or previous_graph != graph_candidate or (
                         graph_candidate and previous_graph and previous.get("tool") != finding.get("tool")
                     ):
                         duplicate_index = previous_index
@@ -286,9 +292,21 @@ def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
             and existing.get("tool") == "semgrep"
             and finding.get("tool") == "semgrep"
         )
-        candidate = finding if graph_candidate or same_semgrep_sink else existing
-        primary = existing if graph_candidate or same_semgrep_sink else finding
-        if not graph_candidate and not same_semgrep_sink:
+        archive_semgrep_sink = (
+            not graph_candidate
+            and not is_graph_candidate(existing)
+            and {existing.get("tool"), finding.get("tool")}
+            == {"semgrep", "aletheore_archive_bombs"}
+        )
+        if archive_semgrep_sink and existing.get("tool") == "aletheore_archive_bombs":
+            candidate, primary = finding, existing
+        else:
+            candidate = finding if graph_candidate or same_semgrep_sink else existing
+            primary = existing if graph_candidate or same_semgrep_sink else finding
+        if (
+            not graph_candidate and not same_semgrep_sink
+            and (not archive_semgrep_sink or existing.get("tool") != "aletheore_archive_bombs")
+        ):
             merged[duplicate_index] = primary
         rule_ids = {str(primary.get("rule_id"))} if primary.get("rule_id") else set()
         previous_rule_ids = primary.get("also_matched_by", [])
