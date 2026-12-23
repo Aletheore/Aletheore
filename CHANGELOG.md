@@ -5,6 +5,20 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+## 0.19.0 - 2026-12-23
+
+- Added: `aletheore mcp-install` writes config for Kilo Code, Junie and Qwen Code, and `--dry-run` says which files it would write without writing anything.
+- Added: the vulnerability check reads `cabal.project.freeze` (Haskell), `deno.lock` (npm pins), `rebar.lock` (Erlang) and Gleam's `manifest.toml`, and follows `-r`/`--requirement` includes in `requirements.txt`.
+- Added: `--json` on `runtime-error` and `ingest-traces`.
+- Added: `aletheore doctor` reports whether Ollama is installed.
+- Added: a JSON Schema for `.aletheore.json`, at `schemas/aletheore-config.schema.json`, and `aletheore init` now writes `exact_edges` into the file it creates.
+- Added: the secrets check detects DSA, encrypted PKCS#8 and PGP private key headers.
+- Improved: the license check recognizes more permissive SPDX IDs, reads the repository license from `[tool.poetry]` and `setup.cfg`, and finds `LICENCE`, `COPYING`, lower-case and `LICENSE-MIT`/`LICENSE-APACHE` files.
+- Improved: event messaging output shows file locations and says when a check did not run.
+- Improved: OCaml, Nim, Crystal, Gleam, Elm, Groovy, Solidity and VB.NET files are reported as unsupported instead of being passed over.
+- Fixed: the Kotlin deserialization rule no longer misses a case where the input filter is null, or set and later reset to null.
+- Fixed: diffs made with `diff.noprefix` or `diff.mnemonicPrefix`, and renames, keep real `a/` and `b/` directories in their paths.
+- Fixed: error messages go to stderr, `ingest-sarif`, `query-dataflow` and `ingest-traces --listen` reject invalid input clearly, and `runtime-error` says it is waiting for input instead of sitting silent on a terminal.
 - Fixed: a default `aletheore mcp-install` no longer exits 1 when `.gemini/settings.json` has comments or is not valid JSON. The file is skipped with a note, as for Zed; `--target gemini-cli` still reports it as an error ([#1914](https://github.com/Aletheore/Aletheore/issues/1914)).
 - Fixed: the vulnerability check reads an aliased npm package in `package-lock.json` (`"old": "npm:lodash@4.17.20"`) under its real name, as it already did for pnpm and Yarn. Git and local-file packages in that file are no longer looked up on npm.
 - Added: the vulnerability check reads PEP 735 `[dependency-groups]` from `pyproject.toml`, the table `uv add --dev` writes, and uv's older `[tool.uv] dev-dependencies` list ([#2021](https://github.com/Aletheore/Aletheore/issues/2021)).
