@@ -24,6 +24,7 @@ from aletheore.static_analysis.joern_scanner import check_joern
 from aletheore.static_analysis.language_tools import check_language_tools
 from aletheore.static_analysis.lock_order_scanner import find_lock_order_inversions
 from aletheore.static_analysis.migration_safety_scanner import check_migration_safety
+from aletheore.static_analysis.mutable_default_scanner import check_mutable_defaults
 from aletheore.static_analysis.parser_cap_hint_scanner import find_sibling_parser_cap_gaps
 from aletheore.static_analysis.parse_recursion_scanner import check_parse_recursion
 from aletheore.static_analysis.relative_path_scanner import check_relative_path_normalization
@@ -92,6 +93,7 @@ _SCANNERS = (
     ("relative_paths", check_relative_path_normalization),
     ("crlf_regexes", check_crlf_sensitive_regexes),
     ("subprocess_encoding", check_subprocess_encoding),
+    ("mutable_defaults", check_mutable_defaults),
     ("duplicate_code", find_duplicate_code_blocks),
     ("lock_order", find_lock_order_inversions),
     ("semantic_hints", find_sibling_parser_cap_gaps),
@@ -364,7 +366,7 @@ def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
 
 def _deduplicate_native_rule_candidates(findings: list[dict]) -> list[dict]:
     """Keep native primary findings when Semgrep reports the identical rule site."""
-    native_tools = {"aletheore_parse_recursion", "aletheore_file_read_in_loop", "aletheore_unbounded_read", "aletheore_relative_path", "aletheore_crlf_regex", "aletheore_subprocess_encoding"}
+    native_tools = {"aletheore_parse_recursion", "aletheore_file_read_in_loop", "aletheore_unbounded_read", "aletheore_relative_path", "aletheore_crlf_regex", "aletheore_subprocess_encoding", "aletheore_mutable_default"}
     merged: list[dict] = []
     index: dict[tuple[str, int, str, str], int] = {}
 
