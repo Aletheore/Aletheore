@@ -1259,6 +1259,9 @@ def _query(
     if not Path(repo_path).exists():
         _stderr_console.print(_markup('[bold red]error:[/bold red] path does not exist: {}', Path(repo_path).resolve()))
         return 1
+    if not Path(repo_path).is_dir():
+        _stderr_console.print(_markup('[bold red]error:[/bold red] path is not a directory: {}', Path(repo_path).resolve()))
+        return 1
 
     if kind == "schema":
         return _query_schema(repo_path)
