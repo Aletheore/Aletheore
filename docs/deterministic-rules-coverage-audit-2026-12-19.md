@@ -134,7 +134,8 @@ Aletheore's native Python graph-taint pass now also follows request-derived
 values across resolved calls into recognized Python logger methods. It accepts
 only logging method names, treats a complete chained `replace` removing both
 CR and LF as a sanitizer, and keeps `logger.render` and the sanitized control
-quiet. Route-reachable findings receive the existing MEDIUM-confidence
+quiet. For `logger.log`, the level argument is excluded from sink values while
+positional and named message forms are covered. Route-reachable findings receive the existing MEDIUM-confidence
 promotion and are mapped to the CLI's
 `request-input-to-header-log-injection` dataflow category. This covers Python
 logger flows; native Python HTTP-header assignment coverage remains separate

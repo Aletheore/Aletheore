@@ -63,14 +63,15 @@ def test_internal_graph_taint_follows_request_input_to_cross_file_dynamic_sql(tm
     assert finding["path"] == "db.py" and finding["line"] == 2
 
 
-@pytest.mark.parametrize("method,expected", [("warning", True), ("render", False)])
+@pytest.mark.parametrize("method,expected", [("warning", True), ("render", False), ("log", False)])
 @pytest.mark.parametrize("sanitize,expect_flow", [(False, True), (True, False)])
 def test_python_native_graph_follows_request_data_to_cross_file_logger(tmp_path, method, expected, sanitize, expect_flow):
     value = 'value.replace("\\r", "").replace("\\n", "")' if sanitize else "value"
     repo = _repo(
         tmp_path,
         'def handler(request):\n    message = request.args.get("message")\n    run_query(message)\n',
-        f'def run_query(value):\n    logger.{method}({value})\n',
+        'def run_query(value):\n    logger.log(value, "fixed")\n'
+        if method == "log" else f'def run_query(value):\n    logger.{method}({value})\n',
     )
 
     findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
@@ -83,6 +84,24 @@ def test_python_native_graph_follows_request_data_to_cross_file_logger(tmp_path,
         assert finding["cwe"] == ["CWE-117"]
         assert finding["flow_source"]["file"] == "app.py"
         assert finding["flow_hops"]
+
+
+@pytest.mark.parametrize("call", ["logger.log(20, value)", "logger.log(level=20, msg=value)"])
+def test_python_native_graph_tracks_log_message_but_not_level(tmp_path, call):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    message = request.args.get("message")\n    run_query(message)\n',
+        f'def run_query(value):\n    {call}\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert skipped == []
+    finding, = [
+        item for item in findings
+        if item["rule_id"] == "python-graph-cross-file-header-log-injection"
+    ]
+    assert finding["flow_source"]["file"] == "app.py"
 
 
 def test_python_native_header_log_flow_reaches_cli_dataflow_output(tmp_path):

@@ -598,7 +598,9 @@ def _python_header_log_sink(function: _Function, call: Node, tainted: set[str]) 
     if method not in _LOG_METHODS or not re.search(r"(?:^|\.)(?:log|logger|logging)$", receiver):
         return False
     positional, keywords = _call_arguments(call, function.source)
-    values = [*positional, *keywords.values()]
+    values = positional[1:] if method == "log" else positional
+    if keywords.get("msg") is not None:
+        values = [*values, keywords["msg"]]
     return any(
         not _python_header_log_sanitized(value, function.source)
         and (_is_request_source(value, function.source) or _contains_identifier(value, function.source, tainted))
