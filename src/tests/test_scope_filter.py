@@ -29,7 +29,10 @@ def test_normalize_under_and_in_scope():
 
 
 def test_is_test_path_conventions():
-    for p in ("tests/a.py", "pkg/test_a.py", "pkg/a_test.go", "src/a.test.ts", "src/a.spec.js", "x/__tests__/a.js", "pkg/conftest.py"):
+    for p in (
+        "tests/a.py", "pkg/test_a.py", "pkg/a_test.go", "src/a.test.ts", "src/a.spec.js",
+        "x/__tests__/a.js", "pkg/conftest.py", "fuzz/target.c", "fuzzing/afl.c", "test/fuzzers/main.cpp",
+    ):
         assert is_test_path(p), p
     for p in ("pkg/a.py", "pkg/testing.py", "pkg/contest.go", "src/latest.ts"):
         assert not is_test_path(p), p

@@ -5,6 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Fixed: native graph findings are now marked as test code when their flow starts in or passes through test, fixture, spec, or fuzzing paths, even if the sink is in a production file. Fuzz harness directories are recognized as test paths.
 - Fixed: native request-to-sink findings in test, fixture, and spec paths are now marked as test code and kept as hints. Route reachability cannot promote those findings as production flows.
 - Added: Java endpoint mapping now recognizes class-level `@WebServlet` literal `value` and `urlPatterns`, and links them to `doGet`/`doPost` and the other HTTP handler methods. Dynamic annotation paths remain visible as unresolved endpoints instead of being guessed.
 - Fixed: the Java native graph-taint pass now applies its proven-dead-input proof to all supported security sinks, including response writers, instead of only SQL. Live request flows remain candidates; constant-dead branches and proven-safe collection values are filtered.

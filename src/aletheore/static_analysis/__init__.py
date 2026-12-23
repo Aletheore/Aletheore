@@ -602,15 +602,28 @@ def annotate_route_reachable_findings(
 
         marked_test_code = False
         for finding in findings:
-            if (
-                isinstance(finding, dict)
-                and finding.get("request_input_flow") is True
-                and isinstance(finding.get("path"), str)
-                and is_test_path(finding["path"].replace("\\", "/"))
-            ):
+            if not isinstance(finding, dict) or finding.get("request_input_flow") is not True:
+                continue
+            sink_path = finding.get("path")
+            sink_is_test = isinstance(sink_path, str) and is_test_path(sink_path.replace("\\", "/"))
+            flow_paths = []
+            source = finding.get("flow_source")
+            if isinstance(source, dict) and isinstance(source.get("file"), str):
+                flow_paths.append(source["file"])
+            hops = finding.get("flow_hops")
+            if isinstance(hops, list):
+                flow_paths.extend(
+                    hop["file"] for hop in hops
+                    if isinstance(hop, dict) and isinstance(hop.get("file"), str)
+                )
+            flow_uses_test = any(is_test_path(path.replace("\\", "/")) for path in flow_paths)
+            if sink_is_test or flow_uses_test:
                 finding["test_code"] = True
                 finding["hint"] = True
-                finding["test_code_basis"] = "finding is in a test, fixture, or spec path"
+                finding["test_code_basis"] = (
+                    "finding is in a test, fixture, or spec path"
+                    if sink_is_test else "flow source or call path uses a test, fixture, spec, or fuzzing path"
+                )
                 marked_test_code = True
         if marked_test_code:
             refresh_finding_summary(static_analysis)

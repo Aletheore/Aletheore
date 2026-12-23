@@ -10,7 +10,10 @@ from __future__ import annotations
 import re
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
-_TEST_DIRS = {"test", "tests", "__tests__", "testdata", "spec", "specs", "e2e", "fixtures", "__mocks__"}
+_TEST_DIRS = {
+    "test", "tests", "__tests__", "testdata", "spec", "specs", "e2e", "fixtures", "__mocks__",
+    "fuzz", "fuzzing", "fuzzers",
+}
 _TEST_NAME = re.compile(
     r"(^test_.*\.py$|_test\.(py|go)$|^conftest\.py$|\.(test|spec)\.[cm]?[jt]sx?$|(Test|Tests|IT)\.(java|kt)$|_spec\.rb$)"
 )

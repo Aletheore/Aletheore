@@ -5767,3 +5767,17 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   `updateFirst`/`updateMulti` and MongoDB `findOneAndReplace`. Parameterized
   cross-file positives cover these paths, and scalar filter controls ensure
   ordinary `Filters.eq` values stay quiet.
+
+### Demote graph flows that originate in fuzz/test code
+
+- The held-out C/C++ scan had 19 `c-cpp-graph-untrusted-buffer-operation`
+  findings in cJSON: 18 reached production sinks from `fuzzing/afl.c` or
+  `fuzzing/fuzz_main.c`, and one was in a fuzzer source file. The finding path
+  alone missed the test context because the sink was often in `cJSON.c`.
+- `fuzz/`, `fuzzing/`, and `fuzzers/` are now recognized test directories.
+  Native graph findings become test-code hints when the sink, source, or any
+  recorded call hop is in a test, fixture, spec, or fuzzing path. Findings are
+  retained; the annotation downranks their PR presentation without claiming
+  the flow is absent.
+- This specifically addresses test-origin flow noise. It does not prove that
+  the production sink is safe for production callers.
