@@ -1361,7 +1361,7 @@ runtime_models:
     sql-output-sanitizers: [mysql_real_escape_string]
     path-sanitizers: [filename, basename]
     html-sanitizers: [xmlEncodeSpecialChars]
-    header-log-sanitizers: [std::regex_replace]
+    header-log-sanitizers: [std::regex_replace, strcspn]
 
 
 
