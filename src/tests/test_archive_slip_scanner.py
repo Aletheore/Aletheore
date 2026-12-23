@@ -24,6 +24,22 @@ def unpack(archive: ZipFile, destination):
     assert finding["line"] == 6
 
 
+def test_manual_archive_write_through_path_open_keyword_mode_is_reported(tmp_path):
+    result = _scan(tmp_path, '''
+from zipfile import ZipFile
+
+def unpack(archive: ZipFile, destination):
+    for member in archive.infolist():
+        target = destination / member.filename
+        with target.open(mode="wb") as output:
+            output.write(archive.read(member))
+''')
+
+    assert [finding["rule_id"] for finding in result["findings"]] == [
+        "python-archive-member-path-traversal"
+    ]
+
+
 def test_resolved_path_containment_keeps_manual_zip_write_quiet(tmp_path):
     result = _scan(tmp_path, '''
 from zipfile import ZipFile
