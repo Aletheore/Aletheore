@@ -446,6 +446,8 @@ def annotate_route_reachable_findings(
                         if finding.get("rule_id") == "c-cpp-graph-cross-file-sql-injection"
                         else "external-input-to-log-injection"
                         if finding.get("rule_id") == "c-cpp-graph-log-injection"
+                        else "request-input-to-header-log-injection"
+                        if finding.get("rule_id") == "c-cpp-graph-header-injection"
                         else "external-input-to-xss"
                         if finding.get("rule_id") == "c-cpp-graph-cross-file-xss"
                         else "external-input-to-format-string"
