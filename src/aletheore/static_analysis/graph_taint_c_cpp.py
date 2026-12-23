@@ -50,6 +50,7 @@ _SQL_SINK_ARGUMENTS = {
     "sqlite3_prepare_v3": 1, "mysql_query": 1, "mysql_real_query": 1,
     "PQexec": 1, "PQexecParams": 1, "SQLExecDirect": 1,
 }
+_XML_ENTITY_OPTIONS = {"XML_PARSE_NOENT", "XML_PARSE_DTDLOAD", "XML_PARSE_DTDATTR", "XML_PARSE_DTDVALID"}
 _SQL_STRING_BUILDERS = {"sprintf", "snprintf", "vsprintf", "vsnprintf", "strcat", "strncat"}
 
 
@@ -723,6 +724,28 @@ def _sql_sink_tainted(function: dict, call, tainted: set[str]) -> bool:
     index = _SQL_SINK_ARGUMENTS.get(_call_name(call, function["source"]))
     args = _arguments(call)
     return index is not None and index < len(args) and _contains(args[index], function["source"], tainted)
+
+def _xml_entity_sink_tainted(function: dict, call, tainted: set[str]) -> bool:
+    """Match tainted XML text parsed with libxml2 entity/DTD processing enabled."""
+    name = _call_name(call, function["source"])
+    layouts = {
+        "xmlReadMemory": (0, 4),
+        "xmlCtxtReadMemory": (1, 5),
+        "xmlReadDoc": (0, 3),
+        "xmlCtxtReadDoc": (1, 4),
+    }
+    layout = layouts.get(name)
+    args = _arguments(call)
+    if layout is None or max(layout) >= len(args):
+        return False
+    input_index, options_index = layout
+    options = _text(function["source"], args[options_index])
+    return (
+        not re.search(r"\\bXML_PARSE_NO_XXE\\b", options)
+        and any(re.search(rf"\\b{option}\\b", options) for option in _XML_ENTITY_OPTIONS)
+        and _contains(args[input_index], function["source"], tainted)
+    )
+
 
 def _log_sink_tainted(function: dict, call, tainted: set[str]) -> bool:
     """Match tainted message data at C logging APIs, not arbitrary output calls."""
@@ -2399,9 +2422,10 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                         command = _command_sink_tainted(current, sink, tainted)
                         path_flow = _path_sink_tainted(current, sink, path_tainted)
                         sql = _sql_sink_tainted(current, sink, tainted)
+                        xxe = _xml_entity_sink_tainted(current, sink, tainted)
                         log_flow = _log_sink_tainted(current, sink, tainted)
                         header_flow = _c_header_sink_tainted(current, sink, tainted)
-                    if not vulnerable and not ssrf and not command and not path_flow and not sql and not log_flow and not header_flow:
+                    if not vulnerable and not ssrf and not command and not path_flow and not sql and not xxe and not log_flow and not header_flow:
                         continue
                     line = sink.start_point[0] + 1
                     rule_id = (
@@ -2409,6 +2433,7 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                         "c-cpp-graph-cross-file-command-injection" if command else
                         "c-cpp-graph-external-input-path-traversal" if path_flow else
                         "c-cpp-graph-cross-file-sql-injection" if sql else
+                        "c-cpp-graph-xxe" if xxe else
                         "c-cpp-graph-header-injection" if header_flow else
                         "c-cpp-graph-log-injection" if log_flow else
                         "c-cpp-graph-untrusted-format-string" if cwe == "CWE-134" else
@@ -2426,22 +2451,24 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                             if ssrf else "External input may reach shell execution through resolved C/C++ calls"
                             if command else "External input may reach a C/C++ filesystem path through resolved calls"
                             if path_flow else "External input may reach a C/C++ SQL text argument through resolved calls"
-                            if sql else "External input may reach a CGI response header through resolved C/C++ calls"
+                            if sql else "External XML input may reach a libxml2 parser with DTD or entity processing enabled"
+                            if xxe else "External input may reach a CGI response header through resolved C/C++ calls"
                             if header_flow else "External input may reach a C/C++ log message through resolved calls"
                             if log_flow else "External input may reach an unbounded C/C++ buffer operation through resolved calls"
                             if cwe != "CWE-134" else "External input may control a C/C++ format string through resolved calls"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf else "CWE-78" if command else "CWE-22" if path_flow else "CWE-89" if sql else "CWE-113" if header_flow else "CWE-117" if log_flow else (cwe or "CWE-120")],
+                        "cwe": ["CWE-918" if ssrf else "CWE-78" if command else "CWE-22" if path_flow else "CWE-89" if sql else "CWE-611" if xxe else "CWE-113" if header_flow else "CWE-117" if log_flow else (cwe or "CWE-120")],
                         "confidence": "LOW", "hint": True,
-                        "evidence_type": "internal_graph_taint_candidate" if ssrf or command or path_flow or sql or log_flow or header_flow or cwe == "CWE-134" else "internal_graph_memory_candidate",
+                        "evidence_type": "internal_graph_taint_candidate" if ssrf or command or path_flow or sql or xxe or log_flow or header_flow or cwe == "CWE-134" else "internal_graph_memory_candidate",
                         "request_input_flow": True, "path": current["path"], "line": line,
                         "message": (
                             "External C/C++ input reaches an outbound HTTP URL setting through Aletheore's resolved call graph; validate the destination against an explicit allowlist."
                             if ssrf else "External C/C++ input reaches shell execution through Aletheore's resolved call graph; avoid system/popen or pass validated arguments to a fixed executable."
                             if command else "External C/C++ input reaches a filesystem path through Aletheore's resolved call graph; validate it against an approved base directory."
                             if path_flow else "External C/C++ input reaches a SQL text argument through Aletheore's resolved call graph; bind values as parameters and keep query structure fixed."
-                            if sql else "External C/C++ input reaches a CGI response header through Aletheore's resolved call graph; reject or encode CR and LF before writing header values."
+                            if sql else "External XML input reaches a libxml2 parser with DTD or entity processing enabled; disable those options or use XML_PARSE_NO_XXE."
+                            if xxe else "External C/C++ input reaches a CGI response header through Aletheore's resolved call graph; reject or encode CR and LF before writing header values."
                             if header_flow else "External C/C++ input reaches a C/C++ log message through Aletheore's resolved call graph; remove or encode CR and LF before logging untrusted values."
                             if log_flow else "External C/C++ input may reach an unbounded buffer operation through Aletheore's resolved call graph; validate lengths and use bounded APIs."
                             if cwe != "CWE-134" else "External C/C++ input may control a printf-family format string through Aletheore's resolved call graph; use a fixed format such as %s."
