@@ -283,6 +283,27 @@ def test_check_bandit_drops_b608_false_positive_shaped_like_wiki_html(tmp_path):
     assert result["findings"] == []
 
 
+def test_b608_false_positive_filter_reads_source_past_two_megabytes(tmp_path):
+    (tmp_path / "frontend.py").write_text(
+        "#" + ("x" * (2 * 1024 * 1024)) + "\n" + _WIKI_LIKE_FALSE_POSITIVE_SOURCE,
+        encoding="utf-8",
+    )
+    payload = {
+        "results": [{
+            "filename": "./frontend.py",
+            "issue_severity": "MEDIUM",
+            "issue_text": "Possible SQL injection vector through string-based query construction.",
+            "line_number": 6,
+            "test_id": "B608",
+        }],
+    }
+    mock_result = _mock_run(1, stdout=json.dumps(payload))
+    with patch("aletheore.static_analysis.bandit_scanner.shutil.which", return_value="/usr/bin/bandit"), \
+         patch("aletheore.static_analysis.bandit_scanner.subprocess.run", return_value=mock_result):
+        result = check_bandit(tmp_path)
+    assert result["findings"] == []
+
+
 def test_check_bandit_keeps_a_real_b608_true_positive(tmp_path):
     (tmp_path / "vuln.py").write_text(
         "def get_user(cursor, user_id):\n"

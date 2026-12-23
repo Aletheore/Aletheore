@@ -11,7 +11,6 @@ from aletheore.subprocess_utils import command_argv
 from aletheore.static_analysis._exclusions import excluded_dir_names, filter_findings, has_real_file
 
 DEFAULT_BANDIT_TIMEOUT_SECONDS = 180
-_MAX_BANDIT_SOURCE_BYTES = 2 * 1024 * 1024
 
 _SEVERITY_MAP = {"HIGH": "critical", "MEDIUM": "major", "LOW": "minor"}
 
@@ -289,7 +288,6 @@ def check_bandit(repo_path: Path, timeout: int = DEFAULT_BANDIT_TIMEOUT_SECONDS)
                     repo_path / rel_path,
                     encoding="utf-8",
                     errors="ignore",
-                    max_bytes=_MAX_BANDIT_SOURCE_BYTES,
                 )
             source = source_cache[rel_path]
             if source is not None and not _sql_injection_is_plausible(source, line):

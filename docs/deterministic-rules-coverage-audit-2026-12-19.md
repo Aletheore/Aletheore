@@ -5173,3 +5173,13 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 - Added a >2 MiB Python file whose indexed function appears at the end.
   The targeted search-index regression pair passed (**2 passed**); Ruff and
   `git diff --check` passed.
+
+### Remove Bandit source byte budget (2026-12-23)
+
+- Bandit's B608 precision filter read at most 2 MiB of source, which could
+  turn a suppressible HTML/JavaScript false positive into a reported SQLi
+  candidate when the relevant code was later in a large file. Removed the
+  source-byte cap.
+- Added a >2 MiB HTML/JavaScript-shaped source with the B608 candidate at its
+  end and verifies the precision filter still suppresses it. Focused test
+  suite passed (**17 passed**); Ruff and `git diff --check` passed.
