@@ -93,8 +93,6 @@ from pathlib import Path
 
 from aletheore.safe_io import read_bytes_or_none
 
-_MAX_MIGRATION_SOURCE_BYTES = 2 * 1024 * 1024
-
 from tree_sitter import Node, Parser
 
 from aletheore.scanner.graph import PHP_LANGUAGE, PY_LANGUAGE, RUBY_LANGUAGE
@@ -773,7 +771,7 @@ def extract_django_migrations(
 
     for path in sorted(files, key=lambda p: p.relative_to(repo_path).as_posix()):
         rel_path = path.relative_to(repo_path).as_posix()
-        source = read_bytes_or_none(path, max_bytes=_MAX_MIGRATION_SOURCE_BYTES)
+        source = read_bytes_or_none(path)
         if source is None:
             continue
         if not looks_like_django_migration(source):
@@ -1348,7 +1346,7 @@ def extract_alembic_migrations(
         )
         for path in files:
             rel_path = path.relative_to(repo_path).as_posix()
-            source = read_bytes_or_none(path, max_bytes=_MAX_MIGRATION_SOURCE_BYTES)
+            source = read_bytes_or_none(path)
             if source is None:
                 continue
             if b"down_revision" not in source:
@@ -2042,7 +2040,7 @@ def extract_rails_migrations(
         )
         for path in files:
             rel_path = path.relative_to(repo_path).as_posix()
-            source = read_bytes_or_none(path, max_bytes=_MAX_MIGRATION_SOURCE_BYTES)
+            source = read_bytes_or_none(path)
             if source is None:
                 continue
             sources.append(rel_path)

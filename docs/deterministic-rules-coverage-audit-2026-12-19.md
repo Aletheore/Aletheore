@@ -5320,3 +5320,10 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   reads at 2 MB. Removed these limits and added a late `pub use` regression.
   Environment and Rust resolver suites passed (**57 passed**); Ruff and
   `git diff --check` passed.
+
+### Remove ORM migration source budget (2026-12-23)
+
+- Django, Alembic, and Rails migration extraction read only the first 2 MB of
+  each source. Removed that cutoff and added a Django migration regression
+  with the operation after 2 MB. The migration safety suite passed (**13
+  passed**); Ruff and `git diff --check` passed.
