@@ -4778,13 +4778,13 @@ def healthcheck(
     path = _resolve_path(path, path_option)
     _checked_dir(path)
     if base_url is None:
-        console.print(
+        _stderr_console.print(
             "[bold red]error:[/bold red] --base-url is required - it is the root URL of a "
             "*running* instance of this repo, which healthcheck probes using the endpoints "
             "already mapped in .aletheore/air.json."
         )
-        console.print("\n  aletheore healthcheck . --base-url http://localhost:8000", style="cyan")
-        console.print(
+        _stderr_console.print("\n  aletheore healthcheck . --base-url http://localhost:8000", style="cyan")
+        _stderr_console.print(
             "\nOnly GET endpoints are probed, and no request body is ever sent.", style="dim"
         )
         raise typer.Exit(code=1)
