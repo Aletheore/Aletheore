@@ -83,7 +83,7 @@ _PRINCIPAL = re.compile(
 )
 
 
-def _owner_scoped_lookup(body: str, match: re.Match[str]) -> bool:
+def _owner_scoped_lookup(body: str, match: re.Match[str], language: str = "") -> bool:
     """Recognize explicit owner/tenant constraints attached to the lookup.
 
     This deliberately requires both an ownership field and a current-principal
@@ -93,28 +93,15 @@ def _owner_scoped_lookup(body: str, match: re.Match[str]) -> bool:
     opening = body.find("(", match.start(), match.end() + 2)
     if opening < 0:
         return False
+    masked = _mask_lookup_non_code(body[opening:opening + 2049], language)
     depth = 0
-    quote: str | None = None
-    escaped = False
-    for index in range(opening, min(len(body), opening + 2048)):
-        char = body[index]
-        if quote is not None:
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif char == quote:
-                quote = None
-            continue
-        if char in "'\"`":
-            quote = char
-        elif char == "(":
+    for index, char in enumerate(masked):
+        if char == "(":
             depth += 1
         elif char == ")":
             depth -= 1
             if depth == 0:
-                arguments = _mask_lookup_non_code(body[opening + 1:index])
-                return _owner_bound_to_principal(arguments)
+                return _owner_bound_to_principal(masked[1:index])
     return False
 
 
@@ -133,17 +120,44 @@ def _owner_bound_to_principal(arguments: str) -> bool:
     return False
 
 
-def _mask_lookup_non_code(source: str) -> str:
+def _mask_lookup_non_code(source: str, language: str) -> str:
     """Blank quoted literals and comments before recognizing lookup filters."""
     output = list(source)
+    language = language.casefold()
     quote: str | None = None
     escaped = False
     line_comment = False
     block_comment = False
+    regex_literal = False
+    regex_class = False
     index = 0
+
+    def regex_starts_here(offset: int) -> bool:
+        previous = offset - 1
+        while previous >= 0 and source[previous].isspace():
+            previous -= 1
+        if previous < 0 or source[previous] in "([{=,:;!?&|>":
+            return True
+        prefix = source[:previous + 1].rstrip()
+        return re.search(r"\b(?:return|throw|case|yield|await)\s*$", prefix) is not None
+
     while index < len(source):
         char = source[index]
         following = source[index + 1] if index + 1 < len(source) else ""
+        if regex_literal:
+            output[index] = " " if char != "\n" else "\n"
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == "[":
+                regex_class = True
+            elif char == "]":
+                regex_class = False
+            elif char == "/" and not regex_class:
+                regex_literal = False
+            index += 1
+            continue
         if line_comment:
             if char == "\n":
                 line_comment = False
@@ -163,20 +177,34 @@ def _mask_lookup_non_code(source: str) -> str:
                 escaped = False
             elif char == "\\":
                 escaped = True
-            elif char == quote:
+            elif source.startswith(quote, index):
+                for position in range(index, min(index + len(quote), len(source))):
+                    if source[position] != "\n":
+                        output[position] = " "
+                index += len(quote) - 1
                 quote = None
         elif char in "'\"`":
+            if language == "python" and source.startswith(char * 3, index):
+                quote = char * 3
+                for position in range(index, min(index + 3, len(source))):
+                    output[position] = " "
+                index += 2
+            else:
+                output[index] = " "
+                quote = char
+        elif char == "/" and language in {"javascript", "typescript"} and regex_starts_here(index):
             output[index] = " "
-            quote = char
-        elif char == "/" and following == "/":
+            regex_literal = True
+            regex_class = False
+        elif char == "/" and following == "/" and language not in {"python", "ruby"}:
             output[index] = output[index + 1] = " "
             index += 1
             line_comment = True
-        elif char == "/" and following == "*":
+        elif char == "/" and following == "*" and language not in {"python", "ruby"}:
             output[index] = output[index + 1] = " "
             index += 1
             block_comment = True
-        elif char == "#":
+        elif char == "#" and language in {"python", "ruby", "php"}:
             output[index] = " "
             line_comment = True
         index += 1
@@ -228,7 +256,7 @@ def check_idor_hints(repo_path: Path, endpoints: list[dict]) -> dict:
         for parameter in parameters:
             for variable in _lookup_variables(body, parameter):
                 match = _fetch_uses_variable(body, variable)
-                if match is not None and not _owner_scoped_lookup(body, match):
+                if match is not None and not _owner_scoped_lookup(body, match, language):
                     candidate = match
                     break
             if candidate is not None:

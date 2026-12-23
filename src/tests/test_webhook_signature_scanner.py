@@ -334,6 +334,29 @@ def test_idor_hint_requires_owner_field_bound_to_the_principal(tmp_path):
 
     assert [(finding["path"], finding["line"]) for finding in result["findings"]] == [("routes.py", 2)]
 
+
+def test_idor_owner_filter_masking_handles_language_specific_syntax(tmp_path):
+    (tmp_path / "routes.py").write_text(
+        "def scoped(request):\n"
+        '    return User.objects.get(pk=request.path_params["user_id"], owner_id=request.user.id // 1)\n'
+        "def triple_quoted(request):\n"
+        '    return User.objects.get(pk=request.path_params["user_id"], note="""say "hi""", owner=request.user)\n'
+    )
+    (tmp_path / "routes.js").write_text(
+        "function scoped(req) { return db.find({ id: req.params.user_id, owner: currentUser.#owner }); }\n"
+        'function regexScoped(req) { return db.find(/\\"\\/\\/\\//, { id: req.params.user_id, owner: current_user }); }\n'
+    )
+
+    result = check_idor_hints(tmp_path, [
+        {"method": "GET", "path": "/users/{user_id}", "file": "routes.py", "line": 1, "handler": "scoped"},
+        {"method": "GET", "path": "/users/{user_id}", "file": "routes.py", "line": 3, "handler": "triple_quoted"},
+        {"method": "GET", "path": "/users/{user_id}", "file": "routes.js", "line": 1, "handler": "scoped"},
+        {"method": "GET", "path": "/users/{user_id}", "file": "routes.js", "line": 2, "handler": "regexScoped"},
+    ])
+
+    assert result["findings"] == []
+    assert result["tools_skipped"] == []
+
 def test_idor_hint_reads_large_source_and_handler_without_size_caps(tmp_path):
     path = tmp_path / "routes.py"
     path.write_text(

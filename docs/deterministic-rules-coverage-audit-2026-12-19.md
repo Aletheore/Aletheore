@@ -5612,3 +5612,14 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 - The full deterministic Semgrep fixture scan passed (**1 passed, 29.58s**),
   with all expected findings and no safe-control hits. Ruff and
   `git diff --check` passed.
+
+### Preserve IDOR owner checks through language-specific syntax (2026-12-23)
+
+- IDOR lookup filtering now masks comments and literals according to the
+  handler language. Python floor division and triple-quoted strings no longer
+  hide owner checks; JavaScript private fields and regex literals no longer
+  start phantom comments or quotes. Call-boundary matching uses the same
+  masker and stays within the existing 2 KiB argument window.
+- Added regressions for all four review cases. The complete route-auth,
+  webhook, and IDOR scanner module passed (**17 passed**); Ruff and
+  `git diff --check` passed.
