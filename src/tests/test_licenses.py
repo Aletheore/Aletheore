@@ -469,6 +469,118 @@ def test_detect_repo_license_from_license_rst_file(tmp_path):
     assert result["detected_from"] == "LICENSE.rst text match"
 
 
+def test_detect_repo_license_reads_licence_and_lower_case_filenames(tmp_path):
+    # #2026: LICENCE (British spelling), COPYING variants, and
+    # lower-case names are real conventions this list used to miss
+    # entirely, so a repo licensed only under one of those names
+    # reported "unknown". Each name gets its own directory so the
+    # lower-case cases stay meaningful on case-insensitive filesystems.
+    for index, filename in enumerate(
+        (
+            "LICENCE", "LICENCE.md", "LICENCE.txt", "LICENCE.rst",
+            "COPYING.md", "COPYING.txt",
+            "license", "license.md", "License.txt", "licence", "licence.txt", "copying",
+        )
+    ):
+        repo = tmp_path / f"repo{index}"
+        repo.mkdir()
+        (repo / filename).write_text("MIT License")
+        result = detect_repo_license(repo)
+        assert result["category"] == "permissive", filename
+        assert result["detected_from"] == f"{filename} text match"
+
+
+def test_detect_repo_license_reads_rust_dual_license_files(tmp_path):
+    # #2026: the Rust dual-license convention ships LICENSE-MIT and
+    # LICENSE-APACHE side by side with no plain LICENSE at all.
+    mit_only = tmp_path / "mit_only"
+    mit_only.mkdir()
+    (mit_only / "LICENSE-MIT").write_text("MIT License")
+    result = detect_repo_license(mit_only)
+    assert result["category"] == "permissive"
+    assert result["detected_from"] == "LICENSE-MIT text match"
+
+    apache_only = tmp_path / "apache_only"
+    apache_only.mkdir()
+    (apache_only / "LICENSE-APACHE").write_text(_REAL_APACHE_2_0_TEXT)
+    result = detect_repo_license(apache_only)
+    assert result["category"] == "permissive"
+    assert result["detected_from"] == "LICENSE-APACHE text match"
+
+    both = tmp_path / "both"
+    both.mkdir()
+    (both / "LICENSE-MIT").write_text("MIT License")
+    (both / "LICENSE-APACHE").write_text(_REAL_APACHE_2_0_TEXT)
+    result = detect_repo_license(both)
+    assert result["category"] == "permissive"
+    assert result["detected_from"] == "LICENSE-MIT, LICENSE-APACHE text match"
+
+    # The pair is a choice, so the more permissive of the two contents
+    # wins even when it is not the first file checked.
+    mixed = tmp_path / "mixed"
+    mixed.mkdir()
+    (mixed / "LICENSE-MIT").write_text("GNU GENERAL PUBLIC LICENSE")
+    (mixed / "LICENSE-APACHE").write_text(_REAL_APACHE_2_0_TEXT)
+    result = detect_repo_license(mixed)
+    assert result["category"] == "permissive"
+    assert result["detected_from"] == "LICENSE-MIT, LICENSE-APACHE text match"
+
+
+def test_detect_repo_license_skips_a_directory_named_like_a_license_file(tmp_path):
+    # A scanned repo is untrusted input: a directory (or FIFO/device)
+    # carrying a license filename must be skipped, not opened -
+    # read_text() on a directory raises, and on a FIFO it blocks.
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "LICENSE").mkdir()
+    (repo / "LICENCE").write_text("MIT License")
+    result = detect_repo_license(repo)
+    assert result["category"] == "permissive"
+    assert result["detected_from"] == "LICENCE text match"
+
+
+def test_detect_repo_license_falls_back_to_case_variant_candidates(tmp_path, monkeypatch):
+    # Simulate case-only collisions because Windows and default macOS filesystems
+    # cannot create these entries side by side on disk.
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    original_iterdir = Path.iterdir
+
+    class Entry:
+        def __init__(self, name, is_file, content=""):
+            self.name = name
+            self._is_file = is_file
+            self.content = content
+
+        def is_file(self):
+            return self._is_file
+
+        def read_text(self, encoding=None, errors=None):
+            return self.content
+
+    def run(entries):
+        def iterdir(path):
+            if path == repo:
+                return iter(entries)
+            return original_iterdir(path)
+
+        monkeypatch.setattr(Path, "iterdir", iterdir)
+        return detect_repo_license(repo)
+
+    # An exact-case directory must not shadow a readable lower-case file.
+    result = run([Entry("LICENSE", False), Entry("license", True, "MIT License")])
+    assert result["category"] == "permissive"
+    assert result["detected_from"] == "license text match"
+
+    # Nor should an exact-case but unrecognized file prevent trying a
+    # differently-cased file that contains a recognized license.
+    result = run(
+        [Entry("LICENSE", True, "unrecognized license text"), Entry("license", True, "MIT License")]
+    )
+    assert result["category"] == "permissive"
+    assert result["detected_from"] == "license text match"
+
+
 def test_detect_repo_license_from_mit_license_file_text(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()

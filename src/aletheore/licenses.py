@@ -382,14 +382,73 @@ def detect_repo_license(repo_path: Path) -> dict:
     # Flask's own real repo uses exactly this filename (a common
     # convention for reStructuredText-docs-style Python projects) and
     # was invisible to this list entirely.
-    for filename in ("LICENSE", "LICENSE.md", "LICENSE.txt", "LICENSE.rst", "COPYING"):
-        candidate = repo_path / filename
-        if candidate.exists():
+    # LICENCE (British spelling), LICENSE-MIT/LICENSE-APACHE (the Rust
+    # dual-license convention), and COPYING variants are the same
+    # convention under a different spelling - a repo using only one of
+    # those was invisible to this list (#2026).
+    license_filenames = (
+        "LICENSE", "LICENSE.md", "LICENSE.txt", "LICENSE.rst",
+        "LICENCE", "LICENCE.md", "LICENCE.txt", "LICENCE.rst",
+        "LICENSE-MIT", "LICENSE-APACHE",
+        "COPYING", "COPYING.md", "COPYING.txt",
+    )
+    # Match names case-insensitively by listing the directory once:
+    # license, License.txt and licence are the same convention under a
+    # different case, and a case-sensitive lookup misses them on Linux.
+    # An exact canonical spelling wins over a differently cased
+    # duplicate where both can coexist.
+    try:
+        entries = sorted(repo_path.iterdir(), key=lambda entry: entry.name)
+    except OSError:
+        entries = []
+    entries_by_lower_name = {}
+    for entry in entries:
+        entries_by_lower_name.setdefault(entry.name.casefold(), []).append(entry)
+    for filename in license_filenames:
+        candidates = entries_by_lower_name.get(filename.casefold(), [])
+        # Prefer the exact canonical spelling, then fall back through any
+        # case variants. A directory or unrecognized exact-case file must
+        # not hide another usable spelling of the same license name.
+        candidates = sorted(candidates, key=lambda entry: (entry.name != filename, entry.name))
+        for candidate in candidates:
+            # is_file(), not exists(): a directory (or FIFO/device) carrying
+            # a license filename in a scanned, untrusted repo must not be
+            # opened - read_text() on a directory raises, and on a FIFO it
+            # blocks until a writer appears.
+            if not candidate.is_file():
+                continue
             text = candidate.read_text(encoding="utf-8", errors="ignore")
             category = _categorize_license_file_text(text)
-            if category != "unknown":
-                return {"category": category, "detected_from": f"{filename} text match"}
-
+            if category == "unknown":
+                continue
+            if filename == "LICENSE-MIT":
+                # The Rust dual-license pair means "either license", the
+                # same choice an SPDX "MIT OR Apache-2.0" expression makes:
+                # categorize both and keep the more permissive result,
+                # naming both files.
+                apache_candidates = entries_by_lower_name.get("license-apache", [])
+                apache_candidates = sorted(
+                    apache_candidates,
+                    key=lambda entry: (entry.name != "LICENSE-APACHE", entry.name),
+                )
+                for apache in apache_candidates:
+                    if not apache.is_file():
+                        continue
+                    apache_category = _categorize_license_file_text(
+                        apache.read_text(encoding="utf-8", errors="ignore")
+                    )
+                    if apache_category == "unknown":
+                        continue
+                    category = min(
+                        category,
+                        apache_category,
+                        key=lambda name: _PERMISSIVENESS_RANK[name],
+                    )
+                    return {
+                        "category": category,
+                        "detected_from": f"{candidate.name}, {apache.name} text match",
+                    }
+            return {"category": category, "detected_from": f"{candidate.name} text match"}
     return {"category": "unknown", "detected_from": None}
 
 
