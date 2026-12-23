@@ -11,7 +11,7 @@ from pathlib import Path
 
 from tests.behavior.constructs import LANGUAGES
 
-DIR = Path(__file__).parents[1] / "fixtures" / "behavior" / "effects"
+DIR = Path(__file__).parents[1] / "fixtures" / "behavior" / "testdata" / "effects"        # Go tools, and so CodeQL, skip `testdata`
 KINDS = (
     "db", "transaction", "cache", "http", "rpc", "event", "file", "process", "service", "access_check", "input_rule", "response",
     "error", "crypto", "telemetry", "flag", "concurrency", "exit", "shared_state",
