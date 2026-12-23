@@ -30,6 +30,13 @@ export type ChangelogEntry = {
  */
 export const changelogEntries: ChangelogEntry[] = [
   {
+    date: "2026-12-23",
+    title: "Aletheore 0.19.0: more lockfiles checked for vulnerabilities, more coding tools set up, and new static analysis rules",
+    tags: ["feature", "fix"],
+    body: "Aletheore 0.19.0 is on PyPI (pip install --upgrade aletheore). The vulnerability check now reads R, Julia, Haskell, Erlang, Gleam and Deno lockfiles and PEP 735 dependency groups, and no longer skips or misreads versions in NuGet, Gradle, Swift, npm, Cargo and Bundler files. mcp-install also writes config for Kilo Code, Junie and Qwen Code and has a --dry-run option. New static analysis rules cover Kotlin deserialization, Ruby constantize and PHP SQL built from request data, and Go request data converted to template.URL. New in this release, every scan records function facts for 12 languages (what each function calls, what makes it stop early, what it returns and raises): aletheore facts prints them and aletheore_explain returns them to your coding agent.",
+    link: { label: "Full changelog", href: "https://github.com/Aletheore/Aletheore/blob/master/CHANGELOG.md" },
+  },
+  {
     date: "2026-12-18",
     title: "Aletheore 0.18.1: a scan crash fixed, and Go data flow, messaging and intent made to work on real repositories",
     tags: ["fix"],
