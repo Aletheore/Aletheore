@@ -5231,6 +5231,43 @@ def test_rust_graph_taint_seeds_actix_path_extractor_parameter(tmp_path):
     assert skipped == []
 
 
+def test_rust_graph_taint_seeds_actix_request_object_before_cross_file_helper(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'use actix_web::HttpRequest;\npub async fn handler(request: HttpRequest) { db::run(request); }\n',
+        'use actix_web::HttpRequest;\n'
+        'pub fn run(req: HttpRequest) { conn.query(&format!("SELECT * FROM items WHERE id = {}", req.query_string())); }\n',
+    )
+
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/items", "framework": "actix"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "rust-graph-cross-file-sql-injection"
+    assert finding["flow_source"]["file"] == "src/lib.rs"
+    assert finding["path"] == "src/db.rs"
+
+
+def test_rust_graph_taint_does_not_seed_actix_response_object(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'use actix_web::HttpResponse;\npub async fn handler(response: HttpResponse) { db::run(response); }\n',
+        'use actix_web::HttpResponse;\n'
+        'pub fn run(response: HttpResponse) { conn.query(&format!("SELECT * FROM items WHERE id = {}", response.status())); }\n',
+    )
+
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/items", "framework": "actix"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
 @pytest.mark.parametrize("handler,tainted", [
     (
         'use axum::{extract::Query, routing::get};\n'

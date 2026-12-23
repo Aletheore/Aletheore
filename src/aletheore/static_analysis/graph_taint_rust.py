@@ -240,10 +240,15 @@ def _rust_request_parameter_sources(function: _Function) -> tuple[set[str], list
                 model_text_by_framework[framework] = re.sub(
                     rf"\b{re.escape(alias)}\b", extractor, model_text_by_framework[framework],
                 )
-        if not any(
+        framework_extractor_source = any(
             request_source_text("rust", model_text_by_framework[framework], framework)
             for framework in sorted(frameworks)
-        ):
+        )
+        actix_request_object = (
+            b"actix_web" in function.source
+            and bool(re.search(r"\b(?:actix_web::)?HttpRequest\b", parameter_text))
+        )
+        if not framework_extractor_source and not actix_request_object:
             continue
         bindings = set(_rust_pattern_bindings(pattern, function.source))
         if bindings:
