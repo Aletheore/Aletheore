@@ -85,12 +85,25 @@ def _writes_path(node: ast.AST, path_names: set[str], member: str) -> bool:
         if isinstance(function, ast.Attribute) and function.attr in _WRITE_METHODS:
             if isinstance(function.value, ast.Name) and function.value.id in path_names:
                 return True
-        if _call_name(item) == "open" and item.args:
-            mode = item.args[1].value if len(item.args) > 1 and isinstance(item.args[1], ast.Constant) else "r"
-            if mode in _WRITE_MODES and (
-                isinstance(item.args[0], ast.Name) and item.args[0].id in path_names
-                or _member_value(item.args[0], member)
-            ):
+        if isinstance(function, ast.Attribute) and function.attr == "open":
+            path_argument = function.value
+        elif _call_name(item) == "open" and item.args:
+            path_argument = item.args[0]
+        else:
+            continue
+        if isinstance(path_argument, ast.Name) and path_argument.id in path_names:
+            mode_node = item.args[1] if len(item.args) > 1 else next(
+                (keyword.value for keyword in item.keywords if keyword.arg == "mode"), None,
+            )
+            mode = mode_node.value if isinstance(mode_node, ast.Constant) else "r"
+            if mode in _WRITE_MODES:
+                return True
+        elif not isinstance(function, ast.Attribute) and item.args and _member_value(item.args[0], member):
+            mode_node = item.args[1] if len(item.args) > 1 else next(
+                (keyword.value for keyword in item.keywords if keyword.arg == "mode"), None,
+            )
+            mode = mode_node.value if isinstance(mode_node, ast.Constant) else "r"
+            if mode in _WRITE_MODES:
                 return True
     return False
 
