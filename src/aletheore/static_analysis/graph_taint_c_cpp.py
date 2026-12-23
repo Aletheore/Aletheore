@@ -741,8 +741,8 @@ def _xml_entity_sink_tainted(function: dict, call, tainted: set[str]) -> bool:
     input_index, options_index = layout
     options = _text(function["source"], args[options_index])
     return (
-        not re.search(r"\\bXML_PARSE_NO_XXE\\b", options)
-        and any(re.search(rf"\\b{option}\\b", options) for option in _XML_ENTITY_OPTIONS)
+        not re.search(r"\bXML_PARSE_NO_XXE\b", options)
+        and any(re.search(rf"\b{option}\b", options) for option in _XML_ENTITY_OPTIONS)
         and _contains(args[input_index], function["source"], tainted)
     )
 
