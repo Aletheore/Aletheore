@@ -47,8 +47,10 @@ def request_source_text(language: str, text: str, framework: str | None = None) 
         selected.append(models.get(f"{framework.casefold().replace('-', '_')}-parameters", []))
     else:
         selected.extend(patterns for name, patterns in models.items()
-                        if name not in {"common", "numeric-sanitizers", "path-sanitizers", "path-containment-guards", "sanitizer-receivers", "sql-output-sanitizers"}
-                        and not name.endswith("-parameters"))
+                        if name != "common"
+                        and not name.endswith("-parameters")
+                        and not name.endswith("-sanitizers")
+                        and name not in {"path-containment-guards", "sanitizer-receivers"})
     return any(re.search(pattern, text, re.IGNORECASE)
                for patterns in selected for pattern in patterns)
 

@@ -67,6 +67,26 @@ def test_vapor_parameter_wrappers_are_not_generic_swift_sources():
 
 
 @pytest.mark.parametrize(
+    ("language", "expression"),
+    [
+        ("python", "html.escape(value)"),
+        ("python", "escape_filter_chars(value)"),
+        ("javascript", "DOMPurify.sanitize(value)"),
+        ("go", "html.EscapeString(value)"),
+        ("java", "Encode.forHtml(value)"),
+        ("csharp", "System.Net.WebUtility.HtmlEncode(value)"),
+        ("ruby", "ERB::Util.html_escape(value)"),
+        ("php", "htmlspecialchars(value)"),
+        ("rust", "ammonia::clean(value)"),
+        ("kotlin", "Jsoup.clean(value, policy)"),
+        ("swift", "SwiftSoup.clean(value)"),
+    ],
+)
+def test_shared_sanitizer_models_are_not_request_sources_without_framework_metadata(language, expression):
+    assert not request_source_text(language, expression)
+
+
+@pytest.mark.parametrize(
     ("language", "name", "receiver", "expected"),
     [
         ("python", "int", "", True),
