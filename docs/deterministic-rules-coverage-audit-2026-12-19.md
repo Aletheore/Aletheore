@@ -5635,3 +5635,19 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   --check` passed. Tree-sitter still constructs a full syntax tree, so this
   bounds raw-input copies but does not establish a hard AST memory ceiling for
   adversarial high-node-count files.
+
+### Seed framework request objects in native graph taint (2026-12-23)
+
+- Python route handlers now seed implicit FastAPI scalar/body parameters and
+  Django request parameters before cross-file helper calls. FastAPI dependency
+  and security injections and response/background-task objects remain
+  untainted.
+- JavaScript and TypeScript route handlers now seed request objects passed to
+  cross-file helpers for Express, Fastify, Koa, and Hono. Response and
+  continuation parameters are not used as request sources. Positive tests
+  cover all four framework models and a typed TypeScript Fastify handler; safe
+  controls cover dependency injection and an Express response parameter.
+- The graph-taint, return-flow, and shared-model suites passed (**767 passed**);
+  Ruff and `git diff --check` passed. This closes implicit handler-parameter
+  sources for these frameworks only; aliases, framework wrappers, custom
+  sanitizers, and held-out precision measurement remain open.
