@@ -5,6 +5,8 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Added: Aletheore's native Python graph taint follows request-derived values across resolved helper calls into response-header setters, including `response.headers.set/add/append` and `response` or `resp` `set_header/add_header`. Complete literal CR/LF removal chains stay quiet, and response-header findings carry CWE-113 while logger findings retain CWE-117.
+
 - Added: Aletheore's native C/C++ graph taint follows external input across resolved helper calls into `syslog`, `fprintf(stderr, ...)`, and `fputs(..., stderr)`, plus `%s` substitutions in literal CGI response-header blocks before the header/body delimiter. Ordinary stdout and body-only values are excluded. Findings map to CLI header/log injection paths as low-confidence CWE-117/CWE-113 candidates. Direct C++ `std::regex_replace` removal of both CR/LF and C `strcspn` truncation with a NUL terminator are recognized, including resolved one-argument helpers with one proven sanitized return; conditional-only cleanup, later writes, and deeper wrapper chains remain unproven.
 - Added: Native C/C++ graph taint follows external XML input across resolved helper calls into libxml2 in-memory parser APIs when DTD or entity processing flags are enabled. `XML_PARSE_NO_XXE` is a quiet control; `XML_PARSE_NONET` alone does not suppress the finding. Findings carry CWE-611 and map to `external-input-to-xxe`.
 - Added: Aletheore's native Java graph taint follows route input across resolved cross-file calls into logger methods and response headers. Chained literal replacements that remove both CR and LF stay quiet, and findings map to `request-input-to-header-log-injection` with CWE-117 or CWE-113.
