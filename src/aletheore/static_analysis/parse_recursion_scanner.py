@@ -77,9 +77,9 @@ def _covers_recursion(handler: ast.ExceptHandler) -> bool:
 
 
 def _analyze(path: Path, relative: str) -> tuple[list[dict], str | None]:
-    source = read_text_or_none(path, errors="replace", max_bytes=2_000_000)
+    source = read_text_or_none(path, errors="replace")
     if source is None:
-        return [], "file could not be read or exceeds 2000000-byte limit"
+        return [], "file could not be read"
     try:
         tree = ast.parse(source, filename=relative)
     except (SyntaxError, RecursionError, ValueError) as exc:
