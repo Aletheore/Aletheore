@@ -103,6 +103,18 @@ It is shown by `aletheore facts <file>` and never offered as the answer to a que
 accessor, an initialiser block, a destructor, an operator or an indexer is an entry of its own: `User.name.get`,
 `Order.<init>`, `Buffer.~Buffer`, `Money.operator +`, `Grid.this[].get`.
 
+### Code inside other files
+
+Facts also cover code that sits inside another kind of file, on the lines it has there:
+
+- `.vue`, `.svelte`: every `<script>` block. Expressions in the component's markup are not read.
+- `.erb`, `.jsp`: the code between `<%` and `%>`. Methods in a JSP `<%! %>` block belong to a class named after the page.
+- `.cshtml`, `.razor`: `@{ }`, `@code`, `@functions`, `@if` and the other control blocks, and `@` expressions.
+- `.blade.php`: `{{ }}`, `{!! !!}`, `@php`, and the directives that branch, loop, check access or include.
+- `.ipynb`: code cells. Outputs, other cells and shell or magic lines are left out.
+
+A `<script>` inside a server-side template is not read.
+
 ### Values that are not functions or types
 
 Configuration and data are often neither: `val local = AppConfig(port = 9000, jwtConfig = JwtConfig(secret = "..."))`,

@@ -84,6 +84,7 @@ or moved to "Known limits" with a reason.
 | A22 | Macros that act (`error!`, `sqlx::query!`) are not calls | Rust | Effect samples |
 | A23 | `exit(2)` is not recorded; an object built in place (`std::thread t(work)`) loses its type | PHP; C++ | Effect samples |
 | A24 | A private key is redacted only up to its first line, so the start of the key itself is stored | All | Found on a real repository |
+| A25 | Expressions in component markup (`@click="save()"`, `{#if ...}`) and `<script>` blocks inside server-side templates | JS, TS | Found while building |
 
 ### B. Effects that are only raw text today
 
