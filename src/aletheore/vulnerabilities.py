@@ -1300,6 +1300,11 @@ _GRADLE_INCLUDE_RE = re.compile(
     r"""\binclude\s*\(?\s*(['"][^'"]+['"](?:\s*,\s*['"][^'"]+['"])*)"""
 )
 
+# A quoted string or a comment, whichever starts first, so a // inside a string is not a comment.
+_GRADLE_STRING_OR_COMMENT_RE = re.compile(
+    r"""("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|//[^\n]*|/\*.*?\*/""", re.DOTALL
+)
+
 
 def _gradle_included_subprojects(repo_path: Path) -> list[str]:
     """Real subproject paths from settings.gradle(.kts)'s include(...)
@@ -1317,6 +1322,7 @@ def _gradle_included_subprojects(repo_path: Path) -> list[str]:
         if not settings_file.exists():
             continue
         text = settings_file.read_text(encoding="utf-8", errors="ignore")
+        text = _GRADLE_STRING_OR_COMMENT_RE.sub(lambda m: m.group(1) or " ", text)
         for match in _GRADLE_INCLUDE_RE.finditer(text):
             for project in re.findall(r"""['"]([^'"]+)['"]""", match.group(1)):
                 path = project.lstrip(":").replace(":", "/")
