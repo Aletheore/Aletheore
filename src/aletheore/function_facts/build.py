@@ -8,6 +8,7 @@ from dataclasses import replace
 from .datamodel import extract_types
 from .engine import extract_file
 from .model import FileFacts
+from .redact import redact_facts
 from .spec import _REGISTRY, spec_for
 
 MAX_FILE_BYTES = 1_000_000          # larger files are almost always generated or vendored
@@ -23,7 +24,7 @@ def _skip(source: bytes) -> bool:
 
 def extract_repo(repo: Path, only: set[str] | None = None) -> list[FileFacts]:
     """Facts for each source file, in path order. `only` limits the walk to those repo-relative paths (the grammar and macro
-    choices for C and C++ still look at the whole repository)."""
+    choices for C and C++ still look at the whole repository). Credential values are redacted, as in a scan."""
     from aletheore.call_edges.model import source_files
 
     from . import cpp_prep
@@ -45,7 +46,7 @@ def extract_repo(repo: Path, only: set[str] | None = None) -> list[FileFacts]:
             continue
         try:
             src, root = cpp_prep.parse(rel, source, spec, ctx if rel.lower().endswith(cpp_prep.C_FAMILY) else None)
-            out.append(replace(extract_file(rel, src, spec, root), types=tuple(extract_types(rel, src, spec, root))))
+            out.append(redact_facts(replace(extract_file(rel, src, spec, root), types=tuple(extract_types(rel, src, spec, root)))))
         except Exception:  # noqa: BLE001 - a file the grammar chokes on must not stop the scan  # nosec B112
             continue
     return out

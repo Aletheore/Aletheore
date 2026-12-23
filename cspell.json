@@ -407,6 +407,10 @@
     "constantize",
     "superglobals",
     "mysqli",
-    "colour"
+    "colour",
+    "renv",
+    "CRAN",
+    "Bioconductor",
+    "callees"
   ]
 }

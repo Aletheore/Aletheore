@@ -97,9 +97,9 @@ test('resolveExecutable prefers the workspace .venv over PATH, and an explicit p
 });
 
 /**
- * A CLI from before `--json` answers in prose. The extension cannot parse that,
- * and the useful thing to say is which version it needs, not that a parse
- * failed: 0.17.0 is the latest release and does not have the flag yet.
+ * A CLI from before `--json` (pre-0.18.0) answers in prose. The extension cannot
+ * parse that, and the useful thing to say is to update Aletheore, not that a
+ * parse failed.
  */
 test('a CLI that prints prose for --json is told to update, naming the flag', async (t) => {
   const repo = tempRepo(t);

@@ -98,37 +98,58 @@ def _parse_python_dependency_value(name: str, value: object) -> tuple[str, str, 
     return (name.lower().replace("_", "-"), cleaned, "PyPI")
 
 
+_MAX_REQUIREMENTS_INCLUDE_DEPTH = 5
+
+
+def _extract_requirements_include(line: str) -> str | None:
+    """Return the target path from a pip -r / --requirement include line, or None."""
+    # Strip inline comments ("-r base.txt  # shared deps")
+    body = re.split(r"\s+#", line, maxsplit=1)[0].strip()
+    if body.startswith("--requirement="):
+        target = body[len("--requirement="):].strip()
+        return target or None
+    parts = body.split(None, 1)
+    if len(parts) == 2 and parts[0] in ("-r", "--requirement"):
+        target = parts[1].strip()
+        return target or None
+    return None
+
+
 def _parse_pip_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+    repo_root = repo_path.resolve()
     requirements = repo_path / "requirements.txt"
-    pins = []
-    if requirements.exists():
-        for line in requirements.read_text(encoding="utf-8", errors="ignore").splitlines():
+    pins: list[tuple[str, str, str]] = []
+    visited: set[Path] = set()
+
+    def _read_requirements_file(req_file: Path, depth: int) -> None:
+        if depth > _MAX_REQUIREMENTS_INCLUDE_DEPTH:
+            return
+        try:
+            resolved = req_file.resolve()
+            resolved.relative_to(repo_root)
+        except (OSError, ValueError):
+            return
+        if resolved in visited or not resolved.is_file():
+            return
+        visited.add(resolved)
+        for line in resolved.read_text(encoding="utf-8", errors="ignore").splitlines():
             line = line.strip()
-            # Real bug this closes: the old hand-rolled parser here required a
-            # literal "==" to even consider a line, silently dropping every
-            # unpinned dependency (a bare "requests") AND every non-exact
-            # specifier ("requests>=2.0") - not just the marker-qualified-
-            # unpinned shape #335 fixed in _parse_pep508_dependency for
-            # pyproject.toml. Confirmed directly: "requests>=2.0" was
-            # invisible to both CVE scanning and license checking (this
-            # function's only two callers) despite being a completely normal
-            # requirements.txt line. Reusing _parse_pep508_dependency instead
-            # of a separate hand-rolled parser means this file gets the exact
-            # same "keep it, query the package as a whole" handling #335
-            # already established, rather than a second, independently
-            # drifting implementation of the same PEP 508 grammar.
-            #
-            # A pip option line (-e ..., -r other.txt, --index-url ...) needs
-            # its own explicit skip: "-" is itself inside the name regex's
-            # character class (it has to be, for a real name like
-            # "typing-extensions"), so a leading "-e"/"-r" would otherwise
-            # still match as a bogus package name instead of being rejected -
-            # confirmed directly, not assumed.
-            if not line or line.startswith("#") or line.startswith("-"):
+            if not line or line.startswith("#"):
+                continue
+            include_target = _extract_requirements_include(line)
+            if include_target is not None:
+                include_path = Path(include_target)
+                if not include_path.is_absolute():
+                    _read_requirements_file(resolved.parent / include_path, depth + 1)
+                continue
+            if line.startswith("-"):
                 continue
             pin = _parse_pep508_dependency(line)
             if pin:
                 pins.append(pin)
+
+    if requirements.exists():
+        _read_requirements_file(requirements, 0)
 
     pyproject = repo_path / "pyproject.toml"
     if not pyproject.exists():
@@ -169,6 +190,22 @@ def _parse_pip_pins(repo_path: Path) -> list[tuple[str, str, str]]:
                 pin = _parse_pep508_dependency(dependency)
                 if pin:
                     pins.append(pin)
+
+    # PEP 735 [dependency-groups] (what `uv add --dev` writes) and uv's older
+    # [tool.uv] dev-dependencies list. An {include-group = "..."} table is
+    # skipped because the group it names is read on its own.
+    dependency_groups = data.get("dependency-groups", {})
+    groups = list(dependency_groups.values()) if isinstance(dependency_groups, dict) else []
+    groups.append(data.get("tool", {}).get("uv", {}).get("dev-dependencies", []))
+    for group in groups:
+        if not isinstance(group, list):
+            continue
+        for dependency in group:
+            if not isinstance(dependency, str):
+                continue
+            pin = _parse_pep508_dependency(dependency)
+            if pin:
+                pins.append(pin)
 
     poetry_deps = data.get("tool", {}).get("poetry", {}).get("dependencies", {})
     for name, value in poetry_deps.items():
@@ -389,9 +426,11 @@ def _parse_npm_pins(repo_path: Path) -> list[tuple[str, str, str]]:
             # path ("node_modules/a/node_modules/lodash"); the package name is
             # only the segment after the LAST "node_modules/". Otherwise OSV
             # is queried with a bogus name and the vulnerable copy is invisible.
-            name = path.rsplit("node_modules/", 1)[1]
+            # An alias ("old": "npm:lodash@4.17.20") is installed under the alias,
+            # and npm records the real name in the entry's own "name".
+            name = details.get("name") or path.rsplit("node_modules/", 1)[1]
             version = details.get("version")
-            if name and version:
+            if name and version and not _is_npm_non_registry_source(details.get("resolved")):
                 pins.append((name, version, "npm"))
         if not pins:
             # lockfileVersion 1 (npm < 7) has no "packages" map, only a nested
@@ -406,6 +445,7 @@ def _parse_npm_pins(repo_path: Path) -> list[tuple[str, str, str]]:
         ("pnpm-lock.yaml", _parse_pnpm_lock_pins),
         ("yarn.lock", _parse_yarn_lock_pins),
         ("bun.lock", _parse_bun_lock_pins),
+        ("deno.lock", _parse_deno_lock_pins),
     ):
         lock_path = repo_path / lockfile
         if lock_path.exists():
@@ -551,6 +591,47 @@ def _parse_bun_lock_pins(lock_path: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
+def _parse_deno_lock_pins(lock_path: Path) -> list[tuple[str, str, str]]:
+    """Read npm pins from a Deno project's ``deno.lock``.
+
+    Deno imports npm packages through ``npm:`` specifiers, and the lock file
+    pins every resolved one. Lock file version 4 and later hold them in a
+    top-level ``"npm"`` object; version 3 nests that object under
+    ``"packages"``. JSR packages are skipped on purpose: OSV.dev has no JSR
+    ecosystem to look them up in.
+    """
+    try:
+        data = json.loads(lock_path.read_text(encoding="utf-8", errors="ignore"))
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(data, dict):
+        return []
+    npm = data.get("npm")
+    if not isinstance(npm, dict):
+        packages = data.get("packages")
+        npm = packages.get("npm") if isinstance(packages, dict) else None
+    if not isinstance(npm, dict):
+        return []
+    pins: list[tuple[str, str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    # Keys are "name@version", the name optionally scoped ("@scope/name"),
+    # with an optional peer-dependency suffix after the version
+    # ("@tanstack/react-query@5.0.0_react@18.2.0").
+    for spec in npm:
+        name, version = _split_npm_lock_spec(spec)
+        version = version.split("_", 1)[0]
+        if name and _NPM_LOCK_VERSION_RE.match(version) and (name, version) not in seen:
+            seen.add((name, version))
+            pins.append((name, version, "npm"))
+    return pins
+
+
+def _is_npm_non_registry_source(resolved) -> bool:
+    """True for a git checkout or local file, which carries its own package.json
+    version: looking that up on npm by name would report advisories that do not apply."""
+    return isinstance(resolved, str) and resolved.startswith(("git+", "git:", "file:"))
+
+
 def _walk_npm_v1_dependencies(tree) -> list[tuple[str, str, str]]:
     pins: list[tuple[str, str, str]] = []
     if not isinstance(tree, dict):
@@ -559,7 +640,11 @@ def _walk_npm_v1_dependencies(tree) -> list[tuple[str, str, str]]:
         if not isinstance(details, dict):
             continue
         version = details.get("version")
-        if name and isinstance(version, str) and version:
+        if isinstance(version, str) and version.startswith("npm:"):
+            # An alias: the version field holds "npm:real@1.2.3".
+            name, version = _split_npm_lock_spec(version[len("npm:"):])
+        # A git, file or tarball dependency has its URL here instead of a version.
+        if name and isinstance(version, str) and _NPM_LOCK_VERSION_RE.match(version):
             pins.append((name, version, "npm"))
         pins.extend(_walk_npm_v1_dependencies(details.get("dependencies")))
     return pins
@@ -1291,11 +1376,208 @@ def _parse_mix_lock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
+def _parse_julia_manifest_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+    """Parse Julia's `Manifest.toml` for pinned package versions.
+
+    OSV.dev's ecosystem name for Julia packages is `"Julia"`. A
+    `Manifest.toml` is only a Julia manifest when a `Project.toml` sits next
+    to it, so an unrelated file with the same name is not misread. Format
+    2.x (`manifest_format = "2.0"`) lists packages as `[[deps.NAME]]`;
+    pre-1.7 manifests list them as top-level `[[NAME]]` tables, which this
+    also reads. Standard-library and path entries have no `version` key and
+    are skipped.
+    """
+    manifest = repo_path / "Manifest.toml"
+    if not manifest.exists() or not (repo_path / "Project.toml").exists():
+        return []
+    try:
+        data = tomllib.loads(manifest.read_text(encoding="utf-8", errors="ignore"))
+    except tomllib.TOMLDecodeError:
+        return []
+    if str(data.get("manifest_format", "")).startswith("2"):
+        packages = data.get("deps", {})
+    else:
+        # Older manifests put `[[NAME]]` at the top level next to scalar
+        # metadata (`julia_version`, ...), so keep only the table arrays.
+        packages = {name: entries for name, entries in data.items() if isinstance(entries, list)}
+    if not isinstance(packages, dict):
+        return []
+    pins: list[tuple[str, str, str]] = []
+    seen: set[tuple[str, str, str]] = set()
+    for name, entries in packages.items():
+        for entry in entries if isinstance(entries, list) else [entries]:
+            version = entry.get("version") if isinstance(entry, dict) else None
+            if not name or not isinstance(version, str) or not version.strip():
+                continue
+            pin = (name, version.strip(), "Julia")
+            if pin not in seen:
+                seen.add(pin)
+                pins.append(pin)
+    return pins
+
+
+def _parse_renv_lock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+    """Read CRAN package pins from an R project's ``renv.lock``.
+
+    OSV.dev's ecosystem name for R packages from CRAN is ``"CRAN"``. Only
+    packages installed from the CRAN repository are returned: GitHub, local
+    and other remote sources have no CRAN version to look up, and
+    Bioconductor is a separate OSV ecosystem, so those are skipped for now.
+    """
+    lock_file = repo_path / "renv.lock"
+    if not lock_file.exists():
+        return []
+    try:
+        data = json.loads(lock_file.read_text(encoding="utf-8", errors="ignore"))
+    except json.JSONDecodeError:
+        return []
+    packages = data.get("Packages") if isinstance(data, dict) else None
+    if not isinstance(packages, dict):
+        return []
+    pins: list[tuple[str, str, str]] = []
+    seen: set[tuple[str, str, str]] = set()
+    for package in packages.values():
+        if not isinstance(package, dict):
+            continue
+        name = package.get("Package")
+        version = package.get("Version")
+        if (
+            package.get("Source") != "Repository"
+            or package.get("Repository") != "CRAN"
+            or not isinstance(name, str)
+            or not name
+            or not isinstance(version, str)
+            or not version
+        ):
+            continue
+        pin = (name, version, "CRAN")
+        if pin not in seen:
+            seen.add(pin)
+            pins.append(pin)
+    return pins
+
+
+# The `constraints:` header shares its line with the stanza's first entry.
+_CABAL_FREEZE_CONSTRAINT_RE = re.compile(
+    r"^\s*(?:constraints:\s*)?any\.([A-Za-z0-9][A-Za-z0-9_.-]*)\s*==\s*(\S+?)\s*,?\s*$"
+)
+
+
+def _parse_cabal_project_freeze_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+    """Parse Haskell's `cabal.project.freeze` for Hackage pins.
+
+    The file holds one `constraints:` stanza whose entries look like
+    `any.aeson ==2.2.3.0,` (one per line, continuation lines indented). Lines
+    such as `aeson -ordered-keymap` set a flag rather than a version, and
+    range constraints (`any.zlib == >=0.7 && <0.8`) pin nothing exact; both
+    are skipped, as are malformed lines. GHC boot packages (`base`,
+    `ghc-prim`, ...) are kept: the freeze can pin a version older than the
+    compiler's own, so dropping them could hide a vulnerability of exactly
+    that version.
+
+    OSV.dev's ecosystem name for Hackage packages is `"Hackage"` (the
+    ecosystem list in the OSV schema).
+    """
+    freeze_file = repo_path / "cabal.project.freeze"
+    if not freeze_file.exists():
+        return []
+    pins: list[tuple[str, str, str]] = []
+    seen: set[tuple[str, str, str]] = set()
+    for raw in freeze_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+        match = _CABAL_FREEZE_CONSTRAINT_RE.match(raw)
+        if match is None:
+            continue
+        pin = (match.group(1), match.group(2), "Hackage")
+        if pin not in seen:
+            seen.add(pin)
+            pins.append(pin)
+    return pins
+
+
+_REBAR_LOCK_PKG_RE = re.compile(
+    r'\{\s*pkg\s*,\s*<<"([^"\r\n]+)">>\s*,\s*<<"([^"\r\n]+)">>\s*(?:,|\})'
+)
+
+
+def _parse_rebar_lock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+    """Parse Erlang rebar3's `rebar.lock` for Hex package pins.
+
+    Handles both the versioned format (`{"1.2.0", [...]}.`) and the older
+    bare-list format (`[...].`). Uses the package name inside the
+    `{pkg, <<"package">>, <<"version">>}` tuple rather than the application
+    name, since the two can differ. Non-`pkg` entries (`{git, ...}`, etc.)
+    and malformed files are skipped. OSV.dev's ecosystem name for Hex
+    packages is `"Hex"`.
+    """
+    lock_file = repo_path / "rebar.lock"
+    if not lock_file.exists():
+        return []
+    content = lock_file.read_text(encoding="utf-8", errors="ignore")
+    pins: list[tuple[str, str, str]] = []
+    seen: set[tuple[str, str, str]] = set()
+    for match in _REBAR_LOCK_PKG_RE.finditer(content):
+        name = match.group(1).strip()
+        version = match.group(2).strip()
+        if not name or not version:
+            continue
+        pin = (name, version, "Hex")
+        if pin not in seen:
+            seen.add(pin)
+            pins.append(pin)
+    return pins
+
+
+def _parse_gleam_manifest_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+    """Parse Gleam's `manifest.toml` for Hex package pins.
+
+    OSV.dev's ecosystem name for Gleam/Hex packages is `"Hex"`. A
+    `manifest.toml` is only a Gleam manifest when a `gleam.toml` sits next
+    to it, so an unrelated file (or a Julia `Manifest.toml` on a
+    case-insensitive filesystem) is not misread. Entries with
+    `source = "hex"` are returned; git, local and other non-Hex sources
+    are skipped.
+    """
+    manifest = repo_path / "manifest.toml"
+    if not manifest.exists() or not (repo_path / "gleam.toml").exists():
+        return []
+    try:
+        data = tomllib.loads(manifest.read_text(encoding="utf-8", errors="ignore"))
+    except tomllib.TOMLDecodeError:
+        return []
+    packages = data.get("packages")
+    if not isinstance(packages, list):
+        return []
+    pins: list[tuple[str, str, str]] = []
+    seen: set[tuple[str, str, str]] = set()
+    for entry in packages:
+        if not isinstance(entry, dict) or entry.get("source") != "hex":
+            continue
+        name = entry.get("name")
+        version = entry.get("version")
+        if (
+            not isinstance(name, str)
+            or not name.strip()
+            or not isinstance(version, str)
+            or not version.strip()
+        ):
+            continue
+        pin = (name.strip(), version.strip(), "Hex")
+        if pin not in seen:
+            seen.add(pin)
+            pins.append(pin)
+    return pins
+
+
 def _pin_parsers():
     return (
         _parse_python_pins, _parse_npm_pins, _parse_go_pins, _parse_cargo_pins, _parse_maven_pins,
         _parse_gemfile_lock_pins, _parse_composer_pins, _parse_nuget_pins, _parse_gradle_pins,
-        _parse_swift_package_resolved_pins, _parse_mix_lock_pins, _parse_pubspec_lock_pins,
+        _parse_swift_package_resolved_pins, _parse_mix_lock_pins, _parse_rebar_lock_pins,
+        _parse_pubspec_lock_pins,
+        _parse_julia_manifest_pins,
+        _parse_gleam_manifest_pins,
+        _parse_renv_lock_pins,
+        _parse_cabal_project_freeze_pins,
     )
 
 

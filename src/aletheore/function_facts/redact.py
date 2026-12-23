@@ -30,6 +30,10 @@ _NAMED = re.compile(
       | \b(?:set|with)_?\w{{0,20}}?{_WORD} \( \s*
     ) {_QUOTED}""",
 )
+# A credential written as a bare number (`DB_PASSWORD 12345678`, `password: 12345678`). Six digits or more: shorter numbers
+# after such a name are limits and counts (`max_token = 4096`).
+_NAMED_NUMBER = re.compile(rf"""(?ix) ( {_WORD} (?![a-z0-9_-]) ["'`]? \]? \s* (?::\s*\w{{1,40}}\s*)? (?:=>|[=!]==?|:=|=|:) \s* ) \d{{6,}} (?![\w.])""")
+_NUMBER_VALUE = re.compile(r"\d{6,}")
 _NAME = re.compile(rf"(?i){_WORD}$")
 _QUOTED_VALUE = re.compile(rf"(?s)[bfru&]{{0,2}}{_QUOTED}")
 _MAYBE = re.compile(rf"(?i){_WORD}|bearer|://")
@@ -74,6 +78,7 @@ def redact_text(text: str) -> str:
     """`text` with each credential value in it replaced."""
     if _MAYBE.search(text):
         text = _NAMED.sub(_named, text)
+        text = _NAMED_NUMBER.sub(rf"\1{REDACTED}", text)
         text = _URL_PASSWORD.sub(rf"\1{REDACTED}", text)
         text = _BEARER.sub(rf"\1{REDACTED}", text)
     for pattern, group in _SHAPES if len(text) >= 16 and _ANY_SHAPE.search(text) else ():
@@ -87,6 +92,8 @@ def redact_value(name: str, value: str) -> str:
         m = _QUOTED_VALUE.match(value.strip())
         if m and not _is_plain(name, m.group("val")):
             return f"{m.group('q')}{REDACTED}{m.group('q')}"
+        if _NUMBER_VALUE.fullmatch(value.strip()):
+            return REDACTED
     return redact_text(value)
 
 

@@ -10,6 +10,7 @@
  *   aletheore_static_analysis -> { checked, tools_run, tools_skipped, findings: Finding[] }
  *   aletheore_secrets       -> SecretFinding[] (per file)
  *   tests-for --json        -> { target, likely[], transitive_only[], all[], signals, coverage, not_covered[] }
+ *   usages --json           -> { symbol, name, definitions[], usages[], total, left_out, truncated, search, groups[], remainder, resolved_left_out, coverage }
  */
 import * as path from 'node:path';
 
@@ -66,6 +67,75 @@ export interface TestsForPayload {
   signals?: { direct_imports?: number; naming?: number };
   coverage?: { changed_since_scan?: string[] };
   not_covered?: string[];
+}
+
+export interface UsageDefinition {
+  path: string;
+  line: number;
+  kind: string;
+}
+
+export interface UsageHit {
+  path: string;
+  line: number;
+  text: string;
+}
+
+export interface ResolvedUsageCall extends UsageHit {
+  caller?: string;
+  confidence?: string;
+}
+
+export interface ResolvedUsageReference extends UsageHit {
+  holder?: string;
+  kind?: string;
+  confidence?: string;
+}
+
+export interface UsageGroup {
+  definition: UsageDefinition;
+  call_graph?: string;
+  reason?: string;
+  resolved?: ResolvedUsageCall[];
+  resolved_total?: number;
+  resolved_left_out?: number;
+  resolved_truncated?: number;
+  references?: ResolvedUsageReference[] | null;
+  references_total?: number;
+  references_by_kind?: Record<string, number>;
+  references_truncated?: number;
+}
+
+export interface UsageRemainder {
+  hits?: UsageHit[];
+  total?: number;
+  left_out?: number;
+  truncated?: number;
+  attributed_to?: { path: string; line: number } | null;
+}
+
+export interface UsagesPayload {
+  symbol: string;
+  name?: string;
+  definitions?: UsageDefinition[];
+  usages?: UsageHit[];
+  total?: number;
+  left_out?: number;
+  truncated?: number;
+  search?: string;
+  groups?: UsageGroup[];
+  remainder?: UsageRemainder;
+  resolved_left_out?: number;
+  coverage?: {
+    changed_since_scan?: string[] | null;
+    call_graph?: {
+      used?: boolean;
+      truncated?: boolean;
+      source?: string;
+      failed_languages?: string[];
+      by_language?: Record<string, { edges?: number; call_sites?: number; unresolved?: number }>;
+    };
+  };
 }
 
 export interface DiagnosticEntry {
@@ -131,6 +201,115 @@ export function formatTestsFor(payload: TestsForPayload): string[] {
   }
   if ((payload.not_covered || []).length > 0) {
     lines.push(`Not covered by the scan: ${(payload.not_covered || []).join(', ')}`);
+  }
+  return lines;
+}
+
+function usageHitLine(hit: UsageHit): string {
+  return `${shortLabel(hit.path)}:${hit.line}: ${hit.text}`;
+}
+
+export function formatUsages(payload: UsagesPayload | undefined): string[] {
+  if (!payload) {
+    return ['No usages data returned.'];
+  }
+  const lines: string[] = [`Usages of ${payload.symbol}`];
+  const defs = payload.definitions || [];
+  if (defs.length > 0) {
+    lines.push(`Defined (${defs.length}):`);
+    for (const def of defs) {
+      lines.push(`  ${shortLabel(def.path)}:${def.line} (${def.kind})`);
+    }
+  }
+
+  const graphUsed = Boolean(payload.coverage?.call_graph?.used);
+  const groups = payload.groups || [];
+
+  if (!graphUsed) {
+    const reasons = [...new Set(groups.map((g) => g.reason).filter((r): r is string => Boolean(r)))].sort();
+    if (reasons.length > 0) {
+      lines.push(`Call graph unavailable (${reasons.join('; ')}); showing textual matches.`);
+    }
+    const usages = payload.usages || [];
+    const total = payload.total ?? usages.length;
+    if (usages.length === 0 && total === 0) {
+      lines.push('No usages found outside its definition.');
+    } else {
+      lines.push(`Unresolved / textual matches (${total}):`);
+      for (const hit of usages) {
+        lines.push(`  ${usageHitLine(hit)}`);
+      }
+      if ((payload.truncated ?? 0) > 0) {
+        lines.push(`  ... ${payload.truncated} more not shown`);
+      }
+    }
+  } else {
+    let totalResolved = 0;
+    let totalRefs = 0;
+    let hasUnavailableGroup = false;
+    for (const group of groups) {
+      const def = group.definition;
+      const head = `${shortLabel(def.path)}:${def.line} (${def.kind})`;
+      if (group.call_graph !== 'ok') {
+        hasUnavailableGroup = true;
+        lines.push(`${head} — call graph unavailable (${group.reason || group.call_graph || 'unknown'})`);
+        continue;
+      }
+      const resolved = group.resolved || [];
+      const resolvedCount = group.resolved_total ?? resolved.length;
+      totalResolved += resolvedCount;
+      if (resolvedCount > 0 || resolved.length > 0) {
+        lines.push(`${head} — Resolved calls (${resolvedCount}):`);
+        for (const hit of resolved) {
+          const caller = hit.caller ? ` in ${hit.caller}` : '';
+          const confidence = hit.confidence ? ` [${hit.confidence}]` : '';
+          lines.push(`  ${usageHitLine(hit)}${caller}${confidence}`);
+        }
+        if ((group.resolved_truncated ?? 0) > 0) {
+          lines.push(`  ... ${group.resolved_truncated} more not shown`);
+        }
+      }
+      const refs = group.references || [];
+      const refsCount = group.references_total ?? refs.length;
+      totalRefs += refsCount;
+      if (refsCount > 0 || refs.length > 0) {
+        lines.push(`${head} — References (${refsCount}):`);
+        for (const ref of refs) {
+          const holder = ref.holder ? ` in ${ref.holder}` : '';
+          const meta = [ref.kind, ref.confidence].filter(Boolean).join(', ');
+          const badge = meta ? ` [${meta}]` : '';
+          lines.push(`  ${usageHitLine(ref)}${holder}${badge}`);
+        }
+        if ((group.references_truncated ?? 0) > 0) {
+          lines.push(`  ... ${group.references_truncated} more not shown`);
+        }
+      }
+    }
+
+    const remainderHits = payload.remainder?.hits || [];
+    const remainderTotal = payload.remainder?.total ?? remainderHits.length;
+    if (remainderTotal > 0 || remainderHits.length > 0) {
+      lines.push(`Unresolved / textual matches (${remainderTotal}):`);
+      for (const hit of remainderHits) {
+        lines.push(`  ${usageHitLine(hit)}`);
+      }
+      if ((payload.remainder?.truncated ?? 0) > 0) {
+        lines.push(`  ... ${payload.remainder?.truncated} more not shown`);
+      }
+    }
+
+    if (totalResolved === 0 && totalRefs === 0 && remainderTotal === 0) {
+      if (hasUnavailableGroup) {
+        lines.push('Usage results are inconclusive because call graph data was unavailable for one or more definitions.');
+      } else {
+        lines.push('No usages found outside its definition.');
+      }
+    }
+  }
+
+  const changed = payload.coverage?.changed_since_scan || [];
+  if (changed.length > 0) {
+    lines.push(`Changed since the scan: ${changed.join(', ')}`);
   }
   return lines;
 }

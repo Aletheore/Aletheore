@@ -707,6 +707,45 @@ def test_parse_pip_pins_reads_pep621_optional_dependencies(tmp_path):
     assert ("black", "20.8b0", "PyPI") in pins
 
 
+def test_parse_pip_pins_reads_pep735_dependency_groups(tmp_path):
+    from aletheore.vulnerabilities import _parse_pip_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pyproject.toml").write_text(
+        "[dependency-groups]\n"
+        'lint = ["ruff"]\n'
+        'dev = ["pytest==7.0.0", {include-group = "lint"}]\n'
+        'broken = "black==20.8b0"\n'
+    )
+
+    # ruff appears once: the include-group table is skipped because the lint
+    # group is read on its own. The group that is not a list is skipped too.
+    assert _parse_pip_pins(repo) == [("ruff", "*", "PyPI"), ("pytest", "7.0.0", "PyPI")]
+
+
+def test_parse_pip_pins_skips_dependency_groups_when_not_a_table(tmp_path):
+    from aletheore.vulnerabilities import _parse_pip_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pyproject.toml").write_text(
+        'dependency-groups = ["pytest==7.0.0"]\n\n[project]\ndependencies = ["requests==2.32.3"]\n'
+    )
+
+    assert _parse_pip_pins(repo) == [("requests", "2.32.3", "PyPI")]
+
+
+def test_parse_pip_pins_reads_legacy_uv_dev_dependencies(tmp_path):
+    from aletheore.vulnerabilities import _parse_pip_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pyproject.toml").write_text('[tool.uv]\ndev-dependencies = ["pytest==7.0.0", "ruff"]\n')
+
+    assert _parse_pip_pins(repo) == [("pytest", "7.0.0", "PyPI"), ("ruff", "*", "PyPI")]
+
+
 def test_parse_pip_pins_reads_poetry_dependency_groups_and_legacy_dev_dependencies(tmp_path):
     # Same gap, Poetry's own two forms of the same thing: [tool.poetry.
     # group.<name>.dependencies] (1.2+) and [tool.poetry.dev-dependencies]
@@ -1648,6 +1687,40 @@ def test_parse_npm_pins_extracts_real_name_for_nested_nonhoisted_dependency(tmp_
     assert not any("node_modules" in name for name, _, _ in pins)
 
 
+def test_parse_npm_pins_reads_package_lock_aliases_and_skips_git_and_file_sources(tmp_path):
+    from aletheore.vulnerabilities import _parse_npm_pins
+
+    (tmp_path / "package-lock.json").write_text(json.dumps({
+        "lockfileVersion": 3,
+        "packages": {
+            "": {"dependencies": {"old-lodash": "npm:lodash@4.17.20"}},
+            "node_modules/old-lodash": {
+                "name": "lodash",
+                "version": "4.17.20",
+                "resolved": "https://registry.npmjs.org/lodash/-/lodash-4.17.20.tgz",
+            },
+            "node_modules/@acme/fork": {
+                "version": "1.0.0",
+                "resolved": "git+ssh://git@github.com/acme/fork.git#0123abc",
+            },
+            "node_modules/local": {"version": "2.0.0", "resolved": "file:local-2.0.0.tgz"},
+        },
+    }))
+    assert _parse_npm_pins(tmp_path) == [("lodash", "4.17.20", "npm")]
+
+    (tmp_path / "package-lock.json").write_text(json.dumps({
+        "lockfileVersion": 1,
+        "dependencies": {
+            "old-core": {"version": "npm:@babel/core@7.20.0"},
+            "fork": {
+                "version": "git+ssh://git@github.com/acme/fork.git#0123abc",
+                "dependencies": {"minimist": {"version": "1.2.5"}},
+            },
+        },
+    }))
+    assert _parse_npm_pins(tmp_path) == [("@babel/core", "7.20.0", "npm"), ("minimist", "1.2.5", "npm")]
+
+
 def test_parse_npm_pins_reads_legacy_lockfile_version_1_tree(tmp_path):
     from aletheore.vulnerabilities import _parse_npm_pins
 
@@ -1997,7 +2070,11 @@ def test_parse_npm_pins_falls_back_to_package_json_when_the_lockfile_has_no_pins
 
 
 @pytest.mark.parametrize(
-    "lockfile", ["pnpm-lock.yaml", "yarn.lock", "bun.lock", "pubspec.lock"]
+    "lockfile",
+    [
+        "pnpm-lock.yaml", "yarn.lock", "bun.lock", "deno.lock", "pubspec.lock",
+        "Manifest.toml", "manifest.toml", "renv.lock", "rebar.lock",
+    ],
 )
 def test_a_directory_with_only_a_lockfile_is_a_manifest_directory(tmp_path, lockfile):
     from aletheore.manifests import (
@@ -2054,6 +2131,87 @@ def test_parse_bun_lock_prefers_lockfile_and_handles_malformed_and_lockb(tmp_pat
     # Falls back to package.json when bun.lock is malformed, and ignores binary bun.lockb.
     (repo / "bun.lockb").write_bytes(b"\x00\x01\x02binary-bun-lockb")
     assert _parse_npm_pins(repo) == [("left-pad", "1.0.0", "npm")]
+
+
+def test_parse_deno_lock_pins_reads_v4_npm_object(tmp_path):
+    from aletheore.vulnerabilities import _parse_deno_lock_pins, _parse_npm_pins, collect_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "deno.lock").write_text(
+        json.dumps(
+            {
+                "version": "4",
+                "specifiers": {"npm:chalk@5": "5.3.0"},
+                "jsr": {"@std/path@1.0.8": {"integrity": "sha256-abc"}},
+                "npm": {
+                    "chalk@5.3.0": {"integrity": "sha512-abc"},
+                    "@tanstack/react-query@5.0.0_react@18.2.0": {
+                        "integrity": "sha512-def",
+                        "dependencies": ["react"],
+                    },
+                    "react@18.2.0": {"integrity": "sha512-ghi"},
+                    "react@18.2.0_react-dom@18.2.0": {"integrity": "sha512-jkl"},
+                },
+            }
+        )
+    )
+
+    expected = [
+        ("chalk", "5.3.0", "npm"),
+        ("@tanstack/react-query", "5.0.0", "npm"),
+        ("react", "18.2.0", "npm"),
+    ]
+    assert _parse_deno_lock_pins(repo / "deno.lock") == expected
+    assert _parse_npm_pins(repo) == expected
+    pins, _, _ = collect_pins(repo)
+    assert pins == expected
+
+
+def test_parse_deno_lock_pins_reads_v3_packages_npm(tmp_path):
+    from aletheore.vulnerabilities import _parse_deno_lock_pins
+
+    lock = tmp_path / "deno.lock"
+    lock.write_text(
+        json.dumps(
+            {
+                "version": "3",
+                "packages": {
+                    "specifiers": {"jsr:@std/path@1": "1.0.8"},
+                    "jsr": {"@std/path@1.0.8": {"integrity": "sha256-abc"}},
+                    "npm": {
+                        "@scope/pkg@1.2.3": {"integrity": "sha512-def"},
+                        "left-pad@1.3.0": {"integrity": "sha512-ghi"},
+                    },
+                },
+            }
+        )
+    )
+
+    assert _parse_deno_lock_pins(lock) == [
+        ("@scope/pkg", "1.2.3", "npm"),
+        ("left-pad", "1.3.0", "npm"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "",
+        "{not json",
+        "[]",
+        '{"npm": []}',
+        '{"packages": {"npm": "not an object"}}',
+        '{"jsr": {"@std/path@1.0.8": {}}, "npm": {"no-version-here": {}}}',
+    ],
+)
+def test_parse_deno_lock_pins_malformed_returns_empty(tmp_path, content):
+    from aletheore.vulnerabilities import _parse_deno_lock_pins
+
+    lock = tmp_path / "deno.lock"
+    lock.write_text(content)
+
+    assert _parse_deno_lock_pins(lock) == []
 
 
 def test_parse_maven_pins_resolves_property_defined_via_another_property(tmp_path):
@@ -2154,6 +2312,334 @@ def test_parse_mix_lock_pins_skips_private_registry_packages(tmp_path):
     ]
 
 
+def test_parse_julia_manifest_pins_reads_format_2_and_skips_stdlib_and_duplicates(tmp_path):
+    from aletheore.vulnerabilities import collect_pins
+
+    (tmp_path / "Project.toml").write_text('name = "Example"\nuuid = "7876af07-990d-54b4-ab0e-23690620f79a"\n')
+    (tmp_path / "Manifest.toml").write_text(
+        'julia_version = "1.10.4"\n'
+        'manifest_format = "2.0"\n'
+        'project_hash = "abc123"\n'
+        "\n"
+        "[[deps.Dates]]\n"
+        'deps = ["Printf"]\n'
+        'uuid = "ade2ca70-3891-5945-98fb-dc099432e06a"\n'
+        "\n"
+        "[[deps.Example]]\n"
+        'git-tree-sha1 = "deadbeef"\n'
+        'uuid = "7876af07-990d-54b4-ab0e-23690620f79a"\n'
+        'version = "0.5.3"\n'
+        "\n"
+        "[[deps.HTTP]]\n"
+        'git-tree-sha1 = "cafebabe"\n'
+        'uuid = "cd3eb016-35fb-5094-929b-558a96fad6f3"\n'
+        'version = "1.10.1"\n'
+        "\n"
+        "    [deps.HTTP.extensions]\n"
+        '    HTTPTestExt = "Test"\n'
+        "\n"
+        "[[deps.LocalPath]]\n"
+        'path = "../LocalPath"\n'
+        'uuid = "9fa0e1a0-6b7e-4a8d-9d0d-cb6f1e2a3b4c"\n'
+        "\n"
+        "[[deps.Example]]\n"
+        'git-tree-sha1 = "deadbeef"\n'
+        'uuid = "7876af07-990d-54b4-ab0e-23690620f79a"\n'
+        'version = "0.5.3"\n'
+    )
+
+    pins, manifests_by_pin, _ = collect_pins(tmp_path)
+    assert pins == [("Example", "0.5.3", "Julia"), ("HTTP", "1.10.1", "Julia")]
+    assert manifests_by_pin[("HTTP", "1.10.1", "Julia")] == ["."]
+
+
+def test_parse_julia_manifest_pins_reads_a_future_2x_format(tmp_path):
+    from aletheore.vulnerabilities import _parse_julia_manifest_pins
+
+    (tmp_path / "Project.toml").write_text('name = "Example"\n')
+    (tmp_path / "Manifest.toml").write_text(
+        'manifest_format = "2.1"\n\n[[deps.Example]]\nversion = "0.5.3"\n'
+    )
+    assert _parse_julia_manifest_pins(tmp_path) == [("Example", "0.5.3", "Julia")]
+
+
+def test_parse_julia_manifest_pins_reads_legacy_format(tmp_path):
+    from aletheore.vulnerabilities import _parse_julia_manifest_pins
+
+    (tmp_path / "Project.toml").write_text('name = "Example"\n')
+    (tmp_path / "Manifest.toml").write_text(
+        'julia_version = "1.6.7"\n'
+        "\n"
+        "[[Base64]]\n"
+        'uuid = "2a0f44e3-6c83-55bd-87e4-b1978d98bd5f"\n'
+        "\n"
+        "[[Example]]\n"
+        'git-tree-sha1 = "deadbeef"\n'
+        'uuid = "7876af07-990d-54b4-ab0e-23690620f79a"\n'
+        'version = "0.5.3"\n'
+    )
+
+    assert _parse_julia_manifest_pins(tmp_path) == [("Example", "0.5.3", "Julia")]
+
+
+def test_parse_julia_manifest_pins_requires_a_sibling_project_toml(tmp_path):
+    from aletheore.vulnerabilities import _parse_julia_manifest_pins
+
+    (tmp_path / "Manifest.toml").write_text(
+        'manifest_format = "2.0"\n\n[[deps.Example]]\nversion = "0.5.3"\n'
+    )
+    assert _parse_julia_manifest_pins(tmp_path) == []
+
+    (tmp_path / "Project.toml").write_text('name = "Example"\n')
+    assert _parse_julia_manifest_pins(tmp_path) == [("Example", "0.5.3", "Julia")]
+
+
+def test_parse_julia_manifest_pins_malformed_returns_empty(tmp_path):
+    from aletheore.vulnerabilities import _parse_julia_manifest_pins
+
+    (tmp_path / "Project.toml").write_text('name = "Example"\n')
+    (tmp_path / "Manifest.toml").write_text('manifest_format = "2.0"\n[[deps.Example]\nversion = ')
+    assert _parse_julia_manifest_pins(tmp_path) == []
+
+
+def test_parse_renv_lock_pins_reads_cran_and_skips_other_sources(tmp_path):
+    from aletheore.vulnerabilities import collect_pins
+
+    (tmp_path / "renv.lock").write_text(
+        json.dumps(
+            {
+                "R": {
+                    "Version": "4.4.1",
+                    "Repositories": [{"Name": "CRAN", "URL": "https://cloud.r-project.org"}],
+                },
+                "Packages": {
+                    "R6": {"Package": "R6", "Version": "2.5.1", "Source": "Repository", "Repository": "CRAN"},
+                    "jsonlite": {
+                        "Package": "jsonlite", "Version": "1.8.8", "Source": "Repository", "Repository": "CRAN",
+                    },
+                    "mypkg": {"Package": "mypkg", "Version": "0.1.0", "Source": "GitHub", "RemoteUsername": "me"},
+                    "localpkg": {"Package": "localpkg", "Version": "0.0.1", "Source": "Local"},
+                    "BiocGenerics": {"Package": "BiocGenerics", "Version": "0.50.0", "Source": "Bioconductor"},
+                    "internal": {"Package": "internal", "Version": "1.0.0", "Source": "Repository", "Repository": "MyRepo"},
+                },
+            }
+        )
+    )
+
+    pins, _, _ = collect_pins(tmp_path)
+    assert pins == [("R6", "2.5.1", "CRAN"), ("jsonlite", "1.8.8", "CRAN")]
+
+
+@pytest.mark.parametrize(
+    "content", ["not json {", "[]", '{"Packages": []}', '{"Packages": {"R6": "2.5.1"}}']
+)
+def test_parse_renv_lock_pins_malformed_returns_empty(tmp_path, content):
+    from aletheore.vulnerabilities import _parse_renv_lock_pins
+
+    (tmp_path / "renv.lock").write_text(content)
+    assert _parse_renv_lock_pins(tmp_path) == []
+
+
+def test_parse_cabal_project_freeze_pins_extracts_hackage_and_skips_flags(tmp_path):
+    from aletheore.vulnerabilities import collect_pins
+
+    (tmp_path / "cabal.project.freeze").write_text(
+        "active-repositories: hackage.haskell.org:merge\n"
+        "constraints: any.Cabal ==3.10.3.0,\n"
+        "             any.aeson ==2.2.3.0,\n"
+        "             aeson -ordered-keymap,\n"
+        "             any.base ==4.19.0.0,\n"
+        "             any.text ==2.0.2,\n"
+        "             any.text ==2.0.2,\n"
+        "             any.zlib == >=0.7 && <0.8,\n"
+    )
+
+    pins, _, _ = collect_pins(tmp_path)
+    assert pins == [
+        ("Cabal", "3.10.3.0", "Hackage"),
+        ("aeson", "2.2.3.0", "Hackage"),
+        ("base", "4.19.0.0", "Hackage"),
+        ("text", "2.0.2", "Hackage"),
+    ]
+
+
+def test_parse_cabal_project_freeze_pins_malformed_returns_empty(tmp_path):
+    from aletheore.vulnerabilities import _parse_cabal_project_freeze_pins
+
+    (tmp_path / "cabal.project.freeze").write_text("constraints: not a constraint\n")
+    assert _parse_cabal_project_freeze_pins(tmp_path) == []
+
+
+def test_parse_rebar_lock_pins_reads_versioned_layout_and_uses_pkg_name(tmp_path):
+    from aletheore.vulnerabilities import collect_pins
+
+    (tmp_path / "rebar.lock").write_text(
+        '{"1.2.0",\n'
+        '[{<<"cowboy">>,{pkg,<<"cowboy">>,<<"2.10.0">>},0},\n'
+        ' {<<"uuid_app">>,\n'
+        '  {pkg, <<"uuid_erl">>,\n'
+        '   <<"2.0.5">>}, 1},\n'
+        ' {<<"dup_cowboy">>,{pkg,<<"cowboy">>,<<"2.10.0">>},1},\n'
+        ' {<<"jsx">>,{git,"https://github.com/talentdeficit/jsx.git",{ref,"deadbeef"}},0},\n'
+        ' {<<"hg_dep">>,{hg,"https://example.com/repo",{ref,"1234"}},0}]}.\n'
+        "[\n"
+        '{pkg_hash,[{<<"cowboy">>, <<"abc123">>},{<<"uuid_app">>, <<"def456">>}]},\n'
+        '{pkg_hash_ext,[{<<"cowboy">>, <<"789abc">>}]}\n'
+        "].\n"
+    )
+
+    pins, manifests_by_pin, _ = collect_pins(tmp_path)
+    assert pins == [
+        ("cowboy", "2.10.0", "Hex"),
+        ("uuid_erl", "2.0.5", "Hex"),
+    ]
+    assert manifests_by_pin[("cowboy", "2.10.0", "Hex")] == ["."]
+
+
+def test_parse_rebar_lock_pins_reads_bare_list_layout_and_nested_dir(tmp_path):
+    from aletheore.manifests import clear_manifest_cache
+    from aletheore.vulnerabilities import collect_pins
+
+    app_dir = tmp_path / "apps" / "worker"
+    app_dir.mkdir(parents=True)
+    (app_dir / "rebar.lock").write_text(
+        '[{<<"ranch">>,{pkg,<<"ranch">>,<<"1.8.0">>},0},\n'
+        ' {<<"cowlib_alias">>,{pkg,<<"cowlib">>,<<"2.12.1">>},1},\n'
+        ' {<<"jsx">>,{git,"https://github.com/talentdeficit/jsx.git",{ref,"abc"}},0}].\n'
+    )
+    clear_manifest_cache()
+
+    pins, manifests_by_pin, _ = collect_pins(tmp_path)
+    assert pins == [
+        ("ranch", "1.8.0", "Hex"),
+        ("cowlib", "2.12.1", "Hex"),
+    ]
+    assert manifests_by_pin[("ranch", "1.8.0", "Hex")] == ["apps/worker"]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "not a rebar lockfile {{{ invalid",
+        '{"1.2.0", [{<<"broken">>, {pkg, <<"cowboy">>, <<"2.10.0"',
+        '{"1.2.0", [{<<"empty">>, {pkg, <<"">>, <<"1.0.0">>}, 0}]}.',
+    ],
+)
+def test_parse_rebar_lock_pins_malformed_returns_empty(tmp_path, content):
+    from aletheore.vulnerabilities import _parse_rebar_lock_pins
+
+    (tmp_path / "rebar.lock").write_text(content)
+    assert _parse_rebar_lock_pins(tmp_path) == []
+
+
+def test_parse_gleam_manifest_pins_reads_hex_and_skips_non_hex_and_duplicates(tmp_path):
+    from aletheore.vulnerabilities import collect_pins
+
+    (tmp_path / "gleam.toml").write_text('name = "my_app"\nversion = "1.0.0"\n')
+    (tmp_path / "manifest.toml").write_text(
+        "packages = [\n"
+        '  { name = "gleam_stdlib", version = "0.34.0", build_tools = ["gleam"], '
+        'requirements = [], otp_app = "gleam_stdlib", source = "hex", outer_checksum = "abc" },\n'
+        '  { name = "gleam_http", version = "3.6.0", build_tools = ["gleam"], '
+        'requirements = ["gleam_stdlib"], otp_app = "gleam_http", source = "hex", outer_checksum = "def" },\n'
+        '  { name = "gleam_stdlib", version = "0.34.0", build_tools = ["gleam"], '
+        'requirements = [], otp_app = "gleam_stdlib", source = "hex", outer_checksum = "abc" },\n'
+        '  { name = "my_lib", version = "1.0.0", build_tools = ["gleam"], '
+        'requirements = [], source = "local", path = "../my_lib" },\n'
+        '  { name = "git_lib", version = "0.2.0", build_tools = ["gleam"], '
+        'requirements = [], source = "git", repo = "https://github.com/example/git_lib", commit = "deadbeef" },\n'
+        "]\n"
+    )
+
+    pins, manifests_by_pin, _ = collect_pins(tmp_path)
+    assert pins == [
+        ("gleam_stdlib", "0.34.0", "Hex"),
+        ("gleam_http", "3.6.0", "Hex"),
+    ]
+    assert manifests_by_pin[("gleam_stdlib", "0.34.0", "Hex")] == ["."]
+
+
+def test_parse_gleam_manifest_pins_requires_a_sibling_gleam_toml(tmp_path):
+    from aletheore.vulnerabilities import _parse_gleam_manifest_pins
+
+    (tmp_path / "manifest.toml").write_text(
+        'packages = [{ name = "gleam_stdlib", version = "0.34.0", source = "hex" }]\n'
+    )
+    assert _parse_gleam_manifest_pins(tmp_path) == []
+
+    (tmp_path / "gleam.toml").write_text('name = "my_app"\n')
+    assert _parse_gleam_manifest_pins(tmp_path) == [("gleam_stdlib", "0.34.0", "Hex")]
+
+
+def test_julia_and_gleam_manifests_do_not_cross_read(tmp_path):
+    from aletheore.manifests import clear_manifest_cache
+    from aletheore.vulnerabilities import (
+        _parse_gleam_manifest_pins,
+        _parse_julia_manifest_pins,
+        collect_pins,
+    )
+
+    julia_dir = tmp_path / "julia_project"
+    julia_dir.mkdir()
+    (julia_dir / "Project.toml").write_text('name = "Example"\n')
+    (julia_dir / "Manifest.toml").write_text(
+        'manifest_format = "2.0"\n\n[[deps.Example]]\nversion = "0.5.3"\n'
+    )
+
+    gleam_dir = tmp_path / "gleam_project"
+    gleam_dir.mkdir()
+    (gleam_dir / "gleam.toml").write_text('name = "my_app"\n')
+    (gleam_dir / "manifest.toml").write_text(
+        'packages = [{ name = "gleam_stdlib", version = "0.34.0", source = "hex" }]\n'
+    )
+
+    # Also test the case-insensitive filesystem scenario explicitly on Linux:
+    # a lowercase manifest.toml next to Project.toml must not be read as Gleam,
+    # and an uppercase Manifest.toml next to gleam.toml must not be read as Julia.
+    case_julia_dir = tmp_path / "case_julia"
+    case_julia_dir.mkdir()
+    (case_julia_dir / "Project.toml").write_text('name = "Example"\n')
+    (case_julia_dir / "manifest.toml").write_text(
+        'packages = [{ name = "gleam_stdlib", version = "0.34.0", source = "hex" }]\n'
+    )
+
+    case_gleam_dir = tmp_path / "case_gleam"
+    case_gleam_dir.mkdir()
+    (case_gleam_dir / "gleam.toml").write_text('name = "my_app"\n')
+    (case_gleam_dir / "Manifest.toml").write_text(
+        'manifest_format = "2.0"\n\n[[deps.Example]]\nversion = "0.5.3"\n'
+    )
+
+    assert _parse_julia_manifest_pins(julia_dir) == [("Example", "0.5.3", "Julia")]
+    assert _parse_gleam_manifest_pins(julia_dir) == []
+    assert _parse_gleam_manifest_pins(gleam_dir) == [("gleam_stdlib", "0.34.0", "Hex")]
+    assert _parse_julia_manifest_pins(gleam_dir) == []
+    assert _parse_gleam_manifest_pins(case_julia_dir) == []
+    assert _parse_julia_manifest_pins(case_gleam_dir) == []
+
+    clear_manifest_cache()
+    assert collect_pins(julia_dir)[0] == [("Example", "0.5.3", "Julia")]
+    clear_manifest_cache()
+    assert collect_pins(gleam_dir)[0] == [("gleam_stdlib", "0.34.0", "Hex")]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "packages = [not valid toml",
+        'packages = "not-a-list"\n',
+        'packages = ["not-a-table"]\n',
+        'packages = [{ name = "gleam_stdlib", source = "hex" }]\n',
+    ],
+)
+def test_parse_gleam_manifest_pins_malformed_returns_empty(tmp_path, content):
+    from aletheore.vulnerabilities import _parse_gleam_manifest_pins
+
+    (tmp_path / "gleam.toml").write_text('name = "my_app"\n')
+    (tmp_path / "manifest.toml").write_text(content)
+    assert _parse_gleam_manifest_pins(tmp_path) == []
+
+
 def test_a_package_json_with_malformed_dependency_sections_does_not_abort(tmp_path):
     from aletheore.vulnerabilities import _parse_npm_direct_pins
 
@@ -2161,3 +2647,48 @@ def test_a_package_json_with_malformed_dependency_sections_does_not_abort(tmp_pa
     assert sorted(name for name, _, _ in _parse_npm_direct_pins(tmp_path)) == ["left-pad", "ok"]
     (tmp_path / "package.json").write_text("[1, 2]")
     assert _parse_npm_direct_pins(tmp_path) == []
+
+
+def test_parse_pip_pins_follows_requirements_includes(tmp_path):
+    from aletheore.vulnerabilities import _parse_pip_pins
+
+    req_dir = tmp_path / "requirements"
+    req_dir.mkdir()
+    (req_dir / "base.txt").write_text("requests==2.19.0\n")
+    (req_dir / "extra.txt").write_text("urllib3==1.26.0\n")
+    (req_dir / "more.txt").write_text("certifi==2024.1.1\n")
+    (req_dir / "constraints.txt").write_text("ignored-pkg==1.0.0\n")
+    (tmp_path / "requirements.txt").write_text(
+        "-r requirements/base.txt\n"
+        "--requirement requirements/extra.txt\n"
+        "--requirement=requirements/more.txt\n"
+        "-c requirements/constraints.txt\n"
+        "--constraint requirements/constraints.txt\n"
+        "flask==2.0.0\n"
+    )
+
+    pins = _parse_pip_pins(tmp_path)
+    names = {p[0] for p in pins}
+    assert {"flask", "requests", "urllib3", "certifi"} <= names
+    assert "ignored-pkg" not in names
+
+
+def test_parse_pip_pins_handles_include_cycles_and_outside_repo(tmp_path):
+    from aletheore.vulnerabilities import _parse_pip_pins
+
+    outside = tmp_path / "outside.txt"
+    outside.write_text("evil-pkg==1.0.0\n")
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "a.txt").write_text("-r b.txt\npkg-a==1.0.0\n")
+    (repo / "b.txt").write_text("-r a.txt\npkg-b==2.0.0\n")
+    (repo / "requirements.txt").write_text(
+        "-r a.txt\n"
+        "-r ../outside.txt\n"
+        f"-r {outside}\n"
+    )
+
+    pins = _parse_pip_pins(repo)
+    names = {p[0] for p in pins}
+    assert names == {"pkg-a", "pkg-b"}

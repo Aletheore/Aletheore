@@ -45,6 +45,10 @@
         "title": "Aletheore: Show Callees of Symbol Under Cursor"
       },
       {
+        "command": "aletheore.showUsages",
+        "title": "Aletheore: Show Usages of Symbol Under Cursor"
+      },
+      {
         "command": "aletheore.refreshFindings",
         "title": "Aletheore: Refresh Findings for This File"
       },

@@ -72,3 +72,33 @@ def test_no_credential_reaches_the_store_or_a_pack(tmp_path):
     for text in (raw, json.dumps([repr(f) for f in files]), packs):
         assert "connect_database" in text and REDACTED in text
         assert "hunter2-value" not in text and "Tr0ub4dor" not in text and _GH not in text
+
+
+@pytest.mark.parametrize("name,value", [("DB_PASSWORD", "12345678"), ("api_token", "99887766"), ("pin_secret", " 123456 ")])
+def test_a_credential_written_as_a_number_is_replaced(name, value):
+    assert redact_value(name, value) == REDACTED
+
+
+@pytest.mark.parametrize("name,value", [("max_token", "4096"), ("port", "12345678"), ("db_password", "DEFAULT_PASSWORD"), ("token", "None")])
+def test_limits_other_names_and_references_are_kept(name, value):
+    assert redact_value(name, value) == value
+
+
+@pytest.mark.parametrize("text", ["connect(password=12345678)", "if token == 12345678", '{"api_key": 12345678}', "password: int = 12345678"])
+def test_a_numeric_credential_inside_an_expression_is_replaced(text):
+    assert "12345678" not in redact_text(text) and REDACTED in redact_text(text)
+
+
+@pytest.mark.parametrize("text", ["max_tokens=1000000", "token = 4096", "secret = 12345678.5", "token_limit = 12345678"])
+def test_a_number_that_is_not_a_credential_is_kept(text):
+    assert redact_text(text) == text
+
+
+def test_extract_repo_returns_redacted_facts(tmp_path):
+    from aletheore.function_facts.build import extract_repo
+
+    (tmp_path / "a.py").write_text('class S:\n    db_password: str = "hunter2-value"\n    pin_secret: int = 99887766\n    port: int = 9000\n')
+    (tmp_path / "b.c").write_text("#define DB_PASSWORD 12345678\nint f(void) { return 0; }\n")
+    text = repr(extract_repo(tmp_path))
+    assert "hunter2-value" not in text and "99887766" not in text and "12345678" not in text
+    assert "9000" in text and REDACTED in text
