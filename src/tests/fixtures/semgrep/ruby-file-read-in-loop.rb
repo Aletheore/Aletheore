@@ -32,6 +32,16 @@ end
 
 paths.map { |path| require_relative(path) } # ruleid: ruby-file-read-in-loop
 
+paths.map do |path|
+  File.read(path) # ruleid: ruby-file-read-in-loop
+end
+
+paths.map { File.read(default_path) } # ruleid: ruby-file-read-in-loop
+
+paths.map do
+  File.read(default_path) # ruleid: ruby-file-read-in-loop
+end
+
 while pending
   process(contents)
 end

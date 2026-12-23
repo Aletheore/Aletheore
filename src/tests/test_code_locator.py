@@ -218,3 +218,23 @@ def test_locate_keeps_partial_results_when_a_later_git_call_fails(tmp_path, monk
 
     assert len(seen) == 2
     assert cands and cands[0].path == "src/fmt.py"
+
+
+def test_identifier_at_scan_window_boundary_keeps_its_preceding_character(tmp_path):
+    from aletheore import code_locator
+
+    path = tmp_path / "boundary.py"
+    identifier = "target_name"
+    overlap = len(identifier) + 2
+    safe_end = code_locator._FILE_SCAN_CHARS - overlap
+    glued = "a" * (safe_end - 1) + "x" + identifier + "\n"
+    path.write_text(glued + "\n" * code_locator._FILE_SCAN_CHARS)
+    assert list(code_locator._iter_identifier_hits(path, [identifier])) == []
+
+    standalone = "a" * (safe_end - 1) + " " + identifier + "\n"
+    path.write_text(standalone + "\n" * code_locator._FILE_SCAN_CHARS)
+    assert list(code_locator._iter_identifier_hits(path, [identifier])) == [(1, identifier)]
+
+    later_line = "\n" * (safe_end - 1) + " " + identifier + "\n"
+    path.write_text(later_line + "\n" * code_locator._FILE_SCAN_CHARS)
+    assert list(code_locator._iter_identifier_hits(path, [identifier])) == [(safe_end, identifier)]

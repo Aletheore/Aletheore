@@ -58,6 +58,7 @@ def test_fastapi_parameter_factories_are_not_generic_python_sources():
 @pytest.mark.parametrize("parameter", [
     "self",
     "cls",
+    "response: Response",
     "response: PlainTextResponse",
     "response: HTMLResponse",
     "response: FileResponse",

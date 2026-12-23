@@ -8322,3 +8322,13 @@ def test_c_cpp_graph_memory_use_after_free_is_mapped_into_cli_dataflow(tmp_path)
 
     assert evidence["findings"][0]["rule_id"] == "c-cpp-graph-use-after-free"
     assert evidence["dataflow_paths"][0]["category"] == "use-after-free"
+
+
+def test_csharp_framework_handler_match_uses_the_qualified_handler_when_present():
+    from aletheore.static_analysis.graph_taint_csharp import _endpoint_names_function
+
+    endpoint = {"handler": "Get", "qualified_handler": "ValuesController.Get"}
+    assert _endpoint_names_function(endpoint, "Api.ValuesController.Get")
+    assert _endpoint_names_function(endpoint, "ValuesController.Get")
+    assert not _endpoint_names_function(endpoint, "Helper.Get")
+    assert _endpoint_names_function({"handler": "ValuesController.Get"}, "Helper.Get")

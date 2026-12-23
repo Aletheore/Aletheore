@@ -44,6 +44,14 @@ _CSHARP_SQL_COMMAND_EXECUTION = {
 _CSHARP_HTTP_SINKS = {"GetAsync", "GetStringAsync", "GetByteArrayAsync", "GetStreamAsync", "PostAsync", "PutAsync", "PatchAsync", "DeleteAsync"}
 
 
+def _endpoint_names_function(endpoint: dict, function_name: str) -> bool:
+    """Match route evidence to a handler by its qualified name when the mapper gave one."""
+    qualified = endpoint.get("qualified_handler")
+    if isinstance(qualified, str) and qualified:
+        return function_name == qualified or function_name.endswith("." + qualified)
+    return endpoint["handler"].rsplit(".", 1)[-1] == function_name.rsplit(".", 1)[-1]
+
+
 def _csharp_name(node, source: bytes) -> str:
     name = node.child_by_field_name("name")
     if name is not None:
@@ -903,7 +911,7 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
             endpoint["framework"] for endpoint in route_endpoints.get(root.path, [])
             if isinstance(endpoint, dict) and endpoint.get("file") == root.path
             and isinstance(endpoint.get("handler"), str)
-            and endpoint["handler"].rsplit(".", 1)[-1] == root.name.rsplit(".", 1)[-1]
+            and _endpoint_names_function(endpoint, root.name)
             and isinstance(endpoint.get("framework"), str)
         }
         if params is not None:

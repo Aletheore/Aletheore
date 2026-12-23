@@ -119,23 +119,28 @@ def _iter_identifier_hits(path: Path, identifiers: list[str]):
     patterns = [(identifier, re.compile(rf"\b{re.escape(identifier)}\b")) for identifier in identifiers]
     overlap = min(_IDENTIFIER_OVERLAP_CHARS, max((len(item) + 2 for item in identifiers), default=2))
     tail = ""
+    # The tail carries one character from before the next window's first
+    # candidate, so \b at that position still sees what precedes it.
+    start = 0
     line_base = 1
     with path.open("r", encoding="utf-8", errors="replace", newline=None) as source:
         while True:
             chunk = source.read(_FILE_SCAN_CHARS)
             window = tail + chunk
             at_eof = not chunk
-            safe_end = len(window) if at_eof else max(0, len(window) - overlap)
+            safe_end = len(window) if at_eof else max(start, len(window) - overlap)
             for identifier, pattern in patterns:
-                for match in pattern.finditer(window):
+                for match in pattern.finditer(window, start):
                     if match.start() >= safe_end:
                         break
                     if "\n" not in match.group(0):
                         yield line_base + window.count("\n", 0, match.start()), identifier
             if at_eof:
                 break
-            line_base += window.count("\n", 0, safe_end)
-            tail = window[safe_end:]
+            context_start = safe_end - 1 if safe_end > 0 else 0
+            line_base += window.count("\n", 0, context_start)
+            tail = window[context_start:]
+            start = safe_end - context_start
 
 
 def _excerpt_lines(path: Path, wanted: set[int]) -> dict[int, str]:

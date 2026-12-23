@@ -126,7 +126,7 @@ def is_framework_handler_parameter_source(language: str, text: str, framework: s
         return False
     if re.search(r"\b(?:Depends|Security)\s*\(", text):
         return False
-    if re.search(r"\b(?:BackgroundTasks|[A-Za-z_]\w*Response)\b", text):
+    if re.search(r"\b(?:BackgroundTasks|\w*Response)\b", text):
         return False
     return True
 

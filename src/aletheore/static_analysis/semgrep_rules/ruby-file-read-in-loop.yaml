@@ -41,6 +41,16 @@ rules:
               end
           - pattern-inside: |
               $ITEMS.map { |$ITEM| ... }
+          - pattern-inside: |
+              $ITEMS.map { ... }
+          - pattern-inside: |
+              $ITEMS.map do |$ITEM|
+                ...
+              end
+          - pattern-inside: |
+              $ITEMS.map do
+                ...
+              end
       - pattern-either:
           - pattern: File.read($PATH, ...)
           - pattern: File.binread($PATH, ...)
