@@ -1288,3 +1288,41 @@ def test_default_scanners_stay_sequential_when_parallelism_is_disabled(tmp_path,
     static_analysis_module.check_static_analysis(tmp_path)
     assert max(peak) == 1
 
+
+def test_native_parser_recursion_and_semgrep_same_rule_merge_at_the_try_statement():
+    native = {
+        "tool": "aletheore_parse_recursion", "rule_id": "python-parse-missing-recursionerror",
+        "path": "reader.py", "line": 5, "category": "reliability", "confidence": "MEDIUM",
+    }
+    semgrep = {
+        "tool": "semgrep", "rule_id": "python-parse-missing-recursionerror",
+        "path": "reader.py", "line": 5, "category": "reliability", "confidence": "MEDIUM",
+    }
+
+    for candidates in ([semgrep, native], [native, semgrep]):
+        finding, = _deduplicate_graph_candidates(candidates)
+
+        assert finding["tool"] == "aletheore_parse_recursion"
+        assert finding.get("also_matched_by", []) == []
+        assert finding["corroborating_evidence"][0]["tool"] == "semgrep"
+
+
+def test_native_parser_recursion_scanner_runs_in_main_static_analysis(tmp_path, monkeypatch):
+    from aletheore.static_analysis.parse_recursion_scanner import check_parse_recursion
+
+    (tmp_path / "reader.py").write_text('''
+import json
+try:
+    data = json.loads(raw)
+except ValueError:
+    data = None
+''', encoding="utf-8")
+    monkeypatch.setattr(static_analysis_module, "_SCANNERS", (("parse_recursion", check_parse_recursion),))
+    monkeypatch.setattr(static_analysis_module, "_OPTIONAL_SCANNERS", ())
+
+    result = static_analysis_module.check_static_analysis(tmp_path)
+
+    finding, = result["findings"]
+    assert "parse_recursion" in result["tools_run"]
+    assert finding["tool"] == "aletheore_parse_recursion"
+    assert finding["line"] == 3
