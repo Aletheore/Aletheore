@@ -9068,3 +9068,41 @@ def test_swift_native_header_log_flow_keeps_sanitized_or_unrelated_calls_quiet(t
     annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["swift"]))
 
     assert evidence["findings"] == []
+
+
+def test_rust_native_log_macro_flow_is_mapped_to_cli_dataflow(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'pub fn handler(value: String) { db::emit(value); }\n',
+        'pub fn emit(value: String) { tracing::info!("user {}", value); }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "src/lib.rs", "handler": "handler", "path": "/emit/{value}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["rust"]))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "rust-graph-cross-file-header-log-injection"
+    assert finding["cwe"] == ["CWE-117"]
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-header-log-injection"
+
+
+@pytest.mark.parametrize("sink", [
+    r'tracing::info!("user {}", value.replace(\'\r\', "").replace(\'\n\', ""));',
+    'tracing::info!("service ready");',
+    'metrics::info!("user {}", value);',
+])
+def test_rust_native_log_macro_flow_keeps_sanitized_or_unrelated_calls_quiet(tmp_path, sink):
+    repo = _rust_repo(
+        tmp_path,
+        'pub fn handler(value: String) { db::emit(value); }\n',
+        'pub fn emit(value: String) { ' + sink + ' }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "src/lib.rs", "handler": "handler", "path": "/emit/{value}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["rust"]))
+
+    assert evidence["findings"] == []

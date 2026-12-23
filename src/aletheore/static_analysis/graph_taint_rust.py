@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast as python_ast
 import re
 from dataclasses import replace
 from functools import lru_cache
@@ -31,7 +32,7 @@ from aletheore.static_analysis.graph_guard_facts import attach_inferred, guard_a
 from aletheore.static_analysis.graph_taint_flow import (
     Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx,
 )
-from aletheore.static_analysis.graph_taint_models import is_html_sanitizer, is_path_sanitizer, request_source_text
+from aletheore.static_analysis.graph_taint_models import is_header_log_sanitizer, is_html_sanitizer, is_path_sanitizer, request_source_text
 
 _contains_identifier = fx_contains(_contains_identifier_base)
 _RUST_FUNCTIONS = {"function_item"}
@@ -341,7 +342,7 @@ def _rust_functions(repo_path: Path):
                 relative, _rust_function_name(node, source), node.start_point[0] + 1,
                 node, source, _rust_parameters(node, source),
                 tuple(sorted((item for item in scoped if item.type in {"let_declaration", "assignment_expression"}), key=lambda item: item.start_byte)),
-                tuple(sorted((item for item in scoped if item.type == "call_expression"), key=lambda item: item.start_byte)),
+                tuple(sorted((item for item in scoped if item.type in {"call_expression", "macro_invocation"}), key=lambda item: item.start_byte)),
             )
             indexed.setdefault(fn.key, []).append(fn)
     if all_macro_scopes_uncertain or macro_uncertain_scopes:
@@ -366,6 +367,78 @@ def _rust_call_name(call, source: bytes) -> str:
 def _rust_arguments(call):
     arguments = call.child_by_field_name("arguments")
     return list(arguments.named_children) if arguments is not None else []
+
+
+def _rust_header_log_sanitized(node, source: bytes) -> bool:
+    current = node
+    controls: set[str] = set()
+    while current.type == "call_expression":
+        function = current.child_by_field_name("function")
+        args = _rust_arguments(current)
+        name = _rust_call_name(current, source)
+        if function is None or name != "replace" or len(args) != 2:
+            return False
+        if not is_header_log_sanitizer("rust", name):
+            return False
+        try:
+            control = python_ast.literal_eval(_text(source, args[0]))
+            replacement = python_ast.literal_eval(_text(source, args[1]))
+        except (RecursionError, SyntaxError, ValueError):
+            return False
+        if control not in {"\r", "\n"} or replacement != "":
+            return False
+        controls.add(control)
+        receiver = function.child_by_field_name("value") or (function.named_children[0] if function.named_children else None)
+        if receiver is None:
+            return False
+        current = receiver
+    return controls == {"\r", "\n"}
+
+
+def _rust_macro_log_sanitized(text: str, names: set[str]) -> bool:
+    if not names:
+        return True
+    for name in names:
+        pattern = re.compile(
+            rf"\b{re.escape(name)}\s*\.\s*replace\s*\(\s*(['\"])\\r\1\s*,\s*\"\"\s*\)"
+            rf"\s*\.\s*replace\s*\(\s*(['\"])\\n\2\s*,\s*\"\"\s*\)"
+        )
+        hits = list(re.finditer(rf"\b{re.escape(name)}\b", text))
+        if not hits or not any(match.start() <= hits[0].start() and match.end() >= hits[-1].end() for match in pattern.finditer(text)):
+            return False
+    return True
+
+
+def _rust_header_log_sink(function: _Function, call, tainted: set[str]) -> str | None:
+    if call.type == "macro_invocation":
+        macro = next((child for child in call.named_children if child.type in {"scoped_identifier", "identifier"}), None)
+        token_tree = next((child for child in call.named_children if child.type == "token_tree"), None)
+        macro_name = _text(function.source, macro).casefold() if macro is not None else ""
+        method = macro_name.rsplit("::", 1)[-1]
+        if token_tree is None or not macro_name.startswith(("log::", "tracing::")) or method not in {
+            "trace", "debug", "info", "warn", "error",
+        }:
+            return None
+        names = {name for name in tainted if re.search(rf"\b{re.escape(name)}\b", _text(function.source, token_tree))}
+        if not names or not _contains_identifier(token_tree, function.source, names):
+            return None
+        return None if _rust_macro_log_sanitized(_text(function.source, token_tree), names) else "log"
+    function_node = call.child_by_field_name("function")
+    qualified = _text(function.source, function_node).casefold()
+    method = _rust_call_name(call, function.source).casefold()
+    receiver = qualified.rsplit(".", 1)[0] if "." in qualified else ""
+    args = _rust_arguments(call)
+    if method in {"trace", "debug", "info", "warn", "error", "log"} and re.search(r"(?:^|\.)(?:logger|logging|log)$", receiver):
+        values, kind = (args[1:2] if method == "log" and len(args) > 1 else args[:1]), "log"
+    elif method in {"insert", "append", "insert_raw"} and "headers" in receiver and len(args) > 1:
+        values, kind = args[-1:], "header"
+    else:
+        return None
+    return kind if any(
+        not _rust_header_log_sanitized(value, function.source)
+        and (_rust_is_source(value, function.source) or _contains_identifier(value, function.source, tainted))
+        for value in values
+    ) else None
 
 
 def _rust_flows(fx, node, source: bytes, names: set[str]) -> bool:
@@ -862,7 +935,8 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         path_flow = _rust_is_path_sink(current, sink, path_tainted)
                     with use_fx(fx["html"]):
                         xss_flow = _rust_is_xss_sink(current, sink, html_tainted)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow:
+                    header_log_flow = _rust_header_log_sink(current, sink, tainted)
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not header_log_flow:
                         continue
                     line = sink.start_point[0] + 1
                     rule_id = (
@@ -870,6 +944,7 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         "rust-graph-cross-file-command-injection" if command_flow else
                         "rust-graph-cross-file-path-traversal" if path_flow else
                         "rust-graph-cross-file-reflected-xss" if xss_flow else
+                        "rust-graph-cross-file-header-log-injection" if header_log_flow else
                         "rust-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, line, root.path, source_line, rule_id)
@@ -885,9 +960,10 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                             if command_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
                             if path_flow else "Request input may reach unsafe HTML output through a resolved cross-file call path"
                             if xss_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                            if not header_log_flow else "Request input may reach an HTTP response header or log message through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-89"],
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "message": (
@@ -896,6 +972,7 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                             if command_flow else "Request-derived Rust input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
                             if path_flow else "Request-derived Rust input reaches an Html or RawHtml response wrapper through Aletheore's resolved cross-file call graph; escape it or sanitize markup first."
                             if xss_flow else "Request-derived Rust input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values with the database API."
+                            if not header_log_flow else "Request-derived Rust input reaches an HTTP header or log message through Aletheore's resolved cross-file call graph; remove both carriage returns and line feeds before emitting it."
                         ),
                         "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
                     })

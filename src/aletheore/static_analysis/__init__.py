@@ -595,6 +595,7 @@ def annotate_route_reachable_findings(
                             "php-graph-cross-file-header-log-injection",
                             "kotlin-graph-cross-file-header-log-injection",
                             "swift-graph-cross-file-header-log-injection",
+                            "rust-graph-cross-file-header-log-injection",
                         }
                         else "request-input-to-sql"
                     ),

@@ -169,6 +169,7 @@ def test_header_log_sanitizer_methods_are_shared_and_language_scoped():
     assert is_header_log_sanitizer("php", "str_replace")
     assert is_header_log_sanitizer("kotlin", "replace")
     assert is_header_log_sanitizer("swift", "replacingOccurrences")
+    assert is_header_log_sanitizer("rust", "replace")
     assert is_header_log_sanitizer("ruby", "delete")
     assert is_header_log_sanitizer("ruby", "String.gsub")
     assert is_header_log_sanitizer("ruby", "tr")
