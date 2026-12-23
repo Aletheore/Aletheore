@@ -206,6 +206,25 @@ def test_cross_engine_dedup_keeps_distinct_locations_and_cwes():
     assert len(_deduplicate_graph_candidates(candidates)) == 3
 
 
+
+def test_native_archive_bomb_and_semgrep_same_sink_merge_with_native_primary():
+    native = {
+        "tool": "aletheore_archive_bombs", "rule_id": "python-unbounded-archive-decompression",
+        "path": "app.py", "line": 12, "category": "security", "cwe": ["CWE-409"],
+    }
+    semgrep = {
+        "tool": "semgrep", "rule_id": "unbounded-archive-extraction",
+        "path": "app.py", "line": 12, "category": "security", "cwe": ["CWE-409"],
+    }
+
+    for candidates in ([semgrep, native], [native, semgrep]):
+        finding, = _deduplicate_graph_candidates(candidates)
+
+        assert finding["tool"] == "aletheore_archive_bombs"
+        assert finding["rule_id"] == "python-unbounded-archive-decompression"
+        assert finding["also_matched_by"] == ["unbounded-archive-extraction"]
+
+
 def test_check_static_analysis_merges_same_sink_joern_candidate_into_primary_finding(tmp_path, monkeypatch):
     semgrep = {
         "tool": "semgrep", "rule_id": "sql-injection-python", "severity": "major",
