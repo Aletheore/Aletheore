@@ -133,8 +133,10 @@ known holes (Spring security configuration, PHP route groups, Rust and Go router
 
 | # | Gap | Source |
 | --- | --- | --- |
-| D1 | Kotlin `RestTemplate` calls are missed; ktor is found. Other languages found a properly declared client | Probe |
-| D2 | Kafka publishing is missed in Rust, Swift, C and C++ in the sample | Probe, one sample each; Swift's sample had no broker library, so check it first |
+| D1 | Kotlin `RestTemplate` calls are missed, as a constructor parameter and as a property. The other languages find a declared client | Matrix |
+| D6 | A call is reported because of its method name: `client.post("job")` on an unknown object in Python and TypeScript | Matrix |
+| D2 | Kafka publishing is missed in Go (topic on the writer), Rust, Swift, C and C++. In all, 8 of 46 publishes and consumes in the samples are found | Matrix |
+| D7 | In a file that mentions a broker, any call named `send` or `publish` counts: a lookalike is reported in 10 of 13 languages | Matrix |
 | D3 | Only Kafka, RabbitMQ, Redis and NATS are known. Missing: SQS, SNS, EventBridge, Google Pub/Sub, Azure Service Bus, MQTT, database-backed queues, in-process events | Read |
 | D4 | A file with two broker libraries is skipped | Probe |
 | D5 | Production calls are sometimes linked to a definition in a test file | Probe (Go) |
