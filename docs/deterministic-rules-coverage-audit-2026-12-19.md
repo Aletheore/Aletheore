@@ -5293,3 +5293,11 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   could hide later matching ownership rules. Removed the cap and added a
   regression with the matching rule after 512 KB of comments. The evidence
   resolution suite passed (**34 passed**); Ruff and `git diff --check` passed.
+
+### Remove changed-manifest SCA byte budget (2026-12-23)
+
+- Shield dependency-diff analysis returned no content for working-tree
+  manifests above 2 MB, preventing dependency additions late in large
+  manifests from being compared. Removed the read cap and added a regression
+  for a manifest over 2 MB. The Shield dependency suite passed (**142
+  passed**); Ruff and `git diff --check` passed.
