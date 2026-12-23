@@ -1343,3 +1343,17 @@ def test_exact_case_check_verifies_discovered_components_of_a_candidate_beside_t
     # check must still reject it because the on-disk spelling is "shared".
     wrong = tmp_path / "Shared" / "lib" / "mod.py"
     assert not graph._exists_exact_case(repo, wrong)
+
+
+def test_parent_walk_limit_fails_closed_for_an_unusually_deep_chain(monkeypatch):
+    from types import SimpleNamespace
+
+    import aletheore.scanner.graph as graph_module
+
+    monkeypatch.setattr(graph_module, "_MAX_ANCESTOR_HOPS", 3)
+    ancestors = [SimpleNamespace(type="block", parent=None) for _ in range(5)]
+    for current, parent in zip(ancestors, ancestors[1:]):
+        current.parent = parent
+    symbol = SimpleNamespace(parent=ancestors[0])
+
+    assert graph_module._is_nested_in_function(symbol) is True
