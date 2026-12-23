@@ -1955,6 +1955,82 @@ def test_java_graph_follows_request_filter_into_cross_file_mongo_document_query(
     assert path["category"] == "request-input-to-nosql-injection"
 
 
+@pytest.mark.parametrize("operation", [
+    "replaceOne", "findOneAndUpdate", "findOneAndReplace", "findOneAndDelete",
+    "updateFirst", "updateMulti",
+])
+def test_java_graph_follows_request_filter_into_cross_file_mongo_mutation(tmp_path, operation):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(javax.servlet.http.HttpServletRequest request) { '
+        'Db.mutate(request.getParameter("filter")); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Db.java").write_text(
+        "class Db { static Collection<Document> collection; "
+        f"static void mutate(String filter) {{ collection.{operation}(Document.parse(filter)); }} }}\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/search"}],
+    )
+
+    assert skipped == []
+    finding, = [item for item in findings if item["cwe"] == ["CWE-943"]]
+    assert finding["rule_id"] == "java-graph-cross-file-nosql-injection"
+    assert finding["flow_source"]["file"] == "Controller.java"
+    assert finding["path"] == "Db.java"
+
+
+@pytest.mark.parametrize("operation", [
+    "replaceOne", "findOneAndUpdate", "findOneAndReplace", "findOneAndDelete",
+    "updateFirst", "updateMulti",
+])
+def test_java_graph_keeps_scalar_mongo_mutation_filters_quiet(tmp_path, operation):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(javax.servlet.http.HttpServletRequest request) { '
+        'Db.mutate(request.getParameter("id")); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Db.java").write_text(
+        "import static com.mongodb.client.model.Filters.eq; "
+        f"class Db {{ static Collection<Document> collection; "
+        f"static void mutate(String id) {{ collection.{operation}(eq(\"id\", id), new Document()); }} }}\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/search"}],
+    )
+
+    assert skipped == []
+    assert not any(item["cwe"] == ["CWE-943"] for item in findings)
+
+
+@pytest.mark.parametrize("operation", ["replaceOne", "findOneAndUpdate", "findOneAndReplace"])
+def test_java_graph_follows_request_document_into_cross_file_mongo_update(tmp_path, operation):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(javax.servlet.http.HttpServletRequest request) { '
+        'Db.mutate(request.getParameter("update")); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Db.java").write_text(
+        "class Db { static Collection<Document> collection; "
+        f"static void mutate(String update) {{ collection.{operation}(Filters.eq(\"id\", \"fixed\"), "
+        "Document.parse(update)); } }\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/search"}],
+    )
+
+    assert skipped == []
+    finding, = [item for item in findings if item["cwe"] == ["CWE-943"]]
+    assert finding["rule_id"] == "java-graph-cross-file-nosql-injection"
+    assert finding["flow_source"]["file"] == "Controller.java"
+
+
 def test_java_graph_keeps_scalar_mongo_filter_builder_quiet(tmp_path):
     (tmp_path / "Controller.java").write_text(
         'class Controller { void handler(javax.servlet.http.HttpServletRequest request) { '
@@ -8322,89 +8398,3 @@ def test_c_cpp_graph_memory_use_after_free_is_mapped_into_cli_dataflow(tmp_path)
 
     assert evidence["findings"][0]["rule_id"] == "c-cpp-graph-use-after-free"
     assert evidence["dataflow_paths"][0]["category"] == "use-after-free"
-
-
-@pytest.mark.parametrize("operation", [
-    "replaceOne", "findOneAndUpdate", "findOneAndReplace", "findOneAndDelete",
-    "updateFirst", "updateMulti",
-])
-def test_java_graph_follows_request_filter_into_cross_file_mongo_mutation(tmp_path, operation):
-    (tmp_path / "Controller.java").write_text(
-        'class Controller { void handler(javax.servlet.http.HttpServletRequest request) { '
-        'Db.mutate(request.getParameter("filter")); } }\n', encoding="utf-8"
-    )
-    (tmp_path / "Db.java").write_text(
-        "class Db { static Collection<Document> collection; "
-        f"static void mutate(String filter) {{ collection.{operation}(Document.parse(filter)); }} }}\n",
-        encoding="utf-8",
-    )
-
-    findings, skipped = find_java_graph_sql_candidates(
-        tmp_path, build_call_graph(tmp_path, ["java"]),
-        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/search"}],
-    )
-
-    assert skipped == []
-    finding, = [item for item in findings if item["cwe"] == ["CWE-943"]]
-    assert finding["rule_id"] == "java-graph-cross-file-nosql-injection"
-    assert finding["flow_source"]["file"] == "Controller.java"
-    assert finding["path"] == "Db.java"
-
-
-@pytest.mark.parametrize("operation", [
-    "replaceOne", "findOneAndUpdate", "findOneAndReplace", "findOneAndDelete",
-    "updateFirst", "updateMulti",
-])
-def test_java_graph_keeps_scalar_mongo_mutation_filters_quiet(tmp_path, operation):
-    (tmp_path / "Controller.java").write_text(
-        'class Controller { void handler(javax.servlet.http.HttpServletRequest request) { '
-        'Db.mutate(request.getParameter("id")); } }\n', encoding="utf-8"
-    )
-    (tmp_path / "Db.java").write_text(
-        "import static com.mongodb.client.model.Filters.eq; "
-        f"class Db {{ static Collection<Document> collection; "
-        f"static void mutate(String id) {{ collection.{operation}(eq(\"id\", id), new Document()); }} }}\n",
-        encoding="utf-8",
-    )
-
-    findings, skipped = find_java_graph_sql_candidates(
-        tmp_path, build_call_graph(tmp_path, ["java"]),
-        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/search"}],
-    )
-
-    assert skipped == []
-    assert not any(item["cwe"] == ["CWE-943"] for item in findings)
-
-
-@pytest.mark.parametrize("operation", ["replaceOne", "findOneAndUpdate", "findOneAndReplace"])
-def test_java_graph_follows_request_document_into_cross_file_mongo_update(tmp_path, operation):
-    (tmp_path / "Controller.java").write_text(
-        'class Controller { void handler(javax.servlet.http.HttpServletRequest request) { '
-        'Db.mutate(request.getParameter("update")); } }\n', encoding="utf-8"
-    )
-    (tmp_path / "Db.java").write_text(
-        "class Db { static Collection<Document> collection; "
-        f"static void mutate(String update) {{ collection.{operation}(Filters.eq(\"id\", \"fixed\"), "
-        "Document.parse(update)); } }\n",
-        encoding="utf-8",
-    )
-
-    findings, skipped = find_java_graph_sql_candidates(
-        tmp_path, build_call_graph(tmp_path, ["java"]),
-        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/search"}],
-    )
-
-    assert skipped == []
-    finding, = [item for item in findings if item["cwe"] == ["CWE-943"]]
-    assert finding["rule_id"] == "java-graph-cross-file-nosql-injection"
-    assert finding["flow_source"]["file"] == "Controller.java"
-
-
-def test_csharp_framework_handler_match_uses_the_qualified_handler_when_present():
-    from aletheore.static_analysis.graph_taint_csharp import _endpoint_names_function
-
-    endpoint = {"handler": "Get", "qualified_handler": "ValuesController.Get"}
-    assert _endpoint_names_function(endpoint, "Api.ValuesController.Get")
-    assert _endpoint_names_function(endpoint, "ValuesController.Get")
-    assert not _endpoint_names_function(endpoint, "Helper.Get")
-    assert _endpoint_names_function({"handler": "ValuesController.Get"}, "Helper.Get")

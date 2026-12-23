@@ -12,9 +12,9 @@ rules:
         - python.django_request
         - python.fastapi_request
       hint: true
-      fix: "Reject CR and LF characters in values used for HTTP headers and structured logs; rely on framework encoding only after verifying its behavior."
+      fix: "Reject CR and LF characters in values used for HTTP headers, logs, and event streams; use structured logging and framework-safe event encoding."
       references: ["https://cwe.mitre.org/data/definitions/113.html", "https://cwe.mitre.org/data/definitions/117.html"]
-    message: Request data may reach an HTTP header or log sink; reject control characters and use structured logging.
+    message: Request data may reach an HTTP header, log, or event-stream sink; reject control characters and encode event data safely.
     pattern-sinks:
       - pattern-either:
           - pattern: $RESPONSE.headers[$KEY] = $VALUE
@@ -238,8 +238,28 @@ rules:
     pattern-sinks:
       - pattern-either:
           - pattern: $RESPONSE.headers[$KEY] = $VALUE
-          - pattern: $LOGGER.$METHOD($VALUE, ...)
-          - pattern: Rails.logger.$METHOD($VALUE, ...)
+          - patterns:
+              - pattern: $OUTPUT << $VALUE
+              - pattern-inside: |
+                  stream :keep_open do |$OUTPUT|
+                    ...
+                  end
+          - patterns:
+              - pattern: $OUTPUT << $VALUE
+              - pattern-inside: |
+                  connections.each do |$OUTPUT|
+                    ...
+                  end
+          - patterns:
+              - pattern: $LOGGER.$METHOD($VALUE, ...)
+              - metavariable-regex:
+                  metavariable: $METHOD
+                  regex: (?i)^(error|warn|info|debug|trace|fatal|log)$
+          - patterns:
+              - pattern: Rails.logger.$METHOD($VALUE, ...)
+              - metavariable-regex:
+                  metavariable: $METHOD
+                  regex: (?i)^(error|warn|info|debug|trace|fatal|log)$
 
   - id: header-log-injection-php-hint
     languages: [php]

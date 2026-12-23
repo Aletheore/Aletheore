@@ -5785,3 +5785,11 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   had previously returned before test-context marking.
 - This specifically addresses test-origin flow noise. It does not prove that
   the production sink is safe for production callers.
+
+### Narrow Ruby header and log sinks while retaining event streams
+
+- A live run of the previous Ruby rule on the saved Sinatra cohort reproduced 16 findings. The rule treated every `$LOGGER.$METHOD(...)` call as a logger sink, so it matched unrelated request-driven rendering, route helpers, and stream writes.
+- Logger sinks are now limited to `error`, `warn`, `info`, `debug`, `trace`, `fatal`, and `log`. Ruby event-stream writes remain candidates when they occur in a `stream :keep_open` block or a `connections.each` fan-out. Fixture controls cover ordinary `render` methods, while logger and event-stream positives remain expected.
+- A live run of the updated rule on the same Sinatra cohort returned one candidate: `examples/chat.rb:31`, where request data is interpolated into an SSE `data:` line. The 15 other previous matches were removed. This is a retained candidate, not a confirmed vulnerability; no runtime exploit or sanitization proof was performed.
+- `tests/semgrep_rules/test_deterministic_rules.py` passes (**13 tests**).
+- Native Ruby graph-taint currently has no HTTP-header, logger, or SSE sink model. This change improves Semgrep-backed candidate quality; native coverage remains open work.
