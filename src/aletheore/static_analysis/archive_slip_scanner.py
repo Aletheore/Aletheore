@@ -235,10 +235,20 @@ def _js_contained(body: str, member_path: str, root_name: str) -> bool:
         rf"{re.escape(member_path)}\s*\.\s*startsWith\s*\(\s*{re.escape(root_resolved)}\s*\+\s*path\s*\.\s*sep\s*\)\s*\)\s*\{{(?P<body>[^}}]*)\}}",
         body,
     )
-    return guard is not None and re.search(
+    if guard is not None and re.search(
         rf"(?:createWriteStream|writeFileSync|writeFile|writeFileAsync)\s*\(\s*{re.escape(member_path)}\b",
         guard.group("body"),
-    ) is not None
+    ) is not None:
+        return True
+    rejecting_guard = re.search(
+        rf"if\s*\(\s*(?:{re.escape(member_path)}\s*===\s*{re.escape(root_resolved)}\s*\|\|\s*)?"
+        rf"!\s*{re.escape(member_path)}\s*\.\s*startsWith\s*\(\s*{re.escape(root_resolved)}\s*\+\s*path\s*\.\s*sep\s*\)\s*\)\s*"
+        r"(?:\{\s*(?:throw\b[^;]*;|return\s*;)[^}]*\}|throw\b[^;]*;|return\s*;)", body,
+    )
+    return rejecting_guard is not None and any(
+        match.group("path") == member_path
+        for match in _JS_WRITE_CALL.finditer(body, rejecting_guard.end())
+    )
 
 
 def _analyze_javascript_file(path: Path, relative: str) -> tuple[list[dict], str | None]:
