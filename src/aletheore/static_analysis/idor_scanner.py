@@ -113,11 +113,27 @@ def _owner_bound_to_principal(arguments: str) -> bool:
     principal, so the lookup is still unscoped.
     """
     for binding in _OWNER_BINDING.finditer(arguments):
-        value_end = arguments.find(",", binding.end())
-        value = arguments[binding.end():value_end if value_end >= 0 else len(arguments)]
+        value_end = _binding_value_end(arguments, binding.end())
+        value = arguments[binding.end():value_end]
         if _PRINCIPAL.search(value):
             return True
     return False
+
+
+def _binding_value_end(arguments: str, start: int) -> int:
+    """Find the next argument comma without splitting nested expressions."""
+    depth = 0
+    for index in range(start, len(arguments)):
+        char = arguments[index]
+        if char in "([{":
+            depth += 1
+        elif char in ")]}":
+            if depth == 0:
+                return index
+            depth -= 1
+        elif char == "," and depth == 0:
+            return index
+    return len(arguments)
 
 
 def _mask_lookup_non_code(source: str, language: str) -> str:

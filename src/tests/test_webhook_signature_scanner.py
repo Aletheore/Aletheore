@@ -337,6 +337,22 @@ def test_idor_hint_requires_owner_field_bound_to_the_principal(tmp_path):
     assert [(finding["path"], finding["line"]) for finding in result["findings"]] == [("routes.py", 2)]
 
 
+def test_idor_owner_binding_keeps_nested_call_arguments_together(tmp_path):
+    (tmp_path / "routes.py").write_text(
+        "def scoped(request):\n"
+        '    return Item.objects.get(pk=request.path_params["item_id"], owner=lookup(other, current_user))\n'
+        "def unpaired(request):\n"
+        '    return Item.objects.get(pk=request.path_params["item_id"], owner=lookup(other, request_owner), requested_by=lookup(other, current_user))\n'
+    )
+
+    result = check_idor_hints(tmp_path, [
+        {"method": "GET", "path": "/items/{item_id}", "file": "routes.py", "line": 1, "handler": "scoped"},
+        {"method": "GET", "path": "/items/{item_id}", "file": "routes.py", "line": 3, "handler": "unpaired"},
+    ])
+
+    assert [(finding["path"], finding["line"]) for finding in result["findings"]] == [("routes.py", 4)]
+
+
 def test_idor_owner_filter_masking_handles_language_specific_syntax(tmp_path):
     (tmp_path / "routes.py").write_text(
         "def scoped(request):\n"
