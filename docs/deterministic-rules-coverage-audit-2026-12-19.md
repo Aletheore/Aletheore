@@ -5594,3 +5594,11 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   control. The full deterministic Semgrep fixture scan passed (**1 passed,
   28.22s**), with no unexpected findings; `ruff check` and
   `git diff --check` passed.
+
+### Cover `toml.load` parse errors in recursion handling rule (2026-12-23)
+
+- Added the `toml.load` / `toml.TomlDecodeError` case to the missing
+  `RecursionError` rule, matching its existing `toml.loads` coverage. Added a
+  regression fixture where deeply nested decoded data is walked after parsing.
+- The full deterministic Semgrep fixture scan passed (**1 passed, 29.97s**),
+  including the safe controls. Ruff and `git diff --check` passed.

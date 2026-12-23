@@ -33,6 +33,14 @@ def vulnerable_tomli_load(stream):
         return None
 
 
+def vulnerable_toml_load(stream):
+    try:  # ruleid: python-parse-missing-recursionerror
+        value = toml.load(stream)
+        return walk(value)
+    except toml.TomlDecodeError:
+        return None
+
+
 def vulnerable_yaml_full_load(raw):
     try:  # ruleid: python-parse-missing-recursionerror
         value = yaml.full_load(raw)
