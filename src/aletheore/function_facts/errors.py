@@ -244,8 +244,11 @@ _OTHER: dict[str, frozenset[str]] = {
 }
 
 
+_NODES = {language: HANDLER_NODES | nodes for language, nodes in _OTHER.items()}
+
+
 def error_nodes(spec: LanguageSpec) -> frozenset[str]:
-    return HANDLER_NODES | _OTHER.get(spec.name, frozenset())
+    return _NODES.get(spec.name, HANDLER_NODES)
 
 
 def _other(node: Node, spec: LanguageSpec, src: bytes, kind_of: KindOf, raise_of: RaiseOf) -> Iterator[tuple[str, str, str]]:

@@ -269,6 +269,7 @@ def extract_file(path: str, source: bytes, spec: LanguageSpec, root: Node | None
     module = _Collector(root, MODULE, class_scope=True, shared=shared) if spec.name != "c" else None      # C runs nothing at file level
     done: list[_Collector] = []
     members = member_nodes(spec.name)
+    visited = _visited(spec)
     # (node, class names, collector)
     stack: list[tuple[Node, tuple[str, ...], _Collector | None]] = [(root, (), module)]
     while stack:
@@ -295,7 +296,7 @@ def extract_file(path: str, source: bytes, spec: LanguageSpec, root: Node | None
         elif coll is None and module is not None and runs_on_load(node, spec.name):
             child_coll = module
             _visit(node, spec, source, module)
-        elif coll is not None:
+        elif coll is not None and (visited is None or kind in visited):
             _visit(node, spec, source, coll)
 
         # named nodes only: the token `return` shares its name with the `return` statement
@@ -324,6 +325,12 @@ def _relevant(spec: LanguageSpec) -> frozenset[str] | None:
                 types |= set(spec.response_types)
             _RELEVANT[key] = frozenset(types)
     return _RELEVANT[key]
+
+
+def _visited(spec: LanguageSpec) -> frozenset[str] | None:
+    """Every node type `_visit` records something for; None when any type may be one."""
+    relevant = _relevant(spec)
+    return relevant | SETTING_NODES | CONDITION_NODES | ACCESS_NODES | error_nodes(spec) if relevant is not None else None
 
 
 def _visit(node: Node, spec: LanguageSpec, src: bytes, coll: _Collector) -> None:

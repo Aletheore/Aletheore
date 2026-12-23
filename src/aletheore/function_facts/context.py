@@ -205,12 +205,19 @@ def _branch(cur: Node, child: Node, spec: LanguageSpec, src: bytes) -> _Entry | 
     return "if" if _within(child, body) else "else", text[:90], True
 
 
+# the kinds of node `_own` has something to say about, besides a language's branches
+_SPEAKS = frozenset().union(_BLOCKS, LOOP_NODES, CASE_NODES, TERNARY_NODES, _LOGICAL, _COMPREHENSIONS, _CLEANUP, HANDLER_NODES, _TRY, (
+    "with_statement", "using_statement", "synchronized_statement", "lock_statement"))
+
+
 def _own(cur: Node, child: Node, spec: LanguageSpec, src: bytes, shared: dict) -> list[_Entry]:
     """What `cur` says about when its child runs."""
     kind = cur.type
     if kind in spec.branch_nodes:
         entry = _branch(cur, child, spec, src)
         return [entry] if entry is not None else []
+    if kind not in _SPEAKS:
+        return []
     out: list[_Entry] = []
     if "may_span" not in shared:
         shared["may_span"] = _MAY_SPAN.search(src) is not None      # one look at the file saves reading every block's statements

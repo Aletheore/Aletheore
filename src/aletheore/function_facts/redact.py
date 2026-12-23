@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import re
 from dataclasses import fields, is_dataclass, replace
+from functools import lru_cache
+from operator import is_
 
 from aletheore.secrets import SECRET_PATTERNS
 
@@ -113,6 +115,7 @@ def _hide_quoted(text: str) -> str:
     return _QUOTED_VALUE.sub(lambda m: f"{m.group('q')}{REDACTED}{m.group('q')}", text)
 
 
+@lru_cache(maxsize=16384)          # names and short texts repeat all through a file
 def redact_text(text: str) -> str:
     """`text` with each credential value in it replaced."""
     if _HARMLESS.fullmatch(text) and " or " not in text:
@@ -150,27 +153,34 @@ def redact_args(callee: str, args: str) -> str:
     return _hide_quoted(args) if _holds_credentials(callee) else redact_text(args)
 
 
+_FIELD_NAMES: dict[type, tuple[str, ...]] = {}
+
+
 def _walk(item):
-    if isinstance(item, str):
+    kind = type(item)
+    if kind is str:
         return redact_text(item)
-    if isinstance(item, tuple):
-        new = tuple(_walk(x) for x in item)
-        return item if all(a is b for a, b in zip(item, new)) else new
-    if not is_dataclass(item):
-        return item
+    if kind is tuple:
+        new = tuple([_walk(x) for x in item])
+        return item if all(map(is_, item, new)) else new
+    names = _FIELD_NAMES.get(kind)
+    if names is None:
+        names = _FIELD_NAMES[kind] = tuple(f.name for f in fields(item)) if is_dataclass(item) else ()
     changes = {}
-    for f in fields(item):
-        old = getattr(item, f.name)
-        if isinstance(item, FieldFacts) and f.name == "default" and old is not None:
+    for name in names:
+        old = getattr(item, name)
+        if not old or old is True or type(old) is int:
+            continue
+        if kind is FieldFacts and name == "default":
             new = redact_value(item.name, old)
-        elif isinstance(item, Call) and f.name == "args_text":
+        elif kind is Call and name == "args_text":
             new = redact_args(item.callee_text, old)
-        elif isinstance(item, Setting) and f.name == "value":
+        elif kind is Setting and name == "value":
             new = redact_value(item.key, old)
         else:
             new = _walk(old)
         if new is not old and new != old:
-            changes[f.name] = new
+            changes[name] = new
     return replace(item, **changes) if changes else item
 
 
