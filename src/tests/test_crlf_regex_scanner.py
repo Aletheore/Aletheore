@@ -7,6 +7,7 @@ def test_native_crlf_regex_scanner_matches_existing_python_javascript_and_go_sit
     fixtures = Path(__file__).parent / "fixtures" / "semgrep" / "crlf-sensitive"
     for name in ("python.py", "javascript.js", "go.go"):
         (tmp_path / name).write_bytes((fixtures / name).read_bytes())
+    (tmp_path / "component.ts").write_text("const pattern = /^name=.*$/m;\n", encoding="utf-8")
 
     result = check_crlf_sensitive_regexes(tmp_path)
 
@@ -16,6 +17,7 @@ def test_native_crlf_regex_scanner_matches_existing_python_javascript_and_go_sit
         ("python.py", 3),
         ("javascript.js", 1),
         ("go.go", 5),
+        ("component.ts", 1),
     }
 
 
