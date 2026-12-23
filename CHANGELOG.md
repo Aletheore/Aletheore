@@ -5,6 +5,8 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Added: Aletheore's native C# graph taint follows mapped request input across resolved calls into `ILogger` methods and ASP.NET response-header writes. It treats `logger.Log`'s level argument as metadata and proves a complete literal `Replace` chain removes both CR and LF; route-reachable paths use the CLI header/log category.
+
 - Added: Aletheore's native Go graph taint follows request input across resolved cross-file calls into standard and named logger methods and `http.ResponseWriter` header writes. It proves chained literal `strings.ReplaceAll` calls remove both CR and LF and maps route-reachable results to the CLI's header/log dataflow category.
 
 - Added: Aletheore's native JavaScript and TypeScript graph taint follows request input across resolved cross-file calls to recognized logger methods and response-header APIs. It checks complete literal `replaceAll` chains that remove both CR and LF, ignores the level argument to `logger.log` when a message follows, assigns CWE-117/CWE-113 by sink, and exposes findings in the CLI dataflow paths.

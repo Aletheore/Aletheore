@@ -585,7 +585,7 @@ def annotate_route_reachable_findings(
                         else "request-input-to-jndi-injection"
                         if finding.get("rule_id") == "java-graph-cross-file-jndi-injection"
                         else "request-input-to-header-log-injection"
-                        if finding.get("rule_id") in {"python-graph-cross-file-header-log-injection", "javascript-graph-cross-file-header-log-injection", "go-graph-cross-file-header-log-injection"}
+                        if finding.get("rule_id") in {"python-graph-cross-file-header-log-injection", "javascript-graph-cross-file-header-log-injection", "go-graph-cross-file-header-log-injection", "csharp-graph-cross-file-header-log-injection"}
                         else "request-input-to-sql"
                     ),
                     "source": finding["flow_source"],

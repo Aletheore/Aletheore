@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast as python_ast
 import re
 from pathlib import Path
 
@@ -30,7 +31,7 @@ from aletheore.static_analysis.graph_taint_flow import (
     Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx, constructor_suffix, pick_constructor,
 )
 from aletheore.static_analysis.graph_taint_models import (
-    is_framework_handler_parameter_source, is_html_sanitizer, is_numeric_sanitizer,
+    is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer, is_numeric_sanitizer,
     is_path_sanitizer, request_source_text,
 )
 
@@ -42,6 +43,7 @@ _CSHARP_SQL_COMMAND_EXECUTION = {
     "ExecuteReader", "ExecuteReaderAsync", "ExecuteXmlReader", "ExecuteXmlReaderAsync",
 }
 _CSHARP_HTTP_SINKS = {"GetAsync", "GetStringAsync", "GetByteArrayAsync", "GetStreamAsync", "PostAsync", "PutAsync", "PatchAsync", "DeleteAsync"}
+_CSHARP_LOG_METHODS = {"logtrace", "logdebug", "loginformation", "logwarning", "logerror", "logcritical", "trace", "debug", "information", "warning", "error", "critical", "log"}
 
 
 def _endpoint_names_function(endpoint: dict, function_name: str) -> bool:
@@ -165,6 +167,58 @@ def _csharp_arguments(node):
     if arguments is None:
         arguments = next((child for child in node.named_children if child.type == "argument_list"), None)
     return list(arguments.named_children) if arguments is not None else []
+
+
+def _csharp_header_log_sanitized(node, source: bytes) -> bool:
+    controls: set[str] = set()
+    if node.type == "argument" and len(node.named_children) == 1:
+        node = node.named_children[0]
+    current = node
+    while current.type == "invocation_expression":
+        function = current.child_by_field_name("function")
+        args = _csharp_arguments(current)
+        if function is None or _csharp_name(current, source).casefold() != "replace" or len(args) not in {2, 3}:
+            return False
+        if not is_header_log_sanitizer("csharp", "Replace"):
+            return False
+        try:
+            control = python_ast.literal_eval(_text(source, args[0]))
+            replacement = python_ast.literal_eval(_text(source, args[1]))
+        except (RecursionError, SyntaxError, ValueError):
+            return False
+        if control not in {"\\r", "\\n", "\r", "\n"} or not isinstance(replacement, str):
+            return False
+        if any(character in replacement for character in ("\\r", "\\n", "\r", "\n")):
+            return False
+        controls.add(control)
+        current = function.child_by_field_name("expression")
+        if current is None:
+            return False
+    return controls in ({"\\r", "\\n"}, {"\r", "\n"})
+
+
+def _csharp_header_log_sink(function: _Function, call, tainted: set[str]) -> str | None:
+    qualified = _text(function.source, call.child_by_field_name("function"))
+    method = _csharp_name(call, function.source).casefold()
+    args = _csharp_arguments(call)
+    receiver = qualified.rsplit(".", 1)[0].casefold() if "." in qualified else ""
+    is_logger = bool(re.search(r"(?:^|\.)(?:logger|logging|log)$", receiver))
+    if method in _CSHARP_LOG_METHODS and is_logger and args:
+        values = args[1:] if method == "log" and len(args) > 1 else args
+        return "log" if any(
+            not _csharp_header_log_sanitized(value, function.source)
+            and (_csharp_is_source(value, function.source) or _contains_identifier(value, function.source, tainted))
+            for value in values
+        ) else None
+    if method not in {"append", "add", "set"} or len(args) < 2 or ".headers." not in qualified.casefold():
+        return None
+    value = args[-1]
+    return "header" if (
+        not _csharp_header_log_sanitized(value, function.source)
+        and (_csharp_is_source(value, function.source) or _contains_identifier(value, function.source, tainted))
+    ) else None
+
+
 
 
 def _csharp_flows(fx, node, source: bytes, names: set[str]) -> bool:
@@ -958,7 +1012,8 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                         path_flow = _csharp_is_path_sink(current, sink, path_tainted)
                     with use_fx(fx["html"]):
                         xss_flow = _csharp_is_xss_sink(current, sink, html_tainted)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow:
+                    header_log_flow = _csharp_header_log_sink(current, sink, tainted)
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not header_log_flow:
                         continue
                     line = sink.start_point[0] + 1
                     rule_id = (
@@ -966,6 +1021,7 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                         "csharp-graph-cross-file-command-injection" if command_flow else
                         "csharp-graph-cross-file-path-traversal" if path_flow else
                         "csharp-graph-cross-file-reflected-xss" if xss_flow else
+                        "csharp-graph-cross-file-header-log-injection" if header_log_flow else
                         "csharp-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, line, root.path, source_line, rule_id)
@@ -980,10 +1036,11 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                             if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
                             if command_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
                             if path_flow else "Request input may reach raw HTML output through a resolved cross-file call path"
-                            if xss_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                            if xss_flow else "Request input may reach a response header or logger through a resolved cross-file call path"
+                            if header_log_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-89"],
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "message": (
@@ -991,7 +1048,9 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                             if ssrf_flow else "Request-derived C# input reaches shell execution through Aletheore's resolved cross-file call graph; avoid shell interpreters or strictly validate command arguments."
                             if command_flow else "Request-derived C# input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
                             if path_flow else "Request-derived C# input reaches raw HTML output through Aletheore's resolved cross-file call graph; preserve Razor encoding or encode for HTML before writing."
-                            if xss_flow else "Request-derived C# input reaches dynamic SQL through Aletheore's resolved cross-file call graph; use query parameters."
+                            if xss_flow else "Request-derived C# input reaches a response header through Aletheore's resolved cross-file call graph; remove CR and LF before writing the header."
+                            if header_log_flow == "header" else "Request-derived C# input reaches a logger through Aletheore's resolved cross-file call graph; remove CR and LF before logging and prefer structured fields."
+                            if header_log_flow else "Request-derived C# input reaches dynamic SQL through Aletheore's resolved cross-file call graph; use query parameters."
                         ),
                         "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
                     })

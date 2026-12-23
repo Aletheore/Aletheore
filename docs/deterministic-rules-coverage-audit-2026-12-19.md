@@ -144,6 +144,8 @@ are part of `test_graph_taint.py`.
 
 The native Go graph-taint pass follows mapped request input across resolved calls into standard and named logger methods and `http.ResponseWriter` header writes. It proves a complete chained `strings.ReplaceAll` that removes both CR and LF, excludes the request context and level fields from `slog.Log` content, and emits route-reachable paths under the same CLI header/log category. Positive, sanitizer, and context-as-metadata controls cover the behavior; this remains low-confidence until held-out precision review.
 
+The native C# graph-taint pass now follows mapped ASP.NET request parameters across resolved calls into common `ILogger` methods and `HttpResponse.Headers` writes. It ignores the level argument to `logger.Log`, proves complete literal `Replace` chains remove both CR and LF, and has positive plus safe controls for level-only and sanitized values. Route-reachable findings use the existing CLI header/log category; confidence remains LOW pending held-out precision review.
+
 The taint rules remain hints until sanitization and precision are validated
 per framework. Parameterized SQL APIs are modeled as safe sinks/controls,
 while arbitrary user-defined validators are intentionally not trusted as

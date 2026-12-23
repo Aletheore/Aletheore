@@ -3496,6 +3496,44 @@ def test_csharp_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     assert finding["path"] == "Db.cs"
 
 
+@pytest.mark.parametrize(
+    ("sink", "expected"),
+    [
+        ('logger.LogInformation("value {Value}", value)', "log"),
+        ('logger.Log(value, "constant message")', None),
+        ('response.Headers.Append("X-Name", value)', "header"),
+        ('logger.LogInformation("value {Value}", value.Replace("\\r", "").Replace("\\n", ""))', None),
+    ],
+)
+def test_csharp_graph_taint_follows_request_input_to_cross_file_header_or_logger(tmp_path, sink, expected):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public void Handler([FromQuery] string value) { Db.Write(value); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Db.cs").write_text(
+        'class Db { static ILogger logger; static HttpResponse response; '
+        f'public static void Write(string value) {{ {sink}; }} }}\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/items", "framework": "aspnet"}],
+    )
+
+    assert skipped == []
+    candidates = [item for item in findings if item["rule_id"] == "csharp-graph-cross-file-header-log-injection"]
+    if expected is None:
+        assert candidates == []
+    else:
+        finding, = candidates
+        assert finding["cwe"] == (["CWE-117"] if expected == "log" else ["CWE-113"])
+        assert finding["flow_source"]["file"] == "Controller.cs"
+        assert finding["flow_hops"]
+
+
+
+
 def test_csharp_graph_taint_uses_qualified_route_handler_when_method_names_collide(tmp_path):
     (tmp_path / "Controllers.cs").write_text(
         'class ValuesController { public void Get(HttpRequest request) { Db.Run(request.Query["id"].ToString()); } }\n'
