@@ -5651,7 +5651,10 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   `go_net_http` request objects passed to cross-file helpers; a `net/http`
   response-writer safe control remains quiet. The standard-library test obtains
   its `go_net_http` endpoint from the real route mapper before checking taint.
-- The graph-taint, return-flow, and shared-model suites passed (**772 passed**);
+- Java route handlers now seed `HttpServletRequest` parameters for Spring,
+  Servlet, and JAX-RS metadata before cross-file helper calls; a
+  `HttpServletResponse` safe control remains quiet.
+- The graph-taint, return-flow, and shared-model suites passed (**774 passed**);
   Ruff and `git diff --check` passed. This closes implicit handler-parameter
   sources for these frameworks only; aliases, framework wrappers, custom
   sanitizers, and held-out precision measurement remain open.

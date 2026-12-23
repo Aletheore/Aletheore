@@ -30,7 +30,8 @@ from aletheore.static_analysis.graph_taint_flow import (
     Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_flows, fx_steps, make_base_of, make_path_of, use_fx, type_name, constructor_suffix, pick_constructor,
 )
 from aletheore.static_analysis.graph_taint_models import (
-    is_html_sanitizer, is_ldap_filter_sanitizer, is_numeric_sanitizer, is_path_sanitizer, request_source_text,
+    is_framework_handler_parameter_source, is_html_sanitizer, is_ldap_filter_sanitizer,
+    is_numeric_sanitizer, is_path_sanitizer, request_source_text,
 )
 from aletheore.static_analysis.java_constant_branch import finding_uses_only_proven_dead_java_input
 
@@ -1157,10 +1158,24 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
     for root in _route_functions(functions, endpoints):
         annotated_sources = set()
         params_node = root.node.child_by_field_name("parameters")
+        frameworks = {
+            endpoint["framework"] for endpoint in route_endpoints.get(root.path, [])
+            if isinstance(endpoint, dict) and endpoint.get("file") == root.path
+            and isinstance(endpoint.get("handler"), str)
+            and endpoint["handler"].rsplit(".", 1)[-1] == root.name.rsplit(".", 1)[-1]
+            and isinstance(endpoint.get("framework"), str)
+        }
         if params_node is not None:
             for parameter in params_node.named_children:
                 name = parameter.child_by_field_name("name")
-                if name is not None and request_source_text("java", _text(root.source, parameter)):
+                parameter_text = _text(root.source, parameter)
+                if name is not None and (
+                    request_source_text("java", parameter_text)
+                    or any(
+                        is_framework_handler_parameter_source("java", parameter_text, framework)
+                        for framework in frameworks
+                    )
+                ):
                     annotated_sources.add(_text(root.source, name))
         route_params = _route_parameter_names(root, route_endpoints)
         body = root.node.child_by_field_name("body")

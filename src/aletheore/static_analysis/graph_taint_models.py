@@ -89,6 +89,10 @@ def is_framework_handler_parameter_source(language: str, text: str, framework: s
         }.get(framework_key, set())
         match = re.match(r"^\s*([A-Za-z_]\w*)\s+\*?([\w.]+)\b", text)
         return bool(match and match.group(2) in context_types)
+    if language_key == "java":
+        if framework_key not in {"spring", "spring_boot", "servlet", "jaxrs"}:
+            return False
+        return bool(re.search(r"\b(?:javax|jakarta)\.servlet\.http\.HttpServletRequest\b|\bHttpServletRequest\b", text))
     if language_key != "python":
         return False
     if framework_key == "django":

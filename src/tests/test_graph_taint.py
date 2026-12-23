@@ -1848,6 +1848,51 @@ def test_java_graph_taint_follows_spring_path_parameter_to_cross_file_sql(tmp_pa
     assert finding["path"] == "Db.java" and finding["line"] == 3
 
 
+def test_java_graph_taint_seeds_servlet_request_object_before_cross_file_helper(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(javax.servlet.http.HttpServletRequest request) { Db.run(request); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static java.sql.Statement stmt; '
+        'static void run(javax.servlet.http.HttpServletRequest req) { '
+        'stmt.executeQuery("SELECT * FROM items WHERE id=" + req.getParameter("id")); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/items", "framework": "spring_boot"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "java-graph-cross-file-sql-injection"
+    assert finding["flow_source"]["file"] == "Controller.java"
+    assert finding["path"] == "Db.java"
+
+
+def test_java_graph_taint_does_not_seed_servlet_response_object(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(javax.servlet.http.HttpServletResponse response) { Db.run(response); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static java.sql.Statement stmt; '
+        'static void run(javax.servlet.http.HttpServletResponse response) { '
+        'stmt.executeQuery("SELECT * FROM items WHERE id=" + response.getHeader("X-Id")); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/items", "framework": "spring_boot"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
 def test_java_graph_taint_follows_helper_return_to_route_local_sql_sink(tmp_path):
     (tmp_path / "Controller.java").write_text(
         'class Controller { void handler(javax.servlet.http.HttpServletRequest request) { '

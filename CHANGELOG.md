@@ -5,6 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Fixed: Java graph taint now seeds `HttpServletRequest` parameters in Spring, Servlet, and JAX-RS handlers before cross-file helper calls, while excluding response objects.
 - Fixed: Go graph taint now seeds typed Gin, Echo, and Fiber contexts plus `net/http` request objects before cross-file helper calls, while keeping a response writer out of request sources.
 - Fixed: cross-file graph taint seeds JavaScript request objects passed through Express, Fastify, Koa, and Hono handlers, while response and continuation parameters are not treated as request input.
 - Fixed: cross-file Python graph taint now seeds FastAPI scalar/body handler parameters and Django request parameters as request input, while leaving FastAPI `Depends`/`Security` injections and response helpers untainted.
