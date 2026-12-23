@@ -4979,6 +4979,44 @@ def _ruby_repo(tmp_path: Path, handler: str, helper: str) -> Path:
     return tmp_path
 
 
+def test_ruby_native_graph_finds_request_input_written_to_event_stream(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler\n    connections.each do |out|\n'
+        '      out << "data: #{params[:msg]}\\n\\n"\n    end\n  end\nend\n',
+        "",
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/chat"}],
+    )
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "ruby-graph-event-stream-injection"]
+    assert finding["cwe"] == ["CWE-93"]
+    assert finding["path"] == "controller.rb"
+    assert finding["line"] == 4
+    assert finding["flow_source"] == {"file": "controller.rb", "line": 4}
+
+
+def test_ruby_native_graph_does_not_treat_ordinary_collection_append_as_sse(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler\n    values.each do |out|\n'
+        '      out << params[:msg]\n    end\n  end\nend\n',
+        "",
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/chat"}],
+    )
+
+    assert skipped == []
+    assert not any(item["rule_id"] == "ruby-graph-event-stream-injection" for item in findings)
+
+
 def test_ruby_graph_taint_follows_route_parameter_to_cross_file_html_safe(tmp_path):
     repo = _ruby_repo(
         tmp_path,

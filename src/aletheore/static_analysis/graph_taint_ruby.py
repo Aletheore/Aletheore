@@ -442,6 +442,38 @@ def _ruby_is_path_sink(function: _Function, call, tainted: set[str]) -> bool:
     return _ruby_is_source(path, function.source) or _contains_identifier(path, function.source, tainted)
 
 
+def _ruby_event_stream_writes(function: _Function):
+    """Yield writes inside an open stream or an explicit connection fan-out."""
+    body = function.node.child_by_field_name("body")
+    if body is None:
+        return
+    for node in _walk(body):
+        if node.type != "binary":
+            continue
+        operator = node.child_by_field_name("operator")
+        right = node.child_by_field_name("right")
+        if operator is None or _text(function.source, operator) != "<<" or right is None:
+            continue
+        parent = node.parent
+        while parent is not None and parent != body:
+            if parent.type in {"call", "call_with_block"}:
+                method = _ruby_call_name(parent, function.source).casefold()
+                receiver = _text(function.source, parent.child_by_field_name("receiver")).casefold()
+                arguments = " ".join(_text(function.source, arg) for arg in _ruby_arguments(parent)).casefold()
+                if method == "each" and receiver.endswith("connections"):
+                    yield node
+                    break
+                if method == "stream" and "keep_open" in arguments:
+                    yield node
+                    break
+            parent = parent.parent
+
+
+def _ruby_event_stream_value(function: _Function, node, tainted: set[str], fx) -> bool:
+    value = node.child_by_field_name("right")
+    return value is not None and _ruby_flows(fx, value, function.source, tainted)
+
+
 def _ruby_edge_call(function: _Function, edge: CallEdge):
     possible = []
     for call in function.calls:
@@ -745,6 +777,41 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
             if state in states_seen:
                 continue
             states_seen.add(state)
+            for stream_sink in _ruby_event_stream_writes(current):
+                event_tainted = _ruby_tainted_names_at(
+                    current, set(seed_names), stream_sink.start_byte, fx["general"]
+                )
+                if not _ruby_event_stream_value(current, stream_sink, event_tainted, fx["general"]):
+                    continue
+                line = stream_sink.start_point[0] + 1
+                value = stream_sink.child_by_field_name("right")
+                direct_sources = [
+                    source for source in _walk(value)
+                    if _ruby_is_source(source, current.source)
+                ] if value is not None else []
+                event_source_line = min(
+                    (source.start_point[0] + 1 for source in direct_sources),
+                    default=source_line,
+                )
+                rule_id = "ruby-graph-event-stream-injection"
+                identity = (current.path, line, root.path, event_source_line, rule_id)
+                if identity in seen:
+                    continue
+                seen.add(identity)
+                findings.append({
+                    "tool": "aletheore_graph", "rule_id": rule_id,
+                    "rule_name": "Request input may reach a server-sent event stream",
+                    "severity": "info", "type": "vulnerability", "category": "security",
+                    "cwe": ["CWE-93"], "confidence": "LOW", "hint": True,
+                    "evidence_type": "internal_graph_taint_candidate", "request_input_flow": True,
+                    "path": current.path, "line": line,
+                    "message": (
+                        "Request-derived Ruby input may add SSE fields or events through an output stream; "
+                        "reject or encode CR and LF before writing event data."
+                    ),
+                    "flow_source": {"file": current.path if direct_sources else flow_source_file, "line": event_source_line},
+                    "flow_hops": list(hops),
+                })
             if flow_source_file != root.path or current.path != root.path or any(hop["file"] != root.path for hop in hops):
                 for sink in current.calls:
                     tainted = _ruby_tainted_names_at(current, set(seed_names), sink.start_byte, fx["general"])

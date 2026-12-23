@@ -5,7 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
-- Fixed: Ruby header/log taint sinks now restrict logger calls to logging methods and explicitly recognize event-stream writes in stream blocks and connection fan-out. On the saved Sinatra cohort this removes 15 unrelated method-call candidates while retaining the request-derived SSE write for review.
+- Fixed: Ruby header/log taint sinks now restrict logger calls to logging methods and explicitly recognize event-stream writes in stream blocks and connection fan-out. The native Ruby graph also reports route-reachable request input written to SSE sinks. On the saved Sinatra cohort the Semgrep-backed rule removes 15 unrelated method-call candidates while retaining the request-derived SSE write for review.
 - Fixed: native graph findings are now marked as test code when their flow starts in or passes through test, fixture, spec, or fuzzing paths, even if the sink is in a production file or no module graph is available. Fuzz harness directories are recognized as test paths.
 - Fixed: native request-to-sink findings in test, fixture, and spec paths are now marked as test code and kept as hints. Route reachability cannot promote those findings as production flows.
 - Added: Java endpoint mapping now recognizes class-level `@WebServlet` literal `value` and `urlPatterns`, and links them to `doGet`/`doPost` and the other HTTP handler methods. Dynamic annotation paths remain visible as unresolved endpoints instead of being guessed.
