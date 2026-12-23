@@ -581,6 +581,8 @@
     "Ctxt",
     "reparsing",
     "posixpath",
-    "normpath"
+    "normpath",
+    "deque",
+    "defaultdict"
   ]
 }
