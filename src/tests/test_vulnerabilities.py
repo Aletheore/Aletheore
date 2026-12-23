@@ -497,6 +497,34 @@ def test_parse_pubspec_lock_pins_returns_nothing_for_malformed_yaml(tmp_path, co
     assert _parse_pubspec_lock_pins(tmp_path) == []
 
 
+def test_yaml_dependency_lockfiles_stream_past_two_megabytes(tmp_path, monkeypatch):
+    from aletheore.vulnerabilities import _parse_podfile_lock_pins, _parse_pubspec_lock_pins
+
+    (tmp_path / "pubspec.lock").write_text(
+        "# " + ("large lockfile comment " * 100_000) + "\n"
+        "packages:\n  collection:\n    source: hosted\n    version: \"1.19.1\"\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "Podfile.lock").write_text(
+        "# " + ("large lockfile comment " * 100_000) + "\n"
+        "PODS:\n  - Alamofire (5.9.1)\nEXTERNAL SOURCES:\n"
+        "  Alamofire:\n    :git: https://github.com/Alamofire/Alamofire.git\n    :tag: 5.9.1\n",
+        encoding="utf-8",
+    )
+    assert (tmp_path / "pubspec.lock").stat().st_size > 2 * 1024 * 1024
+    assert (tmp_path / "Podfile.lock").stat().st_size > 2 * 1024 * 1024
+
+    def reject_whole_file_read(_path):
+        raise AssertionError("YAML dependency scanning must parse from a file stream")
+
+    monkeypatch.setattr(Path, "read_text", reject_whole_file_read)
+
+    assert _parse_pubspec_lock_pins(tmp_path) == [("collection", "1.19.1", "Pub")]
+    assert _parse_podfile_lock_pins(tmp_path) == [
+        ("github.com/Alamofire/Alamofire", "5.9.1", "SwiftURL")
+    ]
+
+
 def test_parse_cargo_pins_empty_when_no_cargo_lock(tmp_path):
     from aletheore.vulnerabilities import _parse_cargo_pins
 

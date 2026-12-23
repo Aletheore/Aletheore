@@ -931,8 +931,8 @@ def _parse_pubspec_lock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     if not lock_file.exists():
         return []
     try:
-        data = yaml.safe_load(lock_file.read_text(encoding="utf-8", errors="ignore"))
-    except yaml.YAMLError:
+        data = safe_yaml.safe_load_file(lock_file)
+    except (OSError, yaml.YAMLError, RecursionError):
         return []
     packages = data.get("packages") if isinstance(data, dict) else None
     if not isinstance(packages, dict):
@@ -977,8 +977,8 @@ def _parse_podfile_lock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     if not lock_file.exists():
         return []
     try:
-        data = safe_yaml.safe_load(_read_manifest_text(lock_file))
-    except (yaml.YAMLError, RecursionError):
+        data = safe_yaml.safe_load_file(lock_file)
+    except (OSError, yaml.YAMLError, RecursionError):
         return []
     if not isinstance(data, dict):
         return []
