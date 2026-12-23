@@ -16,13 +16,14 @@ from tests.symlinks import symlink_or_skip
 def test_build_module_graph_parses_source_above_old_size_cap(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
-    source = b"def large_file_finding():\n    return 7\n" + b"#" * (2 * 1024 * 1024)
+    source = b"#" * (2 * 1024 * 1024) + b"\ndef large_file_finding():\n    return 7\n"
     (repo / "large.py").write_bytes(source)
 
     modules, _graph, unparseable = build_module_graph(repo)
 
     assert [module["path"] for module in modules] == ["large.py"]
     assert unparseable == []
+    assert "large_file_finding" in symbol_names(modules[0]["symbols"]["functions"])
 
 
 def test_parser_reads_a_file_above_old_size_cap(tmp_path):
@@ -313,7 +314,7 @@ def test_build_module_graph_records_unparseable_files(tmp_path):
     assert unparseable == [{"path": "helper.scala", "reason": "no grammar registered for .scala"}]
 
 
-def test_build_module_graph_reports_oversized_source_without_full_read(tmp_path, monkeypatch):
+def test_build_module_graph_does_not_apply_a_source_size_cap(tmp_path, monkeypatch):
     import aletheore.source_io as source_io
 
     monkeypatch.setattr(source_io, "MAX_SOURCE_FILE_BYTES", 12)
@@ -321,10 +322,8 @@ def test_build_module_graph_reports_oversized_source_without_full_read(tmp_path,
 
     modules, _graph, unparseable = build_module_graph(tmp_path)
 
-    assert modules == []
-    assert unparseable == [
-        {"path": "large.py", "reason": "file exceeds size limit"}
-    ]
+    assert [module["path"] for module in modules] == ["large.py"]
+    assert unparseable == []
 
 
 def test_build_module_graph_records_every_ungrammared_language(tmp_path):
@@ -820,6 +819,13 @@ def test_build_module_graph_reuses_unchanged_modules_instead_of_reparsing(tmp_pa
             # e.g. "login" (which routes.py's legitimate, still-parsed
             # content also references), this can't false-positive on a
             # different file that's correctly still being parsed.
+            if callable(source):
+                chunks = []
+                offset = 0
+                while chunk := source(offset, (0, 0)):
+                    chunks.append(chunk)
+                    offset += len(chunk)
+                source = b"".join(chunks)
             if b"AuthError" in source:
                 raise AssertionError("app/auth.py should not be re-parsed - it's in unchanged_modules")
             return self._inner.parse(source)

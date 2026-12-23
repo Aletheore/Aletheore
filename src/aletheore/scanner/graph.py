@@ -1,5 +1,6 @@
 import json
 import math
+import mmap
 import os
 import posixpath
 import re
@@ -7,6 +8,7 @@ import stat
 import xml.etree.ElementTree as ET
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
+from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
 
@@ -5916,6 +5918,30 @@ def _read_and_parse(path: Path, parser: Parser, ts_language: Language) -> tuple[
 
     return source, parser.parse(source)
 
+
+_TREE_SITTER_READ_CHUNK_BYTES = 64 * 1024
+
+
+@contextmanager
+def _mapped_source(path: Path):
+    """Expose repository source via mmap so tree-sitter does not need a full copy."""
+    with path.open("rb") as source_file:
+        if os.fstat(source_file.fileno()).st_size == 0:
+            yield b""
+            return
+        with mmap.mmap(source_file.fileno(), 0, access=mmap.ACCESS_READ) as source:
+            yield source
+
+
+def _parse_mapped_source(parser: Parser, source) -> Tree:
+    if not isinstance(source, mmap.mmap):
+        return parser.parse(source)
+    return parser.parse(
+        lambda byte_offset, _point: source[
+            byte_offset:byte_offset + _TREE_SITTER_READ_CHUNK_BYTES
+        ]
+    )
+
 def _parse_and_extract_one(
     path: Path,
     repo_path: Path,
@@ -5933,20 +5959,40 @@ def _parse_and_extract_one(
     fallback or via _worker_parse_and_extract_one inside a pool worker),
     so no java_source_roots/csharp_* state is threaded through here."""
     language_name, ts_language = LANGUAGE_BY_EXTENSION[path.suffix]
-    source, tree = _read_and_parse(path, parser, ts_language)
-    return _extract_module(
-        path,
-        repo_path,
-        tree,
-        source,
-        language_name,
-        python_source_roots=python_source_roots,
-        go_module_prefix=go_module_prefix,
-        has_rust_crate_root=has_rust_crate_root,
-        php_psr4_map=php_psr4_map,
-        js_workspaces=js_workspaces,
-        ts_aliases=ts_aliases,
-    )
+    if path.suffix in (".svelte", ".vue"):
+        source, tree = _read_and_parse(path, parser, ts_language)
+        return _extract_module(
+            path,
+            repo_path,
+            tree,
+            source,
+            language_name,
+            python_source_roots=python_source_roots,
+            go_module_prefix=go_module_prefix,
+            has_rust_crate_root=has_rust_crate_root,
+            php_psr4_map=php_psr4_map,
+            js_workspaces=js_workspaces,
+            ts_aliases=ts_aliases,
+        )
+
+    parser.language = ts_language
+    with _mapped_source(path) as source:
+        if path.suffix == ".cs":
+            source = _csharp_blank_header_directives(source)
+        tree = _parse_mapped_source(parser, source)
+        return _extract_module(
+            path,
+            repo_path,
+            tree,
+            source,
+            language_name,
+            python_source_roots=python_source_roots,
+            go_module_prefix=go_module_prefix,
+            has_rust_crate_root=has_rust_crate_root,
+            php_psr4_map=php_psr4_map,
+            js_workspaces=js_workspaces,
+            ts_aliases=ts_aliases,
+        )
 
 
 # Below this many files still needing a fresh parse, build_module_graph stays
