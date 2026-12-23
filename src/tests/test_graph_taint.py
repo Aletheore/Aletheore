@@ -7952,13 +7952,6 @@ def test_c_cpp_graph_taint_respects_html_encoding_before_cross_file_call(
         (".cpp", "cpp", 'std::getenv("QUERY_STRING")'),
     ],
 )
-@pytest.mark.parametrize(
-    ("suffix", "language", "source"),
-    [
-        (".c", "c", 'getenv("QUERY_STRING")'),
-        (".cpp", "cpp", 'std::getenv("QUERY_STRING")'),
-    ],
-)
 def test_c_cpp_graph_follows_external_input_to_cgi_header_and_cli_dataflow(
     tmp_path, suffix, language, source,
 ):
