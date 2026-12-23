@@ -66,6 +66,88 @@ test('killTree on a process that already exited resolves without throwing', { sk
   await killTree(cli, 50);
 });
 
+async function waitForExit(pid: number, timeoutMs = 2_000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      process.kill(pid, 0);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ESRCH') {
+        return true;
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  return false;
+}
+
+test('killTree terminates child and grandchild processes on win32', { skip: process.platform !== 'win32' }, async () => {
+  const script =
+    'const { spawn } = require("node:child_process");'
+    + 'const grand = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore", windowsHide: true });'
+    + 'console.log(grand.pid);'
+    + 'setInterval(() => {}, 1000);';
+  const cli = spawn(process.execPath, ['-e', script], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+  let grandchildPid: number | undefined;
+  try {
+    const line = await new Promise<string>((resolve, reject) => {
+      let buf = '';
+      const onData = (chunk: string) => {
+        buf += chunk;
+        const nl = buf.indexOf('\n');
+        if (nl !== -1) {
+          cleanup();
+          resolve(buf.slice(0, nl).trim());
+        }
+      };
+      const onError = (err: Error) => {
+        cleanup();
+        reject(err);
+      };
+      const onExit = (code: number | null) => {
+        cleanup();
+        reject(new Error(`child exited early (${code})`));
+      };
+      const cleanup = () => {
+        cli.stdout.off('data', onData);
+        cli.off('error', onError);
+        cli.off('exit', onExit);
+      };
+      cli.stdout.setEncoding('utf8');
+      cli.stdout.on('data', onData);
+      cli.once('error', onError);
+      cli.once('exit', onExit);
+    });
+    grandchildPid = Number(line);
+    assert.ok(Number.isInteger(grandchildPid) && grandchildPid > 0);
+    assert.doesNotThrow(() => process.kill(grandchildPid!, 0));
+
+    await killTree(cli, 50);
+
+    assert.equal(await waitForExit(cli.pid!), true, 'expected child process to exit');
+    assert.equal(await waitForExit(grandchildPid), true, 'expected grandchild process to exit');
+  } finally {
+    if (grandchildPid !== undefined) {
+      try {
+        process.kill(grandchildPid, 'SIGKILL');
+      } catch {
+        // already exited
+      }
+    }
+    try {
+      cli.kill('SIGKILL');
+    } catch {
+      // already exited
+    }
+  }
+});
+
+test('killTree on a process that already exited resolves without throwing (win32)', { skip: process.platform !== 'win32' }, async () => {
+  const cli = spawn(process.execPath, ['-e', ''], { stdio: 'ignore', windowsHide: true });
+  await new Promise<void>((resolve) => cli.once('exit', () => resolve()));
+  await killTree(cli, 50);
+});
+
 /** A checkout that ran `pip install -e .`: the CLI lives inside the repository. */
 function venvPath(repo: string): string {
   return process.platform === 'win32'
