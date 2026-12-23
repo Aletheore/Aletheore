@@ -18,4 +18,10 @@ class A : Base {
     while (x != "M_WHILE") {}
     return new { field = "M_RET" };
   }
+  string E() => "M_EXPR";
+  async Task G(string x, bool y) {
+    await Send("M_ASYNC");
+    if (x == "M_NESTED") { if (y) { Deep(x); } }
+    try { G(); } catch (M_EMPTYCATCH) { }
+  }
 }

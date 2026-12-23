@@ -1,6 +1,6 @@
 static auto boot = app::schedule("M_TOP");
 const std::string LIMIT = "M_CONFIG";
-class A : public Base {
+class [[deprecated("M_CLASSDEC")]] A : public Base {
   std::string ttl = "M_FIELD";
   std::string f(std::string x, std::string d = "M_PARAM") {
     client.timeout = "M_ASSIGN";
@@ -16,5 +16,10 @@ class A : public Base {
     auto n = env["M_INDEX"];
     while (x != "M_WHILE") {}
     return "M_RET";
+  }
+  void g(std::string x, bool y) {
+    auto r = std::async(send, "M_ASYNC");
+    if (x == "M_NESTED") { if (y) { deep(x); } }
+    try { g(); } catch (const M_EMPTYCATCH &e) { }
   }
 };

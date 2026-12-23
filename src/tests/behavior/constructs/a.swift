@@ -18,4 +18,10 @@ class A: Base {
     while x != "M_WHILE" {}
     return ["field": "M_RET"]
   }
+  func e() -> String { "M_EXPR" }
+  func g(x: String, y: Bool) async {
+    await send("M_ASYNC")
+    if x == "M_NESTED" { if y { deep(x) } }
+    do { try g() } catch is M_EMPTYCATCH { }
+  }
 }

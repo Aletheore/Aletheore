@@ -19,4 +19,10 @@ impl A {
     while x != "M_WHILE" {}
     Resp { field: "M_RET" }
   }
+  fn e(&self) -> &str { "M_EXPR" }
+  async fn g(&self, x: &str, y: bool) -> Result<(), MyErr> {
+    send("M_ASYNC").await;
+    if x == "M_NESTED" { if y { deep(x); } }
+    return Err(MyErr::M_RETERR);
+  }
 }

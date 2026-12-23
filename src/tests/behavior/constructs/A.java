@@ -15,8 +15,13 @@ class A extends Base {
     int z = x == "M_TERN" ? 1 : 2;
     run(q -> q.go("M_LAMBDA"));
     cache.remove("M_DEL");
-    Object n = arr[idx("M_INDEX")];
+    Object n = arr[M_INDEX];
     while (x != "M_WHILE") {}
     return Map.of("field", "M_RET");
+  }
+  void g(String x, boolean y) {
+    pool.submit(() -> send("M_ASYNC"));
+    if (x == "M_NESTED") { if (y) { deep(x); } }
+    try { g(); } catch (M_EMPTYCATCH e) { }
   }
 }

@@ -61,21 +61,21 @@ or moved to "Known limits" with a reason.
 | # | Gap | Where | Source |
 | --- | --- | --- | --- |
 | A1 | Top-level statements (`cron.schedule(...)`, app setup, static initialisers) | All except C, where it does not apply; Ruby class bodies are kept | Probe |
-| A2 | Settings assigned to another object (`client.timeout = 30`) and local values | All except Kotlin | Probe |
-| A3 | Options in object or struct literals (`{verify: false}`, `http.Client{Timeout: ...}`) when not passed directly as an argument | Python, JS, TS, C#, Go, Rust, PHP, Ruby, C, C++ | Probe |
+| A2 | Settings assigned to another object (`client.timeout = 30`) and local values | All | Matrix |
+| A3 | Options in object or struct literals (`{verify: false}`, `http.Client{Timeout: ...}`) when not passed directly as an argument | All, as a named setting | Matrix |
 | A4 | Conditions that do not exit (`if`, ternary, `while`) unless a call happens to sit inside them | All | Probe |
 | A5 | Deletes written as a statement (`del x[k]`, `delete x.k`, `unset`) | Python, JS, TS, PHP | Probe |
-| A6 | Keyed reads (`config["x"]`). Environment reads are already mapped separately | Python, JS, TS, Kotlin, C#, Go, Rust, PHP, Ruby, C++ | Probe |
-| A7 | Class-level annotations and attributes (`[Authorize]`, `@Controller`) | TS, C#, PHP, Swift | Probe |
-| A8 | A file's lone constant | Go, Kotlin, Rust, Swift, PHP, C, C++ | Probe; may be a minimum-count rule |
-| A9 | Implicit return values | Ruby | Probe; Kotlin and Swift expression bodies: check |
+| A6 | Keyed reads (`config["x"]`). Environment reads are already mapped separately | All | Matrix |
+| A7 | Class-level annotations and attributes (`[Authorize]`, `@Controller`) | JS, TS, C#, PHP, Swift, C++ | Matrix |
+| A8 | A file's lone constant | Python, JS, TS, Go, Kotlin, Rust, Swift, PHP, C, C++ | Matrix; a file needs two constants today |
+| A9 | Implicit return values | Ruby; expression bodies in JS, TS, Kotlin, C#, Ruby and Swift | Matrix |
 | A10 | Returned errors are not recorded as errors | Go, Rust, C | Probe |
 | A11 | An empty `catch` or `except` records nothing, which is the case that matters most | All with exceptions | Read |
 | A12 | Call arguments are cut at 120 characters and other text at 160, without a flag, so a change past the cut is invisible | All | Read |
 | A13 | A call keeps only its nearest branch, not the whole chain of conditions | All | Read |
 | A14 | In `if err := g(); err != nil`, `g()` is labelled as running in the `else` | Go | Probe |
 | A15 | No record that a call runs in a loop, a transaction, a lock, a `defer`/`finally`, or a `try` | All | Probe |
-| A16 | No record of whether an async call is awaited, detached or spawned | Python, JS, TS, C#, Kotlin, Swift, Rust, Go | Check |
+| A16 | No record of whether an async call is awaited, detached or spawned | All that have it (not PHP) | Matrix: the call is found, its mode is not recorded |
 | A17 | Per-function limits (160 calls, 120 guards, 40 returns, 40 raises). They are counted when hit, but a diff must not read a cut as a removal | All | Read |
 | A18 | `.vue` and `.svelte` scripts have no function facts | JS, TS | Read |
 | A19 | Code in templates (`.erb`, `.cshtml`, `.razor`, `.jsp`, `.blade.php`) and notebooks | Ruby, C#, Java, PHP, Python | Check |

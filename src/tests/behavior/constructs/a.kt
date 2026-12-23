@@ -18,4 +18,10 @@ class A : Base() {
     while (x != "M_WHILE") {}
     return mapOf("field" to "M_RET")
   }
+  fun e() = "M_EXPR"
+  suspend fun g(x: String, y: Boolean) {
+    launch { send("M_ASYNC") }
+    if (x == "M_NESTED") { if (y) { deep(x) } }
+    try { g() } catch (e: M_EMPTYCATCH) { }
+  }
 }

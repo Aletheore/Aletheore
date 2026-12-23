@@ -1,8 +1,9 @@
 app.schedule("M_TOP");
-const LIMIT = { rate: "M_CONFIG" };
+const LIMIT = "M_CONFIG";
+@dec("M_CLASSDEC")
 class A extends Base {
   ttl = "M_FIELD";
-  async f(x, d = "M_PARAM") {
+  async f(x: any, d = "M_PARAM") {
     client.timeout = "M_ASSIGN";
     const local = "M_LOCAL";
     const opts = { verify: "M_OBJ" };
@@ -17,4 +18,9 @@ class A extends Base {
     while (x !== "M_WHILE") {}
     return { field: "M_RET" };
   }
+  async g(x: any, y: any) {
+    await send("M_ASYNC");
+    if (x === "M_NESTED") { if (y) { deep(x); } }
+  }
 }
+const e = () => "M_EXPR";

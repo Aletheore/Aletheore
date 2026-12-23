@@ -18,3 +18,11 @@ func (a *A) F(x string) (any, error) {
 	go spawn("M_ASYNC")
 	return Resp{Field: "M_RET"}, nil
 }
+func (a *A) G(x string, y bool) error {
+	if x == "M_NESTED" {
+		if y {
+			deep(x)
+		}
+	}
+	return ErrM_RETERR
+}

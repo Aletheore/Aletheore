@@ -19,4 +19,8 @@ class A extends Base {
     while ($x != "M_WHILE") {}
     return ["field" => "M_RET"];
   }
+  function g($x, $y) {
+    if ($x == "M_NESTED") { if ($y) { deep($x); } }
+    try { g(); } catch (M_EMPTYCATCH $e) { }
+  }
 }

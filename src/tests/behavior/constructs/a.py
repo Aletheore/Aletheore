@@ -1,6 +1,6 @@
 import app
 app.schedule("M_TOP")
-LIMIT = {"rate": "M_CONFIG"}
+LIMIT = "M_CONFIG"
 @dec("M_CLASSDEC")
 class A(Base):
     ttl = "M_FIELD"
@@ -24,3 +24,13 @@ class A(Base):
         n = os.environ["M_INDEX"]
         while x != "M_WHILE": pass
         return {"field": "M_RET"}
+
+    async def g(self, x, y):
+        await send("M_ASYNC")
+        if x == "M_NESTED":
+            if y:
+                deep(x)
+        try:
+            g()
+        except M_EMPTYCATCH:
+            pass

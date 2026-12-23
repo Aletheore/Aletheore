@@ -24,4 +24,19 @@ class A < Base
     while x != "M_WHILE"; end
     { field: "M_RET" }
   end
+  def e
+    "M_EXPR"
+  end
+  def g(x, y)
+    Thread.new("M_ASYNC") { h }
+    if x == "M_NESTED"
+      if y
+        deep(x)
+      end
+    end
+    begin
+      g
+    rescue M_EMPTYCATCH
+    end
+  end
 end
