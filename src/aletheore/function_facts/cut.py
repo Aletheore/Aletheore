@@ -9,7 +9,7 @@ from tree_sitter import Node
 from .redact import redact_text
 from .spec import LanguageSpec
 
-_HASHED = 20_000       # characters of a cut text that are redacted and hashed; more is generated code
+HASHED = 20_000       # characters of a cut text that are redacted and hashed; more is generated code
 
 
 def one_line(raw: bytes) -> str:
@@ -42,6 +42,6 @@ def text_and_sha(node: Node, spec: LanguageSpec, src: bytes, cap: int, redact: C
     text = one_line(src[node.start_byte:node.end_byte])
     if len(text) <= cap:
         return text, ""
-    own = redact(own_text(node, spec, src)[:_HASHED])
-    shown = redact(text[:_HASHED])
+    own = redact(own_text(node, spec, src)[:HASHED])
+    shown = redact(text[:HASHED])
     return (shown if len(shown) <= cap else shown[: cap - 1] + "…"), digest(own)

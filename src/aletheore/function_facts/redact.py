@@ -38,10 +38,17 @@ _DEFINED = re.compile(rf"""(?i)(?P<head>\#[ \t]*define[ \t]+(?P<name>\w{{0,60}}?
 _NUMBER_VALUE = re.compile(r"\d{6,}")
 _NAME = re.compile(rf"(?i){_WORD}$")
 _QUOTED_VALUE = re.compile(rf"(?s)[bfru&]{{0,2}}{_QUOTED}")
-_MAYBE = re.compile(rf"(?i){_WORD}|creds|bearer|://")
+# Every name `_WORD` accepts holds one of these, and testing for them is ten times faster than matching it.
+_STEMS = ("passw", "passphrase", "pwd", "secret", "token", "cred", "key", "bearer", "://")
+# The shortest token shape the secrets check knows is 15 characters, none of them a space.
+_TOKEN_RUN = re.compile(r"\S{15,}")
 _URL_PASSWORD = re.compile(r"(://[^\s:/@\"']{0,80}:)([^\s@/\"'${<%][^\s@/\"']{0,200})(?=@)")
 _BEARER = re.compile(r"(?i)(\bbearer\s+)([a-z0-9._~+/-]{16,}=*)")
 _SHAPES = [(p, g) for name, p, g in SECRET_PATTERNS if name != "generic_credential_assignment"]
+# The whole key, not only the header the secrets check looks for; it may be split over joined string literals.
+_PRIVATE_KEY = re.compile(r"""-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----(?:[A-Za-z0-9+/=\s\\.:,-]|["'][\s+.\\]*["'])*""")
+# Too short for a token, and with nothing in it that could stand between a name and a value.
+_HARMLESS = re.compile(r"""[\w\s.,'"`$>\[\]!+/*@%&;-]{0,15}""")
 _ANY_SHAPE = re.compile("|".join(f"(?:{p.pattern})" for p, _g in _SHAPES))
 _SETTER = re.compile(rf"(?i)\b(?:set|with)_?\w{{0,20}}?{_WORD}$")
 # What is handed to something that holds credentials: `new BasicAWSCredentials("id", "key")`, `creds::StaticProvider p("id", "key")`.
@@ -49,7 +56,8 @@ _SETTER = re.compile(rf"(?i)\b(?:set|with)_?\w{{0,20}}?{_WORD}$")
 _HOLDER_NAME = r"[\w.:]{0,80}?(?:creds|credentials?)[\w.:]{0,60}"
 _HOLDER = re.compile(rf"(?i){_HOLDER_NAME}")
 _HOLDER_CALL = re.compile(rf"(?i)(?<![\w.:])(?P<callee>{_HOLDER_NAME})(?P<open>(?:\s+\w{{1,60}})?\s*[({{]\s*)(?P<args>[bfru&]{{0,2}}[\"'`][^(){{}}]{{0,2000}})")
-_LOOKUP = re.compile(r"(?i)(?:^|[.:_])(?:get|load|find|fetch|read|list|delete|remove|has|check|validate|verify|log|print|is|from)(?![a-z])|(?:^|[.:])(?:get|load|find|fetch|read|list|delete|remove|has|check|validate|verify|is|from)[A-Z]")
+_MAKER = re.compile(r"(?i)new|static|basic|\w*provider$")        # `creds::StaticProvider`, but not `Credentials::ParseXML`
+_LOOKUP = re.compile(r"(?i)(?:^|[.:_])(?:to|get|load|find|fetch|read|list|delete|remove|has|check|validate|verify|log|print|is|from)(?![a-z])|(?:^|[.:])(?:to|get|load|find|fetch|read|list|delete|remove|has|check|validate|verify|is|from)[A-Z]")
 # `INVALID_TOKEN = "Token has expired"` and `RESET_PASSWORD = "/auth/reset"` name a message or a route, not a credential.
 _ABOUT = re.compile(r"(?i)invalid|incorrect|wrong|missing|expired|bad|error|err_|msg|message|forgot|reset|require|change|no_")
 _REFERENCE = re.compile(r"\$?\{[^}]*\}|<[^>]*>|%\(?\w*\)?s|\[redacted\]")
@@ -93,7 +101,12 @@ def _defined(match: re.Match) -> str:
 
 def _holds_credentials(callee: str) -> bool:
     callee = callee.removeprefix("new ")
-    return _SETTER.search(callee) is not None or (_HOLDER.fullmatch(callee) is not None and _LOOKUP.search(callee) is None)
+    if _SETTER.search(callee) is not None:
+        return True
+    if _HOLDER.fullmatch(callee) is None or _LOOKUP.search(callee) is not None:
+        return False
+    last = re.split(r"[.:]+", callee)[-1]
+    return _HOLDER.fullmatch(last) is not None or _MAKER.match(last) is not None
 
 
 def _hide_quoted(text: str) -> str:
@@ -102,16 +115,20 @@ def _hide_quoted(text: str) -> str:
 
 def redact_text(text: str) -> str:
     """`text` with each credential value in it replaced."""
-    if len(text) < 16 and text.isidentifier():
-        return text             # a bare name: most of what a fact holds
-    if _MAYBE.search(text):
+    if _HARMLESS.fullmatch(text) and " or " not in text:
+        return text             # most of what a fact holds
+    if "PRIVATE KEY" in text:
+        text = _PRIVATE_KEY.sub(REDACTED, text)
+    low = text.lower()
+    if any(stem in low for stem in _STEMS):
         text = _HOLDER_CALL.sub(lambda m: m.group("callee") + m.group("open") + _hide_quoted(m.group("args")) if _holds_credentials(m.group("callee")) else m.group(), text)
         text = _NAMED.sub(_named, text)
         text = _NAMED_NUMBER.sub(rf"\1{REDACTED}", text)
         text = _DEFINED.sub(_defined, text)
         text = _URL_PASSWORD.sub(rf"\1{REDACTED}", text)
         text = _BEARER.sub(rf"\1{REDACTED}", text)
-    for pattern, group in _SHAPES if len(text) >= 16 and _ANY_SHAPE.search(text) else ():
+    runs = " ".join(_TOKEN_RUN.findall(text))
+    for pattern, group in _SHAPES if runs and _ANY_SHAPE.search(runs) else ():
         text = pattern.sub(lambda m, g=group: m.group().replace(m.group(g), REDACTED), text)
     return text
 

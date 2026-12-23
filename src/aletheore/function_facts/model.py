@@ -6,6 +6,9 @@ from dataclasses import asdict, dataclass
 FLAGS = frozenset({"truncated", "partial_parse", "unresolved_calls", "dynamic"})
 
 
+MODULE = "<module>"        # the qualified name of a file's code outside every function, as the call graph names it
+
+
 @dataclass(frozen=True)
 class Call:
     line: int

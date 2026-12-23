@@ -70,6 +70,13 @@ follow_for_user  (app/api/routes/profiles.py:32-54)
 
 The status helper table lives in `src/aletheore/function_facts/spec.py` (`STATUS_HELPERS`).
 
+### Code outside a named function
+
+What runs when a file is loaded is recorded under `<module>`: top-level statements, static blocks and initialised globals.
+It is shown by `aletheore facts <file>` and never offered as the answer to a question. C has none. Code in a property
+accessor, an initialiser block, a destructor, an operator or an indexer is an entry of its own: `User.name.get`,
+`Order.<init>`, `Buffer.~Buffer`, `Money.operator +`, `Grid.this[].get`.
+
 ### Values that are not functions or types
 
 Configuration and data are often neither: `val local = AppConfig(port = 9000, jwtConfig = JwtConfig(secret = "..."))`,

@@ -145,6 +145,9 @@ def test_values_handed_to_a_credentials_constructor_are_not_stored(path, code):
 @pytest.mark.parametrize("path,code,kept", [
     ("a.py", 'x = get_credentials("billing-db")', "billing-db"),
     ("a.py", 'x = credentials.get("billing-db")', "billing-db"),
+    ("a.cpp", 'auto x = Credentials::ParseXML(body, "billing-db");', "billing-db"),
+    ("a.py", 'Credential.objects.create(name="billing-db")', "billing-db"),
+    ("a.kt", 'x.toDigestCredential("billing-db")', "billing-db"),
     ("a.js", "fetch(url, { credentials: 'include' });", "include"),
 ])
 def test_a_credential_lookup_or_mode_is_kept(path, code, kept):
@@ -153,3 +156,10 @@ def test_a_credential_lookup_or_mode_is_kept(path, code, kept):
 
 def test_one_value_in_brackets_is_the_same_as_an_assigned_value():
     assert _settings("a.cpp", "int limit(5);")[0].value == _settings("a.cpp", "int limit = 5;")[0].value == "5"
+
+
+@pytest.mark.parametrize("end", ["-----END PRIVATE KEY-----", ""])
+def test_the_whole_private_key_is_hidden_not_only_its_first_line(end):
+    key = "-----BEGIN PRIVATE KEY-----\\nMIIEvQIBADANBgkq\\nNALhI/0Ose5RHRWAKLq\\n" + end
+    stored = repr(_fn("a.py", f'g("{key}")'))
+    assert "MIIEvQ" not in stored and "NALhI" not in stored

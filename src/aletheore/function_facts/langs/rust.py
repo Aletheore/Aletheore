@@ -56,13 +56,31 @@ def _arm_guard(node: Node, src: bytes) -> Guard | None:
     return Guard(node.start_point[0] + 1, cond, squash(text(value, src)), value.start_point[0] + 1)
 
 
+# Macros that only build a value or check one; the ones that stop the program are recorded as raises.
+_PLAIN_MACROS = frozenset({
+    "vec", "format", "format_args", "matches", "concat", "stringify", "include_str", "include_bytes", "env", "option_env", "cfg", "line", "file", "column",
+    "module_path", "assert", "assert_eq", "assert_ne", "debug_assert", "debug_assert_eq", "debug_assert_ne", "panic", "unreachable", "todo", "unimplemented",
+})
+
+
+def _call_parts(node: Node, src: bytes):
+    if node.type == "macro_invocation":
+        name = node.child_by_field_name("macro")
+        if name is None or text(name, src) in _PLAIN_MACROS:
+            return None
+        return squash(text(name, src), 119) + "!", name.end_point, next((c for c in node.children if c.type == "token_tree"), None)
+    callee = node.child_by_field_name("function")
+    return (squash(text(callee, src), 120), callee.end_point, node.child_by_field_name("arguments")) if callee is not None else None
+
+
 SPEC = register(LanguageSpec(
     name="rust",
     suffixes=(".rs",),
     language_for=lambda path: _g.RUST_LANGUAGE,
     function_nodes=frozenset({"function_item"}),
     class_nodes=frozenset({"impl_item", "trait_item"}),
-    call_nodes=frozenset({"call_expression"}),
+    call_nodes=frozenset({"call_expression", "macro_invocation"}),
+    call_parts=_call_parts,
     return_nodes=frozenset({"return_expression"}),
     raise_nodes=frozenset(),
     branch_nodes=frozenset({"if_expression"}),

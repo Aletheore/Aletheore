@@ -80,6 +80,10 @@ or moved to "Known limits" with a reason.
 | A18 | `.vue` and `.svelte` scripts have no function facts | JS, TS | Read |
 | A19 | Code in templates (`.erb`, `.cshtml`, `.razor`, `.jsp`, `.blade.php`) and notebooks | Ruby, C#, Java, PHP, Python | Check |
 | A20 | Files over 1 MB, minified files and files that fail to parse are skipped without a fact saying so | All | Read |
+| A21 | Code in property accessors, `init` and `deinit` blocks, destructors, operators and indexers belongs to no function. In one Swift library that is 789 blocks | Kotlin, C#, Swift, PHP, Java initialiser blocks | Found while building |
+| A22 | Macros that act (`error!`, `sqlx::query!`) are not calls | Rust | Effect samples |
+| A23 | `exit(2)` is not recorded; an object built in place (`std::thread t(work)`) loses its type | PHP; C++ | Effect samples |
+| A24 | A private key is redacted only up to its first line, so the start of the key itself is stored | All | Found on a real repository |
 
 ### B. Effects that are only raw text today
 

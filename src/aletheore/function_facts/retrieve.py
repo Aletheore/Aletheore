@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import store
-from .model import FunctionFacts
+from .model import MODULE, FunctionFacts
 
 KINDS = ("route", "behavior", "data", "impact", "navigation", "cross")
 
@@ -147,7 +147,7 @@ def _paths_in(question: str) -> list[str]:
 
 
 def rank(question: str, repo: Path, k: int = 8) -> list[Candidate]:
-    fns = load_functions(repo)
+    fns = [fn for fn in load_functions(repo) if fn.qualified_name != MODULE]        # file-level code answers no question about a function
     q_tokens = set(tokens(question))
     paths = _paths_in(question)
     words = set(re.findall(r"[A-Za-z_]\w*", question))
@@ -231,7 +231,7 @@ def rank_types(question: str, repo: Path, k: int = 4, min_score: float = 0.0, hi
     `hint` is text from the best-matching function (its calls): a type that function builds or binds is likely what
     the question is about even when the question never names it."""
     # configuration values and template keys are found line by line (rank_value_lines), not as whole cards
-    types = [t for t in load_types(repo) if t.kind not in ("value", "template")]
+    types = [t for t in load_types(repo) if t.fields and t.kind not in ("value", "template")]
     q_tokens = set(tokens(question))
     words = set(re.findall(r"[A-Za-z_]\w*", question))
     lowered = {w.lower() for w in words}

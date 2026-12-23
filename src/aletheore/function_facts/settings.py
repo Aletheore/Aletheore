@@ -25,7 +25,7 @@ _PAIR = frozenset({
     "pair", "keyed_element", "field_initializer", "array_element_initializer", "initializer_pair", "keyword_argument", "value_argument", "argument", "infix_expression",
     "shorthand_property_identifier", "shorthand_field_initializer", "dictionary_literal", "anonymous_object_creation_expression",
 })
-SETTING_NODES = _ASSIGN | _UPDATE | _DECLARE | _PAIR
+SETTING_NODES = _ASSIGN | _UPDATE | _DECLARE | _PAIR | {"declaration"}
 
 _CONTAINERS = frozenset({
     "dictionary", "object", "hash", "initializer_list", "composite_literal", "literal_value", "struct_expression", "array_creation_expression", "dictionary_literal",
@@ -184,6 +184,13 @@ def _owner(node: Node, spec: LanguageSpec, src: bytes, top: Node, call_parts: Ca
     return "", around
 
 
+def sets_something(node: Node) -> bool:
+    """A cheap reading of whether `collect_settings` would find anything, for counting what a limit leaves out."""
+    if node.type in ("argument", "value_argument"):
+        return node.child_by_field_name("name") is not None
+    return node.type not in ("declaration", "infix_expression", "unary_expression", "prefix_unary_expression", "postfix_unary_expression", "postfix_expression")
+
+
 def collect_settings(node: Node, spec: LanguageSpec, src: bytes, top: Node, call_parts: CallParts) -> list[Setting]:
     line = node.start_point[0] + 1
     out: list[Setting] = []
@@ -196,11 +203,20 @@ def collect_settings(node: Node, spec: LanguageSpec, src: bytes, top: Node, call
             text = redact_args(made, raw)
             if value.type == "argument_list" and len(value.named_children) == 1:
                 text = text[1:-1].strip() if text.endswith(")") else text
-            out.append(Setting(line, target, key, text, form, sha))
+            out.append(Setting(line, made, key, text, form, sha))
             return
         text, sha = text_and_sha(value, spec, src, VALUE_CAP, lambda t: redact_value(key, t))
         out.append(Setting(value.start_point[0] + 1 if form == "option" else line, target, key, f"{op} {text}" if op else text, form, sha))
 
+    if node.type == "declaration":
+        # C++: `std::thread t(work);` reads as the declaration of a function `t`; inside a function body it builds an object
+        made = _field(node, "declarator")
+        if spec.name == "cpp" and made is not None and made.type == "function_declarator" and node.parent is not None and node.parent.type == "compound_statement":
+            kind, args = _short(node.child_by_field_name("type"), src), made.child_by_field_name("parameters")
+            if args is not None and args.named_children:
+                text, sha = text_and_sha(args, spec, src, VALUE_CAP)
+                out.append(Setting(line, kind, _short(made.child_by_field_name("declarator"), src), redact_args(kind, text), "local", sha))
+        return out
     if _is_pair(node):
         pairs = list(_pairs(node, src))
         if not pairs:
@@ -219,7 +235,8 @@ def collect_settings(node: Node, spec: LanguageSpec, src: bytes, top: Node, call
             out.append(Setting(line, target, key, op, form))
             continue
         inner = _unwrap(value)
-        if _is_function(inner, spec) or (form == "local" and not op and (inner.type in spec.call_nodes or inner.type in _CONTAINERS)):
+        built = node.type == "init_declarator" and value.type == "initializer_list" and not any(c.type == "=" for c in node.children)       # C++: `Client c{1}`
+        if _is_function(inner, spec) or (not built and form == "local" and not op and (inner.type in spec.call_nodes or inner.type in _CONTAINERS)):
             continue                # the call, its options and the function are recorded on their own
         add(target, key, value, form, op)
     return out

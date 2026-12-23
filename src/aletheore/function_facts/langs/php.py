@@ -47,7 +47,7 @@ SPEC = register(LanguageSpec(
     suffixes=(".php", ".phtml"),
     language_for=lambda path: _g.PHP_LANGUAGE,
     function_nodes=frozenset({"function_definition", "method_declaration", "anonymous_function"}),
-    class_nodes=frozenset({"class_declaration", "interface_declaration", "trait_declaration"}),
+    class_nodes=frozenset({"class_declaration", "interface_declaration", "trait_declaration", "enum_declaration"}),
     call_nodes=frozenset({"function_call_expression", "member_call_expression", "nullsafe_member_call_expression", "scoped_call_expression", "object_creation_expression"}),
     return_nodes=frozenset({"return_statement"}),
     raise_nodes=frozenset({"throw_expression"}),
@@ -66,6 +66,7 @@ SPEC = register(LanguageSpec(
     self_names=frozenset({"$this"}),
     field_nodes=frozenset({"member_access_expression"}),
     docstring=lambda node, src: leading_doc(node, src),
-    exit_call=re.compile(r"^(?:abort|abort_if|abort_unless|exit|die)\s*\("),
+    exit_call=re.compile(r"^(?:(?:abort|abort_if|abort_unless|die)\s*\(|exit\b)"),
+    response_types=frozenset({"expression_statement", "exit_statement"}),
     call_parts=_call_parts,
 ))

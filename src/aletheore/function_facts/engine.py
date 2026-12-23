@@ -9,15 +9,16 @@ from dataclasses import dataclass, field, replace
 
 from tree_sitter import Node, Parser
 
-from .cut import digest, own_text, text_and_sha
-from .model import Call, FieldAccess, FileFacts, FunctionFacts, Guard, Raise, Ret, Setting
+from .cut import HASHED, digest, own_text, text_and_sha
+from .members import body_of, member_name, member_nodes, runs_on_load
+from .model import MODULE, Call, FieldAccess, FileFacts, FunctionFacts, Guard, Raise, Ret, Setting
 from .redact import redact_args, redact_text
-from .settings import SETTING_NODES, collect_settings
+from .settings import SETTING_NODES, collect_settings, sets_something
 from .spec import LanguageSpec
 
 # Bump when what the extractors record changes: stored facts are keyed by file content, so without this an upgraded
 # scanner would keep serving the old facts for every file that did not change.
-EXTRACTOR_VERSION = "5"
+EXTRACTOR_VERSION = "6"
 
 # What a card shows by default; the store keeps four times as many so that a long function (a 700-line `main`) can still
 # surface the call or branch a question asks about: the card picks the lines that match the question when it must cut.
@@ -84,6 +85,7 @@ class _Collector:
     raises: list[Raise] = field(default_factory=list)
     fields: list[FieldAccess] = field(default_factory=list)
     settings: list[Setting] = field(default_factory=list)
+    more_settings: int = 0
     written: set[int] = field(default_factory=set)       # ids of nodes already counted as field writes
     seen_fields: set[tuple[str, str]] = field(default_factory=set)
 
@@ -185,7 +187,7 @@ def _local_name(node: Node, spec: LanguageSpec, src: bytes) -> str:
 
 
 def _signature(node: Node, spec: LanguageSpec, src: bytes) -> str:
-    body = node.child_by_field_name("body")
+    body = node.child_by_field_name("body") or (body_of(node) if node.type in member_nodes(spec.name) else None)
     end = body.start_byte if body is not None else node.end_byte
     skip = sorted(((d.start_byte, d.end_byte) for d in spec.decorator_nodes(node)), reverse=True) if spec.decorator_nodes else []
     raw_bytes = src[node.start_byte:end]
@@ -244,18 +246,18 @@ def extract_file(path: str, source: bytes, spec: LanguageSpec, root: Node | None
     """Facts for every function in the file. Pass `root` (from `parse`) to share one parse with other extractors."""
     if root is None:
         root = parse(path, source, spec)
+    module = _Collector(root, MODULE, class_scope=True) if spec.name != "c" else None      # C runs nothing at file level
     done: list[_Collector] = []
+    members = member_nodes(spec.name)
     # (node, class names, collector)
-    stack: list[tuple[Node, tuple[str, ...], _Collector | None]] = [(root, (), None)]
+    stack: list[tuple[Node, tuple[str, ...], _Collector | None]] = [(root, (), module)]
     while stack:
         node, classes, coll = stack.pop()
-        if not node.is_named:
-            continue          # keyword and punctuation tokens: `return` the token shares its name with the `return` node
         kind = node.type
         child_classes, child_coll = classes, coll
 
-        if kind in spec.function_nodes:
-            local = _local_name(node, spec, source)
+        local = _local_name(node, spec, source) if kind in spec.function_nodes else member_name(node, source) if kind in members else None
+        if local is not None:
             qual = f"{coll.qual}.{local}" if coll is not None and not coll.class_scope else ".".join((*classes, local))
             child_coll = _Collector(node, qual)
             done.append(child_coll)
@@ -263,17 +265,25 @@ def extract_file(path: str, source: bytes, spec: LanguageSpec, root: Node | None
         elif kind in spec.class_nodes:
             name = spec.class_name(node, source) if spec.class_name is not None else text_of(node.child_by_field_name("name"), source, 80)
             child_classes = (*classes, name or "<anonymous>")
+            if coll is module:
+                child_coll = None         # a class declares; only what `runs_on_load` names runs with the file
             if spec.class_scopes:
                 child_coll = _Collector(node, ".".join((*child_classes, "<class body>")), class_scope=True)
                 done.append(child_coll)
         elif kind == "decorator":
             continue
+        elif coll is None and module is not None and runs_on_load(node, spec.name):
+            child_coll = module
+            _visit(node, spec, source, module)
         elif coll is not None:
             _visit(node, spec, source, coll)
 
-        for child in reversed(node.children):
+        # named nodes only: the token `return` shares its name with the `return` statement
+        for child in reversed(node.named_children):
             stack.append((child, child_classes, child_coll))
 
+    if module is not None:
+        done.append(module)
     functions = tuple(f for f in (_build(path, c, spec, source) for c in done) if f is not None)
     return FileFacts(path, spec.name, functions, bool(root.has_error))
 
@@ -298,8 +308,11 @@ def _relevant(spec: LanguageSpec) -> frozenset[str] | None:
 
 def _visit(node: Node, spec: LanguageSpec, src: bytes, coll: _Collector) -> None:
     kind = node.type
-    if kind in SETTING_NODES and len(coll.settings) < MAX_SETTINGS * 8:
-        coll.settings += collect_settings(node, spec, src, coll.node, _call_parts)
+    if kind in SETTING_NODES:
+        if len(coll.settings) < MAX_SETTINGS:
+            coll.settings += collect_settings(node, spec, src, coll.node, _call_parts)
+        elif sets_something(node):
+            coll.more_settings += 1        # counted, not read: a translation file has thousands
     relevant = _relevant(spec)
     if relevant is not None and kind not in relevant:
         return
@@ -338,7 +351,7 @@ def _visit(node: Node, spec: LanguageSpec, src: bytes, coll: _Collector) -> None
             args_text, sha = text_and_sha(args, spec, src, 120, lambda t: redact_args(callee_text, t)) if args is not None else ("", "")
             if args_text.startswith("(") and args_text.endswith(")"):
                 args_text = args_text[1:-1]
-            tail = _NAME_TAIL.search(callee_text)
+            tail = _NAME_TAIL.search(callee_text.rstrip("!"))
             col = end[1] - len(tail.group()) if tail else end[1]
             coll.calls.append(((end[0], end[1]), Call(end[0] + 1, callee_text, args_text, col=col, when=_enclosing_branch(node, spec, src, coll.node), sha=sha)))
     elif kind in spec.assign_nodes:
@@ -366,7 +379,7 @@ def _ret(node: Node, text: str, spec: LanguageSpec, src: bytes) -> Ret:
     status = status_of(spec, text)
     if len(text) <= TEXT_CAP:
         return Ret(node.start_point[0] + 1, text, status)
-    return Ret(node.start_point[0] + 1, redact_text(text)[:TEXT_CAP], status, digest(redact_text(own_text(node, spec, src))))
+    return Ret(node.start_point[0] + 1, redact_text(text)[:TEXT_CAP], status, digest(redact_text(own_text(node, spec, src)[:HASHED])))
 
 
 def cap_condition(text: str) -> str:
@@ -498,7 +511,7 @@ def _tail_return(node: Node, spec: LanguageSpec, src: bytes) -> Ret | None:
 def _build(path: str, c: _Collector, spec: LanguageSpec, src: bytes) -> FunctionFacts | None:
     node = c.node
     calls = [call for _, call in sorted(c.calls, key=lambda t: t[0])]
-    if c.class_scope and not calls:
+    if c.class_scope and not calls and not (c.qual == MODULE and (c.settings or c.guards or c.raises)):
         return None
     returns = list(c.returns)
     if spec.tail_returns and not c.class_scope:
@@ -507,10 +520,10 @@ def _build(path: str, c: _Collector, spec: LanguageSpec, src: bytes) -> Function
             returns.append(tail)
     flags: list[str] = []
     omitted = tuple(
-        (kind, len(items) - cap)
+        (kind, len(items) - cap + (c.more_settings if kind == "settings" else 0))
         for kind, items, cap in (("calls", calls, MAX_CALLS), ("guards", c.guards, MAX_GUARDS), ("returns", returns, MAX_RETURNS),
                                  ("raises", c.raises, MAX_RAISES), ("fields", c.fields, MAX_FIELDS), ("settings", c.settings, MAX_SETTINGS))
-        if len(items) > cap
+        if len(items) + (c.more_settings if kind == "settings" else 0) > cap
     )
     if omitted:
         flags.append("truncated")
@@ -520,8 +533,8 @@ def _build(path: str, c: _Collector, spec: LanguageSpec, src: bytes) -> Function
         file=path,
         qualified_name=c.qual,
         start_line=node.start_point[0] + 1,
-        end_line=node.end_point[0] + 1,
-        signature=_signature(node, spec, src),
+        end_line=max(node.start_point[0] + 1, node.end_point[0] + (node.end_point[1] > 0)),
+        signature="" if c.qual == MODULE else _signature(node, spec, src),
         decorators=() if c.class_scope else spec.decorators(node, src),
         docstring=None if c.class_scope else spec.docstring(node, src),
         calls=tuple(calls[:MAX_CALLS]),

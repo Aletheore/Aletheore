@@ -16,7 +16,7 @@ _LAST = re.compile(r"[A-Za-z_$][\w$]*$")
 
 
 def _last(name: str) -> str:
-    m = _LAST.search(name)
+    m = _LAST.search(name.rstrip("!"))        # a Rust macro is defined under its bare name
     return m.group() if m else name
 
 
