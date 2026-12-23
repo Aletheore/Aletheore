@@ -20,6 +20,11 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 - Fixed: a Go call in `if err := g(); err != nil` was marked as running only in the else branch. It always runs.
 - Fixed: a Ruby `raise ApiError, "gone"` is recorded with its error and message. It was recorded as `raise`.
 - Fixed: function facts hide a credential wherever it is in a value (`env("DB_PASSWORD") || "..."`, `String::from("...")`, `password ??= "..."`), also when the text is cut, and leave it out of the stored hash.
+- Added: function facts record asserts, `yield`, Go channel sends and receives, PHP `echo` and `include`, constants set in a Ruby class, and the code inside Rust macros such as `assert!` and `vec!`.
+- Changed: every record in function facts has a hash of its whole text that reformatting the code does not change, and `model.compared()` and `model.paired()` compare two versions of a file.
+- Changed: a function without a name is named by where it is written (`f.<returned>`, `router.post('/users')`), no longer by its line, so adding a line above does not rename it.
+- Changed: a call to a function that was passed in (`callback(x)`) marks its function as dynamic. It was listed as a call to a library.
+- Fixed: function facts hide credentials that only their place gives away: `login("admin", "...")`, `"..." == password`, `props.put("password", "...")`, connection strings, `--password=...` in a command, and what `get_password()` returns.
 - Changed: a Ruby call in function facts includes the text of its heredoc blocks, so a change in an SQL statement shows.
 - Fixed: a private key quoted in code is redacted whole in function facts. Only its header line was, so the start of the key was stored.
 - Added: `benchmarks/answer-quality/`, a harness that measures how well a model answers questions about a repository from different evidence packs, with 64 questions (56 with verified gold facts) and a model-free pack-recall screen. On that screen the facts pack holds as much of the gold answer as raw source at the same size (0.78 each, against 0.61 for the scan evidence alone). Judged answer quality has not been measured yet.

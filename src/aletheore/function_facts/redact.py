@@ -62,8 +62,6 @@ _CONVERTS = re.compile(
 _OTHER_STRING = re.compile(r"""<<[~<-]?["']?[A-Za-z_]|%[qQwW]?[(\[{<|]""")
 _LONG_NUMBER = re.compile(r"(?<![\w.])\d{6,}(?![\w.])")
 _QUOTED_VALUE = re.compile(rf"(?s)[bfru&]{{0,2}}{_QUOTED}")
-# Every name `_WORD` accepts holds one of these, and testing for them is ten times faster than matching it.
-_STEMS = ("pass", "auth", "pwd", "secret", "token", "cred", "key", "bearer", "://")
 # The shortest token shape the secrets check knows is 15 characters, none of them a space.
 _TOKEN_RUN = re.compile(r"\S{15,}")
 _URL_PASSWORD = re.compile(r"(://[^\s:/@\"']{0,80}:)([^\s@/\"'${<%][^\s@/\"']{0,200})(?=@)")
@@ -74,6 +72,33 @@ _PRIVATE_KEY = re.compile(r"""-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----
 # Too short for a token, and with nothing in it that could stand between a name and a value.
 _HARMLESS = re.compile(r"""[\w\s.,'"`$>\[\]!+/*@%&;-]{0,15}""")
 _ANY_SHAPE = re.compile("|".join(f"(?:{p.pattern})" for p, _g in _SHAPES))
+# How each shape starts. Looking for these is much faster; with a shape that is not listed here, every text is matched in full.
+_STARTS_WITH = {
+    "aws_access_key_id": ("AKIA", "ASIA"), "github_token": ("ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"), "stripe_key": ("sk_", "pk_"), "private_key_header": ("PRIVATE",), "slack_token": ("xox",),
+    "google_api_key": ("AIza",), "gitlab_token": ("glpat-", "glft-", "glso-", "glrt-", "gldt-"), "huggingface_token": ("hf_",), "sendgrid_key": ("SG.",), "digitalocean_token": ("dop_v1_",),
+    "shopify_token": ("shpat_", "shpss_", "shpca_", "shppa_"), "linear_api_key": ("lin_api_",), "postman_api_key": ("PMAK-",), "grafana_token": ("glsa_", "glc_"), "anthropic_api_key": ("sk-ant-",),
+    "openai_api_key": ("sk-",), "npm_token": ("npm_",), "pypi_token": ("pypi-AgE",),
+}
+_SHAPE_NAMES = [name for name, _p, _g in SECRET_PATTERNS if name != "generic_credential_assignment"]
+_SHAPE_STARTS = tuple(start for name in _SHAPE_NAMES for start in _STARTS_WITH[name]) if all(name in _STARTS_WITH for name in _SHAPE_NAMES) else ("",)
+_NAMED_KEY = re.compile(r"(?:api|secret|access|private|signing|encryption|auth|client|jwt|master|service)[_-]?key")
+_AUTH_GIVEN = re.compile(r"auth[\"'`]?\s*(?:=>|[=:])")
+
+
+def _may_hold_token(text: str) -> bool:
+    if _TOKEN_RUN.search(text) is not None:
+        for start in _SHAPE_STARTS:
+            if start in text:
+                return True
+    return False
+
+
+def _may_name(low: str) -> bool:
+    """Whether lower-case text can hold anything the patterns for names look for. Written out, as this runs for every text of every fact."""
+    return ("pass" in low or "pwd" in low or "secret" in low or "token" in low or "cred" in low or "bearer" in low or ("://" in low and "@" in low)
+            or ("key" in low and _NAMED_KEY.search(low) is not None) or ("auth" in low and _AUTH_GIVEN.search(low) is not None))
+
+
 _SETTER = re.compile(rf"(?i)\b(?:set|with)_?\w{{0,20}}?{_WORD}$")
 # What is handed to something that holds credentials: `new BasicAWSCredentials("id", "key")`, `creds::StaticProvider p("id", "key")`.
 # A lookup (`get_credentials("billing-db")`, `credentials.get("name")`) is handed a name, not a credential.
@@ -236,8 +261,7 @@ def _redact(text: str) -> str:
         return text             # most of what a fact holds
     if "PRIVATE KEY" in text:
         text = _PRIVATE_KEY.sub(REDACTED, text)
-    low = text.lower()
-    if any(stem in low for stem in _STEMS):
+    if _may_name(text.lower()):
         text = _HOLDER_CALL.sub(lambda m: m.group("callee") + m.group("open") + _hide_quoted(m.group("args")) if _holds_credentials(m.group("callee")) else m.group(), text)
         text = _NAMED.sub(_named, text)
         text = _NAMED_NUMBER.sub(rf"\1{REDACTED}", text)
@@ -247,7 +271,7 @@ def _redact(text: str) -> str:
         text = _USER_AND_PASSWORD.sub(rf"\1\2{REDACTED}\2", text)
         text = _URL_PASSWORD.sub(rf"\1{REDACTED}", text)
         text = _BEARER.sub(rf"\1{REDACTED}", text)
-    runs = " ".join(_TOKEN_RUN.findall(text))
+    runs = " ".join(_TOKEN_RUN.findall(text)) if _may_hold_token(text) else ""
     for pattern, group in _SHAPES if runs and _ANY_SHAPE.search(runs) else ():
         text = pattern.sub(lambda m, g=group: m.group().replace(m.group(g), REDACTED), text)
     return text
@@ -290,6 +314,8 @@ def redact_args(callee: str, args: str) -> str:
 
 
 _FIELD_NAMES: dict[type, tuple[str, ...]] = {}
+# Hashes of redacted text, and words the extractors choose themselves.
+_OURS = frozenset(("sha", "signature_sha", "decorators_sha", "confidence", "mode", "form", "kind", "how", "flags", "omitted", "language", "skipped"))
 
 
 def _walk(item):
@@ -301,7 +327,7 @@ def _walk(item):
         return item if all(map(is_, item, new)) else new
     names = _FIELD_NAMES.get(kind)
     if names is None:
-        names = _FIELD_NAMES[kind] = tuple(f.name for f in fields(item)) if is_dataclass(item) else ()
+        names = _FIELD_NAMES[kind] = tuple(f.name for f in fields(item) if f.name not in _OURS) if is_dataclass(item) else ()
     changes = {}
     for name in names:
         old = getattr(item, name)

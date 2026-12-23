@@ -58,8 +58,11 @@ or moved to "Known limits" with a reason.
 
 ### A. What is lost inside code
 
-All 25 rows are closed. `src/tests/behavior/constructs.py` holds a fixture for each construct in each language and its list of known
-gaps is empty. Rows A18 to A20 and A25 are covered by `test_function_facts_embedded.py` and `test_function_facts_completeness.py`.
+Each row has a fixture that passes in every language it names: `src/tests/behavior/constructs.py` holds one for each construct in each
+language, and its list of known gaps is empty. That shows each construct is recorded where the fixture has it. How often it is missed or
+misread in real repositories has not been measured; part 2 begins with that. A first review found rows that passed their fixture and were
+still open (A12: only settings had a hash, and formatting changed it; A22: assertion macros and code inside macros were left out), plus
+five gaps with no row. They are fixed and tested in `test_function_facts_forms.py`, `_passed_in`, `_statements`, `_names` and `_spots`. Rows A18 to A20 and A25 are covered by `test_function_facts_embedded.py` and `test_function_facts_completeness.py`.
 
 | # | Gap | Where | Source |
 | --- | --- | --- | --- |
@@ -194,7 +197,8 @@ already mapped (F1). It also needs rename and move handling for functions (F2), 
 - `completeness` per function: complete, or the reasons it is not (cut, parse error, unresolved calls, dynamic code).
 
 Text that is cut keeps a hash of the full text, so a change past the cut is still seen. Credential redaction runs before anything is
-stored or hashed; for a credential the diff may say "value changed" and never what it was.
+stored or hashed, so two versions that differ only in a credential have the same facts. For the diff to say "value changed" it has to compare
+the two sources in memory; it never says what the value was.
 
 ### 2. Effects (closes B and D)
 
@@ -232,7 +236,8 @@ credential's, in which case only the name is. Rendering of templates (Helm, Terr
 
 ### 6. Behavior diff (closes F)
 
-1. Match starting points in the two versions by identity, then functions by name, then by moved or renamed body.
+1. Match starting points in the two versions by identity, then functions by name (`model.paired`, which also tells overloads and callbacks
+   with one name apart), then by moved or renamed body.
 2. For each, collect effects, checks and errors over every reachable function, excluding test code.
 3. Compare normalised facts. Formatting, trailing commas, quote style and a renamed local do not count. Two conditions that differ only in wording
    are shown as "changed", never as one removed and one added.
