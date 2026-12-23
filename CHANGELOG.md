@@ -5,6 +5,8 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Added: a native Python subprocess portability check for `text=True` or `universal_newlines=True` without `encoding`. Calls with explicit encodings and false or dynamic text-mode values stay quiet.
+
 - Added: a native multiline-regex portability hint for Python, JavaScript, and Go patterns whose unescaped `# Changelog
 
 Notable changes to Aletheore, by release. The working code lives in `src/` — see
