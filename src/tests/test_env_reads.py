@@ -136,6 +136,17 @@ def test_arrow_function_is_reported_as_the_enclosing_symbol(tmp_path):
     assert len(reads) == 1 and reads[0]['symbol'] == 'serve'
 
 
+def test_environment_read_after_former_source_limit_is_reported(tmp_path):
+    (tmp_path / 'large.py').write_text(
+        '#' + ('x' * (2 * 1024 * 1024)) + '\nimport os\nTOKEN = os.getenv("LATE_TOKEN")\n',
+        encoding='utf-8',
+    )
+
+    result = detect_env_reads(tmp_path)
+
+    assert [(item['name'], item['source']) for item in result['reads']] == [('LATE_TOKEN', 'large.py')]
+
+
 def test_missing_envfrom_target_is_reported_as_unresolved(tmp_path):
     (tmp_path / 'pod.yaml').write_text('''apiVersion: v1
 kind: Pod

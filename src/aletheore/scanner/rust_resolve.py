@@ -25,7 +25,6 @@ from aletheore.safe_io import read_text_lenient
 _SKIP_DIRS = {"target", ".git", "node_modules", ".aletheore", "vendor", "__pycache__"}
 _MAX_USE_TREE_DEPTH = 128
 _MAX_USE_TREE_NODES = 50_000
-_MAX_RUST_FILE_BYTES = 2 * 1024 * 1024
 logger = logging.getLogger(__name__)
 
 
@@ -72,12 +71,7 @@ def module_file_for_dir(directory: Path, src_dir: Path) -> Path | None:
 def _load_toml(path: Path) -> dict:
     try:
         return tomllib.loads(
-            read_text_lenient(
-                path,
-                encoding="utf-8",
-                errors="ignore",
-                max_bytes=_MAX_RUST_FILE_BYTES,
-            )
+            read_text_lenient(path, encoding="utf-8", errors="ignore")
         )
     except (OSError, tomllib.TOMLDecodeError, RecursionError):
         return {}
@@ -338,12 +332,7 @@ def _macro_registry(crate_dir: str) -> dict[str, tuple[list[str], list[str], lis
             if not name.endswith(".rs"):
                 continue
             try:
-                text = read_text_lenient(
-                    Path(dirpath, name),
-                    encoding="utf-8",
-                    errors="ignore",
-                    max_bytes=_MAX_RUST_FILE_BYTES,
-                )
+                text = read_text_lenient(Path(dirpath, name), encoding="utf-8", errors="ignore")
             except OSError:
                 continue
             if "macro_rules!" not in text:
@@ -382,12 +371,7 @@ def module_items(file_path: str) -> tuple[frozenset[str], tuple[str, ...]]:
     """(names declared in the file, flattened `pub use` paths with a trailing ::* kept for globs)."""
     try:
         text = clean_source(
-            read_text_lenient(
-                Path(file_path),
-                encoding="utf-8",
-                errors="ignore",
-                max_bytes=_MAX_RUST_FILE_BYTES,
-            )
+            read_text_lenient(Path(file_path), encoding="utf-8", errors="ignore")
         )
     except OSError:
         return frozenset(), ()
@@ -487,12 +471,7 @@ def _arg_macro_registry(crate_dir: str) -> dict[str, list[tuple]]:
             if not name.endswith(".rs"):
                 continue
             try:
-                text = read_text_lenient(
-                    Path(dirpath, name),
-                    encoding="utf-8",
-                    errors="ignore",
-                    max_bytes=_MAX_RUST_FILE_BYTES,
-                )
+                text = read_text_lenient(Path(dirpath, name), encoding="utf-8", errors="ignore")
             except OSError:
                 continue
             if "macro_rules!" not in text or "mod $" not in re.sub(r"\s+", " ", text):

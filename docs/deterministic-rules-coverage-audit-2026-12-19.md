@@ -5311,3 +5311,12 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   endpoint suite passed (**159 passed**) and JS graph suites passed (**34
   passed**). Ruff passed with the two pre-existing E731 findings excluded;
   `git diff --check` passed.
+
+### Remove environment and Rust resolver source budgets (2026-12-23)
+
+- Environment read analysis skipped source files above 2 MB. Removed that
+  limit and added a late-read regression.
+- Rust workspace, module, and macro resolution truncated source and manifest
+  reads at 2 MB. Removed these limits and added a late `pub use` regression.
+  Environment and Rust resolver suites passed (**57 passed**); Ruff and
+  `git diff --check` passed.
