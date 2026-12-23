@@ -4349,7 +4349,7 @@ def path(
     target: str = typer.Argument(..., help="where it should end"),
     repo_path: str = typer.Argument(".", help="repository path"),
     any_direction: bool = typer.Option(False, "--any-direction", help="also walk calls backwards (relatedness, not a call chain)"),
-    max_hops: int = typer.Option(12, "--max-hops", help="longest chain to look for"),
+    max_hops: int = typer.Option(12, "--max-hops", min=1, help="longest chain to look for"),
     references: bool = typer.Option(False, "--references", help="also step through references: base classes, type annotations, functions handed on as values"),
     as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
     path_option: Optional[str] = _PATH_OPTION,
@@ -4383,7 +4383,7 @@ def path(
 def neighbors(
     symbol: str = typer.Argument(..., help="a name, FILE:NAME, Class.method or a full path::name id"),
     path: str = typer.Argument(".", help="repository path"),
-    depth: int = typer.Option(2, "--depth", help="how many calls out to look"),
+    depth: int = typer.Option(2, "--depth", min=1, help="how many calls out to look"),
     up: bool = typer.Option(False, "--up", help="only callers"),
     down: bool = typer.Option(False, "--down", help="only callees"),
     references: bool = typer.Option(False, "--references", help="also follow references: base classes, type annotations, functions handed on as values"),
