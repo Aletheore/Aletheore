@@ -20,7 +20,11 @@ from aletheore.static_analysis.graph_taint_ruby import find_ruby_graph_sql_candi
 from aletheore.static_analysis.graph_taint_rust import find_rust_graph_sql_candidates, _rust_functions
 from aletheore.static_analysis.graph_taint_kotlin import find_kotlin_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_swift import find_swift_graph_sql_candidates, _parse_source, _swift_functions
-from aletheore.static_analysis.graph_taint_c_cpp import find_c_cpp_memory_candidates
+from aletheore.static_analysis.graph_taint_c_cpp import (
+    filter_proven_c_cpp_sql_findings,
+    find_c_cpp_memory_candidates,
+    proven_c_cpp_sql_sinks,
+)
 import aletheore.static_analysis.graph_taint as graph_taint
 from tests.scip_fixture import doc, encode_index, occ, sym
 
@@ -6584,6 +6588,52 @@ def test_c_cpp_graph_accepts_proven_digit_validator_guard(tmp_path, suffix, lang
 
     assert not any(finding["rule_id"] == "c-cpp-graph-cross-file-sql-injection" for finding in findings)
     assert skipped == []
+
+
+def test_c_cpp_sql_suppression_requires_sink_reachable_proof(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '''#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+int validate_id(const char *id) { for (int i = 0; id[i] != '\\0'; i++) { if (id[i] < '0' || id[i] > '9') return 0; } return 1; }
+int main(int argc, char **argv) {
+    const char *id = argv[1];
+    if (!validate_id(id)) return 1;
+    char sql[256];
+    snprintf(sql, sizeof sql, "SELECT %s", id);
+    mysql_query(connection, sql);
+    char escaped[512];
+    mysql_real_escape_string(connection, escaped, id, strlen(id));
+    snprintf(sql, sizeof sql, "SELECT %s", escaped);
+    mysql_query(connection, sql);
+    mysql_query(connection, argv[1]);
+    const char *maybe_id = argv[2];
+    if (argc > 2) { if (!validate_id(maybe_id)) return 1; }
+    mysql_query(connection, maybe_id);
+    return 0;
+}
+''',
+        "",
+    )
+
+    proven = proven_c_cpp_sql_sinks(repo)
+
+    assert {("main.c", 9), ("main.c", 10), ("main.c", 13), ("main.c", 14)} <= proven
+    assert not any(path == "main.c" and line == 15 for path, line in proven)
+    assert ("main.c", 18) not in proven
+    retained = filter_proven_c_cpp_sql_findings(
+        [
+            {"check_id": "custom.rules.sql-injection-c-hint", "path": "main.c", "start": {"line": 9}},
+            {"rule_id": "sql-injection-c-hint", "path": "main.c", "start": {"line": 15}},
+            {"rule_id": "sql-injection-c-hint", "path": "main.c", "start": {"line": 18}},
+            {"rule_id": "sql-injection-c-hint", "path": "outside.c", "start": {"line": 9}},
+        ],
+        repo,
+    )
+    assert [(item["path"], item["start"]["line"]) for item in retained] == [
+        ("main.c", 15), ("main.c", 18), ("outside.c", 9),
+    ]
 
 
 def test_c_graph_digit_validator_proof_is_scoped_to_resolved_local_definition(tmp_path):

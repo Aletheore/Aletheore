@@ -151,7 +151,7 @@ def header_language(source: bytes) -> str:
     return _parse_header({"c": Parser(C_LANGUAGE), "cpp": Parser(CPP_LANGUAGE)}, source)[0]
 
 
-def _functions(repo_path: Path):
+def _functions(repo_path: Path, only_paths: set[str] | None = None):
     indexed: dict[tuple[str, str], list[dict]] = {}
     skipped: list[dict] = []
     parsers = {"c": Parser(C_LANGUAGE), "cpp": Parser(CPP_LANGUAGE)}
@@ -161,8 +161,10 @@ def _functions(repo_path: Path):
         language = extensions.get(path.suffix)
         if language is None:
             continue
-        files_seen += 1
         relative = path.relative_to(repo_path).as_posix()
+        if only_paths is not None and relative not in only_paths:
+            continue
+        files_seen += 1
         if files_seen > _MAX_PYTHON_FILES:
             skipped.append({"reason": f"C/C++ graph-memory pass reached its {_MAX_PYTHON_FILES}-file limit"})
             break
@@ -428,8 +430,10 @@ def _tainted_names(
     before: int | None = None,
     numeric_validators: set[str] | None = None,
     fx=None,
+    proven_safe: set[str] | None = None,
 ) -> set[str]:
     names = set(seeds)
+    proofs = proven_safe if proven_safe is not None else set()
     events = [(item.start_byte, "assignment", item) for item in fx_steps(function["fn"], fx)]
     events.extend((item.start_byte, "call", item) for item in function["calls"])
     events.extend(
@@ -457,16 +461,24 @@ def _tainted_names(
             flowing = fx.flows(right, names) if fx is not None else (
                 _is_external_source(_text(function["source"], right)) or _contains_base(right, function["source"], names)
             )
+            safely_flowing = _contains_base(right, function["source"], proofs)
             if _is_compound(item, function["source"]):
                 if flowing:
                     names.add(name)
+                    proofs.discard(name)
             elif flowing:
                 names.add(name)
+                proofs.discard(name)
+            elif safely_flowing:
+                names.discard(name)
+                proofs.add(name)
             else:
                 names.discard(name)
+                proofs.discard(name)
             continue
         if kind == "numeric_guard":
             names.discard(item)
+            proofs.add(item)
             continue
         builder = _call_name(item, function["source"])
         if is_sql_output_sanitizer("c_cpp", builder):
@@ -474,10 +486,13 @@ def _tainted_names(
             if len(args) >= 3 and (
                 _is_external_source(_text(function["source"], args[2]))
                 or _contains(args[2], function["source"], names)
+                or _contains_base(args[2], function["source"], proofs)
             ):
                 destination = _decl_identifier(args[1])
                 if destination is not None:
-                    names.discard(_text(function["source"], destination))
+                    destination_name = _text(function["source"], destination)
+                    names.discard(destination_name)
+                    proofs.add(destination_name)
             continue
         if builder not in _SQL_STRING_BUILDERS:
             continue
@@ -490,9 +505,146 @@ def _tainted_names(
             destination_name = _text(function["source"], destination)
             if any(_is_external_source(_text(function["source"], arg)) or _contains(arg, function["source"], names) for arg in value_args):
                 names.add(destination_name)
+                proofs.discard(destination_name)
+            elif any(_contains_base(arg, function["source"], proofs) for arg in value_args):
+                names.discard(destination_name)
+                proofs.add(destination_name)
             elif builder in {"sprintf", "snprintf", "vsprintf", "vsnprintf"}:
                 names.discard(destination_name)
+                proofs.discard(destination_name)
     return names
+
+
+def proven_c_cpp_sql_sinks(repo_path: Path, only_paths: set[str] | None = None) -> set[tuple[str, int]]:
+    """Return C/C++ SQL sinks whose local external input has an explicit proof.
+
+    Only the same function is considered. The proof must be a validated digit
+    guard with an exiting invalid branch or a modeled MySQL escaping call, and
+    the proof must flow through assignments/builders to the SQL text argument.
+    Unknown and cross-function flows are deliberately left untouched.
+    """
+    functions, _skipped = _functions(repo_path, only_paths)
+    unique = {key: values[0] for key, values in functions.items() if len(values) == 1}
+    validators: dict[tuple[str, str], set[tuple[str, int, int]]] = {}
+    for (path, name), definitions in functions.items():
+        if len(definitions) == 1 and _proven_digit_validator(definitions[0]):
+            validators.setdefault((path, name.rsplit(".", 1)[-1]), set())
+    for function in unique.values():
+        body = function["node"].child_by_field_name("body")
+        direct_guards = [
+            statement.child_by_field_name("condition")
+            for statement in (body.named_children if body is not None else ())
+            if statement.type == "if_statement"
+        ]
+        for condition in direct_guards:
+            if condition is None:
+                continue
+            for call in function["calls"]:
+                if not condition.start_byte <= call.start_byte < condition.end_byte:
+                    continue
+                callee = _call_name(call, function["source"])
+                if (function["path"], callee) not in validators:
+                    continue
+                fn_node = call.child_by_field_name("function")
+                column = fn_node.start_point[1] if fn_node is not None else call.start_point[1]
+                validators[(function["path"], callee)].add((callee, call.start_point[0] + 1, column))
+
+    proven: set[tuple[str, int]] = set()
+    for function in unique.values():
+        seeds, source_line = _source_buffers(function)
+        if not seeds:
+            continue
+        if source_line is None:
+            # `argv` and `envp` enter at the function boundary rather than at
+            # an input call, so use the function declaration as their source.
+            source_line = function["line"]
+        numeric = {
+            (name, line, column)
+            for (path, _callee), calls in validators.items()
+            if path == function["path"]
+            for name, line, column in calls
+        } if _source_is_nul_terminated(function) else set()
+        for sink in function["calls"]:
+            argument_index = _SQL_SINK_ARGUMENTS.get(_call_name(sink, function["source"]))
+            args = _arguments(sink)
+            if argument_index is None or argument_index >= len(args) or source_line > sink.start_point[0] + 1:
+                continue
+            safe_names: set[str] = set()
+            tainted = _tainted_names(
+                function, set(seeds), sink.start_byte, numeric, proven_safe=safe_names,
+            )
+            argument = args[argument_index]
+            if not _contains_base(argument, function["source"], tainted) and _contains_base(
+                argument, function["source"], safe_names,
+            ):
+                proven.add((function["path"], sink.start_point[0] + 1))
+                for builder_call in function["calls"]:
+                    if builder_call.start_byte >= sink.start_byte:
+                        continue
+                    builder = _call_name(builder_call, function["source"])
+                    if builder not in _SQL_STRING_BUILDERS:
+                        continue
+                    builder_args = _arguments(builder_call)
+                    destination = _decl_identifier(builder_args[0]) if builder_args else None
+                    if destination is None:
+                        continue
+                    destination_name = _text(function["source"], destination)
+                    if not _contains_base(argument, function["source"], {destination_name}):
+                        continue
+                    input_index = 1 if builder in {"strcat", "strncat"} else 2
+                    if input_index >= len(builder_args):
+                        continue
+                    prior_safe: set[str] = set()
+                    prior_tainted = _tainted_names(
+                        function, set(seeds), builder_call.start_byte, numeric,
+                        proven_safe=prior_safe,
+                    )
+                    inputs = builder_args[input_index:]
+                    if any(_contains_base(value, function["source"], prior_safe) for value in inputs) and not any(
+                        _contains_base(value, function["source"], prior_tainted) for value in inputs
+                    ):
+                        proven.add((function["path"], builder_call.start_point[0] + 1))
+    return proven
+
+
+def filter_proven_c_cpp_sql_findings(findings: list[dict], repo_path: Path) -> list[dict]:
+    """Remove only C/C++ SQL hints at exact sinks or builders with local proof."""
+    root = repo_path.resolve()
+    candidate_paths: set[str] = set()
+    for item in findings:
+        rule_id = str(item.get("rule_id") or item.get("check_id") or "").rsplit(".", 1)[-1]
+        raw_path = item.get("path")
+        if rule_id != "sql-injection-c-hint" or not isinstance(raw_path, str):
+            continue
+        candidate = Path(raw_path)
+        if not candidate.is_absolute():
+            candidate = root / candidate
+        try:
+            candidate_paths.add(candidate.resolve().relative_to(root).as_posix())
+        except (OSError, ValueError):
+            continue
+    proven = proven_c_cpp_sql_sinks(repo_path, candidate_paths)
+    retained = []
+    for item in findings:
+        rule_id = str(item.get("rule_id") or item.get("check_id") or "").rsplit(".", 1)[-1]
+        raw_path = item.get("path")
+        line = item.get("line")
+        if isinstance(item.get("start"), dict):
+            line = item["start"].get("line", line)
+        if rule_id != "sql-injection-c-hint" or not isinstance(raw_path, str) or not isinstance(line, int):
+            retained.append(item)
+            continue
+        candidate = Path(raw_path)
+        if not candidate.is_absolute():
+            candidate = root / candidate
+        try:
+            relative = candidate.resolve().relative_to(root).as_posix()
+        except (OSError, ValueError):
+            retained.append(item)
+            continue
+        if (relative, line) not in proven:
+            retained.append(item)
+    return retained
 
 
 def _edge_call(function: dict, edge: CallEdge):

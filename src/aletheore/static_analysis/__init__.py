@@ -1197,6 +1197,20 @@ def check_static_analysis(
     else:
         tools_skipped.append({"tool": "sonarqube", "reason": sonarqube_result["reason"]})
 
+    if any(
+        str(item.get("rule_id") or item.get("check_id") or "").rsplit(".", 1)[-1] == "sql-injection-c-hint"
+        for item in findings if isinstance(item, dict)
+    ):
+        try:
+            from aletheore.static_analysis.graph_taint_c_cpp import filter_proven_c_cpp_sql_findings
+
+            findings = filter_proven_c_cpp_sql_findings(findings, repo_path)
+        except Exception as exc:  # noqa: BLE001 - optional precision proof must not abort the scan
+            tools_skipped.append({
+                "tool": "c_cpp_sql_sanitizer_proof",
+                "reason": f"C/C++ SQL sanitizer proof unavailable: {type(exc).__name__}: {exc}",
+            })
+
     from aletheore.static_analysis.graph_guard_facts import split_by_guard
 
     guarded_flows, findings = split_by_guard(_deduplicate_graph_candidates(findings))
