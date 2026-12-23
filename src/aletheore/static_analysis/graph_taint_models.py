@@ -74,6 +74,16 @@ def is_framework_handler_parameter_source(language: str, text: str, framework: s
         }.get(framework_key, set())
         match = re.match(r"^\s*(?:\.\.\.)?([A-Za-z_$][\w$]*)\b", text)
         return bool(match and match.group(1) in request_names)
+    if language_key == "go":
+        context_types = {
+            "net_http": {"http.Request", "Request"},
+            "net/http": {"http.Request", "Request"},
+            "gin": {"gin.Context", "Context"},
+            "echo": {"echo.Context", "Context"},
+            "fiber": {"fiber.Ctx", "Ctx"},
+        }.get(framework_key, set())
+        match = re.match(r"^\s*([A-Za-z_]\w*)\s+\*?([\w.]+)\b", text)
+        return bool(match and match.group(2) in context_types)
     if language_key != "python":
         return False
     if framework_key == "django":

@@ -33,7 +33,8 @@ from aletheore.static_analysis.graph_taint_flow import (
     Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx,
 )
 from aletheore.static_analysis.graph_taint_models import (
-    is_html_sanitizer, is_numeric_sanitizer, is_path_sanitizer, request_source_text,
+    is_framework_handler_parameter_source, is_html_sanitizer, is_numeric_sanitizer, is_path_sanitizer,
+    request_source_text,
 )
 
 _contains_identifier = fx_contains(_contains_identifier_base)
@@ -179,6 +180,34 @@ def _go_functions(repo_path: Path):
 
 def _go_is_source(node, source: bytes) -> bool:
     return request_source_text("go", _text(source, node))
+
+
+def _go_framework_parameter_sources(
+    function: _Function, endpoints: list[dict] | dict[str, list[dict]],
+) -> tuple[set[str], list[int]]:
+    parameters = function.node.child_by_field_name("parameters")
+    if parameters is None:
+        return set(), []
+    route_entries = endpoints.get(function.path, []) if isinstance(endpoints, dict) else endpoints
+    names: set[str] = set()
+    lines: list[int] = []
+    for endpoint in route_entries:
+        if not isinstance(endpoint, dict) or endpoint.get("file") != function.path:
+            continue
+        handler, framework = endpoint.get("handler"), endpoint.get("framework")
+        if not isinstance(handler, str) or not isinstance(framework, str):
+            continue
+        if re.split(r"[.#:\\\\]", handler)[-1] != function.name.rsplit(".", 1)[-1]:
+            continue
+        for parameter in parameters.named_children:
+            if parameter.type not in {"parameter_declaration", "variadic_parameter_declaration"}:
+                continue
+            parameter_name = next(iter(parameter.children_by_field_name("name")), None)
+            parameter_text = _text(function.source, parameter)
+            if parameter_name is not None and is_framework_handler_parameter_source("go", parameter_text, framework):
+                names.add(_text(function.source, parameter_name))
+                lines.append(parameter.start_point[0] + 1)
+    return names, lines
 
 
 def _go_is_sanitized(node, source: bytes) -> bool:
@@ -753,16 +782,21 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
         body = root.node.child_by_field_name("body")
         sources = [node for node in _walk(body) if node.type in {"call_expression", "selector_expression", "index_expression"} and _go_is_source(node, root.source)] if body is not None else []
         route_params = _route_parameter_names(root, route_endpoints)
+        framework_params, framework_source_lines = _go_framework_parameter_sources(root, route_endpoints)
+        seeds = route_params | framework_params
         returned_sources = flow.returned_sources(root)
-        if not sources and not route_params and not returned_sources:
+        if not sources and not seeds and not returned_sources:
             continue
-        source_line = min((node.start_point[0] + 1 for node in sources), default=root.line)
+        source_line = min(
+            (node.start_point[0] + 1 for node in sources),
+            default=min(framework_source_lines, default=root.line),
+        )
         flow_source_file = root.path
-        if not sources and not route_params and returned_sources:
+        if not sources and not seeds and returned_sources:
             flow_source_file = returned_sources[0].source_file or root.path
             source_line = returned_sources[0].source_line or root.line
         pending: list[tuple[_Function, frozenset[str], frozenset[str], tuple[dict, ...]]] = [
-            (root, frozenset(route_params), frozenset(route_params), flow.returned_source_hops(root, flow_source_file))
+            (root, frozenset(seeds), frozenset(seeds), flow.returned_source_hops(root, flow_source_file))
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
             current, seed_names, html_seed_names, hops = pending.pop()

@@ -5647,7 +5647,9 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   continuation parameters are not used as request sources. Positive tests
   cover all four framework models and a typed TypeScript Fastify handler; safe
   controls cover dependency injection and an Express response parameter.
-- The graph-taint, return-flow, and shared-model suites passed (**767 passed**);
+- Go route handlers now seed typed Gin contexts passed to cross-file helpers;
+  a `net/http` response-writer safe control remains quiet.
+- The graph-taint, return-flow, and shared-model suites passed (**769 passed**);
   Ruff and `git diff --check` passed. This closes implicit handler-parameter
   sources for these frameworks only; aliases, framework wrappers, custom
   sanitizers, and held-out precision measurement remain open.

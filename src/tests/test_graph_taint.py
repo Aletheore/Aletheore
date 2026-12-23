@@ -3698,6 +3698,45 @@ def test_go_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     assert finding["path"] == "db/db.go"
 
 
+def test_go_graph_taint_seeds_gin_context_passed_to_cross_file_helper(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import ("github.com/gin-gonic/gin"; "example.test/app/db")\n'
+        'func Handler(c *gin.Context) { db.Run(c) }\n',
+        'import "github.com/gin-gonic/gin"\n'
+        'func Run(ctx *gin.Context) { conn.Query("SELECT * FROM items WHERE id=" + ctx.Query("id")) }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/items", "framework": "gin"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "go-graph-cross-file-sql-injection"
+    assert finding["flow_source"]["file"] == "api.go"
+    assert finding["path"] == "db/db.go"
+
+
+def test_go_graph_taint_does_not_seed_net_http_response_writer(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import ("net/http"; "example.test/app/db")\n'
+        'func Handler(w http.ResponseWriter) { db.Run(w) }\n',
+        'import "net/http"\n'
+        'func Run(w http.ResponseWriter) { conn.Query("SELECT * FROM items WHERE id=" + w.Header().Get("X-Id")) }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/items", "framework": "net_http"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
 def test_go_graph_taint_tracks_object_field_alias_to_sql(tmp_path):
     repo = _go_repo(
         tmp_path,
