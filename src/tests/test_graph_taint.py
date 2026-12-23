@@ -7945,6 +7945,56 @@ def test_c_cpp_graph_taint_respects_html_encoding_before_cross_file_call(
     assert not any(item["rule_id"] == "c-cpp-graph-cross-file-xss" for item in findings)
 
 
+@pytest.mark.parametrize(
+    ("suffix", "language", "source"),
+    [
+        (".c", "c", 'getenv("QUERY_STRING")'),
+        (".cpp", "cpp", 'std::getenv("QUERY_STRING")'),
+    ],
+)
+def test_c_cpp_graph_follows_external_input_to_log_sink_and_cli_dataflow(
+    tmp_path, suffix, language, source,
+):
+    repo = _c_repo(
+        tmp_path,
+        suffix,
+        '#include <stdlib.h>\\n#include <syslog.h>\\nvoid write_log(const char *); '
+        f'int main() {{ write_log({source}); return 0; }}\\n',
+        '#include <syslog.h>\\nvoid write_log(const char *value) { syslog(LOG_INFO, "user: %s", value); }\\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "c-cpp-graph-log-injection"]
+    assert finding["cwe"] == ["CWE-117"]
+    assert finding["flow_source"]["file"] == "main" + suffix
+    assert finding["path"] == "helper" + suffix
+
+    result = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    annotate_route_reachable_findings(result, [], [], repo, build_call_graph(repo, [language]))
+
+    mapped, = [item for item in result["findings"] if item["rule_id"] == "c-cpp-graph-log-injection"]
+    path, = [item for item in result["dataflow_paths"] if item["rule_id"] == mapped["rule_id"]]
+    assert path["category"] == "external-input-to-log-injection"
+    assert path["sink"] == {"file": mapped["path"], "line": mapped["line"]}
+
+
+def test_c_cpp_graph_does_not_treat_ordinary_stdout_as_a_log_sink(tmp_path):
+    repo = _c_repo(
+        tmp_path,
+        ".c",
+        '#include <stdlib.h>\\nvoid show(const char *); '
+        'int main() { show(getenv("QUERY_STRING")); return 0; }\\n',
+        '#include <stdio.h>\\nvoid show(const char *value) { printf("%s", value); }\\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    assert skipped == []
+    assert not any(item["rule_id"] == "c-cpp-graph-log-injection" for item in findings)
+
+
 def test_c_cpp_graph_xss_flow_is_mapped_to_cli_dataflow(tmp_path):
     repo = _c_repo(
         tmp_path, ".c",
