@@ -2,7 +2,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import legal from "@/data/legal.json";
-import { paidPlans } from "@/data/pricing";
+import { plans } from "@/data/pricing";
+
+const paidPlans = plans.filter((plan) => plan.id !== "community");
 
 // Existing customers still pay these prices, so every copy on the site has to agree.
 const llms = readFileSync(join(__dirname, "../public/llms.txt"), "utf8");

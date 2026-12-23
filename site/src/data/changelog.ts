@@ -34,7 +34,6 @@ export const changelogEntries: ChangelogEntry[] = [
     title: "Pull request reviews end on 15 January 2027, and the hosted plans are closed to new customers",
     tags: ["feature"],
     body: "We are ending pull request reviews to focus on the free, open-source CLI. The GitHub App takes no new installs and no new plans. Reviews on repositories that already use it keep running until 15 January 2027, then stop. The CLI, the MCP server, the local dashboard and the GitHub Action are not affected and stay free. Existing customers can cancel at any time and the refund policy still applies; email support@aletheore.com with any question.",
-    link: { label: "Details for existing customers", href: "/pricing" },
   },
   {
     date: "2026-12-18",
@@ -83,7 +82,6 @@ export const changelogEntries: ChangelogEntry[] = [
     title: "20 free AI reviews on pull requests a month, on every GitHub install",
     tags: ["feature"],
     body: "Every GitHub App installation now gets free AI reviews on up to 20 pull requests a month, reviewed like Flash Lite: broader coverage, so some findings will be minor (reply /dismiss to drop any). A pull request counts once per month however many times you push to it, and the count resets on the 1st (UTC). After the 20th, the next new pull request gets one short note instead of a review. Free reviews share a global monthly budget and can pause for everyone if it runs out. This replaces the earlier free review.",
-    link: { label: "See plans", href: "/pricing" },
   },
   {
     date: "2026-11-22",
@@ -97,7 +95,6 @@ export const changelogEntries: ChangelogEntry[] = [
     title: "Aletheore Flash Lite: a $6 plan for small teams, and one-pass reviews on every paid plan",
     tags: ["feature"],
     body: "Aletheore Flash Lite is a new monthly plan at $6, with $3 of AI credit each month (about 750 PR reviews). It reviews every push to an open pull request like Flash does, with a lighter review that costs far less per review: it casts a wider net, so some findings will be minor, and Flash remains the choice for a tighter, higher-confidence review. It has the same credit page, review history and credit top-ups as Flash, and no AIRview or managed dashboard. Reviews on every paid plan now run as a single pass over the whole change instead of file by file, and a review's header names the plan it ran for.",
-    link: { label: "See the plans", href: "/pricing" },
   },
   {
     date: "2026-11-21",
@@ -111,7 +108,6 @@ export const changelogEntries: ChangelogEntry[] = [
     title: "New prices: Flash is $15 a month with $8 of AI credit, and AIR is $40 a month with $24",
     tags: ["feature"],
     body: "Flash is now $15 a month and includes $8 of AI credit each month, about 280 PR reviews. AIR is now $40 a month, or $400 a year, with up to 3 team seats and $24 of AI credit a month shared across PR reviews, AIRview, Docs and managed audits; each additional team member is $6.99 a month. Credit is spent as reviews and builds run, with no fixed review limit, and $1 buys 1 credit on every plan. Subscribers on the earlier $10 Flash and $29.99 AIR prices stay on them.",
-    link: { label: "See pricing", href: "/pricing" },
   },
   {
     date: "2026-11-14",

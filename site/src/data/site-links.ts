@@ -3,7 +3,7 @@ import { COUNCIL_LAUNCHED, HALLBOOK_LAUNCHED } from "./launch";
 export type SiteLink = { label: string; href: string; external?: boolean };
 
 export const internalPaths = [
-  "/", "/pricing", "/developers", "/hallbook", "/council", "/benchmarks", "/dogfooding", "/status", "/changelog", "/privacy", "/terms", "/refund", "/security",
+  "/", "/developers", "/hallbook", "/council", "/benchmarks", "/dogfooding", "/status", "/changelog", "/privacy", "/terms", "/refund", "/security",
 ] as const;
 
 /** Pages that exist in this app. Links to the rest are not prefetched (they would 404) until they ship. */
@@ -11,9 +11,6 @@ export const builtPaths: ReadonlySet<string> = new Set([...internalPaths]);
 export const prefetchFor = (href: string): false | undefined => (builtPaths.has(href.split("#")[0]) ? undefined : false);
 
 export const getStartedHref = "/developers#quickstart";
-
-/** The hosted app, for people who already use it. */
-export const customerSignInHref = "https://app.aletheore.com/";
 
 export const githubActionHref = "https://github.com/marketplace/actions/aletheore";
 
@@ -52,7 +49,6 @@ export const footerColumns: { title: string; links: SiteLink[] }[] = [
       ...(COUNCIL_LAUNCHED ? [{ label: "Council", href: "https://aletheorecouncil.com", external: true }] : []),
       { label: "Changelog", href: "/changelog" },
       { label: "Status", href: "/status" },
-      { label: "Customer sign-in", href: customerSignInHref, external: true },
       { label: "GitHub", href: "https://github.com/Aletheore/Aletheore", external: true },
     ],
   },

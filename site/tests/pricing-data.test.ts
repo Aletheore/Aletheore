@@ -10,7 +10,7 @@ describe("closed plans", () => {
     expect(plans.map((p) => [p.name, p.price])).toEqual([["Community", "$0"], ["Flash Lite", "$6"], ["Flash", "$15"], ["AIR", "$40"]]);
     expect(plans.find((p) => p.id === "air")?.yearlyPrice).toBe("$400");
   });
-  it("gives the end date existing users were told, on the plans page and in the changelog", () => {
+  it("gives the end date existing users were told, from the assistant and in the changelog", () => {
     expect(closed.intro).toContain("15 January 2027");
     expect(changelogEntries.some((e) => e.title.includes("15 January 2027"))).toBe(true);
   });
