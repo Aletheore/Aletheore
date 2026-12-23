@@ -5633,7 +5633,11 @@ def _extract_module(
             from aletheore.scanner import rust_resolve
 
             # Macro-declared modules and inline `crate::a::b` / `workspace_crate::a::b` paths are not `use` items.
-            extra_paths = rust_resolve.extra_imports(repo_path, path, source.decode(errors="ignore"))
+            # Rust's macro/module resolver needs decoded source text. The graph
+            # parser can hand us an mmap here, so slice it only at this text-only
+            # boundary instead of changing the shared extraction API.
+            rust_source_text = _decode_source_text(source)
+            extra_paths = rust_resolve.extra_imports(repo_path, path, rust_source_text)
             inferred_targets: set[str] = set()
             exact_targets: set[str] = set()
             for use_path in [*raw_imports, *extra_paths]:
@@ -5941,6 +5945,13 @@ def _parse_mapped_source(parser: Parser, source) -> Tree:
             byte_offset:byte_offset + _TREE_SITTER_READ_CHUNK_BYTES
         ]
     )
+
+
+def _decode_source_text(source: bytes | mmap.mmap) -> str:
+    """Decode parser input at the few resolver boundaries that need full text."""
+    raw = source if isinstance(source, bytes) else source[:]
+    return raw.decode("utf-8", errors="ignore")
+
 
 def _parse_and_extract_one(
     path: Path,
