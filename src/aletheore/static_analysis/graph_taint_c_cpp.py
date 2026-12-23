@@ -722,6 +722,27 @@ def _sql_sink_tainted(function: dict, call, tainted: set[str]) -> bool:
     args = _arguments(call)
     return index is not None and index < len(args) and _contains(args[index], function["source"], tainted)
 
+def _log_sink_tainted(function: dict, call, tainted: set[str]) -> bool:
+    """Match tainted message data at C logging APIs, not arbitrary output calls."""
+    name = _call_name(call, function["source"])
+    args = _arguments(call)
+    if name in {"syslog", "vsyslog"}:
+        # syslog(priority, format, ...); the format itself is handled as CWE-134.
+        return name == "syslog" and len(args) > 2 and any(
+            _contains(arg, function["source"], tainted) for arg in args[2:]
+        )
+    if name in {"fprintf", "vfprintf"}:
+        if len(args) < 3 or _text(function["source"], args[0]).strip() not in {"stderr", "::stderr"}:
+            return False
+        # fprintf(stderr, format, ...); a tainted format is CWE-134, while
+        # tainted substitutions can inject line breaks into the log record.
+        return name == "fprintf" and any(
+            _contains(arg, function["source"], tainted) for arg in args[2:]
+        )
+    return name == "fputs" and len(args) >= 2 and _text(
+        function["source"], args[1]
+    ).strip() in {"stderr", "::stderr"} and _contains(args[0], function["source"], tainted)
+
 
 def _pointer_swap_summary(function: dict) -> tuple[str, str] | None:
     """Return the two output parameters for a proven, straight-line pointer swap."""
@@ -2187,7 +2208,8 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                         command = _command_sink_tainted(current, sink, tainted)
                         path_flow = _path_sink_tainted(current, sink, path_tainted)
                         sql = _sql_sink_tainted(current, sink, tainted)
-                    if not vulnerable and not ssrf and not command and not path_flow and not sql:
+                        log_flow = _log_sink_tainted(current, sink, tainted)
+                    if not vulnerable and not ssrf and not command and not path_flow and not sql and not log_flow:
                         continue
                     line = sink.start_point[0] + 1
                     rule_id = (
@@ -2195,6 +2217,7 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                         "c-cpp-graph-cross-file-command-injection" if command else
                         "c-cpp-graph-external-input-path-traversal" if path_flow else
                         "c-cpp-graph-cross-file-sql-injection" if sql else
+                        "c-cpp-graph-log-injection" if log_flow else
                         "c-cpp-graph-untrusted-format-string" if cwe == "CWE-134" else
                         "c-cpp-graph-untrusted-buffer-operation"
                     )
@@ -2210,20 +2233,22 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                             if ssrf else "External input may reach shell execution through resolved C/C++ calls"
                             if command else "External input may reach a C/C++ filesystem path through resolved calls"
                             if path_flow else "External input may reach a C/C++ SQL text argument through resolved calls"
-                            if sql else "External input may reach an unbounded C/C++ buffer operation through resolved calls"
+                            if sql else "External input may reach a C/C++ log message through resolved calls"
+                            if log_flow else "External input may reach an unbounded C/C++ buffer operation through resolved calls"
                             if cwe != "CWE-134" else "External input may control a C/C++ format string through resolved calls"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf else "CWE-78" if command else "CWE-22" if path_flow else "CWE-89" if sql else (cwe or "CWE-120")],
+                        "cwe": ["CWE-918" if ssrf else "CWE-78" if command else "CWE-22" if path_flow else "CWE-89" if sql else "CWE-117" if log_flow else (cwe or "CWE-120")],
                         "confidence": "LOW", "hint": True,
-                        "evidence_type": "internal_graph_taint_candidate" if ssrf or command or path_flow or sql or cwe == "CWE-134" else "internal_graph_memory_candidate",
+                        "evidence_type": "internal_graph_taint_candidate" if ssrf or command or path_flow or sql or log_flow or cwe == "CWE-134" else "internal_graph_memory_candidate",
                         "request_input_flow": True, "path": current["path"], "line": line,
                         "message": (
                             "External C/C++ input reaches an outbound HTTP URL setting through Aletheore's resolved call graph; validate the destination against an explicit allowlist."
                             if ssrf else "External C/C++ input reaches shell execution through Aletheore's resolved call graph; avoid system/popen or pass validated arguments to a fixed executable."
                             if command else "External C/C++ input reaches a filesystem path through Aletheore's resolved call graph; validate it against an approved base directory."
                             if path_flow else "External C/C++ input reaches a SQL text argument through Aletheore's resolved call graph; bind values as parameters and keep query structure fixed."
-                            if sql else "External C/C++ input may reach an unbounded buffer operation through Aletheore's resolved call graph; validate lengths and use bounded APIs."
+                            if sql else "External C/C++ input reaches a C/C++ log message through Aletheore's resolved call graph; remove or encode CR and LF before logging untrusted values."
+                            if log_flow else "External C/C++ input may reach an unbounded buffer operation through Aletheore's resolved call graph; validate lengths and use bounded APIs."
                             if cwe != "CWE-134" else "External C/C++ input may control a printf-family format string through Aletheore's resolved call graph; use a fixed format such as %s."
                         ),
                         "flow_source": {"file": flow_source_file, "line": source_line or root["line"]}, "flow_hops": list(hops),
