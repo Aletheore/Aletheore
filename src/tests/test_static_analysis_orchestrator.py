@@ -1350,7 +1350,7 @@ def test_native_file_read_in_loop_scanner_runs_in_main_static_analysis(tmp_path,
     from aletheore.static_analysis.file_read_in_loop_scanner import check_file_reads_in_loops
 
     (tmp_path / "worker.py").write_text(
-        "for item in items:\\n    Path(item.path).read_text()\\n", encoding="utf-8"
+        "for item in items:\n    Path(item.path).read_text()\n", encoding="utf-8"
     )
     monkeypatch.setattr(static_analysis_module, "_SCANNERS", (("file_reads_in_loops", check_file_reads_in_loops),))
     monkeypatch.setattr(static_analysis_module, "_OPTIONAL_SCANNERS", ())
