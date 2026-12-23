@@ -34,6 +34,15 @@ _GO_WRITE_CALL = re.compile(
     r"\b(?:os|ioutil|fs)\s*\.\s*(?P<method>Create|OpenFile|WriteFile)\s*\(\s*"
     r"(?P<path>[A-Za-z_]\w*)\b(?P<args>[^;\n]*)"
 )
+_JAVA_MEMBER_PATH = re.compile(
+    r"\b(?:File|Path)\s+(?P<path>[A-Za-z_]\w*)\s*=\s*"
+    r"(?:new\s+File|Paths\s*\.\s*get|Path\s*\.\s*of)\s*\(\s*"
+    r"(?P<root>[A-Za-z_]\w*)\s*,\s*[A-Za-z_]\w*\s*\.\s*getName\s*\(\s*\)"
+)
+_JAVA_WRITE_CALL = re.compile(
+    r"(?:new\s+FileOutputStream|Files\s*\.\s*(?:copy|newOutputStream|write))\s*\("
+    r"(?:[^,;]*,\s*)?(?P<path>[A-Za-z_]\w*)(?:\s*\.\s*toPath\s*\(\s*\))?"
+)
 
 
 def _call_name(call: ast.Call) -> str:
@@ -423,6 +432,78 @@ def _analyze_go_file(path: Path, relative: str) -> tuple[list[dict], str | None]
     return findings, None
 
 
+def _java_contained(body: str, target: str, root: str) -> bool:
+    target_canonical = rf"{re.escape(target)}\s*\.\s*getCanonicalPath\s*\(\s*\)"
+    root_canonical = rf"{re.escape(root)}\s*\.\s*getCanonicalPath\s*\(\s*\)"
+    check = rf"{target_canonical}\s*\.\s*startsWith\s*\(\s*{root_canonical}\s*\+\s*File\s*\.\s*separator\s*\)"
+    positive = re.search(rf"if\s*\(\s*{check}\s*\)\s*\{{(?P<body>[^{{}}]*)\}}", body)
+    if positive and _JAVA_WRITE_CALL.search(positive.group("body")):
+        return True
+    rejecting = re.search(
+        rf"if\s*\(\s*!\s*{check}\s*\)\s*"
+        r"(?:\{\s*(?:throw\b[^;]*;|return\b[^;]*;)[^}]*\}|throw\b[^;]*;|return\b[^;]*;)",
+        body,
+    )
+    return rejecting is not None and any(
+        match.group("path") == target for match in _JAVA_WRITE_CALL.finditer(body, rejecting.end())
+    )
+
+
+def _analyze_java_file(path: Path, relative: str) -> tuple[list[dict], str | None]:
+    source = read_bytes_or_none(path)
+    if source is None:
+        return [], "file could not be read"
+    if b"getName" not in source or not any(marker in source for marker in (b"ZipEntry", b"getNextEntry", b"nextElement")):
+        return [], None
+    language_info = LANGUAGE_BY_EXTENSION.get(".java")
+    if language_info is None:
+        return [], None
+    parser = Parser()
+    parser.language = language_info[1]
+    try:
+        tree = parser.parse(source)
+    except (RecursionError, ValueError) as exc:
+        return [], f"Java source could not be parsed ({type(exc).__name__})"
+    if tree.root_node.has_error:
+        return [], "Java source did not parse cleanly"
+    findings: list[dict] = []
+    for loop in _walk_nodes(tree.root_node):
+        if loop.type not in {"while_statement", "for_statement", "enhanced_for_statement"}:
+            continue
+        body_node = loop.child_by_field_name("body")
+        if body_node is None:
+            continue
+        body = _js_node_text(body_node, source)
+        if not any(marker in body for marker in ("nextElement", "getNextEntry", "ZipEntry")):
+            continue
+        for assignment in _JAVA_MEMBER_PATH.finditer(body):
+            target, root = assignment.group("path"), assignment.group("root")
+            if not any(match.group("path") == target for match in _JAVA_WRITE_CALL.finditer(body)):
+                continue
+            if _java_contained(body, target, root):
+                continue
+            line = source[:body_node.start_byte].count(b"\n") + 1 + body[:assignment.start()].count("\n")
+            findings.append({
+                "rule_id": "java-archive-member-path-traversal",
+                "rule_name": "Archive member path may escape its extraction directory",
+                "severity": "info",
+                "type": "vulnerability",
+                "category": "security",
+                "cwe": ["CWE-22"],
+                "confidence": "LOW",
+                "hint": True,
+                "path": relative,
+                "line": line,
+                "message": (
+                    "A Java archive member name is joined to an output path and written without a recognized "
+                    "canonical-path containment check. Canonicalize the destination and require it to remain "
+                    "inside the extraction root."
+                ),
+            })
+            break
+    return findings, None
+
+
 def check_archive_slip(repo_path: Path) -> dict:
     """Flag manual Python ZIP/TAR member writes without a recognized path guard."""
     findings: list[dict] = []
@@ -434,6 +515,8 @@ def check_archive_slip(repo_path: Path) -> dict:
             analyzer = _analyze_javascript_file
         elif path.suffix.lower() == ".go":
             analyzer = _analyze_go_file
+        elif path.suffix.lower() == ".java":
+            analyzer = _analyze_java_file
         else:
             continue
         relative = path.relative_to(repo_path).as_posix()
