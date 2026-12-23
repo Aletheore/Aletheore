@@ -5854,3 +5854,14 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   header blocks before the header/body delimiter; other writers and dynamic
   templates remain outside this model. These are still candidates, not proven
   exploits or held-out precision results.
+
+
+Native C/C++ graph taint also follows external XML input through resolved
+helper calls into libxml2's in-memory `xmlReadMemory`, `xmlCtxtReadMemory`,
+`xmlReadDoc`, and `xmlCtxtReadDoc` APIs when entity or DTD processing flags
+are present. `XML_PARSE_NO_XXE` suppresses the candidate; `XML_PARSE_NONET`
+alone does not, because it does not disable local external entities. Findings
+carry CWE-611 and map to `external-input-to-xxe`. This flow is separately
+implemented in Aletheore's graph scanner; the Semgrep rules remain additional
+syntax-level coverage. C/C++ XML file-reading APIs and dynamic option values
+are not inferred by this graph check.
