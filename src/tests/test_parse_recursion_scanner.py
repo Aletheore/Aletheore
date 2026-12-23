@@ -109,3 +109,17 @@ def test_native_parser_recursion_matches_the_existing_semgrep_fixture(tmp_path):
         (target.name, line) for line in (5, 21, 29, 37, 45, 53, 61)
     }
     assert result["tools_skipped"] == []
+
+
+def test_native_parser_recursion_scans_source_larger_than_two_megabytes(tmp_path):
+    (tmp_path / "large.py").write_text(
+        "#" + ("x" * 2_000_001) + "\nimport json\ntry:\n    json.loads(raw)\nexcept ValueError:\n    pass\n",
+        encoding="utf-8",
+    )
+
+    result = check_parse_recursion(tmp_path)
+
+    finding, = result["findings"]
+    assert finding["path"] == "large.py"
+    assert finding["line"] == 3
+    assert result["tools_skipped"] == []
