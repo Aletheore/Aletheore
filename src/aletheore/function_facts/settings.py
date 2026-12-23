@@ -1,0 +1,225 @@
+"""What code sets: assignments, local values and options, as one kind of fact.
+
+`client.timeout = 30`, `Client(timeout=30)` and `{timeout: 30}` all give the key `timeout` and the value `30`. The node types below
+are shared by the 13 grammars; no two of them use one name for different things here."""
+from __future__ import annotations
+
+import re
+from typing import Callable, Iterator
+
+from tree_sitter import Node
+
+from .cut import one_line, text_and_sha
+from .model import Setting
+from .redact import redact_args, redact_value
+from .spec import LanguageSpec
+
+VALUE_CAP = 160
+_KEY_CAP = 80
+_MAX_DEPTH = 3
+
+_ASSIGN = frozenset({"assignment", "assignment_expression", "assignment_statement", "augmented_assignment", "augmented_assignment_expression", "compound_assignment_expr", "operator_assignment"})
+_UPDATE = frozenset({"update_expression", "inc_statement", "dec_statement", "postfix_unary_expression", "prefix_unary_expression", "unary_expression", "postfix_expression"})
+_DECLARE = frozenset({"variable_declarator", "short_var_declaration", "var_spec", "let_declaration", "property_declaration", "init_declarator"})
+_PAIR = frozenset({
+    "pair", "keyed_element", "field_initializer", "array_element_initializer", "initializer_pair", "keyword_argument", "value_argument", "argument", "infix_expression",
+    "shorthand_property_identifier", "shorthand_field_initializer", "dictionary_literal", "anonymous_object_creation_expression",
+})
+SETTING_NODES = _ASSIGN | _UPDATE | _DECLARE | _PAIR
+
+_CONTAINERS = frozenset({
+    "dictionary", "object", "hash", "initializer_list", "composite_literal", "literal_value", "struct_expression", "array_creation_expression", "dictionary_literal",
+    "object_creation_expression", "implicit_object_creation_expression", "anonymous_object_creation_expression", "compound_literal_expression",
+})
+_FUNCTIONS = frozenset({"lambda", "arrow_function", "function_expression", "func_literal", "lambda_expression", "closure_expression", "lambda_literal", "anonymous_function", "anonymous_method_expression", "class", "block"})
+_WRAPPERS = frozenset({
+    "await_expression", "await", "try_expression", "parenthesized_expression", "literal_element", "expression_list", "directly_assignable_expression", "pattern", "reference_expression",
+    "as_expression", "non_null_expression", "satisfies_expression", "equals_value_clause",
+})
+_LISTS = frozenset({"expression_list", "pattern_list", "tuple", "tuple_pattern", "left_assignment_list", "right_assignment_list"})
+_NAMES = frozenset({"identifier", "simple_identifier", "variable_name", "constant", "global_variable", "instance_variable", "class_variable", "name", "field_identifier"})
+_MEMBERS = frozenset({
+    "attribute", "member_expression", "field_access", "navigation_expression", "member_access_expression", "selector_expression", "field_expression", "call",
+    "scoped_property_access_expression", "nullsafe_member_access_expression", "conditional_access_expression", "qualified_identifier", "scoped_identifier",
+})
+_KEYED = re.compile(r"(?s)(.+?)\s*\[(.*)\]")
+_NOT_A_VALUE = frozenset({"variable_declaration", "type_annotation", "bracketed_argument_list", "getter", "setter", "property_delegate", "type_constraints", "modifiers", "computed_property", "comment"})
+
+CallParts = Callable[[Node, LanguageSpec, bytes], "tuple | None"]
+
+
+def _field(node: Node, *names: str) -> Node | None:
+    return next((c for n in names if (c := node.child_by_field_name(n)) is not None), None)
+
+
+def _short(node: Node, src: bytes) -> str:
+    return one_line(src[node.start_byte:node.end_byte])[:_KEY_CAP]
+
+
+def _key(node: Node, src: bytes) -> str:
+    return _short(node, src).strip("\"'`").lstrip(":.")
+
+
+def _unwrap(node: Node) -> Node:
+    while node.type in _WRAPPERS and len(node.named_children) == 1:
+        node = node.named_children[0]
+    if node.type == "unary_expression" and node.named_children and node.named_children[-1].type in _CONTAINERS:
+        return node.named_children[-1]          # Go: &http.Client{...}
+    return node
+
+
+def _is_function(node: Node, spec: LanguageSpec) -> bool:
+    return node.type in spec.function_nodes or node.type in _FUNCTIONS
+
+
+def _place(node: Node, src: bytes) -> tuple[str, str, str]:
+    """(target, key, form) of what an assignment writes to."""
+    node = _unwrap(node)
+    if node.type in _NAMES:
+        return "", _short(node, src), "local"
+    text = one_line(src[node.start_byte:node.end_byte])
+    keyed = _KEYED.fullmatch(text) if text.endswith("]") else None
+    if keyed:
+        return keyed.group(1)[:_KEY_CAP], keyed.group(2).strip("\"'`").lstrip(":")[:_KEY_CAP], "assign"
+    if node.type in _MEMBERS and len(node.named_children) > 1:
+        last = node.named_children[-1]
+        owner = one_line(src[node.start_byte:last.start_byte]).rstrip(" .->?!:")
+        return owner[:_KEY_CAP], _short(last, src).lstrip(".?"), "assign"
+    return "", text[:_KEY_CAP], "assign"
+
+
+def _each(node: Node) -> list[Node]:
+    return list(node.named_children) if node.type in _LISTS and len(node.named_children) > 1 else [node]
+
+
+def _written(node: Node, src: bytes) -> Iterator[tuple[tuple[str, str, str], Node | None, str]]:
+    """((target, key, form), value, operator) for each place an assignment, update or declaration writes."""
+    if node.type in _UPDATE:
+        op = next((c.type for c in node.children if c.type in ("++", "--")), None)
+        if op and node.named_children:
+            yield _place(node.named_children[0], src), None, op
+        return
+    if node.type in _ASSIGN:
+        left, right = _field(node, "left", "target"), _field(node, "right", "result", "value")
+        sign = _field(node, "operator")
+        op = _short(sign, src) if sign is not None else next((c.type for c in node.children if not c.is_named and c.type.endswith("=")), "=")
+    else:
+        left, right, op = _field(node, "name", "left", "pattern", "declarator"), _field(node, "value", "right"), "="
+        kids = [c for c in node.named_children if c.type != "comment"]
+        if left is None:            # Kotlin
+            holder = next((c for c in kids if c.type == "variable_declaration"), None)
+            left = holder.named_children[0] if holder is not None and holder.named_children else None
+        if right is None and len(kids) > 1 and kids[-1].type not in _NOT_A_VALUE and kids[-1] != left:
+            right = kids[-1]        # Kotlin and C# do not name the value
+        if node.type == "init_declarator":
+            while left is not None and (inner := left.child_by_field_name("declarator")) is not None:
+                left = inner        # C: `char *name`, `int name[3]`
+    if left is None or right is None:
+        return
+    lefts, rights = _each(left), _each(right)
+    for i, part in enumerate(lefts):
+        yield _place(part, src), rights[i] if len(rights) == len(lefts) else right, "" if op in ("=", ":=") else op
+
+
+def _pairs(node: Node, src: bytes) -> Iterator[tuple[str, Node]]:
+    """(key, value) for each option the node writes."""
+    kind, kids = node.type, node.named_children
+    if kind in ("shorthand_property_identifier", "shorthand_field_initializer"):
+        yield _key(node, src), node
+    elif kind == "dictionary_literal":          # Swift: keys and values are siblings
+        keys = node.children_by_field_name("key")
+        yield from ((_key(k, src), v) for k, v in zip(keys, node.children_by_field_name("value")))
+    elif kind == "anonymous_object_creation_expression":
+        for i, c in enumerate(node.children):
+            if c.type == "=" and 0 < i < len(node.children) - 1:
+                yield _key(node.children[i - 1], src), node.children[i + 1]
+    elif kind == "infix_expression":            # Kotlin: "key" to value
+        if len(kids) == 3 and _short(kids[1], src) == "to":
+            yield _key(kids[0], src), kids[2]
+    elif kind in _ASSIGN:                       # C#: new Client { Timeout = 30 }
+        left, right = _field(node, "left"), _field(node, "right")
+        if left is not None and right is not None:
+            yield _key(left, src), right
+    elif kind in ("argument", "value_argument"):
+        name = node.child_by_field_name("name")
+        if name is None and not any(c.type == "=" for c in node.children):
+            return                              # a positional argument
+        if len(kids) > 1:
+            yield _key(name or kids[0], src), kids[-1]
+    else:
+        key, value = _field(node, "key", "name", "field", "designator"), node.child_by_field_name("value")
+        if key is None and value is None and len(kids) == 2:
+            key, value = kids
+        if key is not None and value is not None:
+            yield _key(key, src), value
+
+
+def _is_pair(node: Node) -> bool:
+    return node.type in _PAIR or (node.type in _ASSIGN and node.parent is not None and node.parent.type == "initializer_expression")
+
+
+def _owner(node: Node, spec: LanguageSpec, src: bytes, top: Node, call_parts: CallParts) -> tuple[str, list[str]]:
+    """What an option belongs to (the call or type it is passed to, or the name it is stored under) and the keys around it."""
+    around: list[str] = []
+    child, cur = node, node.parent
+    while cur is not None and cur != top:
+        if cur.type in spec.call_nodes:
+            parts = call_parts(cur, spec, src)
+            return (parts[0].removeprefix("new ")[:_KEY_CAP] if parts else ""), around
+        named = cur.child_by_field_name("type") or (cur.child_by_field_name("name") if cur.type == "struct_expression" else None)
+        if cur.type in _CONTAINERS and named is not None:
+            return _short(named, src), around
+        if _is_pair(cur):
+            around[:0] = [k for k, v in _pairs(cur, src) if v.start_byte <= child.start_byte and child.end_byte <= v.end_byte]
+        elif cur.type in _ASSIGN or cur.type in _DECLARE:
+            kind = cur.parent.child_by_field_name("type") if cur.type == "init_declarator" and cur.parent is not None else None
+            if kind is not None:
+                return _short(kind, src), around
+            for (target, key, _form), _value, _op in _written(cur, src):
+                return (f"{target}.{key}" if target else key), around
+            return "", around
+        elif _is_function(cur, spec):
+            break
+        child, cur = cur, cur.parent
+    return "", around
+
+
+def collect_settings(node: Node, spec: LanguageSpec, src: bytes, top: Node, call_parts: CallParts) -> list[Setting]:
+    line = node.start_point[0] + 1
+    out: list[Setting] = []
+
+    def add(target: str, key: str, value: Node, form: str, op: str = "") -> None:
+        if value.type in ("argument_list", "initializer_list") and node.type == "init_declarator":      # C++: `Type name(args)`
+            kind = _field(node.parent, "type") if node.parent is not None else None
+            made = _short(kind, src) if kind is not None else ""
+            raw, sha = text_and_sha(value, spec, src, VALUE_CAP, lambda t: redact_args(made, t))
+            text = redact_args(made, raw)
+            if value.type == "argument_list" and len(value.named_children) == 1:
+                text = text[1:-1].strip() if text.endswith(")") else text
+            out.append(Setting(line, target, key, text, form, sha))
+            return
+        text, sha = text_and_sha(value, spec, src, VALUE_CAP, lambda t: redact_value(key, t))
+        out.append(Setting(value.start_point[0] + 1 if form == "option" else line, target, key, f"{op} {text}" if op else text, form, sha))
+
+    if _is_pair(node):
+        pairs = list(_pairs(node, src))
+        if not pairs:
+            return out
+        target, around = _owner(node, spec, src, top, call_parts)
+        for key, value in pairs:
+            path = [*around, key]
+            inner = _unwrap(value)
+            nested = inner.type in _CONTAINERS and inner.named_children and inner.child_by_field_name("type") is None
+            if len(path) > _MAX_DEPTH or _is_function(inner, spec) or (nested and len(path) < _MAX_DEPTH):
+                continue
+            add(target, ".".join(path), value, "option")
+        return out
+    for (target, key, form), value, op in _written(node, src):
+        if value is None:
+            out.append(Setting(line, target, key, op, form))
+            continue
+        inner = _unwrap(value)
+        if _is_function(inner, spec) or (form == "local" and not op and (inner.type in spec.call_nodes or inner.type in _CONTAINERS)):
+            continue                # the call, its options and the function are recorded on their own
+        add(target, key, value, form, op)
+    return out

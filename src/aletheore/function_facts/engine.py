@@ -5,16 +5,19 @@ Functions nested inside a function get their own entry, and their calls are not 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from tree_sitter import Node, Parser
 
-from .model import Call, FieldAccess, FileFacts, FunctionFacts, Guard, Raise, Ret
+from .cut import digest, own_text, text_and_sha
+from .model import Call, FieldAccess, FileFacts, FunctionFacts, Guard, Raise, Ret, Setting
+from .redact import redact_args, redact_text
+from .settings import SETTING_NODES, collect_settings
 from .spec import LanguageSpec
 
 # Bump when what the extractors record changes: stored facts are keyed by file content, so without this an upgraded
 # scanner would keep serving the old facts for every file that did not change.
-EXTRACTOR_VERSION = "4"
+EXTRACTOR_VERSION = "5"
 
 # What a card shows by default; the store keeps four times as many so that a long function (a 700-line `main`) can still
 # surface the call or branch a question asks about: the card picks the lines that match the question when it must cut.
@@ -28,6 +31,7 @@ MAX_GUARDS = SHOW_GUARDS * 4
 MAX_RETURNS = SHOW_RETURNS * 4
 MAX_RAISES = SHOW_RAISES * 4
 MAX_FIELDS = SHOW_FIELDS * 4
+MAX_SETTINGS = 160
 TEXT_CAP = 160
 CONDITION_CAP = 160
 
@@ -79,6 +83,7 @@ class _Collector:
     returns: list[Ret] = field(default_factory=list)
     raises: list[Raise] = field(default_factory=list)
     fields: list[FieldAccess] = field(default_factory=list)
+    settings: list[Setting] = field(default_factory=list)
     written: set[int] = field(default_factory=set)       # ids of nodes already counted as field writes
     seen_fields: set[tuple[str, str]] = field(default_factory=set)
 
@@ -293,6 +298,8 @@ def _relevant(spec: LanguageSpec) -> frozenset[str] | None:
 
 def _visit(node: Node, spec: LanguageSpec, src: bytes, coll: _Collector) -> None:
     kind = node.type
+    if kind in SETTING_NODES and len(coll.settings) < MAX_SETTINGS * 8:
+        coll.settings += collect_settings(node, spec, src, coll.node, _call_parts)
     relevant = _relevant(spec)
     if relevant is not None and kind not in relevant:
         return
@@ -311,7 +318,7 @@ def _visit(node: Node, spec: LanguageSpec, src: bytes, coll: _Collector) -> None
         if (spec.response_stmt is not None or spec.exit_call is not None) and not inside_return:
             text = text_of(node, src, 400).rstrip("; ")
         if text is not None and spec.response_stmt is not None and spec.response_stmt.match(text):
-            coll.returns.append(Ret(line, text[:TEXT_CAP], status_of(spec, text)))
+            coll.returns.append(_ret(node, text, spec, src))
         elif text is not None and spec.exit_call is not None and spec.exit_call.match(text):
             coll.raises.append(Raise(line, text[:80], None, status_of(spec, text)))
 
@@ -319,7 +326,7 @@ def _visit(node: Node, spec: LanguageSpec, src: bytes, coll: _Collector) -> None
     if sk == "return":
         text = text_of(node, src, 400)
         body = text[len("return"):].strip() if text.startswith("return") else text
-        coll.returns.append(Ret(line, body[:TEXT_CAP], status_of(spec, text)))
+        coll.returns.append(replace(_ret(node, body, spec, src), status=status_of(spec, text)))
         return
     if sk == "raise":
         coll.raises.append(_raise_parts(node, spec, src))
@@ -328,12 +335,12 @@ def _visit(node: Node, spec: LanguageSpec, src: bytes, coll: _Collector) -> None
         parts = _call_parts(node, spec, src)
         if parts is not None:
             callee_text, end, args = parts
-            args_text = text_of(args, src, 120)
+            args_text, sha = text_and_sha(args, spec, src, 120, lambda t: redact_args(callee_text, t)) if args is not None else ("", "")
             if args_text.startswith("(") and args_text.endswith(")"):
                 args_text = args_text[1:-1]
             tail = _NAME_TAIL.search(callee_text)
             col = end[1] - len(tail.group()) if tail else end[1]
-            coll.calls.append(((end[0], end[1]), Call(end[0] + 1, callee_text, args_text, col=col, when=_enclosing_branch(node, spec, src, coll.node))))
+            coll.calls.append(((end[0], end[1]), Call(end[0] + 1, callee_text, args_text, col=col, when=_enclosing_branch(node, spec, src, coll.node), sha=sha)))
     elif kind in spec.assign_nodes:
         left = spec.assign_left(node) if spec.assign_left is not None else node.child_by_field_name("left")
         target = _field_target(left, spec, src) if left is not None else None
@@ -352,6 +359,14 @@ def _visit(node: Node, spec: LanguageSpec, src: bytes, coll: _Collector) -> None
         if target is not None and not _inner_of_longer_field(node, spec) and (target, "read") not in coll.seen_fields:
             coll.seen_fields.add((target, "read"))
             coll.fields.append(FieldAccess(line, target, "read"))
+
+
+def _ret(node: Node, text: str, spec: LanguageSpec, src: bytes) -> Ret:
+    """A return with its text cut to fit, and a hash of the whole when it was cut."""
+    status = status_of(spec, text)
+    if len(text) <= TEXT_CAP:
+        return Ret(node.start_point[0] + 1, text, status)
+    return Ret(node.start_point[0] + 1, redact_text(text)[:TEXT_CAP], status, digest(redact_text(own_text(node, spec, src))))
 
 
 def cap_condition(text: str) -> str:
@@ -398,7 +413,9 @@ def _guard_from_branch(node: Node, spec: LanguageSpec, src: bytes, coll: _Collec
         text = text_of(cond, src, 400)
         if cond.type in ("parenthesized_expression", "condition_clause") and text.startswith("(") and text.endswith(")"):
             text = text[1:-1].strip()
-    coll.guards.append(Guard(node.start_point[0] + 1, cap_condition(text), _action_text(action, src), action.start_point[0] + 1))
+    whole = f"{'' if isinstance(cond, str) else own_text(cond, spec, src)} -> {own_text(action, spec, src)}"
+    sha = digest(redact_text(whole)) if len(whole) > CONDITION_CAP else ""
+    coll.guards.append(Guard(node.start_point[0] + 1, cap_condition(text), _action_text(action, src), action.start_point[0] + 1, sha))
 
 
 def _action_text(action: Node, src: bytes) -> str:
@@ -475,7 +492,7 @@ def _tail_return(node: Node, spec: LanguageSpec, src: bytes) -> Ret | None:
     if last.type in ("let_declaration", "expression_statement", "return_expression") or last.type in spec.return_nodes:
         return None
     text = text_of(last, src, 400)
-    return Ret(last.start_point[0] + 1, text[:TEXT_CAP], status_of(spec, text))
+    return _ret(last, text, spec, src)
 
 
 def _build(path: str, c: _Collector, spec: LanguageSpec, src: bytes) -> FunctionFacts | None:
@@ -492,7 +509,7 @@ def _build(path: str, c: _Collector, spec: LanguageSpec, src: bytes) -> Function
     omitted = tuple(
         (kind, len(items) - cap)
         for kind, items, cap in (("calls", calls, MAX_CALLS), ("guards", c.guards, MAX_GUARDS), ("returns", returns, MAX_RETURNS),
-                                 ("raises", c.raises, MAX_RAISES), ("fields", c.fields, MAX_FIELDS))
+                                 ("raises", c.raises, MAX_RAISES), ("fields", c.fields, MAX_FIELDS), ("settings", c.settings, MAX_SETTINGS))
         if len(items) > cap
     )
     if omitted:
@@ -514,4 +531,5 @@ def _build(path: str, c: _Collector, spec: LanguageSpec, src: bytes) -> Function
         fields=tuple(c.fields[:MAX_FIELDS]),
         flags=tuple(flags),
         omitted=omitted,
+        settings=tuple(sorted(c.settings, key=lambda s: s.line)[:MAX_SETTINGS]),
     )

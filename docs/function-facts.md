@@ -46,6 +46,9 @@ follow_for_user  (app/api/routes/profiles.py:32-54)
 - **status**: a status code written as a number, or a named constant folded to its number (`HTTP_400_BAD_REQUEST`,
   `HttpStatus.NOT_FOUND`, `http.StatusNotFound`, `StatusCodes.Status409Conflict`, `StatusCode::NOT_FOUND`) when the
   constant is defined once in the repository or is a standard HTTP status name.
+- **settings** (in `--json` and the index, not on a card): what the code sets, whichever way it is written.
+  `client.timeout = 30`, `Client(timeout=30)` and `{timeout: 30}` all have the key `timeout` and the value `30`; nested
+  options are dotted up to three levels (`retry.max`). Plain local values are included, results of calls are not.
 - **types**: fields with type, default and constraints (annotations, attributes, struct tags, `Field(...)`), the base
   types, and fields that point at another type (`author: User (ManyToOne)`).
 
@@ -83,7 +86,7 @@ rule gets the one matching line, not a whole config file. It also lists the enum
 functions mention by name.
 
 Credential values are not kept. A string set to something named like a credential (`secret`, `db_password`, `API_TOKEN`),
-a password inside a URL, a bearer token, and any token shape the secrets check knows are stored and shown as `[redacted]`,
+a value handed to a credentials constructor (`new BasicAWSCredentials("...")`), a password inside a URL, a bearer token, and any token shape the secrets check knows are stored and shown as `[redacted]`,
 with the name and line kept. This goes by name and shape, so a credential with an unrelated name and no known shape can
 still appear.
 

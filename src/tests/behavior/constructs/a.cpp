@@ -5,7 +5,7 @@ class [[deprecated("M_CLASSDEC")]] A : public Base {
   std::string f(std::string x, std::string d = "M_PARAM") {
     client.timeout = "M_ASSIGN";
     auto local = "M_LOCAL";
-    Opts opts{"M_OBJ"};
+    Opts opts{.verify = "M_OBJ"};
     try { g(); } catch (const E &e) { log("M_CATCH"); }
     std::lock_guard<M> l(lock("M_BLOCK"));
     for (auto &i : items("M_LOOP")) { k(i); }

@@ -16,6 +16,7 @@ class Call:
     confidence: str = "unresolved"  # "resolved" | "inferred" | "unresolved" | "external"
     col: int = 0                    # 0-based column of the callee name, to match call-edge rows
     when: str = ""                  # the nearest enclosing branch the call sits in: `if x != null`, `else of if x != null`
+    sha: str = ""                   # hash of the whole (redacted) argument text, only when `args_text` was cut
 
 
 @dataclass(frozen=True)
@@ -24,6 +25,7 @@ class Guard:
     condition: str
     action: str
     action_line: int
+    sha: str = ""                   # as on Call, over the condition and the action
 
 
 @dataclass(frozen=True)
@@ -31,6 +33,7 @@ class Ret:
     line: int
     text: str
     status: str | None = None
+    sha: str = ""                   # as on Call
 
 
 @dataclass(frozen=True)
@@ -49,6 +52,17 @@ class FieldAccess:
 
 
 @dataclass(frozen=True)
+class Setting:
+    """Something the code sets: `client.timeout = 30`, `Client(timeout=30)`, `{timeout: 30}` or a plain local value."""
+    line: int
+    target: str        # what it is set on: "client", or the call or type an option goes to; "" for a local
+    key: str           # "timeout"; dotted for nested options: "retry.max"
+    value: str         # as written; "+= n" and "++" for an update
+    form: str          # "assign" | "option" | "local"
+    sha: str = ""      # as on Call
+
+
+@dataclass(frozen=True)
 class FunctionFacts:
     file: str
     qualified_name: str
@@ -64,6 +78,7 @@ class FunctionFacts:
     fields: tuple[FieldAccess, ...] = ()
     flags: tuple[str, ...] = ()
     omitted: tuple[tuple[str, int], ...] = ()   # (kind, how many were dropped by the per-function caps)
+    settings: tuple[Setting, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -124,6 +139,7 @@ def file_from_dict(d: dict) -> FileFacts:
             calls=tuple(Call(**c) for c in fd["calls"]), guards=tuple(Guard(**g) for g in fd["guards"]),
             returns=tuple(Ret(**r) for r in fd["returns"]), raises=tuple(Raise(**r) for r in fd["raises"]),
             fields=tuple(FieldAccess(**a) for a in fd["fields"]), flags=tuple(fd["flags"]), omitted=tuple((k, n) for k, n in fd.get("omitted", ())),
+            settings=tuple(Setting(**s) for s in fd.get("settings", ())),
         ))
     types = tuple(
         TypeFacts(

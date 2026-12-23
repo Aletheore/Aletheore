@@ -13,7 +13,7 @@ from dataclasses import fields, is_dataclass, replace
 
 from aletheore.secrets import SECRET_PATTERNS
 
-from .model import Call, FieldFacts, FileFacts
+from .model import Call, FieldFacts, FileFacts, Setting
 
 REDACTED = "[redacted]"
 
@@ -38,12 +38,18 @@ _DEFINED = re.compile(rf"""(?i)(?P<head>\#[ \t]*define[ \t]+(?P<name>\w{{0,60}}?
 _NUMBER_VALUE = re.compile(r"\d{6,}")
 _NAME = re.compile(rf"(?i){_WORD}$")
 _QUOTED_VALUE = re.compile(rf"(?s)[bfru&]{{0,2}}{_QUOTED}")
-_MAYBE = re.compile(rf"(?i){_WORD}|bearer|://")
+_MAYBE = re.compile(rf"(?i){_WORD}|creds|bearer|://")
 _URL_PASSWORD = re.compile(r"(://[^\s:/@\"']{0,80}:)([^\s@/\"'${<%][^\s@/\"']{0,200})(?=@)")
 _BEARER = re.compile(r"(?i)(\bbearer\s+)([a-z0-9._~+/-]{16,}=*)")
 _SHAPES = [(p, g) for name, p, g in SECRET_PATTERNS if name != "generic_credential_assignment"]
 _ANY_SHAPE = re.compile("|".join(f"(?:{p.pattern})" for p, _g in _SHAPES))
 _SETTER = re.compile(rf"(?i)\b(?:set|with)_?\w{{0,20}}?{_WORD}$")
+# What is handed to something that holds credentials: `new BasicAWSCredentials("id", "key")`, `creds::StaticProvider p("id", "key")`.
+# A lookup (`get_credentials("billing-db")`, `credentials.get("name")`) is handed a name, not a credential.
+_HOLDER_NAME = r"[\w.:]{0,80}?(?:creds|credentials?)[\w.:]{0,60}"
+_HOLDER = re.compile(rf"(?i){_HOLDER_NAME}")
+_HOLDER_CALL = re.compile(rf"(?i)(?<![\w.:])(?P<callee>{_HOLDER_NAME})(?P<open>(?:\s+\w{{1,60}})?\s*[({{]\s*)(?P<args>[bfru&]{{0,2}}[\"'`][^(){{}}]{{0,2000}})")
+_LOOKUP = re.compile(r"(?i)(?:^|[.:_])(?:get|load|find|fetch|read|list|delete|remove|has|check|validate|verify|log|print|is|from)(?![a-z])|(?:^|[.:])(?:get|load|find|fetch|read|list|delete|remove|has|check|validate|verify|is|from)[A-Z]")
 # `INVALID_TOKEN = "Token has expired"` and `RESET_PASSWORD = "/auth/reset"` name a message or a route, not a credential.
 _ABOUT = re.compile(r"(?i)invalid|incorrect|wrong|missing|expired|bad|error|err_|msg|message|forgot|reset|require|change|no_")
 _REFERENCE = re.compile(r"\$?\{[^}]*\}|<[^>]*>|%\(?\w*\)?s|\[redacted\]")
@@ -55,6 +61,8 @@ def _is_plain(name: str, value: str) -> bool:
     """Whether `value` is visibly not a credential although `name` reads like one."""
     if _REFERENCE.fullmatch(value) or not re.search(r"[^\W_]", value) or re.match(r"--?[a-z]", value):
         return True             # `${DB_PASSWORD}`; a parser's `token == "("` or `token == "--port"`
+    if value in ("include", "omit", "same-origin"):
+        return True             # the browser's `credentials` modes
     if value.count(" ") >= 4 and value[0].isupper():
         return True             # a sentence: `api_token: "Optional API token; by default ..."`
     letters = re.sub(r"[^a-z]", "", value.lower())
@@ -83,9 +91,21 @@ def _defined(match: re.Match) -> str:
     return match.group() if _is_plain(match.group("name"), value[1:-1]) else f'{match.group("head")}"{REDACTED}"'
 
 
+def _holds_credentials(callee: str) -> bool:
+    callee = callee.removeprefix("new ")
+    return _SETTER.search(callee) is not None or (_HOLDER.fullmatch(callee) is not None and _LOOKUP.search(callee) is None)
+
+
+def _hide_quoted(text: str) -> str:
+    return _QUOTED_VALUE.sub(lambda m: f"{m.group('q')}{REDACTED}{m.group('q')}", text)
+
+
 def redact_text(text: str) -> str:
     """`text` with each credential value in it replaced."""
+    if len(text) < 16 and text.isidentifier():
+        return text             # a bare name: most of what a fact holds
     if _MAYBE.search(text):
+        text = _HOLDER_CALL.sub(lambda m: m.group("callee") + m.group("open") + _hide_quoted(m.group("args")) if _holds_credentials(m.group("callee")) else m.group(), text)
         text = _NAMED.sub(_named, text)
         text = _NAMED_NUMBER.sub(rf"\1{REDACTED}", text)
         text = _DEFINED.sub(_defined, text)
@@ -107,6 +127,12 @@ def redact_value(name: str, value: str) -> str:
     return redact_text(value)
 
 
+def redact_args(callee: str, args: str) -> str:
+    """Call arguments with credentials replaced; every quoted value is one when the callee sets or holds
+    a credential (`set_password("x")`, `Credentials("x", "y")`)."""
+    return _hide_quoted(args) if _holds_credentials(callee) else redact_text(args)
+
+
 def _walk(item):
     if isinstance(item, str):
         return redact_text(item)
@@ -120,8 +146,10 @@ def _walk(item):
         old = getattr(item, f.name)
         if isinstance(item, FieldFacts) and f.name == "default" and old is not None:
             new = redact_value(item.name, old)
-        elif isinstance(item, Call) and f.name == "args_text" and _SETTER.search(item.callee_text):
-            new = _QUOTED_VALUE.sub(lambda m: f"{m.group('q')}{REDACTED}{m.group('q')}", old)
+        elif isinstance(item, Call) and f.name == "args_text":
+            new = redact_args(item.callee_text, old)
+        elif isinstance(item, Setting) and f.name == "value":
+            new = redact_value(item.key, old)
         else:
             new = _walk(old)
         if new is not old and new != old:

@@ -86,9 +86,9 @@
   {
     "language": "go",
     "kind": "service",
-    "name": "gotify/server",
-    "url": "https://github.com/gotify/server",
-    "commit": "7a747e80e8a82144920aa732bd947f799b39b17f"
+    "name": "go-shiori/shiori",
+    "url": "https://github.com/go-shiori/shiori",
+    "commit": "cc3fcc0d9c45a8620bad475c08a0aebc0831296c"
   },
   {
     "language": "go",
@@ -170,9 +170,9 @@
   {
     "language": "cpp",
     "kind": "service",
-    "name": "oatpp/example-crud",
-    "url": "https://github.com/oatpp/example-crud",
-    "commit": "325bc0720fd3079831f36989587bff6d6ee6541a"
+    "name": "Stiffstream/restinio",
+    "url": "https://github.com/Stiffstream/restinio",
+    "commit": "4dd29c63dcb3c962ac0402b7237f1388780c2266"
   },
   {
     "language": "cpp",

@@ -29,7 +29,7 @@ MARKERS = {
 }
 
 # Languages that write the construct as an ordinary call: the marker must then be in that call.
-AS_CALL = {(lang, "DEL") for lang in ("java", "kotlin", "csharp", "go", "rust", "ruby", "swift", "c", "cpp")} | {("ruby", "CLASSDEC")}
+AS_CALL = {(lang, "DEL") for lang in ("java", "kotlin", "csharp", "go", "rust", "ruby", "swift", "c", "cpp")} | {("ruby", "CLASSDEC"), ("java", "OBJ")}
 
 _NO_EXCEPTIONS = "no exceptions: errors are values"
 _ERRORS_ARE_THROWN = "errors are thrown, not returned"
@@ -55,9 +55,6 @@ ABSENT: dict[tuple[str, str], str] = {
 _GAPS: dict[str, str] = {
     "TOP": "python javascript typescript java kotlin csharp go rust php ruby swift cpp",
     "NESTED": "python javascript typescript java kotlin csharp go rust php ruby swift c cpp",
-    "ASSIGN": "python javascript typescript java kotlin csharp go rust php ruby swift c cpp",
-    "LOCAL": "python javascript typescript java kotlin csharp go rust php ruby swift c cpp",
-    "OBJ": "python javascript typescript java kotlin csharp go rust php ruby swift c cpp",
     "COND": "python javascript typescript java kotlin csharp go rust php ruby swift c cpp",
     "TERN": "python javascript typescript java kotlin csharp go rust php ruby swift c cpp",
     "WHILE": "python javascript typescript java kotlin csharp go rust php ruby swift c cpp",
