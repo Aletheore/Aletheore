@@ -715,6 +715,17 @@ def _route_endpoint_index(endpoints: list[dict]) -> dict[str, list[dict]]:
     return routes_by_file
 
 
+def _endpoint_matches_function(endpoint: dict, function: _Function) -> bool:
+    """Match route evidence to a handler without merging same-named methods."""
+    handler = endpoint.get("handler")
+    if not isinstance(handler, str):
+        return False
+    qualified_handler = endpoint.get("qualified_handler")
+    if isinstance(qualified_handler, str) and qualified_handler:
+        return function.name == qualified_handler or function.name.endswith("." + qualified_handler)
+    return re.split(r"[.#:\\\\]", handler)[-1] == re.split(r"[.#:\\\\]", function.name)[-1]
+
+
 def _route_parameter_names(function: _Function, endpoints: list[dict] | dict[str, list[dict]]) -> set[str]:
     """Return handler arguments named by matched route-template parameters."""
     names: set[str] = set()
@@ -722,17 +733,11 @@ def _route_parameter_names(function: _Function, endpoints: list[dict] | dict[str
     for endpoint in route_entries:
         if not isinstance(endpoint, dict) or endpoint.get("file") != function.path:
             continue
-        handler = endpoint.get("handler")
         route = endpoint.get("path")
-        if not isinstance(handler, str) or not isinstance(route, str):
-            continue
-        if re.split(r"[.#:\\\\]", handler)[-1] != re.split(r"[.#:\\\\]", function.name)[-1]:
+        if not isinstance(route, str) or not _endpoint_matches_function(endpoint, function):
             continue
         route_names = {next(group for group in match.groups() if group) for match in _ROUTE_PARAMETER.finditer(route)}
         names.update(route_names.intersection(function.parameters))
-        # Django and some adapters expose matched path values in kwargs.
-        if route_names and any(parameter in {"kwargs", "path_params", "pathParameters"} for parameter in function.parameters):
-            names.update({parameter for parameter in function.parameters if parameter in {"kwargs", "path_params", "pathParameters"}})
     return names
 
 
@@ -748,11 +753,8 @@ def _framework_parameter_sources(function: _Function, endpoints: list[dict] | di
     for endpoint in route_entries:
         if not isinstance(endpoint, dict) or endpoint.get("file") != function.path:
             continue
-        handler = endpoint.get("handler")
         framework = endpoint.get("framework")
-        if not isinstance(handler, str) or not isinstance(framework, str):
-            continue
-        if re.split(r"[.#:\\\\]", handler)[-1] != re.split(r"[.#:\\\\]", function.name)[-1]:
+        if not isinstance(framework, str) or not _endpoint_matches_function(endpoint, function):
             continue
         for parameter in parameters.named_children:
             parameter_name = next(
