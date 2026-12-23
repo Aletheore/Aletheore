@@ -133,6 +133,27 @@ def test_archive_slip_result_reports_that_it_ran(tmp_path):
     assert result["reason"] is None
 
 
+def test_native_archive_slip_scanner_matches_existing_four_language_corpus():
+    fixture_dir = Path(__file__).parent / "fixtures" / "semgrep" / "archive-path-traversal"
+
+    result = check_archive_slip(fixture_dir)
+
+    expected = {
+        ("go.go", 3),
+        ("go.go", 18),
+        ("java.java", 3),
+        ("javascript.js", 7),
+        ("javascript.js", 30),
+        ("python.py", 7),
+        ("python.py", 22),
+        ("typescript.ts", 6),
+    }
+    observed = {(item["path"], item["line"]) for item in result["findings"]}
+
+    assert observed == expected
+    assert result["tools_skipped"] == []
+
+
 def test_manual_javascript_archive_member_write_is_reported(tmp_path):
     (tmp_path / "extract.js").write_text('''
 for (const entry of archive.getEntries()) {
