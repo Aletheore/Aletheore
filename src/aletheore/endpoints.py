@@ -3472,7 +3472,7 @@ def _spring_join(prefix: str | None, path: str | None) -> str:
 
 _SPRING_ROUTE_NAMES = tuple(name.encode() for name in (*_SPRING_VERB_ANNOTATIONS, "RequestMapping"))
 # Text each non-Spring Java extractor in map_api_endpoints is gated on; a file without any of it cannot reach them.
-_JAVA_FRAMEWORK_MARKERS = (b"ws.rs", b"io.micronaut", b"io.javalin", b"org.nutz.mvc", b"org.rapidoid")
+_JAVA_FRAMEWORK_MARKERS = (b"ws.rs", b"io.micronaut", b"io.javalin", b"org.nutz.mvc", b"org.rapidoid", b"WebServlet")
 
 
 def _java_may_hold_routes(source: bytes, rel_path: str) -> bool:
@@ -3546,6 +3546,50 @@ def _extract_spring_boot_routes(root: Node, source: bytes, rel_path: str) -> lis
                                 "note": note or ("RequestMapping method is not a RequestMethod constant" if method_unreadable else None),
                             }
                         )
+    return entries
+
+
+_SERVLET_METHODS = {"doGet": "GET", "doPost": "POST", "doPut": "PUT", "doDelete": "DELETE", "doPatch": "PATCH", "doHead": "HEAD", "doOptions": "OPTIONS"}
+
+
+def _extract_servlet_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
+    """Servlet mappings: class-level @WebServlet value/urlPatterns joined to doX handler methods."""
+    entries: list[dict] = []
+    for cls in _walk_tree(root):
+        if cls.type != "class_declaration":
+            continue
+        for ann in _spring_annotations(cls):
+            ann_name = ann.child_by_field_name("name")
+            if ann_name is None or source[ann_name.start_byte:ann_name.end_byte].decode(errors="replace").split(".")[-1] != "WebServlet":
+                continue
+            args = _spring_annotation_args(ann)
+            paths: list[str] | None = None
+            if args is not None:
+                positional = [child for child in args.named_children if child.type != "element_value_pair"]
+                pairs = {source[p.child_by_field_name("key").start_byte:p.child_by_field_name("key").end_byte].decode(errors="replace"):
+                         p.child_by_field_name("value") for p in args.named_children if p.type == "element_value_pair" and p.child_by_field_name("key") is not None}
+                raw_paths = pairs.get("urlPatterns", pairs.get("value"))
+                if raw_paths is not None:
+                    paths = _spring_literal_strings(raw_paths, source)
+                elif positional:
+                    paths = _spring_literal_strings(positional[0], source)
+            unresolved = paths is None
+            paths = paths or ["/"]
+            class_body = next((child for child in cls.named_children if child.type == "class_body"), None)
+            if class_body is None:
+                continue
+            for method_node in class_body.named_children:
+                if method_node.type != "method_declaration":
+                    continue
+                name_node = method_node.child_by_field_name("name")
+                handler = source[name_node.start_byte:name_node.end_byte].decode(errors="replace") if name_node is not None else "unknown"
+                method = _SERVLET_METHODS.get(handler)
+                if method is None:
+                    continue
+                for path in paths:
+                    entries.append({"method": method, "path": path, "framework": "servlet", "file": rel_path,
+                                    "line": ann.start_point[0] + 1, "handler": handler, "unresolved": unresolved,
+                                    "note": "@WebServlet path is not a string literal" if unresolved else None})
     return entries
 
 
@@ -6983,6 +7027,8 @@ def map_api_endpoints(
             tree = parsers["java"].parse(source)
             endpoints.extend(extract_with_rules(tree.root_node, source, rel_path, "java"))
             endpoints.extend(_extract_spring_boot_routes(tree.root_node, source, rel_path))
+            if b"WebServlet" in source:
+                endpoints.extend(_extract_servlet_routes(tree.root_node, source, rel_path))
             if b"ws.rs" in source:
                 endpoints.extend(
                     _extract_jaxrs_routes(tree.root_node, source, rel_path, jaxrs_application_path, jaxrs_ambiguous_application_path, jaxrs_constants)
