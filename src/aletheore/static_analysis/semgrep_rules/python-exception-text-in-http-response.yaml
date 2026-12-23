@@ -18,4 +18,8 @@ rules:
           - pattern: jsonify(error=$DATA, ...)
           - pattern: jsonify(..., $DATA, ...)
           - pattern: JsonResponse($DATA, ...)
+          - pattern: JSONResponse($DATA, ...)
+          - pattern: PlainTextResponse($DATA, ...)
+          - pattern: make_response($DATA, ...)
+          - pattern: Response($DATA, ...)
           - pattern: HTTPException(..., detail=$DATA, ...)

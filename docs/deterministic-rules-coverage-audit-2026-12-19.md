@@ -5487,3 +5487,13 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   ordinary `InputStream`; Semgrep 1.177.0 reports only the archive-stream case.
   Full catalog verification follows before this change is pushed. The rule
   remains a LOW-confidence naming-based review hint.
+
+### Cover Python framework response constructors for exception leaks (2026-12-23)
+
+- The CWE-209 Python taint rule now treats FastAPI/Starlette
+  `PlainTextResponse` and `JSONResponse`, Flask `make_response`, and generic
+  `Response` calls as HTTP sinks alongside existing Flask and Django forms.
+- Added exception-derived positive fixtures for each response family and a
+  fixed-message `PlainTextResponse` control. Full deterministic catalog
+  verification is running; the rule remains a LOW-confidence hint because
+  framework and response-wrapper coverage is not exhaustive.
