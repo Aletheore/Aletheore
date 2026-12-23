@@ -77,7 +77,7 @@ def test_does_not_report_short_common_bodies_or_single_occurrences(tmp_path):
     assert find_duplicate_code_blocks(tmp_path)["findings"] == []
 
 
-def test_duplicate_code_scan_reads_sources_beyond_previous_two_megabyte_cap(tmp_path):
+def test_duplicate_code_scan_maps_sources_beyond_previous_two_megabyte_cap(tmp_path, monkeypatch):
     body = (
         "def copy_a(value):\n"
         "    result = value\n"
@@ -93,6 +93,11 @@ def test_duplicate_code_scan_reads_sources_beyond_previous_two_megabyte_cap(tmp_
     right.write_text(padding + body.replace("copy_a", "copy_b"), encoding="utf-8")
     assert left.stat().st_size > 2 * 1024 * 1024
     assert right.stat().st_size > 2 * 1024 * 1024
+
+    def reject_whole_file_read(_path):
+        raise AssertionError("duplicate scanner must parse mapped source, not copy the whole file")
+
+    monkeypatch.setattr(type(left), "read_bytes", reject_whole_file_read)
 
     result = find_duplicate_code_blocks(tmp_path)
 
