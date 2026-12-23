@@ -3,6 +3,7 @@
   "@type": "SoftwareApplication",
   "name": "Aletheore",
   "url": "https://www.aletheore.com/",
+  "sameAs": ["https://github.com/Aletheore/Aletheore", "https://pypi.org/project/aletheore/"],
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "macOS, Linux, Windows",
   "description": "Evidence-grounded repository audits: a free deterministic CLI scanner plus a hosted GitHub App with automated PR reviews, dead code detection, live endpoint health monitoring, AIRview (an AI-generated architecture map), and Slack/Teams alerts.",
