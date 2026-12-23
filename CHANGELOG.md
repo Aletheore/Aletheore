@@ -8,6 +8,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 - Fixed: Terraform reference scanning stops reopening and reparsing later files once the edge budget is exceeded, and reports the truncation in its result.
 - Improved: Non-git code location searches scan each source file once for all query identifiers, while retaining streamed reads and the deadline budget.
 - Added: Aletheore's native Python and JavaScript/TypeScript archive-extraction checks find manually written ZIP/TAR member paths that reach writes without resolved-root containment, and leave standard safe extraction APIs and resolved-root controls quiet.
+- Added: Aletheore's native archive-bomb scan checks Python, JavaScript/TypeScript, Go, and Java for unbounded decompression output and whole-archive extraction, with explicit bounded-output controls.
 - Improved: Native archive-slip checks now also cover Go ZIP member paths joined to extraction roots and written through filesystem APIs, with `filepath.Rel` traversal rejection controls.
 - Improved: Native archive-slip checks now cover Java ZIP member paths written through filesystem APIs, with canonical-path rejection controls.
 - Improved: Go archive-slip analysis recognizes the platform-specific `filepath.Rel` parent-prefix rejection idiom using `os.PathSeparator`.
