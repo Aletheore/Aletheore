@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast as python_ast
 import re
 from pathlib import Path
 
@@ -30,7 +31,7 @@ from aletheore.static_analysis.graph_taint_flow import (
     Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_flows, fx_steps, make_base_of, make_path_of, use_fx, type_name, constructor_suffix, pick_constructor,
 )
 from aletheore.static_analysis.graph_taint_models import (
-    is_framework_handler_parameter_source, is_html_sanitizer, is_ldap_filter_sanitizer,
+    is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer, is_ldap_filter_sanitizer,
     is_numeric_sanitizer, is_path_sanitizer, request_source_text,
 )
 from aletheore.static_analysis.java_constant_branch import finding_uses_only_proven_dead_java_input
@@ -47,6 +48,7 @@ _JAVA_NOSQL_QUERY_METHODS = {
     "updatemulti", "replaceone", "upsert", "remove", "deleteone", "deletemany", "aggregate",
     "findandmodify", "findandremove", "findoneandupdate", "findoneandreplace", "findoneanddelete",
 }
+_JAVA_LOG_METHODS = {"trace", "debug", "info", "warn", "warning", "error", "severe", "fine", "finer", "finest", "config", "log", "logp"}
 
 
 def _walk_java_scope(node):
@@ -154,6 +156,55 @@ def _java_is_html_sanitized(node, source: bytes) -> bool:
 def _java_arguments(node, source: bytes) -> list:
     arguments = node.child_by_field_name("arguments")
     return list(arguments.named_children) if arguments is not None else []
+
+
+def _java_header_log_sanitized(node, source: bytes) -> bool:
+    controls: set[str] = set()
+    current = node
+    while current.type == "method_invocation":
+        owner = current.child_by_field_name("object")
+        args = _java_arguments(current, source)
+        if owner is None or _java_call_name(current, source).casefold() not in {"replace", "replaceall"} or len(args) != 2:
+            return False
+        if not is_header_log_sanitizer("java", _java_call_name(current, source)):
+            return False
+        try:
+            control = python_ast.literal_eval(_text(source, args[0]))
+            replacement = python_ast.literal_eval(_text(source, args[1]))
+        except (RecursionError, SyntaxError, ValueError):
+            return False
+        if control not in {"\\r", "\\n", "\r", "\n", "[\\r\\n]"} or not isinstance(replacement, str):
+            return False
+        if any(character in replacement for character in ("\\r", "\\n", "\r", "\n")):
+            return False
+        controls.add(control)
+        current = owner
+    return controls in ({"\\r", "\\n"}, {"\r", "\n"}, {"[\\r\\n]"})
+
+
+def _java_header_log_sink(function: _Function, call, tainted: set[str]) -> str | None:
+    qualified = _text(function.source, call.child_by_field_name("object"))
+    method = _java_call_name(call, function.source).casefold()
+    args = _java_arguments(call, function.source)
+    receiver = qualified.casefold()
+    is_logger = bool(re.search(r"(?:^|\.)(?:logger|logging|log)$", receiver)) or receiver.endswith("java.util.logging.logger")
+    if method in _JAVA_LOG_METHODS and is_logger and args:
+        offset = 3 if method == "logp" and len(args) > 3 else 1 if method == "log" and len(args) > 1 else 0
+        values = args[offset:]
+        return "log" if any(
+            not _java_header_log_sanitized(value, function.source)
+            and (_java_is_source(value, function.source) or _contains_identifier(value, function.source, tainted))
+            for value in values
+        ) else None
+    if method not in {"setheader", "addheader", "set", "add"} or len(args) < 2:
+        return None
+    if not (receiver.endswith(".headers") or receiver.endswith("response") or receiver.endswith("httpservletresponse")):
+        return None
+    value = args[-1]
+    return "header" if (
+        not _java_header_log_sanitized(value, function.source)
+        and (_java_is_source(value, function.source) or _contains_identifier(value, function.source, tainted))
+    ) else None
 
 
 def _java_call_name(node, source: bytes) -> str:
@@ -1255,7 +1306,8 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         path_flow = _java_path_traversal_sink(current, sink, path_names)
                     with use_fx(fx["html"]):
                         xss_flow = _java_is_xss_sink(current, sink, html_names)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow and not jndi_flow and not ldap_flow and not nosql_flow:
+                    header_log_flow = _java_header_log_sink(current, sink, names)
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow and not jndi_flow and not ldap_flow and not nosql_flow and not header_log_flow:
                         continue
                     line = sink.start_point[0] + 1
                     # The local proof is sink-generic: it traces the value at
@@ -1276,6 +1328,7 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         flow_prefix + "jndi-injection" if jndi_flow else
                         flow_prefix + "ldap-injection" if ldap_flow else
                         flow_prefix + "nosql-injection" if nosql_flow else
+                        flow_prefix + "header-log-injection" if header_log_flow else
                         flow_prefix + "sql-injection"
                     )
                     identity = (current.path, line, root.path, source_line, rule_id)
@@ -1296,9 +1349,10 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                             if jndi_flow else "Request input may reach an LDAP search filter through Aletheore's resolved route call graph"
                             if ldap_flow else "Request input may reach a request-controlled MongoDB document query through Aletheore's resolved route call graph"
                             if nosql_flow else "Request input may reach dynamic SQL through Aletheore's resolved route call graph"
+                            if not header_log_flow else "Request input may reach an HTTP response header or log message through Aletheore's resolved route call graph"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-90" if jndi_flow or ldap_flow else "CWE-943" if nosql_flow else "CWE-89"],
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-90" if jndi_flow or ldap_flow else "CWE-943" if nosql_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "message": (
@@ -1312,6 +1366,7 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                             if jndi_flow else "Request-derived Java input reaches an LDAP search filter through Aletheore's resolved route call graph; escape assertion values and keep filter structure server-controlled."
                             if ldap_flow else "Request-derived Java input is parsed into a MongoDB query document and reaches a database operation through Aletheore's resolved route call graph; build the filter with server-owned operators and validated scalar fields."
                             if nosql_flow else "Request-derived Java input reaches dynamic SQL through Aletheore's resolved route call graph; bind values as parameters."
+                            if not header_log_flow else "Request-derived Java input reaches an HTTP response header or log message through Aletheore's resolved route call graph; remove both carriage returns and line feeds before emitting it."
                         ),
                         "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
                     })
@@ -1335,3 +1390,4 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
             skipped.append({"reason": f"Java graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
             break
     return findings, skipped
+

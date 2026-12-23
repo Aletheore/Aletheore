@@ -978,3 +978,4 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
             skipped.append({"reason": f"Ruby graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
             break
     return findings, skipped
+

@@ -1184,3 +1184,4 @@ def test_default_scanners_stay_sequential_when_parallelism_is_disabled(tmp_path,
     _patch_optional_scanners(monkeypatch)
     static_analysis_module.check_static_analysis(tmp_path)
     assert max(peak) == 1
+

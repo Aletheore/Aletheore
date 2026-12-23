@@ -197,3 +197,4 @@ def is_structured_json_source(language: str, text: str) -> bool:
         re.fullmatch(pattern, text, re.IGNORECASE)
         for pattern in models.get("structured-json-sources", [])
     )
+

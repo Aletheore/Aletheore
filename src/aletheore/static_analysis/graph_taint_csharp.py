@@ -1074,3 +1074,4 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
             skipped.append({"reason": f"C# graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
             break
     return findings, skipped
+

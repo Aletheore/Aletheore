@@ -1283,6 +1283,7 @@ runtime_models:
     path-sanitizers: [getFileName]
     html-sanitizers: [Encode.forHtml, HtmlUtils.htmlEscape, org.apache.commons.lang.StringEscapeUtils.escapeHtml, StringEscapeUtils.escapeHtml4, ESAPI.encoder().encodeForHTML]
     ldap-filter-sanitizers: [LdapEncoder.filterEncode, org.springframework.ldap.support.LdapEncoder.filterEncode]
+    header-log-sanitizers: [replace, replaceAll]
     sanitizer-receivers:
       parseInt: [Integer, java.lang.Integer]
       parseLong: [Long, java.lang.Long]
@@ -1357,3 +1358,4 @@ runtime_models:
     sql-output-sanitizers: [mysql_real_escape_string]
     path-sanitizers: [filename, basename]
     html-sanitizers: [xmlEncodeSpecialChars]
+

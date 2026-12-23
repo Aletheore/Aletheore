@@ -1029,6 +1029,75 @@ def test_javascript_graph_taint_follows_request_input_to_cross_file_dynamic_sql(
 
 
 @pytest.mark.parametrize(
+    ("sink", "expected"),
+    [
+        ("logger.warn(value)", True),
+        ("logger.log('info', value)", True),
+        ("console.error(value)", True),
+        ("console.log(value)", True),
+        ("logger.log(value, 'constant message')", False),
+        ("logger.render(value)", False),
+        ("response.setHeader('X-Name', value)", True),
+        ("response.headers.set('X-Name', value)", True),
+    ],
+)
+@pytest.mark.parametrize("sanitize,expect_flow", [(False, True), (True, False)])
+def test_javascript_native_graph_tracks_cross_file_header_log_flows(tmp_path, sink, expected, sanitize, expect_flow):
+    value = 'value.replaceAll("\\r", "").replaceAll("\\n", "")' if sanitize else "value"
+    sink = sink.replace("value", value)
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { write } = require("./db");\nfunction handler(req) { write(req.query.message); }\n',
+        f'function write(value) {{ {sink}; }}\nmodule.exports = {{ write }};\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/log", "framework": "express"}],
+    )
+
+    assert skipped == []
+    candidates = [
+        item for item in findings
+        if item["rule_id"] == "javascript-graph-cross-file-header-log-injection"
+    ]
+    assert bool(candidates) is (expected and expect_flow)
+    if expected and expect_flow:
+        assert candidates[0]["cwe"] == (["CWE-117"] if sink.startswith(("logger.", "console.")) else ["CWE-113"])
+        assert candidates[0]["flow_source"]["file"] == "app.js"
+        assert candidates[0]["flow_hops"]
+
+
+def test_javascript_native_header_log_flow_maps_to_cli_dataflow(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { write } = require("./db");\nfunction handler(req) { write(req.query.message); }\n',
+        'function write(value) { logger.warn(value); }\nmodule.exports = { write };\n',
+    )
+    modules, _module_graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules,
+        [{"file": "app.js", "handler": "handler", "path": "/log", "framework": "express"}],
+        repo, build_call_graph(repo, ["javascript"]),
+    )
+
+    finding, = [
+        item for item in evidence["findings"]
+        if item["rule_id"] == "javascript-graph-cross-file-header-log-injection"
+    ]
+    path, = [
+        item for item in evidence["dataflow_paths"]
+        if item["rule_id"] == "javascript-graph-cross-file-header-log-injection"
+    ]
+    assert finding["confidence"] == "MEDIUM"
+    assert path["category"] == "request-input-to-header-log-injection"
+    assert path["source"]["file"] == "app.js"
+    assert path["sink"]["file"] == "db.js"
+
+
+@pytest.mark.parametrize(
     ("framework", "request_name"),
     [("express", "req"), ("fastify", "request"), ("koa", "ctx"), ("hono", "c")],
 )
@@ -3254,6 +3323,52 @@ def test_java_native_graph_command_flow_is_mapped_to_cli_dataflow(tmp_path):
     assert evidence["dataflow_paths"][0]["category"] == "request-input-to-command-injection"
 
 
+@pytest.mark.parametrize("sink,expected_cwe", [
+    ('logger.info(value)', "CWE-117"),
+    ('response.setHeader("X-User", value)', "CWE-113"),
+])
+def test_java_native_cross_file_header_log_flow_is_mapped_to_cli_dataflow(tmp_path, sink, expected_cwe):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(String value) { Db.emit(value); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static Logger logger; static Response response; static void emit(String value) { '
+        + sink + '; } }\n', encoding="utf-8"
+    )
+    modules, _graph, _warnings = build_module_graph(tmp_path)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.java", "handler": "Controller.handler", "path": "/emit/{value}", "framework": "spring"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, tmp_path, build_call_graph(tmp_path, ["java"]))
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "java-graph-cross-file-header-log-injection"
+    assert finding["cwe"] == [expected_cwe]
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-header-log-injection"
+
+
+@pytest.mark.parametrize("sink", [
+    'logger.info(value.replace("\\r", "").replace("\\n", ""))',
+    'response.setHeader("X-User", value.replaceAll("[\\\\r\\\\n]", ""))',
+    'logger.log(Level.INFO, "fixed message")',
+])
+def test_java_native_header_log_flow_keeps_sanitized_or_untainted_calls_quiet(tmp_path, sink):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(String value) { Db.emit(value); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static Logger logger; static Response response; static void emit(String value) { '
+        + sink + '; } }\n', encoding="utf-8"
+    )
+    modules, _graph, _warnings = build_module_graph(tmp_path)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.java", "handler": "Controller.handler", "path": "/emit/{value}", "framework": "spring"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, tmp_path, build_call_graph(tmp_path, ["java"]))
+
+    assert evidence["findings"] == []
+
+
 def test_java_graph_taint_is_integrated_into_route_dataflow(tmp_path):
     (tmp_path / "Controller.java").write_text(
         'class Controller { void handler(String itemId) { Db.run(itemId); } }\n', encoding="utf-8"
@@ -4346,6 +4461,68 @@ def test_go_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     finding, = findings
     assert finding["rule_id"] == "go-graph-cross-file-sql-injection"
     assert finding["path"] == "db/db.go"
+
+
+@pytest.mark.parametrize(
+    ("sink", "expected", "sanitize"),
+    [
+        ('log.Printf("user=%s", value)', "log", False),
+        ('logger.Warn("user", value)', "log", False),
+        ('w.Header().Set("X-Name", value)', "header", False),
+        ('log.Print(strings.ReplaceAll(strings.ReplaceAll(value, "\\r", ""), "\\n", ""))', None, True),
+    ],
+)
+def test_go_graph_taint_follows_request_input_to_cross_file_header_or_logger(tmp_path, sink, expected, sanitize):
+    repo = _go_repo(
+        tmp_path,
+        'import ("net/http"; "example.test/app/db")\n'
+        'func Handler(w http.ResponseWriter, r *http.Request) { db.Write(w, r.URL.Query().Get("name")) }\n',
+        'import ("log"; "net/http"; "strings")\n'
+        f'func Write(w http.ResponseWriter, value string) {{ {sink}; }}\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/items"}],
+    )
+
+    assert skipped == []
+    candidates = [item for item in findings if item["rule_id"] == "go-graph-cross-file-header-log-injection"]
+    if expected is None:
+        assert candidates == []
+    else:
+        finding, = candidates
+        assert finding["cwe"] == (["CWE-117"] if expected == "log" else ["CWE-113"])
+        assert finding["flow_source"]["file"] == "api.go"
+        assert finding["flow_hops"]
+        if expected == "log":
+            modules, _module_graph, _warnings = build_module_graph(repo)
+            evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+            annotate_route_reachable_findings(
+                evidence, modules,
+                [{"file": "api.go", "handler": "Handler", "path": "/items"}],
+                repo, build_call_graph(repo, ["go"]),
+            )
+            path, = [item for item in evidence["dataflow_paths"] if item["rule_id"] == finding["rule_id"]]
+            assert path["category"] == "request-input-to-header-log-injection"
+
+
+def test_go_graph_taint_does_not_treat_slog_context_as_logged_content(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import ("example.test/app/db"; "github.com/labstack/echo/v4")\n'
+        'func Handler(ctx echo.Context) { db.Write(ctx) }\n',
+        'import ("github.com/labstack/echo/v4"; "log/slog")\n'
+        'func Write(ctx echo.Context) { slog.Log(ctx, slog.LevelInfo, "constant message") }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/items", "framework": "echo"}],
+    )
+
+    assert skipped == []
+    assert not any(item["rule_id"] == "go-graph-cross-file-header-log-injection" for item in findings)
 
 
 @pytest.mark.parametrize(
@@ -8763,3 +8940,4 @@ def test_c_cpp_graph_memory_use_after_free_is_mapped_into_cli_dataflow(tmp_path)
 
     assert evidence["findings"][0]["rule_id"] == "c-cpp-graph-use-after-free"
     assert evidence["dataflow_paths"][0]["category"] == "use-after-free"
+

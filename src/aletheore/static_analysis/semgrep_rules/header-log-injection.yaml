@@ -365,3 +365,4 @@ rules:
           - pattern: '$RESPONSE.setValue($VALUE, forHTTPHeaderField: $KEY)'
           - pattern: print($VALUE, ...)
           - pattern: NSLog($VALUE, ...)
+

@@ -134,6 +134,7 @@ Aletheore's native Python graph-taint pass now also follows request-derived
 values across resolved calls into recognized Python logger methods. It accepts
 only logging method names, treats a complete chained `replace` removing both
 CR and LF as a sanitizer, and keeps `logger.render` and the sanitized control
+quiet. Route-reachable findings receive the existing MEDIUM-confidence
 quiet. For `logger.log`, the level argument is excluded from sink values while
 positional and named message forms are covered. Route-reachable findings receive the existing MEDIUM-confidence
 promotion and are mapped to the CLI's
@@ -142,6 +143,13 @@ logger flows; native Python HTTP-header assignment coverage remains separate
 work. The positive, sanitizer, non-logger, route-promotion, and CLI-path tests
 are part of `test_graph_taint.py`.
 
+The native JavaScript/TypeScript pass also follows request input across
+resolved calls into recognized logger methods and response-header APIs,
+including Node response headers and Fetch `Headers` methods. A complete
+`replaceAll` chain that removes both CR and LF stays quiet; ordinary methods
+such as `logger.render` do not match. The category is exposed through the
+CLI's `request-input-to-header-log-injection` dataflow output. Positive,
+non-logger, sanitizer, and CLI-path controls exercise the cross-file flow.
 The native Go graph-taint pass follows mapped request input across resolved calls into standard and named logger methods and `http.ResponseWriter` header writes. It proves a complete chained `strings.ReplaceAll` that removes both CR and LF, excludes the request context and level fields from `slog.Log` content, and emits route-reachable paths under the same CLI header/log category. Positive, sanitizer, and context-as-metadata controls cover the behavior; this remains low-confidence until held-out precision review.
 
 The native C# graph-taint pass now follows mapped ASP.NET request parameters across resolved calls into common `ILogger` methods and `HttpResponse.Headers` writes. It ignores the level argument to `logger.Log`, proves complete literal `Replace` chains remove both CR and LF, and has positive plus safe controls for level-only and sanitized values. Route-reachable findings use the existing CLI header/log category; confidence remains LOW pending held-out precision review.
@@ -5809,3 +5817,4 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 - A live run of the updated rule on the same Sinatra cohort returned one candidate: `examples/chat.rb:31`, where request data is interpolated into an SSE `data:` line. The 15 other previous matches were removed. This is a retained candidate, not a confirmed vulnerability; no runtime exploit or sanitization proof was performed.
 - `tests/semgrep_rules/test_deterministic_rules.py` passes (**13 tests**).
 - The native Ruby graph follows route request input through resolved cross-file calls to response-header assignments and recognized logger methods, as well as `<<` writes inside `stream :keep_open` and `connections.each`. Positive/control tests verify `logger.render` and ordinary collection appends stay quiet. Whole-value `delete`, `gsub`, and `tr` CR/LF removal is recognized; a mixed expression with an additional unsanitized request value remains a candidate. The orchestrator integration test confirms a route-reachable candidate receives the existing MEDIUM-confidence promotion. **29 Ruby graph-taint tests pass.** These are still candidates, not proven exploits, and branch-sensitive sanitizer proof remains open. Native coverage for these sink classes in the other 12 languages remains open.
+

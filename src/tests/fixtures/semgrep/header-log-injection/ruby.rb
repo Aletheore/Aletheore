@@ -14,3 +14,4 @@ renderer.render(params[:view])
 logger.render(params[:view])
 # ok: header-log-injection-ruby-hint
 response.headers["X-Name"] = "safe"
+

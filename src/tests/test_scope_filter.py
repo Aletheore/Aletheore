@@ -77,3 +77,4 @@ def test_scope_result_rejects_an_unscopable_kind_with_a_clear_error():
 
     with pytest.raises(ValueError, match="cannot scope 'hotspots'"):
         scope_result("hotspots", {}, [], [], False)
+

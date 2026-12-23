@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ast as python_ast
 import re
+import ast as python_ast
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -1291,3 +1292,4 @@ def find_python_graph_sql_candidates(
             skips.append({"reason": f"Python graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
             break
     return findings, skips
+

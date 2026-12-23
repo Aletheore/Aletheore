@@ -197,3 +197,4 @@ def _recount_error_types(scoped: dict) -> list[dict]:
                 entry(_last(caught))["caught"] += 1
     ranked = sorted(summary.values(), key=lambda e: (-(e["raised"] + e["caught"]), e["name"]))
     return [e for e in ranked if e["raised"] or e["caught"] or e["defined_in"]]
+

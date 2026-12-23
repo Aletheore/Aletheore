@@ -277,7 +277,9 @@ def _js_header_log_sink(function: _Function, call, tainted: set[str]) -> str | N
             and (_js_is_source(value, function.source) or _contains_identifier(value, function.source, tainted))
             for value in values
         ) else None
-    header_receiver = receiver.endswith(".headers") or receiver in {"res", "response", "reply", "c", "ctx", "context"}
+    header_receiver = receiver.endswith(".headers") or receiver in {
+        "res", "response", "reply", "c", "ctx", "context",
+    }
     if method not in _JS_HEADER_METHODS or not args or not header_receiver:
         return None
     if method in {"setheader", "appendheader"} and not receiver.endswith(".headers") and receiver not in {"res", "response", "reply"}:
@@ -949,3 +951,4 @@ def find_javascript_graph_sql_candidates(
             skipped.append({"reason": f"JavaScript/TypeScript graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
             break
     return findings, skipped
+
