@@ -1725,6 +1725,12 @@ def test_parse_gradle_pins_covers_root_and_included_subprojects(tmp_path):
         ("settings.gradle", "include ':app',\n        ':core:data'\n"),
         ("settings.gradle", "include 'app'\ninclude \"core:data\"\nincludeBuild 'tools'\n"),
         ("settings.gradle.kts", 'include(":app", ":core:data")\n'),
+        ("settings.gradle", "include ':app', // main\n        ':core:data'\n"),
+        ("settings.gradle.kts", 'include(\n    ":app",\n    // data\n    ":core:data",\n)\n'),
+        ("settings.gradle", "include ':app' /* x */, ':core:data'\n"),
+        ("settings.gradle.kts", 'include(\n    // first\n    ":app", ":core:data")\n'),
+        ("settings.gradle", "// include ':tools'\n/* include ':tools'\n*/\ninclude ':app', ':core:data'\n"),
+        ("settings.gradle", "maven { url 'https://example.com' }; include ':app', ':core:data'\n"),
     ],
 )
 def test_parse_gradle_pins_reads_every_project_an_include_names(tmp_path, settings_name, settings):
