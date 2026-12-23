@@ -37,8 +37,6 @@ from aletheore import flask_blueprints as _fb
 from aletheore import express_mounts as _em
 from aletheore.safe_io import read_bytes_or_none
 
-_MAX_ENDPOINT_SOURCE_BYTES = 2 * 1024 * 1024
-
 _ROUTE_VERB_METHODS = {"get", "post", "put", "delete", "patch"}
 _DJANGO_ROUTE_FUNCS = {"path", "re_path", "url"}  # url() is the pre-2.0 spelling of re_path()
 _EXPRESS_ROUTE_METHODS = {"get", "post", "put", "delete", "del", "patch", "all"}
@@ -6579,7 +6577,7 @@ def map_api_endpoints(
     for path in source_paths:
         if path.suffix != ".py":
             continue
-        source = read_bytes_or_none(path, max_bytes=_MAX_ENDPOINT_SOURCE_BYTES)
+        source = read_bytes_or_none(path)
         if source is None:
             continue
         # This pass only gathers router mounts, router constructors, settings
@@ -6844,7 +6842,7 @@ def map_api_endpoints(
         suffix = path.suffix
 
         if suffix == ".py":
-            source = read_bytes_or_none(path, max_bytes=_MAX_ENDPOINT_SOURCE_BYTES)
+            source = read_bytes_or_none(path)
             if source is None:
                 continue
             tree = parsers["py"].parse(source)
@@ -6906,7 +6904,7 @@ def map_api_endpoints(
             if b"pyramid" in source:
                 endpoints.extend(_extract_pyramid_routes(tree.root_node, source, rel_path, pyramid_routes))
         elif suffix in (".js", ".jsx"):
-            source = read_bytes_or_none(path, max_bytes=_MAX_ENDPOINT_SOURCE_BYTES)
+            source = read_bytes_or_none(path)
             if source is None:
                 continue
             tree = parsers["js"].parse(source)
@@ -6917,7 +6915,7 @@ def map_api_endpoints(
             endpoints.extend(_extract_nuxt_routes(rel_path, source, repo_path, nuxt_project_cache))
             endpoints.extend(_extract_js_route_objects(tree.root_node, source, rel_path, hapi_repo))
         elif suffix == ".ts":
-            source = read_bytes_or_none(path, max_bytes=_MAX_ENDPOINT_SOURCE_BYTES)
+            source = read_bytes_or_none(path)
             if source is None:
                 continue
             tree = parsers["ts"].parse(source)
@@ -6930,7 +6928,7 @@ def map_api_endpoints(
             if b"@Controller" in source and b"routing-controllers" not in source:  # the routing-controllers rule reads those
                 endpoints.extend(_extract_nestjs_routes(tree.root_node, source, rel_path, nest_global_prefix))
         elif suffix == ".tsx":
-            source = read_bytes_or_none(path, max_bytes=_MAX_ENDPOINT_SOURCE_BYTES)
+            source = read_bytes_or_none(path)
             if source is None:
                 continue
             tree = parsers["tsx"].parse(source)
@@ -6944,7 +6942,7 @@ def map_api_endpoints(
                 continue
             endpoints.extend(_extract_nuxt_routes(rel_path, source, repo_path, nuxt_project_cache))
         elif suffix == ".go":
-            source = read_bytes_or_none(path, max_bytes=_MAX_ENDPOINT_SOURCE_BYTES)
+            source = read_bytes_or_none(path)
             if source is None:
                 continue
             tree = parsers["go"].parse(source)
@@ -6963,7 +6961,7 @@ def map_api_endpoints(
             if b"go-zero/rest" in source:
                 endpoints.extend(_extract_go_zero_routes(tree.root_node, source, rel_path))
         elif suffix == ".rs":
-            source = read_bytes_or_none(path, max_bytes=_MAX_ENDPOINT_SOURCE_BYTES)
+            source = read_bytes_or_none(path)
             if source is None:
                 continue
             tree = parsers["rs"].parse(source)
@@ -6977,7 +6975,7 @@ def map_api_endpoints(
             if b"warp::" in source:
                 endpoints.extend(_extract_warp_routes(source, rel_path))
         elif suffix == ".java":
-            source = read_bytes_or_none(path, max_bytes=_MAX_ENDPOINT_SOURCE_BYTES)
+            source = read_bytes_or_none(path)
             if source is None:
                 continue
             if not _java_may_hold_routes(source, rel_path):
@@ -6998,7 +6996,7 @@ def map_api_endpoints(
             if b"org.rapidoid" in source:
                 endpoints.extend(extract_rapidoid_routes(source.decode(errors="replace"), rel_path))
         elif suffix == ".swift":
-            source = read_bytes_or_none(path, max_bytes=_MAX_ENDPOINT_SOURCE_BYTES)
+            source = read_bytes_or_none(path)
             if source is None:
                 continue
             if b"import Alchemy" in source:
@@ -7009,7 +7007,7 @@ def map_api_endpoints(
             endpoints.extend(extract_with_rules(tree.root_node, source, rel_path, "swift"))
             endpoints.extend(_extract_vapor_routes(tree.root_node, source, rel_path))
         elif suffix == ".rb" and path.name == "routes.rb":
-            source = read_bytes_or_none(path, max_bytes=_MAX_ENDPOINT_SOURCE_BYTES)
+            source = read_bytes_or_none(path)
             if source is None:
                 continue
             tree = parsers["rb"].parse(source)
@@ -7030,7 +7028,7 @@ def map_api_endpoints(
             if b"sinatra" in source.lower():
                 endpoints.extend(_extract_sinatra_routes(tree.root_node, source, rel_path))
         elif suffix == ".php" and "routes" in Path(rel_path).parts:
-            source = read_bytes_or_none(path, max_bytes=_MAX_ENDPOINT_SOURCE_BYTES)
+            source = read_bytes_or_none(path)
             if source is None:
                 continue
             tree = parsers["php"].parse(source)
@@ -7067,7 +7065,7 @@ def map_api_endpoints(
             if path.name == "Routes.php" or b"CodeIgniter" in source:
                 endpoints.extend(_extract_codeigniter_routes(source, rel_path))
         elif suffix == ".cs":
-            source = read_bytes_or_none(path, max_bytes=_MAX_ENDPOINT_SOURCE_BYTES)
+            source = read_bytes_or_none(path)
             if source is None:
                 continue
             if b"ZKWeb" in source or b"RestRoute" in source or b"Simplify.Web" in source:
@@ -7185,7 +7183,7 @@ def map_api_endpoints(
             elif b"Plug.Router" in source:
                 endpoints.extend(_extract_plug_routes(source.decode(errors="replace"), rel_path))
         elif suffix == ".kt":
-            source = read_bytes_or_none(path, max_bytes=_MAX_ENDPOINT_SOURCE_BYTES)
+            source = read_bytes_or_none(path)
             if source is None:
                 continue
             tree = parsers["kt"].parse(source)

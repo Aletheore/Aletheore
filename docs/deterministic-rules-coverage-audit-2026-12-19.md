@@ -5301,3 +5301,13 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   manifests from being compared. Removed the read cap and added a regression
   for a manifest over 2 MB. The Shield dependency suite passed (**142
   passed**); Ruff and `git diff --check` passed.
+
+### Remove endpoint and TypeScript config source budgets (2026-12-23)
+
+- API route extraction skipped source files above 2 MB across 13 extraction
+  paths. Removed the shared source cap and added a late-route regression.
+- JS/TS graph resolution ignored tsconfig files above 2 MB, losing `paths`
+  aliases. Removed the config cap and added a >2 MB alias regression. The
+  endpoint suite passed (**159 passed**) and JS graph suites passed (**34
+  passed**). Ruff passed with the two pre-existing E731 findings excluded;
+  `git diff --check` passed.

@@ -168,6 +168,18 @@ def test_map_api_endpoints_labels_sanic_routes(tmp_path):
     }
 
 
+def test_map_api_endpoints_reads_route_after_former_source_limit(tmp_path):
+    (tmp_path / "app.py").write_text(
+        "# " + ("x" * (2 * 1024 * 1024)) + "\n"
+        '@app.get("/late")\ndef late_route(): ...\n',
+        encoding="utf-8",
+    )
+
+    entries = map_api_endpoints(tmp_path)["endpoints"]
+
+    assert any(item["path"] == "/late" and item["handler"] == "late_route" for item in entries)
+
+
 def test_map_api_endpoints_labels_quart_routes(tmp_path):
     (tmp_path / "app.py").write_text(
         'from quart import Quart\n'
