@@ -1257,6 +1257,43 @@ def test_parse_npm_pins_prefers_package_lock_resolved_versions(tmp_path):
     assert _parse_npm_pins(repo) == [("left-pad", "1.3.0", "npm")]
 
 
+def test_deno_lock_npm_packages_are_checked_and_jsr_gap_is_reported(tmp_path, monkeypatch):
+    import aletheore.vulnerabilities as vulnerabilities
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "deno.jsonc").write_text(
+        '{\n  // JSR is explicitly visible as partial coverage\n'
+        '  "imports": {"npm-lib": "npm:left-pad@^1", "scoped": "npm:@scope/pkg@^2", '
+        '"assert": "jsr:@std/assert@^1"},\n}\n'
+    )
+    (repo / "deno.lock").write_text(json.dumps({
+        "version": "5",
+        "specifiers": {
+            "npm:left-pad@^1": "npm:left-pad@1.3.0",
+            "npm:@scope/pkg@^2": "npm:@scope/pkg@2.0.1",
+        },
+        "npm": {
+            "left-pad@1.3.0": {"integrity": "sha512-test"},
+            "@scope/pkg@2.0.1": {"integrity": "sha512-test"},
+        },
+        "jsr": {"@std/assert@1.0.0": {"integrity": "sha512-test"}},
+    }))
+    captured = {}
+
+    def fake_query_batch(pins, timeout):
+        captured["pins"] = pins
+        return [{"vulns": []} for _ in pins]
+
+    monkeypatch.setattr(vulnerabilities, "_query_batch", fake_query_batch)
+    result = vulnerabilities.check_vulnerabilities(repo, cache_path=tmp_path / "cache.json")
+
+    assert captured["pins"] == [("left-pad", "1.3.0", "npm"), ("@scope/pkg", "2.0.1", "npm")]
+    assert result["checked"] is True
+    assert result["partial_advisory_coverage"] is True
+    assert "Deno JSR advisory coverage is unavailable" in result["note"]
+
+
 def test_parse_cargo_pins_falls_back_to_cargo_toml_when_no_lockfile(tmp_path):
     from aletheore.vulnerabilities import _parse_cargo_pins
 

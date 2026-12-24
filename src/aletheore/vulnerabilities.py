@@ -717,6 +717,53 @@ def _parse_bun_lock_pins(lock_path: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
+def _parse_deno_lock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+    """Query the npm-compatible package entries in Deno lockfiles through OSV npm."""
+    configs = [repo_path / name for name in ("deno.json", "deno.jsonc") if (repo_path / name).is_file()]
+    lock_paths: list[Path] = []
+    if configs:
+        from aletheore.scanner.js_resolve import _strip_jsonc
+
+        for config in configs:
+            try:
+                data = json.loads(_strip_jsonc(_read_manifest_text(config)))
+            except (ValueError, RecursionError, OSError):
+                continue
+            lock = data.get("lock", True) if isinstance(data, dict) else True
+            if lock is False:
+                continue
+            lock_name = "deno.lock"
+            if isinstance(lock, dict) and isinstance(lock.get("path"), str):
+                configured = Path(lock["path"])
+                if configured.is_absolute() or ".." in configured.parts or not configured.parts:
+                    continue
+                lock_name = configured.as_posix().removeprefix("./")
+            lock_paths.append(repo_path / lock_name)
+    else:
+        lock_paths.append(repo_path / "deno.lock")
+
+    pins: list[tuple[str, str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for lock_path in dict.fromkeys(lock_paths):
+        if not lock_path.is_file() or lock_path.is_symlink():
+            continue
+        try:
+            data = json.loads(_read_manifest_text(lock_path))
+        except (ValueError, RecursionError, OSError):
+            continue
+        packages = data.get("npm") if isinstance(data, dict) else None
+        if not isinstance(packages, dict):
+            continue
+        for package_spec in packages:
+            if not isinstance(package_spec, str):
+                continue
+            name, version = _split_npm_lock_spec(package_spec)
+            if name and _NPM_LOCK_VERSION_RE.fullmatch(version) and (name, version) not in seen:
+                seen.add((name, version))
+                pins.append((name, version, "npm"))
+    return pins
+
+
 def _walk_npm_v1_dependencies(tree) -> list[tuple[str, str, str]]:
     pins = _DependencyPins()
     if not isinstance(tree, dict):
@@ -1537,7 +1584,7 @@ def _parse_mix_lock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
 
 def _pin_parsers():
     return (
-        _parse_python_pins, _parse_npm_pins, _parse_go_pins, _parse_cargo_pins, _parse_maven_pins,
+        _parse_python_pins, _parse_npm_pins, _parse_deno_lock_pins, _parse_go_pins, _parse_cargo_pins, _parse_maven_pins,
         _parse_gemfile_lock_pins, _parse_composer_pins, _parse_nuget_pins, _parse_gradle_pins,
         _parse_swift_package_resolved_pins, _parse_mix_lock_pins, _parse_pubspec_lock_pins,
         _parse_podfile_lock_pins,
@@ -1566,9 +1613,7 @@ def _pin_info_fields(info: dict) -> dict:
     if info.get("partial_advisory_coverage"):
         fields["partial_advisory_coverage"] = True
         notes = [fields["note"]] if fields.get("note") else []
-        notes.append(
-            "CocoaPods advisory coverage is partial: only released versions of public GitHub-hosted source-control pods were queried; packages from Specs repositories need a source mapping and were not checked."
-        )
+        notes.extend(info.get("partial_advisory_reasons", []))
         fields["note"] = "; ".join(notes)
     return fields
 
@@ -1614,16 +1659,45 @@ def collect_pins(repo_path: Path) -> tuple[list[tuple[str, str, str]], dict[tupl
                 pins.append(pin)
             if rel_dir not in owners:
                 owners.append(rel_dir)
+    partial_reasons = []
+    if any("Podfile" in files or "Podfile.lock" in files for files in discovery["files"].values()):
+        partial_reasons.append(
+            "CocoaPods advisory coverage is partial: only released versions of public GitHub-hosted source-control pods were queried; packages from Specs repositories need a source mapping and were not checked."
+        )
+    deno_jsr_present = False
+    from aletheore.scanner.js_resolve import _strip_jsonc
+    for rel_dir, filenames in discovery["files"].items():
+        directory = repo_path if rel_dir == "." else repo_path / rel_dir
+        for config_name in ("deno.json", "deno.jsonc"):
+            if config_name not in filenames:
+                continue
+            try:
+                config = json.loads(_strip_jsonc(_read_manifest_text(directory / config_name)))
+            except (ValueError, RecursionError, OSError):
+                continue
+            if not isinstance(config, dict):
+                continue
+            entries = [config.get("imports")]
+            scopes = config.get("scopes")
+            if isinstance(scopes, dict):
+                entries.extend(scopes.values())
+            deno_jsr_present |= any(
+                isinstance(mapping, dict)
+                and any(isinstance(value, str) and value.strip().casefold().startswith("jsr:") for value in mapping.values())
+                for mapping in entries
+            )
+    if deno_jsr_present:
+        partial_reasons.append(
+            "Deno JSR advisory coverage is unavailable from OSV; npm packages in deno.lock were checked, but jsr: packages were not."
+        )
     info = {
         "manifest_dirs": list(discovery["dirs"]),
         "manifest_dirs_total": discovery["total"],
         "manifest_dirs_truncated": discovery["truncated"],
         "unreadable_manifest_dirs": unreadable,
         "dependency_tree_truncation_reasons": sorted(dependency_tree_truncation_reasons),
-        "partial_advisory_coverage": any(
-            "Podfile" in files or "Podfile.lock" in files
-            for files in discovery["files"].values()
-        ),
+        "partial_advisory_coverage": bool(partial_reasons),
+        "partial_advisory_reasons": partial_reasons,
     }
     return pins, manifests_by_pin, info
 
