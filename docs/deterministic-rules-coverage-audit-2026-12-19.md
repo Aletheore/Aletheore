@@ -6675,3 +6675,19 @@ module passed (**81 tests**), Ruff passed, and a focused replay of the three
 previously skipped files reduced visible partial-parse errors from **3 to 0**
 while retaining **8 findings**. This closes only those reproduced parser gaps;
 it does not establish complete parser coverage for all supported syntax.
+
+### Raise exact fixed-buffer taint candidates to the MEDIUM tier (2026-12-25)
+
+The native C/C++ graph previously left every tainted unsafe-copy path as a LOW
+hint, even when it resolved the write into a fixed-size local `char` array.
+Those findings now receive MEDIUM confidence when the exact destination
+capacity and an unbounded write API (`strcpy`, `strcat`, `sprintf`, or the
+corresponding supported operations) are known. The tier states the observed
+dangerous API plus variable input; it does not claim that the particular input
+exceeds the capacity. Resolved project-defined lookalikes and fixed-size
+`memcpy`/`memmove`/`bcopy` writes stay out of this promotion. The regression
+suite passed (**166 C/C++ graph cases**), and the CASTLE CWE-787 development
+slice still had **6/6 vulnerable cases detected and 0/4 safe cases alerted**:
+four HIGH findings, one MEDIUM finding, and one LOW ABI-dependent hint. The
+replay details and hashes are in the [CASTLE CWE-787 report](../benchmarks/deterministic-sast-corpora/CASTLE_CWE787_2026-12-21.md).
+This same-corpus result is not a held-out precision measurement.

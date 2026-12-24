@@ -2774,6 +2774,50 @@ def _c_visible_binding(function: dict, call, name: str, bindings: list[dict] | N
     return None
 
 
+def _tainted_write_to_fixed_char_array(function: dict, call) -> dict | None:
+    """Describe an unbounded write whose destination is a known local char array.
+
+    This is a stronger signal than a tainted call to a generally unsafe API:
+    the destination's finite capacity is established from the declaration.
+    It still does not prove that this particular input exceeds that capacity,
+    so callers should report it as a MEDIUM candidate, not a confirmed overflow.
+    """
+    name = _call_name(call, function["source"])
+    if call.start_byte in function.get("_resolved_callees", {}):
+        return None
+    destination_index = {"strcpy": 0, "strcat": 0, "sprintf": 0, "vsprintf": 0,
+                         "memcpy": 0, "memmove": 0, "bcopy": 1}.get(name)
+    called = call.child_by_field_name("function")
+    if called is not None and any(mark in _text(function["source"], called) for mark in (".", "->", "::")):
+        return None
+    args = _arguments(call)
+    if destination_index is None or len(args) <= destination_index:
+        return None
+    destination_node = args[destination_index]
+    if destination_node.type != "identifier":
+        return None
+    destination = _text(function["source"], destination_node).strip()
+    binding = _c_visible_binding(function, call, destination)
+    if (
+        binding is None or not binding.get("array")
+        or binding.get("element_type") != "char"
+        or not isinstance(binding.get("capacity"), int)
+    ):
+        return None
+    if name in {"memcpy", "memmove", "bcopy"}:
+        count_index = 2
+        if len(args) <= count_index:
+            return None
+        count = _constant_c_integer(_text(function["source"], args[count_index]))
+        if count is not None:
+            return None
+    return {
+        "write_api": name,
+        "destination": destination,
+        "capacity_bytes": binding["capacity"],
+    }
+
+
 def _constant_string_copy_overflows(function: dict, bindings: list[dict] | None = None) -> list[dict]:
     """Prove a literal strcpy/memcpy/memmove exceeds a local char array."""
     body = function["node"].child_by_field_name("body")
@@ -3827,6 +3871,10 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                         continue
                     seen.add(identity)
                     guard = guard_annotation("c_cpp", flow, root["fn"], hops, current["fn"], sink, set(tainted), rule_id)
+                    fixed_buffer = (
+                        _tainted_write_to_fixed_char_array(current, sink)
+                        if vulnerable and cwe == "CWE-120" else None
+                    )
                     findings.append({
                         "tool": "aletheore_graph", "rule_id": rule_id,
                         "rule_name": (
@@ -3858,6 +3906,21 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                         ),
                         "flow_source": {"file": flow_source_file, "line": source_line or root["line"]}, "flow_hops": list(hops),
                     })
+                    if fixed_buffer:
+                        findings[-1].update({
+                            "rule_name": "External input may be copied into a fixed C/C++ character buffer without a bound",
+                            "severity": "warning",
+                            "confidence": "MEDIUM",
+                            "hint": False,
+                            "evidence_type": "tainted_fixed_buffer_write_candidate",
+                            "message": (
+                                f"External input reaches `{fixed_buffer['write_api']}` writing into "
+                                f"`{fixed_buffer['destination']}`, a fixed {fixed_buffer['capacity_bytes']}-byte "
+                                "char array. The input length is not proven to exceed the capacity, but this "
+                                "unbounded write should be replaced with a capacity-aware operation."
+                            ),
+                            "buffer_candidate": fixed_buffer,
+                        })
                     findings[-1]["guard"] = guard
             for edge in outgoing.get((current["path"], current["name"]), ()):
                 target = unique.get((edge.callee_file, edge.callee))

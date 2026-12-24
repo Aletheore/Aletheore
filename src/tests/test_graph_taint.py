@@ -8869,6 +8869,13 @@ def test_c_graph_memory_taint_follows_argv_to_cross_file_strcpy(tmp_path):
     finding, = findings
     assert finding["cwe"] == ["CWE-120"]
     assert finding["path"] == "helper.c"
+    assert finding["confidence"] == "MEDIUM"
+    assert finding["severity"] == "warning"
+    assert finding["hint"] is False
+    assert finding["evidence_type"] == "tainted_fixed_buffer_write_candidate"
+    assert finding["buffer_candidate"] == {
+        "write_api": "strcpy", "destination": "out", "capacity_bytes": 8,
+    }
 
 
 def test_cpp_graph_memory_taint_follows_getenv_to_cross_file_sprintf(tmp_path):
@@ -8884,6 +8891,8 @@ def test_cpp_graph_memory_taint_follows_getenv_to_cross_file_sprintf(tmp_path):
     finding, = findings
     assert finding["path"] == "helper.cpp"
     assert finding["cwe"] == ["CWE-120"]
+    assert finding["confidence"] == "MEDIUM"
+    assert finding["buffer_candidate"]["capacity_bytes"] == 8
 
 
 def test_cpp_graph_taint_keeps_cross_file_filename_sanitizer_return_quiet(tmp_path):
