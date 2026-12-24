@@ -2012,14 +2012,36 @@ marked-line deterministic-rule fixture completed with 90 passing tests.
 ### Uncapped Semgrep repository deadline (2026-12-20)
 
 Semgrep's default 1 MB file target limit remains disabled (`--max-target-bytes
-0`). The outer repo-size-scaled deadline no longer stops at 30 minutes; it now
-continues scaling with file count. Per-rule deadlines and explicit timeout
-omissions remain active. Pytest's configured per-test deadline is already
-disabled (`timeout = 0`); a regression test verifies a 100,000-file estimate
-exceeds the former ceiling. The real-engine 1.1 MB source regression also has
-no outer subprocess timeout and redirects Semgrep's log, settings, and version
-cache into pytest's temporary directory. With the system CA bundle provided,
-that test passed in 105.04 seconds on this macOS environment.
+0`). The repo-level subprocess deadline is removed; per-rule deadlines and
+explicit timeout omissions remain active. Pytest's configured per-test
+deadline is disabled (`timeout = 0`). The real-engine 1.1 MB source regression
+also redirects Semgrep's log, settings, and version cache into pytest's
+temporary directory. With the system CA bundle provided, that test passed in
+105.04 seconds on this macOS environment.
+
+### Large-repository Semgrep completion (2026-12-24)
+
+The local 511-rule catalog was run directly against the 1,596-file Nuclei
+checkout. Semgrep 1.177.0 returned exit 0 after 584.9 seconds. Aletheore's
+former 60-second plus 0.1-seconds-per-file deadline was about 220 seconds on
+this repository and reported Semgrep as skipped, so the default outer process
+timeout is now removed. Per-rule timeout and visible omission reporting remain
+in force. This is runtime evidence only; finding precision still requires
+reviewing the returned JSON and a held-out cohort.
+
+The integrated local-catalog result contained 80 security-category findings:
+79 Semgrep and one Aletheore graph finding, with 51 LOW, 14 MEDIUM, and 15
+HIGH confidence. No two security findings shared a path and line in this
+sample. Manual source inspection found four weak-crypto matches on comments
+and two sensitive-log matches where the sensitive word appeared in a static
+message or in a Go DSN builder, not a log value. Those false-positive patterns
+now have negative controls and rule refinements in the working tree. The full
+marked-line Semgrep fixture test passed after those changes, including the
+placeholder-token control (**1 passed**, 47.46 seconds). The combined scanner
+and deterministic-rule suite then passed (**91 passed**, 520.17 seconds). An
+earlier combined run exposed an ineffective comment exclusion; the corrected
+rule structure passed both the focused and combined reruns. This is a
+development inspection of one repository, not a held-out precision estimate.
 
 ### Shared native C/C++ high-traffic taint models (2026-12-20)
 

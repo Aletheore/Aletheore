@@ -10,7 +10,6 @@ import pytest
 from aletheore.static_analysis.go_ssrf_filter import filter_go_ssrf_non_http_get_findings
 from aletheore.static_analysis.semgrep_scanner import (
     _CUSTOM_RULES_DIR,
-    _scaled_timeout,
     _filter_proven_python_path_containment_findings,
     _relative_path,
     check_semgrep,
@@ -23,11 +22,6 @@ def _mock_run(returncode: int, stdout: str = "", stderr: str = "") -> MagicMock:
     result.stdout = stdout
     result.stderr = stderr
     return result
-
-
-def test_semgrep_outer_timeout_scales_without_a_fixed_ceiling(tmp_path):
-    with patch("aletheore.static_analysis.semgrep_scanner.count_real_files", return_value=100_000):
-        assert _scaled_timeout(tmp_path) == 10_060
 
 
 def test_check_semgrep_reports_not_installed(tmp_path):
@@ -57,6 +51,7 @@ def test_java_command_rule_is_loaded_and_normalized(tmp_path):
         "path": "Commands.java", "line": 7, "message": "Review variable command", "category": "security", "hint": True,
     }
     command = run.call_args.args[0]
+    assert run.call_args.kwargs["timeout"] is None
     assert "--config" in command
     jobs_index = command.index("--jobs")
     assert command[jobs_index + 1] == str(min(4, os.cpu_count() or 1))
@@ -1122,7 +1117,7 @@ def test_semgrep_cache_rechecks_a_hit_changed_during_registry_scan(tmp_path):
     calls = []
 
     def run_payload(_binary, configs, targets, _repo_path, _timeout):
-        calls.append((configs, targets))
+        calls.append((configs, targets, _timeout))
         if configs == ["auto"]:
             source.write_text("VALUE = 2\n", encoding="utf-8")
             return {"results": [], "errors": [], "paths": {"scanned": []}}, None
@@ -1135,11 +1130,12 @@ def test_semgrep_cache_rechecks_a_hit_changed_during_registry_scan(tmp_path):
         "missing": [],
     }
     with patch("aletheore.static_analysis.semgrep_scanner._run_semgrep_payload", side_effect=run_payload):
-        payload, error = _run_incremental_semgrep("/usr/bin/semgrep", tmp_path, 5, plan)
+        payload, error = _run_incremental_semgrep("/usr/bin/semgrep", tmp_path, None, plan)
 
     assert error is None
     assert payload["results"] == [fresh]
     assert calls[1][1] == [str(source)]
+    assert calls[0][2] is None and calls[1][2] is None
 
 
 def test_relative_path_normalizes_to_forward_slashes_even_on_windows(tmp_path, monkeypatch):

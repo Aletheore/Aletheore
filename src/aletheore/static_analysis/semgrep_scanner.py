@@ -14,7 +14,7 @@ from pathlib import Path
 import yaml
 
 from aletheore.subprocess_utils import command_argv
-from aletheore.static_analysis._exclusions import count_real_files, excluded_dir_names, filter_findings
+from aletheore.static_analysis._exclusions import excluded_dir_names, filter_findings
 from aletheore.safe_io import read_bytes_or_none
 from aletheore.static_analysis.source_normalization import (
     mask_javascript_html_comment_dotall_regexes,
@@ -34,17 +34,10 @@ logger = logging.getLogger(__name__)
 _CUSTOM_RULES_DIR = Path(__file__).parent / "semgrep_rules"
 _TAINT_MODELS_PATH = Path(__file__).with_name("taint_models.yaml")
 
-# Real repository evidence shows the catalog's outer cost can be far above
-# its earlier 3.8ms/file estimate: a 2,843-file TypeScript monorepo took
-# 210s for a local-catalog pass (about 74ms/file), while Semgrep's remote
-# registry setup can take another 100s before returning. Keep the deadline
-# uncapped and leave room for both layers; rule/file timeouts remain the
-# visible bound on individual checks.
-SEMGREP_BASE_TIMEOUT_SECONDS = 60
-SEMGREP_PER_FILE_SECONDS = 0.1
-# The outer deadline scales with repository size without a fixed ceiling.
-# Per-rule Semgrep timeouts and visible omission reporting bound individual
-# rules while allowing large repositories the time their file count needs.
+# Real-repository runs can take much longer than a file-count estimate suggests:
+# a 1,596-file Go repository took 585s for the local catalog. Do not impose an
+# outer Semgrep deadline. Per-rule timeouts and visible omission reporting bound
+# individual checks while allowing the whole repository pass to finish.
 # Semgrep's detected-core default caused wall-clock contention between taint
 # fixpoints on a 4,397-file Django checkout: 8 fixpoint timeout events (2
 # surfaced as errors) at the default job count versus none with four workers,
@@ -86,11 +79,6 @@ _CATEGORY_TYPE_MAP = {
 _CATEGORY_COUNT_BUCKETS = {
     "security", "correctness", "supply-chain", "performance", "portability", "reliability",
 }
-
-
-def _scaled_timeout(repo_path: Path) -> int:
-    file_count = count_real_files(repo_path)
-    return int(SEMGREP_BASE_TIMEOUT_SECONDS + file_count * SEMGREP_PER_FILE_SECONDS)
 
 
 _SEMGREP_CACHE_KIND = "semgrep-custom-rules"
@@ -410,7 +398,7 @@ _TEST_HINT_EXTENSIONS = frozenset({
 
 
 def _run_test_directory_hint_scan(
-    binary: str, repo_path: Path, timeout: int
+    binary: str, repo_path: Path, timeout: int | None
 ) -> tuple[dict | None, str | None]:
     """Scan conventional test directories despite Semgrep's built-in exclusions.
 
@@ -724,7 +712,7 @@ def _include_fixpoint_timeouts_as_errors(payload: dict) -> None:
 
 
 def _run_semgrep_payload(
-    binary: str, configs: list[str], targets: list[str], repo_path: Path, timeout: int,
+    binary: str, configs: list[str], targets: list[str], repo_path: Path, timeout: int | None,
     project_root: Path | None = None,
 ) -> tuple[dict | None, str | None]:
     command = _semgrep_command(binary, configs, targets, repo_path, project_root)
@@ -763,7 +751,7 @@ def _retry_local_fixpoint_timeout_files(
     binary: str,
     custom_rules_config: Path,
     repo_path: Path,
-    timeout: int,
+    timeout: int | None,
     payload: dict,
     custom_rule_ids: set[str],
 ) -> dict:
@@ -932,7 +920,7 @@ def _semgrep_error_identity(error: dict, repo_path: Path) -> tuple | None:
 
 
 def _retry_normalized_javascript_partials(
-    binary: str, configs: list[str], repo_path: Path, timeout: int, payload: dict,
+    binary: str, configs: list[str], repo_path: Path, timeout: int | None, payload: dict,
 ) -> tuple[dict, str | None]:
     """Retry parser-skipped JavaScript/TypeScript after safe source normalization.
 
@@ -1087,11 +1075,11 @@ def _retry_normalized_javascript_partials(
     return result_payload, None
 
 
-def _run_incremental_semgrep(binary: str, repo_path: Path, timeout: int, plan: dict) -> tuple[dict | None, str | None]:
+def _run_incremental_semgrep(binary: str, repo_path: Path, timeout: int | None, plan: dict) -> tuple[dict | None, str | None]:
     """Run registry rules repository-wide and local rules only on changed files."""
     from aletheore.file_cache import _hash_one
 
-    deadline = time.monotonic() + timeout
+    deadline = time.monotonic() + timeout if timeout is not None else None
     registry_payload, error = _run_semgrep_payload(binary, ["auto"], [str(repo_path)], repo_path, timeout)
     if error:
         return None, error
@@ -1115,7 +1103,7 @@ def _run_incremental_semgrep(binary: str, repo_path: Path, timeout: int, plan: d
     local_payload = {"results": [], "errors": [], "paths": {"scanned": []}}
     local_targets = plan["missing"] + changed_hits
     if local_targets:
-        remaining = max(1, int(deadline - time.monotonic()))
+        remaining = max(1, int(deadline - time.monotonic())) if deadline is not None else None
         targets = [str(path) for path, _relative in local_targets]
         local_payload, error = _run_semgrep_payload(
             binary,
@@ -1154,9 +1142,6 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
     # shadow with its own same-named executable (Strix security review,
     # 2026-10-15).
     binary = os.path.abspath(binary)
-
-    if timeout is None:
-        timeout = _scaled_timeout(repo_path)
 
     has_custom_rules = any(_CUSTOM_RULES_DIR.glob("*.yaml"))
     if not has_custom_rules:
