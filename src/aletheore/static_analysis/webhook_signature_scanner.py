@@ -216,7 +216,7 @@ def check_route_auth_siblings(repo_path: Path, endpoints: list[dict]) -> dict:
             if masked is None:
                 masked = _code_only(text, language)
                 masked_sources[file_name] = masked
-            if _route_registration_has_auth(language, masked, endpoint.get("line")):
+            if _route_registration_has_auth(masked, text, endpoint.get("line"), endpoint.get("path")):
                 state = True
         key = (str(Path(file_name).parent), str(endpoint.get("framework") or ""))
         groups.setdefault(key, []).append((endpoint, state))
@@ -287,7 +287,9 @@ def _class_has_auth_signal(language: str, text: str, handler: object, source: by
     return bool(_AUTH_SIGNAL.search(_code_only(declaration, language)))
 
 
-def _route_registration_has_auth(language: str, masked_source: str, line: object) -> bool:
+def _route_registration_has_auth(
+    masked_source: str, source_text: str, line: object, route_path: object
+) -> bool:
     """Recognize auth middleware or dependencies attached to one route registration."""
     if not isinstance(line, int) or line < 1:
         return False
@@ -328,16 +330,37 @@ def _route_registration_has_auth(language: str, masked_source: str, line: object
     for use in use_pattern.finditer(masked_source, 0, offset):
         use_open = use.end() - 1
         use_depth = 0
+        arg_start = use_open + 1
+        starts = [arg_start]
+        ends = []
         for index in range(use_open, offset):
             if masked_source[index] == "(":
                 use_depth += 1
             elif masked_source[index] == ")":
                 use_depth -= 1
                 if use_depth == 0:
-                    first_argument = masked_source[use_open + 1:index].split(",", 1)[0]
-                    if _AUTH_SIGNAL.search(first_argument) or _AUTH_DEPENDENCY.search(first_argument):
-                        return True
+                    ends.append(index)
                     break
+            elif masked_source[index] == "," and use_depth == 1:
+                ends.append(index)
+                starts.append(index + 1)
+        if ends:
+            masked_args = [masked_source[start:end].strip() for start, end in zip(starts, ends, strict=False)]
+            raw_args = [source_text[start:end].strip() for start, end in zip(starts, ends, strict=False)]
+            path_match = re.fullmatch(r"(['\"])(.*?)\1", raw_args[0], re.DOTALL) if raw_args else None
+            if path_match:
+                prefix = path_match.group(2).rstrip("/") or "/"
+                normalized_route = route_path.rstrip("/") or "/" if isinstance(route_path, str) else ""
+                in_scope = bool(
+                    normalized_route == prefix
+                    or (prefix == "/" and normalized_route.startswith("/"))
+                    or normalized_route.startswith(prefix + "/")
+                )
+                candidates = masked_args[1:] if in_scope else []
+            else:
+                candidates = masked_args
+            if any(_AUTH_SIGNAL.search(arg) or _AUTH_DEPENDENCY.search(arg) for arg in candidates):
+                return True
     return False
 
 
