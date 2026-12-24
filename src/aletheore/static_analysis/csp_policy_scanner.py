@@ -70,7 +70,7 @@ def _source_policies(source: str) -> list[tuple[int, str]]:
     return found
 
 
-def _weak_directives(policy: str) -> list[str]:
+def _weak_directives(policy: str, *, allow_frame_ancestors: bool = True) -> list[str]:
     """Return script or framing directives whose sources are broadly unsafe."""
     directives: dict[str, list[str]] = {}
     for raw in policy.split(";"):
@@ -88,7 +88,10 @@ def _weak_directives(policy: str) -> list[str]:
     # replaces the policy for <script> elements.
     if "script-src" not in directives and "default-src" in directives:
         checked.append(("default-src", directives["default-src"]))
-    if "frame-ancestors" in directives:
+    # Browsers ignore frame-ancestors in a policy declared by an HTML meta
+    # element. Do not report that ineffective directive as an active weak
+    # framing policy.
+    if allow_frame_ancestors and "frame-ancestors" in directives:
         checked.append(("frame-ancestors", directives["frame-ancestors"]))
 
     weak: list[str] = []
@@ -159,7 +162,7 @@ def _analyze_policy_file(path: Path, relative: str) -> tuple[list[dict], str | N
         policies = _source_policies(decoded)
     findings: list[dict] = []
     for line, policy in policies:
-        directives = _weak_directives(policy)
+        directives = _weak_directives(policy, allow_frame_ancestors=suffix not in _HTML_SUFFIXES)
         identity = (relative, line, tuple(directives))
         if directives and identity not in seen:
             seen.add(identity)

@@ -6720,3 +6720,12 @@ an overridden `script-src` list does not. `data:` in `img-src` and
 nonce is present. Positive and safe controls include header extraction across
 Python, Java, TypeScript, and YAML. The CSP scanner suite passed (**6 tests**),
 Ruff passed, and `git diff --check` passed.
+
+### Avoid treating ignored meta CSP framing directives as active (2026-12-25)
+
+HTML meta-delivered CSP and response-header CSP now use the appropriate
+directive support set. `frame-ancestors` in a meta policy is ignored, so it no
+longer creates a weak-framing finding; a weak script source in the same meta
+policy still reports, and a response-header `frame-ancestors` finding remains
+active. The CSP scanner suite passed (**7 tests**), Ruff passed, and
+`git diff --check` passed.

@@ -30,6 +30,21 @@ def test_native_csp_parser_matches_html_policy_fixtures_without_safe_case_hits(t
     assert result["tools_skipped"] == []
 
 
+def test_meta_csp_ignores_unsupported_frame_ancestors_but_keeps_script_checks(tmp_path):
+    page = tmp_path / "page.html"
+    page.write_text(
+        '<meta http-equiv="Content-Security-Policy" content="frame-ancestors https:">\n'
+        '<meta http-equiv="Content-Security-Policy" content="frame-ancestors https:; script-src https:">\n',
+        encoding="utf-8",
+    )
+
+    result = check_csp_policies(tmp_path)
+
+    assert [(item["line"], item["weak_directives"]) for item in result["findings"]] == [
+        (2, ["script-src"]),
+    ]
+
+
 def test_native_csp_fixture_findings_are_marked_as_test_code(tmp_path):
     fixture = tmp_path / "tests" / "fixtures" / "unsafe.html"
     fixture.parent.mkdir(parents=True)
