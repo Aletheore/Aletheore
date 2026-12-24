@@ -326,6 +326,23 @@ def _route_registration_has_auth(
     if route is None:
         return False
     receiver = re.sub(r"\s+", "", route.group("receiver"))
+    if re.fullmatch(r"[A-Za-z_$][\w$]*", receiver):
+        router_pattern = re.compile(
+            rf"\b{re.escape(receiver)}\s*=\s*(?:[A-Za-z_]\w*\.)?APIRouter\s*\(",
+            re.IGNORECASE,
+        )
+        for constructor in router_pattern.finditer(masked_source, 0, offset):
+            constructor_open = constructor.end() - 1
+            constructor_depth = 0
+            for index in range(constructor_open, offset):
+                if masked_source[index] == "(":
+                    constructor_depth += 1
+                elif masked_source[index] == ")":
+                    constructor_depth -= 1
+                    if constructor_depth == 0:
+                        if _AUTH_DEPENDENCY.search(masked_source[constructor_open:index + 1]):
+                            return True
+                        break
     use_pattern = re.compile(rf"\b{re.escape(receiver)}\s*\.\s*use\s*\(", re.IGNORECASE)
     for use in use_pattern.finditer(masked_source, 0, offset):
         use_open = use.end() - 1

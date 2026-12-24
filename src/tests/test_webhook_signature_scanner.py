@@ -340,6 +340,28 @@ def test_route_auth_siblings_recognize_fastapi_route_dependencies(tmp_path):
     assert result["tools_skipped"] == []
 
 
+def test_route_auth_siblings_scope_fastapi_router_dependencies_by_instance(tmp_path):
+    path = "routes.py"
+    (tmp_path / path).write_text(
+        "secure_router = APIRouter(dependencies=[Depends(require_auth)])\n"
+        "public_router = APIRouter()\n"
+        "@secure_router.get('/private')\n"
+        "def private_route():\n    return {'ok': True}\n"
+        "@public_router.get('/public')\n"
+        "def public_route():\n    return {'ok': True}\n"
+    )
+
+    result = check_route_auth_siblings(tmp_path, [
+        {"method": "GET", "path": "/private", "file": path,
+         "framework": "fastapi", "handler": "private_route", "line": 3},
+        {"method": "GET", "path": "/public", "file": path,
+         "framework": "fastapi", "handler": "public_route", "line": 6},
+    ])
+
+    assert [(finding["path"], finding["line"]) for finding in result["findings"]] == [(path, 6)]
+    assert result["tools_skipped"] == []
+
+
 def test_route_auth_siblings_scope_router_use_middleware_to_matching_receiver(tmp_path):
     path = "routes.js"
     (tmp_path / path).write_text(
