@@ -534,10 +534,6 @@ def _shell_sink_unreachable_after_fixed_prefix_guard(function: dict, sink) -> bo
         return False
     source = function["source"]
     source_text = source.decode("utf-8", errors="replace")
-    sink_args = _arguments(sink)
-    if not sink_args or sink_args[0].type != "identifier":
-        return False
-    command_name = _text(source, sink_args[0])
     for loop in (item for item in _walk(function["node"]) if item.type == "for_statement" and item.end_byte < sink.start_byte):
         initializer = loop.child_by_field_name("initializer")
         condition = loop.child_by_field_name("condition")
@@ -549,11 +545,13 @@ def _shell_sink_unreachable_after_fixed_prefix_guard(function: dict, sink) -> bo
         if init_match is None:
             continue
         index = init_match.group(1)
-        if re.fullmatch(
-            rf"\s*{re.escape(index)}\s*<\s*strlen\s*\(\s*{re.escape(command_name)}\s*\)\s*",
+        condition_match = re.fullmatch(
+            rf"\s*{re.escape(index)}\s*<\s*strlen\s*\(\s*([A-Za-z_]\w*)\s*\)\s*",
             _text(source, condition),
-        ) is None or re.fullmatch(rf"\s*{re.escape(index)}\s*\+\+\s*", _text(source, update)) is None:
+        )
+        if condition_match is None or re.fullmatch(rf"\s*{re.escape(index)}\s*\+\+\s*", _text(source, update)) is None:
             continue
+        scanned_name = condition_match.group(1)
         statements = body.named_children if body.type == "compound_statement" else [body]
         if len(statements) != 1 or statements[0].type != "if_statement":
             continue
@@ -562,41 +560,63 @@ def _shell_sink_unreachable_after_fixed_prefix_guard(function: dict, sink) -> bo
         consequence = check.child_by_field_name("consequence")
         if check_condition is None or consequence is None or check.child_by_field_name("alternative") is not None:
             continue
-        character = rf"{re.escape(command_name)}\s*\[\s*{re.escape(index)}\s*\]"
+        character = rf"{re.escape(scanned_name)}\s*\[\s*{re.escape(index)}\s*\]"
         check_text = _text(source, check_condition).strip()
         while check_text.startswith("(") and check_text.endswith(")"):
             check_text = check_text[1:-1].strip()
-        if re.fullmatch(
-            rf"\s*!\s*isalpha\s*\(\s*{character}\s*\)\s*&&\s*{character}\s*!=\s*'\.'\s*",
-            check_text,
-        ) is None:
+        guard_pattern = rf"\s*!\s*isalpha\s*\(\s*{character}\s*\)\s*&&\s*(?:!\s*isdigit\s*\(\s*{character}\s*\)\s*&&\s*)?{character}\s*!=\s*'\.'\s*"
+        if re.fullmatch(guard_pattern, check_text) is None:
             continue
         if not any(item.type == "return_statement" for item in (consequence.named_children if consequence.type == "compound_statement" else [consequence])):
             continue
-        prefix_copy = next((
-            call for call in function["calls"]
-            if call.start_byte < loop.start_byte and _call_name(call, source) == "strcpy"
-            and len(_arguments(call)) == 2 and _text(source, _arguments(call)[0]).strip() == command_name
-        ), None)
-        if prefix_copy is None:
-            continue
-        prefix_name = _text(source, _arguments(prefix_copy)[1]).strip()
-        declaration = re.search(
-            rf"const\s+char\s+{re.escape(prefix_name)}\s*\[[^]]+\]\s*=\s*(\"[^\"\n]*\")\s*;",
-            source_text,
-        )
-        if declaration is None:
-            continue
-        try:
-            prefix = ast.literal_eval(declaration.group(1))
-        except (SyntaxError, ValueError):
-            continue
+        def constant_text(name: str) -> str | None:
+            match = re.search(
+                rf"const\s+char\s+{re.escape(name)}\s*(?:\[[^]]*\])?\s*=\s*(\"[^\"\n]*\")\s*;",
+                source_text,
+            )
+            if match is None:
+                return None
+            try:
+                value = ast.literal_eval(match.group(1))
+            except (SyntaxError, ValueError):
+                return None
+            return value if isinstance(value, str) else None
+
+        prefix = None
+        prefix_copy = None
+        for candidate in function["calls"]:
+            if candidate.start_byte >= loop.start_byte:
+                continue
+            args = _arguments(candidate)
+            name = _call_name(candidate, source)
+            if name == "strcpy" and len(args) == 2 and _text(source, args[0]).strip() == scanned_name:
+                prefix_copy = candidate
+                prefix_name = _text(source, args[1]).strip()
+                prefix = constant_text(prefix_name)
+                if prefix is not None:
+                    break
+            if name == "snprintf" and len(args) >= 4 and _text(source, args[0]).strip() == scanned_name:
+                try:
+                    format_value = ast.literal_eval(_text(source, args[2]))
+                except (SyntaxError, ValueError):
+                    continue
+                if not isinstance(format_value, str):
+                    continue
+                prefix_copy = candidate
+                if format_value.startswith("/"):
+                    prefix = format_value
+                elif format_value.startswith("%s"):
+                    first_value = _text(source, args[3]).strip()
+                    prefix = constant_text(first_value)
+                if prefix is not None:
+                    break
         if not isinstance(prefix, str) or not prefix or prefix[0] != "/":
             continue
         if any(
             prefix_copy.start_byte < call.start_byte < loop.start_byte
             and _call_name(call, source) not in {"strcat", "strncat"}
-            and any(_contains(argument, source, {command_name}) for argument in _arguments(call))
+            and _arguments(call)
+            and _text(source, _arguments(call)[0]).strip() == scanned_name
             for call in function["calls"]
         ):
             continue
@@ -605,16 +625,18 @@ def _shell_sink_unreachable_after_fixed_prefix_guard(function: dict, sink) -> bo
             and item.type in {"assignment_expression", "init_declarator"}
             and (
                 (left := item.child_by_field_name("left") or item.child_by_field_name("declarator")) is not None
-                and _text(source, left).strip() == command_name
+                and _text(source, left).strip() == scanned_name
                 or (right := item.child_by_field_name("right") or item.child_by_field_name("value")) is not None
-                and _contains(right, source, {command_name})
+                and _contains(right, source, {scanned_name})
             )
             for item in _walk(function["node"])
         ):
             continue
         if any(
             loop.end_byte < call.start_byte < sink.start_byte
-            and any(_contains(argument, source, {command_name}) for argument in _arguments(call))
+            and _call_name(call, source) in {"strcpy", "strcat", "strncat", "sprintf", "snprintf", "memcpy", "memmove"}
+            and _arguments(call)
+            and _text(source, _arguments(call)[0]).strip() == scanned_name
             for call in function["calls"]
         ):
             continue
@@ -623,9 +645,9 @@ def _shell_sink_unreachable_after_fixed_prefix_guard(function: dict, sink) -> bo
             and item.type in {"assignment_expression", "init_declarator"}
             and (
                 (left := item.child_by_field_name("left") or item.child_by_field_name("declarator")) is not None
-                and _text(source, left).strip() == command_name
+                and _text(source, left).strip() == scanned_name
                 or (right := item.child_by_field_name("right") or item.child_by_field_name("value")) is not None
-                and _contains(right, source, {command_name})
+                and _contains(right, source, {scanned_name})
             )
             for item in _walk(function["node"])
         ):
@@ -1225,6 +1247,98 @@ def _path_sink_tainted(function: dict, call, tainted: set[str]) -> bool:
     args = _arguments(call)
     paths = args[:2] if name == "rename" else args[:1]
     return any(_contains(arg, function["source"], tainted) for arg in paths)
+
+
+def _path_sink_uses_zeroed_argv_value(function: dict, sink) -> bool:
+    """Prove a fixed-root path uses argv[1] only after it was emptied."""
+    if function["name"].rsplit(".", 1)[-1] != "main":
+        return False
+    source = function["source"]
+    source_text = source.decode("utf-8", errors="replace")
+    sink_args = _arguments(sink)
+    sink_name = _call_name(sink, source)
+    paths = sink_args[:2] if sink_name == "rename" else sink_args[:1]
+    if not paths or paths[0].type != "identifier":
+        return False
+    destination = _text(source, paths[0]).strip()
+    zero_assignments = [
+        item for item in _walk(function["node"])
+        if item.type == "assignment_expression"
+        and (left := item.child_by_field_name("left")) is not None
+        and re.sub(r"\s+", "", _text(source, left)) == "argv[1][0]"
+        and (right := item.child_by_field_name("right")) is not None
+        and _text(source, right).strip() in {"'\\0'", "0"}
+        and item.start_byte < sink.start_byte
+    ]
+    for zero in zero_assignments:
+        builders = [
+            call for call in function["calls"]
+            if zero.end_byte < call.start_byte < sink.start_byte
+            and _call_name(call, source) == "snprintf"
+            and len(_arguments(call)) >= 5
+            and _text(source, _arguments(call)[0]).strip() == destination
+        ]
+        for builder in builders:
+            args = _arguments(builder)
+            try:
+                format_value = ast.literal_eval(_text(source, args[2]))
+            except (SyntaxError, ValueError):
+                continue
+            root_name = _text(source, args[3]).strip()
+            if format_value != "%s/%s" or _text(source, args[4]).strip() != "argv[1]":
+                continue
+            root_declaration = re.search(
+                rf"const\s+char\s+{re.escape(root_name)}\s*(?:\[[^]]*\])?\s*=\s*(\"[^\"\n]*\")\s*;",
+                source_text,
+            )
+            if root_declaration is None:
+                continue
+            try:
+                root_value = ast.literal_eval(root_declaration.group(1))
+            except (SyntaxError, ValueError):
+                continue
+            if not isinstance(root_value, str) or not root_value:
+                continue
+            if any(
+                zero.end_byte < item.start_byte < sink.start_byte
+                and item.type in {"assignment_expression", "init_declarator"}
+                and (
+                    (left := item.child_by_field_name("left") or item.child_by_field_name("declarator")) is not None
+                    and re.sub(r"\s+", "", _text(source, left)).startswith("argv[1]")
+                    or (right := item.child_by_field_name("right") or item.child_by_field_name("value")) is not None
+                    and "argv[1]" in _text(source, right)
+                )
+                for item in _walk(function["node"])
+            ):
+                continue
+            if any(
+                zero.end_byte < call.start_byte < sink.start_byte
+                and call is not builder
+                and any(re.sub(r"\s+", "", _text(source, arg)) == "argv[1]" for arg in _arguments(call))
+                for call in function["calls"]
+            ):
+                continue
+            if any(
+                builder.end_byte < call.start_byte < sink.start_byte
+                and any(re.sub(r"\s+", "", _text(source, arg)) == destination for arg in _arguments(call))
+                for call in function["calls"]
+            ):
+                continue
+            if not (
+                _control_ancestors(zero).issubset(_control_ancestors(builder))
+                and _control_ancestors(builder).issubset(_control_ancestors(sink))
+                and all(
+                    _if_branch_ancestors(zero).get(key) == _if_branch_ancestors(builder).get(key)
+                    for key in _if_branch_ancestors(zero).keys() & _if_branch_ancestors(builder).keys()
+                )
+                and all(
+                    _if_branch_ancestors(builder).get(key) == _if_branch_ancestors(sink).get(key)
+                    for key in _if_branch_ancestors(builder).keys() & _if_branch_ancestors(sink).keys()
+                )
+            ):
+                continue
+            return True
+    return False
 
 
 def _sql_sink_tainted(function: dict, call, tainted: set[str]) -> bool:
@@ -2956,6 +3070,8 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                         ):
                             vulnerable, cwe = False, None
                         path_flow = _path_sink_tainted(current, sink, path_tainted)
+                        if path_flow and _path_sink_uses_zeroed_argv_value(current, sink):
+                            path_flow = False
                         sql = _sql_sink_tainted(current, sink, tainted)
                         xxe = _xml_entity_sink_tainted(current, sink, tainted)
                         log_flow = _log_sink_tainted(current, sink, tainted)

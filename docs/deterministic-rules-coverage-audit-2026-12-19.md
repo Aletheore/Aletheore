@@ -4131,6 +4131,20 @@ families outside this graph pass's current coverage; these are same-corpus
 development results, not held-out precision evidence. The complete C/C++
 graph suite, Ruff, and `git diff --check` pass.
 
+### C/C++ proof for cleared path input (2026-12-24)
+
+The graph pass now suppresses a path-traversal candidate when `main` clears
+`argv[1][0]` to NUL before a fixed-root `snprintf` uses `argv[1]`, and the
+resulting destination is passed to the filesystem sink without intervening
+input or destination writes. The proof is exact to that argument, builder,
+root literal, and sink path. A control without the clearing assignment keeps
+the finding. The CASTLE-C250 replay now produces **27 true positives, 3 false
+positives, 123 false negatives, 97 true negatives, and 0 skipped cases**.
+CASTLE-22-7 remains flagged because its prefix-only canonical path check
+accepts sibling paths; other remaining misses still reflect unsupported CWE
+families. These are same-corpus development results, not held-out precision
+evidence.
+
 ### Native C/C++ cross-file CGI XSS candidates (2026-12-21)
 
 - The native C/C++ graph pass now follows modeled CGI input to the same narrow

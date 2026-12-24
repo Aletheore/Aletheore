@@ -8358,6 +8358,29 @@ def test_c_graph_only_clears_path_taint_after_proven_canonical_containment_guard
     assert skipped == []
 
 
+@pytest.mark.parametrize("clear_argument, expected_path_finding", [(True, False), (False, True)])
+def test_c_graph_clears_only_argv_path_value_proven_empty_before_formatting(
+    tmp_path, clear_argument, expected_path_finding,
+):
+    clear = "argv[1][0] = '\\0'; " if clear_argument else ""
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <limits.h>\n'
+        'int main(int argc, char **argv) { const char public_root[] = "/srv/files"; '
+        'if (argc != 2) return 1; '
+        f"{clear}"
+        'char path[PATH_MAX]; snprintf(path, sizeof(path), "%s/%s", public_root, argv[1]); '
+        'FILE *file = fopen(path, "r"); return file == NULL; }\n',
+        "",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    path_findings = [finding for finding in findings if finding["cwe"] == ["CWE-22"]]
+    assert bool(path_findings) is expected_path_finding
+    assert skipped == []
+
+
 def test_cpp_graph_path_flow_follows_external_input_to_open(tmp_path):
     repo = _c_repo(
         tmp_path, ".cpp",
