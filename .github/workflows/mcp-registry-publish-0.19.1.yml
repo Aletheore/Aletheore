@@ -1,0 +1,82 @@
+name: Publish Aletheore 0.19.1 to MCP Registry
+on:
+  push:
+    branches: [mcp-registry-publish-0.19.1]
+    paths: [.github/workflows/mcp-registry-publish-0.19.1.yml]
+permissions:
+  id-token: write
+jobs:
+  publish:
+    if: github.repository == 'Aletheore/Aletheore'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Install verified MCP publisher
+        run: |
+          curl --fail --location --silent --show-error --retry 3 -o publisher.tar.gz https://github.com/modelcontextprotocol/registry/releases/download/v1.8.41/mcp-publisher_linux_amd64.tar.gz
+          echo '19c312e8ca959461cdcd66dd64439a0cbfba0ba0ad546faf9ab2b69d66955821  publisher.tar.gz' | sha256sum --check
+          tar -xzf publisher.tar.gz mcp-publisher
+      - name: Publish approved version
+        run: |
+          cat > server.json <<'JSON'
+          {
+            "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+            "name": "io.github.aletheore/aletheore",
+            "title": "Aletheore",
+            "description": "Query a local repository's dependency graph, symbols, ownership, and change impact from an agent.",
+            "version": "0.19.1",
+            "repository": {
+              "url": "https://github.com/Aletheore/Aletheore",
+              "source": "github"
+            },
+            "websiteUrl": "https://www.aletheore.com",
+            "packages": [
+              {
+                "registryType": "pypi",
+                "registryBaseUrl": "https://pypi.org",
+                "identifier": "aletheore",
+                "version": "0.19.1",
+                "runtimeHint": "uvx",
+                "runtimeArguments": [
+                  {
+                    "type": "named",
+                    "name": "--python",
+                    "value": "3.12"
+                  }
+                ],
+                "packageArguments": [
+                  {
+                    "type": "positional",
+                    "value": "mcp"
+                  },
+                  {
+                    "type": "positional",
+                    "valueHint": "repository_path",
+                    "description": "Absolute path to a local repository already scanned with Aletheore.",
+                    "format": "filepath",
+                    "isRequired": true
+                  }
+                ],
+                "transport": {
+                  "type": "stdio"
+                },
+                "environmentVariables": [
+                  {
+                    "name": "ALETHEORE_MCP_ALLOW",
+                    "value": "read"
+                  },
+                  {
+                    "name": "ALETHEORE_NO_UPDATE_CHECK",
+                    "value": "1"
+                  },
+                  {
+                    "name": "ALETHEORE_CRASH_REPORTING",
+                    "value": "0"
+                  }
+                ]
+              }
+            ]
+          }
+          JSON
+          ./mcp-publisher login github-oidc --registry=https://registry.modelcontextprotocol.io
+          ./mcp-publisher publish server.json
