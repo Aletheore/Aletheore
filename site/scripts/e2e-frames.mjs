@@ -1,6 +1,6 @@
 import puppeteer from "puppeteer-core";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
 import { chromeCandidates, findChromeExecutable } from "./chrome-lookup.mjs";
@@ -123,4 +123,3 @@ if (isMainModule()) {
     process.exit(1);
   });
 }
-
