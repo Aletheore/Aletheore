@@ -5880,8 +5880,9 @@ are not inferred by this graph check.
   runtime nonce placeholders do. Test-path findings carry `test_code` and
   corroborate matching Semgrep findings rather than duplicating them.
 - The CSP self-scan found five candidate policies, all in fixtures or tests,
-  and reported two oversized files as skipped at the 1 MB parsing cap. Positive
-  and safe-policy fixtures, source-header cases in Python and Java, YAML
+  and reported two oversized files as skipped at the former 1 MB parsing cap.
+  That cap has since been removed; a >1 MB regression confirms weak policies
+  later in large HTML files are still analyzed. Positive and safe-policy fixtures, source-header cases in Python and Java, YAML
   configuration, nonce/hash controls, and Semgrep corroboration are tested.
 - The native HTTP timeout check now recognizes aliased `requests.Session`
   constructors and session methods, while discarding session aliases rebound
