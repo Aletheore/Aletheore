@@ -4,14 +4,29 @@ from __future__ import annotations
 
 from html.parser import HTMLParser
 from pathlib import Path
+import re
 
 from aletheore.safe_io import read_bytes_or_none
 from aletheore.scope_filter import is_test_path
 from aletheore.scanner.graph import _iter_source_files
 
-_MAX_HTML_BYTES = 1_000_000
+_MAX_POLICY_FILE_BYTES = 1_000_000
 _HTML_SUFFIXES = {".html", ".htm"}
+_POLICY_SUFFIXES = {
+    ".c", ".cc", ".cpp", ".cs", ".go", ".h", ".hpp", ".java", ".js", ".jsx",
+    ".json", ".kt", ".php", ".properties", ".py", ".rb", ".rs", ".swift", ".toml",
+    ".ts", ".tsx", ".yml", ".yaml",
+}
 _HASH_SOURCES = ("'sha256-", "'sha384-", "'sha512-")
+_HEADER_DIRECTIVE = re.compile(
+    r"(?i)\bcontent-security-policy\s*:\s*(?:\"(?P<double>[^\"\r\n]*)\"|'(?P<single>[^'\r\n]*)'|(?P<plain>[^\r\n#]+))"
+)
+_HEADER_CALL = re.compile(
+    r"(?i)\b(?:setheader|appendheader|header|set|append)\s*\(\s*(?P<keyq>[\"'])content-security-policy(?P=keyq)\s*,\s*(?P<valueq>[\"'])(?P<policy>.*?)(?P=valueq)"
+)
+_HEADER_ASSIGN = re.compile(
+    r"(?i)(?:\[\s*)?(?P<keyq>[\"'])content-security-policy(?P=keyq)\s*\]?\s*=\s*(?P<valueq>[\"'])(?P<policy>.*?)(?P=valueq)"
+)
 
 
 class _PolicyElements(HTMLParser):
@@ -28,6 +43,31 @@ class _PolicyElements(HTMLParser):
         policy = values.get("content", "").strip()
         if policy:
             self.policies.append((self.getpos()[0], policy))
+
+
+def _source_policies(source: str) -> list[tuple[int, str]]:
+    found: list[tuple[int, str]] = []
+    for line_number, line in enumerate(source.splitlines(), 1):
+        stripped = line.lstrip()
+        if stripped.startswith(("//", "#", "/*", "*", "<!--")):
+            continue
+        for pattern in (_HEADER_DIRECTIVE, _HEADER_CALL, _HEADER_ASSIGN):
+            match = pattern.search(line)
+            if match is None:
+                continue
+            if "plain" in match.groupdict() and match.group("plain") is not None:
+                value = match.group("plain")
+            elif "double" in match.groupdict() and match.group("double") is not None:
+                value = match.group("double")
+            elif "single" in match.groupdict() and match.group("single") is not None:
+                value = match.group("single")
+            else:
+                value = match.group("policy")
+            policy = value.strip().rstrip(",); ").strip("\"")
+            if policy:
+                found.append((line_number, policy))
+                break
+    return found
 
 
 def _weak_directives(policy: str) -> list[str]:
@@ -53,7 +93,11 @@ def _weak_directives(policy: str) -> list[str]:
         broad_source = any(source == "*" or source in {"http:", "https:"} for source in sources)
         eval_enabled = "'unsafe-eval'" in sources
         inline_enabled = "'unsafe-inline'" in sources
-        nonce_or_hash = any(source.startswith("'nonce-") or source.startswith(_HASH_SOURCES) for source in sources)
+        nonce_or_hash = any(
+            source.startswith(_HASH_SOURCES)
+            or source.startswith("'nonce-") and any(marker in source for marker in ("${", "{{", "<%", "#{"))
+            for source in sources
+        )
         if broad_source or eval_enabled or inline_enabled and not nonce_or_hash:
             weak.append(name)
     return weak
@@ -86,24 +130,30 @@ def check_csp_policies(repo_path: Path) -> dict:
     skipped: list[str] = []
     seen: set[tuple[str, int, tuple[str, ...]]] = set()
     for path in _iter_source_files(repo_path):
-        if path.suffix.casefold() not in _HTML_SUFFIXES:
+        suffix = path.suffix.casefold()
+        if suffix not in _HTML_SUFFIXES | _POLICY_SUFFIXES:
             continue
         relative = path.relative_to(repo_path).as_posix()
         source = read_bytes_or_none(path)
         if source is None:
             skipped.append(f"{relative}: file was unreadable")
             continue
-        if len(source) > _MAX_HTML_BYTES:
-            skipped.append(f"{relative}: HTML file exceeded the {_MAX_HTML_BYTES}-byte CSP parsing limit")
+        if len(source) > _MAX_POLICY_FILE_BYTES:
+            skipped.append(f"{relative}: file exceeded the {_MAX_POLICY_FILE_BYTES}-byte CSP parsing limit")
             continue
-        try:
-            parser = _PolicyElements()
-            parser.feed(source.decode("utf-8", errors="replace"))
-            parser.close()
-        except (RecursionError, ValueError):
-            skipped.append(f"{relative}: HTML did not parse cleanly for CSP analysis")
-            continue
-        for line, policy in parser.policies:
+        decoded = source.decode("utf-8", errors="replace")
+        if suffix in _HTML_SUFFIXES:
+            try:
+                parser = _PolicyElements()
+                parser.feed(decoded)
+                parser.close()
+            except (RecursionError, ValueError):
+                skipped.append(f"{relative}: HTML did not parse cleanly for CSP analysis")
+                continue
+            policies = parser.policies
+        else:
+            policies = _source_policies(decoded)
+        for line, policy in policies:
             directives = _weak_directives(policy)
             identity = (relative, line, tuple(directives))
             if directives and identity not in seen:

@@ -41,10 +41,35 @@ def test_native_csp_fixture_findings_are_marked_as_test_code(tmp_path):
     assert all(item["test_code"] is True for item in result["findings"])
 
 
+def test_native_csp_scanner_reads_literal_headers_across_languages_and_config(tmp_path):
+    (tmp_path / "app.py").write_text(
+        'response.headers["Content-Security-Policy"] = "default-src https:"\n'
+        'response.headers["Content-Security-Policy"] = "default-src \'self\'"\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "app.java").write_text(
+        'response.setHeader("Content-Security-Policy", "script-src \'unsafe-inline\'");\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "headers.yaml").write_text(
+        'Content-Security-Policy: "frame-ancestors https:"\n',
+        encoding="utf-8",
+    )
+
+    result = check_csp_policies(tmp_path)
+
+    assert [(item["path"], item["line"], item["weak_directives"]) for item in result["findings"]] == [
+        ("app.java", 1, ["script-src"]),
+        ("app.py", 1, ["default-src"]),
+        ("headers.yaml", 1, ["frame-ancestors"]),
+    ]
+
+
 def test_csp_parser_respects_script_fallback_and_nonce_hash_exceptions():
     assert _weak_directives("default-src https:") == ["default-src"]
     assert _weak_directives("default-src https:; script-src 'self'") == []
-    assert _weak_directives("script-src 'unsafe-inline' 'nonce-fixed'; object-src 'none'") == []
+    assert _weak_directives("script-src 'unsafe-inline' 'nonce-fixed'; object-src 'none'") == ["script-src"]
+    assert _weak_directives("script-src 'unsafe-inline' 'nonce-${nonce}'; object-src 'none'") == []
     assert _weak_directives("script-src 'unsafe-inline' 'sha256-abc'; object-src 'none'") == []
     assert _weak_directives("img-src *; script-src 'self'; frame-ancestors 'none'") == []
     assert _weak_directives("frame-ancestors https:") == ["frame-ancestors"]
