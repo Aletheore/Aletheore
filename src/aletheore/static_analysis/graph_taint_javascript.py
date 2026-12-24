@@ -633,12 +633,19 @@ def _js_structured_names_at(function: _Function, seeds: set[str], before_byte: i
 
 
 def _js_nosql_sink(function: _Function, call, structured_names: set[str]) -> bool:
-    if _text(function.source, call.child_by_field_name("function")).rsplit(".", 1)[-1] not in {
-        "find", "findOne", "updateOne", "deleteOne", "aggregate",
-    }:
+    method = _text(function.source, call.child_by_field_name("function")).rsplit(".", 1)[-1]
+    query_indexes = {
+        "find": 0, "findOne": 0, "updateOne": 0, "updateMany": 0,
+        "replaceOne": 0, "deleteOne": 0, "deleteMany": 0,
+        "findOneAndUpdate": 0, "findOneAndReplace": 0, "findOneAndDelete": 0,
+        "countDocuments": 0, "aggregate": 0, "bulkWrite": 0, "distinct": 1,
+    }
+    query_index = query_indexes.get(method)
+    if query_index is None:
         return False
     positional, keywords = _call_arguments(call, function.source)
-    query = positional[0] if positional else keywords.get("filter") or keywords.get("query") or keywords.get("pipeline")
+    query = positional[query_index] if len(positional) > query_index else None
+    query = keywords.get("filter") or keywords.get("query") or keywords.get("pipeline") or query
     if query is None:
         return False
     return is_structured_json_source("javascript", _text(function.source, query)) or _contains_identifier(

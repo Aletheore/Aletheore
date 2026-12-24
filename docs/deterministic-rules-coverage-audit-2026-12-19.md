@@ -6274,3 +6274,14 @@ CWE-89 finding. Six cross-file taint regressions cover these APIs. Existing
 tests still verify that a fixed SQLite prepared query with an untrusted bound
 value remains quiet. The full graph suite passes **785 tests**, and Ruff plus
 `git diff --check` pass. No held-out SQL precision number is claimed.
+
+### JavaScript NoSQL method coverage (2026-12-24)
+
+The native JavaScript graph NoSQL sink model now includes MongoDB update,
+replace, delete, find-and-modify, count, distinct, and bulk-write methods.
+`distinct` checks its second positional argument as the filter; the other
+listed methods check their filter or operation argument. Eight route-to-helper
+regressions verify structured request data reaches these sinks while existing
+tests continue to keep scalar request values out of structure-taint findings.
+The full graph suite passes **793 tests**, and Ruff plus `git diff --check`
+pass. No held-out NoSQL precision number is claimed.

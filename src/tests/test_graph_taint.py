@@ -1913,6 +1913,36 @@ def test_javascript_graph_keeps_scalar_query_value_out_of_nosql_structure_taint(
     assert not any(finding["cwe"] == ["CWE-943"] for finding in findings)
 
 
+@pytest.mark.parametrize("query_call", [
+    "collection.updateMany(query, {$set: {active: true}})",
+    "collection.replaceOne(query, replacement)",
+    "collection.deleteMany(query)",
+    "collection.findOneAndUpdate(query, {$set: {active: true}})",
+    "collection.findOneAndDelete(query)",
+    "collection.countDocuments(query)",
+    'collection.distinct("name", query)',
+    "collection.bulkWrite(query)",
+])
+def test_javascript_graph_tracks_structured_request_into_common_nosql_methods(tmp_path, query_call):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { runQuery } = require("./db");\nfunction handler(req) { runQuery(req.body); }\n',
+        f"function runQuery(query) {{ return {query_call}; }}\nmodule.exports = {{ runQuery }};\n",
+    )
+
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    annotate_route_reachable_findings(
+        evidence, modules, [{"file": "app.js", "handler": "handler", "path": "/query"}],
+        repo, build_call_graph(repo, ["javascript"]),
+    )
+
+    candidates = [finding for finding in evidence["findings"] if finding["cwe"] == ["CWE-943"]]
+    assert len(candidates) == 1
+    assert candidates[0]["rule_id"] == "javascript-graph-cross-file-nosql-injection"
+    assert evidence["tools_skipped"] == []
+
+
 def test_javascript_graph_keeps_fixed_local_redirect_quiet(tmp_path):
     repo = _js_repo(
         tmp_path, ".js",
