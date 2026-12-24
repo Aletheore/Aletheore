@@ -6564,3 +6564,20 @@ This reused, previously scanned cohort is a post-change review, not a blind
 held-out precision estimate. The Ruby rule's finding text and remediation now
 explicitly cover SSE field encoding as well as header/log CRLF handling; the
 complete deterministic marked-line gate still passes.
+
+### Skip server-side mass-assignment analysis for static browser assets (2026-12-24)
+
+A full scan of this checkout with the branch-required Semgrep 1.190.0 local
+catalog reported a fixpoint timeout for `mass-assignment-javascript-hint` on
+`src/aletheore/static/map.js`. That rule models server-side request-to-model
+binding; browser assets do not execute a server model-binding sink. The rule
+now excludes `**/static/**`, with an `ok` fixture containing the same apparent
+`User.create(req.body)` shape under a static path. The deterministic marked-line
+suite passed (**1 test**). A direct Semgrep 1.190.0 replay of all 511 local
+rules on `src/aletheore/static/map.js` then completed with **0 errors**, no
+fixpoint timeout, and **0 mass-assignment findings** (23 other findings from
+the full local catalog). This verifies the formerly timing-out rule/file pair;
+it is not a post-change full-repository Semgrep replay. In the pre-change
+full-repository replay, the local catalog completed with **1,909 findings**;
+the remaining reported skips were the unavailable remote registry config, two
+partial parses in site TypeScript files, and this timeout.
