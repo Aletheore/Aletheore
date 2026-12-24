@@ -340,6 +340,27 @@ def test_route_auth_siblings_recognize_fastapi_route_dependencies(tmp_path):
     assert result["tools_skipped"] == []
 
 
+def test_route_auth_siblings_scope_router_use_middleware_to_matching_receiver(tmp_path):
+    path = "routes.js"
+    (tmp_path / path).write_text(
+        "adminRouter.use(authMiddleware);\n"
+        "adminRouter.get('/private', privateRoute);\n"
+        "publicRouter.get('/public', publicRoute);\n"
+        "function privateRoute(req, res) { res.send('private'); }\n"
+        "function publicRoute(req, res) { res.send('public'); }\n"
+    )
+
+    result = check_route_auth_siblings(tmp_path, [
+        {"method": "GET", "path": "/private", "file": path,
+         "framework": "express", "handler": "privateRoute", "line": 2},
+        {"method": "GET", "path": "/public", "file": path,
+         "framework": "express", "handler": "publicRoute", "line": 3},
+    ])
+
+    assert [(finding["path"], finding["line"]) for finding in result["findings"]] == [(path, 3)]
+    assert result["tools_skipped"] == []
+
+
 def test_route_auth_hints_ignore_comments_and_string_literals(tmp_path):
     path = "routes.py"
     (tmp_path / path).write_text(

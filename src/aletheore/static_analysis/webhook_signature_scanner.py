@@ -297,6 +297,9 @@ def _route_registration_has_auth(language: str, masked_source: str, line: object
         if newline < 0:
             return False
         offset = newline + 1
+    line_end = masked_source.find("\n", offset)
+    line_end = len(masked_source) if line_end < 0 else line_end
+    current_route = masked_source[offset:line_end]
     opening = masked_source.find("(", offset)
     if opening < 0:
         return False
@@ -309,7 +312,32 @@ def _route_registration_has_auth(language: str, masked_source: str, line: object
             depth -= 1
             if depth == 0:
                 registration = masked_source[opening:index + 1]
-                return bool(_AUTH_SIGNAL.search(registration) or _AUTH_DEPENDENCY.search(registration))
+                if _AUTH_SIGNAL.search(registration) or _AUTH_DEPENDENCY.search(registration):
+                    return True
+                break
+    route = re.match(
+        r"\s*@?(?P<receiver>[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)"
+        r"\s*\.\s*(?:get|post|put|patch|delete|del|all|route)\s*\(",
+        current_route,
+        re.IGNORECASE,
+    )
+    if route is None:
+        return False
+    receiver = re.sub(r"\s+", "", route.group("receiver"))
+    use_pattern = re.compile(rf"\b{re.escape(receiver)}\s*\.\s*use\s*\(", re.IGNORECASE)
+    for use in use_pattern.finditer(masked_source, 0, offset):
+        use_open = use.end() - 1
+        use_depth = 0
+        for index in range(use_open, offset):
+            if masked_source[index] == "(":
+                use_depth += 1
+            elif masked_source[index] == ")":
+                use_depth -= 1
+                if use_depth == 0:
+                    first_argument = masked_source[use_open + 1:index].split(",", 1)[0]
+                    if _AUTH_SIGNAL.search(first_argument) or _AUTH_DEPENDENCY.search(first_argument):
+                        return True
+                    break
     return False
 
 

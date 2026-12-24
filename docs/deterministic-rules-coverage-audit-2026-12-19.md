@@ -6815,5 +6815,7 @@ Route-auth sibling analysis now inspects the mapped route registration as well
 as the handler, so Express-style callback middleware and FastAPI `Depends`
 authorization dependencies count when attached to that specific route. A
 rate-limit-only callback remains unprotected, while public siblings are still
-reported. The route/webhook and OpenAPI contract suites passed (**49 tests**),
-Ruff passed, and `git diff --check` passed.
+reported. Prior Express `router.use(authMiddleware)` calls are also followed by
+receiver identity, so middleware on one router does not bless another router's
+routes in the same file. The route/webhook and OpenAPI contract suites passed
+(**50 tests**), Ruff passed, and `git diff --check` passed.
