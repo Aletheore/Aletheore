@@ -76,7 +76,7 @@ ARGUMENT_DESCRIPTIONS: dict[str, dict[str, str]] = {
     },
     "aletheore_get_blast_radius": {
         "target": "Repo-relative file path whose change you want to assess, e.g. src/app.py.",
-        "symbol": "Optional function or class name defined in target; adds the dependents that actually call it.",
+        "symbol": "Optional function name defined in target; adds the functions that call it, directly or through other calls.",
     },
     "aletheore_symbol_path": {
         "source": "Repo-relative file path that defines source_symbol.",
