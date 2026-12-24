@@ -973,6 +973,23 @@ tests/test_checkout.py
   `coverage`. With `--since` it prints `changed`, `files`, `unscanned`, `tests` (each with `for`, the changed files it
   covers) and `suite`.
 
+### `aletheore coverage-diff [path] [--base REF] [--coverage PATH] [--fail-under N] [--json]`
+
+Which added or changed lines did no test run? Reads a coverage report you already produced and the git diff: the working
+tree against `HEAD`, or `BASE...HEAD` with `--base`. It does not run tests and needs no scan.
+
+```bash
+pytest --cov --cov-report=lcov:lcov.info
+aletheore coverage-diff --base main --fail-under 80
+```
+
+- Only lines the report measured count, so comments and blank lines never count against a change.
+- Changed files the report does not mention are listed and not counted. A new module that no test imports can be one,
+  so read that list.
+- With `--base`, a changed file that also has uncommitted edits is an error: the report would number other lines.
+- A file edited after the report was written is listed too: its line numbers may no longer match.
+- Exit code 1 means the percentage is below `--fail-under`; 2 means the diff or report could not be read.
+
 ### `aletheore watch [path] [--debounce SECONDS] [--yes]`
 
 Keeps the evidence current while you work: re-scans whenever source files change, and refreshes the search index if one
