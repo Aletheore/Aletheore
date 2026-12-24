@@ -2065,6 +2065,13 @@ three regressions; it is not a fresh full 504-case score. A graph fixture also
 checks that concatenated SQL reaches all three methods and that parameterized
 calls stay quiet.
 
+The current native Java graph implementation was then replayed over every
+OWASP Benchmark v1.2 Java route whose path contains `/sqli-`. It analyzed
+1,512 routes across 7,837 call edges and scored against all 504 labeled CWE-89
+cases (272 vulnerable, 232 safe): 272 TP, 232 TN, 0 FP, 0 FN, and zero skips.
+This is a fresh graph-only result for the full labeled CWE-89 cohort; it does
+not measure Semgrep or precision across other CWE classes or repositories.
+
 The native PHP graph pass also had an argument-position gap: `mysqli_query`
 places SQL in argument 2, while the adapter checked argument 1, and
 `mysqli_multi_query` was absent from its sink list despite being present in
