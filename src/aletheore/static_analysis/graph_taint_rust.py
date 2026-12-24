@@ -599,11 +599,16 @@ def _rust_is_command_sink(function: _Function, call, tainted: set[str]) -> bool:
         statement = statement.parent
     text = _text(function.source, statement or call)
     launches_shell = re.search(
-        r"(?:Command|ProcessCommand)::new\s*\(\s*\"(?:sh|bash|zsh|cmd|powershell)\"\s*\)",
+        r"(?:Command|ProcessCommand)::new\s*\(\s*\"(?:sh|bash|zsh|dash|ksh|fish|cmd|powershell|pwsh)\"\s*\)",
         text,
         re.IGNORECASE,
     )
-    invokes_command_mode = re.search(r"\.arg\s*\(\s*\"(?:-c|/c|-command)\"\s*\)", text, re.IGNORECASE)
+    invokes_command_mode = re.search(
+        r"\.arg\s*\(\s*\"(?:-c|/c|-command)\"\s*\)"
+        r"|\.args\s*\(\s*(?:&\s*)?(?:vec!\s*)?\[\s*\"(?:-c|/c|-command)\"\s*,",
+        text,
+        re.IGNORECASE,
+    )
     return launches_shell is not None and invokes_command_mode is not None
 
 

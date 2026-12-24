@@ -6414,11 +6414,28 @@ def test_rust_graph_taint_keeps_bound_sql_query_quiet(tmp_path):
     assert skipped == []
 
 
-def test_rust_graph_taint_follows_route_parameter_to_cross_file_shell_command(tmp_path):
+@pytest.mark.parametrize(
+    ("shell", "flag", "args_api"),
+    [
+        ("sh", "-c", False),
+        ("zsh", "-c", False),
+        ("cmd", "/c", False),
+        ("powershell", "-Command", False),
+        ("pwsh", "-Command", True),
+    ],
+)
+def test_rust_graph_taint_follows_route_parameter_to_cross_file_shell_command(
+    tmp_path, shell, flag, args_api,
+):
+    invocation = (
+        f'Command::new("{shell}").args(["{flag}", value]).status()'
+        if args_api
+        else f'Command::new("{shell}").arg("{flag}").arg(value).status()'
+    )
     repo = _rust_repo(
         tmp_path,
         'pub fn handler(command: String) { db::run(command); }\n',
-        'use std::process::Command;\npub fn run(value: String) { Command::new("sh").arg("-c").arg(value).status(); }\n',
+        f'use std::process::Command;\npub fn run(value: String) {{ {invocation}; }}\n',
     )
 
     findings, skipped = find_rust_graph_sql_candidates(
