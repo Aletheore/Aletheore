@@ -1877,6 +1877,29 @@ def test_javascript_graph_taint_keeps_basename_control_quiet(tmp_path):
     assert skipped == []
 
 
+def test_javascript_graph_does_not_trust_project_basename_as_path_sanitizer(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { runQuery } = require("./db");\nfunction handler(req) { runQuery(req.query.name); }\n',
+        'const fs = require("fs");\nconst path = require("./path");\n'
+        'function runQuery(file) { const safe = path.basename(file); return fs.readFileSync(safe); }\n'
+        'module.exports = { runQuery };\n',
+    )
+    (repo / "path.js").write_text(
+        "exports.basename = value => value;\n", encoding="utf-8",
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/files/:name"}],
+    )
+
+    assert skipped == []
+    assert [finding["rule_id"] for finding in findings] == [
+        "javascript-graph-cross-file-path-traversal",
+    ]
+
+
 def test_javascript_graph_taint_keeps_cross_file_basename_return_quiet(tmp_path):
     repo = _js_repo(
         tmp_path, ".js",

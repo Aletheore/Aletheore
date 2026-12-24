@@ -40,7 +40,6 @@ from aletheore.static_analysis.graph_taint_models import (
     is_framework_handler_parameter_source,
     is_html_sanitizer,
     is_numeric_sanitizer,
-    is_path_sanitizer,
     is_structured_json_source,
     request_source_text,
 )
@@ -617,8 +616,7 @@ def _js_path_tainted_names_at(function: _Function, seeds: set[str], before_byte:
             continue
         name = _text(function.source, left)
         if right.type == "call_expression":
-            callee = _text(function.source, right.child_by_field_name("function")).rsplit(".", 1)[-1]
-            if is_path_sanitizer("javascript", callee):
+            if _js_is_path_sanitizer(right, function.source):
                 names.discard(name)
                 continue
         if _js_flows(fx, right, function.source, names):
@@ -642,11 +640,7 @@ def _js_path_traversal_sink(function: _Function, call, tainted: set[str]) -> boo
     positional, keywords = _call_arguments(call, function.source)
     path = positional[0] if positional else keywords.get("path")
     return path is not None and not (
-        path.type == "call_expression"
-        and is_path_sanitizer(
-            "javascript",
-            _text(function.source, path.child_by_field_name("function")).rsplit(".", 1)[-1],
-        )
+        path.type == "call_expression" and _js_is_path_sanitizer(path, function.source)
     ) and (_js_is_source(path, function.source) or _contains_identifier(path, function.source, tainted))
 
 
@@ -763,6 +757,34 @@ def _js_call_parts(call, source: bytes):
     if function.type == "member_expression":
         return _text(source, function.child_by_field_name("property")), function.child_by_field_name("object")
     return _text(source, function), None
+
+
+def _js_is_path_sanitizer(call, source: bytes) -> bool:
+    """Trust basename only when it comes from the platform path module."""
+    function = call.child_by_field_name("function")
+    if function is None or function.type != "member_expression":
+        return False
+    if _text(source, function.child_by_field_name("property")).casefold() != "basename":
+        return False
+    receiver = _text(source, function.child_by_field_name("object"))
+    text = source.decode("utf-8", errors="replace")
+    module = r"(?:node:)?path"
+    cjs = re.search(
+        rf"\b(?:const|let|var)\s+{re.escape(receiver)}\s*=\s*require\(\s*(['\"]){module}\1\s*\)",
+        text,
+    )
+    esm = re.search(
+        rf"\bimport\s+\*\s+as\s+{re.escape(receiver)}\s+from\s+(['\"]){module}\1",
+        text,
+    )
+    if not (cjs or esm):
+        return False
+    # If the imported module binding is reassigned, its methods no longer have
+    # known platform semantics. Keep reporting the flow in that case.
+    assignment = re.compile(rf"\b{re.escape(receiver)}\s*=(?!=|>)")
+    matches = list(assignment.finditer(text))
+    declaration_end = (cjs or esm).end()
+    return not any(match.start() >= declaration_end for match in matches)
 
 
 def _js_return_expressions(function: _Function):
@@ -918,8 +940,7 @@ _JAVASCRIPT_ADAPTER = LanguageAdapter(
 def _js_path_clean(node, source: bytes) -> bool:
     if node.type != "call_expression":
         return False
-    callee = _text(source, node.child_by_field_name("function")).rsplit(".", 1)[-1]
-    return is_path_sanitizer("javascript", callee)
+    return _js_is_path_sanitizer(node, source)
 
 
 def _javascript_models() -> dict[str, ClassModel]:

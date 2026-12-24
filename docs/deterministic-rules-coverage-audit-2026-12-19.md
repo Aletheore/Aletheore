@@ -7009,3 +7009,14 @@ module-level redefinition that shadows the trusted import. A local unsafe
 path-traversal finding. Positive controls cover Werkzeug and aliased Django
 helpers. The full graph-taint suite passed (**892 tests**), the orchestrator
 suite passed (**70 tests**), Ruff passed, and `git diff --check` passed.
+
+### Trust JavaScript path basename by module provenance (2026-12-25)
+
+The JavaScript graph previously cleared path taint for any call whose final
+method name was `basename`. It now clears taint only for `basename` on a
+namespace imported from Node's `path` or `node:path` module, and stops trusting
+that binding after reassignment. A project-local module exporting an identity
+`basename` retains the path-traversal finding. Existing controls for the
+platform helper and cross-file platform-helper return remain quiet. The full
+graph-taint and orchestrator suites passed (**963 tests**), Ruff passed, and
+`git diff --check` passed.
