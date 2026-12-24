@@ -4114,6 +4114,23 @@ CWE classes outside this scanner's current implementation. This is
 same-corpus development evidence, not held-out precision evidence. The full
 C/C++ graph suite passes **752 tests**; Ruff and `git diff --check` pass.
 
+### C/C++ unreachable fixed-prefix command guard (2026-12-24)
+
+The C/C++ graph pass now proves a shell sink unreachable when a same-function
+loop scans a command string from index zero, rejects a character that is
+fixed by a preceding literal prefix, returns on that rejection, and the
+command buffer is unchanged before the later shell call. The proof checks
+the same branch reaches both guard and sink and rejects `goto` paths. A
+control where the guard logs but does not return retains the finding.
+
+CASTLE-C250 now scores **27 true positives, 4 false positives, 123 false
+negatives, 96 true negatives, and 0 skipped cases** across all 250 cases.
+This suppresses the safe-labeled CASTLE-78-8 shell alert while preserving its
+separate buffer-overflow finding. The remaining misses mostly come from CWE
+families outside this graph pass's current coverage; these are same-corpus
+development results, not held-out precision evidence. The complete C/C++
+graph suite, Ruff, and `git diff --check` pass.
+
 ### Native C/C++ cross-file CGI XSS candidates (2026-12-21)
 
 - The native C/C++ graph pass now follows modeled CGI input to the same narrow

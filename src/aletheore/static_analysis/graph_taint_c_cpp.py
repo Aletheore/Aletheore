@@ -412,6 +412,23 @@ def _control_ancestors(node) -> set[int]:
     return controls
 
 
+def _if_branch_ancestors(node) -> dict[int, str]:
+    branches = {}
+    current = node
+    while current.parent is not None:
+        parent = current.parent
+        if parent.type == "if_statement":
+            branch = "condition"
+            for field_name in ("consequence", "alternative"):
+                field = parent.child_by_field_name(field_name)
+                if field is not None and field.start_byte <= current.start_byte and current.end_byte <= field.end_byte:
+                    branch = field_name
+                    break
+            branches[parent.id] = branch
+        current = parent
+    return branches
+
+
 def _proven_shell_allowlist_at_sink(function: dict, sink, tainted: set[str], definitions: dict) -> bool:
     """Prove a filtered suffix is the only untrusted part of a shell command."""
     source = function["source"]
@@ -507,6 +524,120 @@ def _proven_shell_allowlist_at_sink(function: dict, sink, tainted: set[str], def
             continue
         candidates.append(call)
     return len(candidates) == 1
+
+
+def _shell_sink_unreachable_after_fixed_prefix_guard(function: dict, sink) -> bool:
+    """Prove a prior full-string guard always exits on a fixed prefix byte."""
+    if function["name"].rsplit(".", 1)[-1] != "main" or _call_name(sink, function["source"]) not in _SHELL_SINKS:
+        return False
+    if any(item.type == "goto_statement" for item in _walk(function["node"])):
+        return False
+    source = function["source"]
+    source_text = source.decode("utf-8", errors="replace")
+    sink_args = _arguments(sink)
+    if not sink_args or sink_args[0].type != "identifier":
+        return False
+    command_name = _text(source, sink_args[0])
+    for loop in (item for item in _walk(function["node"]) if item.type == "for_statement" and item.end_byte < sink.start_byte):
+        initializer = loop.child_by_field_name("initializer")
+        condition = loop.child_by_field_name("condition")
+        update = loop.child_by_field_name("update")
+        body = loop.child_by_field_name("body")
+        if initializer is None or condition is None or update is None or body is None:
+            continue
+        init_match = re.fullmatch(r"\s*(?:int\s+)?([A-Za-z_]\w*)\s*=\s*0\s*;?\s*", _text(source, initializer))
+        if init_match is None:
+            continue
+        index = init_match.group(1)
+        if re.fullmatch(
+            rf"\s*{re.escape(index)}\s*<\s*strlen\s*\(\s*{re.escape(command_name)}\s*\)\s*",
+            _text(source, condition),
+        ) is None or re.fullmatch(rf"\s*{re.escape(index)}\s*\+\+\s*", _text(source, update)) is None:
+            continue
+        statements = body.named_children if body.type == "compound_statement" else [body]
+        if len(statements) != 1 or statements[0].type != "if_statement":
+            continue
+        check = statements[0]
+        check_condition = check.child_by_field_name("condition")
+        consequence = check.child_by_field_name("consequence")
+        if check_condition is None or consequence is None or check.child_by_field_name("alternative") is not None:
+            continue
+        character = rf"{re.escape(command_name)}\s*\[\s*{re.escape(index)}\s*\]"
+        check_text = _text(source, check_condition).strip()
+        while check_text.startswith("(") and check_text.endswith(")"):
+            check_text = check_text[1:-1].strip()
+        if re.fullmatch(
+            rf"\s*!\s*isalpha\s*\(\s*{character}\s*\)\s*&&\s*{character}\s*!=\s*'\.'\s*",
+            check_text,
+        ) is None:
+            continue
+        if not any(item.type == "return_statement" for item in (consequence.named_children if consequence.type == "compound_statement" else [consequence])):
+            continue
+        prefix_copy = next((
+            call for call in function["calls"]
+            if call.start_byte < loop.start_byte and _call_name(call, source) == "strcpy"
+            and len(_arguments(call)) == 2 and _text(source, _arguments(call)[0]).strip() == command_name
+        ), None)
+        if prefix_copy is None:
+            continue
+        prefix_name = _text(source, _arguments(prefix_copy)[1]).strip()
+        declaration = re.search(
+            rf"const\s+char\s+{re.escape(prefix_name)}\s*\[[^]]+\]\s*=\s*(\"[^\"\n]*\")\s*;",
+            source_text,
+        )
+        if declaration is None:
+            continue
+        try:
+            prefix = ast.literal_eval(declaration.group(1))
+        except (SyntaxError, ValueError):
+            continue
+        if not isinstance(prefix, str) or not prefix or prefix[0] != "/":
+            continue
+        if any(
+            prefix_copy.start_byte < call.start_byte < loop.start_byte
+            and _call_name(call, source) not in {"strcat", "strncat"}
+            and any(_contains(argument, source, {command_name}) for argument in _arguments(call))
+            for call in function["calls"]
+        ):
+            continue
+        if any(
+            prefix_copy.start_byte < item.start_byte < loop.start_byte
+            and item.type in {"assignment_expression", "init_declarator"}
+            and (
+                (left := item.child_by_field_name("left") or item.child_by_field_name("declarator")) is not None
+                and _text(source, left).strip() == command_name
+                or (right := item.child_by_field_name("right") or item.child_by_field_name("value")) is not None
+                and _contains(right, source, {command_name})
+            )
+            for item in _walk(function["node"])
+        ):
+            continue
+        if any(
+            loop.end_byte < call.start_byte < sink.start_byte
+            and any(_contains(argument, source, {command_name}) for argument in _arguments(call))
+            for call in function["calls"]
+        ):
+            continue
+        if any(
+            loop.end_byte < item.start_byte < sink.start_byte
+            and item.type in {"assignment_expression", "init_declarator"}
+            and (
+                (left := item.child_by_field_name("left") or item.child_by_field_name("declarator")) is not None
+                and _text(source, left).strip() == command_name
+                or (right := item.child_by_field_name("right") or item.child_by_field_name("value")) is not None
+                and _contains(right, source, {command_name})
+            )
+            for item in _walk(function["node"])
+        ):
+            continue
+        loop_branches = _if_branch_ancestors(loop)
+        sink_branches = _if_branch_ancestors(sink)
+        if (
+            _control_ancestors(loop).issubset(_control_ancestors(sink))
+            and all(loop_branches[key] == sink_branches[key] for key in loop_branches.keys() & sink_branches.keys())
+        ):
+            return True
+    return False
 
 
 def _proven_contained_path_validator(function: dict) -> bool:
@@ -2816,6 +2947,8 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                         if command and _proven_shell_allowlist_at_sink(
                             current, sink, tainted, local_definitions_by_name,
                         ):
+                            command = False
+                        if command and _shell_sink_unreachable_after_fixed_prefix_guard(current, sink):
                             command = False
                         if cwe == "CWE-134" and _validated_format_arguments(
                             current, sink,

@@ -9288,6 +9288,31 @@ cleanup(sys + CLEANUP_OFFSET); APPEND_LATER system(sys); } return 0; }
     assert bool(command_findings) is expected_command_finding
     assert skipped == []
 
+
+@pytest.mark.parametrize(
+    "guard_action, expected_command_finding",
+    [("return 0;", False), ('fprintf(stderr, "illegal character");', True)],
+)
+def test_c_graph_proves_fixed_command_prefix_guard_makes_shell_sink_unreachable(
+    tmp_path, guard_action, expected_command_finding,
+):
+    source = "".join([
+        "#include <stdlib.h>\n#include <stdio.h>\n#include <string.h>\n#include <ctype.h>\n",
+        '#define SIZE_CMD 10\nconst char cmd[SIZE_CMD] = "/bin/cat ";\n',
+        "int main() { char sys[512]; char buff[512]; ",
+        "if (fgets(buff, 512 - SIZE_CMD, stdin)) { strcpy(sys, cmd); strcat(sys, buff); ",
+        "for (int i = 0; i < strlen(sys); i++) { ",
+        f"if (!isalpha(sys[i]) && sys[i] != '.') {{ {guard_action} }} ",
+        "} system(sys); } return 0; }\n",
+    ])
+    repo = _c_repo(tmp_path, ".c", source, "")
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    command_findings = [finding for finding in findings if finding["cwe"] == ["CWE-78"]]
+    assert bool(command_findings) is expected_command_finding
+    assert skipped == []
+
 def test_c_graph_does_not_trust_an_incomplete_digit_validator(tmp_path):
     repo = _c_repo(
         tmp_path, ".c",
