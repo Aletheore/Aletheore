@@ -583,6 +583,7 @@
     "posixpath",
     "normpath",
     "deque",
-    "defaultdict"
+    "defaultdict",
+    "sqli"
   ]
 }
