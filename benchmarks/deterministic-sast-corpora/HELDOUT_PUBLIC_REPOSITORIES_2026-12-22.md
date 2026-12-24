@@ -182,3 +182,20 @@ does not establish a precision estimate or satisfy the 80% promotion gate.
 Commons IO is now consumed for `java-unbounded-recursion`; use another pinned
 project for a blind rule-specific evaluation. Earlier saved full-scan output
 predates this replay and must not be used as the current rule's hit population.
+
+### Follow-up — Swift recursion overload filter replay (2026-12-24)
+
+Applied `filter_proven_swift_overload_recursion` to the saved 86-hit
+`swift-unbounded-recursion` population from the pinned Alamofire revision
+`d0c82bba2866cf4e62da6e7f49c2b7f0f050c9ca`. The native Swift call graph
+proved 34 call sites target a different declaration and removed those
+candidates. Fifty-two candidates remain because they are actual self-calls,
+the graph did not resolve the call to one exact declaration, or the Swift file
+did not parse cleanly for the filter. The filter fails open in all of those
+cases.
+
+This is a targeted replay of saved findings, not a fresh Semgrep scan or a
+manual precision review. The 52 retained candidates are not confirmed
+vulnerabilities. Alamofire is now consumed for this rule and must not be used
+as blind held-out precision evidence for it. The replay does not satisfy the
+50-hit manual-review or 80% promotion gate.
