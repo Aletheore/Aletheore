@@ -1339,6 +1339,21 @@ scan JSON SHA-256 is
 This development corpus has informed rule changes and is not held-out precision
 evidence.
 
+### C/C++ unbounded scanf string writes (2026-12-24)
+
+The graph scanner now parses literal `scanf`, `fscanf`, and `sscanf` formats
+for unbounded `%s` and scanset conversions into fixed character arrays. It
+also checks explicit string/scanset widths plus the terminating NUL against
+the known array capacity, and accounts for suppressed conversions so
+variadic arguments remain aligned. Bounded numeric reads and string widths
+that leave room for NUL stay quiet. CASTLE-C250 CWE-787 cases 1, 4, and 5 are
+now detected; cases 8 and 9 with bounded numeric reads remain quiet. The full
+250-case replay produced **30 true positives, 3 false positives, 120 false
+negatives, 97 true negatives, and 0 skipped cases**. Most remaining misses
+are outside this scanner's implemented CWE set; these same-corpus results
+are not held-out precision evidence. The graph suite passes **765 tests**;
+Ruff and `git diff --check` pass.
+
 ### C/C++ cross-function rejecting path guard and shell reachability (2026-12-24)
 
 The graph pass now follows a narrow same-file case where a path string is

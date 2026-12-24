@@ -1351,6 +1351,121 @@ def _sink_tainted(function: dict, call, tainted: set[str]) -> tuple[bool, str | 
     return False, None
 
 
+def _scanf_string_writes(format_text: str) -> list[tuple[int, int | None, bool]]:
+    """Return (argument index, field width, terminates) for string reads."""
+    writes = []
+    argument_index = 0
+    position = 0
+    while position < len(format_text):
+        if format_text[position] != "%":
+            position += 1
+            continue
+        position += 1
+        if position < len(format_text) and format_text[position] == "%":
+            position += 1
+            continue
+        suppressed = position < len(format_text) and format_text[position] == "*"
+        if suppressed:
+            position += 1
+        width_start = position
+        while position < len(format_text) and format_text[position].isdigit():
+            position += 1
+        width = int(format_text[width_start:position]) if position > width_start else None
+        allocated = position < len(format_text) and format_text[position] == "m"
+        if allocated:
+            position += 1
+        while position < len(format_text) and format_text[position] in "hljztL":
+            position += 1
+        if position >= len(format_text):
+            break
+        conversion = format_text[position]
+        if conversion == "[":
+            position += 1
+            if position < len(format_text) and format_text[position] in "^]":
+                position += 1
+            while position < len(format_text) and format_text[position] != "]":
+                position += 1
+            if position < len(format_text):
+                position += 1
+        else:
+            position += 1
+        string_like = conversion in {"s", "["}
+        if not suppressed and string_like and not allocated:
+            writes.append((argument_index, width, True))
+        elif not suppressed and conversion == "c" and width is not None:
+            writes.append((argument_index, width, False))
+        if not suppressed:
+            argument_index += 1
+    return writes
+
+
+def _char_array_capacity(function: dict, expression: str) -> int | None:
+    normalized = re.sub(r"\s+", "", expression)
+    match = re.fullmatch(r"(?:&)?([A-Za-z_]\w*)(?:\[0\])?", normalized)
+    if match is None:
+        return None
+    name = match.group(1)
+    source_text = function["source"].decode("utf-8", errors="replace")
+    declaration = re.search(
+        rf"\bchar\b[^;{{}}]*?\b{re.escape(name)}\s*\[\s*(\d+)\s*\]",
+        source_text,
+    )
+    return int(declaration.group(1)) if declaration is not None else None
+
+
+def _unbounded_scan_write_findings(function: dict) -> list[dict]:
+    """Find scanf-family string writes whose format can exceed char arrays."""
+    layouts = {"scanf": 0, "fscanf": 1, "sscanf": 1}
+    findings = []
+    for call in function["calls"]:
+        name = _call_name(call, function["source"])
+        args = _arguments(call)
+        if name == "gets" and args:
+            capacity = _char_array_capacity(function, _text(function["source"], args[0]))
+            if capacity is not None:
+                findings.append(_unbounded_scan_finding(function, call, "gets", capacity, None))
+            continue
+        format_index = layouts.get(name)
+        if format_index is None or format_index >= len(args):
+            continue
+        try:
+            format_text = ast.literal_eval(_text(function["source"], args[format_index]))
+        except (SyntaxError, ValueError):
+            continue
+        if not isinstance(format_text, str):
+            continue
+        for argument_index, width, terminates in _scanf_string_writes(format_text):
+            output_index = format_index + 1 + argument_index
+            if output_index >= len(args):
+                break
+            capacity = _char_array_capacity(function, _text(function["source"], args[output_index]))
+            if capacity is None:
+                continue
+            if width is None or width + int(terminates) > capacity:
+                findings.append(_unbounded_scan_finding(function, call, name, capacity, width))
+                break
+    return findings
+
+
+def _unbounded_scan_finding(function: dict, call, api: str, capacity: int, width: int | None) -> dict:
+    line = call.start_point[0] + 1
+    width_description = "without a field width" if width is None else f"with width {width}"
+    return {
+        "rule_id": "c-cpp-graph-unbounded-input-buffer-write",
+        "title": f"Unbounded {api} write into a fixed C buffer",
+        "message": f"{api} writes a string into a {capacity}-byte buffer {width_description}; reserve space for the terminating NUL and apply a smaller field width.",
+        "path": function["path"],
+        "line": line,
+        "severity": "warning",
+        "confidence": "HIGH",
+        "type": "vulnerability",
+        "category": "security",
+        "cwe": ["CWE-787"],
+        "evidence_type": "unbounded_input_conversion",
+        "request_input_flow": True,
+    }
+
+
 def _ssrf_sink_tainted(function: dict, call, tainted: set[str]) -> bool:
     name = _call_name(call, function["source"])
     args = _arguments(call)
@@ -3125,6 +3240,7 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
     seen = set()
     states_seen = set()
     for function in unique.values():
+        findings.extend(_unbounded_scan_write_findings(function))
         resolved = resolved_callees_by_call.get((function["path"], function["name"]), {})
         function["_resolved_callees"] = resolved
         bindings = _c_scope_bindings(function)

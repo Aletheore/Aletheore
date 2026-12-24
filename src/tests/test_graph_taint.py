@@ -9367,6 +9367,37 @@ def test_c_graph_proves_interprocedural_slash_rejecting_path_guard_blocks_shell_
     assert path_findings  # access(path) executes before the rejecting guard
     assert skipped == []
 
+
+@pytest.mark.parametrize(
+    "capacity, call, expected_finding",
+    [
+        (10, 'scanf("%s", name);', True),
+        (10, 'fscanf(stdin, "%[a-z]", name);', True),
+        (10, 'scanf("%9s", name);', False),
+        (10, 'scanf("%10s", name);', True),
+        (10, 'scanf("%*s %9s", name);', False),
+        (2, 'scanf("%3c", name);', True),
+        (10, 'scanf("%3d", &number);', False),
+    ],
+)
+def test_c_graph_detects_unbounded_scanf_string_writes_and_respects_widths(
+    tmp_path, capacity, call, expected_finding,
+):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <stdio.h>\n'
+        f'int main() {{ char name[{capacity}]; int number; {call} return 0; }}\n',
+        "",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    write_findings = [finding for finding in findings if finding["rule_id"] == "c-cpp-graph-unbounded-input-buffer-write"]
+    assert bool(write_findings) is expected_finding
+    if expected_finding:
+        assert write_findings[0]["cwe"] == ["CWE-787"]
+    assert skipped == []
+
 def test_c_graph_does_not_trust_an_incomplete_digit_validator(tmp_path):
     repo = _c_repo(
         tmp_path, ".c",
