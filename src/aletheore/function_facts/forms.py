@@ -34,6 +34,7 @@ _JOINED = frozenset({
     "additive_expression", "multiplicative_expression", "comparison_expression", "equality_expression", "conjunction_expression", "disjunction_expression", "infix_expression",
     "range_expression", "as_expression", "satisfies_expression", "cast_expression", "type_cast_expression", "is_expression", "instanceof_expression", "elvis_expression",
     "nil_coalescing_expression", "reference_expression", "pointer_expression", "await", "await_expression", "unary_op_expression", "error_suppression_expression",
+    "sizeof_expression", "co_await_expression", "clone_expression",
 })
 _NEEDS = _JOINED | _ASSIGNS | _FUNCTIONS
 # What is written straight behind an expression and binds to its last part.
@@ -59,6 +60,7 @@ _WORDS_BEFORE_BRACKET = frozenset("and or not in if is return else elif while".s
 _PYTHON_STRING = re.compile(r"""(?s)([A-Za-z]*)(\"\"\"|'''|"|')(.*)\2""")
 _ESCAPED = re.compile(r"""(?s)\\(.)|(")""")
 _HALF_ESCAPE = re.compile(r"\\(?:x[0-9a-fA-F]*|[0-7]{1,2}|u[0-9a-fA-F]{0,3})\Z")
+_QUOTED_PART = re.compile(r"""("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)""", re.S)
 _IDENTIFIER = re.compile(r"[A-Za-z_$][\w$]*")
 
 _HOLE = "{\0}"                       # stands for the code inside a string while the text around it is worked on
@@ -284,7 +286,7 @@ class Forms:
                         gone, inherit = ("(", ")"), named[0]
                         stack.append((None, "inner", (span, len(at), (inherit.start_byte, inherit.end_byte))))
                 elif kind in _NEEDS:
-                    if holder in _JOINED or (first and holder in _BEHIND):
+                    if holder in _JOINED or (first and holder in _BEHIND and not (kind == "unary_expression" and holder == "navigation_expression")):
                         between(span[0])
                         put("(", span[0], span[0])
                         stack.append((None, "put", (")", span[1], span[1])))
@@ -409,8 +411,14 @@ class Forms:
 
 def loose(text: str) -> str:
     """Text that has no node of its own, without what a formatter changes."""
-    text = re.sub(r",(?=[)\]}]|$)", "", re.sub(r"[\s;]+", "", text)).replace("'", '"')
-    return re.sub(r"(?<![\w)\]])\((\w+)\)", r"\1", text)
+    out = []
+    for i, part in enumerate(_QUOTED_PART.split(text)):
+        if i % 2 == 0:                                   # not in a string
+            part = re.sub(r"(?<=\w)[\s;]+(?=\w)", " ", part)
+            part = re.sub(r",(?=[)\]}]|$)", "", re.sub(r"(?<!\w)[\s;]+|[\s;]+(?!\w)", "", part))
+            part = re.sub(r"(?<![\w)\]])\((\w+)\)", r"\1", part)
+        out.append(part)
+    return "".join(out).replace("'", '"')
 
 
 def _needless(node: Node, holder: str, first: bool, src: bytes) -> bool:
@@ -422,6 +430,8 @@ def _needless(node: Node, holder: str, first: bool, src: bytes) -> bool:
         return True
     if holder == "new_expression":
         return False
+    if kind == "unary_expression" and holder == "navigation_expression":
+        return False                                     # the Kotlin grammar reads `-a.b()` as `(-a).b()`
     text = src[node.start_byte:node.end_byte]
     if kind in _MADE:
         return text.endswith((b")", b"}"))               # `(new A).b()` is not `new A.b()`
