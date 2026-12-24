@@ -9168,6 +9168,26 @@ def test_cpp_graph_memory_candidates_detect_use_after_delete_member_access(tmp_p
     assert finding["path"] == "main.cpp"
 
 
+def test_cpp_graph_memory_candidates_detect_use_after_delete_field_read(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".cpp",
+        "struct Item { int value; };\n"
+        "int show(Item *item) { delete item; return item->value; }\n"
+        "int safe(Item *item) { delete item; item = new Item{7}; return item->value; }\n",
+        "",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+
+    assert skipped == []
+    finding, = [
+        item for item in findings
+        if item["rule_id"] == "c-cpp-graph-use-after-free"
+    ]
+    assert finding["cwe"] == ["CWE-416"]
+    assert finding["path"] == "main.cpp"
+
+
 def test_cpp_graph_memory_candidates_detect_use_after_unique_ptr_reset(tmp_path):
     repo = _c_repo(
         tmp_path, ".cpp",
