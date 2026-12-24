@@ -76,6 +76,41 @@ def test_internal_graph_candidate_merges_with_semgrep_in_either_order():
         assert finding["guard"] == graph["guard"]
 
 
+def test_real_python_graph_path_candidate_merges_at_matching_semgrep_sink(tmp_path):
+    from aletheore.call_edges import build_call_graph
+    from aletheore.static_analysis.graph_taint import find_python_graph_sql_candidates
+
+    (tmp_path / "app.py").write_text(
+        'from db import read_file\ndef handler(request):\n'
+        '    read_file(request.args.get("name"))\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "db.py").write_text(
+        'from flask import request\ndef read_file(value):\n'
+        '    return open(value or request.args.get("other")).read()\n',
+        encoding="utf-8",
+    )
+    graph, skipped = find_python_graph_sql_candidates(
+        tmp_path,
+        build_call_graph(tmp_path, ["python"]),
+        [{"file": "app.py", "handler": "handler", "path": "/files"}],
+    )
+    assert skipped == []
+    graph, = [item for item in graph if item["rule_id"] == "python-graph-cross-file-path-traversal"]
+
+    semgrep = {
+        "tool": "semgrep", "rule_id": "path-traversal-python-hint", "path": "db.py", "line": 3,
+        "category": "security", "cwe": ["CWE-22"], "confidence": "MEDIUM",
+    }
+    finding, = _deduplicate_graph_candidates([semgrep, graph])
+
+    assert finding["rule_id"] == semgrep["rule_id"]
+    assert finding["also_matched_by"] == [graph["rule_id"]]
+    evidence, = finding["corroborating_evidence"]
+    assert evidence["flow_source"] == {"file": "app.py", "line": 3}
+    assert evidence["flow_hops"] == [{"file": "app.py", "line": 3, "callee": "read_file"}]
+
+
 def test_joern_and_internal_graph_candidates_on_one_sink_become_one_finding():
     joern = {
         "tool": "joern", "rule_id": "python-cross-file-sql-injection", "path": "app.py", "line": 18,
