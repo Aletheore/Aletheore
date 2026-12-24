@@ -253,6 +253,47 @@ models:
           - metavariable-regex:
               metavariable: $METHOD
               regex: "(?i)^(get|post|put|patch|delete|all|use)$"
+  javascript.web_request_objects:
+    source_context: request_input
+    pattern-sources:
+      - pattern-either:
+          - pattern: req.body
+          - pattern: req.query
+          - pattern: req.params
+          - pattern: request.body
+          - pattern: request.query
+          - pattern: request.params
+          - pattern: ctx.request.body
+          - pattern: ctx.request.query
+          - pattern: ctx.request.params
+          - pattern: ctx.query
+          - pattern: ctx.params
+          - pattern: c.req.json()
+          - pattern: ctx.req.json()
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.query
+              - pattern: $REQ.params
+              - pattern: $REQ.body
+          - pattern-inside: |
+              $APP.$METHOD(..., ($REQ, ...) => {
+                ...
+              })
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: "(?i)^(get|post|put|patch|delete|all|use)$"
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.query
+              - pattern: $REQ.params
+              - pattern: $REQ.body
+          - pattern-inside: |
+              $APP.$METHOD(..., function ($REQ, ...) {
+                ...
+              })
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: "(?i)^(get|post|put|patch|delete|all|use)$"
   javascript.browser_url_input:
     source_context: request_input
     pattern-sources:

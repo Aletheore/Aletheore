@@ -6500,3 +6500,24 @@ same-path candidate.
   itself still cannot complete.
 - After these changes, `src/tests/test_semgrep_scanner.py` passed all **80
   tests in 45.18 seconds**; Ruff and `git diff --check` passed.
+
+### JavaScript request-object source scoping (2026-12-24)
+
+The prototype-pollution Semgrep rule used unscoped `$REQ.body` and
+`$REQ.query` patterns. Those patterns can treat unrelated values such as
+`document.body` as request input. The shared JavaScript taint library now has
+framework-scoped whole-request-object sources alongside its existing
+field-level sources. The prototype-pollution rule uses both models, and its
+fixtures now put positive request-object flows inside Express route handlers;
+`document.body` is a safe control. The marked-line deterministic rule gate
+passed (**1 passed, 12 deselected**).
+
+A security-only JavaScript/TypeScript Semgrep scan over **189** source files
+and **27** applicable rules initially reported three taint fixpoint timeouts
+and eight partial-parse errors. The timeout retry recovered the SQL-injection
+timeout on `static/map.js` after static browser assets were excluded from the
+server-side JavaScript SQL rule, and recovered two SSRF timeouts on bundled
+browser libraries when each rule/file pair was isolated. One timeout remains:
+`prototype-pollution-external-keys-hint` on `static/map.js`. It remains visible
+as an incomplete scan; no claim of full JavaScript/TypeScript timeout
+elimination is made.
