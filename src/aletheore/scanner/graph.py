@@ -28,7 +28,7 @@ import tree_sitter_typescript as tstypescript
 from tree_sitter import Language, Node, Parser, Tree
 
 from aletheore import tree_walk
-from aletheore.safe_io import mapped_or_read, read_bytes_or_none, read_text_lenient
+from aletheore.safe_io import read_bytes_or_none, read_text_lenient
 from aletheore.source_io import FileTooLargeError, read_source_bytes
 from aletheore.repo_config import is_ignored
 from aletheore.scanner.csharp_receivers import ReceiverTypes, definitely_not, normalize_type
@@ -328,8 +328,6 @@ _FUNCTION_LIKE_NODE_TYPES = frozenset({
     # `do...end`, which already works via do_block) stays uncovered
     # rather than fixing one gap by opening a worse one.
 })
-
-
 _MAX_ANCESTOR_HOPS = 4096
 
 
@@ -5941,7 +5939,7 @@ def _mapped_source(path: Path):
         if os.fstat(source_file.fileno()).st_size == 0:
             yield b""
             return
-        with mapped_or_read(source_file) as source:
+        with mmap.mmap(source_file.fileno(), 0, access=mmap.ACCESS_READ) as source:
             yield source
 
 

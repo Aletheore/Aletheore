@@ -1141,24 +1141,8 @@ def test_javascript_graph_taint_does_not_seed_express_response_parameter(tmp_pat
     assert skipped == []
 
 
-def test_typescript_graph_taint_seeds_fastify_request_object_before_helper_call(tmp_path):
-    repo = _js_repo(
-        tmp_path, ".ts",
-        'import { runQuery } from "./db";\n'
-        'function handler(request: FastifyRequest, reply: FastifyReply) { runQuery(request); }\n',
-        'export function runQuery(request: FastifyRequest) { db.execute("SELECT * FROM items WHERE id=" + request.query.id); }\n',
-    )
 
-    findings, skipped = find_javascript_graph_sql_candidates(
-        repo, build_call_graph(repo, ["typescript"]),
-        [{"file": "app.ts", "handler": "handler", "path": "/items", "framework": "fastify"}],
-    )
 
-    assert skipped == []
-    finding, = findings
-    assert finding["rule_id"] == "javascript-graph-cross-file-sql-injection"
-    assert finding["flow_source"]["file"] == "app.ts"
-    assert finding["path"] == "db.ts"
 
 
 @pytest.mark.parametrize(
@@ -1211,6 +1195,14 @@ def test_javascript_graph_taint_seeds_only_destructured_request_properties(
             'function runQuery(input) { db.execute("SELECT * FROM items WHERE id=" + input); }\n'
             'module.exports = { runQuery };\n',
         ),
+        (
+            ".js",
+            "hono",
+            'const { runQuery } = require("./db");\n'
+            'function handler({ req }) { runQuery(req); }\n',
+            'function runQuery(request) { db.execute("SELECT * FROM items WHERE id=" + request.query("id")); }\n'
+            'module.exports = { runQuery };\n',
+        ),
     ],
 )
 def test_framework_graph_taint_seeds_typed_and_nested_destructured_request_values(
@@ -1249,7 +1241,6 @@ def test_typescript_graph_taint_seeds_fastify_request_object_before_helper_call(
     assert finding["rule_id"] == "javascript-graph-cross-file-sql-injection"
     assert finding["flow_source"]["file"] == "app.ts"
     assert finding["path"] == "db.ts"
-
 
 
 def test_javascript_graph_taint_follows_helper_return_to_route_local_sql_sink(tmp_path):
@@ -4553,6 +4544,10 @@ def test_go_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     finding, = findings
     assert finding["rule_id"] == "go-graph-cross-file-sql-injection"
     assert finding["path"] == "db/db.go"
+
+
+
+
 
 
 @pytest.mark.parametrize(

@@ -7,39 +7,13 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 - Added: Aletheore's native path-sensitive SQL guard proof now suppresses a Semgrep SQL hint only when both findings identify the same file, line, and column. Unknown or unguarded flows, missing locations, and other sinks on the same line remain visible.
 
-- Added: a native Python mutable-default check for container literals, nested mutable defaults, and imported `list`, `dict`, `set`, `deque`, and `defaultdict` factories. Immutable defaults stay quiet.
-
-- Added: a native Python subprocess portability check for `text=True` or `universal_newlines=True` without `encoding`. Calls with explicit encodings and false or dynamic text-mode values stay quiet.
-
-- Added: a native multiline-regex portability hint for Python, JavaScript, and Go patterns whose unescaped `# Changelog
-
-Notable changes to Aletheore, by release. The working code lives in `src/` — see
-[`src/README.md`](src/README.md) for the full command reference.
-
- anchor lacks `\r?`. Escaped dollars, character classes, non-multiline regexes, and CRLF-tolerant controls stay quiet.
-
-- Added: a native Python check for parent-relative `Path(...).parent / ref` keys converted to POSIX text without normalization. `posixpath.normpath`, imported aliases, and unrelated `as_posix()` calls are handled as controls.
-
-- Added: a native Python whole-file-read hint for unbounded `Path.read_text`, `Path.read_bytes`, zero-argument stream reads, full CSV loads, and zero-length memory maps. A prior same-path size check that rejects oversized input and bounded stream reads stay quiet; matching Semgrep results corroborate the native finding.
-
 - Added: a native tree-sitter and AST file-read-in-loop hint for Python, JavaScript/TypeScript, Go, Rust, and Ruby. Matching Semgrep reports corroborate the native finding instead of adding a duplicate.
-
-- Fixed: Aletheore's shared code-graph symbol classification now bounds syntax-tree parent walks at 4,096 hops and treats an overlong chain conservatively as nested, preventing hostile source from causing an unbounded ancestor walk.
+- Added: a native Python whole-file-read hint for unbounded `Path.read_text`, `Path.read_bytes`, zero-argument stream reads, full CSV loads, and zero-length memory maps. A prior same-path size check that rejects oversized input and bounded stream reads stay quiet; matching Semgrep results corroborate the native finding.
+- Added: a native Python check for parent-relative `Path(...).parent / ref` keys converted to POSIX text without normalization. `posixpath.normpath`, imported aliases, and unrelated `as_posix()` calls are handled as controls.
+- Added: a native multiline-regex portability hint for Python, JavaScript, and Go patterns whose unescaped `$` anchor lacks `\r?`. Escaped dollars, character classes, non-multiline regexes, and CRLF-tolerant controls stay quiet.
+- Added: a native Python subprocess portability check for `text=True` or `universal_newlines=True` without `encoding`. Calls with explicit encodings and false or dynamic text-mode values stay quiet.
+- Added: a native Python mutable-default check for container literals, nested mutable defaults, and imported `list`, `dict`, `set`, `deque`, and `defaultdict` factories. Immutable defaults stay quiet.
 - Added: a native Python AST check for parser error handlers that omit `RecursionError`; bounded JSON/YAML/TOML parse calls with parse-error-only handlers produce a low-confidence reliability hint, while recursion-aware and broad-handler controls stay quiet. Same-rule Semgrep results merge into the native finding.
-- Fixed: Terraform reference scanning stops reopening and reparsing later files once the edge budget is exceeded, and reports the truncation in its result.
-- Improved: Non-git code location searches scan each source file once for all query identifiers, while retaining streamed reads and the deadline budget.
-- Added: Aletheore's native Python and JavaScript/TypeScript archive-extraction checks find manually written ZIP/TAR member paths that reach writes without resolved-root containment, and leave standard safe extraction APIs and resolved-root controls quiet.
-- Added: Aletheore's native archive-bomb scan checks Python, JavaScript/TypeScript, Go, and Java for unbounded decompression output and whole-archive extraction, with explicit bounded-output controls.
-- Improved: Same-line CWE-409 matches from the native archive-bomb scanner and Semgrep merge into one finding, preserving the native result and recording the Semgrep rule as corroborating evidence.
-- Improved: Exact-line CWE-22 matches from the native archive-slip scanner and Semgrep also merge into one finding with the native path analysis retained.
-- Improved: Native archive-slip findings now point to the filesystem write sink, making same-line rule corroboration and source navigation exact.
-- Verified: Native archive-slip analysis matches all eight unsafe cases in the existing Python, JavaScript/TypeScript, Go, and Java corpus, while leaving basename and resolved-containment controls quiet. It handles Go/Java archive-member parameters and typed TypeScript entry parameters.
-- Verified: The native archive-bomb scanner matches all 15 unsafe cases in the existing four-language corpus and stays quiet on its bounded-control files; Python import aliases such as `from shutil import unpack_archive` are resolved.
-- Improved: Native archive-slip checks now also cover Go ZIP member paths joined to extraction roots and written through filesystem APIs, with `filepath.Rel` traversal rejection controls.
-- Improved: Native archive-slip checks now cover Java ZIP member paths written through filesystem APIs, with canonical-path rejection controls.
-- Improved: Go archive-slip analysis recognizes the platform-specific `filepath.Rel` parent-prefix rejection idiom using `os.PathSeparator`.
-- Fixed: Python archive-slip analysis now recognizes resolved-path guards that reject escaping members before a later write, and drops stale member-path taint after a safe overwrite.
-
 - Added: Aletheore's native Python graph taint follows request-derived values across resolved helper calls into response-header setters and mapping assignments, including `response.headers.set/add/append`, `response` or `resp` `set_header/add_header`, and `response.headers["X"] = value` or `response["X"] = value`. Complete literal CR/LF removal chains stay quiet, and response-header findings carry CWE-113 while logger findings retain CWE-117.
 
 - Added: Aletheore's native C/C++ graph taint follows external input across resolved helper calls into `syslog`, `fprintf(stderr, ...)`, and `fputs(..., stderr)`, plus `%s` substitutions in literal CGI response-header blocks before the header/body delimiter. Ordinary stdout and body-only values are excluded. Findings map to CLI header/log injection paths as low-confidence CWE-117/CWE-113 candidates. Direct C++ `std::regex_replace` removal of both CR/LF and C `strcspn` truncation with a NUL terminator are recognized, including resolved one-argument helpers with one proven sanitized return; conditional-only cleanup, later writes, and deeper wrapper chains remain unproven.

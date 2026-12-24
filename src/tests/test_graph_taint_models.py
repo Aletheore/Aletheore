@@ -1,6 +1,7 @@
 import pytest
 
 from aletheore.static_analysis.graph_taint_models import (
+    framework_destructured_parameter_paths,
     is_header_log_sanitizer,
     is_html_sanitizer,
     is_framework_handler_parameter_source,
@@ -72,6 +73,16 @@ def test_fastapi_handler_model_excludes_method_receivers_and_response_helpers(pa
 def test_fastapi_handler_model_keeps_request_fields_and_rejects_missing_framework_metadata():
     assert is_framework_handler_parameter_source("python", "item_id: int", "fastapi")
     assert not is_framework_handler_parameter_source("python", "item_id: int", None)
+
+
+def test_destructured_handler_source_paths_come_from_shared_framework_models():
+    assert framework_destructured_parameter_paths("javascript", "express") == (
+        ("query",), ("params",), ("body",), ("headers",),
+    )
+    assert framework_destructured_parameter_paths("javascript", "koa") == (
+        ("query",), ("params",), ("request", "query"), ("request", "body"),
+    )
+    assert framework_destructured_parameter_paths("javascript", "unknown") == ()
 
 
 def test_rust_framework_extractors_are_not_generic_rust_sources():

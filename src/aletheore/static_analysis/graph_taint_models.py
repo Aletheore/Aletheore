@@ -131,6 +131,25 @@ def is_framework_handler_parameter_source(language: str, text: str, framework: s
     return True
 
 
+def framework_destructured_parameter_paths(language: str, framework: str | None) -> tuple[tuple[str, ...], ...]:
+    """Return shared model paths exposed by destructured route-handler parameters."""
+    if not isinstance(framework, str) or not framework:
+        return ()
+    models = _runtime_models().get(_language_key(language), {})
+    framework_key = framework.casefold().replace("-", "_")
+    configured = models.get("destructured-handler-sources", {}).get(framework_key, [])
+    if not isinstance(configured, list):
+        return ()
+    paths = []
+    for item in configured:
+        if not isinstance(item, str):
+            continue
+        parts = tuple(part for part in item.split(".") if part)
+        if parts:
+            paths.append(parts)
+    return tuple(paths)
+
+
 def is_numeric_sanitizer(language: str, name: str, receiver: str = "") -> bool:
     """Check a numeric conversion against the language-specific sanitizer model."""
     models = _runtime_models().get(_language_key(language), {})

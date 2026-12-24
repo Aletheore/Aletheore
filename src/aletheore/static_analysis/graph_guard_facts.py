@@ -2512,7 +2512,6 @@ def _hop_evidence(flow, caller, call: Node, target, edge) -> dict:
                 "reason": f"binding evidence could not be built: {type(error).__name__}"}
 
 
-
 def _guard_proves_native_sql(item: dict) -> bool:
     guard = item.get("guard")
     if (

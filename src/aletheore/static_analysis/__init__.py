@@ -6,6 +6,8 @@ from pathlib import Path
 from aletheore.finding_tiers import finding_tier as _finding_tier
 from aletheore.network_audit import ContextPropagatingThreadPoolExecutor
 from aletheore.safe_io import read_text_or_none
+from aletheore.static_analysis.archive_bomb_scanner import check_archive_bombs
+from aletheore.static_analysis.archive_slip_scanner import check_archive_slip
 from aletheore.static_analysis.bandit_scanner import check_bandit
 from aletheore.static_analysis.bearer_scanner import check_bearer
 from aletheore.static_analysis.cli_docs_scanner import check_cli_docs
@@ -24,6 +26,7 @@ from aletheore.static_analysis.internationalization_scanner import check_interna
 from aletheore.static_analysis.joern_scanner import check_joern
 from aletheore.static_analysis.language_tools import check_language_tools
 from aletheore.static_analysis.lock_order_scanner import find_lock_order_inversions
+from aletheore.static_analysis.linear_membership_scanner import check_linear_membership
 from aletheore.static_analysis.migration_safety_scanner import check_migration_safety
 from aletheore.static_analysis.mutate_during_iteration_scanner import check_mutate_during_iteration
 from aletheore.static_analysis.mutable_default_scanner import check_mutable_defaults
@@ -31,6 +34,7 @@ from aletheore.static_analysis.network_timeout_scanner import check_network_time
 from aletheore.static_analysis.parser_cap_hint_scanner import find_sibling_parser_cap_gaps
 from aletheore.static_analysis.parse_recursion_scanner import check_parse_recursion
 from aletheore.static_analysis.relative_path_scanner import check_relative_path_normalization
+from aletheore.static_analysis.regex_compile_loop_scanner import check_regex_compiled_in_loops
 from aletheore.static_analysis.pmd_scanner import check_pmd
 from aletheore.static_analysis.schema_index_scanner import check_schema_indexes
 from aletheore.static_analysis.test_assertion_scanner import check_test_assertions
@@ -39,14 +43,10 @@ from aletheore.static_analysis.sonarqube_scanner import check_sonarqube
 from aletheore.static_analysis.structured_syntax_scanner import check_structured_syntax
 from aletheore.static_analysis.subprocess_encoding_scanner import check_subprocess_encoding
 from aletheore.static_analysis.swallowed_exception_scanner import check_swallowed_exceptions
-from aletheore.static_analysis.archive_bomb_scanner import check_archive_bombs
-from aletheore.static_analysis.archive_slip_scanner import check_archive_slip
 from aletheore.static_analysis.trivy_scanner import check_trivy
 from aletheore.static_analysis.unbounded_read_scanner import check_unbounded_python_reads
 from aletheore.static_analysis.unbounded_cache_scanner import check_unbounded_caches
 from aletheore.static_analysis.xml_entity_scanner import check_xml_entity_settings
-from aletheore.static_analysis.regex_compile_loop_scanner import check_regex_compiled_in_loops
-from aletheore.static_analysis.linear_membership_scanner import check_linear_membership
 from aletheore.static_analysis.vendored_code_scanner import check_vendored_code
 
 
@@ -238,7 +238,9 @@ def _add_content_fingerprints(findings: list[dict], repo_path: Path) -> list[dic
     return findings
 
 
-_NATIVE_SEMGREP_CORROBORATORS = {"aletheore_archive_bombs", "aletheore_archive_slip", "aletheore_csp_policy"}
+_NATIVE_SEMGREP_CORROBORATORS = {
+    "aletheore_archive_bombs", "aletheore_archive_slip", "aletheore_csp_policy",
+}
 
 
 def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
@@ -294,15 +296,15 @@ def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
                         and previous.get("tool") == "semgrep"
                         and finding.get("tool") == "semgrep"
                     )
-                    archive_semgrep_sink = (
+                    native_semgrep_sink = (
                         not previous_graph
                         and not graph_candidate
                         and (
-                            previous.get("tool") == "semgrep" and finding.get("tool") in _NATIVE_SEMGREP_CORROBORATORS
-                            or finding.get("tool") == "semgrep" and previous.get("tool") in _NATIVE_SEMGREP_CORROBORATORS
+                        previous.get("tool") == "semgrep" and finding.get("tool") in _NATIVE_SEMGREP_CORROBORATORS
+                        or finding.get("tool") == "semgrep" and previous.get("tool") in _NATIVE_SEMGREP_CORROBORATORS
                         )
                     )
-                    if same_semgrep_sink or archive_semgrep_sink or previous_graph != graph_candidate or (
+                    if same_semgrep_sink or native_semgrep_sink or previous_graph != graph_candidate or (
                         graph_candidate and previous_graph and previous.get("tool") != finding.get("tool")
                     ):
                         duplicate_index = previous_index
@@ -327,7 +329,7 @@ def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
             and existing.get("tool") == "semgrep"
             and finding.get("tool") == "semgrep"
         )
-        archive_semgrep_sink = (
+        native_semgrep_sink = (
             not graph_candidate
             and not is_graph_candidate(existing)
             and (
@@ -335,14 +337,14 @@ def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
                 or finding.get("tool") == "semgrep" and existing.get("tool") in _NATIVE_SEMGREP_CORROBORATORS
             )
         )
-        if archive_semgrep_sink and existing.get("tool") in _NATIVE_SEMGREP_CORROBORATORS:
+        if native_semgrep_sink and existing.get("tool") in _NATIVE_SEMGREP_CORROBORATORS:
             candidate, primary = finding, existing
         else:
             candidate = finding if graph_candidate or same_semgrep_sink else existing
             primary = existing if graph_candidate or same_semgrep_sink else finding
         if (
             not graph_candidate and not same_semgrep_sink
-            and (not archive_semgrep_sink or existing.get("tool") not in _NATIVE_SEMGREP_CORROBORATORS)
+            and (not native_semgrep_sink or existing.get("tool") not in _NATIVE_SEMGREP_CORROBORATORS)
         ):
             merged[duplicate_index] = primary
         rule_ids = {str(primary.get("rule_id"))} if primary.get("rule_id") else set()
@@ -382,7 +384,22 @@ def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
 
 def _deduplicate_native_rule_candidates(findings: list[dict]) -> list[dict]:
     """Keep native primary findings when Semgrep reports the identical rule site."""
-    native_tools = {"aletheore_parse_recursion", "aletheore_file_read_in_loop", "aletheore_unbounded_read", "aletheore_regex_compile_loop", "aletheore_linear_membership", "aletheore_relative_path", "aletheore_crlf_regex", "aletheore_subprocess_encoding", "aletheore_mutable_default", "aletheore_mutate_during_iteration", "aletheore_network_timeout", "aletheore_subprocess_timeout", "aletheore_swallowed_exception", "aletheore_unbounded_cache", "aletheore_xml_entity", "aletheore_csp_policy"}
+    native_tools = {
+        "aletheore_parse_recursion", "aletheore_file_read_in_loop", "aletheore_unbounded_read",
+        "aletheore_relative_path",
+        "aletheore_regex_compile_loop",
+        "aletheore_linear_membership",
+        "aletheore_crlf_regex",
+        "aletheore_subprocess_encoding",
+        "aletheore_mutable_default",
+        "aletheore_mutate_during_iteration",
+        "aletheore_network_timeout",
+        "aletheore_subprocess_timeout",
+        "aletheore_swallowed_exception",
+        "aletheore_unbounded_cache",
+        "aletheore_xml_entity",
+        "aletheore_csp_policy",
+    }
     merged: list[dict] = []
     index: dict[tuple[str, int, str, str], int] = {}
 
@@ -1249,7 +1266,7 @@ def annotate_route_reachable_findings(
     # keeping proven-safe flows out of actionable vulnerability findings.
     from aletheore.static_analysis.graph_guard_facts import split_by_guard
 
-    guarded, candidates = split_by_guard(findings)
+    guarded, candidates = split_by_guard(findings, repo_path)
     if guarded:
         existing = static_analysis.get("guarded_flows")
         static_analysis["guarded_flows"] = [
@@ -1376,7 +1393,7 @@ def check_static_analysis(
 
     from aletheore.static_analysis.graph_guard_facts import split_by_guard
 
-    guarded_flows, findings = split_by_guard(_deduplicate_graph_candidates(findings))
+    guarded_flows, findings = split_by_guard(_deduplicate_graph_candidates(findings), repo_path)
     return {
         "checked": True,
         "tools_run": tools_run,

@@ -206,7 +206,6 @@ def test_cross_engine_dedup_keeps_distinct_locations_and_cwes():
     assert len(_deduplicate_graph_candidates(candidates)) == 3
 
 
-
 def test_native_archive_bomb_and_semgrep_same_sink_merge_with_native_primary():
     native = {
         "tool": "aletheore_archive_bombs", "rule_id": "python-unbounded-archive-decompression",
@@ -225,23 +224,6 @@ def test_native_archive_bomb_and_semgrep_same_sink_merge_with_native_primary():
         assert finding["also_matched_by"] == ["unbounded-archive-extraction"]
 
 
-
-def test_native_archive_bomb_finding_reaches_static_analysis_output(tmp_path, monkeypatch):
-    from aletheore.static_analysis.archive_bomb_scanner import check_archive_bombs
-
-    (tmp_path / "unpack.js").write_text("const output = gunzipSync(upload);\n", encoding="utf-8")
-    monkeypatch.setattr(static_analysis_module, "_SCANNERS", (("archive_bombs", check_archive_bombs),))
-    monkeypatch.setattr(static_analysis_module, "_OPTIONAL_SCANNERS", ())
-
-    result = static_analysis_module.check_static_analysis(tmp_path)
-
-    finding, = result["findings"]
-    assert "archive_bombs" in result["tools_run"]
-    assert finding["tool"] == "aletheore_archive_bombs"
-    assert finding["rule_id"] == "javascript-unbounded-archive-decompression"
-
-
-
 def test_native_archive_slip_and_semgrep_same_sink_merge_with_native_primary():
     native = {
         "tool": "aletheore_archive_slip", "rule_id": "java-archive-member-path-traversal",
@@ -259,37 +241,245 @@ def test_native_archive_slip_and_semgrep_same_sink_merge_with_native_primary():
         assert finding["also_matched_by"] == ["java-archive-path-traversal"]
 
 
-def test_native_archive_bomb_finding_reaches_static_analysis_output(tmp_path, monkeypatch):
-    from aletheore.static_analysis.archive_bomb_scanner import check_archive_bombs
-
-    (tmp_path / "unpack.js").write_text("const output = gunzipSync(upload);\n", encoding="utf-8")
-    monkeypatch.setattr(static_analysis_module, "_SCANNERS", (("archive_bombs", check_archive_bombs),))
-    monkeypatch.setattr(static_analysis_module, "_OPTIONAL_SCANNERS", ())
-
-    result = static_analysis_module.check_static_analysis(tmp_path)
-
-    finding, = result["findings"]
-    assert "archive_bombs" in result["tools_run"]
-    assert finding["tool"] == "aletheore_archive_bombs"
-    assert finding["rule_id"] == "javascript-unbounded-archive-decompression"
-
-
-
-def test_native_archive_slip_and_semgrep_same_sink_merge_with_native_primary():
+def test_native_parser_recursion_and_semgrep_same_rule_merge_at_the_try_statement():
     native = {
-        "tool": "aletheore_archive_slip", "rule_id": "java-archive-member-path-traversal",
-        "path": "Extract.java", "line": 14, "category": "security", "cwe": ["CWE-22"],
+        "tool": "aletheore_parse_recursion", "rule_id": "python-parse-missing-recursionerror",
+        "path": "reader.py", "line": 5, "category": "reliability", "confidence": "MEDIUM",
     }
     semgrep = {
-        "tool": "semgrep", "rule_id": "java-archive-path-traversal",
-        "path": "Extract.java", "line": 14, "category": "security", "cwe": ["CWE-22"],
+        "tool": "semgrep", "rule_id": "python-parse-missing-recursionerror",
+        "path": "reader.py", "line": 5, "category": "reliability", "confidence": "MEDIUM",
     }
 
     for candidates in ([semgrep, native], [native, semgrep]):
         finding, = _deduplicate_graph_candidates(candidates)
 
-        assert finding["tool"] == "aletheore_archive_slip"
-        assert finding["also_matched_by"] == ["java-archive-path-traversal"]
+        assert finding["tool"] == "aletheore_parse_recursion"
+        assert finding.get("also_matched_by", []) == []
+        assert finding["corroborating_evidence"][0]["tool"] == "semgrep"
+
+
+def test_native_file_read_and_semgrep_same_rule_merge_with_native_primary():
+    native = {
+        "tool": "aletheore_file_read_in_loop", "rule_id": "python-file-read-in-loop",
+        "path": "worker.py", "line": 9, "category": "performance", "confidence": "LOW",
+    }
+    semgrep = {
+        "tool": "semgrep", "rule_id": "python-file-read-in-loop",
+        "path": "worker.py", "line": 9, "category": "performance", "confidence": "LOW",
+    }
+
+    for candidates in ([semgrep, native], [native, semgrep]):
+        finding, = _deduplicate_graph_candidates(candidates)
+
+        assert finding["tool"] == "aletheore_file_read_in_loop"
+        assert finding["corroborating_evidence"][0]["tool"] == "semgrep"
+
+
+def test_native_file_read_in_loop_scanner_runs_in_main_static_analysis(tmp_path, monkeypatch):
+    from aletheore.static_analysis.file_read_in_loop_scanner import check_file_reads_in_loops
+
+    (tmp_path / "worker.py").write_text(
+        "for item in items:\n    Path(item.path).read_text()\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(static_analysis_module, "_SCANNERS", (("file_reads_in_loops", check_file_reads_in_loops),))
+    monkeypatch.setattr(static_analysis_module, "_OPTIONAL_SCANNERS", ())
+
+    result = static_analysis_module.check_static_analysis(tmp_path)
+
+    finding, = result["findings"]
+    assert "file_reads_in_loops" in result["tools_run"]
+    assert finding["tool"] == "aletheore_file_read_in_loop"
+    assert finding["line"] == 2
+
+
+def test_native_unbounded_read_scanner_runs_in_main_static_analysis(tmp_path, monkeypatch):
+    from aletheore.static_analysis.unbounded_read_scanner import check_unbounded_python_reads
+
+    (tmp_path / "reader.py").write_text("payload = Path(path).read_bytes()\n", encoding="utf-8")
+    monkeypatch.setattr(static_analysis_module, "_SCANNERS", (("unbounded_reads", check_unbounded_python_reads),))
+    monkeypatch.setattr(static_analysis_module, "_OPTIONAL_SCANNERS", ())
+
+    result = static_analysis_module.check_static_analysis(tmp_path)
+
+    finding, = result["findings"]
+    assert "unbounded_reads" in result["tools_run"]
+    assert finding["tool"] == "aletheore_unbounded_read"
+    assert finding["line"] == 1
+
+
+def test_native_relative_path_and_semgrep_same_rule_merge_at_the_path():
+    native = {
+        "tool": "aletheore_relative_path", "rule_id": "python-relative-path-not-normalized",
+        "path": "paths.py", "line": 7, "category": "correctness", "confidence": "MEDIUM",
+    }
+    semgrep = {
+        "tool": "semgrep", "rule_id": "python-relative-path-not-normalized",
+        "path": "paths.py", "line": 7, "category": "correctness", "confidence": "MEDIUM",
+    }
+
+    for candidates in ([semgrep, native], [native, semgrep]):
+        finding, = _deduplicate_graph_candidates(candidates)
+
+        assert finding["tool"] == "aletheore_relative_path"
+        assert finding["corroborating_evidence"][0]["tool"] == "semgrep"
+
+
+def test_native_relative_path_scanner_runs_in_main_static_analysis(tmp_path, monkeypatch):
+    from aletheore.static_analysis.relative_path_scanner import check_relative_path_normalization
+
+    (tmp_path / "paths.py").write_text(
+        "from pathlib import Path\nvalue = (Path(base).parent / ref).as_posix()\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(static_analysis_module, "_SCANNERS", (("relative_paths", check_relative_path_normalization),))
+    monkeypatch.setattr(static_analysis_module, "_OPTIONAL_SCANNERS", ())
+
+    result = static_analysis_module.check_static_analysis(tmp_path)
+
+    finding, = result["findings"]
+    assert "relative_paths" in result["tools_run"]
+    assert finding["tool"] == "aletheore_relative_path"
+    assert finding["line"] == 2
+
+
+def test_native_crlf_regex_and_semgrep_same_rule_merge_at_the_pattern():
+    native = {
+        "tool": "aletheore_crlf_regex", "rule_id": "crlf-sensitive-multiline-regex",
+        "path": "parser.py", "line": 3, "category": "portability", "confidence": "LOW",
+    }
+    semgrep = {
+        "tool": "semgrep", "rule_id": "crlf-sensitive-multiline-regex",
+        "path": "parser.py", "line": 3, "category": "portability", "confidence": "LOW",
+    }
+
+    for candidates in ([semgrep, native], [native, semgrep]):
+        finding, = _deduplicate_graph_candidates(candidates)
+
+        assert finding["tool"] == "aletheore_crlf_regex"
+        assert finding["corroborating_evidence"][0]["tool"] == "semgrep"
+
+
+def test_native_crlf_regex_scanner_runs_in_main_static_analysis(tmp_path, monkeypatch):
+    from aletheore.static_analysis.crlf_regex_scanner import check_crlf_sensitive_regexes
+
+    (tmp_path / "parser.py").write_text(
+        "import re\npattern = re.compile(r'^name=.*$', re.MULTILINE)\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(static_analysis_module, "_SCANNERS", (("crlf_regexes", check_crlf_sensitive_regexes),))
+    monkeypatch.setattr(static_analysis_module, "_OPTIONAL_SCANNERS", ())
+
+    result = static_analysis_module.check_static_analysis(tmp_path)
+
+    finding, = result["findings"]
+    assert "crlf_regexes" in result["tools_run"]
+    assert finding["tool"] == "aletheore_crlf_regex"
+    assert finding["line"] == 2
+
+
+def test_native_subprocess_encoding_and_semgrep_same_rule_merge_at_the_call():
+    native = {
+        "tool": "aletheore_subprocess_encoding", "rule_id": "python-subprocess-text-no-encoding",
+        "path": "worker.py", "line": 5, "category": "portability", "confidence": "HIGH",
+    }
+    semgrep = {
+        "tool": "semgrep", "rule_id": "python-subprocess-text-no-encoding",
+        "path": "worker.py", "line": 5, "category": "portability", "confidence": "HIGH",
+    }
+
+    for candidates in ([semgrep, native], [native, semgrep]):
+        finding, = _deduplicate_graph_candidates(candidates)
+
+        assert finding["tool"] == "aletheore_subprocess_encoding"
+        assert finding["corroborating_evidence"][0]["tool"] == "semgrep"
+
+
+def test_native_subprocess_encoding_scanner_runs_in_main_static_analysis(tmp_path, monkeypatch):
+    from aletheore.static_analysis.subprocess_encoding_scanner import check_subprocess_encoding
+
+    (tmp_path / "worker.py").write_text(
+        "import subprocess\nsubprocess.run(['tool'], text=True)\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(static_analysis_module, "_SCANNERS", (("subprocess_encoding", check_subprocess_encoding),))
+    monkeypatch.setattr(static_analysis_module, "_OPTIONAL_SCANNERS", ())
+
+    result = static_analysis_module.check_static_analysis(tmp_path)
+
+    finding, = result["findings"]
+    assert "subprocess_encoding" in result["tools_run"]
+    assert finding["tool"] == "aletheore_subprocess_encoding"
+    assert finding["line"] == 2
+
+
+def test_native_mutable_default_and_semgrep_same_rule_merge_at_the_definition():
+    native = {
+        "tool": "aletheore_mutable_default", "rule_id": "python-mutable-default",
+        "path": "worker.py", "line": 5, "category": "correctness", "confidence": "MEDIUM",
+    }
+    semgrep = {
+        "tool": "semgrep", "rule_id": "python-mutable-default",
+        "path": "worker.py", "line": 5, "category": "correctness", "confidence": "MEDIUM",
+    }
+
+    for candidates in ([semgrep, native], [native, semgrep]):
+        finding, = _deduplicate_graph_candidates(candidates)
+
+        assert finding["tool"] == "aletheore_mutable_default"
+        assert finding["corroborating_evidence"][0]["tool"] == "semgrep"
+
+
+def test_native_mutable_default_scanner_runs_in_main_static_analysis(tmp_path, monkeypatch):
+    from aletheore.static_analysis.mutable_default_scanner import check_mutable_defaults
+
+    (tmp_path / "worker.py").write_text("def f(values=[]):\n    return values\n", encoding="utf-8")
+    monkeypatch.setattr(static_analysis_module, "_SCANNERS", (("mutable_defaults", check_mutable_defaults),))
+    monkeypatch.setattr(static_analysis_module, "_OPTIONAL_SCANNERS", ())
+
+    result = static_analysis_module.check_static_analysis(tmp_path)
+
+    finding, = result["findings"]
+    assert "mutable_defaults" in result["tools_run"]
+    assert finding["tool"] == "aletheore_mutable_default"
+    assert finding["line"] == 1
+
+
+def test_native_unbounded_read_and_semgrep_same_rule_merge_at_the_call():
+    native = {
+        "tool": "aletheore_unbounded_read",
+        "rule_id": "python-repository-file-read-without-visible-size-cap",
+        "path": "reader.py", "line": 7, "category": "correctness", "confidence": "LOW",
+    }
+    semgrep = {
+        "tool": "semgrep",
+        "rule_id": "python-repository-file-read-without-visible-size-cap",
+        "path": "reader.py", "line": 7, "category": "correctness", "confidence": "LOW",
+    }
+
+    for candidates in ([semgrep, native], [native, semgrep]):
+        finding, = _deduplicate_graph_candidates(candidates)
+
+        assert finding["tool"] == "aletheore_unbounded_read"
+        assert finding["corroborating_evidence"][0]["tool"] == "semgrep"
+
+
+def test_native_parser_recursion_scanner_runs_in_main_static_analysis(tmp_path, monkeypatch):
+    from aletheore.static_analysis.parse_recursion_scanner import check_parse_recursion
+
+    (tmp_path / "reader.py").write_text('''
+import json
+try:
+    data = json.loads(raw)
+except ValueError:
+    data = None
+''', encoding="utf-8")
+    monkeypatch.setattr(static_analysis_module, "_SCANNERS", (("parse_recursion", check_parse_recursion),))
+    monkeypatch.setattr(static_analysis_module, "_OPTIONAL_SCANNERS", ())
+
+    result = static_analysis_module.check_static_analysis(tmp_path)
+
+    finding, = result["findings"]
+    assert "parse_recursion" in result["tools_run"]
+    assert finding["tool"] == "aletheore_parse_recursion"
+    assert finding["line"] == 3
 
 
 def test_native_archive_bomb_finding_reaches_static_analysis_output(tmp_path, monkeypatch):
@@ -1288,252 +1478,3 @@ def test_default_scanners_stay_sequential_when_parallelism_is_disabled(tmp_path,
     static_analysis_module.check_static_analysis(tmp_path)
     assert max(peak) == 1
 
-
-def test_native_parser_recursion_and_semgrep_same_rule_merge_at_the_try_statement():
-    native = {
-        "tool": "aletheore_parse_recursion", "rule_id": "python-parse-missing-recursionerror",
-        "path": "reader.py", "line": 5, "category": "reliability", "confidence": "MEDIUM",
-    }
-    semgrep = {
-        "tool": "semgrep", "rule_id": "python-parse-missing-recursionerror",
-        "path": "reader.py", "line": 5, "category": "reliability", "confidence": "MEDIUM",
-    }
-
-    for candidates in ([semgrep, native], [native, semgrep]):
-        finding, = _deduplicate_graph_candidates(candidates)
-
-        assert finding["tool"] == "aletheore_parse_recursion"
-        assert finding.get("also_matched_by", []) == []
-        assert finding["corroborating_evidence"][0]["tool"] == "semgrep"
-
-
-def test_native_parser_recursion_scanner_runs_in_main_static_analysis(tmp_path, monkeypatch):
-    from aletheore.static_analysis.parse_recursion_scanner import check_parse_recursion
-
-    (tmp_path / "reader.py").write_text('''
-import json
-try:
-    data = json.loads(raw)
-except ValueError:
-    data = None
-''', encoding="utf-8")
-    monkeypatch.setattr(static_analysis_module, "_SCANNERS", (("parse_recursion", check_parse_recursion),))
-    monkeypatch.setattr(static_analysis_module, "_OPTIONAL_SCANNERS", ())
-
-    result = static_analysis_module.check_static_analysis(tmp_path)
-
-    finding, = result["findings"]
-    assert "parse_recursion" in result["tools_run"]
-    assert finding["tool"] == "aletheore_parse_recursion"
-    assert finding["line"] == 3
-
-
-def test_native_file_read_and_semgrep_same_rule_merge_with_native_primary():
-    native = {
-        "tool": "aletheore_file_read_in_loop", "rule_id": "python-file-read-in-loop",
-        "path": "worker.py", "line": 9, "category": "performance", "confidence": "LOW",
-    }
-    semgrep = {
-        "tool": "semgrep", "rule_id": "python-file-read-in-loop",
-        "path": "worker.py", "line": 9, "category": "performance", "confidence": "LOW",
-    }
-
-    for candidates in ([semgrep, native], [native, semgrep]):
-        finding, = _deduplicate_graph_candidates(candidates)
-
-        assert finding["tool"] == "aletheore_file_read_in_loop"
-        assert finding["corroborating_evidence"][0]["tool"] == "semgrep"
-
-
-
-def test_native_file_read_in_loop_scanner_runs_in_main_static_analysis(tmp_path, monkeypatch):
-    from aletheore.static_analysis.file_read_in_loop_scanner import check_file_reads_in_loops
-
-    (tmp_path / "worker.py").write_text(
-        "for item in items:\n    Path(item.path).read_text()\n", encoding="utf-8"
-    )
-    monkeypatch.setattr(static_analysis_module, "_SCANNERS", (("file_reads_in_loops", check_file_reads_in_loops),))
-    monkeypatch.setattr(static_analysis_module, "_OPTIONAL_SCANNERS", ())
-
-    result = static_analysis_module.check_static_analysis(tmp_path)
-
-    finding, = result["findings"]
-    assert "file_reads_in_loops" in result["tools_run"]
-    assert finding["tool"] == "aletheore_file_read_in_loop"
-    assert finding["line"] == 2
-
-
-
-def test_native_unbounded_read_and_semgrep_same_rule_merge_at_the_call():
-    native = {
-        "tool": "aletheore_unbounded_read",
-        "rule_id": "python-repository-file-read-without-visible-size-cap",
-        "path": "reader.py", "line": 7, "category": "correctness", "confidence": "LOW",
-    }
-    semgrep = {
-        "tool": "semgrep",
-        "rule_id": "python-repository-file-read-without-visible-size-cap",
-        "path": "reader.py", "line": 7, "category": "correctness", "confidence": "LOW",
-    }
-
-    for candidates in ([semgrep, native], [native, semgrep]):
-        finding, = _deduplicate_graph_candidates(candidates)
-
-        assert finding["tool"] == "aletheore_unbounded_read"
-        assert finding["corroborating_evidence"][0]["tool"] == "semgrep"
-
-
-def test_native_unbounded_read_scanner_runs_in_main_static_analysis(tmp_path, monkeypatch):
-    from aletheore.static_analysis.unbounded_read_scanner import check_unbounded_python_reads
-
-    (tmp_path / "reader.py").write_text("payload = Path(path).read_bytes()\n", encoding="utf-8")
-    monkeypatch.setattr(static_analysis_module, "_SCANNERS", (("unbounded_reads", check_unbounded_python_reads),))
-    monkeypatch.setattr(static_analysis_module, "_OPTIONAL_SCANNERS", ())
-
-    result = static_analysis_module.check_static_analysis(tmp_path)
-
-    finding, = result["findings"]
-    assert "unbounded_reads" in result["tools_run"]
-    assert finding["tool"] == "aletheore_unbounded_read"
-    assert finding["line"] == 1
-
-
-
-def test_native_relative_path_and_semgrep_same_rule_merge_at_the_path():
-    native = {
-        "tool": "aletheore_relative_path", "rule_id": "python-relative-path-not-normalized",
-        "path": "paths.py", "line": 7, "category": "correctness", "confidence": "MEDIUM",
-    }
-    semgrep = {
-        "tool": "semgrep", "rule_id": "python-relative-path-not-normalized",
-        "path": "paths.py", "line": 7, "category": "correctness", "confidence": "MEDIUM",
-    }
-
-    for candidates in ([semgrep, native], [native, semgrep]):
-        finding, = _deduplicate_graph_candidates(candidates)
-
-        assert finding["tool"] == "aletheore_relative_path"
-        assert finding["corroborating_evidence"][0]["tool"] == "semgrep"
-
-
-def test_native_relative_path_scanner_runs_in_main_static_analysis(tmp_path, monkeypatch):
-    from aletheore.static_analysis.relative_path_scanner import check_relative_path_normalization
-
-    (tmp_path / "paths.py").write_text(
-        "from pathlib import Path\nvalue = (Path(base).parent / ref).as_posix()\n", encoding="utf-8"
-    )
-    monkeypatch.setattr(static_analysis_module, "_SCANNERS", (("relative_paths", check_relative_path_normalization),))
-    monkeypatch.setattr(static_analysis_module, "_OPTIONAL_SCANNERS", ())
-
-    result = static_analysis_module.check_static_analysis(tmp_path)
-
-    finding, = result["findings"]
-    assert "relative_paths" in result["tools_run"]
-    assert finding["tool"] == "aletheore_relative_path"
-    assert finding["line"] == 2
-
-
-
-def test_native_crlf_regex_and_semgrep_same_rule_merge_at_the_pattern():
-    native = {
-        "tool": "aletheore_crlf_regex", "rule_id": "crlf-sensitive-multiline-regex",
-        "path": "parser.py", "line": 3, "category": "portability", "confidence": "LOW",
-    }
-    semgrep = {
-        "tool": "semgrep", "rule_id": "crlf-sensitive-multiline-regex",
-        "path": "parser.py", "line": 3, "category": "portability", "confidence": "LOW",
-    }
-
-    for candidates in ([semgrep, native], [native, semgrep]):
-        finding, = _deduplicate_graph_candidates(candidates)
-
-        assert finding["tool"] == "aletheore_crlf_regex"
-        assert finding["corroborating_evidence"][0]["tool"] == "semgrep"
-
-
-def test_native_crlf_regex_scanner_runs_in_main_static_analysis(tmp_path, monkeypatch):
-    from aletheore.static_analysis.crlf_regex_scanner import check_crlf_sensitive_regexes
-
-    (tmp_path / "parser.py").write_text(
-        "import re\npattern = re.compile(r'^name=.*$', re.MULTILINE)\n", encoding="utf-8"
-    )
-    monkeypatch.setattr(static_analysis_module, "_SCANNERS", (("crlf_regexes", check_crlf_sensitive_regexes),))
-    monkeypatch.setattr(static_analysis_module, "_OPTIONAL_SCANNERS", ())
-
-    result = static_analysis_module.check_static_analysis(tmp_path)
-
-    finding, = result["findings"]
-    assert "crlf_regexes" in result["tools_run"]
-    assert finding["tool"] == "aletheore_crlf_regex"
-    assert finding["line"] == 2
-
-
-
-def test_native_subprocess_encoding_and_semgrep_same_rule_merge_at_the_call():
-    native = {
-        "tool": "aletheore_subprocess_encoding", "rule_id": "python-subprocess-text-no-encoding",
-        "path": "worker.py", "line": 5, "category": "portability", "confidence": "HIGH",
-    }
-    semgrep = {
-        "tool": "semgrep", "rule_id": "python-subprocess-text-no-encoding",
-        "path": "worker.py", "line": 5, "category": "portability", "confidence": "HIGH",
-    }
-
-    for candidates in ([semgrep, native], [native, semgrep]):
-        finding, = _deduplicate_graph_candidates(candidates)
-
-        assert finding["tool"] == "aletheore_subprocess_encoding"
-        assert finding["corroborating_evidence"][0]["tool"] == "semgrep"
-
-
-def test_native_subprocess_encoding_scanner_runs_in_main_static_analysis(tmp_path, monkeypatch):
-    from aletheore.static_analysis.subprocess_encoding_scanner import check_subprocess_encoding
-
-    (tmp_path / "worker.py").write_text(
-        "import subprocess" + chr(10) + "subprocess.run(['tool'], text=True)" + chr(10),
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(static_analysis_module, "_SCANNERS", (("subprocess_encoding", check_subprocess_encoding),))
-    monkeypatch.setattr(static_analysis_module, "_OPTIONAL_SCANNERS", ())
-
-    result = static_analysis_module.check_static_analysis(tmp_path)
-
-    finding, = result["findings"]
-    assert "subprocess_encoding" in result["tools_run"]
-    assert finding["tool"] == "aletheore_subprocess_encoding"
-    assert finding["line"] == 2
-
-
-
-def test_native_mutable_default_and_semgrep_same_rule_merge_at_the_definition():
-    native = {
-        "tool": "aletheore_mutable_default", "rule_id": "python-mutable-default",
-        "path": "worker.py", "line": 5, "category": "correctness", "confidence": "MEDIUM",
-    }
-    semgrep = {
-        "tool": "semgrep", "rule_id": "python-mutable-default",
-        "path": "worker.py", "line": 5, "category": "correctness", "confidence": "MEDIUM",
-    }
-
-    for candidates in ([semgrep, native], [native, semgrep]):
-        finding, = _deduplicate_graph_candidates(candidates)
-
-        assert finding["tool"] == "aletheore_mutable_default"
-        assert finding["corroborating_evidence"][0]["tool"] == "semgrep"
-
-
-def test_native_mutable_default_scanner_runs_in_main_static_analysis(tmp_path, monkeypatch):
-    from aletheore.static_analysis.mutable_default_scanner import check_mutable_defaults
-
-    (tmp_path / "worker.py").write_text(
-        "def f(values=[]):" + chr(10) + "    return values" + chr(10), encoding="utf-8"
-    )
-    monkeypatch.setattr(static_analysis_module, "_SCANNERS", (("mutable_defaults", check_mutable_defaults),))
-    monkeypatch.setattr(static_analysis_module, "_OPTIONAL_SCANNERS", ())
-
-    result = static_analysis_module.check_static_analysis(tmp_path)
-
-    finding, = result["findings"]
-    assert "mutable_defaults" in result["tools_run"]
-    assert finding["tool"] == "aletheore_mutable_default"
-    assert finding["line"] == 1

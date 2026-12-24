@@ -1,10 +1,12 @@
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from aletheore.scanner.graph import (
     PY_LANGUAGE,
     _is_public_symbol,
+    _is_nested_in_function,
     _read_and_parse,
     build_module_graph,
 )
@@ -248,6 +250,18 @@ def test_python_method_inside_a_class_is_not_treated_as_nested_in_a_function(tmp
     modules, _, _ = build_module_graph(tmp_path)
     method = modules[0]["symbols"]["functions"][0]
     assert method["is_public"] is True
+
+
+def test_parent_walk_limit_fails_closed_for_an_unusually_deep_chain(monkeypatch):
+    import aletheore.scanner.graph as graph_module
+
+    monkeypatch.setattr(graph_module, "_MAX_ANCESTOR_HOPS", 3)
+    ancestors = [SimpleNamespace(type="block", parent=None) for _ in range(5)]
+    for current, parent in zip(ancestors, ancestors[1:]):
+        current.parent = parent
+    symbol = SimpleNamespace(parent=ancestors[0])
+
+    assert _is_nested_in_function(symbol) is True
 
 
 def test_javascript_named_function_nested_in_an_arrow_function_is_not_public(tmp_path):
@@ -1343,17 +1357,3 @@ def test_exact_case_check_verifies_discovered_components_of_a_candidate_beside_t
     # check must still reject it because the on-disk spelling is "shared".
     wrong = tmp_path / "Shared" / "lib" / "mod.py"
     assert not graph._exists_exact_case(repo, wrong)
-
-
-def test_parent_walk_limit_fails_closed_for_an_unusually_deep_chain(monkeypatch):
-    from types import SimpleNamespace
-
-    import aletheore.scanner.graph as graph_module
-
-    monkeypatch.setattr(graph_module, "_MAX_ANCESTOR_HOPS", 3)
-    ancestors = [SimpleNamespace(type="block", parent=None) for _ in range(5)]
-    for current, parent in zip(ancestors, ancestors[1:]):
-        current.parent = parent
-    symbol = SimpleNamespace(parent=ancestors[0])
-
-    assert graph_module._is_nested_in_function(symbol) is True

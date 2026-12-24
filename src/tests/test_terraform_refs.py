@@ -68,8 +68,5 @@ resource "aws_subnet" "app" {
     assert len(result["edges"]) == 1
     assert result["truncated"] is True
     assert "edge limit (1) reached" in result["truncation_reason"]
-    # The directory walk order is filesystem-dependent, so check the shape:
-    # every file is opened once to collect resources, then the edge pass
-    # reopens the first file, reaches the limit and never opens the second.
     assert sorted(opened[:2]) == ["a.tf", "b.tf"]
     assert opened[2:] == [opened[0]]

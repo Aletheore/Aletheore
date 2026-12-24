@@ -1266,6 +1266,11 @@ runtime_models:
     fastify: ['\brequest\s*\.\s*(?:query|params|body|headers)\b']
     hono: ['\b\w+\s*\.\s*req\s*\.\s*(?:query|param|json|header)\s*\(']
     koa: ['\bctx\s*\.\s*(?:query|params|request\s*\.\s*(?:query|body))\b']
+    destructured-handler-sources:
+      express: [query, params, body, headers]
+      fastify: [query, params, body, headers]
+      koa: [query, params, request.query, request.body]
+      hono: [req]
     lambda: ['\b(?:event|evt)\s*\.\s*(?:queryStringParameters|pathParameters|body)\b']
     nextjs: ['\b(?:request|req)\s*\.\s*(?:nextUrl\s*\.\s*searchParams|url\s*\.\s*searchParams)\b']
     nestjs: ['@(?:Query|Param|Body|Headers)\s*\(']

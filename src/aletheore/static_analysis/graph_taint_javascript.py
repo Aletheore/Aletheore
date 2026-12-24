@@ -34,6 +34,7 @@ from aletheore.static_analysis.graph_taint_flow import (
     Binding, ClassModel, Flow, LanguageAdapter, Step, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx,
 )
 from aletheore.static_analysis.graph_taint_models import (
+    framework_destructured_parameter_paths,
     is_header_log_sanitizer,
     is_framework_handler_parameter_source,
     is_html_sanitizer,
@@ -177,39 +178,32 @@ def _js_framework_parameter_sources(
 
 def _js_destructured_request_sources(pattern, source: bytes, framework: str) -> set[str]:
     """Seed only fields that are request input when a route parameter is destructured."""
-    framework_key = framework.casefold().replace("-", "_")
-    allowed = {
-        "express": {"query", "params", "body", "headers"},
-        "fastify": {"query", "params", "body", "headers"},
-        "koa": {"query", "params"},
-    }.get(framework_key, set())
-    nested_request_fields = {"query", "params", "body", "headers"}
     found: set[str] = set()
 
-    def collect_bindings(node) -> None:
-        found.update(_js_pattern_bindings(node, source))
+    def collect_path(node, path: tuple[str, ...]) -> None:
+        if node is None:
+            return
+        if not path:
+            found.update(_js_pattern_bindings(node, source))
+            return
+        if node.type != "object_pattern":
+            return
+        head, tail = path[0], path[1:]
+        for property_node in node.named_children:
+            if property_node.type == "pair_pattern":
+                key_node = property_node.child_by_field_name("key")
+                key = _text(source, key_node).strip("\"'")
+                if key == head:
+                    collect_path(property_node.child_by_field_name("value"), tail)
+            elif property_node.type == "shorthand_property_identifier_pattern" and _text(source, property_node) == head:
+                collect_path(property_node, tail)
+            elif property_node.type == "object_assignment_pattern":
+                left = property_node.child_by_field_name("left")
+                if left is not None and _text(source, left) == head:
+                    collect_path(left, tail)
 
-    for property_node in pattern.named_children:
-        if property_node.type == "pair_pattern":
-            key_node = property_node.child_by_field_name("key")
-            value_node = property_node.child_by_field_name("value")
-            key = _text(source, key_node).strip("\"'")
-            if key in allowed:
-                collect_bindings(value_node)
-            elif framework_key == "koa" and key == "request" and value_node is not None and value_node.type == "object_pattern":
-                for nested in value_node.named_children:
-                    if nested.type == "pair_pattern":
-                        nested_key = _text(source, nested.child_by_field_name("key")).strip("\"'")
-                        if nested_key in nested_request_fields:
-                            collect_bindings(nested.child_by_field_name("value"))
-                    elif nested.type == "shorthand_property_identifier_pattern" and _text(source, nested) in nested_request_fields:
-                        collect_bindings(nested)
-        elif property_node.type == "shorthand_property_identifier_pattern" and _text(source, property_node) in allowed:
-            collect_bindings(property_node)
-        elif property_node.type == "object_assignment_pattern":
-            left = property_node.child_by_field_name("left")
-            if left is not None and _text(source, left) in allowed:
-                collect_bindings(left)
+    for path in framework_destructured_parameter_paths("javascript", framework):
+        collect_path(pattern, path)
     return found
 
 
