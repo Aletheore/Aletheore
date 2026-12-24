@@ -6175,9 +6175,9 @@ through JDK and Apache request builders, URL open calls, literal safe URLs,
 unrelated fake client methods, and same-named local shadowing, including a
 local whose lexical block ends before a later field call. The Java-focused
 graph suite passed **221 tests**. Ambiguous cross-file inherited client
-fields, interface-typed wrapper aliases, Apache `var` factory inference, and
-dynamic request-builder flows remain unresolved; this is additional native
-coverage, not a claim of complete Java SSRF coverage.
+fields, interface-typed wrapper aliases, and dynamic request-builder flows
+remain unresolved; this is additional native coverage, not a claim of
+complete Java SSRF coverage.
 
 The Java receiver-type check now follows a bounded superclass chain for
 inherited HTTP client fields and for repository-defined subclasses of known
@@ -6186,10 +6186,16 @@ repository-local superclass declarations across files; private inherited
 fields and ambiguous superclass names do not establish a client receiver.
 Route fixtures confirm that inherited JDK `HttpClient` fields and a local
 subclass retain their SSRF findings, while the existing fake-client shadowing
-cases stay quiet. The Java graph subset passed **214 tests**, and the full
-cross-language graph-taint test file passed **841 tests** with Ruff clean.
+cases stay quiet. The Java graph subset passed **221 tests**, and the full
+cross-language graph-taint test file passed **848 tests** with Ruff clean.
 Superclasses outside the scanned repository, interface-typed wrappers, and the
 other listed gaps remain unresolved.
+
+Apache `var` receiver inference now recognizes `HttpClients.createDefault()`,
+`createSystem()`, and `createMinimal()` for the supported Apache 4 and 5
+factory namespaces. Simple-name calls require the matching import; a fake
+`FakeHttpClients` factory remains quiet. The expanded graph-taint file passed
+**848 tests** and Ruff.
 
 ### Java graph path traversal and File API sinks (2026-12-24)
 

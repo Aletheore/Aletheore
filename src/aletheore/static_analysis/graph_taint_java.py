@@ -1146,20 +1146,46 @@ def _java_is_declared_receiver_type(
             if declared_http_client:
                 inferred_http_client = True
                 continue
-            if accepted_types != {"HttpClient"} or declared_type is None or _text(function.source, declared_type) != "var":
+            if declared_type is None or _text(function.source, declared_type) != "var":
                 continue
             initializer = variable.child_by_field_name("value")
             if initializer is None or initializer.type != "method_invocation":
                 continue
             factory_name = _java_call_name(initializer, function.source)
             factory_receiver = initializer.child_by_field_name("object")
-            if factory_name == "newHttpClient" and _text(function.source, factory_receiver).rsplit(".", 1)[-1] == "HttpClient":
+            receiver_text = _text(function.source, factory_receiver).strip() if factory_receiver is not None else ""
+            apache_factory_receiver = receiver_text in {
+                "org.apache.http.impl.client.HttpClients",
+                "org.apache.hc.client5.http.impl.classic.HttpClients",
+            } or (
+                receiver_text == "HttpClients"
+                and re.search(
+                    r"(?m)^\s*import\s+org\.apache\.(?:http\.impl\.client|hc\.client5\.http\.impl\.classic)\.HttpClients\s*;",
+                    function.source.decode("utf-8", errors="replace"),
+                ) is not None
+            )
+            if (
+                accepted_types == {"HttpClient"}
+                and factory_name == "newHttpClient"
+                and receiver_text.rsplit(".", 1)[-1] == "HttpClient"
+            ):
                 inferred_http_client = True
-            elif factory_name == "build" and factory_receiver is not None and factory_receiver.type == "method_invocation":
+            elif (
+                accepted_types == {"HttpClient"}
+                and factory_name == "build"
+                and factory_receiver is not None
+                and factory_receiver.type == "method_invocation"
+            ):
                 builder_name = _java_call_name(factory_receiver, function.source)
                 builder_type = factory_receiver.child_by_field_name("object")
                 if builder_name == "newBuilder" and _text(function.source, builder_type).rsplit(".", 1)[-1] == "HttpClient":
                     inferred_http_client = True
+            elif (
+                "CloseableHttpClient" in accepted_types
+                and factory_name in {"createDefault", "createSystem", "createMinimal"}
+                and apache_factory_receiver
+            ):
+                inferred_http_client = True
         return has_receiver, inferred_http_client
 
     for declaration in function.assignments:

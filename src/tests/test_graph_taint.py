@@ -3567,6 +3567,39 @@ def test_java_graph_taint_follows_route_url_into_apache_httpclient_execute(tmp_p
     assert finding["rule_id"] == "java-graph-route-ssrf"
 
 
+@pytest.mark.parametrize("factory", ["createDefault", "createSystem", "createMinimal"])
+@pytest.mark.parametrize(
+    "import_path",
+    [
+        "org.apache.http.impl.client.HttpClients",
+        "org.apache.hc.client5.http.impl.classic.HttpClients",
+    ],
+)
+def test_java_graph_taint_infers_var_apache_httpclient_from_imported_factory(tmp_path, import_path, factory):
+    request_type = (
+        "org.apache.hc.client5.http.classic.methods.HttpGet"
+        if "client5" in import_path
+        else "org.apache.http.client.methods.HttpGet"
+    )
+    (tmp_path / "Proxy.java").write_text(
+        f"import {import_path}; "
+        "class Proxy { String handler(String url) throws Exception { "
+        f"{request_type} request = new {request_type}(url); "
+        f"var client = HttpClients.{factory}(); "
+        "return client.execute(request).getEntity().toString(); } }\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Proxy.java", "handler": "Proxy.handler", "path": "/proxy/{url}"}],
+    )
+
+    assert skipped == []
+    finding, = [item for item in findings if item["cwe"] == ["CWE-918"]]
+    assert finding["rule_id"] == "java-graph-route-ssrf"
+
+
 def test_java_graph_keeps_safe_and_unrelated_execute_calls_quiet(tmp_path):
     (tmp_path / "Proxy.java").write_text(
         "class Proxy { Object handler(String url) throws Exception { "
@@ -3575,6 +3608,24 @@ def test_java_graph_keeps_safe_and_unrelated_execute_calls_quiet(tmp_path):
         "org.apache.http.impl.client.CloseableHttpClient client = "
         "org.apache.http.impl.client.HttpClients.createDefault(); client.execute(safe); "
         "FakeClient fake = new FakeClient(); return fake.execute(url); } }\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Proxy.java", "handler": "Proxy.handler", "path": "/proxy/{url}"}],
+    )
+
+    assert skipped == []
+    assert not any(item["cwe"] == ["CWE-918"] for item in findings)
+
+
+def test_java_graph_keeps_var_fake_httpclients_factory_quiet(tmp_path):
+    (tmp_path / "Proxy.java").write_text(
+        "class Proxy { String handler(String url) throws Exception { "
+        "org.apache.http.client.methods.HttpGet request = new org.apache.http.client.methods.HttpGet(url); "
+        "var client = FakeHttpClients.createDefault(); "
+        "return client.execute(request).getEntity().toString(); } }\n",
         encoding="utf-8",
     )
 
