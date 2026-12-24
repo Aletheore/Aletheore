@@ -3486,6 +3486,60 @@ def test_java_graph_keeps_safe_and_unrelated_execute_calls_quiet(tmp_path):
     assert not any(item["cwe"] == ["CWE-918"] for item in findings)
 
 
+@pytest.mark.parametrize("method", ["openConnection", "openStream"])
+def test_java_graph_taint_follows_route_url_into_java_net_url_open_calls(tmp_path, method):
+    (tmp_path / "Proxy.java").write_text(
+        "class Proxy { Object handler(String url) throws Exception { "
+        "java.net.URL target = new java.net.URL(url); "
+        f"return target.{method}(); }}}}\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Proxy.java", "handler": "Proxy.handler", "path": "/proxy/{url}"}],
+    )
+
+    assert skipped == []
+    finding, = [item for item in findings if item["cwe"] == ["CWE-918"]]
+    assert finding["rule_id"] == "java-graph-route-ssrf"
+
+
+def test_java_graph_keeps_fixed_url_and_fake_open_connection_quiet(tmp_path):
+    (tmp_path / "Proxy.java").write_text(
+        "class Proxy { Object handler(String url) throws Exception { "
+        "java.net.URL target = new java.net.URL(\"https://api.example.test/status\"); "
+        "target.openConnection(); FakeClient fake = new FakeClient(); "
+        "fake.openConnection(url); return fake.toURL().openConnection(); }}\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Proxy.java", "handler": "Proxy.handler", "path": "/proxy/{url}"}],
+    )
+
+    assert skipped == []
+    assert not any(item["cwe"] == ["CWE-918"] for item in findings)
+
+
+def test_java_graph_taint_follows_route_url_through_uri_to_url_conversion(tmp_path):
+    (tmp_path / "Proxy.java").write_text(
+        "class Proxy { Object handler(String url) throws Exception { "
+        "return java.net.URI.create(url).toURL().openConnection(); } }\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Proxy.java", "handler": "Proxy.handler", "path": "/proxy/{url}"}],
+    )
+
+    assert skipped == []
+    finding, = [item for item in findings if item["cwe"] == ["CWE-918"]]
+    assert finding["rule_id"] == "java-graph-route-ssrf"
+
+
 def test_java_graph_taint_follows_route_url_through_injected_jdk_httpclient_field(tmp_path):
     (tmp_path / "Proxy.java").write_text(
         "class Proxy { private final java.net.http.HttpClient client = "

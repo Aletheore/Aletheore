@@ -950,17 +950,24 @@ def _java_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
         # HttpClient.send(HttpRequest, ...) is the network sink; do not treat
         # arbitrary application methods named send as outbound HTTP. Restrict
         # this adapter to locals or enclosing-class fields declared HttpClient.
-        if not _java_is_http_client_receiver(function, receiver_name, call, {"HttpClient"}):
+        if not _java_is_declared_receiver_type(function, receiver_name, call, {"HttpClient"}):
             return False
     elif name == "execute":
         receiver = call.child_by_field_name("object")
         receiver_name = _text(function.source, receiver)
         if receiver is None or receiver.type != "identifier":
             return False
-        if not _java_is_http_client_receiver(
+        if not _java_is_declared_receiver_type(
             function, receiver_name, call, {"HttpClient", "CloseableHttpClient"}
         ):
             return False
+    elif name in {"openconnection", "openstream"}:
+        receiver = call.child_by_field_name("object")
+        if receiver is None or not _java_is_url_value(function, receiver, call):
+            return False
+        return _java_is_source(receiver, function.source) or _contains_identifier(
+            receiver, function.source, tainted
+        )
     elif name not in {"getforobject", "getforentity", "exchange", "uri"}:
         return False
     arguments = _java_arguments(call, function.source)
@@ -972,9 +979,22 @@ def _java_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
     )
 
 
-def _java_is_http_client_receiver(
+def _java_is_declared_receiver_type(
     function: _Function, receiver_name: str, call, accepted_types: set[str]
 ) -> bool:
+    parameters = function.node.child_by_field_name("parameters")
+    if parameters is not None:
+        for parameter in parameters.named_children:
+            parameter_name = parameter.child_by_field_name("name")
+            parameter_type = parameter.child_by_field_name("type")
+            if (
+                parameter_name is not None
+                and _text(function.source, parameter_name) == receiver_name
+                and parameter_type is not None
+                and _text(function.source, parameter_type).rsplit(".", 1)[-1] in accepted_types
+            ):
+                return True
+
     def declaration_binding(declaration) -> tuple[bool, bool]:
         declared_type = declaration.child_by_field_name("type")
         declared_http_client = (
@@ -1036,6 +1056,34 @@ def _java_is_http_client_receiver(
             )
         parent = parent.parent
     return False
+
+
+def _java_is_url_value(function: _Function, receiver, call) -> bool:
+    if receiver.type == "object_creation_expression":
+        constructed_type = receiver.child_by_field_name("type")
+        return (
+            constructed_type is not None
+            and _text(function.source, constructed_type).rsplit(".", 1)[-1] == "URL"
+        )
+    if receiver.type == "method_invocation":
+        if _java_call_name(receiver, function.source) != "toURL":
+            return False
+        uri_value = receiver.child_by_field_name("object")
+        if uri_value is None:
+            return False
+        if uri_value.type == "identifier":
+            return _java_is_declared_receiver_type(
+                function, _text(function.source, uri_value), call, {"URI"}
+            )
+        return (
+            uri_value.type == "method_invocation"
+            and _java_call_name(uri_value, function.source) == "create"
+            and _text(function.source, uri_value.child_by_field_name("object")).rsplit(".", 1)[-1] == "URI"
+        )
+    return (
+        receiver.type == "identifier"
+        and _java_is_declared_receiver_type(function, _text(function.source, receiver), call, {"URL"})
+    )
 
 
 def _java_command_sink(function: _Function, call, tainted: set[str]) -> bool:
