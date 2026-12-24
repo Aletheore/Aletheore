@@ -75,6 +75,37 @@ def _json_has_dependencies(path: Path, keys: tuple[str, ...]) -> bool:
     return isinstance(data, dict) and any(isinstance(data.get(key), dict) and data[key] for key in keys)
 
 
+def _deno_config_data(path: Path) -> dict:
+    """Read a Deno JSON/JSONC config without treating comments as dependencies."""
+    text = _read(path)
+    if text is None:
+        return {}
+    try:
+        from aletheore.scanner.js_resolve import _strip_jsonc
+
+        data = json.loads(_strip_jsonc(text))
+    except (ValueError, RecursionError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _deno_has_external_dependencies(data: dict) -> bool:
+    """Check Deno import aliases for registry or remote dependencies."""
+    def external(value: object) -> bool:
+        return isinstance(value, str) and value.strip().casefold().startswith(("npm:", "jsr:", "http://", "https://"))
+
+    imports = data.get("imports")
+    if isinstance(imports, dict) and any(external(value) for value in imports.values()):
+        return True
+    scopes = data.get("scopes")
+    if isinstance(scopes, dict):
+        return any(
+            isinstance(entries, dict) and any(external(value) for value in entries.values())
+            for entries in scopes.values()
+        )
+    return False
+
+
 def _toml_data(path: Path) -> dict:
     text = _read(path)
     if text is None:
@@ -251,6 +282,21 @@ def _maven_frozen_pom_versions(path: Path) -> dict[str, set[str]]:
 
 def _dependency_lock_declarations(directory: Path, filenames: list[str]) -> list[tuple[str, tuple[str, ...]]]:
     declarations = []
+    for deno_manifest in ("deno.json", "deno.jsonc"):
+        if deno_manifest not in filenames:
+            continue
+        data = _deno_config_data(directory / deno_manifest)
+        lock_config = data.get("lock", True)
+        if lock_config is False or not _deno_has_external_dependencies(data):
+            continue
+        # Deno's default lockfile is deno.lock. Honour a configured simple
+        # relative filename; unsafe paths are not followed outside the project.
+        lock_name = "deno.lock"
+        if isinstance(lock_config, dict) and isinstance(lock_config.get("path"), str):
+            configured = Path(lock_config["path"])
+            if not configured.is_absolute() and ".." not in configured.parts and configured.parts:
+                lock_name = configured.as_posix().removeprefix("./")
+        declarations.append((deno_manifest, (lock_name,)))
     if "pom.xml" in filenames:
         maven_lockfile = _maven_lockfile_name(directory / "pom.xml")
         if maven_lockfile is not None:
@@ -1347,6 +1393,17 @@ def check_dependency_lockfiles(repo_path: Path) -> dict:
         registry_candidates_truncated |= truncated
         findings.extend(_dependency_consistency_findings(repo_path, rel_dir, directory, filenames))
         findings.extend(_duplicate_major_findings(rel_dir, directory, filenames))
+        for deno_manifest in ("deno.json", "deno.jsonc"):
+            if deno_manifest not in filenames:
+                continue
+            deno_config = _deno_config_data(directory / deno_manifest)
+            if deno_config.get("lock") is False and _deno_has_external_dependencies(deno_config):
+                rel_path = deno_manifest if rel_dir == "." else f"{rel_dir}/{deno_manifest}"
+                findings.append(_finding(
+                    rel_path,
+                    "dependency-lockfile-disabled",
+                    "Deno external dependencies are declared while lockfile integrity is explicitly disabled.",
+                ))
         for manifest, lockfiles in _dependency_lock_declarations(directory, filenames):
             if manifest == "pom.xml":
                 # Maven-Lockfile generates one lockfile per module; a root

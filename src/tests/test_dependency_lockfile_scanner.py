@@ -23,6 +23,7 @@ from aletheore.static_analysis.dependency_lockfile_scanner import check_dependen
         ("vcpkg.json", '{"name":"sample","version-string":"1","dependencies":["fmt"]}', "vcpkg-lock.json", '{"version":1,"dependencies":[{"name":"fmt","version":"10.1.1"}]}'),
         ("conanfile.txt", "[requires]\nfmt/10.1.1\n", "conan.lock", '{"version":"0.5","requires":[]}'),
         ("conanfile.py", 'requires = ["fmt/10.1.1"]\n', "conan.lock", '{"version":"0.5","requires":[]}'),
+        ("deno.jsonc", '{\n  // registry dependencies are locked by Deno\n  "imports": {"@std/assert": "jsr:@std/assert@^1"},\n}\n', "deno.lock", '{"version":"5","specifiers":{},"jsr":{},"npm":{}}'),
         (
             "conanfile.py",
             'from conan import ConanFile\nclass Sample(ConanFile):\n'
@@ -90,6 +91,47 @@ def test_empty_manifest_does_not_require_a_lockfile(tmp_path):
     )
 
     assert check_dependency_lockfiles(tmp_path)["findings"] == []
+
+
+@pytest.mark.parametrize(
+    "manifest_contents",
+    [
+        '{"imports":{"local":"./src/local.ts"}}',
+        '{"imports":{"local":"../shared/mod.ts"}}',
+        '{"imports":{"pkg":"npm:pkg@1"},"lock":false}',
+    ],
+)
+def test_deno_local_or_explicitly_unlocked_imports_do_not_require_deno_lock(tmp_path, manifest_contents):
+    (tmp_path / "deno.json").write_text(manifest_contents)
+
+    findings = check_dependency_lockfiles(tmp_path)["findings"]
+    assert not any(item["rule_id"] == "missing-dependency-lockfile" for item in findings)
+    if '"lock":false' in manifest_contents:
+        assert [item["rule_id"] for item in findings] == ["dependency-lockfile-disabled"]
+    else:
+        assert findings == []
+
+
+def test_deno_custom_lock_path_is_respected_and_unsafe_path_is_not_followed(tmp_path):
+    (tmp_path / "deno.json").write_text(
+        '{"imports":{"pkg":"npm:pkg@1"},"lock":{"path":"config/deno.lock"}}'
+    )
+    finding, = check_dependency_lockfiles(tmp_path)["findings"]
+    assert finding["rule_id"] == "missing-dependency-lockfile"
+    assert "config/deno.lock" in finding["message"]
+
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "deno.lock").write_text('{"version":"5"}')
+    assert not any(
+        item["rule_id"] == "missing-dependency-lockfile"
+        for item in check_dependency_lockfiles(tmp_path)["findings"]
+    )
+
+    (tmp_path / "deno.json").write_text(
+        '{"imports":{"pkg":"npm:pkg@1"},"lock":{"path":"../outside/deno.lock"}}'
+    )
+    finding, = check_dependency_lockfiles(tmp_path)["findings"]
+    assert "deno.lock" in finding["message"]
 
 
 def test_maven_lockfile_is_required_only_when_the_lock_plugin_is_configured(tmp_path):

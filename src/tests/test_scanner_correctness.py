@@ -307,6 +307,7 @@ def test_manifest_discovery_includes_lockfile_ecosystem_project_manifests(tmp_pa
             "pubspec.yaml": "name: sample\n",
             "mix.exs": "defmodule Sample.MixProject do\nend\n",
             "Podfile": "target 'App' do\nend\n",
+            "deno.jsonc": '{\n  "imports": {"@std/assert": "jsr:@std/assert@^1"},\n}\n',
         },
     )
     clear_manifest_cache()
@@ -319,6 +320,7 @@ def test_manifest_discovery_includes_lockfile_ecosystem_project_manifests(tmp_pa
         "pubspec.yaml",
         "mix.exs",
         "Podfile",
+        "deno.jsonc",
     }
 
 

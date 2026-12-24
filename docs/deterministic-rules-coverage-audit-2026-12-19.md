@@ -6729,3 +6729,16 @@ longer creates a weak-framing finding; a weak script source in the same meta
 policy still reports, and a response-header `frame-ancestors` finding remains
 active. The CSP scanner suite passed (**7 tests**), Ruff passed, and
 `git diff --check` passed.
+
+### Add Deno dependency lock coverage (2026-12-25)
+
+Manifest discovery now includes `deno.json`, `deno.jsonc`, and `deno.lock`.
+The dependency lock scanner recognizes external `npm:`, `jsr:`, and HTTP(S)
+aliases in Deno `imports` and `scopes`, supports JSONC comments and trailing
+commas, honors a safe relative custom lock path, and ignores local aliases.
+Explicit `lock: false` no longer appears as an unexplained missing lock; it
+gets a separate `dependency-lockfile-disabled` finding when external
+dependencies are declared. The focused dependency lock and manifest discovery
+suites passed (**120 tests**), Ruff passed, and `git diff --check` passed.
+This adds lock-integrity coverage; Deno advisory lookup and transitive
+reachability remain separate SCA work.
