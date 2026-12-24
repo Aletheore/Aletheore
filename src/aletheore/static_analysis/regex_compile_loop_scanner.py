@@ -73,21 +73,14 @@ def _walk_nodes(root):
         pending.extend((child, nested_loop) for child in reversed(node.named_children))
 
 
-def _js_dynamic_regexp(node, source: bytes) -> bool:
+def _js_regexp_constructor(node, source: bytes) -> bool:
     if node.type != "new_expression":
         return False
     constructor = node.child_by_field_name("constructor")
     if constructor is None or source[constructor.start_byte:constructor.end_byte] != b"RegExp":
         return False
     arguments = node.child_by_field_name("arguments")
-    if arguments is None or not arguments.named_children:
-        return False
-    pattern = arguments.named_children[0]
-    if pattern.type in {"string", "regex"}:
-        return False
-    if pattern.type == "template_string":
-        return b"${" in source[pattern.start_byte:pattern.end_byte]
-    return True
+    return arguments is not None and bool(arguments.named_children)
 
 
 def _javascript_findings(path: Path, relative: str, grammar, language: str) -> tuple[list[dict], str | None]:
@@ -103,7 +96,7 @@ def _javascript_findings(path: Path, relative: str, grammar, language: str) -> t
     return [
         _finding(language, relative, node.start_point.row + 1)
         for node, in_loop in _walk_nodes(tree.root_node)
-        if in_loop and _js_dynamic_regexp(node, source)
+        if in_loop and _js_regexp_constructor(node, source)
     ], None
 
 

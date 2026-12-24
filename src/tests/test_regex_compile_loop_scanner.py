@@ -29,11 +29,12 @@ def test_native_regex_compile_loop_scanner_finds_dynamic_python_and_javascript_p
     assert {(item["path"], item["line"]) for item in result["findings"]} == {
         ("regexes.py", 4),
         ("regexes.ts", 3),
+        ("regexes.ts", 4),
         ("regexes.ts", 5),
     }
 
 
-def test_native_regex_compile_loop_scanner_stays_quiet_for_literal_or_outside_loop(tmp_path):
+def test_native_regex_compile_loop_scanner_stays_quiet_for_python_literals_and_js_outside_loops(tmp_path):
     (tmp_path / "safe.py").write_text(
         "import re\n"
         "def compile_patterns(patterns):\n"
@@ -43,13 +44,36 @@ def test_native_regex_compile_loop_scanner_stays_quiet_for_literal_or_outside_lo
         encoding="utf-8",
     )
     (tmp_path / "safe.js").write_text(
-        "for (const pattern of patterns) {\n"
-        "  new RegExp('fixed');\n"
-        "}\nconst outside = new RegExp(pattern);\n",
+        "for (const pattern of patterns) { use(pattern); }\n"
+        "const outside = new RegExp('fixed');\n",
         encoding="utf-8",
     )
 
     assert check_regex_compiled_in_loops(tmp_path)["findings"] == []
+
+
+def test_native_regex_compile_loop_scanner_matches_existing_positive_fixtures(tmp_path):
+    from pathlib import Path
+    import shutil
+
+    fixture_dir = Path(__file__).parent / "fixtures" / "semgrep"
+    for filename in (
+        "python-regex-compile-in-loop.py",
+        "javascript-regex-compile-in-loop.js",
+        "javascript-regex-compile-in-loop.ts",
+    ):
+        shutil.copyfile(fixture_dir / filename, tmp_path / filename)
+
+    result = check_regex_compiled_in_loops(tmp_path)
+
+    assert result["tools_skipped"] == []
+    assert {(item["path"], item["line"]) for item in result["findings"]} == {
+        ("python-regex-compile-in-loop.py", 6),
+        ("javascript-regex-compile-in-loop.js", 3),
+        ("javascript-regex-compile-in-loop.js", 4),
+        ("javascript-regex-compile-in-loop.ts", 3),
+        ("javascript-regex-compile-in-loop.ts", 4),
+    }
 
 
 def test_native_regex_compile_loop_finding_uses_same_semgrep_rule_identity():
