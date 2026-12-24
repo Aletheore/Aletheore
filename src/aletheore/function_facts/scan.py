@@ -9,12 +9,12 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import assertions, constants, cpp_prep, resolve, store
-from .build import MAX_FILE_BYTES, _skip
-from .datamodel import extract_types
-from .engine import EXTRACTOR_VERSION, extract_file
+from .build import facts_in, read_sources, skipped_file
+from .embedded import Inside
+from .engine import EXTRACTOR_VERSION
 from .model import FileFacts
 from .redact import redact_facts
-from .spec import _REGISTRY, spec_for, spec_named
+from .spec import spec_for, spec_named
 
 
 @dataclass
@@ -41,12 +41,10 @@ def _workers() -> int:
 
 
 def _extract_one(job: tuple) -> tuple[str, FileFacts | None, str]:
-    rel, source, spec_name, ctx = job
+    rel, source, spec_name, ctx, how = job
     spec = spec_named(spec_name)
     try:
-        src, root = cpp_prep.parse(rel, source, spec, ctx)
-        facts = extract_file(rel, src, spec, root)
-        return rel, redact_facts(replace(facts, types=tuple(extract_types(rel, src, spec, root)))), spec.name
+        return rel, facts_in(rel, source, spec, ctx, how), spec.name
     except Exception:  # noqa: BLE001 - one file or language failing must not block the rest
         return rel, None, spec_name
 
@@ -80,23 +78,14 @@ def refresh(repo: Path, graph) -> ScanStats | None:
 
 
 def _refresh(repo: Path, graph) -> ScanStats:
-    from aletheore.call_edges.model import source_files
-
-    spec_for("x.py")
     previous = {f.file: f for f in store.load(repo)}
     old_sha = store.fingerprints(repo)
     stats = ScanStats()
     failed_langs: set[str] = set()
     shas: dict[str, str] = {}
-    sources: dict[str, bytes] = {}
-    for path in source_files(repo, set(_REGISTRY)):
-        try:
-            data = path.read_bytes()
-        except OSError:
-            continue
-        if len(data) <= MAX_FILE_BYTES and not _skip(data):
-            sources[path.relative_to(repo).as_posix()] = data
+    sources, skipped, inside = read_sources(repo)
     specs, ctx, ctx_digest = cpp_prep.plan(sources)
+    specs.update({rel: spec_for(i.alias) for rel, i in inside.items()})
     order: list[str] = []
     reused: dict[str, FileFacts] = {}
     pending: list[tuple] = []
@@ -106,14 +95,14 @@ def _refresh(repo: Path, graph) -> ScanStats:
             continue
         in_family = rel.lower().endswith(cpp_prep.C_FAMILY)
         # the stored facts of a C or C++ file also depend on the grammar chosen for it and on the macros defined elsewhere
-        sha = hashlib.sha256(EXTRACTOR_VERSION.encode() + b"\0" + source + (spec.name.encode() + ctx_digest.encode() if in_family else b"")).hexdigest()
+        sha = hashlib.sha256(EXTRACTOR_VERSION.encode() + b"\0" + source + (spec.name.encode() + ctx_digest.encode() if in_family else b"") + (repr(inside[rel]).encode() if rel in inside else b"")).hexdigest()
         shas[rel] = sha
         order.append(rel)
-        if old_sha.get(rel) == sha and rel in previous:
+        if old_sha.get(rel) == sha and rel in previous and not previous[rel].skipped:
             reused[rel] = previous[rel]
             stats.reused += 1
         else:
-            pending.append((rel, source, spec.name, ctx if in_family else None))
+            pending.append((rel, source, spec.name, ctx if in_family else None, inside.get(rel, Inside(rel))))
     results = _extract_all(pending)
     files: list[FileFacts] = []
     for rel in order:
@@ -124,6 +113,7 @@ def _refresh(repo: Path, graph) -> ScanStats:
         if facts is None:
             stats.failed += 1
             failed_langs.add(failed_lang)
+            skipped[rel] = "failed"
         else:
             files.append(facts)
             stats.parsed += 1
@@ -132,6 +122,7 @@ def _refresh(repo: Path, graph) -> ScanStats:
     files = [replace(f, tests=redact_facts(f.tests)) for f in files]
     table = constants.build_constant_table(repo, files, sources)
     files = constants.attach_constant_cards(constants.apply_to_facts(files, table), table)
+    files = sorted([*files, *(skipped_file(rel, reason) for rel, reason in skipped.items())], key=lambda f: f.file)
     store.save(repo, files, shas)
     stats.functions = sum(len(f.functions) for f in files)
     stats.failed_languages = tuple(sorted(failed_langs))

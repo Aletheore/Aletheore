@@ -6,8 +6,11 @@ from __future__ import annotations
 import json
 import re
 
+from .engine import parse
 from .model import FunctionFacts
 from .redact import redact_text
+from .spec import spec_for
+from .spots import Hidden
 
 
 def _call(c) -> str:
@@ -112,7 +115,11 @@ def _short_body(repo, fn: FunctionFacts, max_lines: int = 30, cap: int = 1500) -
     try:
         from pathlib import Path
 
-        rows = (Path(repo) / fn.file).read_text(encoding="utf-8", errors="replace").splitlines()[fn.start_line - 1 : fn.end_line]
+        source = (Path(repo) / fn.file).read_bytes()
+        spec = spec_for(fn.file)
+        if spec is not None:
+            source = Hidden(source, parse(fn.file, source, spec)).source
+        rows = source.decode("utf-8", errors="replace").splitlines()[fn.start_line - 1 : fn.end_line]
     except OSError:
         return ""
     kept = []

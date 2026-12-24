@@ -1,5 +1,6 @@
 """Hard-coded credentials must not reach the stored facts or anything rendered from them."""
 import json
+import re
 import sqlite3
 
 import pytest
@@ -112,3 +113,34 @@ def test_a_credential_in_a_quoted_define_is_replaced(text):
 @pytest.mark.parametrize("text", ["#define MAX_TOKEN 4096", "#define PORT 12345678", "#define DB_PASSWORD DEFAULT_PASSWORD", '#define PASSWORD "password"', "the token 12345678 was seen"])
 def test_a_define_that_holds_no_credential_is_kept(text):
     assert redact_text(text) == text
+
+
+def test_the_cheap_prechecks_let_every_credential_through():
+    """`redact_text` skips its patterns when a string cannot match them; this fails if a pattern is added that the skip misses."""
+    import re._parser as parser
+
+    from aletheore.function_facts import redact
+
+    words = re.sub(r"[_\-]\]\?", "", redact._WORD)
+    for word in ("password", "passwd", "passphrase", "pwd", "secret", "token", "credential", "credentials", "api_key", "secretkey", "access-key", "jwt_key", "pass"):
+        assert re.fullmatch(f"(?i){redact._WORD}", word) and redact._may_name(word)
+    assert {w for w in re.findall(r"[a-z]{3,}", words)} <= {
+        "password", "passwd", "passphrase", "pwd", "secret", "token", "credentials", "api", "access", "private", "signing", "encryption", "auth", "client", "jwt", "master",
+        "service", "key", "pass", "ass",      # `pass`, and `Pass` inside a longer name
+    }
+    for text in ('auth = ("bob", "x")', "auth=['bob', 'x']", "'auth' => ['bob', 'x']", '"auth": ["bob", "x"]', "https://bob:x@example.com", "Authorization: Bearer x"):
+        assert redact._may_name(text.lower()), text
+    # every shape starts with one of the texts that are looked for first; one that is not listed turns that step off
+    assert "" not in redact._SHAPE_STARTS
+    for name, (pattern, _group) in zip(redact._SHAPE_NAMES, redact._SHAPES, strict=True):
+        if name == "private_key_header":
+            continue                                     # replaced as a whole before this step
+        samples = {"slack_token": ["xoxb-" + "a1" * 8], "stripe_key": ["sk_live_" + "a1" * 10], "pypi_token": ["pypi-AgE" + "a1" * 12], "openai_api_key": ["sk-proj-" + "a1" * 12, "sk-" + "a1" * 24],
+                   "sendgrid_key": ["SG." + "a" * 22 + "." + "b" * 43], "postman_api_key": ["PMAK-" + "a" * 24 + "-" + "b" * 34], "grafana_token": ["glsa_" + "a" * 32 + "_" + "b" * 8, "glc_" + "a" * 40]}
+        lengths = (10, 12, 16, 20, 32, 34, 35, 36, 40, 64)
+        made = [t for start in redact._STARTS_WITH[name] for n in lengths for t in (start + "a" * n, start + "A" * n, start + "-" + "a" * n)] + samples.get(name, [])
+        found = [t for t in made if pattern.search(t)]
+        assert found and all(redact._may_hold_token(t) for t in found), name
+    for pattern, _group in redact._SHAPES:
+        if "PRIVATE KEY" not in pattern.pattern:
+            assert parser.parse(pattern.pattern, pattern.flags).getwidth()[0] >= 15 and " " not in pattern.pattern and r"\s" not in pattern.pattern

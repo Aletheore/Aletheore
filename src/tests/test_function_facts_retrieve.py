@@ -141,3 +141,18 @@ def test_pack_includes_the_handler_of_a_thrown_exception(tmp_path: Path):
     pack = render_pack("What happens when place_order is given an empty cart?", tmp_path)
     assert "handles OrderRejected thrown above" in pack
     assert "422" in pack
+
+
+def test_loose_page_scripts_are_not_an_answer(tmp_path, monkeypatch):
+    from aletheore.call_edges import build_call_graph
+    from aletheore.function_facts import scan
+    from aletheore.function_facts.retrieve import rank
+    from aletheore.function_facts.route_cards import _outside_functions
+    from aletheore.function_facts.store import load
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    repo = tmp_path / "r"
+    repo.mkdir()
+    (repo / "a.erb").write_text("<script>\n" + "\n".join(f"payment_step({i});" for i in range(300)) + "\nfunction payment() { charge(); }\n</script>\n")
+    assert scan.refresh(repo, build_call_graph(repo)) is not None
+    assert "<script>" not in {c.function.qualified_name for c in rank("how does the payment step work", repo)}
+    assert [_outside_functions(fn) for fn in load(repo)[0].functions if fn.qualified_name == "<script>"] == [True]
