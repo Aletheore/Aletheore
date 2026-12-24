@@ -620,6 +620,7 @@
     "unlink",
     "mkstemp",
     "mktemp",
-    "tmpnam"
+    "tmpnam",
+    "deduplicator"
   ]
 }
