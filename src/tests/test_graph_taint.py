@@ -5201,6 +5201,40 @@ def test_go_graph_taint_tracks_json_decoder_output_from_http_body(tmp_path, deco
     assert safe_skipped == []
 
 
+def test_go_graph_tracks_request_decoded_mongo_filter_but_keeps_scalar_filter_builder_quiet(tmp_path):
+    imports = 'import ("encoding/json"; "net/http"; "example.test/app/db")\n'
+    vulnerable = _go_repo(
+        tmp_path, imports + 'func Handler(w http.ResponseWriter, r *http.Request) { '
+        'var filter map[string]interface{}; json.NewDecoder(r.Body).Decode(&filter); db.Run(filter) }\n',
+        'import "go.mongodb.org/mongo-driver/mongo"\n'
+        'func Run(filter map[string]interface{}) { collection.Find(ctx, filter) }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        vulnerable, build_call_graph(vulnerable, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/search", "framework": "net_http"}],
+    )
+
+    finding, = [item for item in findings if item["cwe"] == ["CWE-943"]]
+    assert finding["rule_id"] == "go-graph-cross-file-nosql-injection"
+    assert finding["path"] == "db/db.go"
+    assert skipped == []
+
+    (tmp_path / "safe").mkdir()
+    safe = _go_repo(
+        tmp_path / "safe", imports + 'func Handler(w http.ResponseWriter, r *http.Request) { '
+        'db.Run(r.URL.Query().Get("id")) }\n',
+        'import ("go.mongodb.org/mongo-driver/mongo"; "go.mongodb.org/mongo-driver/bson")\n'
+        'func Run(id string) { filter := bson.M{"id": id}; collection.Find(ctx, filter) }\n',
+    )
+    safe_findings, safe_skipped = find_go_graph_sql_candidates(
+        safe, build_call_graph(safe, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/search", "framework": "net_http"}],
+    )
+    assert not [item for item in safe_findings if item["cwe"] == ["CWE-943"]]
+    assert safe_skipped == []
+
+
 
 
 

@@ -41,6 +41,13 @@ from aletheore.static_analysis.graph_taint_models import (
 _contains_identifier = fx_contains(_contains_identifier_base)
 _GO_FUNCTIONS = {"function_declaration", "method_declaration"}
 _GO_SQL_SINKS = {"Query", "QueryContext", "QueryRow", "QueryRowContext", "Exec", "ExecContext", "Prepare", "PrepareContext", "Raw"}
+_GO_NOSQL_QUERY_ARGUMENTS = {
+    "Find": (1,), "FindOne": (1,), "CountDocuments": (1,),
+    "DeleteOne": (1,), "DeleteMany": (1,), "FindOneAndDelete": (1,),
+    "UpdateOne": (1, 2), "UpdateMany": (1, 2), "ReplaceOne": (1, 2),
+    "FindOneAndUpdate": (1, 2), "FindOneAndReplace": (1, 2),
+    "Aggregate": (1,), "Distinct": (2,), "BulkWrite": (1,),
+}
 _GO_HTTP_METHODS = {"Get", "Post", "PostForm"}
 _GO_LOG_METHODS = {"debug", "info", "warn", "warning", "error", "print", "printf", "println", "fatal", "fatalf", "fatalln", "panic", "panicf", "panicln", "log", "logattrs", "infocontext", "warncontext", "errorcontext", "debugcontext"}
 _GO_STANDARD_IMPORT_ROOTS = frozenset({
@@ -511,6 +518,45 @@ def _go_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
     return any(node.type in {"interpreted_string_literal", "raw_string_literal"} and _SQL_LITERAL.search(_text(function.source, node)) for node in _walk(query))
 
 
+def _go_is_nosql_sink(function: _Function, call, tainted: set[str]) -> bool:
+    """Detect tainted map/document values passed as MongoDB filters or updates."""
+    source_text = function.source.decode("utf-8", errors="replace")
+    if "go.mongodb.org/mongo-driver" not in source_text:
+        return False
+    indexes = _GO_NOSQL_QUERY_ARGUMENTS.get(_go_call_name(call, function.source))
+    if indexes is None:
+        return False
+    args = _go_arguments(call)
+    for index in indexes:
+        if index >= len(args):
+            continue
+        query = args[index]
+        if query.type != "identifier":
+            continue
+        name = _text(function.source, query)
+        if name not in tainted:
+            continue
+        for declaration in _walk(function.node):
+            declared_names = declaration.children_by_field_name("name")
+            type_node = declaration.child_by_field_name("type")
+            if declaration.type == "composite_literal":
+                constructed = _go_constructed_variable(declaration, function.source)
+                declared_names = ()
+                if constructed == name:
+                    type_node = declaration.child_by_field_name("type")
+                    declared_names = (query,)
+            if not any(_text(function.source, item) == name for item in declared_names) or type_node is None:
+                continue
+            normalized = re.sub(r"\s+", "", _text(function.source, type_node))
+            if normalized in {
+                "bson.M", "bson.D", "bson.A", "bson.Raw",
+                "map[string]any", "map[string]interface{}",
+                "[]bson.M", "[]bson.D", "[]bson.A", "[]mongo.WriteModel",
+            }:
+                return True
+    return False
+
+
 def _go_is_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
     function_node = call.child_by_field_name("function")
     qualified = _text(function.source, function_node)
@@ -908,6 +954,7 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
                     html_tainted = _go_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"])
                     with use_fx(fx["general"]):
                         sql_flow = _go_is_sql_sink(current, sink, tainted)
+                        nosql_flow = _go_is_nosql_sink(current, sink, tainted)
                         ssrf_flow = _go_is_ssrf_sink(current, sink, tainted)
                         command_flow = _go_is_command_sink(current, sink, tainted)
                         redirect_flow = _go_is_open_redirect_sink(current, sink, tainted)
@@ -917,7 +964,7 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
                     with use_fx(fx["html"]):
                         xss_flow = _go_is_xss_sink(current, sink, html_tainted)
                     header_log_flow = _go_header_log_sink(current, sink, tainted)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not header_log_flow:
+                    if not sql_flow and not nosql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not header_log_flow:
                         continue
                     line = sink.start_point[0] + 1
                     rule_id = (
@@ -927,6 +974,7 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
                         "go-graph-cross-file-reflected-xss" if xss_flow else
                         "go-graph-cross-file-open-redirect" if redirect_flow else
                         "go-graph-cross-file-header-log-injection" if header_log_flow else
+                        "go-graph-cross-file-nosql-injection" if nosql_flow else
                         "go-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, line, root.path, source_line, rule_id)
@@ -943,10 +991,11 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
                             if path_flow else "Request input may reach Go's raw HTML type through a resolved cross-file call path"
                             if xss_flow else "Request input may reach a redirect destination through a resolved cross-file call path"
                             if redirect_flow else "Request input may reach a response header or logger through a resolved cross-file call path"
-                            if header_log_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                            if header_log_flow else "Request input may reach a request-controlled MongoDB document operation through a resolved cross-file call path"
+                            if nosql_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-943" if nosql_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "column": sink.start_point[1] + 1,
@@ -958,7 +1007,8 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
                             if xss_flow else "Request-derived Go input reaches a redirect destination through Aletheore's resolved cross-file call graph; accept only local paths or validate against an explicit origin allowlist."
                             if redirect_flow else "Request-derived Go input reaches a response header through Aletheore's resolved cross-file call graph; remove CR and LF before writing the header."
                             if header_log_flow == "header" else "Request-derived Go input reaches a logger through Aletheore's resolved cross-file call graph; remove CR and LF before logging and prefer structured fields."
-                            if header_log_flow else "Request-derived Go input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
+                            if header_log_flow else "Request-derived Go input reaches a MongoDB filter or update document through Aletheore's resolved call graph; construct filters with server-owned operators and validated scalar values."
+                            if nosql_flow else "Request-derived Go input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
                         ),
                         "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
                     })

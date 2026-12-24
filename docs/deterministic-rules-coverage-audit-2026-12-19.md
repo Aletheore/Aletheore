@@ -6297,3 +6297,14 @@ passes **797 tests**, and Ruff plus `git diff --check` pass. The flow model also
 propagates body taint through standard `json.Decoder.Decode(&target)` and
 `json.Unmarshal(body, &target)` calls. Regressions confirm both decoded values
 reach cross-file dynamic SQL and remain quiet when the SQL uses a bound value.
+
+The same structured decoder output now reaches MongoDB Go-driver operations
+when the value is passed as a typed document variable (`bson.M`, `bson.D`,
+`bson.A`, `bson.Raw`, or supported map/slice forms). A route-to-helper test
+reports a decoded request map at `collection.Find`, while a scalar request
+value placed into a server-built `bson.M` stays quiet. Mongo method candidates
+are gated on the MongoDB Go-driver import and require the query argument to be
+typed document variable; server-built BSON filters with a fixed key and only
+an untrusted scalar value remain quiet, including filters stored in a local
+variable. The full graph suite passes **798 tests**, and
+Ruff plus `git diff --check` pass.
