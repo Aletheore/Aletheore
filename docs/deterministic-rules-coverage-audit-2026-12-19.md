@@ -6946,7 +6946,7 @@ visible. A deterministic 50-hit review of the 196-hit pinned population found
 47 test imports and three production/support imports; all were contextual and
 none established a command-injection flow. Per-hit revisions, locations,
 dispositions, and notes are in
-[`reviews/bandit-b404-2026-12-22.csv`](reviews/bandit-b404-2026-12-22.csv).
+[`bandit-b404-2026-12-22.csv`](../benchmarks/deterministic-sast-corpora/reviews/bandit-b404-2026-12-22.csv).
 The current Bandit scanner replay on the pinned Typer revision returned 192
 B404 findings and 321 B603 call-site findings; all B404 records were
 LOW-confidence security hints. The Bandit scanner suite passed (**18
