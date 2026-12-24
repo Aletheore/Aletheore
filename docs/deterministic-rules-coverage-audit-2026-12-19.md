@@ -6778,3 +6778,13 @@ import such as `parser` can match the locked/advisory package it names. Direct,
 scoped subpath, and alias imports now become route-reachable; the full SCA
 reachability suite passed (**118 tests**), Ruff passed, and `git diff --check`
 passed.
+
+### Recognize framework route authorization guards (2026-12-25)
+
+Mapped route sibling analysis now recognizes NestJS-style `JwtAuthGuard` and
+`AuthGuard(...)` plus Spring-style `@Secured` annotations in the handler
+declaration. Declaration-level checks are evaluated alongside body checks, so
+framework decorators are not missed. A `ThrottlerGuard` control remains
+unprotected and is still reported when an authenticated sibling exists. The
+focused route/webhook suite passed (**19 tests**), Ruff passed, and
+`git diff --check` passed.

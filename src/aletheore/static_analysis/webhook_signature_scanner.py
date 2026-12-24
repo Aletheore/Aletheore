@@ -32,7 +32,9 @@ _VERIFICATION = {
 _AUTH_SIGNAL = re.compile(
     r"login_required|require_?auth|auth_?required|authenticate|authorize|"
     r"isAuthenticated|checkAuth|verify_?(?:token|jwt)|validate_?(?:token|jwt)|"
-    r"RolesAllowed|PreAuthorize|RequireAuthorization|authMiddleware|protect",
+    r"\b(?:RolesAllowed|Secured|PreAuthorize|RequireAuthorization)\b|authMiddleware|protect|"
+    r"\b(?:JwtAuthGuard|AuthGuard|RolesGuard|RoleGuard|PermissionsGuard|PermissionGuard|"
+    r"AccessTokenGuard|SessionGuard)\b|\bAuthGuard\s*\(",
     re.IGNORECASE,
 )
 _AUTH_DEPENDENCY = re.compile(
@@ -177,8 +179,10 @@ def check_route_auth_siblings(repo_path: Path, endpoints: list[dict]) -> dict:
             code = _code_only(body, language)
             state = bool(_AUTH_SIGNAL.search(code))
             declaration = _handler_declaration(language, text, endpoint.get("handler"))
-            if declaration and _AUTH_DEPENDENCY.search(_code_only(declaration, language)):
-                state = True
+            if declaration:
+                declaration_code = _code_only(declaration, language)
+                if _AUTH_SIGNAL.search(declaration_code) or _AUTH_DEPENDENCY.search(declaration_code):
+                    state = True
         key = (str(Path(file_name).parent), str(endpoint.get("framework") or ""))
         groups.setdefault(key, []).append((endpoint, state))
 

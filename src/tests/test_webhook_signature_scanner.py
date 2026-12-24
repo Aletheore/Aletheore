@@ -172,6 +172,40 @@ def test_fastapi_auth_dependency_in_a_string_default_does_not_protect_route(tmp_
     assert [finding["path"] for finding in result["findings"]] == [path]
 
 
+def test_route_auth_siblings_recognize_framework_guards_and_secured_annotations(tmp_path):
+    ts_path = "routes.ts"
+    (tmp_path / ts_path).write_text(
+        "@UseGuards(JwtAuthGuard)\nexport function protectedRoute() { return 'ok'; }\n"
+        "@UseGuards(ThrottlerGuard)\nexport function rateLimitedRoute() { return 'ok'; }\n"
+        "export function openRoute() { return 'ok'; }\n"
+    )
+    java_path = "AdminRoutes.java"
+    (tmp_path / java_path).write_text(
+        "class AdminRoutes {\n"
+        "  @Secured(\"ROLE_ADMIN\")\n  Object protectedRoute() { return null; }\n"
+        "  Object openRoute() { return null; }\n"
+        "}\n"
+    )
+
+    result = check_route_auth_siblings(tmp_path, [
+        {"method": "GET", "path": "/protected", "file": ts_path,
+         "framework": "nestjs", "handler": "protectedRoute"},
+        {"method": "GET", "path": "/limited", "file": ts_path,
+         "framework": "nestjs", "handler": "rateLimitedRoute"},
+        {"method": "GET", "path": "/open", "file": ts_path,
+         "framework": "nestjs", "handler": "openRoute"},
+        {"method": "GET", "path": "/admin/protected", "file": java_path,
+         "framework": "spring", "handler": "protectedRoute"},
+        {"method": "GET", "path": "/admin/open", "file": java_path,
+         "framework": "spring", "handler": "openRoute"},
+    ])
+
+    assert [(finding["path"], finding["line"]) for finding in result["findings"]] == [
+        (ts_path, 1), (ts_path, 1), (java_path, 1)
+    ]
+    assert result["tools_skipped"] == []
+
+
 def test_route_auth_hints_ignore_comments_and_string_literals(tmp_path):
     path = "routes.py"
     (tmp_path / path).write_text(
