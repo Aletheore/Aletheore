@@ -6383,3 +6383,10 @@ same-path built-in `open()`. The shared deterministic-rule fixture gate passed
 with all eight Python positives matched and the Python safe controls quiet.
 This remains a syntax hint and does not prove attacker control or an
 exploitable race window.
+
+The C/C++ TOCTOU rule also detects `stat()` and `lstat()` followed by
+`fopen()` on the same pathname, in addition to `access()`. The shared
+deterministic-rule fixture gate passed with the new C positives while the
+existing C and C++ direct-open controls stayed quiet. This is still a same-path
+syntax check; it does not establish attacker control or prove an exploitable
+race window.
