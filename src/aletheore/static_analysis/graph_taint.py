@@ -527,6 +527,62 @@ def _python_path_is_guarded(function: _Function, sink: Node, tainted: set[str]) 
                         continue
                     if _contains_identifier(checked, function.source, sink_names):
                         return True
+    if sink_names.intersection(canonical_names):
+        for statement in _walk_scope(function.node.child_by_field_name("body")):
+            if statement.type != "try_statement" or not statement.named_children:
+                continue
+            protected_body = statement.named_children[0]
+            if sink.start_byte < statement.end_byte:
+                continue
+            has_relative_to_check = False
+            for candidate in _walk(protected_body):
+                if candidate.type != "call" or candidate.end_byte > sink.start_byte:
+                    continue
+                if _call_function_name(candidate, function.source).rsplit(".", 1)[-1] != "relative_to":
+                    continue
+                function_node = candidate.child_by_field_name("function")
+                receiver = function_node.child_by_field_name("object") if function_node is not None else None
+                arguments, _keywords = _call_arguments(candidate, function.source)
+                if (
+                    receiver is None
+                    or not arguments
+                    or not _contains_identifier(receiver, function.source, sink_names)
+                    or not _contains_identifier(receiver, function.source, canonical_names)
+                ):
+                    continue
+                root = arguments[0]
+                root_is_untrusted = (
+                    _contains_identifier(root, function.source, untrusted_names)
+                    or _is_request_source(root, function.source)
+                )
+                root_is_canonical = (
+                    any(
+                        item.type == "identifier"
+                        and _text(function.source, item) in trusted_canonical_names
+                        for item in _walk(root)
+                    )
+                    or any(
+                        item.type == "call" and _call_function_name(item, function.source) == "resolve"
+                        for item in _walk(root)
+                    )
+                )
+                if not root_is_untrusted and root_is_canonical:
+                    has_relative_to_check = True
+                    break
+            if not has_relative_to_check:
+                continue
+            for clause in statement.named_children[1:]:
+                if clause.type != "except_clause":
+                    continue
+                clause_header = function.source[clause.start_byte:clause.end_byte].decode("utf-8", errors="replace").split(":", 1)[0]
+                if not re.search(r"\bValueError\b", clause_header):
+                    continue
+                handler_body = next((child for child in clause.named_children if child.type == "block"), None)
+                if handler_body is not None and any(
+                    child.type in {"return_statement", "raise_statement"}
+                    for child in handler_body.named_children
+                ):
+                    return True
     return False
 
 

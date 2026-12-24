@@ -6982,3 +6982,14 @@ The current Bandit scanner replay on the pinned Typer revision returned 192
 B404 findings and 321 B603 call-site findings; all B404 records were
 LOW-confidence security hints. The Bandit scanner suite passed (**18
 tests**), Ruff passed, and `git diff --check` passed.
+
+### Prove Python `relative_to` path checks before file sinks (2026-12-25)
+
+The native Python graph now recognizes a resolved path checked with
+`candidate.relative_to(root)` inside a `try` block when a `ValueError`
+handler directly returns or raises before execution can reach the later file
+sink. The candidate and trusted root must already be canonicalized, and the
+check must precede the sink. An ignored `ValueError`, an untrusted root, or a
+path overwritten after checking keeps the finding visible. The full graph
+taint suite passed (**885 tests**), Ruff passed, and `git diff --check`
+passed.

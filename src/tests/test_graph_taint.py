@@ -354,6 +354,72 @@ def test_python_graph_taint_keeps_resolved_relative_to_guard_quiet(tmp_path):
     assert skipped == []
 
 
+def test_python_graph_taint_keeps_resolved_relative_to_try_guard_quiet(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("name"))\n',
+        'from pathlib import Path\n'
+        'def run_query(name):\n'
+        '    root = Path("/srv/items").resolve()\n'
+        '    candidate = (root / name).resolve()\n'
+        '    try:\n'
+        '        candidate.relative_to(root)\n'
+        '    except ValueError:\n'
+        '        return None\n'
+        '    return open(candidate).read()\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_python_graph_taint_keeps_relative_to_try_guard_alert_when_exception_is_ignored(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("name"))\n',
+        'from pathlib import Path\n'
+        'def run_query(name):\n'
+        '    root = Path("/srv/items").resolve()\n'
+        '    candidate = (root / name).resolve()\n'
+        '    try:\n'
+        '        candidate.relative_to(root)\n'
+        '    except ValueError:\n'
+        '        pass\n'
+        '    return open(candidate).read()\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    finding, = findings
+    assert finding["rule_id"] == "python-graph-cross-file-path-traversal"
+    assert skipped == []
+
+
+def test_python_graph_taint_keeps_relative_to_try_guard_alert_after_path_overwrite(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("name"))\n',
+        'from pathlib import Path\n'
+        'def run_query(name):\n'
+        '    root = Path("/srv/items").resolve()\n'
+        '    candidate = (root / name).resolve()\n'
+        '    try:\n'
+        '        candidate.relative_to(root)\n'
+        '    except ValueError:\n'
+        '        return None\n'
+        '    candidate = Path(name)\n'
+        '    return open(candidate).read()\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    finding, = findings
+    assert finding["rule_id"] == "python-graph-cross-file-path-traversal"
+    assert skipped == []
+
+
 def test_python_graph_taint_keeps_realpath_commonpath_guard_quiet(tmp_path):
     repo = _repo(
         tmp_path,
