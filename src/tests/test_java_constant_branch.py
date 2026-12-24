@@ -94,6 +94,52 @@ def test_live_input_at_ldap_search_sink_remains_a_finding(tmp_path):
     assert not finding_uses_only_proven_dead_java_input(path, 4)
 
 
+@pytest.mark.parametrize("rule_id", ["path-traversal-java-hint", "java-graph-route-path-traversal"])
+def test_constant_dead_request_path_is_proven_safe_at_file_constructor(tmp_path, rule_id):
+    path = tmp_path / "PathExample.java"
+    path.write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "class PathExample {\n"
+        "  void run(HttpServletRequest request) throws Exception {\n"
+        '    String input = request.getParameter("path");\n'
+        "    int count = 106;\n"
+        '    String path = (7 * 18) + count > 200 ? "fixed.txt" : input;\n'
+        "    new java.io.FileInputStream(new java.io.File(path));\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    assert finding_uses_only_proven_dead_java_input(path, 7)
+    finding = {
+        "check_id": f"local.{rule_id}",
+        "path": str(path),
+        "start": {"line": 7, "col": 5},
+    }
+    assert _filter_proven_dead_java_findings([finding], tmp_path) == []
+
+
+@pytest.mark.parametrize("rule_id", ["path-traversal-java-hint", "java-graph-route-path-traversal"])
+def test_live_request_path_remains_a_path_traversal_finding(tmp_path, rule_id):
+    path = tmp_path / "PathExample.java"
+    path.write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "class PathExample {\n"
+        "  void run(HttpServletRequest request) throws Exception {\n"
+        '    String path = request.getParameter("path");\n'
+        "    new java.io.FileInputStream(new java.io.File(path));\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    assert not finding_uses_only_proven_dead_java_input(path, 5)
+    finding = {
+        "check_id": f"local.{rule_id}",
+        "path": str(path),
+        "start": {"line": 5, "col": 5},
+    }
+    assert _filter_proven_dead_java_findings([finding], tmp_path) == [finding]
+
+
 def test_constant_switch_and_char_at_dead_input_are_recognized(tmp_path):
     assert _check(
         tmp_path,

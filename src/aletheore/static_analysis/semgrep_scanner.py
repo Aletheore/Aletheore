@@ -564,7 +564,7 @@ def _clean_rule_id(check_id: str, custom_rule_ids: set[str]) -> str:
 
 
 def _filter_proven_dead_java_findings(results: list[dict], repo_path: Path) -> list[dict]:
-    """Drop Java SQL/LDAP/XSS hits whose only local flow assignment is proven dead.
+    """Drop Java taint hits whose only local flow assignment is proven dead.
 
     This is intentionally limited to a structural proof implemented by
     java_constant_branch. Parse failures, unsupported syntax, and ambiguous
@@ -578,6 +578,7 @@ def _filter_proven_dead_java_findings(results: list[dict], repo_path: Path) -> l
     for item in results:
         if not isinstance(item, dict) or str(item.get("check_id") or "").rsplit(".", 1)[-1] not in {
             "sql-injection-java-hint", "jvm-ldap-injection", "java-xss-taint",
+            "path-traversal-java-hint", "java-graph-route-path-traversal",
         }:
             filtered.append(item)
             continue

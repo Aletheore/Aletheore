@@ -1,9 +1,10 @@
-"""Conservatively recognize Java SQL flows that exclude their tainted inputs.
+"""Conservatively recognize Java sink flows that exclude their tainted inputs.
 
 This supplements Semgrep's taint results with proofs for constant-dead
 assignments and unique same-file helpers whose returned value excludes their
-tainted arguments. Unknown expressions, side effects and ambiguous assignments
-do not change findings.
+tainted arguments. It covers SQL, LDAP, HTML-response, and filesystem sinks.
+Unknown expressions, side effects and ambiguous assignments do not change
+findings.
 """
 
 from __future__ import annotations
@@ -286,23 +287,38 @@ def _is_tainted_expression(node: Node, tainted_names: set[str], source: bytes, c
 def _sink_variables(method: Node, source: bytes, line: int) -> set[str]:
     variables: set[str] = set()
     for node in _walk(method):
-        if node.type != "method_invocation" or not (node.start_point.row + 1 <= line <= node.end_point.row + 1):
+        if not (node.start_point.row + 1 <= line <= node.end_point.row + 1):
             continue
-        name = _identifier(node.child_by_field_name("name"))
-        if name not in {
-            "execute", "executeQuery", "executeUpdate", "executeBatch", "addBatch",
-            "prepareStatement", "prepareCall", "batchUpdate", "query", "queryForObject",
-            "queryForList", "queryForMap", "queryForRowSet", "queryForLong", "queryForInt",
-            "update", "createNativeQuery", "createQuery", "search",
-            # Servlet/JSP output sinks. Include the complete argument list:
-            # printf/format treat the first argument as a format string, and
-            # later arguments can still be rendered into the response.
-            "print", "println", "write", "append", "printf", "format",
-        }:
-            continue
-        arguments = node.child_by_field_name("arguments")
-        if arguments is not None:
-            variables.update(_expression_identifiers(arguments))
+        if node.type == "method_invocation":
+            name = _identifier(node.child_by_field_name("name"))
+            if name in {
+                "execute", "executeQuery", "executeUpdate", "executeBatch", "addBatch",
+                "prepareStatement", "prepareCall", "batchUpdate", "query", "queryForObject",
+                "queryForList", "queryForMap", "queryForRowSet", "queryForLong", "queryForInt",
+                "update", "createNativeQuery", "createQuery", "search",
+                # Servlet/JSP output sinks. Include the complete argument list:
+                # printf/format treat the first argument as a format string, and
+                # later arguments can still be rendered into the response.
+                "print", "println", "write", "append", "printf", "format",
+                # Java filesystem sinks and classpath-resource lookups. Their
+                # path arguments can be aliases of request values assigned in
+                # an earlier constant-dead branch.
+                "newInputStream", "newOutputStream", "readString", "getResource", "getResourceAsStream",
+            }:
+                arguments = node.child_by_field_name("arguments")
+                if arguments is not None:
+                    variables.update(_expression_identifiers(arguments))
+        elif node.type == "object_creation_expression":
+            type_node = node.child_by_field_name("type")
+            arguments = node.child_by_field_name("arguments")
+            if type_node is None or arguments is None:
+                continue
+            type_name = _text(source, type_node).split("<", 1)[0].rsplit(".", 1)[-1]
+            if type_name in {
+                "File", "FileInputStream", "FileOutputStream", "FileReader", "FileWriter",
+                "RandomAccessFile",
+            }:
+                variables.update(_expression_identifiers(arguments))
     return variables
 
 

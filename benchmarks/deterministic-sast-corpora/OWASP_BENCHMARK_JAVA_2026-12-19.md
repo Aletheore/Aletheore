@@ -660,3 +660,41 @@ combined and filtered JSON SHA-256 is
 `e0f01dce00219cea3ac3891ba1268fb1d9290926ee1b5f8b1f821640b54f0fe7`. The
 result is case-level development evidence from this planted corpus. It is not
 held-out repository precision evidence or a rule-promotion result.
+
+## Java path-traversal constant-branch proof — PR head `da22e236b` (2026-12-24)
+
+The Java constant-branch proof now also checks the arguments of filesystem
+constructors and APIs (`File`, `FileInputStream`, `FileOutputStream`,
+`FileReader`, `FileWriter`, `RandomAccessFile`, and the relevant `Files`
+methods). The Semgrep and native graph path-traversal candidates are removed
+only when their local request-derived value is proven to come exclusively from
+a statically dead branch. Unknown conditions, parse errors, later writes, and
+live request input keep the candidate.
+
+Reapplying this filter to the saved combined Semgrep and native graph scan
+removed 51 safe-case findings: 44 `path-traversal-java-hint` results and 7
+`java-graph-route-path-traversal` results. All 51 vulnerable cases remained
+detected. The CWE-22 case-level result changed as follows:
+
+| Case-level outcome | Before path proof | After path proof |
+| --- | ---: | ---: |
+| True positives | 51 | 51 |
+| False positives | 53 | 2 |
+| False negatives | 82 | 82 |
+| True negatives | 82 | 133 |
+| Precision | 49.0% | 96.2% |
+| Recall | 38.3% | 38.3% |
+| Specificity | 60.7% | 98.5% |
+
+This is a deterministic filter replay on the same planted OWASP corpus, not a
+fresh full-catalog scan or held-out repository measurement. The remaining two
+safe-case alerts and 82 misses show that Java path-traversal source, sink, and
+containment coverage still needs work. The replay does not satisfy the
+public-repository 50-hit precision gate and is not promotion evidence.
+
+Input scan JSON SHA-256:
+`6bde0b60c1d8e814facd0c9804dbb4e6fbcc721f20b52fa01c8a4a97373af597`.
+Filtered JSON SHA-256:
+`8b5f71d448a7474b9340de7fe855f60dc9184cfb48e8680147c9a14c3a736e12`.
+Score JSON SHA-256:
+`4266c35ea45808e7ebeaf973bb710e46a67f0db7d3ae1d764e4056fe48746987`.
