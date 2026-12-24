@@ -1390,6 +1390,7 @@ def test_javascript_graph_taint_keeps_sanitized_html_and_json_responses_quiet(tm
     assert findings == []
 
 
+@pytest.mark.parametrize("source_expression", ["window.location.search", "window.name"])
 @pytest.mark.parametrize("sink", [
     'document.write("<p>" + value + "</p>")',
     'element.innerHTML = "<p>" + value + "</p>"',
@@ -1397,10 +1398,10 @@ def test_javascript_graph_taint_keeps_sanitized_html_and_json_responses_quiet(tm
     'element.dangerouslySetInnerHTML = {__html: "<p>" + value + "</p>"}',
     'element.insertAdjacentHTML("beforeend", "<p>" + value + "</p>")',
 ])
-def test_javascript_graph_follows_browser_url_input_to_cross_file_dom_sinks(tmp_path, sink):
+def test_javascript_graph_follows_browser_input_to_cross_file_dom_sinks(tmp_path, sink, source_expression):
     repo = _js_repo(
         tmp_path, ".js",
-        'const { render } = require("./db");\nfunction onLoad() { render(window.location.search); }\n',
+        f'const {{ render }} = require("./db");\nfunction onLoad() {{ render({source_expression}); }}\n',
         f'function render(value) {{ const element = document.getElementById("out"); {sink}; }}\nmodule.exports = {{ render }};\n',
     )
 
@@ -1414,10 +1415,11 @@ def test_javascript_graph_follows_browser_url_input_to_cross_file_dom_sinks(tmp_
     assert finding["path"] == "db.js" and finding["line"] == 1
 
 
-def test_javascript_graph_keeps_sanitized_cross_file_dom_sink_quiet(tmp_path):
+@pytest.mark.parametrize("source_expression", ["window.location.search", "window.name"])
+def test_javascript_graph_keeps_sanitized_cross_file_dom_sink_quiet(tmp_path, source_expression):
     repo = _js_repo(
         tmp_path, ".js",
-        'const { render } = require("./db");\nfunction onLoad() { render(DOMPurify.sanitize(window.location.search)); }\n',
+        f'const {{ render }} = require("./db");\nfunction onLoad() {{ render(DOMPurify.sanitize({source_expression})); }}\n',
         'function render(value) { const element = document.getElementById("out"); element.innerHTML = value; }\nmodule.exports = { render };\n',
     )
 

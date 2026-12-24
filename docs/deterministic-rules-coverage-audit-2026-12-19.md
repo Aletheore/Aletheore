@@ -6218,6 +6218,19 @@ cases passed **7 tests**, and Ruff plus `git diff --check` passed. This models
 local staged and direct fluent JDK builders; other builder APIs and complex
 aliasing remain open.
 
+### Browser `window.name` as a client-side XSS source (2026-12-24)
+
+The shared JavaScript/TypeScript taint registry now treats `window.name` as
+browser-controlled input for both Semgrep materialization and Aletheore's
+native graph pass. Cross-file regressions confirm that it reaches `innerHTML`,
+`outerHTML`, `document.write`, `dangerouslySetInnerHTML`, and
+`insertAdjacentHTML` sinks through resolved calls. Both raw `window.name` and
+`DOMPurify.sanitize(window.name)` are tested, and the sanitized control stays
+quiet. The graph-taint and taint-model suites passed **870 tests**; Ruff and
+`git diff --check` passed. This remains
+a browser-input hint and does not claim that every browser state source or DOM
+sink is modeled.
+
 ### Java graph path traversal and File API sinks (2026-12-24)
 
 The Java graph scanner now treats path arguments to `FileInputStream`,

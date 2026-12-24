@@ -270,6 +270,7 @@ models:
           - pattern: window.location.search
           - pattern: window.location.hash
           - pattern: window.location.href
+          - pattern: window.name
           - pattern: location.search
           - pattern: location.hash
           - pattern: location.href
@@ -1283,7 +1284,7 @@ runtime_models:
     lambda: ['\b(?:event|evt)\s*\.\s*(?:queryStringParameters|pathParameters|body)\b']
     nextjs: ['\b(?:request|req)\s*\.\s*(?:nextUrl\s*\.\s*searchParams|url\s*\.\s*searchParams)\b']
     nestjs: ['@(?:Query|Param|Body|Headers)\s*\(']
-    browser: ['\b(?:window\s*\.\s*)?location\s*\.\s*(?:search|hash|href)\b', '\bdocument\s*\.\s*(?:URL|documentURI|referrer)\b']
+    browser: ['\b(?:window\s*\.\s*)?location\s*\.\s*(?:search|hash|href)\b', '\bwindow\s*\.\s*name\b', '\bdocument\s*\.\s*(?:URL|documentURI|referrer)\b']
     numeric-sanitizers: [Number, parseInt, parseFloat, BigInt]
     path-sanitizers: [basename]
     html-sanitizers: [DOMPurify.sanitize]
