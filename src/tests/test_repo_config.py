@@ -347,7 +347,7 @@ def test_returned_configs_do_not_share_mutable_defaults(tmp_path: Path):
 
 
 def test_parse_and_validate_reject_non_positive_and_non_finite_cluster_resolution():
-    for bad in ("0", "-1.5", "NaN", "Infinity", "-Infinity"):
+    for bad in ("0", "-1.5", "NaN", "Infinity", "-Infinity", "1" + "0" * 309, "-1" + "0" * 309):
         raw = f'{{"cluster_resolution": {bad}}}'
         assert parse_repo_config(raw)["cluster_resolution"] == 1.0
         problems = validate_repo_config_text(raw)
@@ -356,12 +356,12 @@ def test_parse_and_validate_reject_non_positive_and_non_finite_cluster_resolutio
 
 def test_config_scip_paths_rejects_repo_root_and_outside_paths(tmp_path: Path, monkeypatch):
     (tmp_path / ".aletheore.json").write_text(
-        json.dumps({"exact_edges": {"index": ["", ".", "sub/index.scip", "../escape.scip"]}}),
+        json.dumps({"exact_edges": {"index": ["", ".", "sub/index.scip", "../escape.scip", "bad\x00entry.scip"]}}),
         encoding="utf-8",
     )
     inside, problems = config_scip_paths(tmp_path)
     assert inside == [(tmp_path / "sub" / "index.scip").resolve()]
-    assert len(problems) == 3
+    assert len(problems) == 4
 
     real_resolve = Path.resolve
 

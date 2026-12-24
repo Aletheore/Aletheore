@@ -19,6 +19,16 @@ DEFAULT_CONFIG = {
 }
 
 
+def _as_finite_float(value: object) -> float | None:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return None
+    try:
+        converted = float(value)
+    except OverflowError:
+        return None
+    return converted if math.isfinite(converted) else None
+
+
 def load_repo_config(repo_path: Path) -> dict:
     """Reads .aletheore.json if present, returns DEFAULT_CONFIG merged with
     whatever valid keys/types it contains. Never raises - malformed JSON, a
@@ -78,11 +88,9 @@ def parse_repo_config(raw_text: str | None) -> dict:
             if isinstance(name, str) and isinstance(rank, int) and not isinstance(rank, bool)
         }
 
-    cluster_resolution = data.get("cluster_resolution", 1.0)
-    if isinstance(cluster_resolution, (int, float)) and not isinstance(cluster_resolution, bool):
-        resolved_cluster = float(cluster_resolution)
-        if math.isfinite(resolved_cluster) and resolved_cluster > 0:
-            result["cluster_resolution"] = resolved_cluster
+    resolved_cluster = _as_finite_float(data.get("cluster_resolution", 1.0))
+    if resolved_cluster is not None and resolved_cluster > 0:
+        result["cluster_resolution"] = resolved_cluster
 
     dead_code_entry_points = data.get("dead_code_entry_points", [])
     if isinstance(dead_code_entry_points, list):
@@ -162,10 +170,12 @@ def validate_repo_config_text(raw_text: str | None) -> list[str]:
         value = data["cluster_resolution"]
         if not is_number(value):
             problems.append(f".aletheore.json: cluster_resolution must be a number, got {value!r}; using 1.0")
-        elif not math.isfinite(value):
-            problems.append(f".aletheore.json: cluster_resolution must be a finite number, got {value!r}; using 1.0")
-        elif value <= 0:
-            problems.append(f".aletheore.json: cluster_resolution must be greater than 0, got {value!r}")
+        else:
+            finite_value = _as_finite_float(value)
+            if finite_value is None:
+                problems.append(f".aletheore.json: cluster_resolution must be a finite number, got {value!r}; using 1.0")
+            elif finite_value <= 0:
+                problems.append(f".aletheore.json: cluster_resolution must be greater than 0, got {value!r}")
     for key, item_type in (("dead_code_entry_points", str), ("ignored_paths", str), ("accepted_secrets", dict)):
         if key not in data:
             continue
@@ -212,14 +222,17 @@ def config_scip_paths(repo_path: Path) -> tuple[list[Path], list[str]]:
     worker reads the same config."""
     try:
         root = repo_path.resolve()
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError, ValueError):
         return [], [".aletheore.json: repository root could not be resolved for exact_edges.index"]
     inside: list[Path] = []
     problems: list[str] = []
     for entry in load_repo_config(repo_path)["exact_edges"]["index"]:
+        if "\x00" in entry:
+            problems.append(f".aletheore.json: exact_edges.index entry {entry!r} contains a NUL byte; ignored")
+            continue
         try:
             full = (root / entry).resolve()
-        except (OSError, RuntimeError):
+        except (OSError, RuntimeError, ValueError):
             problems.append(f".aletheore.json: exact_edges.index entry {entry!r} could not be resolved; ignored")
             continue
         if full == root:
