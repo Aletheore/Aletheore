@@ -299,13 +299,16 @@ export class McpClient {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     this.child = child;
+    let started = false;
     child.on('error', (error: NodeJS.ErrnoException) => {
       this.exited = true;
       const missing = error.code === 'ENOENT';
       this.failAll(
         missing
           ? new AletheoreNotFoundError(`aletheore was not found at ${this.options.command}`)
-          : new Error(`could not start aletheore: ${error.message}`),
+          : started
+            ? new McpTransportError(`aletheore mcp process error: ${error.message}`)
+            : new Error(`could not start aletheore: ${error.message}`),
       );
     });
     child.on('exit', (code) => {
@@ -337,6 +340,7 @@ export class McpClient {
     if (init.error) {
       throw new McpToolError(init.error.message || 'MCP initialize failed');
     }
+    started = true;
     this.notify('notifications/initialized');
   }
 

@@ -317,7 +317,13 @@ test('McpClient marks itself dead when the server process reports an error', asy
     await client.start();
     // Node can emit 'error' with no 'exit', for example when a kill fails.
     const child = (client as unknown as { child: { emit: (event: string, error: Error) => void } }).child;
+    // The mock never answers a tool call, so this one is still pending.
+    const pending = client.callTool('aletheore_list');
+    // callTool sends the request after it awaits start().
+    await new Promise((resolve) => setImmediate(resolve));
     child.emit('error', new Error('kill failed'));
+    // A transport error is what makes the extension drop the client.
+    await assert.rejects(pending, McpTransportError);
     assert.equal(client.alive, false);
   } finally {
     client.dispose();
