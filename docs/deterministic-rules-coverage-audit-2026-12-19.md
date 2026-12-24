@@ -4459,6 +4459,13 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
   surfaces in CLI findings without inventing a request-to-sink dataflow path.
   This closes one narrowly modeled development-corpus gap; it is not broad
   array-bounds or held-out memory-safety coverage.
+- Replaying all ten labeled CASTLE-C250 CWE-787 programs through the current
+  native graph pass now yields six candidate cases and four quiet safe cases.
+  Four candidates are HIGH confidence; the case 787-3 unsafe-copy signal and
+  case 787-6 element-count mismatch remain LOW/INFO hints. This is development
+  coverage, not a six-of-six confirmed-finding claim. The reproducible replay
+  and source/dataset hashes are recorded in
+  `benchmarks/deterministic-sast-corpora/CASTLE_CWE787_2026-12-21.md`.
 
 ### C# SqlCommand property and constructor SQL sinks (2026-12-21)
 
