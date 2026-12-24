@@ -331,13 +331,67 @@ def _path_is_contained(node: Node, source: bytes) -> bool:
         qualified = _text(source, current.child_by_field_name("function")).casefold()
         if is_path_sanitizer("python", name) and name != "relative_to":
             return True
-        if is_path_sanitizer("python", name) and name == "relative_to" and any(
-            nested.type == "call"
-            and _text(source, nested.child_by_field_name("function")).casefold().endswith(".resolve")
-            for nested in _walk(current)
-        ):
-            return True
         if name == "join" and "safe_join" in qualified:
+            return True
+    return False
+
+
+def _python_relative_to_is_safe(
+    function: _Function,
+    node: Node,
+    tainted: set[str],
+    before_byte: int,
+) -> bool:
+    """Prove relative_to uses a resolved candidate and a trusted resolved root."""
+    for current in _walk(node):
+        if current.type != "call" or _call_function_name(current, function.source).rsplit(".", 1)[-1] != "relative_to":
+            continue
+        call_function = current.child_by_field_name("function")
+        receiver = call_function.child_by_field_name("object") if call_function is not None else None
+        arguments, _keywords = _call_arguments(current, function.source)
+        if receiver is None or len(arguments) != 1:
+            continue
+        receiver_is_resolved = (
+            receiver.type == "call" and _call_function_name(receiver, function.source) == "resolve"
+        )
+        if not receiver_is_resolved:
+            continue
+        root = arguments[0]
+        if _is_request_source(root, function.source) or _contains_identifier(root, function.source, tainted):
+            continue
+        root_is_resolved = root.type == "call" and _call_function_name(root, function.source) == "resolve"
+        if not root_is_resolved and root.type == "identifier":
+            root_name = _text(function.source, root)
+            root_assignments = [
+                assignment for assignment in function.assignments
+                if assignment.start_byte < min(before_byte, current.start_byte)
+                and (left := assignment.child_by_field_name("left")) is not None
+                and left.type == "identifier"
+                and _text(function.source, left) == root_name
+            ]
+            if root_assignments:
+                latest = max(root_assignments, key=lambda assignment: assignment.start_byte)
+                right = latest.child_by_field_name("right")
+                root_is_resolved = (
+                    right is not None
+                    and not any(
+                        item.type == "augmented_assignment"
+                        and item.start_byte > latest.start_byte
+                        and item.start_byte < current.start_byte
+                        and (left := item.child_by_field_name("left")) is not None
+                        and left.type == "identifier"
+                        and _text(function.source, left) == root_name
+                        for item in _walk_scope(function.node.child_by_field_name("body"))
+                    )
+                    and _python_assignment_is_unconditional(function, latest)
+                    and any(
+                        nested.type == "call" and _call_function_name(nested, function.source) == "resolve"
+                        for nested in _walk(right)
+                    )
+                    and not _is_request_source(right, function.source)
+                    and not _contains_identifier(right, function.source, tainted)
+                )
+        if root_is_resolved:
             return True
     return False
 
@@ -355,7 +409,9 @@ def _path_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
         name = _taint_binding_name(left, function.source) if left is not None else None
         if name is None or right is None:
             continue
-        if _path_is_contained(right, function.source):
+        if _path_is_contained(right, function.source) or _python_relative_to_is_safe(
+            function, right, names, assignment.start_byte,
+        ):
             names.discard(name)
         elif fx_flows(fx, right, function.source, names, _is_request_source, _contains_identifier):
             names.add(name)
@@ -376,7 +432,9 @@ def _path_traversal_sink(function: _Function, call: Node, tainted: set[str]) -> 
         receiver = call.child_by_field_name("function")
         receiver = receiver.child_by_field_name("object") if receiver is not None else None
         path = receiver
-    if path is None or _path_is_contained(path, function.source):
+    if path is None or _path_is_contained(path, function.source) or _python_relative_to_is_safe(
+        function, path, tainted, call.start_byte,
+    ):
         return False
     return _is_request_source(path, function.source) or _contains_identifier(path, function.source, tainted)
 
@@ -416,13 +474,21 @@ def _python_path_is_guarded(function: _Function, sink: Node, tainted: set[str]) 
     canonical_names: set[str] = set()
     trusted_canonical_names: set[str] = set()
     untrusted_names = set(function.parameters)
-    for assignment in function.assignments:
+    body = function.node.child_by_field_name("body")
+    writes = list(function.assignments)
+    writes.extend(item for item in _walk_scope(body) if item.type == "augmented_assignment")
+    for assignment in sorted(writes, key=lambda item: item.start_byte):
         if assignment.start_byte >= sink.start_byte:
             break
         left = assignment.child_by_field_name("left")
         right = assignment.child_by_field_name("right")
         if left is not None and left.type == "identifier" and right is not None:
             name = _text(function.source, left)
+            if assignment.type == "augmented_assignment":
+                canonical_names.discard(name)
+                trusted_canonical_names.discard(name)
+                untrusted_names.add(name)
+                continue
             if not _python_assignment_is_unconditional(function, assignment):
                 canonical_names.discard(name)
                 trusted_canonical_names.discard(name)

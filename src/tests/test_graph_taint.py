@@ -420,6 +420,82 @@ def test_python_graph_taint_keeps_relative_to_try_guard_alert_after_path_overwri
     assert skipped == []
 
 
+def test_python_graph_taint_keeps_inline_relative_to_alert_with_request_controlled_root(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n'
+        '    run_query(request.args.get("root"), request.args.get("name"))\n',
+        'from pathlib import Path\n'
+        'def run_query(root, name):\n'
+        '    candidate = Path(name).resolve().relative_to(Path(root).resolve())\n'
+        '    return open(candidate).read()\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    finding, = findings
+    assert finding["rule_id"] == "python-graph-cross-file-path-traversal"
+    assert skipped == []
+
+
+def test_python_graph_taint_keeps_inline_relative_to_quiet_with_fixed_root(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("name"))\n',
+        'from pathlib import Path\n'
+        'def run_query(name):\n'
+        '    candidate = Path("/srv/items", name).resolve().relative_to(Path("/srv/items").resolve())\n'
+        '    return open(candidate).read()\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_python_graph_taint_does_not_reuse_stale_resolved_root_after_overwrite(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("name"))\n',
+        'from pathlib import Path\n'
+        'def run_query(name):\n'
+        '    root = Path("/srv/items").resolve()\n'
+        '    root = Path("/srv/items")\n'
+        '    candidate = Path(name).resolve().relative_to(root)\n'
+        '    return open(candidate).read()\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    finding, = findings
+    assert finding["rule_id"] == "python-graph-cross-file-path-traversal"
+    assert skipped == []
+
+
+def test_python_graph_taint_keeps_relative_to_guard_alert_after_augmented_path_write(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("name"))\n',
+        'from pathlib import Path\n'
+        'def run_query(name):\n'
+        '    root = Path("/srv/items").resolve()\n'
+        '    candidate = (root / name).resolve()\n'
+        '    try:\n'
+        '        candidate.relative_to(root)\n'
+        '    except ValueError:\n'
+        '        return None\n'
+        '    candidate /= name\n'
+        '    return open(candidate).read()\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    finding, = findings
+    assert finding["rule_id"] == "python-graph-cross-file-path-traversal"
+    assert skipped == []
+
+
 def test_python_graph_taint_keeps_realpath_commonpath_guard_quiet(tmp_path):
     repo = _repo(
         tmp_path,

@@ -6989,7 +6989,12 @@ The native Python graph now recognizes a resolved path checked with
 `candidate.relative_to(root)` inside a `try` block when a `ValueError`
 handler directly returns or raises before execution can reach the later file
 sink. The candidate and trusted root must already be canonicalized, and the
-check must precede the sink. An ignored `ValueError`, an untrusted root, or a
-path overwritten after checking keeps the finding visible. The full graph
-taint suite passed (**885 tests**), Ruff passed, and `git diff --check`
+check must precede the sink. Inline `relative_to` expressions receive the
+same context-sensitive proof; a broad prior shortcut that treated any nested
+`resolve()` as sufficient was removed. An ignored `ValueError`, an
+untrusted root, a stale root overwritten after canonicalization, or a path
+overwritten or augmented after checking keeps the finding visible. Regression
+controls cover fixed and request-controlled roots, ignored exceptions, and
+post-check writes. The full graph taint suite passed (**889 tests**), the
+orchestrator suite passed (**70 tests**), Ruff passed, and `git diff --check`
 passed.
