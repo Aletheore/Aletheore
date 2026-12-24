@@ -5,6 +5,8 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Added optional Maven-Lockfile support to dependency scanning. Configured modules recognize JSON and frozen POM lockfiles, including custom JSON names, and report missing per-module locks without requiring a lockfile for ordinary Maven projects.
+
 - Improved native SQL flow recognition for common CTE, `MERGE`, `TRUNCATE`, stored procedure, and SQLite `PRAGMA` query forms across supported languages, with prose controls to keep plain-text calls quiet.
 
 - Fixed: Aletheore-native file scanners now use the shared per-file content-hash cache. Entries are invalidated by scanner code and tree-sitter grammar versions; changed files and malformed-file skip reasons are recomputed and reported correctly.
