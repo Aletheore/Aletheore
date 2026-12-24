@@ -6467,3 +6467,16 @@ The Go TOCTOU rule now also detects `os.Lstat()` followed by `os.Open()` on
 the same path. The shared deterministic-rule fixture gate passed with the new
 positive case and the direct-open safe control quiet. This remains a syntactic
 same-path candidate.
+# Semgrep startup and large-file regression runtime (2026-12-24)
+
+- Local Semgrep startup was spending about 98 seconds in its unrelated
+  version/banner request on this host. The scanner now passes
+  `--disable-version-check` for both normal runs and the cache-version probe;
+  `--config=auto` registry resolution remains enabled. A direct version check
+  returned in 1.7 seconds with the flag.
+- The real >1 MB target fixture keeps the uncapped-file assertion while using
+  one large comment line instead of 1.1 million empty lines. Its focused test
+  fell from 99.64 seconds to 3.45 seconds with the version check disabled.
+- With the same CA/settings environment, the complete Semgrep scanner module
+  passed **79 tests in 72.51 seconds**, compared with **78 tests in 476.39
+  seconds** before the startup change. Ruff and `git diff --check` passed.

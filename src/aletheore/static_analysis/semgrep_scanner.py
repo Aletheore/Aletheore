@@ -146,7 +146,7 @@ def _semgrep_cache_version(binary: str, repo_path: Path) -> str | None:
     """Hash all local inputs that can change custom-rule results or target selection."""
     try:
         version_result = subprocess.run(  # nosec B603 - located executable and fixed version argument
-            command_argv(binary, "--version"), capture_output=True, text=True,
+            command_argv(binary, "--disable-version-check", "--version"), capture_output=True, text=True,
             encoding="utf-8", errors="replace", timeout=5,
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -647,6 +647,10 @@ def _semgrep_command(
         else:
             command += ["--config", config]
     command += [
+        # Version/banner checks perform an unrelated network request and can
+        # stall scanner startup for minutes on restricted hosts. Rule registry
+        # resolution (when `auto` is configured) remains enabled independently.
+        "--disable-version-check",
         "--jobs", str(min(SEMGREP_MAX_JOBS, os.cpu_count() or 1)),
         "--timeout", str(SEMGREP_RULE_TIMEOUT_SECONDS),
         "--timeout-threshold", str(SEMGREP_TIMEOUT_THRESHOLD),

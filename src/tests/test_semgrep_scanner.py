@@ -1409,6 +1409,20 @@ def test_check_semgrep_loads_the_custom_rules_when_the_directory_exists(tmp_path
     assert cmd[cmd.index("--timeout") + 1] == "20"
     assert cmd[cmd.index("--timeout-threshold") + 1] == "3"
     assert cmd[cmd.index("--max-target-bytes") + 1] == "0"
+    assert "--disable-version-check" in cmd
+
+
+def test_semgrep_cache_version_disables_the_unrelated_update_check(tmp_path):
+    from aletheore.static_analysis.semgrep_scanner import _semgrep_cache_version
+
+    with patch(
+        "aletheore.static_analysis.semgrep_scanner.subprocess.run",
+        return_value=_mock_run(0, stdout="1.177.0\n"),
+    ) as run:
+        assert _semgrep_cache_version("/usr/bin/semgrep", tmp_path) is not None
+
+    command = run.call_args.args[0]
+    assert command[:3] == ["/usr/bin/semgrep", "--disable-version-check", "--version"]
 
 
 def test_semgrep_scans_source_larger_than_default_target_limit(tmp_path):
@@ -1433,7 +1447,10 @@ def test_semgrep_scans_source_larger_than_default_target_limit(tmp_path):
     assert target.stat().st_size > 1_000_000
 
     result = subprocess.run(
-        [binary, "scan", "--config", str(rules), "--max-target-bytes", "0", "--metrics=off", "--json", str(target)],
+        [
+            binary, "scan", "--config", str(rules), "--disable-version-check",
+            "--max-target-bytes", "0", "--metrics=off", "--json", str(target),
+        ],
         capture_output=True, text=True, encoding="utf-8", errors="replace",
         env={
             **os.environ,
