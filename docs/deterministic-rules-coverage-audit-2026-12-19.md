@@ -6932,6 +6932,6 @@ tool invocations: URL opening restricted to HTTP(S), completion installation,
 a fixed UnicodeData download, and a Git `-C` directory argument. These hits
 show that the generic B603 message does not establish untrusted command data.
 Per-hit revisions, locations, dispositions, and notes are recorded in
-[`reviews/bandit-b603-2026-12-22.csv`](reviews/bandit-b603-2026-12-22.csv).
+[`bandit-b603-2026-12-22.csv`](../benchmarks/deterministic-sast-corpora/reviews/bandit-b603-2026-12-22.csv).
 This sample does not promote or suppress Bandit B603; it supplies context for
 its existing review-level warning.
