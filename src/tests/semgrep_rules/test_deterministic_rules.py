@@ -188,6 +188,7 @@ CASES = [
     ("mass-assignment-javascript-hint", "mass-assignment/javascript.js"),
     ("mass-assignment-javascript-hint", "mass-assignment/typescript.ts"),
     ("mass-assignment-javascript-hint", "mass-assignment/static/asset.js"),
+    ("mass-assignment-javascript-hint", "mass-assignment/bundled/asset.umd.js"),
     ("mass-assignment-ruby-hint", "mass-assignment/ruby.rb"),
     ("mass-assignment-java-hint", "mass-assignment/java.java"),
     ("cookie-flags-missing-hint", "cookie-flags/python.py"),

@@ -6572,12 +6572,17 @@ catalog reported a fixpoint timeout for `mass-assignment-javascript-hint` on
 `src/aletheore/static/map.js`. That rule models server-side request-to-model
 binding; browser assets do not execute a server model-binding sink. The rule
 now excludes `**/static/**`, with an `ok` fixture containing the same apparent
-`User.create(req.body)` shape under a static path. The deterministic marked-line
-suite passed (**1 test**). A direct Semgrep 1.190.0 replay of all 511 local
-rules on `src/aletheore/static/map.js` then completed with **0 errors**, no
-fixpoint timeout, and **0 mass-assignment findings** (23 other findings from
-the full local catalog). This verifies the formerly timing-out rule/file pair;
-it is not a post-change full-repository Semgrep replay. In the pre-change
-full-repository replay, the local catalog completed with **1,909 findings**;
-the remaining reported skips were the unavailable remote registry config, two
-partial parses in site TypeScript files, and this timeout.
+`User.create(req.body)` shape under a static path. A full single-rule replay
+then exposed the same timeout on the bundled `modern-screenshot.umd.js` asset
+in a skill. The rule now also excludes `**/*.umd.js`, with a matching bundled
+asset safe-control fixture. The deterministic marked-line suite passed again
+(**1 test**). A direct Semgrep 1.190.0 replay of all 511 local rules on
+`src/aletheore/static/map.js` completed with **0 errors**, no fixpoint timeout,
+and **0 mass-assignment findings** (23 other findings from the full local
+catalog). A post-change full-repository replay of the mass-assignment rule
+scanned **312 targets**, produced **0 findings**, and reported **0 fixpoint
+timeouts**. It still reported eight unrelated partial parses in TypeScript and
+JavaScript files, which remain visible. The pre-change full-repository Semgrep
+catalog replay completed with **1,909 findings**; its other reported skips
+were the unavailable remote registry config and two site TypeScript partial
+parses.
