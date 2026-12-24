@@ -54,3 +54,17 @@ def test_suggest_without_help_routes_to_hook(monkeypatch, group: str) -> None:
         launcher.main()
     assert exc.value.code == 0
     assert called == [("hook", ["--mode", "hint"])]
+
+
+@pytest.mark.parametrize("group", ["hallbook", "skill-hub"])
+@pytest.mark.parametrize("flag", ["-h", "--help"])
+def test_suggest_help_prints_usage(group: str, flag: str) -> None:
+    # The real CLI, not a stub: it has to accept the flag the launcher sends it.
+    from typer.testing import CliRunner
+
+    from aletheore.cli import app
+
+    result = CliRunner().invoke(app, [group, "suggest", flag])
+
+    assert result.exit_code == 0, result.output
+    assert "--mode" in result.output

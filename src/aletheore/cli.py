@@ -5165,7 +5165,9 @@ def skill_hub_snippet() -> None:
 
 
 @skill_hub_app.command(
-    "suggest", help="suggest a Hallbook skill for a UserPromptSubmit hook (reads JSON on stdin)"
+    "suggest",
+    help="suggest a Hallbook skill for a UserPromptSubmit hook (reads JSON on stdin)",
+    context_settings={"help_option_names": ["-h", "--help"]},
 )
 def skill_hub_suggest(
     mode: str = typer.Option("hint", "--mode", help="hint or inject"),
