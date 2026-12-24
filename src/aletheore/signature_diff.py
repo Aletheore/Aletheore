@@ -24,6 +24,90 @@ def _index_functions(evidence: dict) -> dict[tuple[str, str], str | None]:
     return index
 
 
+_TWO_CHAR_TOKENS = ("=>", "<=", ">=", "==", "!=", "<<", ">>", "->")
+_OPEN_TO_CLOSE = {"(": ")", "[": "]", "{": "}"}
+_CLOSE_TO_OPEN = {")": "(", "]": "[", "}": "{"}
+
+
+def _paired_angle_brackets(text: str) -> set[int]:
+    """Return indices of paired generic '<' and '>' characters outside strings and operators."""
+    paired: set[int] = set()
+    stack: list[tuple[str, int]] = []
+    quote_char: str | None = None
+    escaped = False
+    i = 0
+    n = len(text)
+    while i < n:
+        char = text[i]
+        if quote_char is not None:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == quote_char:
+                quote_char = None
+            i += 1
+            continue
+        if char in "\"'`":
+            quote_char = char
+            i += 1
+            continue
+        if text.startswith(_TWO_CHAR_TOKENS, i):
+            i += 2
+            continue
+        if char in _OPEN_TO_CLOSE or char == "<":
+            stack.append((char, i))
+        elif char == ">":
+            if stack and stack[-1][0] == "<":
+                _, open_idx = stack.pop()
+                paired.add(open_idx)
+                paired.add(i)
+        elif char in _CLOSE_TO_OPEN:
+            expected = _CLOSE_TO_OPEN[char]
+            while stack and stack[-1][0] == "<":
+                stack.pop()
+            if stack and stack[-1][0] == expected:
+                stack.pop()
+        i += 1
+    return paired
+
+
+def _iter_tokens(text: str):
+    """Yield `(index, token, at_top_level)` outside string literals, skipping multi-char operators."""
+    paired_angles = _paired_angle_brackets(text)
+    depth = 0
+    quote_char: str | None = None
+    escaped = False
+    i = 0
+    n = len(text)
+    while i < n:
+        char = text[i]
+        if quote_char is not None:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == quote_char:
+                quote_char = None
+            i += 1
+            continue
+        if char in "\"'`":
+            quote_char = char
+            i += 1
+            continue
+        matched_two = next((tok for tok in _TWO_CHAR_TOKENS if text.startswith(tok, i)), None)
+        if matched_two is not None:
+            yield i, matched_two, depth == 0
+            i += len(matched_two)
+            continue
+        yield i, char, depth == 0
+        if char in "([{" or (char == "<" and i in paired_angles):
+            depth += 1
+        elif char in ")]}" or (char == ">" and i in paired_angles):
+            depth = max(0, depth - 1)
+        i += 1
+
+
 def _split_params(params: str) -> list[str]:
     """Top-level comma-separated parameters from a raw parameter list.
 
@@ -43,37 +127,17 @@ def _split_params(params: str) -> list[str]:
     if inner.startswith("(") and inner.endswith(")"):
         inner = inner[1:-1]
     parts: list[str] = []
-    depth = 0
-    current: list[str] = []
-    quote_char: str | None = None
-    escaped = False
-    for char in inner:
-        if quote_char is not None:
-            current.append(char)
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif char == quote_char:
-                quote_char = None
-            continue
-        if char in "\"'":
-            quote_char = char
-            current.append(char)
-            continue
-        if char in "([{<":
-            depth += 1
-        elif char in ")]}>":
-            depth -= 1
-        if char == "," and depth == 0:
-            parts.append("".join(current).strip())
-            current = []
-            continue
-        current.append(char)
-    tail = "".join(current).strip()
+    start = 0
+    for idx, tok, top_level in _iter_tokens(inner):
+        if tok == "," and top_level:
+            part = inner[start:idx].strip()
+            if part:
+                parts.append(part)
+            start = idx + 1
+    tail = inner[start:].strip()
     if tail:
         parts.append(tail)
-    return [p for p in parts if p]
+    return parts
 
 
 def _is_optional_param(param: str) -> bool:
@@ -90,7 +154,7 @@ def _is_optional_param(param: str) -> bool:
         return True
     if param.startswith(("*", "...")):
         return True
-    if "=" in param:
+    if any(tok == "=" and top_level for _idx, tok, top_level in _iter_tokens(param)):
         return True
     name = param.split(":", 1)[0].strip()
     return name.endswith("?")

@@ -233,6 +233,35 @@ def test_regression_fence_end_to_end_against_the_real_scanner(tmp_path):
     )
 
 
+def test_is_backward_compatible_change_handles_arrows_comparisons_and_quoted_equals():
+    # A newly required TypeScript callback with an arrow return type (`=>`)
+    # must NOT be treated as having a default value (`=`).
+    assert is_backward_compatible_change("(a: string)", "(a: string, cb: (x: number) => void)") is False
+    # A callback parameter whose inner parameter has a default is still required itself.
+    assert is_backward_compatible_change("(a)", "(a, cb: (x = 1) => void)") is False
+    # A string-literal union type containing `=` is also still required.
+    assert is_backward_compatible_change("(a)", "(a, mode: 'a=b' | 'c')") is False
+
+    # Adding an arrow callback WITH a default, plus subsequent params, must split and pass.
+    assert (
+        is_backward_compatible_change(
+            "(a: string)",
+            "(a: string, fn: (x: number) => number = (x) => x > 0 ? 1 : 2, b: number = 3)",
+        )
+        is True
+    )
+    # Unpaired comparisons (`<`, `>`, `<=`, `>=`) and shifts (`<<`, `>>`) must not corrupt comma splitting.
+    assert is_backward_compatible_change("(a)", "(a, mask = 1 << 2, limit = x < y, next_opt = 0)") is True
+    # Generic angle brackets with commas inside (including arrow types) must still keep the type intact.
+    assert (
+        is_backward_compatible_change(
+            "(a)",
+            "(a, handlers: Map<string, (x: number) => void> = new Map())",
+        )
+        is True
+    )
+
+
 def test_regression_fence_stays_silent_when_only_a_body_changes(tmp_path):
     # The most likely false-positive source for a merge-blocking check:
     # ordinary edits that don't touch any signature must produce nothing.
