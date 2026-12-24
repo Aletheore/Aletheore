@@ -175,11 +175,19 @@ def git_diff_text(repo: Path, base: str | None) -> str:
     return done.stdout
 
 
+def git_prefix(repo: Path) -> str:
+    """Where `repo` sits below the top of its git repository: "" at the top, "pkg/" one level down."""
+    done = _git(repo, "rev-parse", "--show-prefix")
+    if done.returncode != 0:
+        raise DiffError((done.stderr or "not a git repository").strip())
+    return done.stdout.rstrip("\n")
+
+
 def git_changes(repo: Path, base: str | None) -> list[FileChange]:
     """The parsed diff, plus (for the working tree) untracked files as added: `git diff` cannot see them."""
     changes = parse_unified_diff(git_diff_text(repo, base))
     if base is None:
-        listed = _git(repo, "ls-files", "--others", "--exclude-standard", "-z")
+        listed = _git(repo, "ls-files", "--others", "--exclude-standard", "--full-name", "-z")
         if listed.returncode == 0:
             changes.extend(FileChange(name, None, "added", []) for name in listed.stdout.split("\0") if name)
     return changes

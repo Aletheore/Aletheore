@@ -3950,6 +3950,69 @@ def impact(
         _print_impact(result)
 
 
+@app.command(
+    name="coverage-diff",
+    help=(
+        "which added or changed lines no test ran, from a coverage report and the git diff. "
+        "e.g. aletheore coverage-diff --base main --fail-under 80"
+    ),
+)
+def coverage_diff(
+    path: str = typer.Argument(".", help="repository path"),
+    path_option: Optional[str] = _PATH_OPTION,
+    base: Optional[str] = typer.Option(None, "--base", help="compare BASE...HEAD instead of the working tree"),
+    coverage: Optional[str] = typer.Option(
+        None, "--coverage", metavar="PATH",
+        help="coverage report (relative to the repository or absolute); conventional reports are detected automatically",
+    ),
+    fail_under: Optional[float] = typer.Option(
+        None, "--fail-under", min=0, max=100, help="exit 1 if less than this percentage of the changed lines ran",
+    ),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON instead of the text report"),
+) -> None:
+    from aletheore.coverage_reports import discover_coverage_reports, infer_coverage_format, parse_coverage_report
+    from aletheore.diff_symbols import DiffError, git_changes
+    from aletheore.patch_coverage import line_ranges, patch_coverage
+
+    repo = Path(_resolve_path(path, path_option)).resolve()
+    _checked_dir(str(repo))
+    try:
+        if coverage is not None:
+            report_path = Path(coverage).expanduser()
+            if not report_path.is_absolute():
+                report_path = repo / report_path
+            report_format = infer_coverage_format(report_path)
+        else:
+            found = discover_coverage_reports(repo)
+            if not found:
+                raise ValueError("no coverage report found at the usual paths; name one with --coverage PATH")
+            report_path, report_format = found[0]
+        report = parse_coverage_report(report_path, report_format, repo)
+        result = patch_coverage(repo, report, report_path.resolve(), git_changes(repo, base))
+    except (DiffError, OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        raise typer.Exit(code=2)
+
+    if as_json:
+        typer.echo(json.dumps(result, ensure_ascii=False))
+    else:
+        if result["total"]:
+            typer.echo(f"{result['covered']} of {result['total']} changed lines ran ({result['percent']}%)")
+        else:
+            typer.echo("No changed line is measured by the coverage report.")
+        for file in result["files"]:
+            if file["uncovered_lines"]:
+                typer.echo(f"  {file['path']}: {line_ranges(file['uncovered_lines'])}")
+        for heading, key in (("Changed but not in the report:", "not_in_report"),
+                             ("Edited after the report was written, so its line numbers may be off:", "changed_after_report")):
+            if result[key]:
+                typer.echo(heading)
+                for name in result[key]:
+                    typer.echo(f"  {name}")
+    if fail_under is not None and result["percent"] is not None and result["percent"] < fail_under:
+        raise typer.Exit(code=1)
+
+
 def _stdin_is_tty() -> bool:
     """Whether stdin is an interactive terminal (a seam tests can patch,
     since the test runner replaces sys.stdin itself)."""
