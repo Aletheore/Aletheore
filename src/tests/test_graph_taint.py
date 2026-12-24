@@ -9336,6 +9336,37 @@ def test_c_graph_proves_fixed_command_prefix_guard_makes_shell_sink_unreachable(
     assert bool(command_findings) is expected_command_finding
     assert skipped == []
 
+
+@pytest.mark.parametrize(
+    "guard_action, expected_command_finding",
+    [("return 0;", False), ('fprintf(stderr, "illegal path");', True)],
+)
+def test_c_graph_proves_interprocedural_slash_rejecting_path_guard_blocks_shell_sink(
+    tmp_path, guard_action, expected_command_finding,
+):
+    source = "".join([
+        "#include <stdlib.h>\n#include <stdio.h>\n#include <string.h>\n#include <ctype.h>\n",
+        "#include <unistd.h>\n#include <limits.h>\n",
+        "int is_path(char *input) { for (int i = 0; i < strlen(input); i++) { ",
+        f"if (!isalpha(input[i]) && !isdigit(input[i]) && input[i] != '.') {{ {guard_action} }} ",
+        "} return 1; }\n",
+        'int main(int argc, char **argv) { const char public_root[] = "/srv/files"; '
+        'if (argc != 3) return 1; char path[PATH_MAX]; '
+        'snprintf(path, sizeof(path), "%s/%s", public_root, argv[1]); '
+        'if (access(path, F_OK) != 0) return 1; if (!is_path(path)) return 1; '
+        'char command[PATH_MAX]; snprintf(command, sizeof(command), "grep %s %s", argv[2], path); '
+        'return system(command); }\n',
+    ])
+    repo = _c_repo(tmp_path, ".c", source, "")
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    command_findings = [finding for finding in findings if finding["cwe"] == ["CWE-78"]]
+    path_findings = [finding for finding in findings if finding["cwe"] == ["CWE-22"]]
+    assert bool(command_findings) is expected_command_finding
+    assert path_findings  # access(path) executes before the rejecting guard
+    assert skipped == []
+
 def test_c_graph_does_not_trust_an_incomplete_digit_validator(tmp_path):
     repo = _c_repo(
         tmp_path, ".c",

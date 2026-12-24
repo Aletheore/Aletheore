@@ -662,6 +662,133 @@ def _shell_sink_unreachable_after_fixed_prefix_guard(function: dict, sink) -> bo
     return False
 
 
+def _proven_slash_rejecting_validator(function: dict) -> bool:
+    """Prove a direct validator loop rejects a leading slash and returns."""
+    if len(function["parameters"]) != 1:
+        return False
+    parameter = function["parameters"][0]
+    source = function["source"]
+    body = function["node"].child_by_field_name("body")
+    if body is None:
+        return False
+    for loop in (item for item in body.named_children if item.type == "for_statement"):
+        initializer = loop.child_by_field_name("initializer")
+        condition = loop.child_by_field_name("condition")
+        update = loop.child_by_field_name("update")
+        loop_body = loop.child_by_field_name("body")
+        if initializer is None or condition is None or update is None or loop_body is None:
+            continue
+        index_match = re.fullmatch(r"\s*int\s+([A-Za-z_]\w*)\s*=\s*0\s*;?\s*", _text(source, initializer))
+        if index_match is None:
+            continue
+        index = index_match.group(1)
+        if re.fullmatch(
+            rf"\s*{re.escape(index)}\s*<\s*strlen\s*\(\s*{re.escape(parameter)}\s*\)\s*",
+            _text(source, condition),
+        ) is None or re.fullmatch(rf"\s*{re.escape(index)}\s*\+\+\s*", _text(source, update)) is None:
+            continue
+        statements = loop_body.named_children if loop_body.type == "compound_statement" else [loop_body]
+        if len(statements) != 1 or statements[0].type != "if_statement":
+            continue
+        check = statements[0]
+        check_condition = check.child_by_field_name("condition")
+        consequence = check.child_by_field_name("consequence")
+        if check_condition is None or consequence is None or check.child_by_field_name("alternative") is not None:
+            continue
+        value = rf"{re.escape(parameter)}\s*\[\s*{re.escape(index)}\s*\]"
+        check_text = _text(source, check_condition).strip()
+        while check_text.startswith("(") and check_text.endswith(")"):
+            check_text = check_text[1:-1].strip()
+        if re.fullmatch(
+            rf"!\s*isalpha\s*\(\s*{value}\s*\)\s*&&\s*!\s*isdigit\s*\(\s*{value}\s*\)\s*&&\s*{value}\s*!=\s*'\.'",
+            check_text,
+        ) is None:
+            continue
+        direct = consequence.named_children if consequence.type == "compound_statement" else [consequence]
+        if any(
+            item.type == "return_statement" and re.search(r"\breturn\s+(?:0|false)\s*;", _text(source, item))
+            for item in direct
+        ):
+            return True
+    return False
+
+
+def _shell_sink_unreachable_after_rejecting_validator(function: dict, sink, definitions: dict) -> bool:
+    """Prove a negated local path validator always returns before a shell sink."""
+    if function["name"].rsplit(".", 1)[-1] != "main" or any(item.type == "goto_statement" for item in _walk(function["node"])):
+        return False
+    source = function["source"]
+    source_text = source.decode("utf-8", errors="replace")
+    for guard in (item for item in _walk(function["node"]) if item.type == "if_statement"):
+        condition = guard.child_by_field_name("condition")
+        consequence = guard.child_by_field_name("consequence")
+        if condition is None or consequence is None or guard.end_byte >= sink.start_byte or guard.child_by_field_name("alternative") is not None:
+            continue
+        if not any(item.type == "return_statement" for item in (consequence.named_children if consequence.type == "compound_statement" else [consequence])):
+            continue
+        for call in function["calls"]:
+            if not condition.start_byte <= call.start_byte < condition.end_byte:
+                continue
+            validator = _call_name(call, source)
+            args = _arguments(call)
+            callee_definitions = definitions.get((function["path"], validator), ())
+            if len(args) != 1 or len(callee_definitions) != 1 or not _proven_slash_rejecting_validator(callee_definitions[0]):
+                continue
+            condition_text = _text(source, condition).strip()
+            while condition_text.startswith("(") and condition_text.endswith(")"):
+                condition_text = condition_text[1:-1].strip()
+            argument = _text(source, args[0]).strip()
+            if re.fullmatch(rf"!\s*{re.escape(validator)}\s*\(\s*{re.escape(argument)}\s*\)", condition_text) is None:
+                continue
+            if args[0].type != "identifier":
+                continue
+            path_name = argument
+            path_builders = [
+                builder for builder in function["calls"]
+                if builder.start_byte < call.start_byte and _call_name(builder, source) == "snprintf"
+                and len(_arguments(builder)) >= 5 and _text(source, _arguments(builder)[0]).strip() == path_name
+            ]
+            path_proven = False
+            for builder in path_builders:
+                builder_args = _arguments(builder)
+                try:
+                    format_value = ast.literal_eval(_text(source, builder_args[2]))
+                except (SyntaxError, ValueError):
+                    continue
+                if format_value != "%s/%s":
+                    continue
+                root_name = _text(source, builder_args[3]).strip()
+                root_declaration = re.search(
+                    rf"const\s+char\s+{re.escape(root_name)}\s*(?:\[[^]]*\])?\s*=\s*(\"[^\"\n]*\")\s*;",
+                    source_text,
+                )
+                if root_declaration is None:
+                    continue
+                try:
+                    root_value = ast.literal_eval(root_declaration.group(1))
+                except (SyntaxError, ValueError):
+                    continue
+                if not isinstance(root_value, str) or not root_value.startswith("/"):
+                    continue
+                if any(
+                    builder.end_byte < item.start_byte < call.start_byte
+                    and item.type in {"assignment_expression", "init_declarator"}
+                    and (left := item.child_by_field_name("left") or item.child_by_field_name("declarator")) is not None
+                    and re.sub(r"\s+", "", _text(source, left)).startswith(path_name)
+                    for item in _walk(function["node"])
+                ):
+                    continue
+                path_proven = True
+                break
+            if not path_proven:
+                continue
+            guard_branches = _if_branch_ancestors(guard)
+            sink_branches = _if_branch_ancestors(sink)
+            if all(guard_branches[key] == sink_branches[key] for key in guard_branches.keys() & sink_branches.keys()):
+                return True
+    return False
+
+
 def _proven_contained_path_validator(function: dict) -> bool:
     """Prove a local C validator canonicalizes input and checks path boundaries.
 
@@ -3063,6 +3190,10 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                         ):
                             command = False
                         if command and _shell_sink_unreachable_after_fixed_prefix_guard(current, sink):
+                            command = False
+                        if command and _shell_sink_unreachable_after_rejecting_validator(
+                            current, sink, local_definitions_by_name,
+                        ):
                             command = False
                         if cwe == "CWE-134" and _validated_format_arguments(
                             current, sink,

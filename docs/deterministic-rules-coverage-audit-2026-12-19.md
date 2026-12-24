@@ -1339,6 +1339,21 @@ scan JSON SHA-256 is
 This development corpus has informed rule changes and is not held-out precision
 evidence.
 
+### C/C++ cross-function rejecting path guard and shell reachability (2026-12-24)
+
+The graph pass now follows a narrow same-file case where a path string is
+built from a fixed slash-leading root, passed to a validator whose
+alpha/digit/dot-only loop returns false on `/`, and guarded by an exiting
+`if (!validator(path))` before shell execution. It suppresses only the later
+shell finding. In CASTLE-22-8, `access(path)` runs before this guard and its
+path finding remains because that operation can still probe outside the
+intended root. A regression control where the helper does not return keeps
+the shell finding. The 250-case label-based score remains **27 true positives,
+3 false positives, 123 false negatives, 97 true negatives, and 0 skipped
+cases**; total findings fell to 61. The C/C++ graph suite passes **758 tests**,
+and Ruff and `git diff --check` pass. These are same-corpus development
+results, not held-out precision evidence.
+
 ### Class-style test filename coverage
 
 The H6 network/clock test hint recognizes the common `*Test` and `*Tests`
