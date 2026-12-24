@@ -5869,3 +5869,28 @@ carry CWE-611 and map to `external-input-to-xxe`. This flow is separately
 implemented in Aletheore's graph scanner; the Semgrep rules remain additional
 syntax-level coverage. C/C++ XML file-reading APIs and dynamic option values
 are not inferred by this graph check.
+
+### Add native CSP policy parsing and broaden HTTP timeout coverage (2026-12-24)
+
+- Aletheore now parses Content-Security-Policy values from HTML meta elements,
+  literal response-header calls and assignments, and static deployment config.
+  It checks script directive fallback, `frame-ancestors`, broad scheme and
+  wildcard sources, unsafe evaluation, and unsafe-inline. A hard-coded nonce
+  does not suppress the unsafe-inline candidate; hashes and recognizable
+  runtime nonce placeholders do. Test-path findings carry `test_code` and
+  corroborate matching Semgrep findings rather than duplicating them.
+- The CSP self-scan found five candidate policies, all in fixtures or tests,
+  and reported two oversized files as skipped at the 1 MB parsing cap. Positive
+  and safe-policy fixtures, source-header cases in Python and Java, YAML
+  configuration, nonce/hash controls, and Semgrep corroboration are tested.
+- The native HTTP timeout check now recognizes aliased `requests.Session`
+  constructors and session methods, while discarding session aliases rebound
+  elsewhere. Axios `get`/`delete`, `post`/`put`/`patch`, and `request` config
+  argument positions are handled separately. Java `HttpClient.send` and
+  `sendAsync` are checked when both the client and request builder are
+  statically recognizable; visible request-builder timeouts are respected and
+  unrelated client methods stay quiet.
+- The timeout, CSP, and static-analysis orchestrator suites passed (**80
+  passed**); Ruff and `git diff --check` passed. These checks are still bounded
+  to statically visible configuration and builder flows; unknown clients,
+  runtime policy assembly, and dynamic timeout aliases are not inferred.
