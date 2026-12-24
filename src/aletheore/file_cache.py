@@ -84,9 +84,12 @@ def _hash_one(path: Path) -> str | None:
         return None
 
 
-# path -> ((size, mtime_ns), content hash), so the several stages of one scan
-# hash each file once. Size and mtime only gate this in-process reuse; what gets
-# compared against stored entries is always the content hash. Keyed by path, so
+# path -> ((size, mtime_ns, ctime_ns), content hash), so the several stages of
+# one scan hash each file once. Metadata only gates this in-process reuse; what
+# gets compared against stored entries is always the content hash. ctime catches
+# same-size edits whose mtime was restored on POSIX. Windows exposes creation
+# time as ctime, so there we deliberately skip memo reuse and hash the bytes.
+# Keyed by path, so
 # a long-lived process (MCP server, hosted worker) holds one entry per file, not
 # one per version of it.
 #
@@ -100,7 +103,7 @@ def _hash_one(path: Path) -> str | None:
 # legitimate reuse (one repo, stable paths, re-stat'd on repeat scans) is
 # unaffected while that repo's file count stays under the cap.
 _HASH_MEMO_MAX_ENTRIES = 200_000
-_hash_memo: OrderedDict[str, tuple[tuple[int, int], str | None]] = OrderedDict()
+_hash_memo: OrderedDict[str, tuple[tuple[int, int, int], str | None]] = OrderedDict()
 
 
 def content_hashes(paths: list[Path]) -> dict[Path, str | None]:
@@ -112,9 +115,9 @@ def content_hashes(paths: list[Path]) -> dict[Path, str | None]:
         except OSError:
             out[path] = None
             continue
-        stamp = (st.st_size, st.st_mtime_ns)
+        stamp = (st.st_size, st.st_mtime_ns, st.st_ctime_ns)
         key = str(path)
-        memo = _hash_memo.get(key)
+        memo = None if os.name == "nt" else _hash_memo.get(key)
         if memo is not None and memo[0] == stamp:
             try:
                 _hash_memo.move_to_end(key)
