@@ -3549,6 +3549,46 @@ def test_java_graph_taint_tracks_staged_http_request_builder_url(tmp_path, build
     assert finding["line"] == 7
 
 
+def test_java_graph_taint_tracks_fluent_http_request_builder_url(tmp_path):
+    (tmp_path / "Proxy.java").write_text(
+        "class Proxy { String handler(String url) throws Exception { "
+        "var request = java.net.http.HttpRequest.newBuilder()"
+        ".uri(java.net.URI.create(url)).build(); "
+        "var client = java.net.http.HttpClient.newHttpClient(); "
+        "return client.send(request, java.net.http.HttpResponse.BodyHandlers.ofString()).body(); } }\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Proxy.java", "handler": "Proxy.handler", "path": "/proxy/{url}"}],
+    )
+
+    assert skipped == []
+    finding, = [item for item in findings if item["cwe"] == ["CWE-918"]]
+    assert finding["rule_id"] == "java-graph-route-ssrf"
+    assert finding["line"] == 1
+
+
+def test_java_graph_keeps_fixed_fluent_http_request_builder_url_quiet(tmp_path):
+    (tmp_path / "Proxy.java").write_text(
+        "class Proxy { String handler(String url) throws Exception { "
+        "var request = java.net.http.HttpRequest.newBuilder()"
+        ".uri(java.net.URI.create(\"https://api.example.test/status\")).build(); "
+        "var client = java.net.http.HttpClient.newHttpClient(); "
+        "return client.send(request, java.net.http.HttpResponse.BodyHandlers.ofString()).body(); } }\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Proxy.java", "handler": "Proxy.handler", "path": "/proxy/{url}"}],
+    )
+
+    assert skipped == []
+    assert not any(item["cwe"] == ["CWE-918"] for item in findings)
+
+
 def test_java_graph_keeps_fixed_staged_http_request_builder_url_quiet(tmp_path):
     (tmp_path / "Proxy.java").write_text(
         "class Proxy { String handler(String url) throws Exception { "

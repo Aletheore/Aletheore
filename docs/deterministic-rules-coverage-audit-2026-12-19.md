@@ -6207,14 +6207,16 @@ these interface controls and Ruff.
 The Java graph also tracks a staged JDK `HttpRequest.Builder` when it is
 initialized with the recognized `HttpRequest.newBuilder()` factory, carries a
 request-derived value through `builder.uri(...)`, and is later passed to
-`HttpClient.send`. Both `var` and explicit builder declarations are covered.
+`HttpClient.send`. Both staged `var` and explicit builder declarations and
+single-expression fluent builder chains are covered.
 The builder's `.uri(...)` setter is not reported as the network sink; the
 finding is attached to the later `send`. Literal fixed URLs, resetting the
 builder to a fresh factory, and replacing a tainted URI with a fixed URI stay
-quiet. The model clears stale taint when the builder's URI is overwritten. The
-full graph-taint suite passed **857 tests**; the focused staged-builder cases
-passed **5 tests**, and Ruff plus `git diff --check` passed. This models local
-staged JDK builders; other builder APIs and complex aliasing remain open.
+quiet. The model clears stale taint when a staged builder's URI is overwritten.
+The full graph-taint suite passed **859 tests**; the staged and fluent builder
+cases passed **7 tests**, and Ruff plus `git diff --check` passed. This models
+local staged and direct fluent JDK builders; other builder APIs and complex
+aliasing remain open.
 
 ### Java graph path traversal and File API sinks (2026-12-24)
 
