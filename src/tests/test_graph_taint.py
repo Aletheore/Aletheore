@@ -1916,6 +1916,7 @@ def test_javascript_graph_keeps_scalar_query_value_out_of_nosql_structure_taint(
 @pytest.mark.parametrize("query_call", [
     "collection.updateMany(query, {$set: {active: true}})",
     "collection.replaceOne(query, replacement)",
+    "collection.deleteOne(query)",
     "collection.deleteMany(query)",
     "collection.findOneAndUpdate(query, {$set: {active: true}})",
     "collection.findOneAndDelete(query)",
