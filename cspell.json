@@ -599,6 +599,17 @@
     "atoi",
     "Unmarshal",
     "fromstring",
-    "fromstringlist"
+    "fromstringlist",
+    "isfile",
+    "isdir",
+    "islink",
+    "isabs",
+    "ismount",
+    "getsize",
+    "getmtime",
+    "abspath",
+    "expanduser",
+    "relpath",
+    "lstat"
   ]
 }
