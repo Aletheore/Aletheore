@@ -118,6 +118,31 @@ def test_check_bandit_normalizes_a_real_finding_shape(tmp_path):
     ]
 
 
+def test_check_bandit_keeps_subprocess_import_as_low_confidence_hint(tmp_path):
+    (tmp_path / "app.py").write_text("import subprocess\n")
+    payload = {
+        "results": [{
+            "filename": "./app.py",
+            "issue_severity": "LOW",
+            "issue_text": "Consider possible security implications associated with the subprocess module.",
+            "line_number": 1,
+            "test_id": "B404",
+        }]
+    }
+    mock_result = _mock_run(1, stdout=json.dumps(payload))
+
+    with patch("aletheore.static_analysis.bandit_scanner.shutil.which", return_value="/usr/bin/bandit"), \
+         patch("aletheore.static_analysis.bandit_scanner.subprocess.run", return_value=mock_result):
+        result = check_bandit(tmp_path)
+
+    finding, = result["findings"]
+    assert finding["rule_id"] == "B404"
+    assert finding["category"] == "security"
+    assert finding["confidence"] == "LOW"
+    assert finding["hint"] is True
+    assert "does not establish" in finding["confidence_basis"]
+
+
 def test_check_bandit_treats_a_fatal_exit_code_as_a_real_failure(tmp_path):
     (tmp_path / "app.py").write_text("import os\n")
     mock_result = _mock_run(3, stdout="", stderr="fatal")

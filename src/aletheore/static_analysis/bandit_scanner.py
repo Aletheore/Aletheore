@@ -292,15 +292,27 @@ def check_bandit(repo_path: Path, timeout: int = DEFAULT_BANDIT_TIMEOUT_SECONDS)
             source = source_cache[rel_path]
             if source is not None and not _sql_injection_is_plausible(source, line):
                 continue
-        findings.append(
-            {
-                "tool": "bandit",
-                "rule_id": test_id,
-                "severity": _SEVERITY_MAP.get(item.get("issue_severity", ""), "minor"),
-                "type": "vulnerability",
-                "path": rel_path,
-                "line": line,
-                "message": (item.get("issue_text") or "").strip(),
-            }
-        )
+        finding = {
+            "tool": "bandit",
+            "rule_id": test_id,
+            "severity": _SEVERITY_MAP.get(item.get("issue_severity", ""), "minor"),
+            "type": "vulnerability",
+            "path": rel_path,
+            "line": line,
+            "message": (item.get("issue_text") or "").strip(),
+        }
+        if test_id == "B404":
+            # Importing subprocess alone does not show whether any command
+            # receives untrusted data. Keep this context visible as a hint;
+            # call-site findings such as B603 and B602 carry the actionable
+            # evidence when a process invocation needs review.
+            finding.update(
+                category="security",
+                confidence="LOW",
+                hint=True,
+                confidence_basis=(
+                    "subprocess is imported; this does not establish that an untrusted value reaches a command"
+                ),
+            )
+        findings.append(finding)
     return {"checked": True, "reason": None, "findings": filter_findings(findings, repo_path)}
