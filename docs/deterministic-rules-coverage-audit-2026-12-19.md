@@ -6998,3 +6998,14 @@ controls cover fixed and request-controlled roots, ignored exceptions, and
 post-check writes. The full graph taint suite passed (**889 tests**), the
 orchestrator suite passed (**70 tests**), Ruff passed, and `git diff --check`
 passed.
+
+### Trust Python path helpers by API provenance (2026-12-25)
+
+The native graph previously treated any function named `safe_join` or
+`secure_filename` as a sanitizer. It now recognizes the documented Werkzeug
+and Django APIs, including direct imports and aliases, and accounts for a
+module-level redefinition that shadows the trusted import. A local unsafe
+`safe_join` and an imported name replaced by a local function both retain the
+path-traversal finding. Positive controls cover Werkzeug and aliased Django
+helpers. The full graph-taint suite passed (**892 tests**), the orchestrator
+suite passed (**70 tests**), Ruff passed, and `git diff --check` passed.

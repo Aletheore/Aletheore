@@ -301,6 +301,41 @@ def test_python_graph_taint_keeps_safe_join_path_quiet(tmp_path):
     assert skipped == []
 
 
+def test_python_graph_taint_does_not_trust_local_safe_join_name(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("name"))\n',
+        'def safe_join(root, value):\n    return value\n'
+        'def run_query(name):\n'
+        '    path = safe_join("/srv/items", name)\n'
+        '    return open(path).read()\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    finding, = findings
+    assert finding["rule_id"] == "python-graph-cross-file-path-traversal"
+    assert skipped == []
+
+
+def test_python_graph_taint_does_not_trust_safe_join_overridden_after_import(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n    run_query(request.args.get("name"))\n',
+        'from werkzeug.utils import safe_join\n'
+        'def safe_join(root, value):\n    return value\n'
+        'def run_query(name):\n'
+        '    path = safe_join("/srv/items", name)\n'
+        '    return open(path).read()\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    finding, = findings
+    assert finding["rule_id"] == "python-graph-cross-file-path-traversal"
+    assert skipped == []
+
+
 def test_python_graph_taint_keeps_cross_file_safe_join_return_quiet(tmp_path):
     repo = _repo(
         tmp_path,
@@ -312,6 +347,24 @@ def test_python_graph_taint_keeps_cross_file_safe_join_return_quiet(tmp_path):
     )
 
     findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_python_graph_taint_keeps_aliased_django_safe_join_quiet(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'from db import run_query\n'
+        'def handler(request):\n    run_query(request.GET.get("name"))\n',
+        'from django.utils._os import safe_join as contained_path\n'
+        'def run_query(name):\n'
+        '    path = contained_path("/srv/items", name)\n'
+        '    return open(path).read()\n',
+    )
+    endpoints = [{"file": "app.py", "handler": "handler", "path": "/items", "framework": "django"}]
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), endpoints)
 
     assert findings == []
     assert skipped == []

@@ -11,6 +11,7 @@ from __future__ import annotations
 import ast as python_ast
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 import tree_sitter_python
@@ -329,11 +330,61 @@ def _path_is_contained(node: Node, source: bytes) -> bool:
             continue
         name = _call_function_name(current, source).casefold()
         qualified = _text(source, current.child_by_field_name("function")).casefold()
-        if is_path_sanitizer("python", name) and name != "relative_to":
+        imported_sanitizers = _python_imported_path_sanitizers(source)
+        if name == "safe_join":
+            if (qualified, "safe_join") in imported_sanitizers or (name, "safe_join") in imported_sanitizers:
+                return True
+        elif name == "secure_filename":
+            if (
+                (qualified, "secure_filename") in imported_sanitizers
+                or (name, "secure_filename") in imported_sanitizers
+            ):
+                return True
+        elif any(imported_name == name for imported_name, _sanitizer in imported_sanitizers):
             return True
-        if name == "join" and "safe_join" in qualified:
+        elif is_path_sanitizer("python", name) and name != "relative_to":
             return True
     return False
+
+
+@lru_cache(maxsize=512)
+def _python_imported_path_sanitizers(source: bytes) -> frozenset[tuple[str, str]]:
+    """Return direct imports of documented path sanitizers in a Python file."""
+    try:
+        tree = python_ast.parse(source)
+    except (SyntaxError, ValueError, RecursionError):
+        return frozenset()
+    imports = set()
+    shadowed: set[str] = set()
+    allowed = {
+        "werkzeug.utils": {"safe_join", "secure_filename"},
+        "django.utils._os": {"safe_join"},
+    }
+    for node in tree.body:
+        if isinstance(node, python_ast.ImportFrom):
+            for alias in node.names:
+                if node.module in allowed and alias.name in allowed[node.module]:
+                    imports.add(((alias.asname or alias.name).casefold(), alias.name))
+                else:
+                    shadowed.add((alias.asname or alias.name).casefold())
+        elif isinstance(node, python_ast.Import):
+            for alias in node.names:
+                module_parts = alias.name.split(".")
+                bound_name = alias.asname or module_parts[0]
+                if alias.name in allowed:
+                    prefix = alias.asname or ".".join(module_parts)
+                    imports.update((f"{prefix}.{name}".casefold(), name) for name in allowed[alias.name])
+                else:
+                    shadowed.add(bound_name.casefold())
+        elif isinstance(node, (python_ast.FunctionDef, python_ast.AsyncFunctionDef, python_ast.ClassDef)):
+            shadowed.add(node.name.casefold())
+        elif isinstance(node, (python_ast.Assign, python_ast.AnnAssign, python_ast.AugAssign)):
+            targets = node.targets if isinstance(node, python_ast.Assign) else [node.target]
+            shadowed.update(
+                item.id.casefold() for target in targets for item in python_ast.walk(target)
+                if isinstance(item, python_ast.Name)
+            )
+    return frozenset(item for item in imports if item[0] not in shadowed)
 
 
 def _python_relative_to_is_safe(
