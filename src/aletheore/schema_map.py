@@ -176,6 +176,11 @@ _DIALECT_CONFIG_FILENAMES = frozenset(
 )
 
 
+def sql_dialect(repo_path: Path, rel_path: str) -> str:
+    """The dialect of one migration file: what its folder is named after, else what the repository's config declares."""
+    return _dialect_from_path(rel_path) or _detect_sql_dialect(repo_path)
+
+
 def _detect_sql_dialect(repo_path: Path) -> str:
     """The real, explicit dialect a repo's own config declares. Walks the
     tree once (pruning the same noise directories the rest of the scanner
@@ -652,6 +657,17 @@ def _sql_create_index_event(stmt: exp.Create, rel_path: str, line: int) -> dict 
     }
 
 
+# SQLite allows `DROP nick`, without the word COLUMN; sqlglot hands that over unparsed. In SQL Server the same words drop a constraint.
+_SQLITE_COLUMN = re.compile(r'\s*(?:"([^"]+)"|`([^`]+)`|\[([^\]]+)\]|(\w+))\s*')
+
+
+def _sqlite_dropped_column(action: exp.Expression) -> str | None:
+    if _SQL_DIALECT != "sqlite" or not isinstance(action, exp.Command) or str(action.this).upper() != "DROP":
+        return None
+    match = _SQLITE_COLUMN.fullmatch(str(action.args.get("expression") or ""))
+    return next(filter(None, match.groups())) if match else None
+
+
 def _sql_alter_table_events(stmt: exp.Alter, rel_path: str, line: int) -> list[dict]:
     table_node = stmt.this
     if table_node is None or not table_node.name:
@@ -681,6 +697,10 @@ def _sql_alter_table_events(stmt: exp.Alter, rel_path: str, line: int) -> list[d
                         {"kind": "remove_column", "table": table, "name": target.name,
                          "file": rel_path, "line": line}
                     )
+        elif (dropped := _sqlite_dropped_column(action)) is not None:
+            events.append(
+                {"kind": "remove_column", "table": table, "name": dropped, "file": rel_path, "line": line}
+            )
         elif isinstance(action, exp.Drop) and action.args.get("kind") == "CONSTRAINT":
             for target in action.args.get("tables") or []:
                 if not target.name:
@@ -1204,6 +1224,7 @@ def extract_schema(repo_path: Path, migration_directories: list[str]) -> dict:
     )
 
     orm_events_by_file: dict[str, list[dict]] = {}
+    alembic_rank: dict[str, int] = {}
     for extractor, dialect_name in (
         (extract_django_migrations, "django"),
         (extract_rails_migrations, "rails"),
@@ -1214,6 +1235,8 @@ def extract_schema(repo_path: Path, migration_directories: list[str]) -> dict:
         if orm_sources:
             dialects.append(dialect_name)
             sources.extend(orm_sources)
+            if dialect_name == "alembic":
+                alembic_rank = {path: rank for rank, path in enumerate(orm_sources)}
             for event in orm_events:
                 orm_events_by_file.setdefault(event["file"], []).append(event)
 
@@ -1224,12 +1247,19 @@ def extract_schema(repo_path: Path, migration_directories: list[str]) -> dict:
     # both event shapes uniformly, so every file's events - regardless of
     # source - replay through the same call.
     events_by_file = sql_events_by_file | orm_events_by_file
-    # db/schema.rb is the state the newer files in db/migrate build on, so it
-    # sorts where that directory does, not after it.
-    for rel_path in sorted(
-        events_by_file,
-        key=lambda path: f"{path.removesuffix('schema.rb')}migrate" if path.endswith("db/schema.rb") else path,
-    ):
+    alembic_folder = min((Path(path).parent.as_posix() for path in alembic_rank), default="")
+
+    def replay_key(path: str) -> tuple[str, int]:
+        # db/schema.rb is the state the newer files in db/migrate build on, so
+        # it sorts where that directory does, not after it.
+        if path.endswith("db/schema.rb"):
+            return f"{path.removesuffix('schema.rb')}migrate", 0
+        # Alembic files run in the order of their revisions, not of their names.
+        if path in alembic_rank:
+            return f"{alembic_folder}/", alembic_rank[path]
+        return path, 0
+
+    for rel_path in sorted(events_by_file, key=replay_key):
         _merge_schema_events(
             tables,
             relations,

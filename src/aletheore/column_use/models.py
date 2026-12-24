@@ -41,7 +41,8 @@ class Model:
     properties, accessors), its parents and mixins included, so `object.name` may not be the column; `stands_in` are the ones that
     answer in a query too. `keys` maps a relation to the column that holds its key, when that column is on this table. `parent` is
     the nearest parent model on another table: the child has that table's columns too. `files` and `full` are where the class is
-    written and its names with their namespace; `others` are other files with a class of this name."""
+    written and its names with their namespace; `others` are other files with a class of this name. `rivals` are the Ruby namespaces
+    where the name means another model."""
 
     name: str
     file: str
@@ -56,6 +57,7 @@ class Model:
     files: set[str] = field(default_factory=set)
     full: set[str] = field(default_factory=set)
     others: set[str] = field(default_factory=set)
+    rivals: set[str] = field(default_factory=set)
 
 
 @dataclass
@@ -72,6 +74,7 @@ class _Class:
     stands_in: set[str] = field(default_factory=set)
     keys: dict[str, str] = field(default_factory=dict)
     reverse: list[tuple[str, str, bool]] = field(default_factory=list)  # target model, name on it, whether it is one row
+    paths: dict[str, str] = field(default_factory=dict)  # Rails: the class a relation names, with its namespace
 
 
 def code_files(repo: Path) -> tuple[list[SourceFile], list[str]]:
@@ -270,6 +273,8 @@ def _ruby_statements(cls: _Class, src: SourceFile, statements: list[Node]) -> No
                 single = call.text in ("belongs_to", "has_one")
                 if "polymorphic" not in options:
                     given = options.get("class_name")
+                    if given is not None and "::" in given.text:
+                        cls.paths[names[0]] = given.text
                     (cls.one if single else cls.many)[names[0]] = (
                         last_name(given.text) if given is not None and given.text else _camel(names[0] if single else _singular(names[0])))
                     if call.text == "belongs_to":
@@ -309,6 +314,11 @@ def _php_class(cls: _Class, src: SourceFile, node: Node) -> None:
                     cls.keys[name] = relation.group(3) or f"{snake(name)}_id"
 
 
+def in_namespace(path: str, namespaces: set[str]) -> bool:
+    """Whether `Blog::Api::Page` is inside one of the namespaces."""
+    return any(path == n or path.startswith(f"{n}::") for n in namespaces)
+
+
 def _full(cls: _Class) -> str:
     """The class's name with its namespace."""
     space = re.search(rb"^[ \t]*(?:<\?php\s+)?namespace\s+([\w\\]+)", cls.src.source, re.M) if cls.src.grammar == "php" else None
@@ -329,7 +339,7 @@ def _table_for(cls: _Class, tables: dict[str, set[str]]) -> str | None:
 
 def find_models(files: Sequence[SourceFile], schema: dict, skipped: list[str] | None = None) -> dict[str, Model]:
     """The models of `schema`'s tables, by class name. Two models that share a name but not a table are both left out: an object of
-    that name could be either. Files too deeply nested to read are added to `skipped`."""
+    that name could be either. In Ruby the one outside any namespace stays, and is not meant inside the other's namespace. Files too deeply nested to read are added to `skipped`."""
     tables = {t["name"]: {c["name"] for c in t["columns"]} for t in schema.get("tables") or []}
     where: dict[str, list[SourceFile]] = defaultdict(list)
     bases: dict[str, set[str]] = defaultdict(set)
@@ -384,6 +394,7 @@ def find_models(files: Sequence[SourceFile], schema: dict, skipped: list[str] | 
         return order
 
     models: dict[str, Model] = {}
+    paths: dict[str, dict[str, str]] = {}
     for name, same_name in classes.items():
         choices: dict[str, list[_Class]] = defaultdict(list)
         for cls in same_name:
@@ -393,13 +404,17 @@ def find_models(files: Sequence[SourceFile], schema: dict, skipped: list[str] | 
             table = next((t for t in (_table_for(c, tables) for c in line if not c.abstract) if t), None)
             if table:
                 choices[table].append(cls)
-        if len(choices) != 1:
+        plain = [table for table, found in choices.items() if all(c.src.grammar != "ruby" or "::" not in c.full_name for c in found)]
+        if len(choices) != 1 and (len(plain) != 1 or any(c.src.grammar != "ruby" for found in choices.values() for c in found)):
             continue
-        table, found = next(iter(choices.items()))
+        table = plain[0] if len(choices) != 1 else next(iter(choices))
+        found = choices[table]
         cls = found[0]
         model = models[name] = Model(name, cls.src.path, table, tables[table], files={c.src.path for c in found}, full={_full(c) for c in found})
         model.others = {s.path for s in where[name]} - model.files
+        model.rivals = {c.full_name.rpartition("::")[0] for t, others in choices.items() if t != table for c in others}
         for item in lineage(cls):
+            paths[name] = item.paths | paths.get(name, {})
             model.one = item.one | model.one
             model.many = item.many | model.many
             model.members |= item.members
@@ -407,6 +422,12 @@ def find_models(files: Sequence[SourceFile], schema: dict, skipped: list[str] | 
             model.keys = item.keys | model.keys
             if model.parent is None and item is not cls and not item.abstract and _table_for(item, tables) not in (None, table):
                 model.parent = item.name
+    for model in models.values():
+        for relations in (model.one, model.many):
+            for relation, target in list(relations.items()):
+                written = paths[model.name].get(relation, target).removeprefix("::")
+                if target in models and models[target].rivals and (written != target or any(in_namespace(f, models[target].rivals) for f in model.full)):
+                    del relations[relation]
     for same_name in classes.values():
         for cls in same_name:
             for target, back, single in cls.reverse:

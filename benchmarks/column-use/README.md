@@ -56,4 +56,9 @@ module, was not followed. It is now, and `import stripe` no longer matches a fil
 this change. The change adds 587 lines in saleor and 16 in redash, and takes 3 wrong ones away in zulip. Of 40 random added lines, 40 were right. The
 dropped-column reports were not measured again.
 
+A second change after the measurement covers SQL subqueries, Alembic file order, Rails migrations in subfolders, and dropped columns in the project's
+own SQL dialect. On ten apps, six gave the same lines as before. CTFd gained 100 lines, because 16 of its columns had been missing. Lobsters gained 3
+and lost 1 wrong one, all in SQL subqueries. Solidus went from 0 to 2,510 lines and discourse from 23,855 to 30,296, because their migrations sit in
+subfolders. Discourse also lost 185, a few of them right: two plugins have a model with the same name. These added lines were not judged as a sample.
+
 On the slowest of the eight older apps, 4 of 20 columns took 5 to 7 seconds of processor time and the median took 2.6. The goal was under 5.

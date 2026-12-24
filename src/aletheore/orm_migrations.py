@@ -81,11 +81,8 @@ than guess. What's still `unsupported`, and why each one specifically:
   either), `op.drop_table`, `op.drop_column`, `op.alter_column`,
   `op.drop_index`, `op.rename_table`, `op.execute` - is modeled, at both
   call shapes. Only statements inside `def upgrade():` are read;
-  `downgrade()` is ignored. Alembic orders migrations via each file's own
-  `revision`/`down_revision` chain, not filename - this module does not
-  resolve that graph and instead sorts files by path like every other
-  migration source, which is a known, documented approximation, not the
-  guaranteed real replay order.
+  `downgrade()` is ignored. Files are read in the order of their
+  `revision`/`down_revision` chain (see `alembic_order`), not of their names.
 """
 
 from __future__ import annotations
@@ -1335,11 +1332,41 @@ def alembic_events_from_source(source: bytes, rel_path: str) -> list[dict]:
     return events
 
 
+_ALEMBIC_HEADER = re.compile(rb"^(revision|down_revision|depends_on)\b[^=\n]*=\s*(\([^)]*\)|\[[^\]]*\]|.*)", re.M)
+
+
+def alembic_order(sources: dict[str, bytes]) -> list[str]:
+    """The migration files in the order Alembic runs them: each after the revisions it names. Files that nothing orders,
+    such as those of two branches, stay in path order."""
+    names: dict[bytes, str] = {}
+    needs: dict[str, list[bytes]] = {}
+    for path in sorted(sources):
+        needs[path] = []
+        for key, value in _ALEMBIC_HEADER.findall(sources[path]):
+            found = re.findall(rb"""["']([^"']+)["']""", re.sub(rb"#.*", b"", value))
+            if key != b"revision":
+                needs[path] += found
+            elif found:
+                names.setdefault(found[0], path)
+    order: dict[str, None] = {}
+    started: set[str] = set()
+    for first in needs:
+        stack = [first]
+        while stack:
+            path = stack[-1]
+            waiting = [] if path in started else [names[r] for r in needs[path] if r in names and names[r] not in started]
+            started.add(path)
+            if waiting:
+                stack += reversed(waiting)
+            else:
+                order.setdefault(stack.pop())
+    return list(order)
+
+
 def extract_alembic_migrations(
     repo_path: Path, migration_directories: list[str]
 ) -> tuple[list[dict], list[str]]:
-    events: list[dict] = []
-    sources: list[str] = []
+    found: dict[str, bytes] = {}
     for directory in migration_directories:
         # Alembic's own generator names the migrations directory "alembic"
         # by default, but real projects commonly rename it - Apache
@@ -1357,21 +1384,17 @@ def extract_alembic_migrations(
         base = repo_path / directory
         if not base.is_dir():
             continue
-        files = sorted(
-            (f for f in base.glob("*.py") if f.is_file() and not f.is_symlink()),
-            key=lambda p: p.relative_to(repo_path).as_posix(),
-        )
-        for path in files:
-            rel_path = path.relative_to(repo_path).as_posix()
+        for path in base.glob("*.py"):
+            if path.is_symlink() or not path.is_file():
+                continue
             try:
                 source = path.read_bytes()
             except OSError:
                 continue
-            if b"down_revision" not in source:
-                continue
-            sources.append(rel_path)
-            events.extend(alembic_events_from_source(source, rel_path))
-    return events, sources
+            if b"down_revision" in source:
+                found[path.relative_to(repo_path).as_posix()] = source
+    sources = alembic_order(found)
+    return [event for path in sources for event in alembic_events_from_source(found[path], path)], sources
 
 
 # ---------------------------------------------------------------------------

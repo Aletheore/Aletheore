@@ -10,13 +10,14 @@ from pathlib import Path, PurePosixPath
 from aletheore.diff_symbols import FileChange
 from aletheore.orm_migrations import (
     alembic_events_from_source,
+    alembic_order,
     django_events_from_source,
     laravel_events_from_source,
     looks_like_django_migration,
     rails_events_from_source,
 )
 from aletheore.scanner.detect import _detect_migration_directories
-from aletheore.schema_map import _merge_schema_events, event_column, sql_events_from_text
+from aletheore.schema_map import _merge_schema_events, event_column, sql_dialect, sql_events_from_text
 
 _READ = (".py", ".rb", ".php", ".sql")
 _NOT_READ = (".js", ".ts", ".cs")
@@ -37,15 +38,15 @@ class DroppedColumn:
     relation: str | None = None  # the Django field, when the column is its foreign key
 
 
-def _sql_events(text: str, rel_path: str) -> list[dict]:
-    events, unsupported = sql_events_from_text(text, rel_path)
+def _sql_events(text: str, rel_path: str, repo: Path) -> list[dict]:
+    events, unsupported = sql_events_from_text(text, rel_path, dialect=sql_dialect(repo, rel_path))
     return events + [{"kind": "unsupported", **u} for u in unsupported]
 
 
-def _events(source: bytes, rel_path: str) -> list[dict]:
+def _events(source: bytes, rel_path: str, repo: Path) -> list[dict]:
     suffix = PurePosixPath(rel_path).suffix
     if suffix == ".sql":
-        return _sql_events(source.decode("utf-8", "replace"), rel_path)
+        return _sql_events(source.decode("utf-8", "replace"), rel_path, repo)
     if suffix == ".rb":
         events = rails_events_from_source(source, rel_path)
     elif suffix == ".php":
@@ -59,17 +60,31 @@ def _events(source: bytes, rel_path: str) -> list[dict]:
     out: list[dict] = []
     for event in events:
         if event["kind"] == "raw_sql":
-            out += [{**e, "line": event["line"]} for e in _sql_events(event["sql"], rel_path)]
+            out += [{**e, "line": event["line"]} for e in _sql_events(event["sql"], rel_path, repo)]
         else:
             out.append(event)
     return out
 
 
 def migration_changes(repo: Path, changes: Sequence[FileChange]) -> list[FileChange]:
-    """The changes that touch a migration file, in path order, which is the order migrations run in."""
+    """The changes that touch a migration file, in the order migrations run: by path, and Alembic's by revision."""
     directories = [f"{d['path']}/" for d in _detect_migration_directories(repo)]
-    return sorted((c for c in changes if c.status != "deleted" and PurePosixPath(c.path).suffix in (*_READ, *_NOT_READ)
-                   and any(c.path.startswith(d) for d in directories)), key=lambda c: c.path)
+    found = sorted((c for c in changes if c.status != "deleted" and PurePosixPath(c.path).suffix in (*_READ, *_NOT_READ)
+                    and any(c.path.startswith(d) for d in directories)), key=lambda c: c.path)
+    alembic: dict[str, bytes] = {}
+    for change in found:
+        if change.path.endswith(".py"):
+            try:
+                source = (repo / change.path).read_bytes()
+            except OSError:
+                continue  # dropped_columns names it
+            if b"down_revision" in source:
+                alembic[change.path] = source
+    if len(alembic) > 1:
+        by_path = {c.path: c for c in found}
+        ordered = iter(alembic_order(alembic))
+        found = [by_path[next(ordered)] if c.path in alembic else c for c in found]
+    return found
 
 
 def _fields_before(repo: Path, change: str, added: set[str]) -> dict[str, dict]:
@@ -78,7 +93,7 @@ def _fields_before(repo: Path, change: str, added: set[str]) -> dict[str, dict]:
     for path in sorted((repo / change).parent.glob("*.py")):
         rel = path.relative_to(repo).as_posix()
         if rel not in added:
-            _merge_schema_events(tables, [], [], [], _events(path.read_bytes(), rel))
+            _merge_schema_events(tables, [], [], [], _events(path.read_bytes(), rel, repo))
     return tables
 
 
@@ -101,7 +116,7 @@ def dropped_columns(repo: Path, changes: Sequence[FileChange], schema: dict) -> 
             continue
         try:
             source = (repo / change.path).read_bytes()
-            events = _events(source, change.path)
+            events = _events(source, change.path, repo)
             folder = (repo / change.path).parent
             if folder not in apps and any(e.get("names_a_field") for e in events):
                 apps[folder] = _fields_before(repo, change.path, added)

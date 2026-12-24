@@ -46,6 +46,9 @@ least one correct `used` line. Method and misses: [`benchmarks/column-use`](../b
 - Custom manager methods, such as `User.objects.create_user(nick=x)`, and values passed through a dictionary.
 - In SQLAlchemy and Laravel, a model that still names the column in its own field list, `$fillable` or `$casts`.
 - Tables that no migration or schema file creates.
-- Two models with the same class name on different tables: both are left out.
+- Two models with the same class name on different tables: both are left out. In Rails, if only one of them is outside any namespace, that one is
+  kept.
+- In an SQL subquery, a column written without its table when the subquery reads a table we do not know, or two tables that both have the column.
+- Rails migrations in folders called `test`, `spec`, `fixtures`, `templates` or `vendor`, which belong to test apps and generators.
 
 So an empty answer means that no use was found. It does not prove that nothing uses the column.

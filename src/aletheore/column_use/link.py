@@ -12,7 +12,8 @@ from dataclasses import dataclass, replace
 
 from tree_sitter import Node
 
-from aletheore.column_use.models import Model, _singular, snake
+from aletheore.column_use.models import Model, _singular, in_namespace, snake
+from aletheore.column_use.sql import Subquery, subqueries
 from aletheore.column_use.syntax import Arg, Expr, SourceFile, expr, last_name
 
 # What a call on a model or a query gives back: one object, or another query or collection.
@@ -173,6 +174,8 @@ class _Linker:
         name = last_name(written)
         if src.grammar == "ruby":
             path = written.removeprefix("::")
+            if path == written == name in self.models and self.models[name].rivals and self._inside(src, self.models[name].rivals):
+                return None
             return name if name in self.models and ("::" not in path or any(f"::{f}".endswith(f"::{path}") for f in self.models[name].full)) else None
         if src.grammar == "php":
             first, slash, rest = written.lstrip("\\").partition("\\")
@@ -197,6 +200,11 @@ class _Linker:
             model = self.models.get(name)
             return name if model is not None and src.path not in model.others else None
         return next((n for n in (last_name(p) for p in paths if self._module_has(p)) if n), None)
+
+    def _inside(self, src: SourceFile, namespaces: set[str]) -> bool:
+        """Whether a Ruby file opens one of the namespaces, in one line (`module Blog::Api`) or in several."""
+        opened = re.findall(r"^[ \t]*(?:module|class)[ \t]+([\w:]+)", src.code.decode("utf-8", "replace"), re.M)
+        return any(in_namespace("::".join(opened[i:]), namespaces) for i in range(len(opened)))
 
     def _in_module(self, src: SourceFile, e: Expr, scope: _Scope) -> str | None:
         """The model that `models.User` names in Python, where `models` is an imported module and not a variable."""
@@ -363,13 +371,26 @@ class _Linker:
         else:
             self._fragment(src, base, text, line)
 
+    def _bare(self, base: _Known, queries: Sequence[Subquery], at: int, column: str) -> _Known | None:
+        """The model that a bare column name at this place in a piece of SQL belongs to: an inner query's own tables come first."""
+        for query in reversed([q for q in queries if q.start < at < q.end]):  # the innermost starts last
+            if not query.tables or any(t not in self.by_table for t in query.tables):
+                return None  # a table we do not know may have the column
+            owners = {self.by_table[t] for t in query.tables if column in self.models[self.by_table[t]].columns}
+            if owners:
+                return _Known("class", owners.pop()) if len(owners) == 1 else None
+        return base
+
     def _fragment(self, src: SourceFile, base: _Known | None, text: str, line: int) -> None:
         """The columns in a piece of SQL: `users.nick`, and bare names when the query's own model is known."""
-        for m in re.finditer(r"(?<![\w.:$'])(?:(\w+)\.)?(\w+)(?![\w.(])", re.sub(r"'[^']*'|\bas\s+\w+", "''", text, flags=re.I).replace('"', "").replace("`", "")):
+        sql = re.sub(r"'[^']*'|\bas\s+\w+", "''", text, flags=re.I).replace('"', "").replace("`", "")
+        queries = subqueries(sql) if base is not None else ()
+        for m in re.finditer(r"(?<![\w.:$'])(?:(\w+)\.)?(\w+)(?![\w.(])", sql):
             table, column = m.groups()
             if table is None:
-                if base is not None:
-                    self.record(src, base, column, line, query=True)
+                known = self._bare(base, queries, m.start(), column) if base is not None else None
+                if known is not None:
+                    self.record(src, known, column, line, query=True)
             elif table in self.by_table:
                 self.record(src, _Known("class", self.by_table[table]), column, line, query=True)
 
