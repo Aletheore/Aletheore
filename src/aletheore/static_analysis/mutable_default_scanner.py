@@ -7,6 +7,7 @@ from pathlib import Path
 
 from aletheore.safe_io import read_text_or_none
 from aletheore.scanner.graph import _iter_source_files
+from aletheore.static_analysis.native_file_cache import cached_findings
 
 _MUTABLE_FACTORIES = {"list", "dict", "set", "bytearray", "deque", "defaultdict"}
 
@@ -96,17 +97,12 @@ def _analyze(path: Path, relative: str) -> tuple[list[dict], str | None]:
 def check_mutable_defaults(repo_path: Path) -> dict:
     """Find functions whose default arguments contain mutable values."""
     repo = Path(repo_path).resolve()
-    findings: list[dict] = []
-    skipped: list[str] = []
-    for path in _iter_source_files(repo):
-        if path.suffix.lower() != ".py":
-            continue
-        relative = path.relative_to(repo).as_posix()
-        try:
-            file_findings, reason = _analyze(path, relative)
-            findings.extend(file_findings)
-            if reason:
-                skipped.append(f"{relative}: {reason}")
-        except Exception as exc:  # malformed repository input must not abort a scan
-            skipped.append(f"{relative}: mutable-default analysis failed ({type(exc).__name__})")
-    return {"checked": True, "reason": None, "findings": findings, "tools_skipped": skipped}
+    jobs = [
+        (path, path.relative_to(repo).as_posix())
+        for path in _iter_source_files(repo)
+        if path.suffix.lower() == ".py"
+    ]
+    return cached_findings(
+        repo, kind="static_mutable_defaults", module_file=__file__, jobs=jobs,
+        analyze=_analyze, failure_label="mutable-default",
+    )

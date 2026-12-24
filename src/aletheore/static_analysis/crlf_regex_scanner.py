@@ -9,6 +9,7 @@ from tree_sitter import Parser
 
 from aletheore.safe_io import read_bytes_or_none, read_text_or_none
 from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION, _iter_source_files
+from aletheore.static_analysis.native_file_cache import cached_findings
 
 
 def _has_unsafe_line_end(pattern: str) -> bool:
@@ -146,24 +147,18 @@ def _node_text(node, source: bytes) -> str:
 def check_crlf_sensitive_regexes(repo_path: Path) -> dict:
     """Find multiline regexes with an unescaped ``$`` lacking ``\\r?``."""
     repo = Path(repo_path).resolve()
-    findings: list[dict] = []
-    skipped: list[str] = []
-    for path in _iter_source_files(repo):
+    suffixes = {".py", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".go"}
+    jobs = [(path, path.relative_to(repo).as_posix()) for path in _iter_source_files(repo)
+            if path.suffix.lower() in suffixes]
+
+    def analyze(path: Path, relative: str) -> tuple[list[dict], str | None]:
         suffix = path.suffix.lower()
-        if suffix not in {".py", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".go"}:
-            continue
-        relative = path.relative_to(repo).as_posix()
-        try:
-            if suffix == ".py":
-                file_findings, reason = _python_findings(path, relative)
-            else:
-                info = LANGUAGE_BY_EXTENSION.get(suffix)
-                if info is None:
-                    continue
-                file_findings, reason = _tree_sitter_findings(path, relative, info[0], info[1])
-            findings.extend(file_findings)
-            if reason:
-                skipped.append(f"{relative}: {reason}")
-        except Exception as exc:  # malformed repository input must not abort a scan
-            skipped.append(f"{relative}: CRLF-regex analysis failed ({type(exc).__name__})")
-    return {"checked": True, "reason": None, "findings": findings, "tools_skipped": skipped}
+        if suffix == ".py":
+            return _python_findings(path, relative)
+        info = LANGUAGE_BY_EXTENSION.get(suffix)
+        return _tree_sitter_findings(path, relative, info[0], info[1]) if info else ([], None)
+
+    return cached_findings(
+        repo, kind="static_crlf_sensitive_regexes", module_file=__file__, jobs=jobs,
+        analyze=analyze, failure_label="CRLF-regex",
+    )

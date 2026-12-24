@@ -14,6 +14,7 @@ from tree_sitter import Language, Node, Parser
 
 from aletheore.safe_io import read_bytes_or_none
 from aletheore.scanner.graph import _iter_source_files
+from aletheore.static_analysis.native_file_cache import cached_findings
 
 _JS = Language(tree_sitter_javascript.language())
 _TS = Language(tree_sitter_typescript.language_typescript())
@@ -155,18 +156,13 @@ def _analyze(path: Path, relative: str) -> tuple[list[dict], str | None]:
 def check_swallowed_exceptions(repo_path: Path) -> dict:
     """Find empty Python, JS/TS, Java, and C# exception handlers."""
     repo = Path(repo_path).resolve()
-    findings: list[dict] = []
-    skipped: list[str] = []
     suffixes = _JS_EXTENSIONS | {".py", ".java", ".cs"}
-    for path in _iter_source_files(repo):
-        if path.suffix.lower() not in suffixes:
-            continue
-        relative = path.relative_to(repo).as_posix()
-        try:
-            file_findings, reason = _analyze(path, relative)
-            findings.extend(file_findings)
-            if reason:
-                skipped.append(f"{relative}: {reason}")
-        except Exception as exc:  # malformed repository input must not abort a scan
-            skipped.append(f"{relative}: swallowed-exception analysis failed ({type(exc).__name__})")
-    return {"checked": True, "reason": None, "findings": findings, "tools_skipped": skipped}
+    jobs = [
+        (path, path.relative_to(repo).as_posix())
+        for path in _iter_source_files(repo)
+        if path.suffix.lower() in suffixes
+    ]
+    return cached_findings(
+        repo, kind="static_swallowed_exceptions", module_file=__file__, jobs=jobs,
+        analyze=_analyze, failure_label="swallowed-exception",
+    )

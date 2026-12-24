@@ -8,6 +8,7 @@ from tree_sitter import Parser
 
 from aletheore.safe_io import read_bytes_or_none
 from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION, _iter_source_files
+from aletheore.static_analysis.native_file_cache import cached_findings
 
 _LOOPS = {
     "python": {"for_statement", "while_statement"},
@@ -164,19 +165,18 @@ def check_file_reads_in_loops(repo_path: Path) -> dict:
     """Find likely repeated file reads in loops without invoking Semgrep."""
     repo = Path(repo_path).resolve()
     parser_languages = set(_LOOPS)
-    findings: list[dict] = []
-    skipped: list[str] = []
+    jobs = []
     for path in _iter_source_files(repo):
         info = LANGUAGE_BY_EXTENSION.get(path.suffix.lower())
         if info is None or info[0] not in parser_languages:
             continue
-        language, grammar = info
-        relative = path.relative_to(repo).as_posix()
-        try:
-            file_findings, reason = _analyze(path, relative, language, grammar)
-            findings.extend(file_findings)
-            if reason:
-                skipped.append(f"{relative}: {reason}")
-        except Exception as exc:  # malformed repository input must not abort a scan
-            skipped.append(f"{relative}: file-read-in-loop analysis failed ({type(exc).__name__})")
-    return {"checked": True, "reason": None, "findings": findings, "tools_skipped": skipped}
+        jobs.append((path, path.relative_to(repo).as_posix()))
+
+    def analyze(path: Path, relative: str) -> tuple[list[dict], str | None]:
+        language, grammar = LANGUAGE_BY_EXTENSION[path.suffix.lower()]
+        return _analyze(path, relative, language, grammar)
+
+    return cached_findings(
+        repo, kind="static_file_reads_in_loops", module_file=__file__, jobs=jobs,
+        analyze=analyze, failure_label="file-read-in-loop",
+    )

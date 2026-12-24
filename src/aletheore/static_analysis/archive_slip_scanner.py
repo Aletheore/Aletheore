@@ -10,6 +10,7 @@ from tree_sitter import Parser
 
 from aletheore.safe_io import read_bytes_or_none
 from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION, _iter_source_files
+from aletheore.static_analysis.native_file_cache import cached_findings
 
 _ARCHIVE_ITERATORS = {"infolist", "getmembers", "getnames", "namelist"}
 _WRITE_METHODS = {"write_bytes", "write_text"}
@@ -636,9 +637,9 @@ def _analyze_java_file(path: Path, relative: str) -> tuple[list[dict], str | Non
 
 def check_archive_slip(repo_path: Path) -> dict:
     """Flag manual Python ZIP/TAR member writes without a recognized path guard."""
-    findings: list[dict] = []
-    skipped: list[str] = []
-    for path in _iter_source_files(repo_path):
+    repo = Path(repo_path).resolve()
+
+    def analyze(path: Path, relative: str) -> tuple[list[dict], str | None]:
         if path.suffix == ".py":
             analyzer = _analyze_file
         elif path.suffix.lower() in {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"}:
@@ -648,13 +649,13 @@ def check_archive_slip(repo_path: Path) -> dict:
         elif path.suffix.lower() == ".java":
             analyzer = _analyze_java_file
         else:
-            continue
-        relative = path.relative_to(repo_path).as_posix()
-        try:
-            file_findings, skip_reason = analyzer(path, relative)
-            findings.extend(file_findings)
-            if skip_reason:
-                skipped.append(f"{relative}: {skip_reason}")
-        except Exception as exc:  # a malformed hostile file must not abort the scan
-            skipped.append(f"{relative}: archive path analysis failed ({type(exc).__name__})")
-    return {"checked": True, "reason": None, "findings": findings, "tools_skipped": skipped}
+            return [], None
+        return analyzer(path, relative)
+
+    suffixes = {".py", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".go", ".java"}
+    jobs = [(path, path.relative_to(repo).as_posix()) for path in _iter_source_files(repo)
+            if path.suffix.lower() in suffixes]
+    return cached_findings(
+        repo, kind="static_archive_slip", module_file=__file__, jobs=jobs,
+        analyze=analyze, failure_label="archive path",
+    )

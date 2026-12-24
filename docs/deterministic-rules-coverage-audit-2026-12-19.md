@@ -5913,3 +5913,22 @@ The guard suite passed **277 tests** and the complete graph-taint suite passed
 integration fixture exercises a request value checked in a route handler,
 passed through the graph to a dynamic SQL sink, and matched to a same-site
 Semgrep result; the paired unchecked flow remains actionable.
+
+### Native per-file result cache (2026-12-24)
+
+The Aletheore-owned file scanners now use the shared SQLite cache by
+repository-relative path and source content hash. Scanner implementation,
+shared file-reading and enumeration code, and installed tree-sitter grammar
+versions contribute to each cache version. Unchanged files reuse findings and
+parse-skip reasons; changed bytes trigger fresh analysis. Results are stored
+only when the file hash is unchanged across analysis, so concurrent edits are
+not cached under stale content. The cache stays disabled in hosted scans unless
+the trusted caller supplies its own cache path.
+
+This wiring covers archive bombs and slips, CSP, CRLF regexes, reads in loops,
+linear membership, mutable defaults, network timeouts, parse-recursion
+handlers, regex compilation in loops, relative paths, subprocess encoding,
+swallowed exceptions, unbounded caches and reads, and XML entity settings.
+The Semgrep rule cache remains separate and unchanged. Cache tests cover reuse,
+content-change invalidation, and persistence of parse-skip reporting; the
+combined graph, orchestration, and native scanner suites passed **939 tests**.

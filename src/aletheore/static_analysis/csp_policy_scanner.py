@@ -9,6 +9,7 @@ import re
 from aletheore.safe_io import read_bytes_or_none
 from aletheore.scope_filter import is_test_path
 from aletheore.scanner.graph import _iter_source_files
+from aletheore.static_analysis.native_file_cache import cached_findings
 
 _MAX_POLICY_FILE_BYTES = 1_000_000
 _HTML_SUFFIXES = {".html", ".htm"}
@@ -125,39 +126,43 @@ def _finding(relative: str, line: int, directives: list[str]) -> dict:
     }
 
 
-def check_csp_policies(repo_path: Path) -> dict:
-    findings: list[dict] = []
-    skipped: list[str] = []
+def _analyze_policy_file(path: Path, relative: str) -> tuple[list[dict], str | None]:
     seen: set[tuple[str, int, tuple[str, ...]]] = set()
-    for path in _iter_source_files(repo_path):
-        suffix = path.suffix.casefold()
-        if suffix not in _HTML_SUFFIXES | _POLICY_SUFFIXES:
-            continue
-        relative = path.relative_to(repo_path).as_posix()
-        source = read_bytes_or_none(path)
-        if source is None:
-            skipped.append(f"{relative}: file was unreadable")
-            continue
-        if len(source) > _MAX_POLICY_FILE_BYTES:
-            skipped.append(f"{relative}: file exceeded the {_MAX_POLICY_FILE_BYTES}-byte CSP parsing limit")
-            continue
-        decoded = source.decode("utf-8", errors="replace")
-        if suffix in _HTML_SUFFIXES:
-            try:
-                parser = _PolicyElements()
-                parser.feed(decoded)
-                parser.close()
-            except (RecursionError, ValueError):
-                skipped.append(f"{relative}: HTML did not parse cleanly for CSP analysis")
-                continue
-            policies = parser.policies
-        else:
-            policies = _source_policies(decoded)
-        for line, policy in policies:
-            directives = _weak_directives(policy)
-            identity = (relative, line, tuple(directives))
-            if directives and identity not in seen:
-                seen.add(identity)
-                findings.append(_finding(relative, line, directives))
-    findings.sort(key=lambda item: (item["path"], item["line"], item["weak_directives"]))
-    return {"checked": True, "reason": None, "findings": findings, "tools_skipped": skipped}
+    suffix = path.suffix.casefold()
+    source = read_bytes_or_none(path)
+    if source is None:
+        return [], "file was unreadable"
+    if len(source) > _MAX_POLICY_FILE_BYTES:
+        return [], f"file exceeded the {_MAX_POLICY_FILE_BYTES}-byte CSP parsing limit"
+    decoded = source.decode("utf-8", errors="replace")
+    if suffix in _HTML_SUFFIXES:
+        try:
+            parser = _PolicyElements()
+            parser.feed(decoded)
+            parser.close()
+        except (RecursionError, ValueError):
+            return [], "HTML did not parse cleanly for CSP analysis"
+        policies = parser.policies
+    else:
+        policies = _source_policies(decoded)
+    findings: list[dict] = []
+    for line, policy in policies:
+        directives = _weak_directives(policy)
+        identity = (relative, line, tuple(directives))
+        if directives and identity not in seen:
+            seen.add(identity)
+            findings.append(_finding(relative, line, directives))
+    return findings, None
+
+
+def check_csp_policies(repo_path: Path) -> dict:
+    repo = Path(repo_path).resolve()
+    suffixes = _HTML_SUFFIXES | _POLICY_SUFFIXES
+    jobs = [(path, path.relative_to(repo).as_posix()) for path in _iter_source_files(repo)
+            if path.suffix.casefold() in suffixes]
+    result = cached_findings(
+        repo, kind="static_csp_policies", module_file=__file__, jobs=jobs,
+        analyze=_analyze_policy_file, failure_label="CSP policy",
+    )
+    result["findings"].sort(key=lambda item: (item["path"], item["line"], item["weak_directives"]))
+    return result

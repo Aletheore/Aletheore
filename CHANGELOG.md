@@ -5,6 +5,8 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Fixed: Aletheore-native file scanners now use the shared per-file content-hash cache. Entries are invalidated by scanner code and tree-sitter grammar versions; changed files and malformed-file skip reasons are recomputed and reported correctly.
+
 - Added: Aletheore's native path-sensitive SQL guard proof now suppresses a Semgrep SQL hint only when both findings identify the same file, line, and column. Unknown or unguarded flows, missing locations, and other sinks on the same line remain visible.
 
 - Added: a native tree-sitter and AST file-read-in-loop hint for Python, JavaScript/TypeScript, Go, Rust, and Ruby. Matching Semgrep reports corroborate the native finding instead of adding a duplicate.

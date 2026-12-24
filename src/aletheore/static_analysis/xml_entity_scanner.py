@@ -15,6 +15,7 @@ from tree_sitter import Language, Node, Parser
 
 from aletheore.safe_io import read_bytes_or_none
 from aletheore.scanner.graph import _iter_source_files
+from aletheore.static_analysis.native_file_cache import cached_findings
 
 _JAVA = Language(tree_sitter_java.language())
 _CSHARP = Language(tree_sitter_c_sharp.language())
@@ -233,18 +234,10 @@ def _analyze(path: Path, relative: str) -> tuple[list[dict], str | None]:
 def check_xml_entity_settings(repo_path: Path) -> dict:
     """Find explicit unsafe XML parser settings across supported ecosystems."""
     repo = Path(repo_path).resolve()
-    findings: list[dict] = []
-    skipped: list[str] = []
     suffixes = _JS_EXTENSIONS | {".py", ".java", ".cs", ".php", ".rb"}
-    for path in _iter_source_files(repo):
-        if path.suffix.lower() not in suffixes:
-            continue
-        relative = path.relative_to(repo).as_posix()
-        try:
-            file_findings, reason = _analyze(path, relative)
-            findings.extend(file_findings)
-            if reason:
-                skipped.append(f"{relative}: {reason}")
-        except Exception as exc:  # malformed repository input must not abort a scan
-            skipped.append(f"{relative}: XML entity analysis failed ({type(exc).__name__})")
-    return {"checked": True, "reason": None, "findings": findings, "tools_skipped": skipped}
+    jobs = [(path, path.relative_to(repo).as_posix()) for path in _iter_source_files(repo)
+            if path.suffix.lower() in suffixes]
+    return cached_findings(
+        repo, kind="static_xml_entity_settings", module_file=__file__, jobs=jobs,
+        analyze=_analyze, failure_label="XML entity",
+    )

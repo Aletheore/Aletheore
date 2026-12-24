@@ -10,6 +10,7 @@ from tree_sitter import Parser
 
 from aletheore.safe_io import read_bytes_or_none
 from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION, _iter_source_files
+from aletheore.static_analysis.native_file_cache import cached_findings
 
 _PY_UNBOUNDED_DECOMPRESSORS = {"decompress", "unpack_archive", "extractall", "extract_all"}
 _DECOMPRESSOR_MODULES = {"gzip", "zlib", "bz2", "shutil"}
@@ -170,29 +171,24 @@ def _tree_file(path: Path, relative: str, language: str) -> tuple[list[dict], st
 
 def check_archive_bombs(repo_path: Path) -> dict:
     """Find archive/decompression APIs that materialize output without a visible cap."""
-    findings: list[dict] = []
-    skipped: list[str] = []
-    for path in _iter_source_files(repo_path):
+    repo = Path(repo_path).resolve()
+
+    def analyze(path: Path, relative: str) -> tuple[list[dict], str | None]:
         suffix = path.suffix.lower()
         if suffix == ".py":
-            analyzer, language = _python_file, "python"
+            return _python_file(path, relative)
         elif suffix in {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"}:
-            analyzer, language = _tree_file, "javascript"
+            return _tree_file(path, relative, "javascript")
         elif suffix == ".go":
-            analyzer, language = _tree_file, "go"
+            return _tree_file(path, relative, "go")
         elif suffix == ".java":
-            analyzer, language = _tree_file, "java"
-        else:
-            continue
-        relative = path.relative_to(repo_path).as_posix()
-        try:
-            if analyzer is _tree_file:
-                file_findings, reason = analyzer(path, relative, language)
-            else:
-                file_findings, reason = analyzer(path, relative)
-            findings.extend(file_findings)
-            if reason:
-                skipped.append(f"{relative}: {reason}")
-        except Exception as exc:  # a malformed hostile file must not abort the scan
-            skipped.append(f"{relative}: archive bomb analysis failed ({type(exc).__name__})")
-    return {"checked": True, "reason": None, "findings": findings, "tools_skipped": skipped}
+            return _tree_file(path, relative, "java")
+        return [], None
+
+    suffixes = {".py", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".go", ".java"}
+    jobs = [(path, path.relative_to(repo).as_posix()) for path in _iter_source_files(repo)
+            if path.suffix.lower() in suffixes]
+    return cached_findings(
+        repo, kind="static_archive_bombs", module_file=__file__, jobs=jobs,
+        analyze=analyze, failure_label="archive bomb",
+    )

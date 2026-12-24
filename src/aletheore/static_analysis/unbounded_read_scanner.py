@@ -12,6 +12,7 @@ from aletheore.scanner.graph import (
     LANGUAGE_BY_EXTENSION,
     _iter_source_files,
 )
+from aletheore.static_analysis.native_file_cache import cached_findings
 
 
 def _walk_without_nested_functions(node: ast.AST):
@@ -249,8 +250,7 @@ def _analyze_tree_language(path: Path, relative: str, language: str, grammar) ->
 def check_unbounded_python_reads(repo_path: Path) -> dict:
     """Find common whole-file reads without a visible bound in supported languages."""
     repo = Path(repo_path).resolve()
-    findings: list[dict] = []
-    skipped: list[str] = []
+    jobs = []
     for path in _iter_source_files(repo):
         extension = path.suffix.lower()
         if extension != ".py" and extension not in LANGUAGE_BY_EXTENSION:
@@ -259,15 +259,16 @@ def check_unbounded_python_reads(repo_path: Path) -> dict:
             language, grammar = LANGUAGE_BY_EXTENSION[extension]
             if language not in _UNBOUNDED_READS:
                 continue
-        relative = path.relative_to(repo).as_posix()
-        try:
-            if extension == ".py":
-                file_findings, reason = _analyze(path, relative)
-            else:
-                file_findings, reason = _analyze_tree_language(path, relative, language, grammar)
-            findings.extend(file_findings)
-            if reason:
-                skipped.append(f"{relative}: {reason}")
-        except Exception as exc:  # malformed repository input must not abort a scan
-            skipped.append(f"{relative}: unbounded-read analysis failed ({type(exc).__name__})")
-    return {"checked": True, "reason": None, "findings": findings, "tools_skipped": skipped}
+        jobs.append((path, path.relative_to(repo).as_posix()))
+
+    def analyze(path: Path, relative: str) -> tuple[list[dict], str | None]:
+        extension = path.suffix.lower()
+        if extension == ".py":
+            return _analyze(path, relative)
+        language, grammar = LANGUAGE_BY_EXTENSION[extension]
+        return _analyze_tree_language(path, relative, language, grammar)
+
+    return cached_findings(
+        repo, kind="static_unbounded_reads", module_file=__file__, jobs=jobs,
+        analyze=analyze, failure_label="unbounded-read",
+    )

@@ -9,6 +9,7 @@ from tree_sitter import Parser
 
 from aletheore.safe_io import read_text_or_none
 from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION, _iter_source_files
+from aletheore.static_analysis.native_file_cache import cached_findings
 
 
 def _finding(language: str, relative: str, line: int) -> dict:
@@ -119,25 +120,21 @@ def _javascript_findings(path: Path, relative: str, grammar, language: str) -> t
 def check_linear_membership(repo_path: Path) -> dict:
     """Find Python list and JavaScript array membership checks inside loops."""
     repo = Path(repo_path).resolve()
-    findings: list[dict] = []
-    skipped: list[str] = []
+    jobs = []
     for path in _iter_source_files(repo):
         extension = path.suffix.lower()
-        relative = path.relative_to(repo).as_posix()
-        try:
-            if extension == ".py":
-                file_findings, reason = _python_findings(path, relative)
-            else:
-                mapped = LANGUAGE_BY_EXTENSION.get(extension)
-                if mapped is None:
-                    continue
-                language, grammar = mapped
-                if language not in {"javascript", "typescript"}:
-                    continue
-                file_findings, reason = _javascript_findings(path, relative, grammar, language)
-            findings.extend(file_findings)
-            if reason:
-                skipped.append(f"{relative}: {reason}")
-        except Exception as exc:  # malformed repository input must not abort a scan
-            skipped.append(f"{relative}: linear membership analysis failed ({type(exc).__name__})")
-    return {"checked": True, "reason": None, "findings": findings, "tools_skipped": skipped}
+        mapped = LANGUAGE_BY_EXTENSION.get(extension)
+        if extension == ".py" or mapped is not None and mapped[0] in {"javascript", "typescript"}:
+            jobs.append((path, path.relative_to(repo).as_posix()))
+
+    def analyze(path: Path, relative: str) -> tuple[list[dict], str | None]:
+        extension = path.suffix.lower()
+        if extension == ".py":
+            return _python_findings(path, relative)
+        language, grammar = LANGUAGE_BY_EXTENSION[extension]
+        return _javascript_findings(path, relative, grammar, language)
+
+    return cached_findings(
+        repo, kind="static_linear_membership", module_file=__file__, jobs=jobs,
+        analyze=analyze, failure_label="linear-membership",
+    )
