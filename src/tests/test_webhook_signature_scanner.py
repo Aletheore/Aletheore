@@ -2,7 +2,11 @@ from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION
 from aletheore.static_analysis.webhook_signature_scanner import check_webhook_signatures
 from aletheore.static_analysis.webhook_signature_scanner import check_route_auth_siblings
 from aletheore.static_analysis.webhook_signature_scanner import _AUTH_SIGNAL, _code_only
-from aletheore.static_analysis.idor_scanner import check_idor_hints
+from aletheore.static_analysis.idor_scanner import (
+    _fetch_uses_variable,
+    _owner_scoped_lookup,
+    check_idor_hints,
+)
 
 
 _HANDLERS = [
@@ -627,4 +631,28 @@ def test_idor_hint_reads_large_source_and_handler_without_size_caps(tmp_path):
     assert [finding["rule_id"] for finding in result["findings"]] == [
         "route-parameter-object-lookup-owner-check"
     ]
+    assert result["tools_skipped"] == []
+
+
+def test_idor_lookup_argument_scan_balances_nested_calls_for_all_languages():
+    supported = {language for language, _grammar in LANGUAGE_BY_EXTENSION.values()}
+    for language in supported:
+        body = "repository.findById(normalize(other), wrap(userId), owner=bind(currentUser))"
+        match = _fetch_uses_variable(body, "userId", language)
+        assert match is not None, language
+        assert _owner_scoped_lookup(body, match, language), language
+
+
+def test_idor_hint_finds_route_parameter_after_nested_lookup_argument(tmp_path):
+    (tmp_path / "routes.py").write_text(
+        "def detail(request):\n"
+        '    return User.objects.get(pk=normalize(tenant_id), requested_id=wrap(request.path_params["user_id"]))\n',
+    )
+
+    result = check_idor_hints(tmp_path, [{
+        "method": "GET", "path": "/users/{user_id}", "file": "routes.py",
+        "line": 1, "handler": "detail",
+    }])
+
+    assert [(finding["path"], finding["line"]) for finding in result["findings"]] == [("routes.py", 2)]
     assert result["tools_skipped"] == []

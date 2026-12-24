@@ -6889,3 +6889,15 @@ path-basename operations remain recognized. The upload scanner suite passed
 (**8 tests**), including positive and safe controls for all 13 supported
 languages. The evidence integration test passed (**1 test**); Ruff and the
 diff check passed.
+
+### Balance nested IDOR lookup arguments (2026-12-25)
+
+The route-parameter lookup matcher previously stopped at the first closing
+parenthesis, so a route value in a later argument could be missed when an
+earlier argument contained a nested call. It now uses language-aware masking
+to find the balanced lookup boundary while retaining literal route keys such
+as `params["user_id"]` for source matching. Regression coverage exercises
+nested arguments across all 13 supported languages and an end-to-end mapped
+Python route. The webhook/route-auth suite passed (**30 tests**), the evidence
+integration test passed (**1 test**), Ruff passed, and `git diff --check`
+passed.

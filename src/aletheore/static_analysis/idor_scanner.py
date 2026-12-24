@@ -51,17 +51,32 @@ def _lookup_variables(body: str, parameter: str) -> set[str]:
     }
 
 
-def _fetch_uses_variable(body: str, variable: str) -> re.Match[str] | None:
+def _fetch_uses_variable(body: str, variable: str, language: str = "") -> re.Match[str] | None:
     escaped = re.escape(variable)
     for match in _FETCH.finditer(body):
         if match.group(0).lower().endswith(".get("):
             receiver = body[max(0, match.start() - 48):match.start()]
             if not re.search(r"\b(?:objects|query|repo|repository|db|session|model)\s*$", receiver, re.I):
                 continue
-        end = body.find(")", match.end())
-        if end < 0 or end - match.end() > 512:
-            end = min(len(body), match.end() + 512)
-        arguments = body[match.end():end]
+        # The route value may occur in a later argument, after a nested call
+        # closes. Bound the scan, but balance the complete lookup call instead
+        # of stopping at the first ')' inside an argument.
+        opening = match.end() - 1
+        masked = _mask_lookup_non_code(body[opening:opening + 2049], language)
+        depth = 0
+        end = None
+        for index, char in enumerate(masked):
+            if char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+                if depth == 0:
+                    end = index
+                    break
+        # Keep literal route keys such as ``params["user_id"]`` searchable;
+        # the mask is only for finding the balanced closing parenthesis.
+        argument_end = end if end is not None else len(masked) - 1
+        arguments = body[opening + 1:opening + 1 + argument_end]
         if re.search(rf"\b{escaped}\b", arguments):
             return match
     return None
@@ -271,7 +286,7 @@ def check_idor_hints(repo_path: Path, endpoints: list[dict]) -> dict:
         candidate = None
         for parameter in parameters:
             for variable in _lookup_variables(body, parameter):
-                match = _fetch_uses_variable(body, variable)
+                match = _fetch_uses_variable(body, variable, language)
                 if match is not None and not _owner_scoped_lookup(body, match, language):
                     candidate = match
                     break
