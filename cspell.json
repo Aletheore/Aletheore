@@ -610,6 +610,16 @@
     "abspath",
     "expanduser",
     "relpath",
-    "lstat"
+    "lstat",
+    "lexists",
+    "fstat",
+    "fstatat",
+    "faccessat",
+    "readlink",
+    "symlink",
+    "unlink",
+    "mkstemp",
+    "mktemp",
+    "tmpnam"
   ]
 }
