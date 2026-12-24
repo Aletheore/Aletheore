@@ -189,6 +189,26 @@ def _rel(repo_path: Path, path: Path) -> str | None:
         return None
 
 
+def _text_without_comments(source: bytes, node: Node, start: int, end: int) -> str:
+    """source[start:end], a range inside `node`, on one line. Comments are left out: once the line breaks are gone,
+    nothing says where a `#` or `//` comment ends, and its words would read as parameters."""
+    out = source[start:end]
+    if any(mark in out for mark in (b"#", b"//", b"/*")):
+        cut = bytearray(out)
+        stack = [node]
+        while stack:
+            item = stack.pop()
+            if item.end_byte <= start or item.start_byte >= end:
+                continue
+            if item.type.endswith("comment"):
+                first, last = max(item.start_byte, start) - start, min(item.end_byte, end) - start
+                cut[first:last] = b" " * (last - first)
+            else:
+                stack.extend(item.children)
+        out = bytes(cut)
+    return " ".join(out.decode(errors="ignore").split())
+
+
 def _params_text(source: bytes, enclosing_node: Node) -> str | None:
     """Raw source text of a function/method's parameter list, whitespace-
     normalized so purely cosmetic reformatting (wrapping a long parameter
@@ -240,13 +260,11 @@ def _params_text(source: bytes, enclosing_node: Node) -> str | None:
         open_paren = next((c for c in enclosing_node.children if c.type == "("), None)
         close_paren = next((c for c in reversed(enclosing_node.children) if c.type == ")"), None)
         if open_paren is not None and close_paren is not None:
-            raw = source[open_paren.start_byte:close_paren.end_byte].decode(errors="ignore")
-            return " ".join(raw.split())
+            return _text_without_comments(source, enclosing_node, open_paren.start_byte, close_paren.end_byte)
         return None
     if params_node is None:
         return None
-    raw = source[params_node.start_byte:params_node.end_byte].decode(errors="ignore")
-    return " ".join(raw.split())
+    return _text_without_comments(source, params_node, params_node.start_byte, params_node.end_byte)
 
 
 def _is_public_symbol(name: str, language: str) -> bool:

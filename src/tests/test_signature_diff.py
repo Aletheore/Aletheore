@@ -384,3 +384,30 @@ def test_find_regression_fence_violations_stays_silent_for_an_additive_change():
     )
 
     assert find_regression_fence_violations(old, new, changed_files=["billing.py"]) == []
+
+
+def test_division_and_ordinary_names_do_not_open_a_regex():
+    assert is_backward_compatible_change("(a)", "(a, b=8 // 2, *, required, c=9 // 3)") is False
+    # `new` is an ordinary name in Python, and a keyword before a regex in TypeScript.
+    assert is_backward_compatible_change("(a)", "(a, b = new / 2, *, required, c = value / 3)", "pkg/mod.py") is False
+    assert is_backward_compatible_change("(a)", "(a, b = /[,)]/, c = 1)", "src/mod.ts") is True
+
+
+def test_a_comment_between_parameters_is_not_part_of_the_signature(tmp_path):
+    def changed(before, after, name="m.py"):
+        found = []
+        for side, text in (("base", before), ("head", after)):
+            (tmp_path / side).mkdir(exist_ok=True)
+            (tmp_path / side / name).write_text(text)
+            found.append(_scan(tmp_path / side))
+            (tmp_path / side / name).unlink()
+        return [c["function"] for c in find_changed_signatures(*found)]
+
+    old = "def f(a):\n    pass\n"
+    assert changed(old, "def f(a,  # x=1\n      d):\n    pass\n") == ["f"]
+    assert changed(old, "def f(a, *, b=1  # don't\n      , c, d='x'):\n    pass\n") == ["f"]
+    assert changed(old, "def f(a):  # one\n    pass\n") == []
+    assert changed("def f(a,  # one\n      b):\n    pass\n", "def f(a,  # two\n      b):\n    pass\n") == []
+    assert changed("def f(a, b='#1'):\n    pass\n", "def f(a, b='#2'):\n    pass\n") == ["f"]
+    old = "export function f(a: number) {}\n"
+    assert changed(old, "export function f(a: number, c = 1 // note, e = 2\n, e: number) {}\n", "m.ts") == ["f"]

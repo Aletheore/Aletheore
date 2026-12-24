@@ -24,9 +24,11 @@ def _index_functions(evidence: dict) -> dict[tuple[str, str], str | None]:
     return index
 
 
-_TWO_CHAR_TOKENS = ("=>", "<=", ">=", "==", "!=", "<<", ">>", "++", "--", "->")
+_TWO_CHAR_TOKENS = ("=>", "<=", ">=", "==", "!=", "<<", ">>", "++", "--", "->", "//")
 _OPEN_TO_CLOSE = {"(": ")", "[": "]", "{": "}"}
 _CLOSE_TO_OPEN = {")": "(", "]": "[", "}": "{"}
+# Elsewhere `/` is only ever division, and `new` or `delete` can be an ordinary name: `b = new / 2, *, c, d = x / 3`.
+_REGEX_LITERAL_SUFFIXES = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".vue", ".svelte", ".rb")
 _REGEX_PREFIX_KEYWORDS = frozenset(
     {"return", "typeof", "yield", "await", "throw", "case", "delete", "void", "in", "of", "else", "new"}
 )
@@ -112,7 +114,7 @@ def _next_allow_regex(tok: str, current_allow: bool) -> bool:
     return True
 
 
-def _paired_angle_brackets(text: str) -> set[int]:
+def _paired_angle_brackets(text: str, regex_literals: bool) -> set[int]:
     """Return indices of paired generic '<' and '>' characters outside strings, regexes, and operators."""
     paired: set[int] = set()
     # Stack entries are (char, index, opened_after_default) for '<', '(', '[', '{'.
@@ -123,7 +125,7 @@ def _paired_angle_brackets(text: str) -> set[int]:
     i = 0
     n = len(text)
     while i < n:
-        skipped = _scan_trivia_or_literal(text, i, allow_regex)
+        skipped = _scan_trivia_or_literal(text, i, allow_regex and regex_literals)
         if skipped is not None:
             i, allow_regex = skipped
             continue
@@ -175,15 +177,15 @@ def _paired_angle_brackets(text: str) -> set[int]:
     return paired
 
 
-def _iter_tokens(text: str):
+def _iter_tokens(text: str, regex_literals: bool = True):
     """Yield `(index, token, at_top_level)` outside literals/comments, handling generics and operators."""
-    paired_angles = _paired_angle_brackets(text)
+    paired_angles = _paired_angle_brackets(text, regex_literals)
     depth = 0
     allow_regex = True
     i = 0
     n = len(text)
     while i < n:
-        skipped = _scan_trivia_or_literal(text, i, allow_regex)
+        skipped = _scan_trivia_or_literal(text, i, allow_regex and regex_literals)
         if skipped is not None:
             i, allow_regex = skipped
             continue
@@ -216,7 +218,7 @@ def _iter_tokens(text: str):
         i += 1
 
 
-def _split_params(params: str) -> list[str]:
+def _split_params(params: str, regex_literals: bool = True) -> list[str]:
     """Top-level comma-separated parameters from a raw parameter list.
 
     Splits only at depth zero so a default value or generic type
@@ -236,7 +238,7 @@ def _split_params(params: str) -> list[str]:
         inner = inner[1:-1]
     parts: list[str] = []
     start = 0
-    for idx, tok, top_level in _iter_tokens(inner):
+    for idx, tok, top_level in _iter_tokens(inner, regex_literals):
         if tok == "," and top_level:
             part = inner[start:idx].strip()
             if part:
@@ -248,7 +250,7 @@ def _split_params(params: str) -> list[str]:
     return parts
 
 
-def _is_optional_param(param: str) -> bool:
+def _is_optional_param(param: str, regex_literals: bool = True) -> bool:
     """Whether an added parameter leaves existing callers working.
 
     A default value (`x=1`, `int x = 5`, `$x = 5`), a TypeScript optional
@@ -262,13 +264,13 @@ def _is_optional_param(param: str) -> bool:
         return True
     if param.startswith(("*", "...")):
         return True
-    if any(tok == "=" and top_level for _idx, tok, top_level in _iter_tokens(param)):
+    if any(tok == "=" and top_level for _idx, tok, top_level in _iter_tokens(param, regex_literals)):
         return True
     name = param.split(":", 1)[0].strip()
     return name.endswith("?")
 
 
-def is_backward_compatible_change(old_params: str | None, new_params: str | None) -> bool:
+def is_backward_compatible_change(old_params: str | None, new_params: str | None, path: str | None = None) -> bool:
     """True when the new signature only appends parameters that callers can
     keep omitting.
 
@@ -282,15 +284,16 @@ def is_backward_compatible_change(old_params: str | None, new_params: str | None
     """
     if old_params is None or new_params is None:
         return False
-    old_parts = _split_params(old_params)
-    new_parts = _split_params(new_params)
+    regex_literals = path is None or path.lower().endswith(_REGEX_LITERAL_SUFFIXES)
+    old_parts = _split_params(old_params, regex_literals)
+    new_parts = _split_params(new_params, regex_literals)
     if len(new_parts) < len(old_parts):
         return False
     # Everything the old signature had must still be there, unchanged and in
     # order - a rename or reorder can break callers even with the same count.
     if new_parts[: len(old_parts)] != old_parts:
         return False
-    return all(_is_optional_param(p) for p in new_parts[len(old_parts) :])
+    return all(_is_optional_param(p, regex_literals) for p in new_parts[len(old_parts) :])
 
 
 def find_changed_signatures(old_evidence: dict, new_evidence: dict) -> list[dict]:
@@ -312,7 +315,7 @@ def find_changed_signatures(old_evidence: dict, new_evidence: dict) -> list[dict
         old_params = old_index.get((path, name))
         if (path, name) not in old_index or new_params is None or old_params == new_params:
             continue
-        if is_backward_compatible_change(old_params, new_params):
+        if is_backward_compatible_change(old_params, new_params, path):
             continue
         changed.append(
             {"file": path, "function": name, "old_params": old_params, "new_params": new_params}
