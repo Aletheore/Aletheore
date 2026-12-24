@@ -156,3 +156,32 @@ def test_loose_page_scripts_are_not_an_answer(tmp_path, monkeypatch):
     assert scan.refresh(repo, build_call_graph(repo)) is not None
     assert "<script>" not in {c.function.qualified_name for c in rank("how does the payment step work", repo)}
     assert [_outside_functions(fn) for fn in load(repo)[0].functions if fn.qualified_name == "<script>"] == [True]
+
+
+def test_render_tiny_and_zero_budgets_never_use_negative_slices():
+    from aletheore.function_facts.model import FieldFacts, TypeFacts
+    from aletheore.function_facts.render import render_type
+
+    fn = FunctionFacts(
+        "app/service.py",
+        "very_long_service_function_name",
+        1,
+        80,
+        "def very_long_service_function_name(alpha, beta, gamma):",
+        calls=tuple(Call(i, f"helper_{i}", "x", "app/service.py", f"helper_{i}", "resolved") for i in range(10, 30)),
+    )
+    for budget in (0, 10, 30, 80):
+        out = render_function(fn, budget_chars=budget)
+        assert len(out) <= budget
+
+    tf = TypeFacts(
+        "app/models.py",
+        "OrderRecord",
+        "class",
+        1,
+        fields=tuple(FieldFacts(f"field_{i}", "str", (), None, i) for i in range(2, 20)),
+        end_line=40,
+    )
+    for budget in (0, 15, 42, 90):
+        out = render_type(tf, budget_chars=budget)
+        assert len(out) <= budget
