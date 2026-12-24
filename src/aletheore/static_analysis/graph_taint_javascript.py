@@ -95,6 +95,29 @@ def _js_qualified_name(node, source: bytes) -> str:
     return ".".join(reversed([part for part in parts if part]))
 
 
+def _js_pattern_bindings(node, source: bytes) -> tuple[str, ...]:
+    """Return bound identifiers from a JavaScript/TypeScript parameter pattern."""
+    if node is None:
+        return ()
+    if node.type == "identifier":
+        return (_text(source, node),)
+    if node.type == "shorthand_property_identifier_pattern":
+        return (_text(source, node),)
+    if node.type == "pair_pattern":
+        return _js_pattern_bindings(node.child_by_field_name("value"), source)
+    if node.type == "object_assignment_pattern":
+        return _js_pattern_bindings(node.child_by_field_name("left"), source)
+    if node.type in {
+        "object_pattern", "array_pattern", "rest_pattern", "assignment_pattern",
+        "required_parameter", "optional_parameter", "typed_parameter",
+    }:
+        result: list[str] = []
+        for child in node.named_children:
+            result.extend(_js_pattern_bindings(child, source))
+        return tuple(result)
+    return ()
+
+
 def _js_parameters(node, source: bytes) -> tuple[str, ...]:
     parameters = node.child_by_field_name("parameters")
     if parameters is None:
@@ -104,13 +127,12 @@ def _js_parameters(node, source: bytes) -> tuple[str, ...]:
         return ()
     names = []
     for item in parameters.named_children:
-        name = item
-        if item.type in {"required_parameter", "optional_parameter", "rest_pattern"}:
-            name = item.child_by_field_name("pattern") or item.child_by_field_name("name") or (
-                item.named_children[0] if item.named_children else item
-            )
-        if name.type == "identifier":
-            names.append(_text(source, name))
+        pattern = (
+            item.child_by_field_name("pattern") or item.child_by_field_name("name")
+            if item.type in {"required_parameter", "optional_parameter", "rest_pattern", "typed_parameter"}
+            else item
+        )
+        names.extend(_js_pattern_bindings(pattern, source))
     return tuple(names)
 
 
@@ -133,21 +155,62 @@ def _js_framework_parameter_sources(
         if handler.rsplit(".", 1)[-1] != function.name.rsplit(".", 1)[-1]:
             continue
         for parameter in parameters.named_children:
-            name = parameter if parameter.type == "identifier" else (
+            pattern = (
                 parameter.child_by_field_name("pattern") or parameter.child_by_field_name("name")
+                if parameter.type in {"required_parameter", "optional_parameter", "rest_pattern", "typed_parameter"}
+                else parameter
             )
-            if name is None and parameter.named_children:
-                name = parameter.named_children[0]
-            if name is None or name.type != "identifier":
-                continue
             parameter_text = _text(function.source, parameter)
-            if (
+            if pattern is not None and pattern.type == "object_pattern":
+                source_names = _js_destructured_request_sources(pattern, function.source, framework)
+                if source_names:
+                    sources.update(source_names)
+                    lines.append(parameter.start_point[0] + 1)
+            elif pattern is not None and pattern.type == "identifier" and (
                 request_source_text("javascript", parameter_text, framework)
                 or is_framework_handler_parameter_source("javascript", parameter_text, framework)
             ):
-                sources.add(_text(function.source, name))
+                sources.add(_text(function.source, pattern))
                 lines.append(parameter.start_point[0] + 1)
     return sources, lines
+
+
+def _js_destructured_request_sources(pattern, source: bytes, framework: str) -> set[str]:
+    """Seed only fields that are request input when a route parameter is destructured."""
+    framework_key = framework.casefold().replace("-", "_")
+    allowed = {
+        "express": {"query", "params", "body", "headers"},
+        "fastify": {"query", "params", "body", "headers"},
+        "koa": {"query", "params"},
+    }.get(framework_key, set())
+    nested_request_fields = {"query", "params", "body", "headers"}
+    found: set[str] = set()
+
+    def collect_bindings(node) -> None:
+        found.update(_js_pattern_bindings(node, source))
+
+    for property_node in pattern.named_children:
+        if property_node.type == "pair_pattern":
+            key_node = property_node.child_by_field_name("key")
+            value_node = property_node.child_by_field_name("value")
+            key = _text(source, key_node).strip("\"'")
+            if key in allowed:
+                collect_bindings(value_node)
+            elif framework_key == "koa" and key == "request" and value_node is not None and value_node.type == "object_pattern":
+                for nested in value_node.named_children:
+                    if nested.type == "pair_pattern":
+                        nested_key = _text(source, nested.child_by_field_name("key")).strip("\"'")
+                        if nested_key in nested_request_fields:
+                            collect_bindings(nested.child_by_field_name("value"))
+                    elif nested.type == "shorthand_property_identifier_pattern" and _text(source, nested) in nested_request_fields:
+                        collect_bindings(nested)
+        elif property_node.type == "shorthand_property_identifier_pattern" and _text(source, property_node) in allowed:
+            collect_bindings(property_node)
+        elif property_node.type == "object_assignment_pattern":
+            left = property_node.child_by_field_name("left")
+            if left is not None and _text(source, left) in allowed:
+                collect_bindings(left)
+    return found
 
 
 def _js_functions(repo_path: Path):

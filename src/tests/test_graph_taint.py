@@ -1161,6 +1161,97 @@ def test_typescript_graph_taint_seeds_fastify_request_object_before_helper_call(
     assert finding["path"] == "db.ts"
 
 
+@pytest.mark.parametrize(
+    ("parameter", "request_value", "expected"),
+    [
+        ("{ query: searchQuery }", "searchQuery", True),
+        ("{ body }", "body", True),
+        ("{ locals: value }", "value", False),
+    ],
+)
+def test_javascript_graph_taint_seeds_only_destructured_request_properties(
+    tmp_path, parameter, request_value, expected,
+):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { runQuery } = require("./db");\n'
+        f'function handler({parameter}, res) {{ runQuery({request_value}); }}\n',
+        'function runQuery(input) { db.execute("SELECT * FROM items WHERE id=" + input); }\n'
+        'module.exports = { runQuery };\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/items", "framework": "express"}],
+    )
+
+    assert skipped == []
+    assert bool(findings) is expected
+    if expected:
+        assert findings[0]["rule_id"] == "javascript-graph-cross-file-sql-injection"
+        assert findings[0]["flow_source"]["file"] == "app.js"
+        assert findings[0]["path"] == "db.js"
+
+
+@pytest.mark.parametrize(
+    ("extension", "framework", "handler_source", "database_source"),
+    [
+        (
+            ".ts",
+            "fastify",
+            'import { runQuery } from "./db";\n'
+            'function handler({ query: requestQuery }: FastifyRequest) { runQuery(requestQuery.id); }\n',
+            'export function runQuery(input: unknown) { db.execute("SELECT * FROM items WHERE id=" + input); }\n',
+        ),
+        (
+            ".js",
+            "koa",
+            'const { runQuery } = require("./db");\n'
+            'function handler({ request: { body: payload } }) { runQuery(payload); }\n',
+            'function runQuery(input) { db.execute("SELECT * FROM items WHERE id=" + input); }\n'
+            'module.exports = { runQuery };\n',
+        ),
+    ],
+)
+def test_framework_graph_taint_seeds_typed_and_nested_destructured_request_values(
+    tmp_path, extension, framework, handler_source, database_source,
+):
+    repo = _js_repo(tmp_path, extension, handler_source, database_source)
+    language = "typescript" if extension == ".ts" else "javascript"
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, [language]),
+        [{"file": f"app{extension}", "handler": "handler", "path": "/items", "framework": framework}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "javascript-graph-cross-file-sql-injection"
+    assert finding["flow_source"]["file"] == f"app{extension}"
+    assert finding["path"] == f"db{extension}"
+
+
+def test_typescript_graph_taint_seeds_fastify_request_object_before_helper_call(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".ts",
+        'import { runQuery } from "./db";\n'
+        'function handler(request: FastifyRequest, reply: FastifyReply) { runQuery(request); }\n',
+        'export function runQuery(request: FastifyRequest) { db.execute("SELECT * FROM items WHERE id=" + request.query.id); }\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["typescript"]),
+        [{"file": "app.ts", "handler": "handler", "path": "/items", "framework": "fastify"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "javascript-graph-cross-file-sql-injection"
+    assert finding["flow_source"]["file"] == "app.ts"
+    assert finding["path"] == "db.ts"
+
+
+
 def test_javascript_graph_taint_follows_helper_return_to_route_local_sql_sink(tmp_path):
     repo = _js_repo(
         tmp_path, ".js",
