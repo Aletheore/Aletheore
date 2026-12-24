@@ -163,6 +163,7 @@ def check_csp_policies(repo_path: Path) -> dict:
     result = cached_findings(
         repo, kind="static_csp_policies", module_file=__file__, jobs=jobs,
         analyze=_analyze_policy_file, failure_label="CSP policy",
+        dependency_files=(str(Path(__file__).parents[1] / "scope_filter.py"),),
     )
     result["findings"].sort(key=lambda item: (item["path"], item["line"], item["weak_directives"]))
     return result

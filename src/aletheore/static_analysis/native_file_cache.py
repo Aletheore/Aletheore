@@ -14,6 +14,7 @@ def cached_findings(
     jobs: list[tuple[Path, str]],
     analyze: Callable[[Path, str], tuple[list[dict], str | None]],
     failure_label: str,
+    dependency_files: tuple[str, ...] = (),
 ) -> dict:
     """Return findings and skips for file jobs, reusing unchanged results.
 
@@ -32,6 +33,7 @@ def cached_findings(
         code_version(
             module_file,
             __file__,
+            *dependency_files,
             str(dependency_root / "safe_io.py"),
             str(dependency_root / "scanner" / "graph.py"),
             parses=True,
