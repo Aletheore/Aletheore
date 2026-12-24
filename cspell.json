@@ -621,6 +621,7 @@
     "mkstemp",
     "mktemp",
     "tmpnam",
-    "deduplicator"
+    "deduplicator",
+    "unisolatable"
   ]
 }
