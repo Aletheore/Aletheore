@@ -136,16 +136,16 @@ def test_native_subprocess_finding_is_primary_when_semgrep_reports_same_call():
 def test_axios_timeout_config_uses_each_method_call_shape(tmp_path):
     source = tmp_path / "client.ts"
     source.write_text(
-        'import axios from "axios";\\n'
-        'axios.get("/items", { timeout: 5000 });\\n'
-        'axios.delete("/items/1", { timeout: 5000 });\\n'
-        'axios.post("/items", body, { timeout: 5000 });\\n'
-        'axios.put("/items/1", body, { timeout: 5000 });\\n'
-        'axios.patch("/items/1", body, { timeout: 5000 });\\n'
-        'axios.request({ url: "/items", timeout: 5000 });\\n'
-        'axios.get("/unbounded");\\n'
-        'axios.post("/unbounded", body);\\n'
-        'axios.request({ url: "/unbounded" });\\n',
+        'import axios from "axios";\n'
+        'axios.get("/items", { timeout: 5000 });\n'
+        'axios.delete("/items/1", { timeout: 5000 });\n'
+        'axios.post("/items", body, { timeout: 5000 });\n'
+        'axios.put("/items/1", body, { timeout: 5000 });\n'
+        'axios.patch("/items/1", body, { timeout: 5000 });\n'
+        'axios.request({ url: "/items", timeout: 5000 });\n'
+        'axios.get("/unbounded");\n'
+        'axios.post("/unbounded", body);\n'
+        'axios.request({ url: "/unbounded" });\n',
         encoding="utf-8",
     )
 
