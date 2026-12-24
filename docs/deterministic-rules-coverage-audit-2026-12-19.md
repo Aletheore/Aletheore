@@ -2055,6 +2055,13 @@ cover parameter maps, arrays, cookies, lists, and map aliases. This is a
 stored, targeted Java benchmark result, not a fresh run in this turn or a
 precision claim for other languages and datasets.
 
+A follow-up on the current PR branch replayed the three Java CWE-89 cases that
+the native graph previously missed. All three now produce graph findings after
+adding Spring `JdbcTemplate.queryForRowSet` to the native SQL sink model. The
+focused replay selected six `doGet`/`doPost` servlet routes and reported zero
+skips. This verifies those three regressions; it is not a fresh full 504-case
+score.
+
 The current integrated `check_semgrep` wrapper was then run against that
 checkout with the pinned Semgrep environment. It returned `checked=True` with
 1,201 findings and one reported skip; the earlier full AIR for the same

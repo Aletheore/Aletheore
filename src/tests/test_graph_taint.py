@@ -2513,6 +2513,28 @@ def test_java_graph_taint_detects_dynamic_sql_in_spring_jdbc_template_query(tmp_
     assert finding["cwe"] == ["CWE-89"]
 
 
+def test_java_graph_taint_detects_spring_query_for_row_set_and_ignores_bound_sql(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(javax.servlet.http.HttpServletRequest request, '
+        'org.springframework.jdbc.core.JdbcTemplate jdbc) { '
+        'String value = request.getParameter("name"); '
+        'String sql = "SELECT * FROM users WHERE name = " + value; '
+        'jdbc.queryForRowSet(sql); '
+        'jdbc.queryForRowSet("SELECT * FROM users WHERE name = ?", value); } }\n',
+        encoding="utf-8",
+    )
+    endpoints = [{"file": "Controller.java", "handler": "Controller.handler", "path": "/users"}]
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]), endpoints,
+    )
+
+    assert skipped == []
+    sql_findings = [item for item in findings if item["rule_id"] == "java-graph-route-sql-injection"]
+    assert len(sql_findings) == 1
+    assert sql_findings[0]["cwe"] == ["CWE-89"]
+
+
 def test_java_graph_taint_preserves_request_value_across_null_fallback(tmp_path):
     (tmp_path / "Controller.java").write_text(
         'class Controller { static java.sql.Statement stmt; '

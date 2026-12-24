@@ -45,7 +45,7 @@ _JAVA_SCOPE_BOUNDARIES = _JAVA_FUNCTIONS | {"lambda_expression", "class_body"}
 _JAVA_SQL_SINKS = {
     "execute", "executeQuery", "executeUpdate", "executeLargeUpdate", "addBatch", "prepareStatement",
     "prepareCall", "createQuery", "createNativeQuery", "query", "queryForObject", "queryForList",
-    "queryForMap", "update", "batchUpdate",
+    "queryForMap", "queryForRowSet", "update", "batchUpdate",
 }
 _JAVA_NOSQL_QUERY_METHODS = {
     "find", "findone", "countdocuments", "distinct", "updateone", "updatemany", "updatefirst",
