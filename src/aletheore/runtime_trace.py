@@ -71,8 +71,8 @@ _LOG_PREFIX = re.compile(
 )
 
 
-_ESCAPE = re.compile(r'\\(n|t|"|\\)')
-_ESCAPED = {"n": "\n", "t": "\t", '"': '"', "\\": "\\"}
+_ESCAPE = re.compile(r'\\(n|r|t|"|\\)')
+_ESCAPED = {"n": "\n", "r": "\r", "t": "\t", '"': '"', "\\": "\\"}
 
 
 def _frame_lines(text: str) -> int:
@@ -152,7 +152,10 @@ def _in_app(file: str, function: str | None, style: str) -> bool:
 def _clean_node_path(raw: str) -> str:
     path = raw
     if path.startswith("file://"):
-        path = unquote(path[len("file://"):])
+        path = path[len("file://"):]
+        if path.lower().startswith("localhost/"):
+            path = path[len("localhost"):]
+        path = unquote(path)
         if re.match(r"^/[A-Za-z]:", path):
             path = path[1:]
     return path
