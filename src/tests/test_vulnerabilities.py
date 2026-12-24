@@ -2833,6 +2833,19 @@ def test_parse_pip_pins_follows_requirements_includes(tmp_path):
     assert "ignored-pkg" not in names
 
 
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16", "utf-16-le", "utf-16-be", "utf-32"])
+def test_parse_pip_pins_reads_requirements_with_a_byte_order_mark(tmp_path, encoding):
+    """PowerShell 5.1 writes `pip freeze > requirements.txt` as UTF-16, and pip reads that file."""
+    from aletheore.vulnerabilities import _parse_pip_pins
+
+    mark = "\ufeff" if encoding in ("utf-16-le", "utf-16-be") else ""
+    text = f"{mark}flask==2.0.0\r\n-r base.txt\r\n"
+    (tmp_path / "requirements.txt").write_bytes(text.encode(encoding))
+    (tmp_path / "base.txt").write_bytes(f"{mark}requests==2.19.0\r\n".encode(encoding))
+
+    assert _parse_pip_pins(tmp_path) == [("flask", "2.0.0", "PyPI"), ("requests", "2.19.0", "PyPI")]
+
+
 def test_parse_pip_pins_skips_bare_urls_and_paths(tmp_path):
     from aletheore.vulnerabilities import _parse_pip_pins
 

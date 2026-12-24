@@ -9,12 +9,22 @@ evidence can list it (`repository.unreadable_files`) instead of hiding it.
 
 from __future__ import annotations
 
+import codecs
 import os
 import threading
 from pathlib import Path
 
 _lock = threading.Lock()
 _records: dict[str, str] = {}
+
+# UTF-32 first: its little-endian mark starts with the UTF-16 one. These codecs drop the mark they read.
+_BYTE_ORDER_MARKS = (
+    (codecs.BOM_UTF8, "utf-8-sig"),
+    (codecs.BOM_UTF32_LE, "utf-32"),
+    (codecs.BOM_UTF32_BE, "utf-32"),
+    (codecs.BOM_UTF16_LE, "utf-16"),
+    (codecs.BOM_UTF16_BE, "utf-16"),
+)
 
 
 def reset_unreadable() -> None:
@@ -102,3 +112,17 @@ def read_text_lenient(path: Path, encoding: str = "utf-8", errors: str = "ignore
     manifest/config parsers that already treat empty text as "nothing declared"."""
     text = read_text_or_none(path, encoding=encoding, errors=errors)
     return "" if text is None else text
+
+
+def requirements_encoding(path: Path) -> str:
+    """Encoding to read a pip requirements file with: the one its byte order mark names, else UTF-8.
+
+    pip reads these files the same way. It matters on Windows, where `pip freeze > requirements.txt`
+    in PowerShell 5.1 writes UTF-16: read as UTF-8, "flask==2.0.0" becomes a package called "f".
+    An unreadable file is left for the caller's own read to report."""
+    try:
+        with path.open("rb") as handle:
+            start = handle.read(4)
+    except OSError:
+        return "utf-8"
+    return next((encoding for mark, encoding in _BYTE_ORDER_MARKS if start.startswith(mark)), "utf-8")
