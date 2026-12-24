@@ -36,7 +36,8 @@ _IRREGULAR = {"person": "people", "child": "children", "datum": "data", "man": "
 @dataclass
 class Model:
     """`one` and `many` map a relation's name to a model's name. `members` are names the class itself answers to (methods,
-    properties, accessors), its parents and mixins included, so `object.name` may not be the column."""
+    properties, accessors), its parents and mixins included, so `object.name` may not be the column. `parent` is the nearest
+    parent model on another table: the child has that table's columns too."""
 
     name: str
     file: str
@@ -45,6 +46,7 @@ class Model:
     one: dict[str, str] = field(default_factory=dict)
     many: dict[str, str] = field(default_factory=dict)
     members: set[str] = field(default_factory=set)
+    parent: str | None = None
 
 
 @dataclass
@@ -183,7 +185,8 @@ def _python_class(cls: _Class, src: SourceFile, node: Node) -> None:
             if backref is not None and target:
                 back = backref.text if backref.kind == "str" else next((a.value.text for a in backref.args if a.key is None), "")
                 if back:
-                    cls.reverse.append((target, back, not single))
+                    alone = any(a.key == "uselist" and src.text(a.node).endswith("False") for a in backref.args)
+                    cls.reverse.append((target, back, alone or not single))
         else:
             single = kind != "ManyToManyField"
             if target:
@@ -349,6 +352,8 @@ def find_models(files: Sequence[SourceFile], schema: dict) -> dict[str, Model]:
             model.one = item.one | model.one
             model.many = item.many | model.many
             model.members |= item.members
+            if model.parent is None and item is not cls and not item.abstract and _table_for(item, tables) not in (None, table):
+                model.parent = item.name
     for same_name in classes.values():
         for cls in same_name:
             for target, back, single in cls.reverse:
