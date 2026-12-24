@@ -1426,7 +1426,10 @@ def test_semgrep_scans_source_larger_than_default_target_limit(tmp_path):
         encoding="utf-8",
     )
     target = tmp_path / "large.py"
-    target.write_text('print("large_marker")\n' + ("\n" * 1_100_000), encoding="utf-8")
+    # Keep this above Semgrep's old 1 MB cap without creating a million
+    # physical lines; the scanner should prove byte-size coverage, not spend
+    # minutes building a tree for empty lines.
+    target.write_text('print("large_marker")\n#' + ("x" * 1_100_000), encoding="utf-8")
     assert target.stat().st_size > 1_000_000
 
     result = subprocess.run(
