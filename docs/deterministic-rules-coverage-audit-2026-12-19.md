@@ -6752,6 +6752,7 @@ separate SCA work.
 The vulnerability collector now reads npm package identities and resolved
 versions from Deno's default or configured lockfile and sends those pins
 through the existing npm OSV query path. JSONC Deno configs are supported, and
-JSR or direct HTTP(S) imports set `partial_advisory_coverage` with an explicit
-note because they do not map to a supported OSV package ecosystem. The full vulnerability suite
-passed (**137 tests**), Ruff passed, and `git diff --check` passed.
+JSR or direct HTTP(S) imports in config aliases or resolved lock entries set
+`partial_advisory_coverage` with an explicit note because they do not map to a
+supported OSV package ecosystem. The full vulnerability suite passed (**138
+tests**), Ruff passed, and `git diff --check` passed.

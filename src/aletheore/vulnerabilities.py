@@ -717,8 +717,7 @@ def _parse_bun_lock_pins(lock_path: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
-def _parse_deno_lock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
-    """Query the npm-compatible package entries in Deno lockfiles through OSV npm."""
+def _deno_lock_paths(repo_path: Path) -> list[Path]:
     configs = [repo_path / name for name in ("deno.json", "deno.jsonc") if (repo_path / name).is_file()]
     lock_paths: list[Path] = []
     if configs:
@@ -741,10 +740,15 @@ def _parse_deno_lock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
             lock_paths.append(repo_path / lock_name)
     else:
         lock_paths.append(repo_path / "deno.lock")
+    return list(dict.fromkeys(lock_paths))
+
+
+def _parse_deno_lock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+    """Query the npm-compatible package entries in Deno lockfiles through OSV npm."""
 
     pins: list[tuple[str, str, str]] = []
     seen: set[tuple[str, str]] = set()
-    for lock_path in dict.fromkeys(lock_paths):
+    for lock_path in _deno_lock_paths(repo_path):
         if not lock_path.is_file() or lock_path.is_symlink():
             continue
         try:
@@ -1690,6 +1694,19 @@ def collect_pins(repo_path: Path) -> tuple[list[tuple[str, str, str]], dict[tupl
                 )
                 for mapping in entries
             )
+        if any(name in filenames for name in ("deno.json", "deno.jsonc", "deno.lock")):
+            for lock_path in _deno_lock_paths(directory):
+                if not lock_path.is_file() or lock_path.is_symlink():
+                    continue
+                try:
+                    lock_data = json.loads(_read_manifest_text(lock_path))
+                except (ValueError, RecursionError, OSError):
+                    continue
+                if isinstance(lock_data, dict) and any(
+                    isinstance(lock_data.get(key), dict) and bool(lock_data[key])
+                    for key in ("jsr", "remote")
+                ):
+                    deno_jsr_present = True
     if deno_jsr_present:
         partial_reasons.append(
             "Deno advisory coverage is partial: npm packages in deno.lock were checked, but JSR and direct HTTP(S) imports do not map to a supported OSV package ecosystem."

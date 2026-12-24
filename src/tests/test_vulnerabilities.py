@@ -1294,6 +1294,24 @@ def test_deno_lock_npm_packages_are_checked_and_jsr_gap_is_reported(tmp_path, mo
     assert "JSR and direct HTTP(S) imports" in result["note"]
 
 
+def test_deno_lock_transitive_jsr_and_remote_entries_mark_advisory_coverage_partial(tmp_path):
+    from aletheore.vulnerabilities import collect_pins
+
+    (tmp_path / "deno.json").write_text('{"imports":{"npm-lib":"npm:left-pad@^1"}}')
+    (tmp_path / "deno.lock").write_text(json.dumps({
+        "version": "5",
+        "npm": {"left-pad@1.3.0": {"integrity": "sha512-test"}},
+        "jsr": {"@scope/transitive@1.0.0": {"integrity": "sha512-test"}},
+        "remote": {"https://example.test/transitive.ts": {"integrity": "sha256-test"}},
+    }))
+
+    pins, _, info = collect_pins(tmp_path)
+
+    assert pins == [("left-pad", "1.3.0", "npm")]
+    assert info["partial_advisory_coverage"] is True
+    assert "JSR and direct HTTP(S) imports" in info["partial_advisory_reasons"][0]
+
+
 def test_parse_cargo_pins_falls_back_to_cargo_toml_when_no_lockfile(tmp_path):
     from aletheore.vulnerabilities import _parse_cargo_pins
 
