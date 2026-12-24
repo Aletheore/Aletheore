@@ -656,3 +656,14 @@ def test_lcov_record_that_grows_past_the_location_limit_stops_early(tmp_path):
     report.write_text("SF:a.py\n" + "".join(f"DA:{i},1\n" for i in range(1, 50)) + "end_of_record\n")
     with pytest.raises(CoverageReportError, match="location limit"):
         parse_coverage_report(report, "lcov", tmp_path, max_locations=10)
+
+
+def test_normalize_source_path_prefers_longest_root_suffix_over_nested_same_named_dir(tmp_path):
+    root = tmp_path / "acme" / "service"
+    root.mkdir(parents=True)
+    assert (
+        normalize_source_path("/ci/builds/acme/service/packages/service/app.py", root)
+        == "packages/service/app.py"
+    )
+    local_file = root / "packages" / "service" / "app.py"
+    assert normalize_source_path(str(local_file), root) == "packages/service/app.py"
