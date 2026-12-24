@@ -1434,7 +1434,10 @@ def _eval_c_integer(expression: str, values: dict[str, int]) -> int | None:
             if value is None:
                 return None
             return value if isinstance(node.op, ast.UAdd) else -value
-        if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod)):
+        if isinstance(node, ast.BinOp) and isinstance(
+            node.op,
+            (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod, ast.BitAnd, ast.BitOr, ast.BitXor, ast.LShift, ast.RShift),
+        ):
             left, right = visit(node.left), visit(node.right)
             if left is None or right is None or (isinstance(node.op, (ast.Div, ast.FloorDiv, ast.Mod)) and right == 0):
                 return None
@@ -1446,6 +1449,16 @@ def _eval_c_integer(expression: str, values: dict[str, int]) -> int | None:
                 return left * right
             if isinstance(node.op, (ast.Div, ast.FloorDiv)):
                 return int(left / right)
+            if isinstance(node.op, ast.BitAnd):
+                return left & right
+            if isinstance(node.op, ast.BitOr):
+                return left | right
+            if isinstance(node.op, ast.BitXor):
+                return left ^ right
+            if isinstance(node.op, ast.LShift):
+                return left << right if 0 <= right < 128 else None
+            if isinstance(node.op, ast.RShift):
+                return left >> right if 0 <= right < 128 else None
             return left % right
         return None
 
@@ -1591,6 +1604,85 @@ def _c_integer_values(
         if value is not None:
             values[name] = value
     return values
+
+
+def _c_signed_integer_overflow_findings(function: dict) -> list[dict]:
+    """Find arithmetic that provably exceeds a local signed integer type."""
+    source = function["source"]
+    findings: list[dict] = []
+    seen: set[tuple[int, str]] = set()
+    for expression in _walk(function["node"]):
+        if expression.type != "binary_expression":
+            continue
+        left = expression.child_by_field_name("left")
+        right = expression.child_by_field_name("right")
+        if left is None or right is None:
+            continue
+        operator_node = expression.child_by_field_name("operator")
+        operator = _text(source, operator_node) if operator_node is not None else source[left.end_byte:right.start_byte].decode("utf-8", errors="replace").strip()
+        if operator not in {"+", "-", "*"}:
+            continue
+
+        declaration = expression.parent
+        while declaration is not None and declaration.type not in {"declaration", "function_definition"}:
+            declaration = declaration.parent
+        if declaration is None or declaration.type != "declaration":
+            continue
+        type_node = declaration.child_by_field_name("type")
+        type_text = _text(source, type_node) if type_node is not None else ""
+        if "unsigned" in type_text or "size_t" in type_text or "float" in type_text or "double" in type_text:
+            continue
+        width = 64 if re.search(r"\blong\s+long\b|\bint64_t\b", type_text) else 32 if re.search(r"\bint\b|\bshort\b|int32_t", type_text) else None
+        if width is None:
+            continue
+        values = _c_integer_values(function, expression.start_byte, {})
+        left_value = _eval_c_integer(_text(source, left), values)
+        right_value = _eval_c_integer(_text(source, right), values)
+        if left_value is None or right_value is None:
+            continue
+        result = left_value + right_value if operator == "+" else left_value - right_value if operator == "-" else left_value * right_value
+        minimum, maximum = -(1 << (width - 1)), (1 << (width - 1)) - 1
+        if minimum <= result <= maximum:
+            continue
+        line = expression.start_point[0] + 1
+        identity = (line, _text(source, expression))
+        if identity in seen:
+            continue
+        seen.add(identity)
+        findings.append({
+            "tool": "aletheore_graph", "rule_id": "c-cpp-graph-signed-integer-overflow",
+            "rule_name": "Signed C/C++ arithmetic exceeds the destination integer range",
+            "severity": "warning", "type": "vulnerability", "category": "security",
+            "cwe": ["CWE-190"], "confidence": "HIGH", "hint": False,
+            "evidence_type": "constant_arithmetic_range_proof", "path": function["path"],
+            "line": line,
+            "message": f"Constant signed arithmetic evaluates to {result}, outside the {width}-bit signed integer range; use checked arithmetic or a wider type.",
+            "proof": {"operator": operator, "left": left_value, "right": right_value, "result": result, "bits": width},
+        })
+    for call in _walk(function["node"]):
+        if call.type != "call_expression" or _call_name(call, source) != "atoi":
+            continue
+        args = _arguments(call)
+        if len(args) != 1:
+            continue
+        literal = re.fullmatch(r'\s*"([+-]?\d+)"\s*', _text(source, args[0]))
+        if literal is None:
+            continue
+        value = int(literal.group(1), 10)
+        if -(1 << 31) <= value <= (1 << 31) - 1:
+            continue
+        line = call.start_point[0] + 1
+        findings.append({
+            "tool": "aletheore_graph", "rule_id": "c-cpp-graph-signed-integer-overflow",
+            "rule_name": "Signed C/C++ arithmetic exceeds the destination integer range",
+            "severity": "warning", "type": "vulnerability", "category": "security",
+            "cwe": ["CWE-190"], "confidence": "HIGH", "hint": False,
+            "evidence_type": "constant_arithmetic_range_proof", "path": function["path"],
+            "line": line,
+            "message": f"atoi is given the constant {value}, outside the 32-bit signed integer range; use strtol and check errno and the full conversion.",
+            "proof": {"operation": "atoi", "input": value, "bits": 32},
+        })
+    return findings
 
 
 def _c_loop_index_range(function: dict, access, index_name: str, values: dict[str, int]) -> tuple[int, int] | None:
@@ -3579,6 +3671,7 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
     for function in unique.values():
         findings.extend(_unbounded_scan_write_findings(function))
         findings.extend(_c_out_of_bounds_read_findings(function, local_definitions_by_name))
+        findings.extend(_c_signed_integer_overflow_findings(function))
         resolved = resolved_callees_by_call.get((function["path"], function["name"]), {})
         function["_resolved_callees"] = resolved
         bindings = _c_scope_bindings(function)

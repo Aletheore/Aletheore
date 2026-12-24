@@ -6239,3 +6239,18 @@ and 0 skipped cases**. The remaining false negatives mostly reflect CWE
 families not implemented by this C/C++ graph pass; the result is not
 held-out precision evidence. The 746-test C/C++ graph suite, Ruff, and
 `git diff --check` pass.
+
+### C/C++ signed integer overflow proof (2026-12-24)
+
+The native C/C++ graph memory pass now reports constant signed `int`, `short`,
+and `long long` addition, subtraction, or multiplication when locally known
+operands provably exceed the type's signed range. It also reports a literal
+out-of-range decimal passed to `atoi`. The finding includes the evaluated
+operands, result, and assumed type width. This is deliberately limited to
+constant proofs; it does not claim general detection of input-dependent
+overflow, loop-carried overflow, implementation-defined integer widths, or
+floating-point underflow. A regression confirms `INT_MAX + 1` is reported,
+an in-range neighboring expression stays quiet, and an out-of-range `atoi`
+literal is reported. The graph suite passes **778 tests**; Ruff and
+`git diff --check` pass. No CASTLE replay was run for this change, so there is
+no benchmark metric claim.
