@@ -13,7 +13,19 @@ rules:
       fix: "Avoid checking path existence before opening it; open directly and handle the expected error, or use an atomic operation."
     message: A path is checked before a later open, leaving a possible time-of-check/time-of-use race; open directly or use an atomic operation.
     patterns:
-      - pattern: |
-          if os.path.exists($PATH):
-            ...
-            open($PATH, ...)
+      - pattern-either:
+          - pattern: |
+              if os.path.exists($PATH):
+                ...
+                open($PATH, ...)
+          - patterns:
+              - pattern: |
+                  if $PATH.$CHECK():
+                    ...
+                    $PATH.$OP(...)
+              - metavariable-regex:
+                  metavariable: $CHECK
+                  regex: "^(?:exists|is_file|is_dir)$"
+              - metavariable-regex:
+                  metavariable: $OP
+                  regex: "^(?:open|read_text|read_bytes)$"

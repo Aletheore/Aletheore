@@ -1,5 +1,16 @@
 import os
+from pathlib import Path
 
 def read_path(path):
     if os.path.exists(path):  # ruleid: python-toctou-path-hint
         return open(path).read()
+
+def read_pathlib(path):
+    candidate = Path(path)
+    if candidate.exists():  # ruleid: python-toctou-path-hint
+        return candidate.read_text()
+
+def read_regular_file(path):
+    candidate = Path(path)
+    if candidate.is_file():  # ruleid: python-toctou-path-hint
+        return candidate.open().read()

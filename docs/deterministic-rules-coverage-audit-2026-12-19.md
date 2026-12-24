@@ -6369,3 +6369,13 @@ alternation characters inside character classes and respects escaped tokens;
 `([+])+` and `([a|aa])+` remain safe controls. It also requires the repeated
 group's outer quantifier to be unbounded, keeping `(a+){1,5}` and
 `(a|aa){1,5}` quiet while `(a+){1,}` remains a candidate.
+
+### Python pathlib TOCTOU checks (2026-12-24)
+
+Extended the CWE-367 hint beyond `os.path.exists(path)` plus `open(path)` to
+same-expression `Path.exists()`/`Path.is_file()` checks followed by
+`Path.open()`, `read_text()`, or `read_bytes()`. Added two positive fixtures
+and a direct `Path.read_text()` with exception handling as a safe control. A
+real Semgrep run on the unsafe and safe fixtures produced exactly the three
+marked positives and no safe-control findings. This remains a syntax hint and
+does not prove attacker control or an exploitable race window.
