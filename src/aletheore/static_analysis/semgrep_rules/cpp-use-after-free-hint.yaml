@@ -22,6 +22,18 @@ rules:
               $PTR->$METHOD(...);
           - pattern: |
               delete $PTR;
+              return $PTR->$FIELD;
+          - pattern: |
+              delete $PTR;
+              $PTR->$FIELD;
+          - pattern: |
+              free($PTR);
+              return $PTR->$FIELD;
+          - pattern: |
+              free($PTR);
+              $PTR->$FIELD;
+          - pattern: |
+              delete $PTR;
               return *$PTR;
           - pattern: |
               delete[] $PTR;
