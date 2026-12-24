@@ -6634,3 +6634,23 @@ the scanner's **20-second per-rule budget** scanned **350 targets**, returned
 **0 findings**, and had **0 timeouts**. It retained eight unrelated raw
 partial-parse diagnostics; the normal production retry still reports parse
 gaps rather than treating these files as clean.
+
+### Keep browser assets out of server open-redirect and NoSQL analysis (2026-12-24)
+
+The next full-catalog replay exposed an open-redirect timeout in a bundled UMD
+browser library and a NoSQL timeout in `src/aletheore/static/map.js`. The
+server-side open-redirect rule now excludes UMD bundles as well as static
+assets; the JavaScript NoSQL rule excludes both classes too. Reviewing the
+NoSQL timeout also found a source/sink precision defect: `$REQ.body` treated
+values such as `document.body` and `pr.body` as HTTP input, while an unfocused
+`.find(...)` sink treated ordinary array searches as database queries. The
+shared request model now names framework request shapes and route-bound request
+parameters, and NoSQL sinks focus on their query or aggregation argument.
+Fixtures keep document bodies, pull-request payloads, and `Array.find` on
+request-derived text quiet while retaining request-to-database positives. The
+deterministic marked-line gate passed (**1 test**), the open-redirect
+real-engine suite passed (**5 tests**), Ruff passed, and a compiled full-
+checkout replay of both rules at the **20-second per-rule budget** scanned
+**350 targets** with **0 findings** and **0 timeouts**. Remaining parser errors
+are five `PartialParsing` diagnostics in TypeScript/JavaScript files and are
+separate from the fixed rule/file timeouts.

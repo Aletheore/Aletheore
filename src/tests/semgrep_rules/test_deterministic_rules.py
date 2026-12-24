@@ -1349,6 +1349,8 @@ CASES = [
     ("python-nosql-injection", "nosql/safe.py"),
     ("javascript-nosql-injection", "nosql/unsafe.js"),
     ("javascript-nosql-injection", "nosql/safe.js"),
+    ("javascript-nosql-injection", "nosql/static/asset.js"),
+    ("javascript-nosql-injection", "nosql/bundled/asset.umd.js"),
     ("javascript-nosql-injection", "nosql/unsafe.ts"),
     ("javascript-nosql-injection", "nosql/safe.ts"),
     ("go-nosql-injection", "nosql/unsafe.go"),

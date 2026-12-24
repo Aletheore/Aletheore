@@ -24,6 +24,7 @@ RULE = SRC / "aletheore" / "static_analysis" / "semgrep_rules" / f"{RULE_ID}.yam
 FIXTURE = SRC / "tests" / "fixtures" / "semgrep" / f"{RULE_ID}.js"
 COPIES = ["production/run.js", "contest/run.js"]
 STATIC_ASSET = "static/map.js"
+BUNDLED_ASSET = "bundled/vendor.umd.js"
 
 
 @unittest.skipUnless(shutil.which("semgrep"), "optional Semgrep binary is not installed")
@@ -45,6 +46,9 @@ class JsOpenRedirectExpressRuleTests(unittest.TestCase):
         asset = cls.repo / STATIC_ASSET
         asset.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(FIXTURE, asset)
+        bundled_asset = cls.repo / BUNDLED_ASSET
+        bundled_asset.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(FIXTURE, bundled_asset)
         env = dict(os.environ)
         env.pop("SEMGREP_APP_TOKEN", None)
         env.update({
@@ -102,8 +106,10 @@ class JsOpenRedirectExpressRuleTests(unittest.TestCase):
     def test_server_redirect_rule_ignores_static_browser_assets(self):
         reported_paths = {self._relative_path(item["path"]) for item in self.payload["results"]}
         self.assertNotIn(STATIC_ASSET, reported_paths)
+        self.assertNotIn(BUNDLED_ASSET, reported_paths)
         scanned = {self._relative_path(path) for path in self.payload["paths"]["scanned"]}
         self.assertNotIn(STATIC_ASSET, scanned)
+        self.assertNotIn(BUNDLED_ASSET, scanned)
 
     def test_reported_severity_and_confidence(self):
         extras = [item["extra"] for item in self.payload["results"]]

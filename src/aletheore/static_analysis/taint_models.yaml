@@ -445,8 +445,58 @@ models:
     source_context: request_input
     pattern-sources:
       - pattern-either:
-          - pattern: $REQ.body
-          - pattern: $REQ.query
+          - pattern: req.body
+          - pattern: req.query
+          - pattern: req.body.$FIELD
+          - pattern: req.query.$FIELD
+          - pattern: req.body[$FIELD]
+          - pattern: req.query[$FIELD]
+          - pattern: request.body
+          - pattern: request.query
+          - pattern: request.body.$FIELD
+          - pattern: request.query.$FIELD
+          - pattern: request.body[$FIELD]
+          - pattern: request.query[$FIELD]
+          - pattern: ctx.request.body
+          - pattern: ctx.request.query
+          - pattern: ctx.request.body.$FIELD
+          - pattern: ctx.request.query.$FIELD
+          - pattern: ctx.request.body[$FIELD]
+          - pattern: ctx.request.query[$FIELD]
+          - pattern: $CTX.req.json(...)
+          - pattern: $CTX.req.query(...)
+          - pattern: event.body
+          - pattern: event.queryStringParameters
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.body
+              - pattern: $REQ.query
+              - pattern: $REQ.body.$FIELD
+              - pattern: $REQ.query.$FIELD
+              - pattern: $REQ.body[$FIELD]
+              - pattern: $REQ.query[$FIELD]
+          - pattern-inside: |
+              $APP.$METHOD(..., ($REQ, ...) => {
+                ...
+              })
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: "(?i)^(get|post|put|patch|delete|all|use)$"
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.body
+              - pattern: $REQ.query
+              - pattern: $REQ.body.$FIELD
+              - pattern: $REQ.query.$FIELD
+              - pattern: $REQ.body[$FIELD]
+              - pattern: $REQ.query[$FIELD]
+          - pattern-inside: |
+              $APP.$METHOD(..., function ($REQ, ...) {
+                ...
+              })
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: "(?i)^(get|post|put|patch|delete|all|use)$"
   javascript.ldap_filter_escape:
     pattern-sanitizers:
       - pattern-either:
