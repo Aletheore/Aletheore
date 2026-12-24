@@ -1,8 +1,11 @@
 # Column use: how it was measured
 
-`run.py` measures `aletheore.column_use` on real apps. The rules were frozen at commit `bb63c3ce3` (the
-commit that adds this page only makes them faster: every link on the eight earlier apps is the same before and after). This page, the random seed (`20261224`)
-and the judging rules below were committed before any of the new apps was cloned.
+`run.py` measures `aletheore.column_use` on real apps. The rules were frozen at commit `9496d195f`. This page, the random seed (`20261224`) and
+the judging rules below were committed before any of the new apps was cloned.
+
+The rules had been frozen once before, at `bffe5f46f`. A code review then found ordinary refactors that were wrongly called "still used", so the
+first run was stopped and the rules changed. Only zulip's links and columns had been read by then (13 of 13 and 5 of 5 right), and nothing seen there
+led to a change.
 
 ## Judging rules
 
