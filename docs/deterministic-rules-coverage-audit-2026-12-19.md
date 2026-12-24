@@ -6378,6 +6378,8 @@ same-expression `Path.exists()`/`Path.is_file()` checks followed by
 three positive pathlib fixtures and a direct `Path.read_text()` with exception
 handling as a safe control. The `os.path` branch now covers `exists`, `isfile`,
 and `isdir` before same-path `open()`, with positive fixtures for the latter
-two checks. A real Semgrep run on the unsafe and safe fixtures produced the
-marked positives and no safe-control findings. This remains a syntax hint and
-does not prove attacker control or an exploitable race window.
+two checks. It also covers `os.path.lexists()` and `os.access()` before a
+same-path built-in `open()`. The shared deterministic-rule fixture gate passed
+with all eight Python positives matched and the Python safe controls quiet.
+This remains a syntax hint and does not prove attacker control or an
+exploitable race window.

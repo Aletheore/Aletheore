@@ -21,7 +21,11 @@ rules:
                     open($PATH, ...)
               - metavariable-regex:
                   metavariable: $CHECK
-                  regex: "^(?:exists|isfile|isdir)$"
+                  regex: "^(?:exists|isfile|isdir|lexists)$"
+          - pattern: |
+              if os.access($PATH, ...):
+                ...
+                open($PATH, ...)
           - patterns:
               - pattern: |
                   if $PATH.$CHECK():
