@@ -294,6 +294,52 @@ def test_route_auth_siblings_recognize_csharp_class_level_authorize(tmp_path):
     assert result["tools_skipped"] == []
 
 
+def test_route_auth_siblings_recognize_express_route_middleware(tmp_path):
+    path = "routes.js"
+    (tmp_path / path).write_text(
+        "router.get('/private', authMiddleware, privateRoute);\n"
+        "router.get('/limited', rateLimit, rateLimitedRoute);\n"
+        "router.get('/public', publicRoute);\n"
+        "function privateRoute(req, res) { res.send('private'); }\n"
+        "function rateLimitedRoute(req, res) { res.send('limited'); }\n"
+        "function publicRoute(req, res) { res.send('public'); }\n"
+    )
+
+    result = check_route_auth_siblings(tmp_path, [
+        {"method": "GET", "path": "/private", "file": path,
+         "framework": "express", "handler": "privateRoute", "line": 1},
+        {"method": "GET", "path": "/limited", "file": path,
+         "framework": "express", "handler": "rateLimitedRoute", "line": 2},
+        {"method": "GET", "path": "/public", "file": path,
+         "framework": "express", "handler": "publicRoute", "line": 3},
+    ])
+
+    assert [(finding["path"], finding["line"]) for finding in result["findings"]] == [
+        (path, 2), (path, 3)
+    ]
+    assert result["tools_skipped"] == []
+
+
+def test_route_auth_siblings_recognize_fastapi_route_dependencies(tmp_path):
+    path = "routes.py"
+    (tmp_path / path).write_text(
+        "@router.get('/private', dependencies=[Depends(require_auth)])\n"
+        "def private_route():\n    return {'ok': True}\n"
+        "@router.get('/public')\n"
+        "def public_route():\n    return {'ok': True}\n"
+    )
+
+    result = check_route_auth_siblings(tmp_path, [
+        {"method": "GET", "path": "/private", "file": path,
+         "framework": "fastapi", "handler": "private_route", "line": 1},
+        {"method": "GET", "path": "/public", "file": path,
+         "framework": "fastapi", "handler": "public_route", "line": 4},
+    ])
+
+    assert [(finding["path"], finding["line"]) for finding in result["findings"]] == [(path, 4)]
+    assert result["tools_skipped"] == []
+
+
 def test_route_auth_hints_ignore_comments_and_string_literals(tmp_path):
     path = "routes.py"
     (tmp_path / path).write_text(

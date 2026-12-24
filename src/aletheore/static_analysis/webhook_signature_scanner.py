@@ -162,6 +162,7 @@ def check_route_auth_siblings(repo_path: Path, endpoints: list[dict]) -> dict:
     groups: dict[tuple[str, str], list[tuple[dict, bool | None]]] = {}
     skipped: list[str] = []
     parsed_sources: dict[str, tuple[bytes, object] | None] = {}
+    masked_sources: dict[str, str] = {}
     for endpoint in endpoints[:500]:
         if endpoint.get("unresolved"):
             continue
@@ -210,6 +211,13 @@ def check_route_auth_siblings(repo_path: Path, endpoints: list[dict]) -> dict:
                         language, text, endpoint.get("handler"), parsed[0], parsed[1]
                     ):
                         state = True
+        if state is not True:
+            masked = masked_sources.get(file_name)
+            if masked is None:
+                masked = _code_only(text, language)
+                masked_sources[file_name] = masked
+            if _route_registration_has_auth(language, masked, endpoint.get("line")):
+                state = True
         key = (str(Path(file_name).parent), str(endpoint.get("framework") or ""))
         groups.setdefault(key, []).append((endpoint, state))
 
@@ -277,6 +285,32 @@ def _class_has_auth_signal(language: str, text: str, handler: object, source: by
         return False
     declaration = source[owner.start_byte:body.start_byte].decode("utf-8", errors="ignore")
     return bool(_AUTH_SIGNAL.search(_code_only(declaration, language)))
+
+
+def _route_registration_has_auth(language: str, masked_source: str, line: object) -> bool:
+    """Recognize auth middleware or dependencies attached to one route registration."""
+    if not isinstance(line, int) or line < 1:
+        return False
+    offset = 0
+    for _ in range(line - 1):
+        newline = masked_source.find("\n", offset)
+        if newline < 0:
+            return False
+        offset = newline + 1
+    opening = masked_source.find("(", offset)
+    if opening < 0:
+        return False
+    depth = 0
+    for index in range(opening, len(masked_source)):
+        char = masked_source[index]
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                registration = masked_source[opening:index + 1]
+                return bool(_AUTH_SIGNAL.search(registration) or _AUTH_DEPENDENCY.search(registration))
+    return False
 
 
 def _handler_declaration(language: str, text: str, handler: object) -> str | None:
