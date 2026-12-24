@@ -597,6 +597,8 @@
     "strlen",
     "strtol",
     "atoi",
-    "Unmarshal"
+    "Unmarshal",
+    "fromstring",
+    "fromstringlist"
   ]
 }
