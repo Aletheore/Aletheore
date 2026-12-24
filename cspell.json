@@ -596,6 +596,7 @@
     "snprintf",
     "strlen",
     "strtol",
-    "atoi"
+    "atoi",
+    "Unmarshal"
   ]
 }
