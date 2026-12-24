@@ -242,6 +242,10 @@ def _java_track_http_request_builder_uri(
         or _contains_identifier(arguments[0], source, tainted)
     ):
         tainted.add(receiver_name)
+    elif arguments:
+        # HttpRequest.Builder.uri replaces the builder's current URI. A later
+        # fixed value therefore removes the earlier request-derived value.
+        tainted.discard(receiver_name)
     return True
 
 

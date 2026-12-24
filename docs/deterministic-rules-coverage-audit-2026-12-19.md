@@ -6209,11 +6209,12 @@ initialized with the recognized `HttpRequest.newBuilder()` factory, carries a
 request-derived value through `builder.uri(...)`, and is later passed to
 `HttpClient.send`. Both `var` and explicit builder declarations are covered.
 The builder's `.uri(...)` setter is not reported as the network sink; the
-finding is attached to the later `send`. Literal fixed URLs and resetting the
-builder to a fresh factory after a tainted URI stay quiet. The full graph-taint
-suite passed **856 tests**, the Java graph selection passed **138 tests**, and
-Ruff plus `git diff --check` passed. This models local staged JDK builders;
-other builder APIs and complex aliasing remain open.
+finding is attached to the later `send`. Literal fixed URLs, resetting the
+builder to a fresh factory, and replacing a tainted URI with a fixed URI stay
+quiet. The model clears stale taint when the builder's URI is overwritten. The
+full graph-taint suite passed **857 tests**; the focused staged-builder cases
+passed **5 tests**, and Ruff plus `git diff --check` passed. This models local
+staged JDK builders; other builder APIs and complex aliasing remain open.
 
 ### Java graph path traversal and File API sinks (2026-12-24)
 

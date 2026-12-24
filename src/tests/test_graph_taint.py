@@ -3591,6 +3591,27 @@ def test_java_graph_clears_staged_http_request_builder_after_factory_reset(tmp_p
     assert not any(item["cwe"] == ["CWE-918"] for item in findings)
 
 
+def test_java_graph_clears_staged_http_request_builder_after_fixed_uri_overwrite(tmp_path):
+    (tmp_path / "Proxy.java").write_text(
+        "class Proxy { String handler(String url) throws Exception { "
+        "var builder = java.net.http.HttpRequest.newBuilder(); "
+        "builder.uri(java.net.URI.create(url)); "
+        "builder.uri(java.net.URI.create(\"https://api.example.test/status\")); "
+        "var request = builder.build(); "
+        "var client = java.net.http.HttpClient.newHttpClient(); "
+        "return client.send(request, java.net.http.HttpResponse.BodyHandlers.ofString()).body(); } }\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Proxy.java", "handler": "Proxy.handler", "path": "/proxy/{url}"}],
+    )
+
+    assert skipped == []
+    assert not any(item["cwe"] == ["CWE-918"] for item in findings)
+
+
 @pytest.mark.parametrize("factory", [
     "java.net.http.HttpClient.newHttpClient()",
     "java.net.http.HttpClient.newBuilder().build()",
