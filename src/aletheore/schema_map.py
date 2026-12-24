@@ -930,8 +930,9 @@ def _sql_events_from_statement(stmt: exp.Expression, rel_path: str, line: int) -
 
 
 # goose, sql-migrate, dbmate and node-pg-migrate keep both directions in one file, under a comment for each.
-_SQL_ROLLBACK = re.compile(r"^[ \t]*--[ \t]*(?:\+goose[ \t]+down|\+migrate[ \t]+down|migrate:down|down[ \t]+migration)\b.*?"
-                           r"(?=^[ \t]*--[ \t]*(?:\+goose[ \t]+up|\+migrate[ \t]+up|migrate:up|up[ \t]+migration)\b|\Z)", re.I | re.M | re.S)
+# "Down migration" must be the whole comment: "-- Down migration is in 001.down.sql" is a remark, not a heading.
+_SQL_ROLLBACK = re.compile(r"^[ \t]*--[ \t]*(?:\+goose[ \t]+down|\+migrate[ \t]+down|migrate:down|down[ \t]+migration(?=[ \t-]*\r?$))\b.*?"
+                           r"(?=^[ \t]*--[ \t]*(?:\+goose[ \t]+up|\+migrate[ \t]+up|migrate:up|up[ \t]+migration(?=[ \t-]*\r?$))\b|\Z)", re.I | re.M | re.S)
 
 
 def _without_rollback(text: str) -> str:

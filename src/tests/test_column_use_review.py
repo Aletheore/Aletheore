@@ -351,3 +351,15 @@ def test_a_file_with_the_name_of_a_library(tmp_path, extra, use, expected):
     files = {"api/__init__.py": "", "api/models.py": "class Check(models.Model):\n    nick = models.CharField(max_length=9)\n",
              "billing/__init__.py": "", "billing/stripe.py": extra, "billing/x.py": use}
     assert links(tmp_path, files, "api_check.nick", only="billing/x.py") == expected
+
+
+def test_a_remark_about_the_down_migration_does_not_hide_the_rest_of_the_file():
+    from aletheore.schema_map import sql_events_from_text
+
+    def tables(text):
+        return [e["table"] for e in sql_events_from_text(text, "migrations/1.sql")[0] if e["kind"] == "create_table"]
+
+    create = "CREATE TABLE users (id int);\n"
+    assert tables(f"-- Down migration is in 001.down.sql\n{create}") == ["users"]
+    assert tables(f"-- Down Migration\n{create}") == []
+    assert tables(f"-- Up Migration\r\n{create}-- Down Migration\r\nCREATE TABLE old (id int);\r\n") == ["users"]
