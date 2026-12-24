@@ -189,8 +189,10 @@ def locate(
                 scores[rel].score += weight * PATH_NAME_BONUS
     for mention in mentioned:
         tail = mention.lstrip("./")
+        if not tail:
+            continue
         for rel in by_path:
-            if rel.endswith(tail):
+            if rel == tail or rel.endswith("/" + tail):
                 scores[rel].score += PATH_MENTION_BONUS
                 scores[rel].path_hit = True
 
