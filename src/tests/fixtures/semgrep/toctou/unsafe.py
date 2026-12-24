@@ -19,3 +19,11 @@ def read_path_with_builtin_open(path):
     candidate = Path(path)
     if candidate.exists():  # ruleid: python-toctou-path-hint
         return open(candidate).read()
+
+def read_after_isfile(path):
+    if os.path.isfile(path):  # ruleid: python-toctou-path-hint
+        return open(path).read()
+
+def read_after_isdir(path):
+    if os.path.isdir(path):  # ruleid: python-toctou-path-hint
+        return open(path).read()

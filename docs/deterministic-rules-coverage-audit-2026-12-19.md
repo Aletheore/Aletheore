@@ -6375,8 +6375,9 @@ group's outer quantifier to be unbounded, keeping `(a+){1,5}` and
 Extended the CWE-367 hint beyond `os.path.exists(path)` plus `open(path)` to
 same-expression `Path.exists()`/`Path.is_file()` checks followed by
 `Path.open()`, `read_text()`, `read_bytes()`, or built-in `open(path)`. Added
-three positive fixtures and a direct `Path.read_text()` with exception
-handling as a safe control. A real Semgrep run on the unsafe and safe fixtures
-produced exactly the four marked positives and no safe-control findings. This
-remains a syntax hint and does not prove attacker control or an exploitable
-race window.
+three positive pathlib fixtures and a direct `Path.read_text()` with exception
+handling as a safe control. The `os.path` branch now covers `exists`, `isfile`,
+and `isdir` before same-path `open()`, with positive fixtures for the latter
+two checks. A real Semgrep run on the unsafe and safe fixtures produced the
+marked positives and no safe-control findings. This remains a syntax hint and
+does not prove attacker control or an exploitable race window.

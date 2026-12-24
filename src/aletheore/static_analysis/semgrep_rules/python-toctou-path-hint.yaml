@@ -14,10 +14,14 @@ rules:
     message: A path is checked before a later open, leaving a possible time-of-check/time-of-use race; open directly or use an atomic operation.
     patterns:
       - pattern-either:
-          - pattern: |
-              if os.path.exists($PATH):
-                ...
-                open($PATH, ...)
+          - patterns:
+              - pattern: |
+                  if os.path.$CHECK($PATH):
+                    ...
+                    open($PATH, ...)
+              - metavariable-regex:
+                  metavariable: $CHECK
+                  regex: "^(?:exists|isfile|isdir)$"
           - patterns:
               - pattern: |
                   if $PATH.$CHECK():
