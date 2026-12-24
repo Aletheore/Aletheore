@@ -6521,3 +6521,14 @@ browser libraries when each rule/file pair was isolated. One timeout remains:
 `prototype-pollution-external-keys-hint` on `static/map.js`. It remains visible
 as an incomplete scan; no claim of full JavaScript/TypeScript timeout
 elimination is made.
+
+### C external-input buffer source regressions (2026-12-24)
+
+The shared C taint model already recognizes buffers filled by `recv`, `read`,
+`fgets`, and `fread`, but the unsafe-copy rule fixtures did not exercise those
+input APIs. Added marked positive cases for each API flowing into `strcpy`.
+The complete deterministic marked-line fixture gate passed (**1 passed, 12
+deselected**), confirming the four input sources reach the existing CWE-120
+sink rule. This adds regression evidence for the model's existing coverage; it
+does not claim interprocedural C flow or prove general buffer-overflow
+precision.
