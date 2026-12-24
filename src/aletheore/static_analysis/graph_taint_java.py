@@ -942,7 +942,34 @@ def _java_edge_call(function: _Function, edge: CallEdge):
 
 def _java_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
     name = _text(function.source, call.child_by_field_name("name")).casefold()
-    if name not in {"getforobject", "getforentity", "exchange", "uri"}:
+    if name in {"send", "sendasync"}:
+        receiver = call.child_by_field_name("object")
+        receiver_name = _text(function.source, receiver)
+        if receiver is None or receiver.type != "identifier":
+            return False
+        # HttpClient.send(HttpRequest, ...) is the network sink; do not treat
+        # arbitrary application methods named send as outbound HTTP. Restrict
+        # this adapter to a local whose declaration has the JDK HttpClient type.
+        is_http_client = False
+        for declaration in function.assignments:
+            if declaration.type != "local_variable_declaration":
+                continue
+            declared_type = declaration.child_by_field_name("type")
+            if declared_type is None or _text(function.source, declared_type).rsplit(".", 1)[-1] != "HttpClient":
+                continue
+            for variable in _walk(declaration):
+                if (
+                    variable.type == "variable_declarator"
+                    and (variable_name := variable.child_by_field_name("name")) is not None
+                    and _text(function.source, variable_name) == receiver_name
+                ):
+                    is_http_client = True
+                    break
+            if is_http_client:
+                break
+        if not is_http_client:
+            return False
+    elif name not in {"getforobject", "getforentity", "exchange", "uri"}:
         return False
     arguments = _java_arguments(call, function.source)
     if not arguments:

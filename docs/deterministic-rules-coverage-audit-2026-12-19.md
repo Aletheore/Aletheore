@@ -5933,3 +5933,16 @@ swallowed exceptions, unbounded caches and reads, and XML entity settings.
 The Semgrep rule cache remains separate and unchanged. Cache tests cover reuse,
 content-change invalidation, and persistence of parse-skip reporting; the
 combined graph, orchestration, and native scanner suites passed **939 tests**.
+
+### Java standard HttpClient SSRF flow (2026-12-24)
+
+The Java graph now recognizes request-tainted `HttpRequest` values passed to
+`HttpClient.send` and `sendAsync` when the receiver is a locally declared JDK
+`HttpClient`. This extends route-to-sink SSRF analysis beyond the existing
+Spring `RestTemplate` calls while keeping unrelated methods named `send`
+outside the sink model. Regression fixtures cover a route parameter wrapped
+through `HttpRequest.newBuilder(URI.create(...))`, a literal safe URL, and an
+unrelated `FakeClient.send` call. The Java-focused graph suite passed **207
+tests**. HttpClient fields whose declarations are outside the analyzed
+function, custom wrappers, and dynamic request-builder flows remain unresolved;
+this is additional native coverage, not a claim of complete Java SSRF coverage.
