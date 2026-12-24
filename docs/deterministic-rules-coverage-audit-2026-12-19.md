@@ -6824,3 +6824,13 @@ bless another router's routes in the same file. Path-prefixed
 `router.use('/admin', authMiddleware)` only protects matching route paths; an
 unscoped sibling stays visible. The route/webhook and OpenAPI contract suites
 passed (**52 tests**), Ruff passed, and `git diff --check` passed.
+
+### Add native Swift XML external-entity settings coverage (2026-12-25)
+
+The native XML settings scanner now parses Swift assignments and reports
+`XMLParser.shouldResolveExternalEntities = true` as CWE-611 while leaving an
+explicit `false` control quiet. Its metadata matches the existing high-
+confidence Swift rule, allowing native evidence to be primary and Semgrep to
+corroborate it through the existing deduplicator. The XML scanner and
+orchestrator suites passed (**71 tests**), Ruff passed, and `git diff --check`
+passed.

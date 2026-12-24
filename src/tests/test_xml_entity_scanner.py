@@ -34,6 +34,7 @@ def test_native_xml_entity_scanner_matches_all_supported_rule_fixtures():
         "ruby-xml-entity-expansion-enabled.rb",
         "javascript-xml-entity-expansion-enabled.js",
         "javascript-xml-entity-expansion-enabled.ts",
+        "xml-xxe/swift.swift",
     )
     for name in fixture_names:
         fixture = FIXTURES / name

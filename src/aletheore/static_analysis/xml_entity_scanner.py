@@ -10,6 +10,7 @@ import tree_sitter_java
 import tree_sitter_javascript
 import tree_sitter_php
 import tree_sitter_ruby
+import tree_sitter_swift
 import tree_sitter_typescript
 from tree_sitter import Language, Node, Parser
 
@@ -24,6 +25,7 @@ _RUBY = Language(tree_sitter_ruby.language())
 _JS = Language(tree_sitter_javascript.language())
 _TS = Language(tree_sitter_typescript.language_typescript())
 _TSX = Language(tree_sitter_typescript.language_tsx())
+_SWIFT = Language(tree_sitter_swift.language())
 _JS_EXTENSIONS = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"}
 _JAVA_FEATURES = (
     "external-general-entities",
@@ -38,7 +40,7 @@ _RUBY_OPTIONS = {"NOENT", "DTDLOAD", "DTDATTR", "DTDVALID"}
 
 
 def _finding(relative: str, line: int, language: str) -> dict:
-    high = language in {"python", "java", "php", "javascript", "typescript"}
+    high = language in {"python", "java", "php", "javascript", "typescript", "swift"}
     return {
         "tool": "aletheore_xml_entity",
         "rule_id": {
@@ -49,6 +51,7 @@ def _finding(relative: str, line: int, language: str) -> dict:
             "ruby": "ruby-xml-entity-expansion-enabled",
             "javascript": "javascript-xml-external-entities-enabled",
             "typescript": "javascript-xml-external-entities-enabled",
+            "swift": "swift-xml-external-entities-enabled",
         }[language],
         "rule_name": "XML parser enables external entity processing",
         "severity": "warning" if high else "info",
@@ -209,6 +212,21 @@ def _js_findings(source: bytes, relative: str, language: str, language_parser: L
     return findings, None
 
 
+def _swift_findings(source: bytes, relative: str) -> tuple[list[dict], str | None]:
+    tree = Parser(_SWIFT).parse(source)
+    if tree.root_node.has_error:
+        return [], "Swift source did not parse cleanly"
+    findings = []
+    for node in _walk(tree.root_node):
+        if node.type != "assignment":
+            continue
+        target = _text(source, node.child_by_field_name("target"))
+        value = _text(source, node.child_by_field_name("result")).strip()
+        if target.endswith(".shouldResolveExternalEntities") and value == "true":
+            findings.append(_finding(relative, node.start_point.row + 1, "swift"))
+    return findings, None
+
+
 def _analyze(path: Path, relative: str) -> tuple[list[dict], str | None]:
     source = read_bytes_or_none(path)
     if source is None:
@@ -228,13 +246,15 @@ def _analyze(path: Path, relative: str) -> tuple[list[dict], str | None]:
         language = "typescript" if suffix in {".ts", ".tsx", ".mts", ".cts"} else "javascript"
         language_parser = _TSX if suffix == ".tsx" else _TS if language == "typescript" else _JS
         return _js_findings(source, relative, language, language_parser)
+    if suffix == ".swift":
+        return _swift_findings(source, relative)
     return [], None
 
 
 def check_xml_entity_settings(repo_path: Path) -> dict:
     """Find explicit unsafe XML parser settings across supported ecosystems."""
     repo = Path(repo_path).resolve()
-    suffixes = _JS_EXTENSIONS | {".py", ".java", ".cs", ".php", ".rb"}
+    suffixes = _JS_EXTENSIONS | {".py", ".java", ".cs", ".php", ".rb", ".swift"}
     jobs = [(path, path.relative_to(repo).as_posix()) for path in _iter_source_files(repo)
             if path.suffix.lower() in suffixes]
     return cached_findings(
