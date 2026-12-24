@@ -139,22 +139,42 @@ def _java_functions_and_classes(repo_path: Path):
                         _text(source, superclass.named_children[-1]).rsplit(".", 1)[-1]
                         if superclass is not None and superclass.named_children else None
                     )
+                    interfaces_node = node.child_by_field_name("interfaces") or node.child_by_field_name("extends_interfaces")
+                    interfaces = []
+                    if interfaces_node is not None:
+                        for type_list in interfaces_node.named_children:
+                            for interface_type in type_list.named_children:
+                                interfaces.append(_text(source, interface_type).split("<", 1)[0].rsplit(".", 1)[-1])
                     fields: dict[str, tuple[str, bool]] = {}
+                    field_initializers: dict[str, str] = {}
                     for declaration in body.named_children:
                         if declaration.type != "field_declaration":
                             continue
                         declared_type = declaration.child_by_field_name("type")
                         type_text = _text(source, declared_type).rsplit(".", 1)[-1] if declared_type is not None else ""
-                        is_private = bool(re.search(r"\bprivate\b", _text(source, declaration).split(";", 1)[0]))
+                        declaration_text = _text(source, declaration).split(";", 1)[0]
+                        is_private = bool(re.search(r"\bprivate\b", declaration_text))
+                        is_final = bool(re.search(r"\bfinal\b", declaration_text))
                         for variable in _walk(declaration):
                             if variable.type != "variable_declarator":
                                 continue
                             field_name = variable.child_by_field_name("name")
                             if field_name is not None:
-                                fields[_text(source, field_name)] = (type_text, is_private)
+                                field_name_text = _text(source, field_name)
+                                fields[field_name_text] = (type_text, is_private)
+                                initializer = variable.child_by_field_name("value")
+                                if is_final and initializer is not None and initializer.type == "object_creation_expression":
+                                    initializer_type = initializer.child_by_field_name("type")
+                                    if initializer_type is not None:
+                                        field_initializers[field_name_text] = (
+                                            _text(source, initializer_type).split("<", 1)[0].rsplit(".", 1)[-1]
+                                        )
                     class_index.setdefault(_text(source, class_name_node), []).append({
+                        "kind": node.type,
                         "superclass": superclass_name,
+                        "interfaces": interfaces,
                         "fields": fields,
+                        "field_initializers": field_initializers,
                     })
             if node.type not in _JAVA_FUNCTIONS:
                 continue
@@ -1038,6 +1058,124 @@ def _java_edge_call(function: _Function, edge: CallEdge):
     return possible[0] if len(possible) == 1 else None
 
 
+def _java_class_implements_interface(
+    class_name: str, interface_name: str,
+    class_index: dict[str, list[dict[str, object]]], seen: set[str] | None = None,
+) -> bool:
+    if class_name == interface_name:
+        return True
+    visited = set() if seen is None else seen
+    if class_name in visited:
+        return False
+    visited.add(class_name)
+    definitions = class_index.get(class_name, [])
+    if len(definitions) != 1:
+        return False
+    definition = definitions[0]
+    parents = list(definition.get("interfaces", []))
+    superclass = definition.get("superclass")
+    if isinstance(superclass, str):
+        parents.append(superclass)
+    return any(
+        isinstance(parent, str)
+        and _java_class_implements_interface(parent, interface_name, class_index, visited)
+        for parent in parents
+    )
+
+
+def _java_resolve_unique_interface_implementation(
+    edge: CallEdge,
+    unique: dict[tuple[str, str], _Function],
+    class_index: dict[str, list[dict[str, object]]],
+) -> CallEdge:
+    declaration = unique.get((edge.callee_file, edge.callee))
+    if declaration is None or declaration.node.child_by_field_name("body") is not None:
+        return edge
+    interface_name = edge.callee.rsplit(".", 1)[0].rsplit(".", 1)[-1]
+    definitions = class_index.get(interface_name, [])
+    if len(definitions) != 1 or definitions[0].get("kind") != "interface_declaration":
+        return edge
+    method_name = edge.callee.rsplit(".", 1)[-1]
+    caller = unique.get((edge.caller_file, edge.caller))
+    call = _java_edge_call(caller, edge) if caller is not None else None
+    receiver = call.child_by_field_name("object") if call is not None else None
+    if caller is None or receiver is None or receiver.type not in {"identifier", "field_access"}:
+        return edge
+    receiver_name = _text(caller.source, receiver).rsplit(".", 1)[-1]
+
+    local_bindings = []
+    for assignment in caller.assignments:
+        if assignment.type != "local_variable_declaration" or assignment.start_byte >= call.start_byte:
+            continue
+        scope = assignment.parent
+        while scope is not None and scope.type not in {
+            "block", "constructor_body", "switch_block", "for_statement",
+            "enhanced_for_statement", "lambda_expression",
+        }:
+            scope = scope.parent
+        if scope is None or not scope.start_byte <= call.start_byte < scope.end_byte:
+            continue
+        for variable in _walk(assignment):
+            if variable.type != "variable_declarator":
+                continue
+            name = variable.child_by_field_name("name")
+            if name is None or _text(caller.source, name) != receiver_name:
+                continue
+            initializer = variable.child_by_field_name("value")
+            if initializer is not None and initializer.type == "object_creation_expression":
+                initializer_type = initializer.child_by_field_name("type")
+                is_final = re.search(
+                    r"\bfinal\b", _text(caller.source, assignment).split(";", 1)[0],
+                ) is not None
+                if initializer_type is not None and is_final:
+                    local_bindings.append((assignment.start_byte, _text(caller.source, initializer_type).rsplit(".", 1)[-1]))
+                else:
+                    local_bindings.append((assignment.start_byte, None))
+            else:
+                local_bindings.append((assignment.start_byte, None))
+    if local_bindings:
+        bound_type = max(local_bindings, key=lambda item: item[0])[1]
+    else:
+        owner_name = caller.name.rsplit(".", 1)[0].rsplit(".", 1)[-1]
+        owner_definitions = class_index.get(owner_name, [])
+        if len(owner_definitions) != 1:
+            return edge
+        initializers = owner_definitions[0].get("field_initializers", {})
+        bound_type = initializers.get(receiver_name) if isinstance(initializers, dict) else None
+    if not isinstance(bound_type, str):
+        return edge
+
+    def parameter_shape(function: _Function) -> tuple[str, ...]:
+        return tuple(
+            re.sub(r"\s+", "", item or "").replace("...", "[]").rsplit(".", 1)[-1]
+            for item in _java_parameter_types(function.node, function.source)
+        )
+
+    wanted_parameters = parameter_shape(declaration)
+    implementations = []
+    for candidate in unique.values():
+        owner, separator, candidate_method = candidate.name.rpartition(".")
+        if not separator or candidate_method != method_name:
+            continue
+        if candidate.node.child_by_field_name("body") is None:
+            continue
+        owner_name = owner.rsplit(".", 1)[-1]
+        if owner_name != bound_type:
+            continue
+        if not _java_class_implements_interface(owner_name, interface_name, class_index):
+            continue
+        if parameter_shape(candidate) == wanted_parameters:
+            implementations.append(candidate)
+    if len(implementations) != 1:
+        return edge
+    implementation = implementations[0]
+    return CallEdge(
+        edge.caller_file, edge.caller, edge.line,
+        implementation.path, implementation.name, edge.confidence,
+        implementation.line, edge.col,
+    )
+
+
 def _java_ssrf_sink(
     function: _Function, call, tainted: set[str],
     class_index: dict[str, list[dict[str, object]]] | None = None,
@@ -1720,6 +1858,10 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
         return [], [{"reason": f"Java graph-taint pass exceeded its {_MAX_CALL_EDGES}-edge limit"}]
     functions, skipped, class_index = _java_functions_and_classes(repo_path)
     unique = {key: values[0] for key, values in functions.items() if len(values) == 1}
+    edges = [
+        _java_resolve_unique_interface_implementation(edge, unique, class_index)
+        for edge in edges
+    ]
     outgoing: dict[tuple[str, str], list[CallEdge]] = {}
     for edge in edges:
         outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)

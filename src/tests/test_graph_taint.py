@@ -3638,6 +3638,114 @@ def test_java_graph_keeps_var_fake_httpclients_factory_quiet(tmp_path):
     assert not any(item["cwe"] == ["CWE-918"] for item in findings)
 
 
+def test_java_graph_follows_unique_interface_httpclient_implementation(tmp_path):
+    (tmp_path / "Outbound.java").write_text(
+        "interface Outbound { void fetch(org.apache.http.client.methods.HttpGet request); }\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "Impl.java").write_text(
+        "class Impl implements Outbound { "
+        "org.apache.http.impl.client.CloseableHttpClient client = "
+        "org.apache.http.impl.client.HttpClients.createDefault(); "
+        "public void fetch(org.apache.http.client.methods.HttpGet request) throws Exception { client.execute(request); } }\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "Handler.java").write_text(
+        "class Handler { final Outbound outbound = new Impl(); void handle(String url) throws Exception { "
+        "org.apache.http.client.methods.HttpGet request = new org.apache.http.client.methods.HttpGet(url); "
+        "outbound.fetch(request); } }\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Handler.java", "handler": "Handler.handle", "path": "/proxy/{url}"}],
+    )
+
+    assert skipped == []
+    finding, = [item for item in findings if item["cwe"] == ["CWE-918"]]
+    assert finding["rule_id"] == "java-graph-cross-file-ssrf"
+
+
+def test_java_interface_ssrf_flow_maps_to_cli_dataflow_category(tmp_path):
+    (tmp_path / "Outbound.java").write_text(
+        "interface Outbound { void fetch(org.apache.http.client.methods.HttpGet request); }\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "Impl.java").write_text(
+        "class Impl implements Outbound { "
+        "org.apache.http.impl.client.CloseableHttpClient client = "
+        "org.apache.http.impl.client.HttpClients.createDefault(); "
+        "public void fetch(org.apache.http.client.methods.HttpGet request) throws Exception { client.execute(request); } }\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "Handler.java").write_text(
+        "class Handler { final Outbound outbound = new Impl(); void handle(String url) throws Exception { "
+        "org.apache.http.client.methods.HttpGet request = new org.apache.http.client.methods.HttpGet(url); "
+        "outbound.fetch(request); } }\n",
+        encoding="utf-8",
+    )
+    modules, _module_graph, _warnings = build_module_graph(tmp_path)
+    endpoints = [{"file": "Handler.java", "handler": "Handler.handle", "method": "GET", "path": "/proxy/{url}", "unresolved": False}]
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, endpoints, tmp_path, build_call_graph(tmp_path, ["java"]),
+    )
+
+    finding, = [item for item in evidence["findings"] if item["rule_id"] == "java-graph-cross-file-ssrf"]
+    assert finding["category"] == "security"
+    path, = [item for item in evidence["dataflow_paths"] if item["rule_id"] == finding["rule_id"]]
+    assert path["category"] == "request-input-to-ssrf"
+    assert path["sink"] == {"file": "Impl.java", "line": 1}
+
+
+def test_java_graph_keeps_ambiguous_interface_httpclient_implementations_unresolved(tmp_path):
+    (tmp_path / "Proxy.java").write_text(
+        "interface Outbound { void fetch(org.apache.http.client.methods.HttpGet request); } "
+        "class Impl implements Outbound { "
+        "org.apache.http.impl.client.CloseableHttpClient client = "
+        "org.apache.http.impl.client.HttpClients.createDefault(); "
+        "public void fetch(org.apache.http.client.methods.HttpGet request) throws Exception { client.execute(request); } } "
+        "class FakeImpl implements Outbound { public void fetch(org.apache.http.client.methods.HttpGet request) {} } "
+        "class Handler { Outbound outbound; void handle(String url) throws Exception { "
+        "org.apache.http.client.methods.HttpGet request = new org.apache.http.client.methods.HttpGet(url); "
+        "outbound.fetch(request); } }\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Proxy.java", "handler": "Handler.handle", "path": "/proxy/{url}"}],
+    )
+
+    assert skipped == []
+    assert not any(item["cwe"] == ["CWE-918"] for item in findings)
+
+
+def test_java_graph_does_not_reuse_interface_field_binding_after_local_shadow(tmp_path):
+    (tmp_path / "Proxy.java").write_text(
+        "interface Outbound { void fetch(org.apache.http.client.methods.HttpGet request); } "
+        "class Impl implements Outbound { "
+        "org.apache.http.impl.client.CloseableHttpClient client = "
+        "org.apache.http.impl.client.HttpClients.createDefault(); "
+        "public void fetch(org.apache.http.client.methods.HttpGet request) throws Exception { client.execute(request); } } "
+        "class Handler { final Outbound outbound = new Impl(); "
+        "void handle(String url) throws Exception { Outbound outbound = lookup(); "
+        "org.apache.http.client.methods.HttpGet request = new org.apache.http.client.methods.HttpGet(url); "
+        "outbound.fetch(request); } }\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Proxy.java", "handler": "Handler.handle", "path": "/proxy/{url}"}],
+    )
+
+    assert skipped == []
+    assert not any(item["cwe"] == ["CWE-918"] for item in findings)
+
+
 @pytest.mark.parametrize("dispatch", ["execute", "enqueue"])
 def test_java_graph_taint_follows_route_url_through_okhttp_new_call(tmp_path, dispatch):
     dispatch_call = (
