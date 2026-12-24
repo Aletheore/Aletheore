@@ -3422,6 +3422,28 @@ def test_java_graph_taint_follows_route_url_through_jdk_httpclient_request(tmp_p
     assert finding["path"] == "Proxy.java"
 
 
+def test_java_graph_taint_follows_route_url_through_injected_jdk_httpclient_field(tmp_path):
+    (tmp_path / "Proxy.java").write_text(
+        "class Proxy { private final java.net.http.HttpClient client = "
+        "java.net.http.HttpClient.newHttpClient(); "
+        "String handler(String url) throws Exception { "
+        "java.net.http.HttpRequest request = java.net.http.HttpRequest.newBuilder("
+        "java.net.URI.create(url)).build(); "
+        "return client.send(request, java.net.http.HttpResponse.BodyHandlers.ofString()).body(); } }\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Proxy.java", "handler": "Proxy.handler", "path": "/proxy/{url}"}],
+    )
+
+    assert skipped == []
+    finding, = [item for item in findings if item["cwe"] == ["CWE-918"]]
+    assert finding["rule_id"] == "java-graph-route-ssrf"
+    assert finding["path"] == "Proxy.java"
+
+
 def test_java_graph_keeps_fixed_jdk_httpclient_url_and_other_send_methods_quiet(tmp_path):
     (tmp_path / "Proxy.java").write_text(
         "class Proxy { String safe(String value) throws Exception { "

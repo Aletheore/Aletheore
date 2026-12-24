@@ -949,25 +949,8 @@ def _java_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
             return False
         # HttpClient.send(HttpRequest, ...) is the network sink; do not treat
         # arbitrary application methods named send as outbound HTTP. Restrict
-        # this adapter to a local whose declaration has the JDK HttpClient type.
-        is_http_client = False
-        for declaration in function.assignments:
-            if declaration.type != "local_variable_declaration":
-                continue
-            declared_type = declaration.child_by_field_name("type")
-            if declared_type is None or _text(function.source, declared_type).rsplit(".", 1)[-1] != "HttpClient":
-                continue
-            for variable in _walk(declaration):
-                if (
-                    variable.type == "variable_declarator"
-                    and (variable_name := variable.child_by_field_name("name")) is not None
-                    and _text(function.source, variable_name) == receiver_name
-                ):
-                    is_http_client = True
-                    break
-            if is_http_client:
-                break
-        if not is_http_client:
+        # this adapter to locals or enclosing-class fields declared HttpClient.
+        if not _java_is_http_client_receiver(function, receiver_name):
             return False
     elif name not in {"getforobject", "getforentity", "exchange", "uri"}:
         return False
@@ -978,6 +961,36 @@ def _java_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
     return not _java_is_sanitized(url, function.source) and (
         _java_is_source(url, function.source) or _contains_identifier(url, function.source, tainted)
     )
+
+
+def _java_is_http_client_receiver(function: _Function, receiver_name: str) -> bool:
+    def declaration_has_receiver(declaration) -> bool:
+        declared_type = declaration.child_by_field_name("type")
+        if declared_type is None or _text(function.source, declared_type).rsplit(".", 1)[-1] != "HttpClient":
+            return False
+        return any(
+            variable.type == "variable_declarator"
+            and (name := variable.child_by_field_name("name")) is not None
+            and _text(function.source, name) == receiver_name
+            for variable in _walk(declaration)
+        )
+
+    if any(
+        declaration.type == "local_variable_declaration" and declaration_has_receiver(declaration)
+        for declaration in function.assignments
+    ):
+        return True
+
+    parent = function.node.parent
+    while parent is not None:
+        if parent.type in {"class_declaration", "interface_declaration", "enum_declaration", "record_declaration"}:
+            body = parent.child_by_field_name("body")
+            return body is not None and any(
+                declaration.type == "field_declaration" and declaration_has_receiver(declaration)
+                for declaration in body.named_children
+            )
+        parent = parent.parent
+    return False
 
 
 def _java_command_sink(function: _Function, call, tainted: set[str]) -> bool:
