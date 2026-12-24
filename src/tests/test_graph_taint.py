@@ -9198,6 +9198,30 @@ def test_c_cpp_graph_sql_taint_flows_through_query_string_builder(tmp_path, suff
     assert sql_findings[0]["cwe"] == ["CWE-89"]
 
 
+@pytest.mark.parametrize("sink_call", [
+    "sqlite3_prepare16_v2(db, sql, -1, &stmt, nullptr)",
+    "sqlite3_prepare16_v3(db, sql, -1, 0, &stmt, nullptr)",
+    "mysql_stmt_prepare(stmt, sql, strlen(sql))",
+    'PQprepare(connection, "lookup", sql, 0, nullptr)',
+    "SQLExecDirectW(statement, sql, SQL_NTS)",
+    "SQLPrepareW(statement, sql, SQL_NTS)",
+])
+def test_c_cpp_graph_tracks_tainted_sql_into_wide_and_prepared_api_sinks(tmp_path, sink_call):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <stdlib.h>\nvoid run_query(const char *); '
+        'int main(void) { run_query(getenv("QUERY")); return 0; }\n',
+        f"void run_query(const char *sql) {{ {sink_call}; }}\n",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    sql_findings = [finding for finding in findings if finding["rule_id"] == "c-cpp-graph-cross-file-sql-injection"]
+    assert len(sql_findings) == 1
+    assert sql_findings[0]["cwe"] == ["CWE-89"]
+    assert skipped == []
+
+
 def test_c_cpp_graph_sql_builder_overwrite_stops_taint(tmp_path):
     repo = _c_repo(
         tmp_path, ".c",

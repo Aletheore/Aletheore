@@ -47,8 +47,12 @@ _SHELL_SINKS = {"system", "popen"}
 _PATH_SINKS = {"fopen", "freopen", "open", "openat", "creat", "remove", "unlink", "rename", "stat", "lstat", "access", "opendir"}
 _SQL_SINK_ARGUMENTS = {
     "sqlite3_exec": 1, "sqlite3_prepare": 1, "sqlite3_prepare_v2": 1,
-    "sqlite3_prepare_v3": 1, "mysql_query": 1, "mysql_real_query": 1,
-    "PQexec": 1, "PQexecParams": 1, "SQLExecDirect": 1,
+    "sqlite3_prepare_v3": 1, "sqlite3_prepare16": 1,
+    "sqlite3_prepare16_v2": 1, "sqlite3_prepare16_v3": 1,
+    "mysql_query": 1, "mysql_real_query": 1, "mysql_stmt_prepare": 1,
+    "PQexec": 1, "PQexecParams": 1, "PQprepare": 2,
+    "SQLExecDirect": 1, "SQLExecDirectA": 1, "SQLExecDirectW": 1,
+    "SQLPrepare": 1, "SQLPrepareA": 1, "SQLPrepareW": 1,
 }
 _XML_ENTITY_OPTIONS = {"XML_PARSE_NOENT", "XML_PARSE_DTDLOAD", "XML_PARSE_DTDATTR", "XML_PARSE_DTDVALID"}
 _SQL_STRING_BUILDERS = {"sprintf", "snprintf", "vsprintf", "vsnprintf", "strcat", "strncat"}

@@ -6263,3 +6263,14 @@ is reported, while a constant allocation stays quiet. This is a review
 candidate rather than an overflow proof: no range or guard-dominance claim is
 made. The rule currently covers local flows to these two allocators, not
 interprocedural allocation sizes or other allocation APIs.
+
+### C/C++ SQL sink coverage additions (2026-12-24)
+
+Expanded the native SQL-text sink map for SQLite's UTF-16 prepare APIs,
+MySQL's `mysql_stmt_prepare`, PostgreSQL's `PQprepare`, and ODBC's wide and
+explicitly encoded `SQLExecDirect` / `SQLPrepare` variants. Query-string
+arguments are tracked at their API-specific positions so tainted SQL reaches a
+CWE-89 finding. Six cross-file taint regressions cover these APIs. Existing
+tests still verify that a fixed SQLite prepared query with an untrusted bound
+value remains quiet. The full graph suite passes **785 tests**, and Ruff plus
+`git diff --check` pass. No held-out SQL precision number is claimed.
