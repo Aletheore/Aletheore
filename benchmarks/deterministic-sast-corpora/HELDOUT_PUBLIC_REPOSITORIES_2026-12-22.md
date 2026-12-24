@@ -222,3 +222,22 @@ case-level cohort now has 86.8% precision and 36.5% recall for CWE-78. This is
 a targeted replay against previously saved results and benchmark labels, not
 a fresh scan or an independent precision estimate. Seven safe command hits
 remain unproven by the local filter.
+
+### Follow-up — GitHub Actions immutable-reference sample (2026-12-24)
+
+Reviewed a deterministic 50-hit sample of the held-out cohort's
+`github-actions-unpinned` population. The sample key is SHA-256 over the rule
+ID, repository, path, and line, each NUL-separated; sorting the keys and
+taking the first 50 selects the records. All 50 are GitHub workflow `uses:`
+references without a 40-character commit SHA, across nine repositories and
+26 distinct refs. All 50 therefore match the rule's exact immutable-reference
+policy. These are confirmed policy violations, not evidence that an action
+was compromised or that a workflow was exploited. Per-hit revisions, paths,
+lines, refs, dispositions, and notes are recorded in
+[`reviews/github-actions-unpinned-2026-12-22.csv`](reviews/github-actions-unpinned-2026-12-22.csv).
+This cohort is now consumed for this rule's future blind evaluation. The rule
+already has HIGH confidence; the sample validates its match semantics and
+does not justify a severity change. The marked-line deterministic rule fixture
+gate passed against the existing unpinned-reference and full-SHA controls
+(`1 passed, 12 deselected`). The rule message and fix text now say "GitHub
+Action" because the same policy also covers first-party `actions/*` refs.
