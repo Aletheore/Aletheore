@@ -6498,3 +6498,5 @@ same-path candidate.
   unresolved isolated timeouts remain reportable. The real isolated check
   confirmed that Semgrep's fixpoint error must stay visible when the rule
   itself still cannot complete.
+- After these changes, `src/tests/test_semgrep_scanner.py` passed all **80
+  tests in 45.18 seconds**; Ruff and `git diff --check` passed.
