@@ -6355,7 +6355,7 @@ quantifiers and overlapping alternatives are reported as LOW-confidence INFO
 hints; a linear pattern stays quiet. CLI dataflow uses
 `request-input-to-redos`. Regressions cover a direct positive, a precompiled
 pattern, a safe linear control, and CLI mapping. The full graph suite passes
-**830 tests**; Ruff and `git diff --check` pass.
+**838 tests**; Ruff and `git diff --check` pass.
 
 The shared regex shape classifier now treats only unbounded `{n,}` quantifiers
 as nested repetition. Bounded `{n}` and `{n,m}` groups do not trigger the
@@ -6366,4 +6366,6 @@ literal positive timeout of at most one second. That bounded call remains
 quiet; a longer timeout still produces the LOW-confidence shape hint. Direct
 and precompiled calls are covered. The classifier ignores regex operators and
 alternation characters inside character classes and respects escaped tokens;
-`([+])+` and `([a|aa])+` remain safe controls.
+`([+])+` and `([a|aa])+` remain safe controls. It also requires the repeated
+group's outer quantifier to be unbounded, keeping `(a+){1,5}` and
+`(a|aa){1,5}` quiet while `(a+){1,}` remains a candidate.

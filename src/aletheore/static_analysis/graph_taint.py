@@ -936,6 +936,16 @@ def _redos_has_unbounded_quantifier(pattern: str) -> bool:
     return False
 
 
+def _redos_group_is_unbounded(pattern: str) -> bool:
+    suffix = pattern.lstrip()
+    if suffix.startswith(("+", "*")):
+        return True
+    if not suffix.startswith("{"):
+        return False
+    closing = suffix.find("}")
+    return closing != -1 and bool(re.fullmatch(r"\{\d+,\}", suffix[:closing + 1]))
+
+
 def _redos_pattern_is_dangerous(pattern: str) -> bool:
     pairs: list[tuple[int, int]] = []
     stack: list[int] = []
@@ -958,7 +968,7 @@ def _redos_pattern_is_dangerous(pattern: str) -> bool:
             pairs.append((stack.pop(), index))
     for start, end in pairs:
         suffix = pattern[end + 1:].lstrip()
-        if not suffix or suffix[0] not in "+*{":
+        if not _redos_group_is_unbounded(suffix):
             continue
         inner = pattern[start + 1:end]
         if _redos_has_unbounded_quantifier(inner):
