@@ -14,3 +14,8 @@ def read_regular_file(path):
     candidate = Path(path)
     if candidate.is_file():  # ruleid: python-toctou-path-hint
         return candidate.open().read()
+
+def read_path_with_builtin_open(path):
+    candidate = Path(path)
+    if candidate.exists():  # ruleid: python-toctou-path-hint
+        return open(candidate).read()
