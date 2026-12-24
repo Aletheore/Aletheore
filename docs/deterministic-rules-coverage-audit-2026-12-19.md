@@ -6285,3 +6285,14 @@ regressions verify structured request data reaches these sinks while existing
 tests continue to keep scalar request values out of structure-taint findings.
 The full graph suite passes **793 tests**, and Ruff plus `git diff --check`
 pass. No held-out NoSQL precision number is claimed.
+
+### Additional JavaScript MongoDB operations (2026-12-24)
+
+Extended the native structured-query sink model to MongoDB update, replace,
+delete, find-and-modify, count, distinct, and bulk-write methods. The model
+uses the second positional argument for `distinct` filters and the first
+argument for the remaining query or operation documents. Eight regressions
+exercise route-to-helper flows from request JSON; scalar-query controls remain
+in place. The full graph suite passes **793 tests**, and Ruff plus
+`git diff --check` pass. These are same-repository regressions, not held-out
+NoSQL precision evidence.
