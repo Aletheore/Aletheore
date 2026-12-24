@@ -71,53 +71,76 @@ def _source_policies(source: str) -> list[tuple[int, str]]:
 
 
 def _weak_directives(policy: str, *, allow_frame_ancestors: bool = True) -> list[str]:
-    """Return script or framing directives whose sources are broadly unsafe."""
-    directives: dict[str, list[str]] = {}
-    for raw in policy.split(";"):
-        parts = raw.strip().split()
-        if parts:
-            # CSP ignores later occurrences of the same directive.
-            directives.setdefault(parts[0].casefold(), [item.casefold() for item in parts[1:]])
+    """Return script or framing directives that remain weak across enforced policies.
 
-    checked: list[tuple[str, list[str]]] = []
+    A comma in a CSP header separates policies. Browsers enforce every policy,
+    so the effective source set is their intersection. Treating the comma as a
+    source-list character both misses weak policies and reports broad sources
+    that another policy has constrained.
+    """
+    policies: list[dict[str, list[str]]] = []
+    for raw_policy in policy.split(","):
+        directives: dict[str, list[str]] = {}
+        for raw in raw_policy.split(";"):
+            parts = raw.strip().split()
+            if parts:
+                # CSP ignores later occurrences of the same directive.
+                directives.setdefault(parts[0].casefold(), [item.casefold() for item in parts[1:]])
+        policies.append(directives)
+
+    def effective_sources(directive: str) -> list[list[str]]:
+        result = []
+        for directives in policies:
+            sources = directives.get(directive)
+            if sources is None and directive in {"script-src", "script-src-elem", "script-src-attr"}:
+                fallback = "script-src" if directive != "script-src" else "default-src"
+                sources = directives.get(fallback)
+                if sources is None and fallback != "default-src":
+                    sources = directives.get("default-src")
+            if sources is not None:
+                result.append(sources)
+        return result
+
+    checks: list[tuple[str, str]] = []
     for name in ("script-src", "script-src-elem", "script-src-attr"):
-        if name in directives:
-            checked.append((name, directives[name]))
-    # default-src remains the fallback for script-src (including eval) and
-    # script-src-attr when only script-src-elem is present. The latter only
-    # replaces the policy for <script> elements.
-    if "script-src" not in directives and "default-src" in directives:
-        checked.append(("default-src", directives["default-src"]))
-    # Browsers ignore frame-ancestors in a policy declared by an HTML meta
-    # element. Do not report that ineffective directive as an active weak
-    # framing policy.
-    if allow_frame_ancestors and "frame-ancestors" in directives:
-        checked.append(("frame-ancestors", directives["frame-ancestors"]))
+        if any(name in directives for directives in policies):
+            checks.append((name, name))
+    if (any("default-src" in directives for directives in policies)
+            and not any("script-src" in directives for directives in policies)):
+        checks.append(("default-src", "script-src"))
+    if allow_frame_ancestors and any("frame-ancestors" in directives for directives in policies):
+        checks.append(("frame-ancestors", "frame-ancestors"))
 
     weak: list[str] = []
-    for name, sources in checked:
-        broad_sources = {"*", "http:", "https:"}
-        if name == "script-src-elem" or name == "script-src" and "script-src-elem" not in directives:
-            broad_sources.add("data:")
-        elif name == "default-src" and "script-src-elem" not in directives:
-            # A specific element directive blocks the default fallback for
-            # script elements, where data: would otherwise enable script URLs.
-            broad_sources.add("data:")
-        broad_source = any(source in broad_sources for source in sources)
-        eval_enabled = "'unsafe-eval'" in sources
-        inline_enabled = "'unsafe-inline'" in sources
-        if name == "script-src-attr":
-            # Nonces and hashes do not authorize inline event-handler
-            # attributes, so they cannot make unsafe-inline harmless here.
+    for name, effective_name in checks:
+        source_lists = effective_sources(effective_name)
+        if not source_lists:
+            continue
+        # The wildcard source permits HTTP(S); scheme sources are broad only
+        # when every policy that constrains this directive still permits them.
+        broad_source = any(
+            all(candidate in sources or "*" in sources for sources in source_lists)
+            for candidate in ("http:", "https:")
+        )
+        has_element_policy = any("script-src-elem" in directives for directives in policies)
+        if (effective_name == "script-src-elem"
+                or effective_name == "script-src" and not has_element_policy
+                or effective_name == "default-src" and not has_element_policy):
+            broad_source = broad_source or all("data:" in sources for sources in source_lists)
+        eval_enabled = all("'unsafe-eval'" in sources for sources in source_lists)
+        inline_enabled = all("'unsafe-inline'" in sources for sources in source_lists)
+        if effective_name == "script-src-attr":
+            # Nonces and hashes do not authorize inline event-handler attributes.
             nonce_or_hash = False
         else:
             nonce_or_hash = any(
                 source.startswith(_HASH_SOURCES)
                 or source.startswith("'nonce-") and any(marker in source for marker in ("${", "{{", "<%", "#{"))
-                for source in sources
+                for sources in source_lists for source in sources
             )
         if broad_source or eval_enabled or inline_enabled and not nonce_or_hash:
-            weak.append(name)
+            if name not in weak:
+                weak.append(name)
     return weak
 
 

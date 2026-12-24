@@ -120,6 +120,19 @@ def test_csp_parser_respects_script_fallback_and_nonce_hash_exceptions():
     assert _weak_directives("frame-ancestors https:") == ["frame-ancestors"]
 
 
+def test_csp_parser_intersects_comma_separated_enforced_policies():
+    assert _weak_directives("script-src https:, script-src 'self'") == []
+    assert _weak_directives("script-src 'unsafe-inline', script-src 'self'") == []
+    assert _weak_directives("default-src https:, default-src 'none'") == []
+    assert _weak_directives("script-src https:, script-src https:") == ["script-src"]
+    assert _weak_directives("script-src 'unsafe-eval', script-src 'unsafe-eval'") == ["script-src"]
+
+
+def test_csp_parser_intersects_header_fallback_policies():
+    assert _weak_directives("script-src https:, default-src 'self'") == []
+    assert _weak_directives("default-src https:, script-src-elem 'self'") == ["default-src"]
+
+
 def test_native_csp_finding_is_used_as_semgrep_corroboration():
     native = {
         "tool": "aletheore_csp_policy",

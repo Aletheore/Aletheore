@@ -6844,3 +6844,13 @@ and default directives only; the native CSP parser remains responsible for
 effective framing directives in response headers. The full deterministic
 Semgrep fixture/catalog suite passed (**13 tests**), the native CSP scanner
 suite passed (**7 tests**), Ruff passed, and `git diff --check` passed.
+
+### Intersect comma-separated CSP policies (2026-12-25)
+
+The native CSP scanner now treats comma-separated policies as separately
+enforced policies and checks their effective source intersection. A broad
+`https:` or `unsafe-inline` allowance is quiet when another enforced policy
+restricts the same script directive; repeated broad policies still report.
+Script fallback directives are included in the intersection. The CSP scanner
+suite passed (**9 tests**), the full deterministic Semgrep fixture/catalog
+suite passed (**13 tests**), Ruff passed, and `git diff --check` passed.
