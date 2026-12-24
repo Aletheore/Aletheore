@@ -2058,9 +2058,12 @@ precision claim for other languages and datasets.
 A follow-up on the current PR branch replayed the three Java CWE-89 cases that
 the native graph previously missed. All three now produce graph findings after
 adding Spring `JdbcTemplate.queryForRowSet` to the native SQL sink model. The
-focused replay selected six `doGet`/`doPost` servlet routes and reported zero
-skips. This verifies those three regressions; it is not a fresh full 504-case
-score.
+same sink inventory now includes the legacy `queryForLong` and `queryForInt`
+methods already covered by the Semgrep rule. The focused replay selected six
+`doGet`/`doPost` servlet routes and reported zero skips. This verifies those
+three regressions; it is not a fresh full 504-case score. A graph fixture also
+checks that concatenated SQL reaches all three methods and that parameterized
+calls stay quiet.
 
 The current integrated `check_semgrep` wrapper was then run against that
 checkout with the pinned Semgrep environment. It returned `checked=True` with

@@ -2518,9 +2518,13 @@ def test_java_graph_taint_detects_spring_query_for_row_set_and_ignores_bound_sql
         'class Controller { void handler(javax.servlet.http.HttpServletRequest request, '
         'org.springframework.jdbc.core.JdbcTemplate jdbc) { '
         'String value = request.getParameter("name"); '
-        'String sql = "SELECT * FROM users WHERE name = " + value; '
-        'jdbc.queryForRowSet(sql); '
-        'jdbc.queryForRowSet("SELECT * FROM users WHERE name = ?", value); } }\n',
+        'String sql = "SELECT * FROM users WHERE name = " + value;\n'
+        'jdbc.queryForRowSet(sql);\n'
+        'jdbc.queryForRowSet("SELECT * FROM users WHERE name = ?", value);\n'
+        'jdbc.queryForLong(sql);\n'
+        'jdbc.queryForLong("SELECT count(*) FROM users WHERE name = ?", value);\n'
+        'jdbc.queryForInt(sql);\n'
+        'jdbc.queryForInt("SELECT count(*) FROM users WHERE name = ?", value); } }\n',
         encoding="utf-8",
     )
     endpoints = [{"file": "Controller.java", "handler": "Controller.handler", "path": "/users"}]
@@ -2531,8 +2535,8 @@ def test_java_graph_taint_detects_spring_query_for_row_set_and_ignores_bound_sql
 
     assert skipped == []
     sql_findings = [item for item in findings if item["rule_id"] == "java-graph-route-sql-injection"]
-    assert len(sql_findings) == 1
-    assert sql_findings[0]["cwe"] == ["CWE-89"]
+    assert len(sql_findings) == 3
+    assert all(item["cwe"] == ["CWE-89"] for item in sql_findings)
 
 
 def test_java_graph_taint_preserves_request_value_across_null_fallback(tmp_path):
