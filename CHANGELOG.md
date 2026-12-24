@@ -5,6 +5,8 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Fixed: a scan of a C# repository with long method chains (about 20 or more linked calls, common in database queries and mapping setup) no longer hangs while building the call graph. The edges found are the same.
+
 ## 0.19.1 - 2026-12-24
 
 - Changed: `aletheore path --max-hops` and `aletheore neighbors --depth` now reject values below 1 with a usage error.
