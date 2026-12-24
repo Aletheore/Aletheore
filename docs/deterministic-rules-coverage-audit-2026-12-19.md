@@ -5938,13 +5938,15 @@ combined graph, orchestration, and native scanner suites passed **939 tests**.
 
 The Java graph now recognizes request-tainted `HttpRequest` values passed to
 `HttpClient.send` and `sendAsync` when the receiver is declared as a JDK
-`HttpClient` local or enclosing-class field. This extends route-to-sink SSRF analysis beyond the existing
-Spring `RestTemplate` calls while keeping unrelated methods named `send`
-outside the sink model. Regression fixtures cover a route parameter wrapped
+`HttpClient` local or enclosing-class field. Local `var` receivers are also
+recognized when initialized by `HttpClient.newHttpClient()` or
+`HttpClient.newBuilder().build()`. This extends route-to-sink SSRF analysis
+beyond the existing Spring `RestTemplate` calls while keeping unrelated
+methods named `send` outside the sink model. Regression fixtures cover a route parameter wrapped
 through `HttpRequest.newBuilder(URI.create(...))` for both local and injected
 clients, a literal safe URL, an unrelated `FakeClient.send`, and a same-named
 non-HTTP local shadowing a class field, including a local whose lexical block
-ends before a later field call. The Java-focused graph suite passed **210
+ends before a later field call. The Java-focused graph suite passed **212
 tests**. Inherited client fields, interface-typed wrapper aliases, and dynamic
 request-builder flows remain unresolved; this is additional native coverage,
 not a claim of complete Java SSRF coverage.

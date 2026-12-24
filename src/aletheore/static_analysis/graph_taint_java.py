@@ -966,17 +966,37 @@ def _java_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
 def _java_is_http_client_receiver(function: _Function, receiver_name: str, call) -> bool:
     def declaration_binding(declaration) -> tuple[bool, bool]:
         declared_type = declaration.child_by_field_name("type")
-        is_http_client = (
+        declared_http_client = (
             declared_type is not None
             and _text(function.source, declared_type).rsplit(".", 1)[-1] == "HttpClient"
         )
-        has_receiver = any(
-            variable.type == "variable_declarator"
-            and (name := variable.child_by_field_name("name")) is not None
-            and _text(function.source, name) == receiver_name
-            for variable in _walk(declaration)
-        )
-        return has_receiver, is_http_client
+        inferred_http_client = False
+        has_receiver = False
+        for variable in _walk(declaration):
+            if variable.type != "variable_declarator":
+                continue
+            name = variable.child_by_field_name("name")
+            if name is None or _text(function.source, name) != receiver_name:
+                continue
+            has_receiver = True
+            if declared_http_client:
+                inferred_http_client = True
+                continue
+            if declared_type is None or _text(function.source, declared_type) != "var":
+                continue
+            initializer = variable.child_by_field_name("value")
+            if initializer is None or initializer.type != "method_invocation":
+                continue
+            factory_name = _java_call_name(initializer, function.source)
+            factory_receiver = initializer.child_by_field_name("object")
+            if factory_name == "newHttpClient" and _text(function.source, factory_receiver).rsplit(".", 1)[-1] == "HttpClient":
+                inferred_http_client = True
+            elif factory_name == "build" and factory_receiver is not None and factory_receiver.type == "method_invocation":
+                builder_name = _java_call_name(factory_receiver, function.source)
+                builder_type = factory_receiver.child_by_field_name("object")
+                if builder_name == "newBuilder" and _text(function.source, builder_type).rsplit(".", 1)[-1] == "HttpClient":
+                    inferred_http_client = True
+        return has_receiver, inferred_http_client
 
     for declaration in function.assignments:
         if declaration.type != "local_variable_declaration" or declaration.start_byte >= call.start_byte:
