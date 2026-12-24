@@ -7107,3 +7107,13 @@ expression. A custom `FakePath::filename()` identity method retains the
 path-traversal finding, while the standard filesystem control remains quiet.
 The full graph-taint and orchestrator suites passed (**972 tests**), Ruff
 passed, and `git diff --check` passed.
+
+### Recognize JavaScript path sanitizer import forms (2026-12-25)
+
+The JavaScript path provenance check now recognizes CommonJS namespace
+imports, ES-module namespace and default imports, and named `basename`
+imports with aliases from `path` or `node:path`. Reassigned bindings are not
+trusted. Positive controls cover the supported forms, and the project-local
+identity helper remains a path-traversal finding. The full graph-taint and
+orchestrator suites passed (**975 tests**), Ruff passed, and
+`git diff --check` passed.

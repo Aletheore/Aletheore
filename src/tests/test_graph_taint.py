@@ -1877,6 +1877,31 @@ def test_javascript_graph_taint_keeps_basename_control_quiet(tmp_path):
     assert skipped == []
 
 
+@pytest.mark.parametrize(
+    ("path_import", "basename_call"),
+    [
+        ('import path from "node:path";\n', "path.basename"),
+        ('import { basename as base } from "node:path";\n', "base"),
+        ('const { basename: base } = require("node:path");\n', "base"),
+    ],
+)
+def test_javascript_graph_taint_keeps_esm_path_sanitizer_controls_quiet(tmp_path, path_import, basename_call):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { runQuery } = require("./db");\nfunction handler(req) { runQuery(req.query.name); }\n',
+        'const fs = require("fs");\n' + path_import
+        + f'function runQuery(file) {{ const safe = {basename_call}(file); return fs.readFileSync(safe); }}\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/files/:name"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
 def test_javascript_graph_does_not_trust_project_basename_as_path_sanitizer(tmp_path):
     repo = _js_repo(
         tmp_path, ".js",
