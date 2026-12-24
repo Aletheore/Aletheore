@@ -2043,6 +2043,17 @@ earlier combined run exposed an ineffective comment exclusion; the corrected
 rule structure passed both the focused and combined reruns. This is a
 development inspection of one repository, not a held-out precision estimate.
 
+The current integrated `check_semgrep` wrapper was then run against that
+checkout with the pinned Semgrep environment. It returned `checked=True` with
+1,201 findings and one reported skip; the earlier full AIR for the same
+checkout records that registry `auto` rules were unavailable while the local
+catalog completed. The weak-crypto hint produced 15 call-site matches, while
+the sensitive-log and JWT-token-in-URL rules produced none. Context review of
+the weak-crypto sites included content checksums, deduplication/fingerprinting,
+stable identifiers, and legacy HMAC compatibility. That supports keeping this
+rule LOW/INFO and phrasing it as a review prompt; it does not establish that
+all 15 uses are exploitable security weaknesses.
+
 ### SCA and graph regression pass (2026-12-24)
 
 The dependency-lockfile, SCA reachability, and SQL schema/index test modules
