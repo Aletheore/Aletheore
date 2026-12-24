@@ -8385,6 +8385,7 @@ def test_c_graph_reports_proven_signed_integer_overflow_and_keeps_safe_arithmeti
     (tmp_path / "vulnerable").mkdir()
     (tmp_path / "safe").mkdir()
     (tmp_path / "conversion").mkdir()
+    (tmp_path / "chain").mkdir()
     vulnerable = _c_repo(
         tmp_path / "vulnerable", ".c",
         "int main(void) { int value = 2147483647; int result = value + 1; return result; }\n",
@@ -8400,12 +8401,18 @@ def test_c_graph_reports_proven_signed_integer_overflow_and_keeps_safe_arithmeti
         '#include <stdlib.h>\nint main(void) { int result = atoi("3000000000"); return result; }\n',
         "",
     )
+    chain = _c_repo(
+        tmp_path / "chain", ".c",
+        "int main(void) { int x = 77; int y = x * x * x; int z = y * y; return z; }\n",
+        "",
+    )
 
     findings, skipped = find_c_cpp_memory_candidates(vulnerable, build_call_graph(vulnerable, ["c"]))
     safe_findings, safe_skipped = find_c_cpp_memory_candidates(safe, build_call_graph(safe, ["c"]))
     conversion_findings, conversion_skipped = find_c_cpp_memory_candidates(
         conversion, build_call_graph(conversion, ["c"]),
     )
+    chain_findings, chain_skipped = find_c_cpp_memory_candidates(chain, build_call_graph(chain, ["c"]))
 
     overflow, = [finding for finding in findings if finding["cwe"] == ["CWE-190"]]
     assert overflow["rule_id"] == "c-cpp-graph-signed-integer-overflow"
@@ -8416,6 +8423,9 @@ def test_c_graph_reports_proven_signed_integer_overflow_and_keeps_safe_arithmeti
     conversion_finding, = [finding for finding in conversion_findings if finding["cwe"] == ["CWE-190"]]
     assert conversion_finding["proof"] == {"operation": "atoi", "input": 3000000000, "bits": 32}
     assert conversion_skipped == []
+    chain_findings = [finding for finding in chain_findings if finding["cwe"] == ["CWE-190"]]
+    assert any(finding["proof"]["result"] == 77**6 for finding in chain_findings)
+    assert chain_skipped == []
 
 
 def test_cpp_graph_path_flow_follows_external_input_to_open(tmp_path):
