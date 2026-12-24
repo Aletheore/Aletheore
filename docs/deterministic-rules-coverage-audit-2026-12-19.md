@@ -6286,3 +6286,13 @@ tests continue to keep scalar request values out of structure-taint findings.
 The full graph suite passes **794 tests**, and Ruff plus `git diff --check`
 pass. Nine same-repository method cases are covered; this is not held-out
 NoSQL precision evidence.
+
+### Go standard HTTP request body source coverage (2026-12-24)
+
+Added `http.Request.Body` to the shared Go request-source model, including the
+`net_http` framework model. A regression follows `io.ReadAll(r.Body)` through
+`string(body)` and a cross-file query builder to a dynamic SQL sink; a
+parameterized query using that same body remains quiet. The full graph suite
+passes **795 tests**, and Ruff plus `git diff --check` pass. This covers the
+standard body-read path; decoding JSON into a destination through
+`json.Decoder.Decode` or `json.Unmarshal` is not yet modeled by this change.
