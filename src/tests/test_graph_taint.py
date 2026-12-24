@@ -8325,6 +8325,39 @@ def test_c_native_graph_path_flow_is_mapped_to_cli_dataflow(tmp_path):
     assert result["dataflow_paths"][0]["category"] == "external-input-to-path-traversal"
 
 
+@pytest.mark.parametrize("boundary_check, expected_finding", [
+    ("", True),
+    (" || (real_path[strlen(base_path)] != '/' && real_path[strlen(base_path)] != '\\0')", False),
+])
+def test_c_graph_only_clears_path_taint_after_proven_canonical_containment_guard(
+    tmp_path, boundary_check, expected_finding,
+):
+    source = tmp_path / "app.c"
+    source.write_text(
+        "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <limits.h>\n"
+        '#define ROOT "/srv/files/"\n'
+        "int is_valid_path(const char *filename) {\n"
+        "  char real_path[PATH_MAX]; char base_path[PATH_MAX];\n"
+        "  if (realpath(filename, real_path) == NULL) return 0;\n"
+        "  if (realpath(ROOT, base_path) == NULL) return 0;\n"
+        f"  if (strncmp(real_path, base_path, strlen(base_path)) != 0{boundary_check}) return 0;\n"
+        "  return 1;\n"
+        "}\n"
+        "int main(int argc, char **argv) { char path[PATH_MAX];\n"
+        "  snprintf(path, sizeof(path), \"%s%s\", ROOT, argv[1]);\n"
+        "  if (!is_valid_path(path)) return 1;\n"
+        "  FILE *file = fopen(path, \"r\"); return file == NULL;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(tmp_path, build_call_graph(tmp_path, ["c"]))
+    path_findings = [item for item in findings if item["cwe"] == ["CWE-22"]]
+
+    assert bool(path_findings) is expected_finding
+    assert skipped == []
+
+
 def test_cpp_graph_path_flow_follows_external_input_to_open(tmp_path):
     repo = _c_repo(
         tmp_path, ".cpp",
@@ -9179,6 +9212,24 @@ def test_c_graph_digit_validator_proof_is_scoped_to_resolved_local_definition(tm
     findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
 
     assert not any(finding["rule_id"] == "c-cpp-graph-cross-file-sql-injection" for finding in findings)
+    assert skipped == []
+
+
+def test_c_graph_digit_validator_accepts_strlen_bounded_loop_for_nul_terminated_input(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <ctype.h>\n'
+        'int is_digits(char *value) { for (int i = 0; i < strlen(value); i++) '
+        "{ if (!isdigit(value[i])) return 0; } return 1; }\n"
+        'int main() { char input[32]; char command[128]; fgets(input, sizeof(input), stdin); '
+        'if (!is_digits(input)) return 1; int count = atoi(input); '
+        'snprintf(command, sizeof(command), "head -n %d", count); system(command); return 0; }\n',
+        "",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    assert not any(finding["rule_id"] == "c-cpp-graph-cross-file-command-injection" for finding in findings)
     assert skipped == []
 
 

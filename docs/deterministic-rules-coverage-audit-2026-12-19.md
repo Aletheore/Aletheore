@@ -6072,3 +6072,28 @@ orchestrator suite passed **67 tests**, including regressions for both distinct
 same-line sinks and matching sink locations. The Semgrep scanner suite passed
 **78 tests** with the system certificate bundle and temporary Semgrep log,
 settings, and version-cache paths set for the sandbox.
+
+### C/C++ graph proof hardening against CASTLE-C250 (2026-12-24)
+
+The C/C++ graph scanner now recognizes a bounded digit validator that loops
+with `i < strlen(value)` and rejects non-digits with `isdigit`, allowing the
+validated value to stop propagating into an integer-only command format. The
+path-validator proof was tightened during benchmark replay: `realpath` strips
+trailing slashes, so a `strncmp(real_path, base_path, strlen(base_path))`
+check alone does not prove containment. The scanner only clears path taint
+when the rejection condition also checks that the character after the prefix
+is `/` or NUL. Regression controls cover prefix-only rejection and the
+separator-or-exact-match check.
+
+The local CASTLE-C250 replay covered 250 cases, 94 call-graph edges, and 25
+CWEs. Against the corpus labels it produced **27 true positives, 7 false
+positives, 123 false negatives, 93 true negatives, and 0 skipped cases**. This
+is not a benchmark-wide success claim: most misses are CWEs not implemented by
+this scanner. One safe-labeled case, CASTLE-22-7, is counted as a false
+positive above, but its validator checks only the string prefix. A path such
+as `/var/www/html-evil/file` passes the shown comparison against
+`/var/www/html`; the finding is retained as an actual path-boundary weakness.
+The new digit proof removes the safe-labeled CASTLE-78-7 alert. The graph test
+file passes **746 tests**; Ruff and `git diff --check` pass. CASTLE is a
+development corpus and these same-corpus results are not held-out precision
+evidence.

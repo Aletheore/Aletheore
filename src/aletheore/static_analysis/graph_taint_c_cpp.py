@@ -254,11 +254,18 @@ def _proven_digit_validator(function: dict) -> bool:
         if index_match is None:
             continue
         index = index_match.group(1)
-        condition_text = _text(source, condition)
-        if not re.search(
+        condition_text = _text(source, condition).strip()
+        while condition_text.startswith("(") and condition_text.endswith(")"):
+            condition_text = condition_text[1:-1].strip()
+        nul_terminated_loop = re.search(
             rf"\b{re.escape(parameter)}\s*\[\s*{re.escape(index)}\s*\]\s*!=\s*'\\0'",
             condition_text,
-        ):
+        ) is not None
+        length_bounded_loop = re.fullmatch(
+            rf"\s*{re.escape(index)}\s*<\s*strlen\s*\(\s*{re.escape(parameter)}\s*\)\s*",
+            condition_text,
+        ) is not None
+        if not nul_terminated_loop and not length_bounded_loop:
             continue
         if not re.search(rf"(?:\b{re.escape(index)}\s*\+\+|\+\+\s*{re.escape(index)}\b)", _text(source, update)):
             continue
@@ -270,9 +277,17 @@ def _proven_digit_validator(function: dict) -> bool:
             consequence = check.child_by_field_name("consequence")
             if check_condition is None or consequence is None:
                 continue
-            check_text = _text(source, check_condition)
+            check_text = _text(source, check_condition).strip()
+            while check_text.startswith("(") and check_text.endswith(")"):
+                check_text = check_text[1:-1].strip()
             digit = rf"\b{re.escape(parameter)}\s*\[\s*{re.escape(index)}\s*\]"
-            if "||" not in check_text or not re.search(rf"{digit}\s*<\s*'0'", check_text) or not re.search(rf"{digit}\s*>\s*'9'", check_text):
+            explicit_range_check = (
+                "||" in check_text
+                and re.search(rf"{digit}\s*<\s*'0'", check_text)
+                and re.search(rf"{digit}\s*>\s*'9'", check_text)
+            )
+            isdigit_check = re.fullmatch(rf"\s*!\s*(?:std::)?isdigit\s*\(\s*{digit}\s*\)\s*", check_text)
+            if not explicit_range_check and isdigit_check is None:
                 continue
             direct = consequence.named_children if consequence.type == "compound_statement" else [consequence]
             if not any(
@@ -286,6 +301,156 @@ def _proven_digit_validator(function: dict) -> bool:
             ):
                 return True
     return False
+
+
+def _proven_contained_path_validator(function: dict) -> bool:
+    """Prove a local C validator canonicalizes input and checks path boundaries.
+
+    `realpath` removes trailing slashes, so a prefix comparison alone accepts
+    sibling names such as `/root-evil` under `/root`. Require an explicit
+    descendant-or-exact-match check after the canonical prefix comparison.
+    """
+    if not function["parameters"]:
+        return False
+    parameter = function["parameters"][0]
+    source = function["source"]
+    declaration = _function_declarator(function["node"])
+    parameters = declaration.child_by_field_name("parameters") if declaration is not None else None
+    first = next((item for item in parameters.named_children if item.type == "parameter_declaration"), None) if parameters is not None else None
+    if (
+        first is None
+        or _decl_identifier(first.child_by_field_name("declarator")) is None
+        or _text(source, _decl_identifier(first.child_by_field_name("declarator"))) != parameter
+        or not re.search(r"\bchar\s*\*", _text(source, first))
+    ):
+        return False
+    realpath_calls = [call for call in function["calls"] if _call_name(call, source) == "realpath"]
+    input_realpaths = [
+        call for call in realpath_calls
+        if len(_arguments(call)) >= 2
+        and _text(source, _arguments(call)[0]).strip() == parameter
+        and _arguments(call)[1].type == "identifier"
+    ]
+    if len(input_realpaths) != 1:
+        return False
+    resolved_name = _text(source, _arguments(input_realpaths[0])[1])
+    base_realpaths = [
+        call for call in realpath_calls
+        if len(_arguments(call)) >= 2
+        and _arguments(call)[1].type == "identifier"
+        and _text(source, _arguments(call)[1]) != resolved_name
+    ]
+    if len(base_realpaths) != 1:
+        return False
+    base_name = _text(source, _arguments(base_realpaths[0])[1])
+    base_expression = _text(source, _arguments(base_realpaths[0])[0]).strip()
+    source_text = source.decode("utf-8", errors="replace")
+    trusted_base = (
+        re.fullmatch(r'"[^"\n]*"', base_expression) is not None
+        or (
+            re.fullmatch(r"[A-Za-z_]\w*", base_expression) is not None
+            and re.search(
+                rf"#\s*define\s+{re.escape(base_expression)}\s+\"[^\"\n]*\"",
+                source_text,
+            ) is not None
+        )
+    )
+    if not trusted_base:
+        return False
+    for realpath_call in (input_realpaths[0], base_realpaths[0]):
+        failure_checked = any(
+            statement.type == "if_statement"
+            and (condition := statement.child_by_field_name("condition")) is not None
+            and condition.start_byte <= realpath_call.start_byte < condition.end_byte
+            and re.search(r"==\s*(?:NULL|0)", _text(source, condition))
+            and (consequence := statement.child_by_field_name("consequence")) is not None
+            and re.search(r"\breturn\s+(?:0|false)\s*;", _text(source, consequence))
+            for statement in _walk(function["node"])
+        )
+        if not failure_checked:
+            return False
+    comparisons = []
+    for call in function["calls"]:
+        if _call_name(call, source) != "strncmp":
+            continue
+        args = _arguments(call)
+        if len(args) != 3:
+            continue
+        if (
+            _text(source, args[0]).strip() == resolved_name
+            and _text(source, args[1]).strip() == base_name
+            and args[2].type == "call_expression"
+            and _call_name(args[2], source) == "strlen"
+            and _arguments(args[2])
+            and _text(source, _arguments(args[2])[0]).strip() == base_name
+        ):
+            comparisons.append(call)
+    if len(comparisons) != 1:
+        return False
+    for statement in (item for item in _walk(function["node"]) if item.type == "if_statement"):
+        condition = statement.child_by_field_name("condition")
+        consequence = statement.child_by_field_name("consequence")
+        if condition is None or consequence is None:
+            continue
+        condition_text = _text(source, condition)
+        if not re.search(r"\bstrncmp\s*\(", condition_text):
+            continue
+        if not re.search(r"\breturn\s+(?:0|false)\s*;", _text(source, consequence)):
+            continue
+        boundary_index = (
+            rf"{re.escape(resolved_name)}\s*\[\s*strlen\s*\(\s*{re.escape(base_name)}\s*\)\s*\]"
+        )
+        has_separator_check = re.search(
+            boundary_index + r"\s*!=\s*'/'", condition_text
+        ) is not None
+        has_exact_match_check = re.search(
+            boundary_index + r"\s*!=\s*'\\0'", condition_text
+        ) is not None
+        if not (has_separator_check and has_exact_match_check and "||" in condition_text):
+            continue
+        body = function["node"].child_by_field_name("body")
+        final = body.named_children[-1] if body is not None and body.named_children else None
+        if final is not None and re.search(r"\breturn\s+(?:1|true)\s*;", _text(source, final)):
+            return True
+    return False
+
+
+def _validated_path_guards(function: dict, validators: set[tuple[str, int, int]]) -> list[tuple[int, str]]:
+    """Return exact values protected by a proven local path validator."""
+    source = function["source"]
+    body = function["node"].child_by_field_name("body")
+    if body is None:
+        return []
+    guards = []
+    for statement in (item for item in _walk(body) if item.type == "if_statement"):
+        condition = statement.child_by_field_name("condition")
+        consequence = statement.child_by_field_name("consequence")
+        alternative = statement.child_by_field_name("alternative")
+        if condition is None or consequence is None or alternative is not None:
+            continue
+        match = re.fullmatch(r"\s*\(*\s*!\s*([A-Za-z_]\w*)\s*\(\s*([A-Za-z_]\w*)\s*\)\s*\)*\s*", _text(source, condition))
+        if match is None:
+            continue
+        validator, name = match.groups()
+        resolved = False
+        for call in function["calls"]:
+            if not condition.start_byte <= call.start_byte < condition.end_byte or _call_name(call, source) != validator:
+                continue
+            args = _arguments(call)
+            if not args or _text(source, args[0]).strip() != name:
+                continue
+            function_node = call.child_by_field_name("function")
+            column = function_node.start_point[1] if function_node is not None else call.start_point[1]
+            if (validator, call.start_point[0] + 1, column) in validators:
+                resolved = True
+                break
+        if not resolved or not re.search(
+            r"\breturn\b[^;]*;|\b(?:exit|_Exit|abort)\s*\([^;]*\)\s*;",
+            _text(source, consequence),
+        ):
+            continue
+        guards.append((statement.end_byte, name))
+    return guards
 
 
 def _validated_numeric_guards(function: dict, validators: set[tuple[str, int, int]]) -> list[tuple[int, str]]:
@@ -438,6 +603,7 @@ def _tainted_names(
     fx=None,
     proven_safe: set[str] | None = None,
     path_sanitizers: bool = False,
+    path_validators: set[tuple[str, int, int]] | None = None,
 ) -> set[str]:
     names = set(seeds)
     proofs = proven_safe if proven_safe is not None else set()
@@ -447,6 +613,11 @@ def _tainted_names(
         (position, "numeric_guard", name)
         for position, name in _validated_numeric_guards(function, numeric_validators or set())
     )
+    if path_sanitizers:
+        events.extend(
+            (position, "path_guard", name)
+            for position, name in _validated_path_guards(function, path_validators or set())
+        )
     for position, kind, item in sorted(events, key=lambda event: event[0]):
         if before is not None and position >= before:
             break
@@ -487,7 +658,7 @@ def _tainted_names(
                 names.discard(name)
                 proofs.discard(name)
             continue
-        if kind == "numeric_guard":
+        if kind in {"numeric_guard", "path_guard"}:
             names.discard(item)
             proofs.add(item)
             continue
@@ -2303,6 +2474,7 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
     for value in unique.values():
         value["repo_by_key"] = repo_by_key
     numeric_validators_by_caller: dict[tuple[str, str], set[tuple[str, int, int]]] = {}
+    path_validators_by_caller: dict[tuple[str, str], set[tuple[str, int, int]]] = {}
     local_definitions_by_name: dict[tuple[str, str], list[dict]] = {}
     for (file_path, name), definitions in functions.items():
         local_definitions_by_name.setdefault((file_path, name.rsplit(".", 1)[-1]), []).extend(definitions)
@@ -2332,6 +2504,12 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
         for call in caller["calls"]:
             callee_name = _call_name(call, caller["source"])
             local_definitions = local_definitions_by_name.get((caller["path"], callee_name), [])
+            if len(local_definitions) == 1 and _proven_contained_path_validator(local_definitions[0]):
+                function_node = call.child_by_field_name("function")
+                callee_column = function_node.start_point[1] if function_node is not None else call.start_point[1]
+                path_validators_by_caller.setdefault(caller_key, set()).add(
+                    (callee_name, call.start_point[0] + 1, callee_column)
+                )
             if len(local_definitions) == 1 and _proven_digit_validator(local_definitions[0]):
                 function_node = call.child_by_field_name("function")
                 callee_column = function_node.start_point[1] if function_node is not None else call.start_point[1]
@@ -2414,7 +2592,9 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                     ) if root_has_nul_terminated_source else set()
                     tainted = _tainted_names(current, set(tainted_names), sink.start_byte, numeric_validators, fx)
                     path_tainted = _tainted_names(
-                        current, set(path_names), sink.start_byte, None, path_fx, path_sanitizers=True,
+                        current, set(path_names), sink.start_byte, None, path_fx,
+                        path_sanitizers=True,
+                        path_validators=path_validators_by_caller.get((current["path"], current["name"]), set()),
                     )
                     with use_fx(fx):
                         vulnerable, cwe = _sink_tainted(current, sink, tainted)
