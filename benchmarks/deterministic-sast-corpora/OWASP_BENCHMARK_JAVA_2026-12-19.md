@@ -754,3 +754,20 @@ This is case-level development evidence from a planted benchmark, not a
 manually reviewed sample of real repository findings. It does not satisfy the
 backlog's 50-hit public-repository precision gate or justify promoting the
 rule beyond its current hint tier.
+
+### Follow-up: conditional fallback propagation
+
+After this replay, a focused graph reproduction of `BenchmarkTest00043`
+identified a Java dataflow gap: the route reads request input through
+`SeparateClassRequest.getTheParameter`, then assigns an empty string only when
+the value is null. The graph treated that conditional fallback as a strong
+overwrite and dropped taint on the path where the original request value
+remained. The graph now keeps the taint when the opposite `if` branch may skip
+the assignment. Replaying this one labeled case produces a
+`java-graph-cross-file-sql-injection` candidate at the SQL sink, with a hop to
+`SeparateClassRequest.getTheParameter` and no graph skips.
+
+The 504-case aggregate above is the pre-fix replay and has not been recomputed
+with this follow-up change. A fixture verifies the null-fallback case, and a
+safe control verifies that assignments to the same value on both `if` branches
+still clear taint.

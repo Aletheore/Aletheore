@@ -241,6 +241,57 @@ def _java_collection_kind(type_text: str) -> str | None:
     return None
 
 
+def _java_partial_if_assignment(node, target: str, source: bytes) -> bool:
+    """Whether an assignment can be skipped on another branch of its if.
+
+    A common request pattern is ``value = request.getParameter(...); if
+    (value == null) value = \"\";``. Treating the fallback as a strong update
+    erases the tainted value on the path where the condition is false. Keep
+    the previous fact when only one branch writes the target; when both
+    branches write it, the ordinary ordered updates can still resolve the
+    merged result.
+    """
+    current = node
+    while current is not None and current.type not in _JAVA_FUNCTIONS:
+        if current.type == "if_statement":
+            consequence = current.child_by_field_name("consequence")
+            alternative = current.child_by_field_name("alternative")
+            if consequence is not None:
+                if consequence.start_byte <= node.start_byte < consequence.end_byte:
+                    other = alternative
+                elif alternative is not None and alternative.start_byte <= node.start_byte < alternative.end_byte:
+                    other = consequence
+                else:
+                    current = current.parent
+                    continue
+                if other is None:
+                    return True
+                return not _java_branch_definitely_assigns(other, target, source)
+        current = current.parent
+    return False
+
+
+def _java_branch_definitely_assigns(node, target: str, source: bytes) -> bool:
+    """Whether a straight-line branch assigns ``target`` on every path."""
+    if node.type == "assignment_expression":
+        left = node.child_by_field_name("left")
+        return left is not None and _text(source, left) == target
+    if node.type == "variable_declarator":
+        name = node.child_by_field_name("name")
+        return name is not None and _text(source, name) == target
+    if node.type == "if_statement":
+        consequence = node.child_by_field_name("consequence")
+        alternative = node.child_by_field_name("alternative")
+        return (
+            consequence is not None and alternative is not None
+            and _java_branch_definitely_assigns(consequence, target, source)
+            and _java_branch_definitely_assigns(alternative, target, source)
+        )
+    if node.type in {"while_statement", "for_statement", "enhanced_for_statement", "do_statement", "try_statement", "switch_expression", "switch_statement"}:
+        return False
+    return any(_java_branch_definitely_assigns(child, target, source) for child in node.named_children)
+
+
 def _java_standard_collection_kind(type_text: str, source: bytes) -> str | None:
     """Return a collection kind only when the constructed type is java.util.
 
@@ -688,10 +739,11 @@ def _java_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
                 else:
                     tainted.discard(name)
             elif _java_is_sanitized(right, function.source):
-                tainted.discard(name)
+                if not _java_partial_if_assignment(assignment, name, function.source):
+                    tainted.discard(name)
             elif _java_flows(fx, right, function.source, tainted):
                 tainted.add(name)
-            else:
+            elif not _java_partial_if_assignment(assignment, name, function.source):
                 tainted.discard(name)
     return tainted
 
