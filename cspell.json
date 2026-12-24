@@ -622,6 +622,10 @@
     "mktemp",
     "tmpnam",
     "deduplicator",
-    "unisolatable"
+    "unisolatable",
+    "readv",
+    "recvmsg",
+    "iovec",
+    "msghdr"
   ]
 }
