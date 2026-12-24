@@ -495,6 +495,8 @@ def _js_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
     name = qualified.rsplit(".", 1)[-1]
     if name == "fetch":
         url_index = 0
+    elif name in {"request", "fetch"} and "undici." in qualified:
+        url_index = 0
     elif name in _HTTP_METHODS and any(prefix in qualified for prefix in ("axios.", "http.", "https.")):
         url_index = 0
     else:

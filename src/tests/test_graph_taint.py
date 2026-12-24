@@ -1558,6 +1558,25 @@ def test_javascript_graph_taint_follows_request_input_to_cross_file_fetch_url(tm
     assert finding["path"] == "db.js" and finding["line"] == 1
 
 
+@pytest.mark.parametrize("client", ["undici.request", "undici.fetch"])
+def test_javascript_graph_taint_follows_request_input_to_cross_file_undici_url(tmp_path, client):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { fetchUrl } = require("./db");\nfunction handler(req) { fetchUrl(req.query.url); }\n',
+        f'async function fetchUrl(url) {{ return {client}(url); }}\nmodule.exports = {{ fetchUrl }};\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/proxy"}],
+    )
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "javascript-graph-cross-file-ssrf"]
+    assert finding["cwe"] == ["CWE-918"]
+    assert finding["path"] == "db.js"
+
+
 def test_javascript_graph_taint_follows_route_input_to_cross_file_shell_command(tmp_path):
     repo = _js_repo(
         tmp_path, ".js",
@@ -1755,11 +1774,12 @@ def test_javascript_graph_taint_is_integrated_into_route_annotation(tmp_path):
     assert evidence["dataflow_paths"][0]["category"] == "request-input-to-sql"
 
 
-def test_javascript_graph_ssrf_is_integrated_into_dataflow_paths(tmp_path):
+@pytest.mark.parametrize("client", ["fetch", "undici.request", "undici.fetch"])
+def test_javascript_graph_ssrf_is_integrated_into_dataflow_paths(tmp_path, client):
     repo = _js_repo(
         tmp_path, ".js",
         'const { fetchUrl } = require("./db");\nfunction handler(req) { fetchUrl(req.query.url); }\n',
-        'async function fetchUrl(url) { return fetch(url); }\nmodule.exports = { fetchUrl };\n',
+        f'async function fetchUrl(url) {{ return {client}(url); }}\nmodule.exports = {{ fetchUrl }};\n',
     )
     modules, _graph, _warnings = build_module_graph(repo)
     evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}

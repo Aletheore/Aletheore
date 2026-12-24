@@ -67,6 +67,8 @@ rules:
     pattern-sinks:
       - pattern-either:
           - pattern: fetch($URL, ...)
+          - pattern: undici.fetch($URL, ...)
+          - pattern: undici.request($URL, ...)
           - pattern: axios.$METHOD($URL, ...)
           - pattern: http.get($URL, ...)
           - pattern: https.get($URL, ...)
@@ -100,6 +102,8 @@ rules:
     pattern-sinks:
       - pattern-either:
           - pattern: fetch($URL, ...)
+          - pattern: undici.fetch($URL, ...)
+          - pattern: undici.request($URL, ...)
           - pattern: axios.$METHOD($URL, ...)
           - pattern: http.get($URL, ...)
           - pattern: https.get($URL, ...)
