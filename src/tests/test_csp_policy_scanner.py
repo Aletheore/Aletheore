@@ -51,6 +51,10 @@ def test_native_csp_scanner_reads_literal_headers_across_languages_and_config(tm
         'response.setHeader("Content-Security-Policy", "script-src \'unsafe-inline\'");\n',
         encoding="utf-8",
     )
+    (tmp_path / "event-handler.ts").write_text(
+        'response.setHeader("Content-Security-Policy", "script-src-attr \'unsafe-inline\'; script-src-elem \'self\'");\n',
+        encoding="utf-8",
+    )
     (tmp_path / "headers.yaml").write_text(
         'Content-Security-Policy: "frame-ancestors https:"\n',
         encoding="utf-8",
@@ -61,6 +65,7 @@ def test_native_csp_scanner_reads_literal_headers_across_languages_and_config(tm
     assert [(item["path"], item["line"], item["weak_directives"]) for item in result["findings"]] == [
         ("app.java", 1, ["script-src"]),
         ("app.py", 1, ["default-src"]),
+        ("event-handler.ts", 1, ["script-src-attr"]),
         ("headers.yaml", 1, ["frame-ancestors"]),
     ]
 
@@ -82,9 +87,20 @@ def test_native_csp_scanner_analyzes_files_larger_than_one_megabyte(tmp_path):
 def test_csp_parser_respects_script_fallback_and_nonce_hash_exceptions():
     assert _weak_directives("default-src https:") == ["default-src"]
     assert _weak_directives("default-src https:; script-src 'self'") == []
+    assert _weak_directives("default-src 'unsafe-inline'; script-src-elem 'self'") == ["default-src"]
+    assert _weak_directives("default-src 'self'; script-src-elem 'self'") == []
     assert _weak_directives("script-src 'unsafe-inline' 'nonce-fixed'; object-src 'none'") == ["script-src"]
     assert _weak_directives("script-src 'unsafe-inline' 'nonce-${nonce}'; object-src 'none'") == []
     assert _weak_directives("script-src 'unsafe-inline' 'sha256-abc'; object-src 'none'") == []
+    assert _weak_directives("script-src-attr 'unsafe-inline'") == ["script-src-attr"]
+    assert _weak_directives("script-src-attr 'unsafe-inline' 'nonce-fixed'") == ["script-src-attr"]
+    assert _weak_directives("script-src-attr 'none'; script-src-elem 'self'") == []
+    assert _weak_directives("script-src data:") == ["script-src"]
+    assert _weak_directives("script-src data:; script-src-elem 'self'") == []
+    assert _weak_directives("script-src-elem data:") == ["script-src-elem"]
+    assert _weak_directives("default-src data:; script-src-elem 'self'") == []
+    assert _weak_directives("img-src data:; script-src 'self'") == []
+    assert _weak_directives("frame-ancestors data:") == []
     assert _weak_directives("img-src *; script-src 'self'; frame-ancestors 'none'") == []
     assert _weak_directives("frame-ancestors https:") == ["frame-ancestors"]
 

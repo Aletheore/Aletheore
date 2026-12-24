@@ -6706,3 +6706,17 @@ cases, nor a held-out precision estimate. The benchmark snapshot is
 `86d670ff5ef683a73ba81926c7ba69412e77d364`; the tested
 `graph_taint_java.py` SHA-256 is
 `4a42c612c297b3d5b1d1cbcf0617b27065f3e5c714bd25ca9f92f4173fbf226d`.
+
+### Cover CSP inline-event and fallback directives (2026-12-25)
+
+The native CSP parser now checks `script-src-attr` for `unsafe-inline` and
+retains `default-src` as a script fallback when `script-src-elem` is present.
+`script-src-elem` only replaces the policy for script elements; it does not
+remove the fallback governing inline event handlers or eval. Effective
+`script-src` and `script-src-elem` lists also flag `data:` as a weak source;
+an overridden `script-src` list does not. `data:` in `img-src` and
+`frame-ancestors` remains quiet. A
+`script-src-attr` finding does not become quiet merely because an unrelated
+nonce is present. Positive and safe controls include header extraction across
+Python, Java, TypeScript, and YAML. The CSP scanner suite passed (**6 tests**),
+Ruff passed, and `git diff --check` passed.

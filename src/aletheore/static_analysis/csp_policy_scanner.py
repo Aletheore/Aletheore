@@ -80,24 +80,39 @@ def _weak_directives(policy: str) -> list[str]:
             directives.setdefault(parts[0].casefold(), [item.casefold() for item in parts[1:]])
 
     checked: list[tuple[str, list[str]]] = []
-    for name in ("script-src", "script-src-elem"):
+    for name in ("script-src", "script-src-elem", "script-src-attr"):
         if name in directives:
             checked.append((name, directives[name]))
-    if "script-src" not in directives and "script-src-elem" not in directives and "default-src" in directives:
+    # default-src remains the fallback for script-src (including eval) and
+    # script-src-attr when only script-src-elem is present. The latter only
+    # replaces the policy for <script> elements.
+    if "script-src" not in directives and "default-src" in directives:
         checked.append(("default-src", directives["default-src"]))
     if "frame-ancestors" in directives:
         checked.append(("frame-ancestors", directives["frame-ancestors"]))
 
     weak: list[str] = []
     for name, sources in checked:
-        broad_source = any(source == "*" or source in {"http:", "https:"} for source in sources)
+        broad_sources = {"*", "http:", "https:"}
+        if name == "script-src-elem" or name == "script-src" and "script-src-elem" not in directives:
+            broad_sources.add("data:")
+        elif name == "default-src" and "script-src-elem" not in directives:
+            # A specific element directive blocks the default fallback for
+            # script elements, where data: would otherwise enable script URLs.
+            broad_sources.add("data:")
+        broad_source = any(source in broad_sources for source in sources)
         eval_enabled = "'unsafe-eval'" in sources
         inline_enabled = "'unsafe-inline'" in sources
-        nonce_or_hash = any(
-            source.startswith(_HASH_SOURCES)
-            or source.startswith("'nonce-") and any(marker in source for marker in ("${", "{{", "<%", "#{"))
-            for source in sources
-        )
+        if name == "script-src-attr":
+            # Nonces and hashes do not authorize inline event-handler
+            # attributes, so they cannot make unsafe-inline harmless here.
+            nonce_or_hash = False
+        else:
+            nonce_or_hash = any(
+                source.startswith(_HASH_SOURCES)
+                or source.startswith("'nonce-") and any(marker in source for marker in ("${", "{{", "<%", "#{"))
+                for source in sources
+            )
         if broad_source or eval_enabled or inline_enabled and not nonce_or_hash:
             weak.append(name)
     return weak
@@ -119,8 +134,8 @@ def _finding(relative: str, line: int, directives: list[str]) -> dict:
         "evidence_type": "parsed_security_policy",
         "weak_directives": directives,
         "message": (
-            "This Content-Security-Policy directive allows a broad script or framing source "
-            f"({', '.join(directives)}). Restrict it to trusted origins or nonce/hash sources."
+            "This Content-Security-Policy directive allows a weak script or framing source "
+            f"({', '.join(directives)}). Restrict script sources and disable unsafe inline or eval behavior."
         ),
     }
 
