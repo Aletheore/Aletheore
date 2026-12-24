@@ -92,6 +92,8 @@ from aletheore.orm_migrations import (
     extract_django_migrations,
     extract_laravel_migrations,
     extract_rails_migrations,
+    rails_migration_version,
+    rails_schema_version,
 )
 
 # sqlglot logs a warning per statement it can't fully parse ("Falling back
@@ -1027,7 +1029,13 @@ def _merge_schema_events(
         kind = event["kind"]
         if kind == "create_table":
             if event["table"] in tables:
-                continue
+                if not event.get("replace"):
+                    continue
+                kept = {c["name"] for c in event["columns"]}
+                indexes[:] = [i for i in indexes if i["table"] != event["table"]]
+                relations[:] = [
+                    r for r in relations if r["from_table"] != event["table"] or r["from_column"] in kept
+                ]
             tables[event["table"]] = {
                 "name": event["table"], "columns": event["columns"],
                 "checks": list(event.get("checks", [])),
@@ -1061,6 +1069,9 @@ def _merge_schema_events(
             if relation is not None:
                 relations.append({"from_table": event["table"], **relation})
         elif kind == "add_relation":
+            if event.get("replace"):
+                ends = (event["table"], event["relation"]["from_column"])
+                relations[:] = [r for r in relations if (r["from_table"], r["from_column"]) != ends]
             relations.append({"from_table": event["table"], **event["relation"]})
         elif kind == "create_index":
             indexes.append(
@@ -1116,9 +1127,11 @@ def _merge_schema_events(
                         index["table"] = event["new_table"]
         elif kind == "remove_index":
             table = event.get("table")
+            # Without a name, the index is the one on exactly these columns.
+            field = "name" if event["name"] else "columns"
             indexes[:] = [
                 i for i in indexes
-                if i["name"] != event["name"] or (table is not None and i["table"] != table)
+                if i[field] != event[field] or (table is not None and i["table"] != table)
             ]
         elif kind == "rename_index":
             for index in indexes:
@@ -1186,7 +1199,12 @@ def extract_schema(repo_path: Path, migration_directories: list[str]) -> dict:
     # would run a later SQL statement against a table an earlier ORM
     # migration hadn't created yet.
     sql_events_by_file: dict[str, list[dict]] = {}
+    schema_versions: dict[Path, int] = {}
     for path in _iter_migration_files(repo_path, migration_directories):
+        if path.parent not in schema_versions:
+            schema_versions[path.parent] = rails_schema_version(repo_path, path.parent)
+        if rails_migration_version(path) <= schema_versions[path.parent]:
+            continue  # db/schema.rb already contains it
         rel_path = path.relative_to(repo_path).as_posix()
         try:
             if path.stat().st_size > _MAX_MIGRATION_BYTES:
@@ -1250,14 +1268,12 @@ def extract_schema(repo_path: Path, migration_directories: list[str]) -> dict:
     alembic_folder = min((Path(path).parent.as_posix() for path in alembic_rank), default="")
 
     def replay_key(path: str) -> tuple[str, int]:
-        # db/schema.rb is the state the newer files in db/migrate build on, so
-        # it sorts where that directory does, not after it.
-        if path.endswith("db/schema.rb"):
-            return f"{path.removesuffix('schema.rb')}migrate", 0
         # Alembic files run in the order of their revisions, not of their names.
         if path in alembic_rank:
             return f"{alembic_folder}/", alembic_rank[path]
-        return path, 0
+        # db/schema.rb says where in the order of the migrations it belongs.
+        events = events_by_file[path]
+        return (events[0].get("replay_as", path) if events else path), 0
 
     for rel_path in sorted(events_by_file, key=replay_key):
         _merge_schema_events(
