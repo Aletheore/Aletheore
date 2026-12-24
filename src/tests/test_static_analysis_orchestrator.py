@@ -129,13 +129,38 @@ def test_joern_and_internal_graph_candidates_on_one_sink_become_one_finding():
         assert [item["tool"] for item in finding["corroborating_evidence"]] == [second["tool"]]
 
 
-def test_two_candidates_from_one_graph_engine_on_one_sink_stay_separate():
+def test_two_candidates_from_one_graph_engine_on_one_sink_merge_and_retain_both_rule_ids():
     graph = {
         "tool": "aletheore_graph", "rule_id": "python-graph-cross-file-sql-injection", "path": "app.py",
         "line": 18, "category": "security", "cwe": ["CWE-89"], "evidence_type": "internal_graph_taint_candidate",
+        "flow_source": {"file": "route.py", "line": 7},
+        "flow_hops": [{"file": "db.py", "line": 18, "callee": "execute"}],
     }
     other = {**graph, "rule_id": "python-graph-cross-file-sql-injection-2"}
-    assert len(_deduplicate_graph_candidates([graph, other])) == 2
+    other["flow_source"] = {"file": "admin.py", "line": 12}
+    finding, = _deduplicate_graph_candidates([graph, other])
+    assert finding["rule_id"] == graph["rule_id"]
+    assert finding["also_matched_by"] == [other["rule_id"]]
+    assert finding["corroborating_evidence"][0]["rule_id"] == other["rule_id"]
+    assert finding["corroborating_evidence"][0]["tool"] == other["tool"]
+    assert finding["corroborating_evidence"][0]["flow_source"] == other["flow_source"]
+    assert finding["flow_source"] == graph["flow_source"]
+
+
+def test_two_same_line_graph_sinks_with_distinct_columns_stay_separate():
+    first = {
+        "tool": "aletheore_graph", "rule_id": "sql-one", "path": "app.py", "line": 18,
+        "column": 12, "category": "security", "cwe": ["CWE-89"],
+        "evidence_type": "internal_graph_taint_candidate",
+    }
+    second = {
+        **first, "rule_id": "sql-two", "column": 44,
+    }
+
+    findings = _deduplicate_graph_candidates([first, second])
+
+    assert len(findings) == 2
+    assert [item["column"] for item in findings] == [12, 44]
 
 
 def test_duplicate_semgrep_rules_on_same_sink_and_cwe_merge_with_both_rule_ids():

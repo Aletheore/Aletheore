@@ -315,7 +315,11 @@ def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
                         or finding.get("tool") == "semgrep" and previous.get("tool") in _NATIVE_SEMGREP_CORROBORATORS
                         )
                     )
-                    if same_semgrep_sink or native_semgrep_sink or previous_graph != graph_candidate or (
+                    same_graph_sink = (
+                        graph_candidate and previous_graph
+                        and previous.get("tool") == finding.get("tool")
+                    )
+                    if same_semgrep_sink or native_semgrep_sink or same_graph_sink or previous_graph != graph_candidate or (
                         graph_candidate and previous_graph and previous.get("tool") != finding.get("tool")
                     ):
                         duplicate_index = previous_index

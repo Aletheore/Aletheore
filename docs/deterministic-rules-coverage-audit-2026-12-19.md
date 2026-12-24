@@ -6756,3 +6756,13 @@ JSR or direct HTTP(S) imports in config aliases or resolved lock entries set
 `partial_advisory_coverage` with an explicit note because they do not map to a
 supported OSV package ecosystem. The full vulnerability suite passed (**138
 tests**), Ruff passed, and `git diff --check` passed.
+
+### Merge duplicate same-engine graph findings at one sink (2026-12-25)
+
+The cross-engine deduplicator merged corroborating Semgrep and graph results,
+but intentionally left two native graph findings separate when they had the
+same path, line, and CWE. They now become one actionable row with the second
+rule ID and source/flow evidence retained under `also_matched_by` and
+`corroborating_evidence`. Distinct same-line sink columns remain separate. The
+full orchestrator suite passed (**69 tests**), Ruff passed, and
+`git diff --check` passed.
