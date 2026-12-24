@@ -235,6 +235,9 @@ policy. These are confirmed policy violations, not evidence that an action
 was compromised or that a workflow was exploited. Per-hit revisions, paths,
 lines, refs, dispositions, and notes are recorded in
 [`reviews/github-actions-unpinned-2026-12-22.csv`](reviews/github-actions-unpinned-2026-12-22.csv).
+An automated shape check of all 173 cohort hits found only named refs; it
+found no local `./` action paths, Docker references, expressions, or full-SHA
+references. Only the 50 sampled hits have manual dispositions.
 This cohort is now consumed for this rule's future blind evaluation. The rule
 already has HIGH confidence; the sample validates its match semantics and
 does not justify a severity change. The marked-line deterministic rule fixture
