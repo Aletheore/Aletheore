@@ -698,3 +698,18 @@ def test_collect_unreadable_root_with_trailing_separator_is_dot(tmp_path):
     safe_io.reset_unreadable()
     safe_io.record_unreadable(str(tmp_path) + "/", "root with slash")
     assert [e["path"] for e in safe_io.collect_unreadable(tmp_path)] == ["."]
+
+
+def test_relative_to_root_handles_slash_root_and_unicode_normcase_length_changes(monkeypatch):
+    from aletheore import safe_io
+
+    monkeypatch.setattr(safe_io.os.path, "normcase", lambda p: p)
+    monkeypatch.setattr(safe_io.os, "sep", "/")
+    assert safe_io._relative_to_root("/", ["/"]) == "."
+    assert safe_io._relative_to_root("/sub/a.py", ["/"]) == "sub/a.py"
+    assert safe_io._relative_to_root("rel/a.py", ["/"]) == "rel/a.py"
+
+    # Turkish 'İ' (len 1) folds under .lower() to 'i\u0307' (len 2): prefix slicing
+    # must locate the separator boundary rather than indexing with len(folded_root).
+    monkeypatch.setattr(safe_io.os.path, "normcase", lambda p: p.lower())
+    assert safe_io._relative_to_root("/İrepo/sub/a.py", ["/İrepo"]) == "sub/a.py"

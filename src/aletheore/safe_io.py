@@ -35,15 +35,27 @@ def _relative_to_root(raw: str, roots: list[str]) -> str:
     identity, so matching is exact (case-sensitive) there. A path equal to the
     root, with or without a trailing separator, is "."; a path outside every
     root is returned with forward slashes, otherwise unchanged."""
-    raw = raw.rstrip("/" + os.sep) or raw
-    folded = os.path.normcase(raw)
+    seps = "/" + os.sep
+    trimmed = raw.rstrip(seps)
+    is_root_slash = not trimmed and bool(raw)
+    folded = os.path.normcase(trimmed or raw)
     for root in roots:
-        folded_root = os.path.normcase(root).rstrip("/" + os.sep)
+        folded_root = os.path.normcase(root).rstrip(seps)
+        if not folded_root:
+            if is_root_slash:
+                return "."
+            if raw[:1] in {"/", os.sep}:
+                return raw.lstrip(seps).replace(os.sep, "/")
+            continue
         if folded == folded_root:
             return "."
         for sep in {"/", os.sep}:
-            if folded.startswith(folded_root + sep):
-                return raw[len(folded_root) + 1:].replace(os.sep, "/")
+            prefix = folded_root + sep
+            if folded.startswith(prefix):
+                for idx, ch in enumerate(raw):
+                    if ch in {"/", os.sep} and os.path.normcase(raw[:idx]) == folded_root:
+                        return raw[idx + 1:].replace(os.sep, "/")
+                return raw[len(prefix):].replace(os.sep, "/")
     return raw.replace(os.sep, "/")
 
 
