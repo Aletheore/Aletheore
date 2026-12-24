@@ -9,9 +9,13 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
+
+try:
+    from .rule_test_utils import materialize_rule
+except ImportError:
+    from rule_test_utils import materialize_rule
 
 
 RULE_ID = "js-open-redirect-express"
@@ -31,18 +35,9 @@ class JsOpenRedirectExpressRuleTests(unittest.TestCase):
         root = Path(cls.temp.name)
         cls.scan_root = root
         cls.repo = root / "repo"
-        sys.path.insert(0, str(SRC))
-        from aletheore.static_analysis.taint_models import materialize_semgrep_rules
-
-        rule_source = root / "rule-source"
-        rule_source.mkdir()
-        shutil.copyfile(RULE, rule_source / RULE.name)
-        compiled_rules = materialize_semgrep_rules(
-            rule_source,
-            SRC / "aletheore" / "static_analysis" / "taint_models.yaml",
-            root / "compiled-rules",
-        )
-        cls.compiled_rule = compiled_rules / RULE.name
+        # The isolated Semgrep job has no tree-sitter, so load only the
+        # shared taint compiler rather than importing the full package.
+        cls.compiled_rule = materialize_rule(RULE, root)
         for rel in COPIES + ["test/run.js", "tests/run.js"]:
             target = cls.repo / rel
             target.parent.mkdir(parents=True, exist_ok=True)
