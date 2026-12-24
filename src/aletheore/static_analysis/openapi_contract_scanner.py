@@ -95,7 +95,7 @@ _RESPONSE_ACCESS_PATTERNS = {
 _HANDLER_DECLARATIONS = {
     "python": r"(?m)^\s*(?:async\s+)?def\s+{name}\s*\(",
     "javascript": r"(?m)^\s*(?:export\s+)?(?:async\s+)?function\s+{name}\s*\(|^\s*(?:export\s+)?(?:const|let|var)\s+{name}\s*=",
-    "typescript": r"(?m)^\s*(?:export\s+)?(?:async\s+)?function\s+{name}\s*\(|^\s*(?:export\s+)?(?:const|let|var)\s+{name}\s*=",
+    "typescript": r"(?m)^\s*(?:export\s+)?(?:async\s+)?function\s+{name}\s*\(|^\s*(?:export\s+)?(?:const|let|var)\s+{name}\s*=|^\s*(?:@[\w.]+(?:\([^;\n{}]*\))?\s*)*(?:(?:public|private|protected|static|async|readonly|override)\s+)*{name}\s*\([^;{}]*\)\s*(?::\s*[^{}]+)?\s*\{",
     "go": r"(?m)^\s*func\s+(?:\([^)]*\)\s*)?{name}\s*\(",
     "rust": r"(?m)^\s*(?:pub\s+)?(?:async\s+)?fn\s+{name}\s*\(",
     "java": r"(?m)^\s*(?:public|protected|private|static|final|synchronized|\w+)\s+(?:[\w<>?,.\[\] ]+\s+)?{name}\s*\(",

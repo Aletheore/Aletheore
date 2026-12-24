@@ -206,6 +206,50 @@ def test_route_auth_siblings_recognize_framework_guards_and_secured_annotations(
     assert result["tools_skipped"] == []
 
 
+def test_route_auth_siblings_recognize_controller_level_guards(tmp_path):
+    path = "controllers.ts"
+    (tmp_path / path).write_text(
+        "@UseGuards(JwtAuthGuard)\n@Controller()\nclass ProtectedController {\n"
+        "  @Get('/private') privateRoute() { return 'private'; }\n"
+        "}\n"
+        "@Controller()\nclass PublicController {\n"
+        "  @Get('/public') publicRoute() { return 'public'; }\n"
+        "}\n"
+    )
+
+    result = check_route_auth_siblings(tmp_path, [
+        {"method": "GET", "path": "/private", "file": path,
+         "framework": "nestjs", "handler": "privateRoute"},
+        {"method": "GET", "path": "/public", "file": path,
+         "framework": "nestjs", "handler": "publicRoute"},
+    ])
+
+    assert [(finding["path"], finding["line"]) for finding in result["findings"]] == [(path, 1)]
+    assert result["tools_skipped"] == []
+
+
+def test_route_auth_siblings_recognize_java_class_level_secured(tmp_path):
+    path = "Controllers.java"
+    (tmp_path / path).write_text(
+        "@Secured(\"ROLE_ADMIN\")\nclass ProtectedController {\n"
+        "  Object privateRoute() { return null; }\n"
+        "}\n"
+        "class PublicController {\n"
+        "  Object publicRoute() { return null; }\n"
+        "}\n"
+    )
+
+    result = check_route_auth_siblings(tmp_path, [
+        {"method": "GET", "path": "/private", "file": path,
+         "framework": "spring", "handler": "privateRoute"},
+        {"method": "GET", "path": "/public", "file": path,
+         "framework": "spring", "handler": "publicRoute"},
+    ])
+
+    assert [(finding["path"], finding["line"]) for finding in result["findings"]] == [(path, 1)]
+    assert result["tools_skipped"] == []
+
+
 def test_route_auth_hints_ignore_comments_and_string_literals(tmp_path):
     path = "routes.py"
     (tmp_path / path).write_text(

@@ -6788,3 +6788,13 @@ framework decorators are not missed. A `ThrottlerGuard` control remains
 unprotected and is still reported when an authenticated sibling exists. The
 focused route/webhook suite passed (**19 tests**), Ruff passed, and
 `git diff --check` passed.
+
+### Follow class-level authorization on mapped routes (2026-12-25)
+
+Route-auth review now follows a mapped handler to its enclosing TypeScript or
+Java class and recognizes controller-level `UseGuards(JwtAuthGuard)` and
+`@Secured` protection. The route handler declaration extractor also recognizes
+TypeScript class methods with decorators, which it previously could not isolate.
+Regression cases cover guarded and unguarded sibling controllers in both
+languages. The route/webhook and OpenAPI contract suites passed (**45 tests**),
+Ruff passed, and `git diff --check` passed.

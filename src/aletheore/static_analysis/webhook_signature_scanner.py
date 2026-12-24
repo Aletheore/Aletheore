@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from tree_sitter import Parser
+
 from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION
 from aletheore.static_analysis.openapi_contract_scanner import _HANDLER_DECLARATIONS
 from aletheore.static_analysis.openapi_contract_scanner import _handler_body
@@ -43,6 +45,14 @@ _AUTH_DEPENDENCY = re.compile(
     r"authenticate(?:_user)?|verify_(?:token|jwt))\b",
     re.IGNORECASE,
 )
+_AUTH_HANDLER_NODES = frozenset({
+    "function_definition", "function_declaration", "method_definition", "method_declaration",
+    "constructor_declaration", "function_item", "method", "singleton_method",
+})
+_AUTH_CLASS_NODES = frozenset({
+    "class_declaration", "class_definition", "object_declaration", "struct_declaration",
+    "interface_declaration", "record_declaration", "record_struct_declaration",
+})
 # Languages whose single quotes delimit strings. Elsewhere a single quote
 # starts a one-character literal, a Rust lifetime (``&'a str``) or a C++ digit
 # separator (``1'000'000``), none of which may swallow the code that follows.
@@ -151,6 +161,7 @@ def check_route_auth_siblings(repo_path: Path, endpoints: list[dict]) -> dict:
     root = Path(repo_path).resolve()
     groups: dict[tuple[str, str], list[tuple[dict, bool | None]]] = {}
     skipped: list[str] = []
+    parsed_sources: dict[str, tuple[bytes, object] | None] = {}
     for endpoint in endpoints[:500]:
         if endpoint.get("unresolved"):
             continue
@@ -183,6 +194,22 @@ def check_route_auth_siblings(repo_path: Path, endpoints: list[dict]) -> dict:
                 declaration_code = _code_only(declaration, language)
                 if _AUTH_SIGNAL.search(declaration_code) or _AUTH_DEPENDENCY.search(declaration_code):
                     state = True
+                if state is False:
+                    parsed = parsed_sources.get(file_name)
+                    if parsed is None and file_name not in parsed_sources:
+                        try:
+                            source = text.encode("utf-8")
+                            parsed = (source, Parser(language_info[1]).parse(source).root_node)
+                        except (RecursionError, ValueError, TypeError):
+                            parsed = None
+                            reason = f"{file_name}: class-level authorization could not be parsed"
+                            if reason not in skipped and len(skipped) < 100:
+                                skipped.append(reason)
+                        parsed_sources[file_name] = parsed
+                    if parsed is not None and _class_has_auth_signal(
+                        language, text, endpoint.get("handler"), parsed[0], parsed[1]
+                    ):
+                        state = True
         key = (str(Path(file_name).parent), str(endpoint.get("framework") or ""))
         groups.setdefault(key, []).append((endpoint, state))
 
@@ -213,6 +240,43 @@ def check_route_auth_siblings(repo_path: Path, endpoints: list[dict]) -> dict:
     if len(endpoints) > 500:
         skipped.append("route-auth sibling review was capped at 500 mapped routes")
     return {"checked": True, "findings": findings, "tools_skipped": skipped[:100]}
+
+
+def _class_has_auth_signal(language: str, text: str, handler: object, source: bytes, root) -> bool:
+    """Recognize a class-level guard that applies to the mapped handler."""
+    if not isinstance(handler, str) or not handler:
+        return False
+    name = re.split(r"[.:#]", handler.strip())[-1]
+    if not re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]*", name):
+        return False
+    pattern = _HANDLER_DECLARATIONS.get(language)
+    match = re.search(pattern.replace("{name}", re.escape(name)), text) if pattern else None
+    if match is None:
+        return False
+    name_offset = match.start() + match.group(0).rfind(name)
+    byte_offset = len(text[:name_offset].encode("utf-8"))
+    function_types = _AUTH_HANDLER_NODES | {"function", "function_item"}
+    candidates = []
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        if node.start_byte <= byte_offset < node.end_byte:
+            if node.type in function_types:
+                candidates.append(node)
+            stack.extend(reversed(node.named_children))
+    if not candidates:
+        return False
+    function = min(candidates, key=lambda node: node.end_byte - node.start_byte)
+    owner = function.parent
+    while owner is not None and owner.type not in _AUTH_CLASS_NODES:
+        owner = owner.parent
+    if owner is None:
+        return False
+    body = next((child for child in owner.named_children if child.type in {"class_body", "block"}), None)
+    if body is None:
+        return False
+    declaration = source[owner.start_byte:body.start_byte].decode("utf-8", errors="ignore")
+    return bool(_AUTH_SIGNAL.search(_code_only(declaration, language)))
 
 
 def _handler_declaration(language: str, text: str, handler: object) -> str | None:
