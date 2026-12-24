@@ -10,6 +10,7 @@ from aletheore.static_analysis.bandit_scanner import check_bandit
 from aletheore.static_analysis.bearer_scanner import check_bearer
 from aletheore.static_analysis.cli_docs_scanner import check_cli_docs
 from aletheore.static_analysis.crlf_regex_scanner import check_crlf_sensitive_regexes
+from aletheore.static_analysis.csp_policy_scanner import check_csp_policies
 from aletheore.static_analysis.dependency_lockfile_scanner import check_dependency_lockfiles
 from aletheore.static_analysis.dependency_lifecycle_scanner import check_dependency_lifecycle
 from aletheore.static_analysis.duplicate_code_scanner import find_duplicate_code_blocks
@@ -105,6 +106,7 @@ _SCANNERS = (
     ("crlf_regexes", check_crlf_sensitive_regexes),
     ("subprocess_encoding", check_subprocess_encoding),
     ("network_timeouts", check_network_timeouts),
+    ("csp_policies", check_csp_policies),
     ("swallowed_exceptions", check_swallowed_exceptions),
     ("mutable_defaults", check_mutable_defaults),
     ("mutate_during_iteration", check_mutate_during_iteration),
@@ -236,7 +238,7 @@ def _add_content_fingerprints(findings: list[dict], repo_path: Path) -> list[dic
     return findings
 
 
-_NATIVE_ARCHIVE_TOOLS = {"aletheore_archive_bombs", "aletheore_archive_slip"}
+_NATIVE_SEMGREP_CORROBORATORS = {"aletheore_archive_bombs", "aletheore_archive_slip", "aletheore_csp_policy"}
 
 
 def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
@@ -296,8 +298,8 @@ def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
                         not previous_graph
                         and not graph_candidate
                         and (
-                            previous.get("tool") == "semgrep" and finding.get("tool") in _NATIVE_ARCHIVE_TOOLS
-                            or finding.get("tool") == "semgrep" and previous.get("tool") in _NATIVE_ARCHIVE_TOOLS
+                            previous.get("tool") == "semgrep" and finding.get("tool") in _NATIVE_SEMGREP_CORROBORATORS
+                            or finding.get("tool") == "semgrep" and previous.get("tool") in _NATIVE_SEMGREP_CORROBORATORS
                         )
                     )
                     if same_semgrep_sink or archive_semgrep_sink or previous_graph != graph_candidate or (
@@ -329,18 +331,18 @@ def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
             not graph_candidate
             and not is_graph_candidate(existing)
             and (
-                existing.get("tool") == "semgrep" and finding.get("tool") in _NATIVE_ARCHIVE_TOOLS
-                or finding.get("tool") == "semgrep" and existing.get("tool") in _NATIVE_ARCHIVE_TOOLS
+                existing.get("tool") == "semgrep" and finding.get("tool") in _NATIVE_SEMGREP_CORROBORATORS
+                or finding.get("tool") == "semgrep" and existing.get("tool") in _NATIVE_SEMGREP_CORROBORATORS
             )
         )
-        if archive_semgrep_sink and existing.get("tool") in _NATIVE_ARCHIVE_TOOLS:
+        if archive_semgrep_sink and existing.get("tool") in _NATIVE_SEMGREP_CORROBORATORS:
             candidate, primary = finding, existing
         else:
             candidate = finding if graph_candidate or same_semgrep_sink else existing
             primary = existing if graph_candidate or same_semgrep_sink else finding
         if (
             not graph_candidate and not same_semgrep_sink
-            and (not archive_semgrep_sink or existing.get("tool") not in _NATIVE_ARCHIVE_TOOLS)
+            and (not archive_semgrep_sink or existing.get("tool") not in _NATIVE_SEMGREP_CORROBORATORS)
         ):
             merged[duplicate_index] = primary
         rule_ids = {str(primary.get("rule_id"))} if primary.get("rule_id") else set()
@@ -380,7 +382,7 @@ def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
 
 def _deduplicate_native_rule_candidates(findings: list[dict]) -> list[dict]:
     """Keep native primary findings when Semgrep reports the identical rule site."""
-    native_tools = {"aletheore_parse_recursion", "aletheore_file_read_in_loop", "aletheore_unbounded_read", "aletheore_regex_compile_loop", "aletheore_linear_membership", "aletheore_relative_path", "aletheore_crlf_regex", "aletheore_subprocess_encoding", "aletheore_mutable_default", "aletheore_mutate_during_iteration", "aletheore_network_timeout", "aletheore_subprocess_timeout", "aletheore_swallowed_exception", "aletheore_unbounded_cache", "aletheore_xml_entity"}
+    native_tools = {"aletheore_parse_recursion", "aletheore_file_read_in_loop", "aletheore_unbounded_read", "aletheore_regex_compile_loop", "aletheore_linear_membership", "aletheore_relative_path", "aletheore_crlf_regex", "aletheore_subprocess_encoding", "aletheore_mutable_default", "aletheore_mutate_during_iteration", "aletheore_network_timeout", "aletheore_subprocess_timeout", "aletheore_swallowed_exception", "aletheore_unbounded_cache", "aletheore_xml_entity", "aletheore_csp_policy"}
     merged: list[dict] = []
     index: dict[tuple[str, int, str, str], int] = {}
 

@@ -1,0 +1,66 @@
+from pathlib import Path
+
+from aletheore.static_analysis import _SCANNERS, _deduplicate_native_rule_candidates
+from aletheore.static_analysis.csp_policy_scanner import _weak_directives, check_csp_policies
+
+
+FIXTURES = Path(__file__).parent / "fixtures" / "semgrep" / "csp"
+
+
+def _annotated_lines(path: Path, marker: str) -> set[int]:
+    return {
+        line_number
+        for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+        if marker in line
+    }
+
+
+def test_native_csp_parser_matches_html_policy_fixtures_without_safe_case_hits(tmp_path):
+    assert ("csp_policies", check_csp_policies) in _SCANNERS
+    unsafe = tmp_path / "unsafe.html"
+    safe = tmp_path / "safe.html"
+    unsafe.write_bytes((FIXTURES / "unsafe.html").read_bytes())
+    safe.write_bytes((FIXTURES / "safe.html").read_bytes())
+
+    result = check_csp_policies(tmp_path)
+
+    by_path = {item["path"]: item for item in result["findings"]}
+    assert {item["line"] for item in result["findings"] if item["path"] == "unsafe.html"} == _annotated_lines(unsafe, "ruleid:")
+    assert "safe.html" not in by_path
+    assert result["tools_skipped"] == []
+
+
+def test_native_csp_fixture_findings_are_marked_as_test_code(tmp_path):
+    fixture = tmp_path / "tests" / "fixtures" / "unsafe.html"
+    fixture.parent.mkdir(parents=True)
+    fixture.write_bytes((FIXTURES / "unsafe.html").read_bytes())
+
+    result = check_csp_policies(tmp_path)
+
+    assert result["findings"]
+    assert all(item["test_code"] is True for item in result["findings"])
+
+
+def test_csp_parser_respects_script_fallback_and_nonce_hash_exceptions():
+    assert _weak_directives("default-src https:") == ["default-src"]
+    assert _weak_directives("default-src https:; script-src 'self'") == []
+    assert _weak_directives("script-src 'unsafe-inline' 'nonce-fixed'; object-src 'none'") == []
+    assert _weak_directives("script-src 'unsafe-inline' 'sha256-abc'; object-src 'none'") == []
+    assert _weak_directives("img-src *; script-src 'self'; frame-ancestors 'none'") == []
+    assert _weak_directives("frame-ancestors https:") == ["frame-ancestors"]
+
+
+def test_native_csp_finding_is_used_as_semgrep_corroboration():
+    native = {
+        "tool": "aletheore_csp_policy",
+        "rule_id": "csp-weak-policy",
+        "path": "index.html",
+        "line": 4,
+        "category": "security",
+        "cwe": ["CWE-693"],
+    }
+    semgrep = {**native, "tool": "semgrep"}
+    merged = _deduplicate_native_rule_candidates([semgrep, native])
+    assert len(merged) == 1
+    assert merged[0]["tool"] == "aletheore_csp_policy"
+    assert merged[0]["corroborating_evidence"][0]["tool"] == "semgrep"
