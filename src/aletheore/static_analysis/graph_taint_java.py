@@ -33,7 +33,7 @@ from aletheore.static_analysis.graph_taint_flow import (
 )
 from aletheore.static_analysis.graph_taint_models import (
     is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer, is_ldap_filter_sanitizer,
-    is_numeric_sanitizer, is_path_sanitizer, request_source_text,
+    is_numeric_sanitizer, request_source_text,
 )
 from aletheore.static_analysis.java_constant_branch import (
     finding_uses_only_proven_dead_java_input,
@@ -1012,9 +1012,7 @@ def _java_path_tainted_names_at(function: _Function, seeds: set[str], before_byt
                 if _java_flows(fx, right, function.source, tainted):
                     tainted.add(name)
                 continue
-            if right.type == "method_invocation" and is_path_sanitizer(
-                "java", _java_call_name(right, function.source),
-            ):
+            if right.type == "method_invocation" and _java_is_path_sanitizer(function.source, right):
                 if not _java_if_assignment_may_preserve_taint(assignment, name, function.source, tainted, fx):
                     tainted.discard(name)
             elif _java_flows(fx, right, function.source, tainted):
@@ -1033,9 +1031,7 @@ def _java_path_traversal_sink(function: _Function, call, tainted: set[str]) -> b
         if not arguments:
             return False
         path = arguments[0]
-        if path.type == "method_invocation" and is_path_sanitizer(
-            "java", _java_call_name(path, function.source),
-        ):
+        if path.type == "method_invocation" and _java_is_path_sanitizer(function.source, path):
             return False
         return _java_is_source(path, function.source) or _contains_identifier(path, function.source, tainted)
     name = _java_call_name(call, function.source).casefold()
@@ -1069,9 +1065,7 @@ def _java_path_traversal_sink(function: _Function, call, tainted: set[str]) -> b
     if not arguments:
         return False
     path = arguments[0]
-    if path.type == "method_invocation" and is_path_sanitizer(
-        "java", _java_call_name(path, function.source),
-    ):
+    if path.type == "method_invocation" and _java_is_path_sanitizer(function.source, path):
         return False
     return _java_is_source(path, function.source) or _contains_identifier(path, function.source, tainted)
 
@@ -1483,6 +1477,28 @@ def _java_is_declared_receiver_type(
     return False
 
 
+def _java_is_path_sanitizer(source: bytes, call) -> bool:
+    """Trust getFileName only when the receiver is proven to be java.nio.Path."""
+    if _java_call_name(call, source) != "getFileName":
+        return False
+    receiver = call.child_by_field_name("object")
+    if receiver is None:
+        return False
+    receiver_text = _text(source, receiver)
+    source_text = source.decode("utf-8", errors="replace")
+    if re.match(r"(?:java\.nio\.file\.)?Path\.of\s*\(", receiver_text):
+        return receiver_text.startswith("java.nio.file.Path.") or bool(
+            re.search(r"\bimport\s+java\.nio\.file\.Path\s*;", source_text)
+        )
+    if receiver.type != "identifier":
+        return False
+    name = re.escape(receiver_text)
+    fully_qualified = re.search(rf"\bjava\.nio\.file\.Path\s+{name}\b", source_text)
+    imported_type = re.search(r"\bimport\s+java\.nio\.file\.Path\s*;", source_text)
+    simple_declaration = imported_type and re.search(rf"\bPath\s+{name}\b", source_text)
+    return bool(fully_qualified or simple_declaration)
+
+
 def _java_is_jdk_http_request_builder_name(function: _Function, receiver_name: str, call) -> bool:
     bindings = []
     for declaration in function.assignments:
@@ -1892,7 +1908,7 @@ _JAVA_ADAPTER = LanguageAdapter(
 
 
 def _java_path_clean(node, source: bytes) -> bool:
-    return node.type == "method_invocation" and is_path_sanitizer("java", _java_call_name(node, source))
+    return node.type == "method_invocation" and _java_is_path_sanitizer(source, node)
 
 
 def _java_ldap_is_sanitized(node, source: bytes) -> bool:

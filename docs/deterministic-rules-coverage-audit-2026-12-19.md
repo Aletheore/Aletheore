@@ -7020,3 +7020,13 @@ that binding after reassignment. A project-local module exporting an identity
 platform helper and cross-file platform-helper return remain quiet. The full
 graph-taint and orchestrator suites passed (**963 tests**), Ruff passed, and
 `git diff --check` passed.
+
+### Trust Java `getFileName` by receiver type (2026-12-25)
+
+The Java graph previously cleared path taint for any `getFileName()` call.
+It now requires receiver evidence for `java.nio.file.Path`, including a
+qualified `Path.of(...)` expression or a typed `Path` binding. A custom
+`FakePath.getFileName()` identity method retains the path-traversal finding;
+controls using the JDK `Path` API remain quiet. The full graph-taint and
+orchestrator suites passed (**964 tests**), Ruff passed, and `git diff
+--check` passed.

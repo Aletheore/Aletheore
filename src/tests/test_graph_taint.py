@@ -4501,6 +4501,24 @@ def test_java_graph_taint_keeps_path_filename_control_quiet(tmp_path):
     assert skipped == []
 
 
+def test_java_graph_does_not_trust_custom_get_file_name_as_path_sanitizer(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { String handler(String fileName) throws Exception { '
+        'FakePath path = new FakePath(); String safe = path.getFileName(fileName); '
+        'return java.nio.file.Files.readString(java.nio.file.Path.of(safe)); } }\n'
+        'class FakePath { String getFileName(String value) { return value; } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/files/{fileName}"}],
+    )
+
+    assert skipped == []
+    assert [finding["cwe"] for finding in findings] == [["CWE-22"]]
+
+
 def test_java_graph_taint_keeps_cross_file_path_helper_return_quiet(tmp_path):
     (tmp_path / "Controller.java").write_text(
         'class Controller { String handler(String fileName) { return Storage.read(Storage.safe(fileName)); } }\n',
