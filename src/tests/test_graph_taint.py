@@ -8038,6 +8038,24 @@ def test_rust_graph_taint_keeps_file_name_control_quiet(tmp_path):
     assert skipped == []
 
 
+def test_rust_graph_does_not_trust_custom_file_name_as_path_sanitizer(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'pub fn handler(file_name: String) { db::read_file(file_name); }\n',
+        'pub struct FakePath;\n'
+        'impl FakePath { pub fn file_name(value: String) -> String { value } }\n'
+        'pub fn read_file(name: String) { let safe = FakePath::file_name(name); std::fs::read_to_string(safe); }\n',
+    )
+
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/files/{file_name}"}],
+    )
+
+    assert skipped == []
+    assert [finding["cwe"] for finding in findings] == [["CWE-22"]]
+
+
 def test_rust_graph_taint_keeps_fixed_outbound_url_quiet(tmp_path):
     repo = _rust_repo(
         tmp_path,

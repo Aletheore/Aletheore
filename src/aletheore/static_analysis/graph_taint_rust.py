@@ -32,7 +32,7 @@ from aletheore.static_analysis.graph_guard_facts import attach_inferred, guard_a
 from aletheore.static_analysis.graph_taint_flow import (
     Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx,
 )
-from aletheore.static_analysis.graph_taint_models import is_header_log_sanitizer, is_html_sanitizer, is_path_sanitizer, request_source_text
+from aletheore.static_analysis.graph_taint_models import is_header_log_sanitizer, is_html_sanitizer, request_source_text
 
 _contains_identifier = fx_contains(_contains_identifier_base)
 _RUST_FUNCTIONS = {"function_item"}
@@ -522,7 +522,7 @@ def _rust_path_tainted_names_at(function: _Function, seeds: set[str], before_byt
         name = _taint_binding_name(left, function.source) if left is not None else None
         if name is None or right is None:
             continue
-        if right.type == "call_expression" and is_path_sanitizer("rust", _rust_call_name(right, function.source)):
+        if right.type == "call_expression" and _rust_is_path_sanitizer(right, function.source):
             names.discard(name)
         elif _rust_flows(fx, right, function.source, names):
             names.add(name)
@@ -545,7 +545,7 @@ def _rust_is_path_sink(function: _Function, call, tainted: set[str]) -> bool:
     if not args:
         return False
     path = args[0]
-    if path.type == "call_expression" and is_path_sanitizer("rust", _rust_call_name(path, function.source)):
+    if path.type == "call_expression" and _rust_is_path_sanitizer(path, function.source):
         return False
     return _rust_is_source(path, function.source) or _contains_identifier(path, function.source, tainted)
 
@@ -861,7 +861,24 @@ _RUST_ADAPTER = LanguageAdapter(
 
 
 def _rust_path_clean(node, source: bytes) -> bool:
-    return node.type == "call_expression" and is_path_sanitizer("rust", _rust_call_name(node, source))
+    return node.type == "call_expression" and _rust_is_path_sanitizer(node, source)
+
+
+def _rust_is_path_sanitizer(call, source: bytes) -> bool:
+    """Trust file_name only on a receiver proven to be std::path::Path."""
+    if _rust_call_name(call, source) != "file_name":
+        return False
+    function = call.child_by_field_name("function")
+    qualified = _text(source, function).replace(" ", "") if function is not None else ""
+    if re.match(r"std::path::Path::new\(.*\)\.file_name$", qualified):
+        return True
+    if re.match(r"Path::new\(.*\)\.file_name$", qualified):
+        text = source.decode("utf-8", errors="replace")
+        return bool(
+            re.search(r"(?m)^\s*use\s+std::path::Path\s*;", text)
+            and not re.search(r"\b(?:struct|enum|type)\s+Path\b", text)
+        )
+    return False
 
 
 def _rust_models() -> dict[str, ClassModel]:

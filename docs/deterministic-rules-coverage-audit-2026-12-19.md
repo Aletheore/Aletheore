@@ -7050,3 +7050,12 @@ declarations. A `filepath.Base` call without the standard package import
 retains the path-traversal finding. Controls using the standard library stay
 quiet. The full graph-taint and orchestrator suites passed (**966 tests**),
 Ruff passed, and `git diff --check` passed.
+
+### Trust Rust `file_name` by receiver provenance (2026-12-25)
+
+The Rust graph previously cleared path taint for any method named
+`file_name`. It now accepts the standard `std::path::Path::new(...)
+.file_name()` chain and an imported `Path::new(...)` chain, while a custom
+`FakePath::file_name()` identity method retains the path-traversal finding.
+The full graph-taint and orchestrator suites passed (**967 tests**), Ruff
+passed, and `git diff --check` passed.
