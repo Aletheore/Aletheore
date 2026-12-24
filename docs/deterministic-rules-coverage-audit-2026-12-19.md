@@ -6481,3 +6481,20 @@ same-path candidate.
 - With the same CA/settings environment, the complete Semgrep scanner module
   passed **79 tests in 72.51 seconds**, compared with **78 tests in 476.39
   seconds** before the startup change. Ruff and `git diff --check` passed.
+
+# JavaScript SSRF scope and per-rule timeout recovery (2026-12-24)
+
+- The JavaScript SSRF rule repeatedly hit Semgrep's taint fixpoint timeout on
+  `src/aletheore/static/map.js`, a browser-side asset that has no server request
+  input sources. Running the rule alone and increasing the subprocess budget
+  to 300 seconds still produced the fixpoint timeout.
+- The JavaScript SSRF rule now excludes `**/static/**` assets. A direct
+  Semgrep run on the affected file completed with no findings or errors after
+  the exclusion. This keeps the server-side SSRF rule focused on executable
+  server code; it does not claim coverage for client-side request risks.
+- The scanner also retries remaining rule/file timeout pairs with the
+  individual compiled rule. Its regression test verifies successful recovery
+  replaces only that pair's findings and clears the corresponding timeout;
+  unresolved isolated timeouts remain reportable. The real isolated check
+  confirmed that Semgrep's fixpoint error must stay visible when the rule
+  itself still cannot complete.

@@ -926,6 +926,58 @@ def test_fixpoint_timeout_retry_replaces_partial_local_results_and_clears_recove
     assert recovered["paths"]["scanned"] == [str(source)]
 
 
+def test_fixpoint_timeout_retry_isolates_the_still_timed_out_rule(tmp_path):
+    import yaml
+
+    from aletheore.static_analysis.semgrep_scanner import _retry_local_fixpoint_timeout_files
+
+    source = tmp_path / "map.js"
+    source.write_text("fetch('/api/map');\n", encoding="utf-8")
+    config = tmp_path / "combined.yaml"
+    config.write_text(
+        "rules:\n"
+        "  - id: ssrf-javascript-hint\n    languages: [javascript]\n    severity: WARNING\n    message: SSRF\n    pattern: fetch(...)\n"
+        "  - id: unrelated-rule\n    languages: [javascript]\n    severity: WARNING\n    message: other\n    pattern: console.log(...)\n",
+        encoding="utf-8",
+    )
+    timed_out = {
+        "type": "Timeout", "rule_id": "ssrf-javascript-hint", "path": str(source),
+        "message": "fixpoint timed out",
+    }
+    broad_finding = {
+        "check_id": "local.unrelated-rule", "path": str(source), "start": {"line": 1},
+        "extra": {"severity": "WARNING", "message": "unrelated finding", "metadata": {}},
+    }
+    isolated_finding = {
+        "check_id": "local.ssrf-javascript-hint", "path": str(source), "start": {"line": 1},
+        "extra": {"severity": "WARNING", "message": "isolated finding", "metadata": {}},
+    }
+    calls = []
+
+    def run_payload(binary, configs, targets, repo_path, timeout):
+        calls.append((configs, targets))
+        if configs == [str(config)]:
+            return {
+                "results": [broad_finding], "errors": [timed_out],
+                "paths": {"scanned": [str(source)]},
+            }, None
+        isolated = yaml.safe_load(Path(configs[0]).read_text(encoding="utf-8"))
+        assert [rule["id"] for rule in isolated["rules"]] == ["ssrf-javascript-hint"]
+        return {"results": [isolated_finding], "errors": [], "paths": {"scanned": [str(source)]}}, None
+
+    with patch("aletheore.static_analysis.semgrep_scanner._run_semgrep_payload", side_effect=run_payload):
+        recovered = _retry_local_fixpoint_timeout_files(
+            "/usr/bin/semgrep", config, tmp_path, 30,
+            {"results": [], "errors": [timed_out], "paths": {"scanned": []}},
+            {"ssrf-javascript-hint", "unrelated-rule"},
+        )
+
+    assert len(calls) == 2
+    assert recovered["results"] == [broad_finding, isolated_finding]
+    assert recovered["errors"] == []
+    assert recovered["paths"]["scanned"] == [str(source)]
+
+
 def test_fixpoint_timeout_retry_keeps_retry_timeout_visible(tmp_path):
     from aletheore.static_analysis.semgrep_scanner import _retry_local_fixpoint_timeout_files
 

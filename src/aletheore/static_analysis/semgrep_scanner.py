@@ -832,6 +832,68 @@ def _retry_local_fixpoint_timeout_files(
             and str(item.get("check_id") or "").rsplit(".", 1)[-1] in custom_rule_ids
         )
 
+        # A whole-catalog retry may still starve one taint rule because other
+        # rules compete for fixpoint work on the same large file. Run each
+        # remaining local rule/file pair alone; successful results replace
+        # only that pair, while unresolved timeout evidence stays visible.
+        for timeout_error in retry_payload.get("errors") or []:
+            if not isinstance(timeout_error, dict) or _semgrep_error_type(timeout_error) != "timeout":
+                continue
+            timed_out_rule = str(timeout_error.get("rule_id") or "").rsplit(".", 1)[-1]
+            timeout_path = timeout_error.get("path")
+            if timed_out_rule not in custom_rule_ids or not isinstance(timeout_path, str) or not timeout_path:
+                continue
+            timeout_candidate = Path(timeout_path)
+            if not timeout_candidate.is_absolute():
+                timeout_candidate = repo_path / timeout_candidate
+            try:
+                timeout_resolved = str(timeout_candidate.resolve())
+            except OSError:
+                continue
+            if timeout_resolved != raw_path:
+                continue
+            isolated_rule = _custom_rule_document(custom_rules_config, timed_out_rule)
+            if isolated_rule is None:
+                continue
+            with tempfile.TemporaryDirectory(prefix="aletheore-semgrep-timeout-") as temp_dir:
+                isolated_config = Path(temp_dir) / "rule.yaml"
+                isolated_config.write_text(
+                    yaml.safe_dump({"rules": [isolated_rule]}, sort_keys=False, allow_unicode=True),
+                    encoding="utf-8",
+                )
+                isolated_payload, isolated_error = _run_semgrep_payload(
+                    binary, [str(isolated_config)], [raw_path], repo_path, timeout,
+                )
+            if isolated_error or isolated_payload is None:
+                continue
+            pair_relative_path = _relative_path(raw_path, repo_path)
+            results = [
+                item for item in results
+                if not (
+                    isinstance(item, dict)
+                    and str(item.get("check_id") or "").rsplit(".", 1)[-1] == timed_out_rule
+                    and isinstance(item.get("path"), str)
+                    and _relative_path(item["path"], repo_path) == pair_relative_path
+                )
+            ]
+            results.extend(
+                item for item in isolated_payload.get("results") or []
+                if isinstance(item, dict)
+                and str(item.get("check_id") or "").rsplit(".", 1)[-1] == timed_out_rule
+            )
+            retry_errors = [
+                item for item in retry_errors
+                if not (
+                    isinstance(item, dict)
+                    and _semgrep_error_type(item) == "timeout"
+                    and str(item.get("rule_id") or "").rsplit(".", 1)[-1] == timed_out_rule
+                    and isinstance(item.get("path"), str)
+                    and _relative_path(item["path"], repo_path) == pair_relative_path
+                )
+            ]
+            retry_errors.extend(isolated_payload.get("errors") or [])
+            scanned.update((isolated_payload.get("paths") or {}).get("scanned") or [])
+
     remaining_errors = []
     for error in errors:
         if not isinstance(error, dict) or _semgrep_error_type(error) != "timeout":
@@ -856,6 +918,24 @@ def _retry_local_fixpoint_timeout_files(
     if isinstance(payload.get("paths"), dict):
         payload["paths"]["scanned"] = sorted(scanned)
     return payload
+
+
+def _custom_rule_document(custom_rules_config: Path, rule_id: str) -> dict | None:
+    """Return one compiled Semgrep rule from the combined local configuration."""
+    try:
+        document = yaml.safe_load(custom_rules_config.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError):
+        return None
+    rules = document.get("rules") if isinstance(document, dict) else None
+    if not isinstance(rules, list):
+        return None
+    return next(
+        (
+            rule for rule in rules
+            if isinstance(rule, dict) and rule.get("id") == rule_id
+        ),
+        None,
+    )
 
 
 def _semgrep_error_type(error: dict) -> str:

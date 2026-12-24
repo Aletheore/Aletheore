@@ -54,6 +54,10 @@ rules:
     message: Untrusted input may control an outbound URL; validate destinations and redirects against an allowlist.
     paths:
       exclude:
+        # Browser assets make outbound requests from the user agent; they
+        # cannot cause server-side request forgery and can trigger expensive
+        # taint fixpoints on large generated or bundled files.
+        - "**/static/**"
         - "**/__tests__/**"
         - "**/tests/**"
         - "**/test/**"
