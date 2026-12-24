@@ -1817,6 +1817,50 @@ def test_javascript_graph_xss_is_integrated_into_cli_dataflow_paths(tmp_path):
 
 
 @pytest.mark.parametrize(
+    "helper",
+    [
+        'function check(value) { return /(a+)+$/.test(value); }\nmodule.exports = { check };\n',
+        'function check(value) { const pattern = new RegExp("^(a|aa)+$"); return pattern.test(value); }\nmodule.exports = { check };\n',
+    ],
+)
+def test_javascript_graph_tracks_request_input_into_cross_file_redos(tmp_path, helper):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { check } = require("./db");\nfunction handler(req) { return check(req.query.value); }\n',
+        helper,
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, [{"file": "app.js", "handler": "handler", "path": "/check"}],
+        repo, build_call_graph(repo, ["javascript"]),
+    )
+
+    finding, = [item for item in evidence["findings"] if item["cwe"] == ["CWE-1333"]]
+    assert finding["rule_id"] == "javascript-graph-cross-file-redos"
+    assert finding["path"] == "db.js"
+    path, = [item for item in evidence["dataflow_paths"] if item["rule_id"] == finding["rule_id"]]
+    assert path["category"] == "request-input-to-redos"
+
+
+def test_javascript_graph_keeps_linear_regex_out_of_cross_file_redos(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { check } = require("./db");\nfunction handler(req) { return check(req.query.value); }\n',
+        'function check(value) { return /^[a-z]+$/.test(value); }\nmodule.exports = { check };\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/check"}],
+    )
+
+    assert not any(finding["cwe"] == ["CWE-1333"] for finding in findings)
+    assert skipped == []
+
+
+@pytest.mark.parametrize(
     "helper", [
         'function sendNext(url) { res.redirect(url); }\nmodule.exports = { sendNext };\n',
         'function sendNext(url) { window.location.href = url; }\nmodule.exports = { sendNext };\n',

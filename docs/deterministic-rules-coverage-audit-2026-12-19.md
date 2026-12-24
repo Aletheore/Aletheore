@@ -6332,3 +6332,16 @@ are checked independently. A parser with `resolve_entities=False`,
 CLI dataflow as `external-input-to-xxe`. This does not claim coverage for every
 XML library or XML configuration. The full graph suite passes **813 tests**,
 and Ruff plus `git diff --check` pass.
+
+### Native JavaScript cross-file ReDoS flow (2026-12-24)
+
+The native ReDoS check also follows JavaScript/TypeScript request input across
+resolved route-to-helper calls into `RegExp.prototype.test`/`exec` and string
+regex methods when the pattern is a literal or a local `RegExp` constructed
+from a literal. Direct regex literals and `new RegExp` variables are covered;
+a linear literal stays quiet. The finding maps to `request-input-to-redos` and
+remains a LOW-confidence INFO hint. This does not claim general regex
+complexity analysis or prove worst-case runtime behavior.
+Direct and constructed regex positives, a safe linear control, and CLI flow
+mapping pass in the graph suite: **820 tests**. Ruff and `git diff --check`
+pass.

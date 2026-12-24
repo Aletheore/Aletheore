@@ -18,6 +18,7 @@ from aletheore.static_analysis.graph_taint import (
     _MAX_CALL_EDGES,
     _MAX_FLOW_STATES,
     _MAX_PYTHON_FILES,
+    _redos_pattern_is_dangerous,
     _SQL_LITERAL,
     _SQL_SINKS,
     _call_arguments,
@@ -350,6 +351,76 @@ def _js_header_log_sink(function: _Function, call, tainted: set[str]) -> str | N
         not _js_header_log_sanitized(value, function.source)
         and (_js_is_source(value, function.source) or _contains_identifier(value, function.source, tainted))
     ) else None
+
+
+def _js_regex_pattern_text(function: _Function, node, before_byte: int) -> str | None:
+    """Resolve only literal JavaScript regexes and local literal RegExp constructors."""
+    if node is None:
+        return None
+    if node.type == "regex":
+        raw = _text(function.source, node)
+        if len(raw) < 2 or not raw.startswith("/"):
+            return None
+        escaped = False
+        in_class = False
+        closing = None
+        for index in range(1, len(raw)):
+            character = raw[index]
+            if escaped:
+                escaped = False
+            elif character == "\\":
+                escaped = True
+            elif character == "[":
+                in_class = True
+            elif character == "]":
+                in_class = False
+            elif character == "/" and not in_class:
+                closing = index
+        return raw[1:closing] if closing is not None else None
+    if node.type in {"call_expression", "new_expression"}:
+        function_node = node.child_by_field_name("function") or node.child_by_field_name("constructor")
+        if function_node is None or _text(function.source, function_node).casefold() != "regexp":
+            return None
+        args = _js_arguments(node, function.source)
+        if not args or args[0].type != "string":
+            return None
+        try:
+            value = python_ast.literal_eval(_text(function.source, args[0]))
+        except (RecursionError, SyntaxError, ValueError):
+            return None
+        return value if isinstance(value, str) else None
+    if node.type != "identifier":
+        return None
+    name = _text(function.source, node)
+    pattern = None
+    for assignment, left, right in _js_assignments(function):
+        if assignment.start_byte >= before_byte:
+            break
+        if left is None or left.type != "identifier" or _text(function.source, left) != name:
+            continue
+        pattern = _js_regex_pattern_text(function, right, assignment.start_byte) if right.type in {
+            "regex", "call_expression", "new_expression",
+        } else None
+    return pattern
+
+
+def _js_redos_sink(function: _Function, call, tainted: set[str]) -> bool:
+    """Find request input tested by a statically dangerous regex literal."""
+    if call.type != "call_expression":
+        return False
+    method, receiver = _js_call_parts(call, function.source)
+    args = _js_arguments(call, function.source)
+    pattern = value = None
+    if method.casefold() in {"test", "exec"} and receiver is not None and args:
+        pattern, value = receiver, args[0]
+    elif method.casefold() in {"match", "matchall", "search", "replace", "replaceall", "split"} and receiver is not None and args:
+        pattern, value = args[0], receiver
+    if pattern is None or value is None:
+        return False
+    if not (_js_is_source(value, function.source) or _contains_identifier(value, function.source, tainted)):
+        return False
+    text = _js_regex_pattern_text(function, pattern, call.start_byte)
+    return text is not None and _redos_pattern_is_dangerous(text)
 
 def _js_flows(fx, node, source: bytes, names: set[str]) -> bool:
     if fx is None:
@@ -934,6 +1005,7 @@ def find_javascript_graph_sql_candidates(
                         command_flow = is_call and _js_command_injection_sink(current, sink, tainted)
                         redirect_flow = _js_open_redirect_sink(current, sink, tainted)
                         template_flow = is_call and _js_template_sink(current, sink, tainted)
+                        redos_flow = is_call and _js_redos_sink(current, sink, tainted)
                     path_tainted = _js_path_tainted_names_at(current, set(path_seeds), sink.start_byte, fx["path"])
                     with use_fx(fx["path"]):
                         path_flow = is_call and _js_path_traversal_sink(current, sink, path_tainted)
@@ -945,7 +1017,7 @@ def find_javascript_graph_sql_candidates(
                     )
                     with use_fx(fx["structured"]):
                         nosql_flow = is_call and _js_nosql_sink(current, sink, structured_names)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow and not nosql_flow and not header_log_flow:
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow and not redos_flow and not nosql_flow and not header_log_flow:
                         continue
                     sink_line = sink.start_point[0] + 1
                     rule_id = (
@@ -955,7 +1027,8 @@ def find_javascript_graph_sql_candidates(
                         if path_flow else "javascript-graph-cross-file-reflected-xss"
                         if xss_flow else "javascript-graph-cross-file-open-redirect"
                         if redirect_flow else "javascript-graph-cross-file-template-injection"
-                        if template_flow else "javascript-graph-cross-file-nosql-injection"
+                        if template_flow else "javascript-graph-cross-file-redos"
+                        if redos_flow else "javascript-graph-cross-file-nosql-injection"
                         if nosql_flow else "javascript-graph-cross-file-header-log-injection"
                         if header_log_flow else "javascript-graph-cross-file-sql-injection"
                     )
@@ -973,12 +1046,13 @@ def find_javascript_graph_sql_candidates(
                             if path_flow else "Request input may reach an HTML response through a resolved cross-file call path"
                             if xss_flow else "Request input may reach a redirect destination through a resolved cross-file call path"
                             if redirect_flow else "Request input may reach dynamic template source through a resolved cross-file call path"
-                            if template_flow else "Client-controlled JSON structure may reach a document database query through a resolved cross-file call path"
+                            if template_flow else "Request input may reach a regular expression with nested or overlapping quantifiers through a resolved cross-file call path"
+                            if redos_flow else "Client-controlled JSON structure may reach a document database query through a resolved cross-file call path"
                             if nosql_flow else "Request input may reach a response header or logger through a resolved cross-file call path"
                             if header_log_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-943" if nosql_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"], "confidence": "LOW", "hint": True,
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-1333" if redos_flow else "CWE-943" if nosql_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"], "confidence": "LOW", "hint": True,
                         "evidence_type": "internal_graph_taint_candidate", "request_input_flow": True,
                         "path": current.path, "line": sink_line, "column": sink.start_point[1] + 1,
                         "message": (
@@ -989,6 +1063,7 @@ def find_javascript_graph_sql_candidates(
                             if xss_flow else "Request-derived JavaScript/TypeScript input reaches a redirect destination through Aletheore's resolved cross-file call graph; accept only local paths or validate against an explicit origin allowlist."
                             if redirect_flow else "Request-derived JavaScript/TypeScript input reaches dynamic template source through Aletheore's resolved cross-file call graph; keep the template static and pass input as escaped context data."
                             if template_flow else "Client-controlled JSON structure reaches a document database query through Aletheore's resolved cross-file call graph; build query operators server-side and validate scalar values."
+                            if redos_flow else "Request-derived JavaScript/TypeScript input is tested by a regex with nested or overlapping quantifiers; simplify the pattern or use a linear-time regex engine."
                             if nosql_flow else "Request-derived JavaScript/TypeScript input reaches a response header through Aletheore's resolved cross-file call graph; remove CR and LF before writing the header."
                             if header_log_flow == "header" else "Request-derived JavaScript/TypeScript input reaches a logger through Aletheore's resolved cross-file call graph; remove CR and LF before logging and prefer structured fields."
                             if header_log_flow else "Request-derived JavaScript/TypeScript input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters."

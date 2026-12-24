@@ -718,7 +718,10 @@ def annotate_route_reachable_findings(
                         else "external-input-to-xxe"
                         if finding.get("rule_id") == "python-graph-cross-file-xxe"
                         else "request-input-to-redos"
-                        if finding.get("rule_id") == "python-graph-cross-file-redos"
+                        if finding.get("rule_id") in {
+                            "python-graph-cross-file-redos",
+                            "javascript-graph-cross-file-redos",
+                        }
                         else "request-input-to-ldap-injection"
                         if finding.get("rule_id") == "python-graph-cross-file-ldap-injection"
                         else "request-input-to-nosql-injection"
