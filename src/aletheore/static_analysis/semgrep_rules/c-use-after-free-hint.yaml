@@ -9,13 +9,23 @@ rules:
       references:
         - https://cwe.mitre.org/data/definitions/416.html
       fix: "Do not dereference storage after free. Clear or transfer ownership of aliases and keep object lifetimes explicit."
-    message: The same pointer is indexed after free in this block; review this use-after-free.
-    patterns:
+    message: The same pointer is dereferenced immediately after free; review this use-after-free.
+    pattern-either:
       - pattern: |
-          {
-            ...
-            free($PTR);
-            ...
-            $PTR[$INDEX];
-            ...
-          }
+          free($PTR);
+          return $PTR[$INDEX];
+      - pattern: |
+          free($PTR);
+          return *$PTR;
+      - pattern: |
+          free($PTR);
+          return $PTR->$FIELD;
+      - pattern: |
+          free($PTR);
+          $PTR[$INDEX];
+      - pattern: |
+          free($PTR);
+          *$PTR;
+      - pattern: |
+          free($PTR);
+          $PTR->$FIELD;
