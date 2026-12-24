@@ -5,6 +5,8 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Removed the native CSP scanner's 1,000,000-byte file cap. A regression verifies a weak policy after the former limit is still analyzed and reported.
+
 - Added optional Maven-Lockfile support to dependency scanning. Configured modules recognize JSON and frozen POM lockfiles, including custom JSON names, and report missing per-module locks without requiring a lockfile for ordinary Maven projects.
 
 - Improved native SQL flow recognition for common CTE, `MERGE`, `TRUNCATE`, stored procedure, and SQLite `PRAGMA` query forms across supported languages, with prose controls to keep plain-text calls quiet.
