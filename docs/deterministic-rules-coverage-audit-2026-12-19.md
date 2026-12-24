@@ -5945,13 +5945,16 @@ recognized when initialized by `HttpClient.newHttpClient()` or
 objects such as `HttpGet`. `URL.openConnection` and `URL.openStream` are also
 recognized when the receiver is a typed or directly constructed `URL`; the
 `URI.create(...).toURL()` conversion is covered with exact receiver checks.
+OkHttp `newCall(request).execute()` and `enqueue(...)` are recognized when
+`newCall` is invoked on a declared `OkHttpClient` and the request argument is
+tainted.
 This extends route-to-sink SSRF analysis beyond the existing Spring
 `RestTemplate` calls while keeping unrelated methods named `send` or `execute`
 outside the sink model. Regression fixtures cover route parameters wrapped
 through JDK and Apache request builders, URL open calls, literal safe URLs,
 unrelated fake client methods, and same-named local shadowing, including a
 local whose lexical block ends before a later field call. The Java-focused
-graph suite passed **218 tests**. Inherited client fields, interface-typed
+graph suite passed **221 tests**. Inherited client fields, interface-typed
 wrapper aliases, Apache `var` factory inference, and dynamic request-builder
 flows remain unresolved; this is additional native coverage, not a claim of
 complete Java SSRF coverage.

@@ -952,14 +952,38 @@ def _java_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
         # this adapter to locals or enclosing-class fields declared HttpClient.
         if not _java_is_declared_receiver_type(function, receiver_name, call, {"HttpClient"}):
             return False
-    elif name == "execute":
+    elif name in {"execute", "enqueue"}:
         receiver = call.child_by_field_name("object")
-        receiver_name = _text(function.source, receiver)
-        if receiver is None or receiver.type != "identifier":
+        if receiver is None:
             return False
-        if not _java_is_declared_receiver_type(
-            function, receiver_name, call, {"HttpClient", "CloseableHttpClient"}
+        if receiver.type == "identifier":
+            if name != "execute":
+                return False
+            receiver_name = _text(function.source, receiver)
+            if not _java_is_declared_receiver_type(
+                function, receiver_name, call, {"HttpClient", "CloseableHttpClient"}
+            ):
+                return False
+        elif (
+            receiver.type == "method_invocation"
+            and _java_call_name(receiver, function.source) == "newCall"
         ):
+            client = receiver.child_by_field_name("object")
+            request_arguments = _java_arguments(receiver, function.source)
+            if (
+                client is None or client.type != "identifier"
+                or not _java_is_declared_receiver_type(
+                    function, _text(function.source, client), call, {"OkHttpClient"}
+                )
+                or not request_arguments
+                or not (
+                    _java_is_source(request_arguments[0], function.source)
+                    or _contains_identifier(request_arguments[0], function.source, tainted)
+                )
+            ):
+                return False
+            return True
+        else:
             return False
     elif name in {"openconnection", "openstream"}:
         receiver = call.child_by_field_name("object")

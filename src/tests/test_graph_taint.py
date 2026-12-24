@@ -3486,6 +3486,49 @@ def test_java_graph_keeps_safe_and_unrelated_execute_calls_quiet(tmp_path):
     assert not any(item["cwe"] == ["CWE-918"] for item in findings)
 
 
+@pytest.mark.parametrize("dispatch", ["execute", "enqueue"])
+def test_java_graph_taint_follows_route_url_through_okhttp_new_call(tmp_path, dispatch):
+    dispatch_call = (
+        "client.newCall(request).execute(); return \"done\";"
+        if dispatch == "execute"
+        else "client.newCall(request).enqueue(callback); return \"queued\";"
+    )
+    callback_parameter = "" if dispatch == "execute" else ", okhttp3.Callback callback"
+    (tmp_path / "Proxy.java").write_text(
+        "class Proxy { String handler(String url"
+        f"{callback_parameter}) throws Exception {{ "
+        "okhttp3.Request request = new okhttp3.Request.Builder().url(url).build(); "
+        "okhttp3.OkHttpClient client = new okhttp3.OkHttpClient(); "
+        f"{dispatch_call} }} }}\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Proxy.java", "handler": "Proxy.handler", "path": "/proxy/{url}"}],
+    )
+
+    assert skipped == []
+    finding, = [item for item in findings if item["cwe"] == ["CWE-918"]]
+    assert finding["rule_id"] == "java-graph-route-ssrf"
+
+
+def test_java_graph_keeps_fake_okhttp_new_call_quiet(tmp_path):
+    (tmp_path / "Proxy.java").write_text(
+        "class Proxy { Object handler(String url) { FakeClient client = new FakeClient(); "
+        "FakeRequest request = new FakeRequest(url); return client.newCall(request).execute(); } }\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Proxy.java", "handler": "Proxy.handler", "path": "/proxy/{url}"}],
+    )
+
+    assert skipped == []
+    assert not any(item["cwe"] == ["CWE-918"] for item in findings)
+
+
 @pytest.mark.parametrize("method", ["openConnection", "openStream"])
 def test_java_graph_taint_follows_route_url_into_java_net_url_open_calls(tmp_path, method):
     (tmp_path / "Proxy.java").write_text(
