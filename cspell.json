@@ -584,6 +584,8 @@
     "normpath",
     "deque",
     "defaultdict",
-    "sqli"
+    "sqli",
+    "isdigit",
+    "strncmp"
   ]
 }
