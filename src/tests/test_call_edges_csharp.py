@@ -111,7 +111,9 @@ def _type_lookups(tmp_path, monkeypatch, links: int) -> int:
     (repo / "A.cs").write_text(f"class A {{ void Run(object q) {{ q{chain}; }} }}")
     with monkeypatch.context() as m:
         m.setattr(csharp._Walker, "type_of", counted)
-        build_call_graph(repo)
+        graph = build_call_graph(repo)
+    assert graph.failed_languages == []
+    assert graph.by_language["csharp"]["call_sites"] == links       # every link was looked at, not only the first
     return calls[0]
 
 
