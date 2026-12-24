@@ -37,6 +37,7 @@ from aletheore.static_analysis.semgrep_scanner import check_semgrep
 from aletheore.static_analysis.sonarqube_scanner import check_sonarqube
 from aletheore.static_analysis.structured_syntax_scanner import check_structured_syntax
 from aletheore.static_analysis.subprocess_encoding_scanner import check_subprocess_encoding
+from aletheore.static_analysis.swallowed_exception_scanner import check_swallowed_exceptions
 from aletheore.static_analysis.archive_bomb_scanner import check_archive_bombs
 from aletheore.static_analysis.archive_slip_scanner import check_archive_slip
 from aletheore.static_analysis.trivy_scanner import check_trivy
@@ -100,6 +101,7 @@ _SCANNERS = (
     ("crlf_regexes", check_crlf_sensitive_regexes),
     ("subprocess_encoding", check_subprocess_encoding),
     ("network_timeouts", check_network_timeouts),
+    ("swallowed_exceptions", check_swallowed_exceptions),
     ("mutable_defaults", check_mutable_defaults),
     ("mutate_during_iteration", check_mutate_during_iteration),
     ("duplicate_code", find_duplicate_code_blocks),
@@ -374,7 +376,7 @@ def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
 
 def _deduplicate_native_rule_candidates(findings: list[dict]) -> list[dict]:
     """Keep native primary findings when Semgrep reports the identical rule site."""
-    native_tools = {"aletheore_parse_recursion", "aletheore_file_read_in_loop", "aletheore_unbounded_read", "aletheore_regex_compile_loop", "aletheore_linear_membership", "aletheore_relative_path", "aletheore_crlf_regex", "aletheore_subprocess_encoding", "aletheore_mutable_default", "aletheore_mutate_during_iteration", "aletheore_network_timeout", "aletheore_subprocess_timeout"}
+    native_tools = {"aletheore_parse_recursion", "aletheore_file_read_in_loop", "aletheore_unbounded_read", "aletheore_regex_compile_loop", "aletheore_linear_membership", "aletheore_relative_path", "aletheore_crlf_regex", "aletheore_subprocess_encoding", "aletheore_mutable_default", "aletheore_mutate_during_iteration", "aletheore_network_timeout", "aletheore_subprocess_timeout", "aletheore_swallowed_exception"}
     merged: list[dict] = []
     index: dict[tuple[str, int, str, str], int] = {}
 
