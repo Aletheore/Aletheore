@@ -5,6 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Fixed: the database map of a Rails app now reads `db/schema.rb`, so tables whose old migrations were deleted or squashed are found (43 tables instead of 5 in one app). Migrations newer than that file are applied on top. Tables with `id: :uuid` keep their `id` column, and generated, enum and other database-specific column types, multi-column `t.index` and `t.check_constraint` are no longer dropped.
 - Fixed: a scan of a C# repository with long method chains (about 20 or more linked calls, common in database queries and mapping setup) no longer hangs while building the call graph. The edges found are the same.
 
 ## 0.19.1 - 2026-12-24

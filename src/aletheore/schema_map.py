@@ -1205,7 +1205,12 @@ def extract_schema(repo_path: Path, migration_directories: list[str]) -> dict:
     # both event shapes uniformly, so every file's events - regardless of
     # source - replay through the same call.
     events_by_file = sql_events_by_file | orm_events_by_file
-    for rel_path in sorted(events_by_file):
+    # db/schema.rb is the state the newer files in db/migrate build on, so it
+    # sorts where that directory does, not after it.
+    for rel_path in sorted(
+        events_by_file,
+        key=lambda path: f"{path.removesuffix('schema.rb')}migrate" if path.endswith("db/schema.rb") else path,
+    ):
         _merge_schema_events(
             tables,
             relations,
