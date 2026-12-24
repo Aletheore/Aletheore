@@ -6517,10 +6517,24 @@ and **27** applicable rules initially reported three taint fixpoint timeouts
 and eight partial-parse errors. The timeout retry recovered the SQL-injection
 timeout on `static/map.js` after static browser assets were excluded from the
 server-side JavaScript SQL rule, and recovered two SSRF timeouts on bundled
-browser libraries when each rule/file pair was isolated. One timeout remains:
-`prototype-pollution-external-keys-hint` on `static/map.js`. It remains visible
-as an incomplete scan; no claim of full JavaScript/TypeScript timeout
-elimination is made.
+browser libraries when each rule/file pair was isolated. The prototype rule's
+`_.set` sink was subsequently moved to the native JS/TS graph pass; an isolated
+replay of the remaining Semgrep rule against `static/map.js` then completed
+with **zero fixpoint timeouts**. This verifies that specific rule/file pair,
+not that the full JavaScript/TypeScript catalog is timeout-free.
+
+### Native JavaScript dynamic path setter flow (2026-12-24)
+
+The Semgrep prototype-pollution rule's `_.set` sink caused a fixpoint timeout
+on a large browser file even when that file had no request source or lodash
+setter call. The sink now runs through Aletheore's native JS/TS flow graph,
+which follows request or browser input to lodash `_.set` and `_.setWith` calls
+within a handler and across resolved call edges. Tests cover unsafe paths,
+literal safe paths, and unrelated `store.set` calls. Semgrep continues to
+handle recursive merge sinks. The exact `static/map.js` replay completed with
+**zero** fixpoint timeouts, and the related graph, rule fixture, taint-model,
+and scanner suites passed (**1,125 tests**). Ruff and `git diff --check`
+passed.
 
 ### C external-input buffer source regressions (2026-12-24)
 

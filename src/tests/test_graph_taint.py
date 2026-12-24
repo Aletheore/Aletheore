@@ -942,6 +942,53 @@ def _js_repo(tmp_path: Path, extension: str, route: str, helper: str) -> Path:
     return tmp_path
 
 
+def test_javascript_graph_tracks_request_path_to_lodash_set_in_same_function(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'function handler(req) {\n'
+        '  const path = req.query.path;\n'
+        '  _.set(settings, path, "x");\n'
+        '  _.setWith(settings, path, "x", Object);\n'
+        '  store.set(settings, path, "x");\n'
+        '  _.set(settings, "theme", "dark");\n'
+        '}\n',
+        "",
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/settings", "framework": "express"}],
+    )
+
+    assert skipped == []
+    assert [finding["rule_id"] for finding in findings] == [
+        "javascript-graph-prototype-pollution", "javascript-graph-prototype-pollution",
+    ]
+    assert all(finding["cwe"] == ["CWE-1321"] for finding in findings)
+    assert [finding["line"] for finding in findings] == [3, 4]
+    assert all(finding["path"] == "app.js" for finding in findings)
+
+
+def test_javascript_graph_tracks_request_path_to_cross_file_lodash_set(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { setUserSetting } = require("./db");\nfunction handler(req) { setUserSetting(req.query.path); }\n',
+        'function setUserSetting(path) { _.set(settings, path, "x"); _.set(settings, "theme", "dark"); }\nmodule.exports = { setUserSetting };\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/settings", "framework": "express"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "javascript-graph-prototype-pollution"
+    assert finding["cwe"] == ["CWE-1321"]
+    assert finding["path"] == "db.js" and finding["line"] == 1
+    assert finding["flow_source"] == {"file": "app.js", "line": 2}
+
+
 @pytest.mark.parametrize("reexport", [
     "export type * from './types.js';",
     "export type * as Types from './types.js';",

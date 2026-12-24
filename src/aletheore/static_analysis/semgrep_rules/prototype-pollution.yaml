@@ -29,4 +29,3 @@ rules:
           - pattern: _.merge($TARGET, $DATA)
           - pattern: _.defaultsDeep($TARGET, $DATA)
           - pattern: merge($TARGET, $DATA)
-          - pattern: _.set($TARGET, $PATH, $VALUE)

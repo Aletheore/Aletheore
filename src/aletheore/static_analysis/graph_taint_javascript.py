@@ -724,6 +724,18 @@ def _js_nosql_sink(function: _Function, call, structured_names: set[str]) -> boo
     )
 
 
+def _js_prototype_pollution_sink(function: _Function, call, tainted: set[str]) -> bool:
+    """Recognize lodash's dynamic path setter when its path comes from input."""
+    qualified = _text(function.source, call.child_by_field_name("function")).replace(" ", "").casefold()
+    if qualified not in {"_.set", "_.setwith"}:
+        return False
+    positional, keywords = _call_arguments(call, function.source)
+    path = positional[1] if len(positional) > 1 else keywords.get("path")
+    return path is not None and (
+        _js_is_source(path, function.source) or _contains_identifier(path, function.source, tainted)
+    )
+
+
 # -- return-value and alias flow adapter ---------------------------------------
 
 _JS_MUTATORS = frozenset({
@@ -944,6 +956,7 @@ def find_javascript_graph_sql_candidates(
     route_endpoints = _route_endpoint_index(endpoints)
     roots = _route_functions(functions, endpoints)
     root_keys = {root.key for root in roots}
+    route_root_keys = set(root_keys)
     for key, candidates_for_key in functions.items():
         if key in root_keys or len(candidates_for_key) != 1:
             continue
@@ -984,44 +997,47 @@ def find_javascript_graph_sql_candidates(
                 continue
             states_seen.add(state)
             cross_file = flow_source_file != root.path or current.path != root.path or any(item["file"] != root.path for item in path)
-            if cross_file:
-                sink_nodes = [
-                    *current.calls,
-                    *(item for item in current.assignments if item.type == "assignment_expression"),
-                    *(
+            if cross_file or current.key == root.key:
+                sink_nodes = list(current.calls)
+                if cross_file:
+                    sink_nodes.extend(item for item in current.assignments if item.type == "assignment_expression")
+                    sink_nodes.extend(
                         item for item in _walk(current.node)
                         if item.type == "jsx_attribute"
                         and item.named_children
                         and _text(current.source, item.named_children[0]).casefold() == "dangerouslysetinnerhtml"
-                    ),
-                ]
+                    )
                 for sink in sink_nodes:
                     is_call = sink.type == "call_expression"
                     tainted = _js_tainted_names_at(current, set(seeds), sink.start_byte, fx["general"])
+                    prototype_flow = is_call and _js_prototype_pollution_sink(current, sink, tainted)
+                    if not cross_file and not prototype_flow:
+                        continue
                     html_tainted = _js_html_tainted_names_at(current, set(html_seeds), sink.start_byte, fx["html"])
                     with use_fx(fx["general"]):
-                        sql_flow = is_call and _js_sql_sink(current, sink, tainted)
-                        ssrf_flow = is_call and _js_ssrf_sink(current, sink, tainted)
-                        command_flow = is_call and _js_command_injection_sink(current, sink, tainted)
-                        redirect_flow = _js_open_redirect_sink(current, sink, tainted)
-                        template_flow = is_call and _js_template_sink(current, sink, tainted)
-                        redos_flow = is_call and _js_redos_sink(current, sink, tainted)
+                        sql_flow = cross_file and is_call and _js_sql_sink(current, sink, tainted)
+                        ssrf_flow = cross_file and is_call and _js_ssrf_sink(current, sink, tainted)
+                        command_flow = cross_file and is_call and _js_command_injection_sink(current, sink, tainted)
+                        redirect_flow = cross_file and _js_open_redirect_sink(current, sink, tainted)
+                        template_flow = cross_file and is_call and _js_template_sink(current, sink, tainted)
+                        redos_flow = cross_file and is_call and _js_redos_sink(current, sink, tainted)
                     path_tainted = _js_path_tainted_names_at(current, set(path_seeds), sink.start_byte, fx["path"])
                     with use_fx(fx["path"]):
-                        path_flow = is_call and _js_path_traversal_sink(current, sink, path_tainted)
+                        path_flow = cross_file and is_call and _js_path_traversal_sink(current, sink, path_tainted)
                     with use_fx(fx["html"]):
-                        xss_flow = _js_xss_sink(current, sink, html_tainted)
-                    header_log_flow = _js_header_log_sink(current, sink, tainted)
+                        xss_flow = cross_file and _js_xss_sink(current, sink, html_tainted)
+                    header_log_flow = cross_file and _js_header_log_sink(current, sink, tainted)
                     structured_names = _js_structured_names_at(
                         current, set(structured_seeds), sink.start_byte, fx["structured"],
                     )
                     with use_fx(fx["structured"]):
-                        nosql_flow = is_call and _js_nosql_sink(current, sink, structured_names)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow and not redos_flow and not nosql_flow and not header_log_flow:
+                        nosql_flow = cross_file and is_call and _js_nosql_sink(current, sink, structured_names)
+                    if not prototype_flow and not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow and not redos_flow and not nosql_flow and not header_log_flow:
                         continue
                     sink_line = sink.start_point[0] + 1
                     rule_id = (
-                        "javascript-graph-cross-file-ssrf"
+                        "javascript-graph-prototype-pollution"
+                        if prototype_flow else "javascript-graph-cross-file-ssrf"
                         if ssrf_flow else "javascript-graph-cross-file-command-injection"
                         if command_flow else "javascript-graph-cross-file-path-traversal"
                         if path_flow else "javascript-graph-cross-file-reflected-xss"
@@ -1040,6 +1056,8 @@ def find_javascript_graph_sql_candidates(
                     findings.append({
                         "tool": "aletheore_graph", "rule_id": rule_id,
                         "rule_name": (
+                            "Request or browser input may reach lodash's dynamic path setter through Aletheore's flow graph"
+                            if prototype_flow else
                             "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
                             if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
                             if command_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
@@ -1052,11 +1070,12 @@ def find_javascript_graph_sql_candidates(
                             if header_log_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-1333" if redos_flow else "CWE-943" if nosql_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"], "confidence": "LOW", "hint": True,
-                        "evidence_type": "internal_graph_taint_candidate", "request_input_flow": True,
+                        "cwe": ["CWE-1321" if prototype_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-1333" if redos_flow else "CWE-943" if nosql_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"], "confidence": "LOW", "hint": True,
+                        "evidence_type": "internal_graph_taint_candidate", "request_input_flow": root.key in route_root_keys,
                         "path": current.path, "line": sink_line, "column": sink.start_point[1] + 1,
                         "message": (
-                            "Request-derived JavaScript/TypeScript input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
+                            "Request or browser input reaches lodash's dynamic path setter through Aletheore's flow graph; reject prototype-related path components and use a safe setter."
+                            if prototype_flow else "Request-derived JavaScript/TypeScript input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
                             if ssrf_flow else "Request-derived JavaScript/TypeScript input reaches shell execution through Aletheore's resolved cross-file call graph; use execFile with an argument array and no shell."
                             if command_flow else "Request-derived JavaScript/TypeScript input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
                             if path_flow else "Request-derived JavaScript/TypeScript input reaches an HTML response through Aletheore's resolved cross-file call graph; escape for HTML or sanitize markup with a maintained context-aware sanitizer."
