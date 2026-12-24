@@ -2043,6 +2043,18 @@ earlier combined run exposed an ineffective comment exclusion; the corrected
 rule structure passed both the focused and combined reruns. This is a
 development inspection of one repository, not a held-out precision estimate.
 
+### OWASP Java SQL graph replay (2026-12-24)
+
+A saved OWASP Benchmark v1.2 CWE-89 replay combines Semgrep with Aletheore's
+native Java route/call graph. On 504 labeled cases (272 vulnerable, 232 safe),
+the combined result recorded 272 true positives, 232 true negatives, zero
+false positives, and zero false negatives. The graph supplied findings for 45
+cases Semgrep did not detect; it reported zero graph skips across 1,893 call
+edges and 1,011 route endpoints. The Java graph fixtures in the repository
+cover parameter maps, arrays, cookies, lists, and map aliases. This is a
+stored, targeted Java benchmark result, not a fresh run in this turn or a
+precision claim for other languages and datasets.
+
 The current integrated `check_semgrep` wrapper was then run against that
 checkout with the pinned Semgrep environment. It returned `checked=True` with
 1,201 findings and one reported skip; the earlier full AIR for the same
