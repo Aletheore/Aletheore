@@ -14,6 +14,7 @@ import {
   killTree,
   resolveExecutable,
   runJson,
+  runText,
   UntrustedWorkspaceError,
 } from '../src/cli';
 
@@ -220,4 +221,34 @@ test('resolveExecutable resolves nothing in a workspace the user has not trusted
   const repo = repoWithVenv(t);
   assert.throws(() => resolveExecutable(repo, '', { trusted: false }), UntrustedWorkspaceError);
   assert.throws(() => resolveExecutable(repo, '/opt/aletheore', { trusted: false }), UntrustedWorkspaceError);
+});
+
+test('runJson and runText preserve multi-byte UTF-8 characters split across chunks', async (t) => {
+  const repo = tempRepo(t);
+  const jsonCli = {
+    command: process.execPath,
+    args: [
+      '-e',
+      "process.stdout.write(Buffer.from([0x7b, 0x22, 0x76, 0x22, 0x3a, 0x22, 0xf0, 0x9f]));"
+        + "setTimeout(() => process.stdout.write(Buffer.from([0x9a, 0x80, 0x22, 0x7d])), 25);",
+    ],
+  };
+  const parsed = await runJson<{ v: string }>(jsonCli, ['scan'], { cwd: repo });
+  assert.deepEqual(parsed, { v: '🚀' });
+
+  const textCli = {
+    command: process.execPath,
+    args: [
+      '-e',
+      "process.stdout.write(Buffer.from([0x63, 0x61, 0x66, 0xc3]));"
+        + "setTimeout(() => process.stdout.write(Buffer.from([0xa9])), 25);",
+    ],
+  };
+  const text = await runText(textCli, ['scan'], { cwd: repo });
+  assert.equal(text, 'café');
+});
+
+test('killTree ignores non-positive child pids safely', async () => {
+  await killTree({ pid: 0, kill: () => { throw new Error('should not kill'); } } as unknown as ReturnType<typeof spawn>);
+  await killTree({ pid: -5, kill: () => { throw new Error('should not kill'); } } as unknown as ReturnType<typeof spawn>);
 });
