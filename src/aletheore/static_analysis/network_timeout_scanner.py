@@ -281,7 +281,109 @@ def _java_findings(source: bytes, relative: str) -> tuple[list[dict], str | None
         return [], "Java source did not parse cleanly"
     found = []
     for node in _descendants(tree.root_node):
-        if node.type != "method_invocation" or _text(source, node.child_by_field_name("name")) != "openConnection":
+        if node.type != "method_invocation":
+            continue
+        method_name = _text(source, node.child_by_field_name("name"))
+        if method_name in {"send", "sendAsync"}:
+            body = node
+            while body is not None and body.type not in {"block", "method_declaration", "constructor_declaration"}:
+                body = body.parent
+            if body is None or body.type != "block":
+                continue
+            receiver = node.child_by_field_name("object")
+            receiver_text = _text(source, receiver)
+            if receiver is None:
+                continue
+            client_known = "HttpClient.newHttpClient" in receiver_text or "HttpClient.newBuilder" in receiver_text
+            if receiver.type == "identifier":
+                for declaration in _descendants(body):
+                    if declaration.type != "variable_declarator":
+                        continue
+                    name = declaration.child_by_field_name("name")
+                    if name is None or _text(source, name) != receiver_text:
+                        continue
+                    declaration_statement = declaration.parent
+                    while declaration_statement is not None and declaration_statement.type != "local_variable_declaration":
+                        declaration_statement = declaration_statement.parent
+                    declared_type = _text(source, declaration_statement.child_by_field_name("type")) if declaration_statement else ""
+                    initializer = declaration.child_by_field_name("value")
+                    client_known = client_known or "HttpClient" in declared_type or (
+                        initializer is not None and "HttpClient.new" in _text(source, initializer)
+                    )
+                    if client_known:
+                        break
+            if not client_known:
+                continue
+            args = node.child_by_field_name("arguments")
+            request = args.named_children[0] if args is not None and args.named_children else None
+            if request is None:
+                continue
+            request_text = _text(source, request)
+            timed_builders: set[str] = set()
+            for candidate in _descendants(body):
+                if candidate.type != "method_invocation" or _text(source, candidate.child_by_field_name("name")) != "timeout":
+                    continue
+                builder = candidate.child_by_field_name("object")
+                if builder is not None and builder.type == "identifier":
+                    timed_builders.add(_text(source, builder))
+            def has_request_timeout(root: Node | None) -> bool:
+                return root is not None and any(
+                    child.type == "method_invocation"
+                    and _text(source, child.child_by_field_name("name")) == "timeout"
+                    for child in _descendants(root)
+                )
+
+            request_builder = "HttpRequest.newBuilder" in request_text
+            request_timed = request_builder and has_request_timeout(request)
+            request_known = request_builder
+            if request.type == "method_invocation" and _text(source, request.child_by_field_name("name")) == "build":
+                builder = request.child_by_field_name("object")
+                builder_name = _text(source, builder)
+                builder_type_known = False
+                if builder is not None and builder.type == "identifier":
+                    for declaration in _descendants(body):
+                        if declaration.type != "variable_declarator":
+                            continue
+                        name = declaration.child_by_field_name("name")
+                        if name is None or _text(source, name) != builder_name:
+                            continue
+                        declaration_statement = declaration.parent
+                        while declaration_statement is not None and declaration_statement.type != "local_variable_declaration":
+                            declaration_statement = declaration_statement.parent
+                        declared_type = _text(source, declaration_statement.child_by_field_name("type")) if declaration_statement else ""
+                        builder_type_known = "HttpRequest.Builder" in declared_type
+                        if builder_type_known:
+                            break
+                if builder_type_known:
+                    request_known = True
+                    request_timed = builder_name in timed_builders
+            if request.type == "identifier":
+                for declaration in _descendants(body):
+                    if declaration.type != "variable_declarator":
+                        continue
+                    name = declaration.child_by_field_name("name")
+                    if name is None or _text(source, name) != request_text:
+                        continue
+                    declaration_statement = declaration.parent
+                    while declaration_statement is not None and declaration_statement.type != "local_variable_declaration":
+                        declaration_statement = declaration_statement.parent
+                    declared_type = _text(source, declaration_statement.child_by_field_name("type")) if declaration_statement else ""
+                    initializer = declaration.child_by_field_name("value")
+                    initializer_text = _text(source, initializer)
+                    if "HttpRequest" in declared_type or "HttpRequest.newBuilder" in initializer_text:
+                        request_known = True
+                        request_timed = has_request_timeout(initializer)
+                        if initializer is not None:
+                            for child in _descendants(initializer):
+                                if child.type == "method_invocation" and _text(source, child.child_by_field_name("name")) == "build":
+                                    builder = child.child_by_field_name("object")
+                                    if builder is not None and builder.type == "identifier":
+                                        request_timed = request_timed or _text(source, builder) in timed_builders
+                        break
+            if request_known and not request_timed:
+                found.append(_finding(relative, node.start_point.row + 1, "java"))
+            continue
+        if method_name != "openConnection":
             continue
         receiver = node.child_by_field_name("object")
         if receiver is not None and receiver.type == "object_creation_expression":
