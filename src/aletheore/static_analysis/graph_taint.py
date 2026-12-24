@@ -831,6 +831,53 @@ def _xpath_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
     return _is_request_source(expression, function.source) or _contains_identifier(expression, function.source, tainted)
 
 
+def _xxe_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
+    """Detect tainted XML passed to an lxml parser explicitly enabling entities or DTDs."""
+    qualified = _text(function.source, call.child_by_field_name("function"))
+    if qualified.rsplit(".", 1)[-1].casefold() not in {"fromstring", "fromstringlist", "xml"}:
+        return False
+    source_text = function.source.decode("utf-8", errors="replace")
+    if "lxml" not in source_text:
+        return False
+    positional, keywords = _call_arguments(call, function.source)
+    xml_input = positional[0] if positional else keywords.get("text")
+    if xml_input is None or not (
+        _is_request_source(xml_input, function.source)
+        or _contains_identifier(xml_input, function.source, tainted)
+    ):
+        return False
+    parser = keywords.get("parser") or (positional[1] if len(positional) > 1 else None)
+    if parser is None:
+        return False
+
+    def entity_enabled(node) -> bool:
+        text = _text(function.source, node)
+        return any(
+            re.search(rf"\b{option}\s*=\s*True\b", text)
+            and not re.search(rf"\b{option}\s*=\s*False\b", text)
+            for option in ("resolve_entities", "load_dtd")
+        )
+
+    if parser.type == "call" and entity_enabled(parser):
+        return True
+    if parser.type != "identifier":
+        return False
+    parser_name = _text(function.source, parser)
+    enabled = False
+    for assignment in sorted(function.assignments, key=lambda item: item.start_byte):
+        if assignment.start_byte >= call.start_byte:
+            break
+        left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
+        if left is None or right is None or left.type != "identifier" or _text(function.source, left) != parser_name:
+            continue
+        function_node = right.child_by_field_name("function") if right.type == "call" else None
+        if function_node is None or _text(function.source, function_node).rsplit(".", 1)[-1].casefold() != "xmlparser":
+            enabled = False
+        else:
+            enabled = entity_enabled(right)
+    return enabled
+
+
 def _redirect_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
     """Detect request-tainted destinations passed to common Python redirect APIs."""
     qualified = _text(function.source, call.child_by_field_name("function")).casefold()
@@ -1208,6 +1255,7 @@ def find_python_graph_sql_candidates(
                         sql_flow = ssrf_flow = command_flow = xpath_flow = False
                         redirect_flow = template_flow = path_flow = xss_flow = False
                         ldap_flow = nosql_flow = False
+                        xxe_flow = False
                         header_log_flow = "header" if _python_header_assignment_sink(current, sink, sink_names) else None
                         ldap_names = structured_names = path_names = set()
                     else:
@@ -1219,6 +1267,7 @@ def find_python_graph_sql_candidates(
                             xpath_flow = _xpath_sink(current, sink, sink_names)
                             redirect_flow = _redirect_sink(current, sink, sink_names)
                             template_flow = _template_sink(current, sink, sink_names)
+                            xxe_flow = _xxe_sink(current, sink, sink_names)
                         path_names = _path_tainted_names_at(current, set(path_names_frozen), sink.start_byte, fx["path"])
                         with use_fx(fx["path"]):
                             path_flow = _path_traversal_sink(current, sink, path_names) and not _python_path_is_guarded(
@@ -1235,7 +1284,7 @@ def find_python_graph_sql_candidates(
                         )
                         with use_fx(fx["structured"]):
                             nosql_flow = _nosql_sink(current, sink, structured_names)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not xpath_flow and not redirect_flow and not template_flow and not ldap_flow and not nosql_flow and not header_log_flow:
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not xpath_flow and not redirect_flow and not template_flow and not xxe_flow and not ldap_flow and not nosql_flow and not header_log_flow:
                         continue
                     sink_line = sink.start_point[0] + 1
                     rule_id = (
@@ -1248,7 +1297,8 @@ def find_python_graph_sql_candidates(
                         if redirect_flow else "python-graph-cross-file-template-injection"
                         if template_flow else "python-graph-cross-file-ldap-injection"
                         if ldap_flow else "python-graph-cross-file-nosql-injection"
-                        if nosql_flow else "python-graph-cross-file-header-log-injection"
+                        if nosql_flow else "python-graph-cross-file-xxe"
+                        if xxe_flow else "python-graph-cross-file-header-log-injection"
                         if header_log_flow else "python-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, sink_line, root.path, source_line, rule_id)
@@ -1274,6 +1324,8 @@ def find_python_graph_sql_candidates(
                             if redirect_flow else
                             "Request input may reach dynamic template source through a resolved cross-file call path"
                             if template_flow else
+                            "Request input may reach an lxml parser with entity resolution or DTD loading enabled through a resolved cross-file call path"
+                            if xxe_flow else
                             "Request input may reach an LDAP search filter through a resolved cross-file call path"
                             if ldap_flow else
                             "Client-controlled JSON structure may reach a document database query through a resolved cross-file call path"
@@ -1287,7 +1339,7 @@ def find_python_graph_sql_candidates(
                         "severity": "info",
                         "type": "vulnerability",
                         "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-643" if xpath_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-90" if ldap_flow else "CWE-943" if nosql_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-643" if xpath_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-611" if xxe_flow else "CWE-90" if ldap_flow else "CWE-943" if nosql_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW",
                         "hint": True,
                         "evidence_type": "internal_graph_taint_candidate",
@@ -1310,6 +1362,8 @@ def find_python_graph_sql_candidates(
                             if redirect_flow else
                             "Request-derived Python input reaches dynamic template source through Aletheore's resolved cross-file call graph; keep template source static and pass input as escaped context data."
                             if template_flow else
+                            "Request-derived XML reaches an lxml parser with entity resolution or DTD loading enabled; disable both options or use a hardened XML parser."
+                            if xxe_flow else
                             "Request-derived Python input reaches an LDAP search filter through Aletheore's resolved cross-file call graph; escape assertion values and keep filter structure server-controlled."
                             if ldap_flow else
                             "Client-controlled JSON structure reaches a document database query through Aletheore's resolved cross-file call graph; build query operators server-side and validate scalar values."

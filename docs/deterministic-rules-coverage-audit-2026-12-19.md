@@ -6309,3 +6309,14 @@ an untrusted scalar value remain quiet, including filters stored in a local
 variable. Cross-file regressions cover Find/FindOne, count, delete, update,
 replace, find-and-modify, distinct, and aggregate operations. The full graph
 suite passes **810 tests**, and Ruff plus `git diff --check` pass.
+
+### Native Python XXE flow to configured lxml parsers (2026-12-24)
+
+Added a native cross-file CWE-611 flow for request-controlled XML passed to
+`lxml.etree.fromstring`, `fromstringlist`, or `XML` with a local parser that
+explicitly enables `resolve_entities=True` or `load_dtd=True`. Both options
+are checked independently. A parser with `resolve_entities=False`,
+`load_dtd=False`, and `no_network=True` remains quiet. The finding maps into
+CLI dataflow as `external-input-to-xxe`. This does not claim coverage for every
+XML library or XML configuration. The full graph suite passes **813 tests**,
+and Ruff plus `git diff --check` pass.

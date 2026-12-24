@@ -4187,6 +4187,43 @@ def test_python_graph_keeps_escaped_ldap_assertion_value_quiet(tmp_path):
     assert not any(finding["cwe"] == ["CWE-90"] for finding in findings)
 
 
+@pytest.mark.parametrize(
+    ("parser_options", "expect_xxe"),
+    [
+        ("resolve_entities=True, load_dtd=True", True),
+        ("resolve_entities=False, load_dtd=True", True),
+        ("resolve_entities=False, load_dtd=False, no_network=True", False),
+    ],
+)
+def test_python_graph_tracks_request_xml_into_entity_enabled_lxml_parser(tmp_path, parser_options, expect_xxe):
+    repo = _repo(
+        tmp_path,
+        'from db import parse_xml\ndef handler(request):\n    return parse_xml(request.data)\n',
+        'from lxml import etree\n'
+        f'def parse_xml(xml):\n    parser = etree.XMLParser({parser_options})\n'
+        '    return etree.fromstring(xml, parser)\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(
+        repo, build_call_graph(repo), [{"file": "app.py", "handler": "handler", "path": "/xml"}],
+    )
+
+    xxe_findings = [finding for finding in findings if finding["cwe"] == ["CWE-611"]]
+    assert bool(xxe_findings) is expect_xxe
+    if expect_xxe:
+        assert xxe_findings[0]["rule_id"] == "python-graph-cross-file-xxe"
+        assert xxe_findings[0]["path"] == "db.py"
+        modules, _module_graph, _warnings = build_module_graph(repo)
+        evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+        annotate_route_reachable_findings(
+            evidence, modules, [{"file": "app.py", "handler": "handler", "path": "/xml"}],
+            repo, build_call_graph(repo),
+        )
+        xxe_path, = [path for path in evidence["dataflow_paths"] if path["rule_id"] == "python-graph-cross-file-xxe"]
+        assert xxe_path["category"] == "external-input-to-xxe"
+    assert skipped == []
+
+
 def test_python_graph_follows_structured_json_to_cross_file_nosql_query_and_cli_flow(tmp_path):
     repo = _repo(
         tmp_path,
