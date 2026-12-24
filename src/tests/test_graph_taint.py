@@ -3446,6 +3446,46 @@ def test_java_graph_taint_infers_var_httpclient_from_standard_factory(tmp_path, 
     assert finding["rule_id"] == "java-graph-route-ssrf"
 
 
+def test_java_graph_taint_follows_route_url_into_apache_httpclient_execute(tmp_path):
+    (tmp_path / "Proxy.java").write_text(
+        "class Proxy { String handler(String url) throws Exception { "
+        "org.apache.http.client.methods.HttpGet request = new org.apache.http.client.methods.HttpGet(url); "
+        "org.apache.http.impl.client.CloseableHttpClient client = "
+        "org.apache.http.impl.client.HttpClients.createDefault(); "
+        "return client.execute(request).getEntity().toString(); } }\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Proxy.java", "handler": "Proxy.handler", "path": "/proxy/{url}"}],
+    )
+
+    assert skipped == []
+    finding, = [item for item in findings if item["cwe"] == ["CWE-918"]]
+    assert finding["rule_id"] == "java-graph-route-ssrf"
+
+
+def test_java_graph_keeps_safe_and_unrelated_execute_calls_quiet(tmp_path):
+    (tmp_path / "Proxy.java").write_text(
+        "class Proxy { Object handler(String url) throws Exception { "
+        "org.apache.http.client.methods.HttpGet safe = new org.apache.http.client.methods.HttpGet("
+        "\"https://api.example.test/status\"); "
+        "org.apache.http.impl.client.CloseableHttpClient client = "
+        "org.apache.http.impl.client.HttpClients.createDefault(); client.execute(safe); "
+        "FakeClient fake = new FakeClient(); return fake.execute(url); } }\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Proxy.java", "handler": "Proxy.handler", "path": "/proxy/{url}"}],
+    )
+
+    assert skipped == []
+    assert not any(item["cwe"] == ["CWE-918"] for item in findings)
+
+
 def test_java_graph_taint_follows_route_url_through_injected_jdk_httpclient_field(tmp_path):
     (tmp_path / "Proxy.java").write_text(
         "class Proxy { private final java.net.http.HttpClient client = "

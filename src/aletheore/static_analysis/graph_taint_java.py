@@ -950,7 +950,16 @@ def _java_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
         # HttpClient.send(HttpRequest, ...) is the network sink; do not treat
         # arbitrary application methods named send as outbound HTTP. Restrict
         # this adapter to locals or enclosing-class fields declared HttpClient.
-        if not _java_is_http_client_receiver(function, receiver_name, call):
+        if not _java_is_http_client_receiver(function, receiver_name, call, {"HttpClient"}):
+            return False
+    elif name == "execute":
+        receiver = call.child_by_field_name("object")
+        receiver_name = _text(function.source, receiver)
+        if receiver is None or receiver.type != "identifier":
+            return False
+        if not _java_is_http_client_receiver(
+            function, receiver_name, call, {"HttpClient", "CloseableHttpClient"}
+        ):
             return False
     elif name not in {"getforobject", "getforentity", "exchange", "uri"}:
         return False
@@ -963,12 +972,14 @@ def _java_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
     )
 
 
-def _java_is_http_client_receiver(function: _Function, receiver_name: str, call) -> bool:
+def _java_is_http_client_receiver(
+    function: _Function, receiver_name: str, call, accepted_types: set[str]
+) -> bool:
     def declaration_binding(declaration) -> tuple[bool, bool]:
         declared_type = declaration.child_by_field_name("type")
         declared_http_client = (
             declared_type is not None
-            and _text(function.source, declared_type).rsplit(".", 1)[-1] == "HttpClient"
+            and _text(function.source, declared_type).rsplit(".", 1)[-1] in accepted_types
         )
         inferred_http_client = False
         has_receiver = False
@@ -982,7 +993,7 @@ def _java_is_http_client_receiver(function: _Function, receiver_name: str, call)
             if declared_http_client:
                 inferred_http_client = True
                 continue
-            if declared_type is None or _text(function.source, declared_type) != "var":
+            if accepted_types != {"HttpClient"} or declared_type is None or _text(function.source, declared_type) != "var":
                 continue
             initializer = variable.child_by_field_name("value")
             if initializer is None or initializer.type != "method_invocation":
