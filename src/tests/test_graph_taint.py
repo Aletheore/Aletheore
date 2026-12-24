@@ -9269,6 +9269,24 @@ def test_cpp_graph_taint_keeps_cross_file_filename_sanitizer_return_quiet(tmp_pa
     assert not any(item["rule_id"] == "c-cpp-graph-external-input-path-traversal" for item in findings)
 
 
+def test_cpp_graph_does_not_trust_custom_filename_as_path_sanitizer(tmp_path):
+    repo = _c_repo(
+        tmp_path, ".cpp",
+        '#include <cstdlib>\nvoid read_file(const char *); int main() { read_file(std::getenv("INPUT")); }\n',
+        '#include <cstdio>\n'
+        'struct FakePath { const char *value; const char *filename() const { return value; } };\n'
+        'const char *safe_name(const char *value) { return FakePath{value}.filename(); }\n'
+        'void read_file(const char *value) { auto safe = safe_name(value); std::fopen(safe, "r"); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+
+    assert skipped == []
+    assert [item["rule_id"] for item in findings if item["cwe"] == ["CWE-22"]] == [
+        "c-cpp-graph-external-input-path-traversal",
+    ]
+
+
 def test_cpp_graph_taint_keeps_mixed_cross_file_filename_return_tainted(tmp_path):
     repo = _c_repo(
         tmp_path, ".cpp",

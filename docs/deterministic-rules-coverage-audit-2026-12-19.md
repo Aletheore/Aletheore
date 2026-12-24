@@ -7097,3 +7097,13 @@ resolve to a project function and remains tainted. Parsed-call regression
 coverage checks that namespaced case, while global built-in end-to-end
 controls remain quiet. The full graph-taint and orchestrator suites passed
 (**971 tests**), Ruff passed, and `git diff --check` passed.
+
+### Trust C and C++ `filename` by standard-library expression (2026-12-25)
+
+The C/C++ graph previously trusted a call solely because its final name was
+`filename` or `basename`. It now clears path taint only for a
+`std::filesystem::path(...).filename()` or `filesystem::path(...).filename()`
+expression. A custom `FakePath::filename()` identity method retains the
+path-traversal finding, while the standard filesystem control remains quiet.
+The full graph-taint and orchestrator suites passed (**972 tests**), Ruff
+passed, and `git diff --check` passed.

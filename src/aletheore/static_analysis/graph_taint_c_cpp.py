@@ -29,7 +29,6 @@ from aletheore.static_analysis.graph_taint_flow import (
 from aletheore.static_analysis.graph_taint_models import (
     is_header_log_sanitizer,
     is_html_sanitizer,
-    is_path_sanitizer,
     is_sql_output_sanitizer,
     request_source_text,
 )
@@ -219,6 +218,15 @@ def _functions(repo_path: Path, only_paths: set[str] | None = None):
 def _call_name(call, source: bytes) -> str:
     function = call.child_by_field_name("function")
     return _text(source, function).rsplit("::", 1)[-1].rsplit("->", 1)[-1].rsplit(".", 1)[-1] if function is not None else ""
+
+
+def _c_cpp_is_path_sanitizer(call, source: bytes) -> bool:
+    """Trust filename only on std::filesystem::path values."""
+    if _call_name(call, source) != "filename":
+        return False
+    function = call.child_by_field_name("function")
+    qualified = _text(source, function).replace(" ", "") if function is not None else ""
+    return bool(re.fullmatch(r"(?:std::)?filesystem::path\(.*\)\.filename", qualified))
 
 
 def _arguments(call):
@@ -1132,8 +1140,7 @@ def _tainted_names(
                 _is_external_source(_text(function["source"], right)) or _contains_base(right, function["source"], names)
             )
             if path_sanitizers and right.type == "call_expression":
-                sanitizer_name = _call_name(right, function["source"])
-                if is_path_sanitizer("c_cpp", sanitizer_name):
+                if _c_cpp_is_path_sanitizer(right, function["source"]):
                     flowing = False
             safely_flowing = _contains_base(right, function["source"], proofs)
             if _is_compound(item, function["source"]):
@@ -3489,9 +3496,7 @@ def _c_path_model(index: dict[tuple[str, str], dict]) -> ClassModel:
         return _tainted_names(index[function.key], seeds, before_byte, None, fx, path_sanitizers=True)
 
     def clean(node, source: bytes) -> bool:
-        return node.type == "call_expression" and is_path_sanitizer(
-            "c_cpp", _call_name(node, source),
-        )
+        return node.type == "call_expression" and _c_cpp_is_path_sanitizer(node, source)
 
     return ClassModel("path", names_at, _node_is_source, _contains_base, clean)
 
