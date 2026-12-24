@@ -238,6 +238,38 @@ def test_dast_flags_unsafe_script_csp_but_accepts_nonce_policy(monkeypatch):
     assert not any(finding["rule_id"] == "weak-script-csp" for finding in multiple_policies["findings"])
 
 
+@pytest.mark.parametrize(
+    "policies,missing",
+    [
+        (["frame-ancestors *"], True),
+        (["frame-ancestors https:"], True),
+        (["frame-ancestors 'self'"], False),
+        (["frame-ancestors https://trusted.example"], False),
+        (["frame-ancestors *", "frame-ancestors 'none'"], False),
+        (["frame-ancestors *", "frame-ancestors http:"], True),
+    ],
+)
+def test_dast_requires_effective_restrictive_frame_ancestors(monkeypatch, policies, missing):
+    import aletheore.dast as dast
+
+    monkeypatch.setattr(dast, "_NO_REDIRECT_OPENER", _PolicyOpener(policies))
+    result = run_dast([{"method": "GET", "path": "/page"}], "http://example.test")
+
+    assert any(finding["rule_id"] == "missing-frame-protection" for finding in result["findings"]) is missing
+
+
+def test_dast_frame_protection_validates_x_frame_options_values():
+    from email.message import Message
+
+    from aletheore.dast import _has_frame_protection
+
+    headers = Message()
+    headers["X-Frame-Options"] = "ALLOWALL"
+    assert not _has_frame_protection(headers)
+    headers.replace_header("X-Frame-Options", "SAMEORIGIN")
+    assert _has_frame_protection(headers)
+
+
 def test_csp_uses_first_duplicate_directive_and_reports_missing_policy(monkeypatch):
     import aletheore.dast as dast
 

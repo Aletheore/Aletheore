@@ -6866,3 +6866,13 @@ the native graph instead of claiming an ineffective Semgrep model. The focused
 native C/C++ graph cases passed (**248 tests**), the deterministic Semgrep
 fixture/catalog suite passed (**13 tests**), Ruff passed, and the diff check
 passed.
+
+### Validate DAST clickjacking response controls (2026-12-25)
+
+The bounded DAST response check now counts only effective restrictive
+`frame-ancestors` policies or valid `X-Frame-Options: DENY` / `SAMEORIGIN`
+values. Wildcard and scheme-wide framing sources and invalid XFO values no
+longer suppress the missing-frame-protection hint. It reads all CSP header
+values and comma-separated policies, so a restrictive policy in the enforced
+intersection is recognized. The full DAST module passed (**133 tests**), Ruff
+passed, and the diff check passed.

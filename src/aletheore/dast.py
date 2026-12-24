@@ -526,6 +526,39 @@ def _weak_script_csp(policies: list[str]) -> list[str]:
     return [issue for issue in order if issue in risks]
 
 
+def _has_frame_protection(headers) -> bool:
+    """Return whether a response has an effective clickjacking restriction."""
+    xfo_values = [value.strip().upper() for value in headers.get_all("X-Frame-Options", []) or []]
+    if xfo_values and all(value in {"DENY", "SAMEORIGIN"} for value in xfo_values):
+        return True
+
+    policies = headers.get_all("Content-Security-Policy", []) or []
+    for header_value in policies:
+        # A comma separates independently enforced policies in one header
+        # field. Any restrictive policy narrows the intersection.
+        for policy in header_value.split(","):
+            directives: dict[str, list[str]] = {}
+            for directive in policy.split(";"):
+                parts = directive.strip().split()
+                if parts:
+                    directives.setdefault(parts[0].casefold(), [part.casefold() for part in parts[1:]])
+            sources = directives.get("frame-ancestors")
+            if not sources:
+                continue
+            if any(source in {"*", "http:", "https:"} for source in sources):
+                continue
+            if any(
+                source in {"'none'", "'self'"}
+                or re.fullmatch(
+                    r"(?:[a-z][a-z0-9+.-]*://)?(?:\*\.)?[a-z0-9.-]+(?::(?:\d+|\*))?(?:/[^\s]*)?",
+                    source,
+                )
+                for source in sources
+            ):
+                return True
+    return False
+
+
 def _resolve_openapi_object(document: dict, value, *, max_depth: int = 16):
     """Resolve bounded local JSON pointers only; remote references are ignored."""
     current_value = value
@@ -917,7 +950,7 @@ def _inspect(endpoint: dict, base_url: str, timeout: float, request_headers: dic
             ))
     if is_html and "x-content-type-options" not in lower_headers:
         findings.append(_finding("missing-nosniff", "minor", "Response does not set X-Content-Type-Options.", endpoint, "header absent"))
-    if is_html and "x-frame-options" not in lower_headers and "frame-ancestors" not in lower_headers.get("content-security-policy", "").lower():
+    if is_html and not _has_frame_protection(headers):
         findings.append(_finding("missing-frame-protection", "minor", "HTML response has no X-Frame-Options or CSP frame-ancestors directive.", endpoint, "both frame protections absent"))
     for cookie in headers.get_all("Set-Cookie", []) or []:
         cookie_name = cookie.split("=", 1)[0].strip() or "(unnamed)"
