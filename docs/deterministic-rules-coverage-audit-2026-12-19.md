@@ -6834,3 +6834,13 @@ confidence Swift rule, allowing native evidence to be primary and Semgrep to
 corroborate it through the existing deduplicator. The XML scanner and
 orchestrator suites passed (**71 tests**), Ruff passed, and `git diff --check`
 passed.
+
+### Remove meta-inert framing matches from the generic CSP rule (2026-12-25)
+
+The full deterministic rule fixture run exposed `csp-weak-policy` matching
+`frame-ancestors https:` inside an HTML meta policy. Browsers ignore
+`frame-ancestors` in meta-delivered CSP, so the generic rule now checks script
+and default directives only; the native CSP parser remains responsible for
+effective framing directives in response headers. The full deterministic
+Semgrep fixture/catalog suite passed (**13 tests**), the native CSP scanner
+suite passed (**7 tests**), Ruff passed, and `git diff --check` passed.
