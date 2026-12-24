@@ -250,6 +250,50 @@ def test_route_auth_siblings_recognize_java_class_level_secured(tmp_path):
     assert result["tools_skipped"] == []
 
 
+def test_route_auth_siblings_recognize_kotlin_class_level_pre_authorize(tmp_path):
+    path = "Controllers.kt"
+    (tmp_path / path).write_text(
+        "@PreAuthorize(\"hasRole('ADMIN')\")\nclass ProtectedController {\n"
+        "  fun privateRoute() { return \"private\" }\n"
+        "}\n"
+        "class PublicController {\n"
+        "  fun publicRoute() { return \"public\" }\n"
+        "}\n"
+    )
+
+    result = check_route_auth_siblings(tmp_path, [
+        {"method": "GET", "path": "/private", "file": path,
+         "framework": "spring", "handler": "privateRoute"},
+        {"method": "GET", "path": "/public", "file": path,
+         "framework": "spring", "handler": "publicRoute"},
+    ])
+
+    assert [(finding["path"], finding["line"]) for finding in result["findings"]] == [(path, 1)]
+    assert result["tools_skipped"] == []
+
+
+def test_route_auth_siblings_recognize_csharp_class_level_authorize(tmp_path):
+    path = "Controllers.cs"
+    (tmp_path / path).write_text(
+        "[Authorize]\nclass ProtectedController {\n"
+        "  object PrivateRoute() { return null; }\n"
+        "}\n"
+        "class PublicController {\n"
+        "  object PublicRoute() { return null; }\n"
+        "}\n"
+    )
+
+    result = check_route_auth_siblings(tmp_path, [
+        {"method": "GET", "path": "/private", "file": path,
+         "framework": "aspnet", "handler": "PrivateRoute"},
+        {"method": "GET", "path": "/public", "file": path,
+         "framework": "aspnet", "handler": "PublicRoute"},
+    ])
+
+    assert [(finding["path"], finding["line"]) for finding in result["findings"]] == [(path, 1)]
+    assert result["tools_skipped"] == []
+
+
 def test_route_auth_hints_ignore_comments_and_string_literals(tmp_path):
     path = "routes.py"
     (tmp_path / path).write_text(

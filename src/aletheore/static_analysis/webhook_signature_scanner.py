@@ -272,7 +272,7 @@ def _class_has_auth_signal(language: str, text: str, handler: object, source: by
         owner = owner.parent
     if owner is None:
         return False
-    body = next((child for child in owner.named_children if child.type in {"class_body", "block"}), None)
+    body = next((child for child in owner.named_children if child.type in {"class_body", "block", "declaration_list"}), None)
     if body is None:
         return False
     declaration = source[owner.start_byte:body.start_byte].decode("utf-8", errors="ignore")

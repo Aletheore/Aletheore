@@ -6791,10 +6791,11 @@ focused route/webhook suite passed (**19 tests**), Ruff passed, and
 
 ### Follow class-level authorization on mapped routes (2026-12-25)
 
-Route-auth review now follows a mapped handler to its enclosing TypeScript or
-Java class and recognizes controller-level `UseGuards(JwtAuthGuard)` and
-`@Secured` protection. The route handler declaration extractor also recognizes
-TypeScript class methods with decorators, which it previously could not isolate.
-Regression cases cover guarded and unguarded sibling controllers in both
-languages. The route/webhook and OpenAPI contract suites passed (**45 tests**),
-Ruff passed, and `git diff --check` passed.
+Route-auth review now follows a mapped handler to its enclosing TypeScript,
+Java, Kotlin, or C# class and recognizes controller-level `UseGuards`,
+`@Secured`, `@PreAuthorize`, and `[Authorize]` protection. The route handler
+declaration extractor also recognizes TypeScript class methods with decorators,
+which it previously could not isolate. Regression cases cover guarded and
+unguarded sibling controllers in each language. The route/webhook and OpenAPI
+contract suites passed (**47 tests**), Ruff passed, and `git diff --check`
+passed.
