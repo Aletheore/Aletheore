@@ -12,7 +12,9 @@ import tree_sitter_ruby
 from tree_sitter import Language, Node, Parser
 
 _GRAMMARS = {"python": tree_sitter_python.language, "ruby": tree_sitter_ruby.language, "php": tree_sitter_php.language_php}
-_ERB_CODE = re.compile(rb"<%(?![%#])[-=]*(.*?)-?%>", re.S)
+_ERB_CODE = re.compile(rb"<%(?![%#])[-=]*((?:(?!<%).)*?)-?%>", re.S)
+_PY_IMPORT = re.compile(rb"^[ \t]*from[ \t]+([.\w]+)[ \t]+import[ \t]+(\([^)]*\)|[^\n]*)|^[ \t]*import[ \t]+([.\w]+)[ \t]+as[ \t]+(\w+)", re.M)
+_PHP_IMPORT = re.compile(rb"^use\s+([\w\\]+?)(?:\\\{([^}]*)\}|(?:\s+as\s+(\w+))?)\s*;", re.M)
 
 
 @lru_cache(maxsize=None)
@@ -51,6 +53,28 @@ class SourceFile:
         return "" if node is None else self.code[node.start_byte:node.end_byte].decode("utf-8", "replace")
 
     @cached_property
+    def imports(self) -> dict[str, list[str]]:
+        """What each imported name stands for: `{"User": ["app.models.User"]}`, or `App\\Models\\User` in PHP."""
+        out: dict[str, list[str]] = {}
+        if self.language == "python":
+            for m in _PY_IMPORT.finditer(self.source):
+                module, names, whole, alias = ((g or b"").decode("utf-8", "replace") for g in m.groups())
+                if whole:
+                    out.setdefault(alias, []).append(whole)
+                for part in re.sub(r"#[^\n]*", "", names).strip("() \t\r").split(","):
+                    word, _, local = part.strip().partition(" as ")
+                    if word:
+                        out.setdefault((local or word).strip(), []).append(f"{module}.{word.strip()}")
+        elif self.language == "php":
+            for m in _PHP_IMPORT.finditer(self.source):
+                name, group, alias = ((g or b"").decode("utf-8", "replace") for g in m.groups())
+                for part in group.split(",") if group else [""]:
+                    word, _, local = part.strip().partition(" as ")
+                    full = f"{name}\\{word}" if word else name
+                    out.setdefault((local or alias).strip() or last_name(full), []).append(full.strip("\\"))
+        return out
+
+    @cached_property
     def lines(self) -> list[str]:
         return self.source.decode("utf-8", "replace").split("\n")
 
@@ -65,13 +89,14 @@ class Arg:
 @dataclass(slots=True)
 class Expr:
     """`kind`: name, attr (base.text), call (base.text(args), or text(args)), new, class, str, list, map, index (base[args[0]]) or other.
-    `node` is where the name itself stands."""
+    `node` is where the name itself stands; `full` is a class's name as written, with its namespace."""
 
     kind: str
     text: str = ""
     base: Expr | None = None
     args: list[Arg] = field(default_factory=list)
     node: Node | None = None
+    full: str = ""
 
 
 _OTHER = Expr("other")
@@ -141,7 +166,7 @@ def _ruby(src: SourceFile, node: Node) -> Expr:
     if kind in ("identifier", "instance_variable", "self"):
         return Expr("name", text(node), node=node)
     if kind in ("constant", "scope_resolution"):
-        return Expr("name", last_name(text(node)), node=node)
+        return Expr("name", last_name(text(node)), node=node, full=text(node))
     if kind == "simple_symbol":
         return Expr("str", text(node)[1:], node=node)
     if kind == "string":
@@ -171,7 +196,7 @@ def _php(src: SourceFile, node: Node) -> Expr:
     if kind == "variable_name":
         return Expr("name", text(node)[1:], node=node)
     if kind in ("name", "qualified_name", "relative_scope"):
-        return Expr("name", last_name(text(node)), node=node)
+        return Expr("name", last_name(text(node)), node=node, full=text(node))
     if kind in ("string", "encapsed_string"):
         return Expr("str", text(node)[1:-1], node=node)
     if kind == "parenthesized_expression":
@@ -198,7 +223,7 @@ def _php(src: SourceFile, node: Node) -> Expr:
         return Expr("index", base=expr(src, node.named_children[0]), args=[Arg(None, expr(src, inside), inside)], node=node)
     if kind == "object_creation_expression":
         name = next((c for c in node.named_children if c.type in ("name", "qualified_name")), None)
-        return Expr("new", last_name(text(name)), node=node)
+        return Expr("new", last_name(text(name)), node=node, full=text(name))
     if kind in ("member_call_expression", "nullsafe_member_call_expression", "scoped_call_expression", "function_call_expression"):
         base, name, arguments = get("object") or get("scope"), get("name") or get("function"), get("arguments")
         args = [Arg(None, expr(src, c.named_children[-1]), c) for c in (arguments.named_children if arguments is not None else ())

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
@@ -15,10 +16,15 @@ from aletheore.orm_migrations import (
     rails_events_from_source,
 )
 from aletheore.scanner.detect import _detect_migration_directories
-from aletheore.schema_map import sql_events_from_text
+from aletheore.schema_map import _merge_schema_events, event_column, sql_events_from_text
 
 _READ = (".py", ".rb", ".php", ".sql")
 _NOT_READ = (".js", ".ts", ".cs")
+# Statements that may drop a column in a way the readers do not follow, and the ones that only sound like it.
+_MAY_DROP = re.compile(r"drop|remove|rename|revert|SeparateDatabaseAndState", re.I)
+_OTHER_DROPS = re.compile(r"index|foreign_?key|dropForeign\(|unique|constraint\b|primary|check|trigger|function|view", re.I)
+_DROPS_COLUMNS = re.compile(rb"remove_\w*column|drop_column|RemoveField|dropColumn|DROP\s+COLUMN", re.I)
+_ROLLBACK = re.compile(rb"def downgrade\b|def (?:self\.)?down\b|function down\b|\w+\.down\b")
 
 
 @dataclass(frozen=True)
@@ -28,12 +34,18 @@ class DroppedColumn:
     renamed_to: str | None
     file: str
     line: int
+    relation: str | None = None  # the Django field, when the column is its foreign key
+
+
+def _sql_events(text: str, rel_path: str) -> list[dict]:
+    events, unsupported = sql_events_from_text(text, rel_path)
+    return events + [{"kind": "unsupported", **u} for u in unsupported]
 
 
 def _events(source: bytes, rel_path: str) -> list[dict]:
     suffix = PurePosixPath(rel_path).suffix
     if suffix == ".sql":
-        return sql_events_from_text(source.decode("utf-8", "replace"), rel_path)[0]
+        return _sql_events(source.decode("utf-8", "replace"), rel_path)
     if suffix == ".rb":
         events = rails_events_from_source(source, rel_path)
     elif suffix == ".php":
@@ -47,7 +59,7 @@ def _events(source: bytes, rel_path: str) -> list[dict]:
     out: list[dict] = []
     for event in events:
         if event["kind"] == "raw_sql":
-            out += [{**e, "line": event["line"]} for e in sql_events_from_text(event["sql"], rel_path)[0]]
+            out += [{**e, "line": event["line"]} for e in _sql_events(event["sql"], rel_path)]
         else:
             out.append(event)
     return out
@@ -60,12 +72,24 @@ def migration_changes(repo: Path, changes: Sequence[FileChange]) -> list[FileCha
                    and any(c.path.startswith(d) for d in directories)), key=lambda c: c.path)
 
 
+def _fields_before(repo: Path, change: str, added: set[str]) -> dict[str, dict]:
+    """The tables of a Django app before `change`, from the migrations beside it: only they say which field is a foreign key."""
+    tables: dict[str, dict] = {}
+    for path in sorted((repo / change).parent.glob("*.py")):
+        rel = path.relative_to(repo).as_posix()
+        if rel not in added:
+            _merge_schema_events(tables, [], [], [], _events(path.read_bytes(), rel))
+    return tables
+
+
 def dropped_columns(repo: Path, changes: Sequence[FileChange], schema: dict) -> tuple[list[DroppedColumn], list[str]]:
     """The columns that migrations added by `changes` drop or rename, and what could not be read. `schema` is the schema after
     the change: a column it still has was put back and is left out, and so are columns of a table the change adds or removes."""
     found: dict[tuple[str, str], DroppedColumn] = {}
     limits: list[str] = []
     new_tables: set[str] = set()
+    added = {c.path for c in changes if c.status == "added"}
+    apps: dict[Path, dict[str, dict]] = {}
     for change in migration_changes(repo, changes):
         if change.path.endswith(_NOT_READ):
             limits.append(f"{change.path}: dropped columns are not read from this kind of migration")
@@ -76,12 +100,34 @@ def dropped_columns(repo: Path, changes: Sequence[FileChange], schema: dict) -> 
         if change.status == "renamed":
             continue
         try:
-            events = _events((repo / change.path).read_bytes(), change.path)
+            source = (repo / change.path).read_bytes()
+            events = _events(source, change.path)
+            folder = (repo / change.path).parent
+            if folder not in apps and any(e.get("names_a_field") for e in events):
+                apps[folder] = _fields_before(repo, change.path, added)
         except (OSError, RecursionError) as exc:
             limits.append(f"{change.path}: the migration could not be read ({type(exc).__name__})")
             continue
+        missed = {e["line"] for e in events if e["kind"] == "unsupported" and _MAY_DROP.search(e["statement"]) and not _OTHER_DROPS.search(e["statement"])}
+        if not events and _DROPS_COLUMNS.search(_ROLLBACK.split(source)[0]):
+            missed = {1}
+        before = apps.get(folder)
         for event in events:
             kind, table = event["kind"], event.get("table")
+            relation, new_name = None, event.get("new_name")
+            if event.get("names_a_field") and before is not None and table in before:
+                key = "name" if kind == "remove_column" else "old_name"
+                field, columns = event[key], before[table]["columns"]
+                column = event_column(columns, event, key)
+                if column != field:
+                    relation, new_name = field, new_name and f"{new_name}_id"
+                elif not any(c["name"] == field for c in columns):
+                    _merge_schema_events(before, [], [], [], [event])
+                    missed.add(event["line"])  # a many-to-many field, or a column with a name of its own
+                    continue
+                event = {**event, key: column}
+            if before is not None:
+                _merge_schema_events(before, [], [], [], [{**event, **({"new_name": new_name} if new_name else {})}])
             if kind == "create_table":
                 new_tables.add(table)
             elif kind == "remove_table":
@@ -94,6 +140,7 @@ def dropped_columns(repo: Path, changes: Sequence[FileChange], schema: dict) -> 
                          for (t, c), drop in found.items()}
             elif kind in ("remove_column", "rename_column") and table not in new_tables:
                 column = event["name"] if kind == "remove_column" else event["old_name"]
-                found.setdefault((table, column), DroppedColumn(table, column, event.get("new_name"), change.path, event["line"]))
+                found.setdefault((table, column), DroppedColumn(table, column, new_name, change.path, event["line"], relation))
+        limits += [f"{change.path}:{line}: this may drop a column, but it could not be followed" for line in sorted(missed)]
     present = {(t["name"], c["name"]) for t in schema.get("tables") or [] for c in t["columns"]}
     return [drop for key, drop in found.items() if key not in present], limits

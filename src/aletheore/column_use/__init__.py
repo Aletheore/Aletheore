@@ -9,10 +9,12 @@ from pathlib import Path
 
 from aletheore.column_use.dropped import DroppedColumn, dropped_columns, migration_changes
 from aletheore.column_use.link import Use, link_columns
-from aletheore.column_use.models import code_files, find_models
+from aletheore.column_use.models import READ_SUFFIXES, code_files, find_models
 from aletheore.diff_symbols import FileChange
 from aletheore.scanner.detect import _detect_migration_directories
 from aletheore.schema_map import extract_schema
+
+__all__ = ["READ_SUFFIXES", "ColumnUseError", "column_use", "dropped_column_uses"]
 
 POSSIBLE_SHOWN = 5
 _LEFT_OUT = "column uses are not looked for in migrations, tests, seeds and vendored code"
@@ -34,12 +36,16 @@ def _with(schema: dict, drops: Sequence[DroppedColumn]) -> dict:
     return {"tables": list(tables.values())}
 
 
-def _uses(repo: Path, schema: dict, wanted: set[tuple[str, str]]) -> tuple[list[Use], list[str]]:
+def _uses(repo: Path, schema: dict, wanted: set[tuple[str, str]], dropped: dict[tuple[str, str], str | None] | None = None) -> tuple[list[Use], list[str]]:
     files, unread = code_files(repo)
     skipped: list[str] = []
-    uses = link_columns(files, find_models(files, schema), wanted, skipped)
-    unread += skipped
+    models = find_models(files, schema, skipped)
+    uses = link_columns(files, models, wanted, skipped, dropped)
+    unread = sorted({*unread, *skipped})
     limits = [_LEFT_OUT]
+    bare = sorted({table for table, _ in wanted} - {m.table for m in models.values()})
+    if bare:
+        limits.append(f"no model was found for table {', '.join(bare)}, so only lines that name the table itself could be found")
     if unread:
         shown = ", ".join(unread[:3]) + (" and others" if len(unread) > 3 else "")
         limits.append(f"{len(unread)} files could not be read for column uses: {shown}")
@@ -59,11 +65,12 @@ def dropped_column_uses(repo: Path, changes: Sequence[FileChange]) -> dict:
     drops, limits = dropped_columns(repo, changes, schema)
     if not drops:
         return {"columns": [], "limits": limits}
-    uses, more = _uses(repo, _with(schema, drops), {(d.table, d.column) for d in drops})
+    uses, more = _uses(repo, _with(schema, drops), {(d.table, d.column) for d in drops},
+                       {(d.table, d.column): d.relation for d in drops})
     columns = []
     for drop in drops:
         possible = _rows(uses, drop.table, drop.column, "possible")
-        columns.append({**asdict(drop), "used": _rows(uses, drop.table, drop.column, "used"),
+        columns.append({**{k: v for k, v in asdict(drop).items() if k != "relation"}, "used": _rows(uses, drop.table, drop.column, "used"),
                         "possible": possible[:POSSIBLE_SHOWN], "possible_total": len(possible)})
     return {"columns": columns, "limits": limits + more}
 

@@ -3797,12 +3797,14 @@ def _print_dropped_columns(columns: list[dict]) -> None:
             print(f"  {column['table']}.{column['column']}{renamed}  ({column['file']}:{column['line']})")
             for use in column["used"]:
                 print(f"    {use['file']}:{use['line']}  {use['text']}")
+            if column["used_total"] > len(column["used"]):
+                print(f"    ... and {column['used_total'] - len(column['used'])} more")
             if column["possible_total"]:
                 print(f"    possibly used in {column['possible_total']} more places:" if column["used"] else "    only the variable or method name suggests it:")
             for use in column["possible"]:
                 print(f"      {use['file']}:{use['line']}  {use['text']}")
             if column["possible_total"] > len(column["possible"]):
-                print(f"      ... and {column['possible_total'] - len(column['possible'])} more (aletheore query column-use lists all)")
+                print(f"      ... and {column['possible_total'] - len(column['possible'])} more")
 
 
 def _print_impact(result: dict) -> None:

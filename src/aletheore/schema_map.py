@@ -907,10 +907,20 @@ def _sql_events_from_statement(stmt: exp.Expression, rel_path: str, line: int) -
     return [], [{"file": rel_path, "line": line, "statement": text}]
 
 
+# goose, sql-migrate, dbmate and node-pg-migrate keep both directions in one file, under a comment for each.
+_SQL_ROLLBACK = re.compile(r"^[ \t]*--[ \t]*(?:\+goose[ \t]+down|\+migrate[ \t]+down|migrate:down|down[ \t]+migration)\b.*?"
+                           r"(?=^[ \t]*--[ \t]*(?:\+goose[ \t]+up|\+migrate[ \t]+up|migrate:up|up[ \t]+migration)\b|\Z)", re.I | re.M | re.S)
+
+
+def _without_rollback(text: str) -> str:
+    """The SQL without its rollback half, which a deploy never runs. Every line stays where it was."""
+    return _SQL_ROLLBACK.sub(lambda m: "\n" * m.group(0).count("\n"), text)
+
+
 def _sql_events_from_text(text: str, rel_path: str) -> tuple[list[dict], list[dict]]:
     """Every migration-relevant event in one migration file's raw SQL text
     -> (events, unsupported)."""
-    statements, truncated = _split_sql_statements(text)
+    statements, truncated = _split_sql_statements(_without_rollback(text))
 
     events: list[dict] = []
     unsupported: list[dict] = []
@@ -968,6 +978,14 @@ def sql_events_from_text(text: str, rel_path: str, dialect: str = _DEFAULT_SQL_D
             return _sql_events_from_text(text, rel_path)
         finally:
             _SQL_DIALECT = saved
+
+
+def event_column(columns: list[dict], event: dict, key: str) -> str:
+    """The column that a remove or rename event is about. Django's events name a field, and a foreign key's column is `<field>_id`."""
+    name = event[key]
+    if event.get("names_a_field") and not any(c["name"] == name for c in columns) and any(c["name"] == f"{name}_id" for c in columns):
+        return f"{name}_id"
+    return name
 
 
 def _merge_schema_events(
@@ -1032,7 +1050,8 @@ def _merge_schema_events(
         elif kind == "remove_column":
             table = tables.get(event["table"])
             if table is not None:
-                table["columns"] = [c for c in table["columns"] if c["name"] != event["name"]]
+                gone = event_column(table["columns"], event, "name")
+                table["columns"] = [c for c in table["columns"] if c["name"] != gone]
         elif kind == "alter_column":
             table = tables.get(event["table"])
             column = None if table is None else next(
@@ -1051,10 +1070,10 @@ def _merge_schema_events(
         elif kind == "rename_column":
             table = tables.get(event["table"])
             column = None if table is None else next(
-                (c for c in table["columns"] if c["name"] == event["old_name"]), None
+                (c for c in table["columns"] if c["name"] == event_column(table["columns"], event, "old_name")), None
             )
             if column is not None:
-                column["name"] = event["new_name"]
+                column["name"] = event["new_name"] + ("_id" if column["name"] != event["old_name"] else "")
         elif kind == "remove_table":
             tables.pop(event["table"], None)
             relations[:] = [

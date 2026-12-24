@@ -6,6 +6,7 @@ named like a model (`user.nick`) is a guess, and so is `self.nick` when the clas
 from __future__ import annotations
 
 import re
+from bisect import bisect_right
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
 
@@ -38,7 +39,7 @@ _ASKS = _ONE | _MANY | frozenset(
 _ASKS_IN_CLASS = frozenset("validates validates_presence_of validates_uniqueness_of validates_length_of validates_format_of encrypts serialize enum".split())
 _ALL_ARGUMENTS = frozenset(
     "select pluck pick order reorder group values values_list only defer order_by distinct isDirty wasChanged addSelect select_related "
-    "references groupBy validates validates_presence_of validates_uniqueness_of encrypts makeHidden makeVisible sum increment! upsert".split())
+    "references groupBy _expression validates validates_presence_of validates_uniqueness_of encrypts makeHidden makeVisible sum increment! upsert".split())
 # Safe to read `table.column` from even when nothing shows what is being queried.
 _ALWAYS_A_QUERY = re.compile(r"(or)?where\w*|order\w*|reorder|select\w*|addSelect|(left|right|cross|inner)?join\w*|pluck|group\w*|having\w*|references|on", re.I)
 # Calls that take columns by name, found by a word in their own name (`buildWhere`, `joinSub`, `ForeignKey`).
@@ -46,7 +47,8 @@ _TAKES_COLUMNS = re.compile(r"where|order|select|join|column|group_?by|having|fo
 _QUALIFIED = re.compile(r"(\w+)\.(\w+)(?:\s+(?:as\s+\w+|asc|desc))?", re.I)
 _ON_THE_OBJECT = re.compile(r"(before|after|around)_\w+|validate|with_options")  # Rails callbacks: their block runs on the object
 _DJANGO_EXPRESSIONS = frozenset("Q F Count Sum Max Min Avg When Coalesce Lower Upper Length Cast Concat Func Subquery Exists Prefetch".split())
-_ALIASES = frozenset(("annotate", "aggregate", "alias"))
+_ALIASES = frozenset(("annotate", "aggregate", "alias", "values", "values_list"))  # Django: their keywords name computed values
+_SELECTS = re.compile(r"select|with(Count|Sum|Min|Max|Avg|Exists)", re.I)
 _LITERALS = frozenset("dictionary list string integer float none true false nil hash array null boolean array_creation_expression encapsed_string set "
                       "concatenated_string list_comprehension dictionary_comprehension".split())
 _FUNCTIONS = frozenset("function_definition method singleton_method method_declaration lambda anonymous_function arrow_function block do_block".split())
@@ -76,6 +78,8 @@ class _Known:
     model: str
     guess: bool = False
     related: bool = False
+    aliases: frozenset[str] = frozenset()  # names that a query gave to computed values
+    loaded: bool = False  # Laravel: a collection already read, so its methods read the objects and not the database
 
 
 class _Fields:
@@ -111,8 +115,11 @@ def _walk(node: Node) -> Iterator[Node]:
 
 
 class _Linker:
-    def __init__(self, models: dict[str, Model], wanted: set[tuple[str, str]], named: re.Pattern[bytes]):
+    def __init__(self, models: dict[str, Model], wanted: set[tuple[str, str]], named: re.Pattern[bytes], modules: Sequence[str] = (),
+                 dropped: dict[tuple[str, str], str | None] | None = None):
+        self.dropped = dropped or {}
         self.models, self.wanted, self.named = models, wanted, named
+        self.modules, self.resolved = modules, {}
         self.by_table: dict[str, str] = {}
         guesses: dict[str, set[str]] = {}
         for name, model in models.items():
@@ -128,7 +135,7 @@ class _Linker:
     def _home(self, model: Model, name: str) -> tuple[str, str] | None:
         """The table and column that `name` on `model` stands for; a relation stands for its foreign key."""
         for _ in range(8):
-            for column in (name, f"{name}_id") if name in model.one else (name,):
+            for column in (name, model.keys.get(name)):
                 if column in model.columns:
                     return model.table, column
             if model.parent not in self.models:
@@ -139,9 +146,12 @@ class _Linker:
     def record(self, src: SourceFile, known: _Known, name: str, line: int, *, query: bool) -> None:
         model = self.models[known.model]
         home = self._home(model, name)
-        if home is None or home not in self.wanted:
+        if home is None or home not in self.wanted or name in known.aliases:
             return
-        possible = known.guess or (not query and name in model.members)
+        query = query and not known.loaded
+        related = name in model.columns and (name in model.one or name in model.many)
+        renamed = related and (home in self.dropped or not model.file.endswith(".py"))  # a relation took the column's name
+        possible = known.guess or renamed or name in (model.stands_in if query else model.members)
         link = "name" if known.guess else "query" if query else "relation" if known.related else "object"
         text = src.lines[line - 1].strip()[:200] if line <= len(src.lines) else ""
         use = Use(*home, src.path, line, text, link, "possible" if possible else "used")
@@ -151,6 +161,58 @@ class _Linker:
             self.uses[(*home, src.path, line)] = use
 
     # ---- what a value is
+
+    def _model(self, src: SourceFile, written: str) -> str | None:
+        """The model that a class name in this file means, or None: another library or file can have a class of the same name."""
+        key = (src.path, written)
+        if key not in self.resolved:
+            self.resolved[key] = self._find_model(src, written)
+        return self.resolved[key]
+
+    def _find_model(self, src: SourceFile, written: str) -> str | None:
+        name = last_name(written)
+        if src.grammar == "ruby":
+            path = written.removeprefix("::")
+            return name if name in self.models and ("::" not in path or any(f"::{f}".endswith(f"::{path}") for f in self.models[name].full)) else None
+        if src.grammar == "php":
+            first, slash, rest = written.lstrip("\\").partition("\\")
+            absolute = written.startswith("\\")
+            path = written.lstrip("\\")
+            if not absolute and first in src.imports:
+                path, absolute = src.imports[first][0] + slash + rest, True
+            name = last_name(path)
+            if name not in self.models:
+                return None
+            full = self.models[name].full
+            known = "\\" not in path or any("\\" not in f or f == path or not absolute and f.endswith(f"\\{path}") for f in full)
+            return name if known else None
+        if src.grammar != "python":
+            return name if name in self.models else None
+        qualifier = written.rpartition(".")[0]
+        if qualifier:
+            paths = [f"{whole}.{name}" for whole in src.imports.get(qualifier, [qualifier])]
+        elif name in src.imports:
+            paths = src.imports[name]
+        else:
+            model = self.models.get(name)
+            return name if model is not None and src.path not in model.others else None
+        return next((n for n in (last_name(p) for p in paths if self._module_has(p)) if n), None)
+
+    def _module_has(self, path: str) -> bool:
+        """Whether `app.models.User` can be the model User: its module is in this repository, and holds or passes on the model
+        and not another class of that name."""
+        module, _, name = path.rpartition(".")
+        model = self.models.get(name)
+        if model is None:
+            return False
+        parts = module.strip(".").split(".")
+        if parts == [""]:
+            return True
+        for inside in (parts, parts[1:]):  # an installed package's own name is often not a folder
+            found = [m for m in self.modules if f"/{'/'.join(inside)}/" in m] if inside else []
+            if found:
+                return any(_module(f) in found for f in model.files) or not any(_module(f) in found for f in model.others)
+        return False
 
     def _follow(self, known: _Known, name: str) -> _Known | None:
         model = self.models[known.model]
@@ -165,9 +227,10 @@ class _Linker:
 
     def known(self, src: SourceFile, e: Expr, scope: _Scope) -> _Known | None:
         if e.kind == "name":
-            return self._known_name(src, e.text, scope)
+            return self._known_name(src, e.text, scope, e.full)
         if e.kind == "new":
-            return _Known("one", e.text) if e.text in self.models else None
+            model = self._model(src, e.full)
+            return _Known("one", model) if model else None
         if e.kind == "attr":
             return self._known_attr(src, e, scope)
         if e.kind == "call":
@@ -178,14 +241,15 @@ class _Linker:
                 return replace(base, shape="one")
         return None
 
-    def _known_name(self, src: SourceFile, name: str, scope: _Scope) -> _Known | None:
+    def _known_name(self, src: SourceFile, name: str, scope: _Scope, full: str = "") -> _Known | None:
         if name in scope.vars:
             return scope.vars[name]
         if name in ("self", "this", "static") and scope.owner:
             one = name == "this" or (name == "self" and src.grammar != "php" and scope.instance)
             return _Known("one" if one else "class", scope.owner)
-        if name in self.models and name[0].isupper():
-            return _Known("class", name)
+        if name[:1].isupper():
+            model = self._model(src, full or name)
+            return _Known("class", model) if model else None
         if src.grammar == "ruby" and scope.owner and not scope.instance and name in _MANY:  # `where.not(...)` in a scope
             return _Known("many", scope.owner)
         return scope.fields.get(name) or self._guess(name)
@@ -200,7 +264,10 @@ class _Linker:
         if base is None:
             return self._guess(name)
         if base.shape == "one":
-            return base if name in _ITSELF else self._follow(base, name)
+            if name in _ITSELF:
+                return base
+            related = self._follow(base, name)
+            return replace(related, loaded=True) if related is not None and related.shape == "many" and src.grammar == "php" else related
         if name in ("objects", "query", "_base_manager", "_default_manager") or name.endswith("_objects"):
             return replace(base, shape="many")
         return self._result(src, base, name, e.args)
@@ -208,8 +275,9 @@ class _Linker:
     def _known_call(self, src: SourceFile, e: Expr, scope: _Scope) -> _Known | None:
         if e.base is None:
             if src.grammar == "python":
-                if e.text in self.models:
-                    return _Known("one", e.text)
+                if e.text[:1].isupper():
+                    model = self._model(src, e.text)
+                    return _Known("one", model) if model else None
                 if e.text in ("get_object_or_404", "aget_object_or_404", "select") and e.args:
                     target = self.known(src, e.args[0].value, scope)
                     return replace(target, shape="many" if e.text == "select" else "one") if target and target.shape != "one" else None
@@ -231,13 +299,18 @@ class _Linker:
 
     @staticmethod
     def _result(src: SourceFile, base: _Known, name: str, args: list[Arg]) -> _Known | None:
-        many = replace(base, shape="many")
-        if name == "get" and src.grammar == "php":
+        named = {a.key for a in args if a.key} if src.grammar == "python" and name in _ALIASES else set()
+        if src.grammar != "python" and _SELECTS.search(name):
+            named = {w for a in args for w in re.findall(r"\bas\s+[\"`']?(\w+)", src.text(a.node), re.I)}
+        many = replace(base, shape="many", aliases=base.aliases | named)
+        if src.grammar == "php" and name in ("get", "all"):
+            return replace(many, loaded=True)
+        if src.grammar == "php" and _SELECTS.search(name):
             return many
         if src.grammar == "ruby" and args and (name in ("first", "last", "take") or name == "find" and args[0].value.kind == "list"):
             return many
         if name in _ONE:
-            return replace(base, shape="one")
+            return replace(base, shape="one", loaded=False)
         return many if name in _MANY else None
 
     # ---- columns named in a query
@@ -269,7 +342,7 @@ class _Linker:
 
     def _fragment(self, src: SourceFile, base: _Known | None, text: str, line: int) -> None:
         """The columns in a piece of SQL: `users.nick`, and bare names when the query's own model is known."""
-        for m in re.finditer(r"(?<![\w.:$'])(?:(\w+)\.)?(\w+)(?![\w.(])", re.sub(r"'[^']*'", "''", text).replace('"', "").replace("`", "")):
+        for m in re.finditer(r"(?<![\w.:$'])(?:(\w+)\.)?(\w+)(?![\w.(])", re.sub(r"'[^']*'|\bas\s+\w+", "''", text, flags=re.I).replace('"', "").replace("`", "")):
             table, column = m.groups()
             if table is None:
                 if base is not None:
@@ -291,9 +364,13 @@ class _Linker:
 
     def _asked(self, src: SourceFile, base: _Known, name: str, args: list[Arg]) -> None:
         position = 0
+        first = args[0].value if args else None
+        filled = set(re.findall(r"(?<!:):(\w+)", first.text)) if first is not None and first.kind == "str" else set()  # `id = :nick`
         for arg in args:
             value = arg.value
             if arg.key is not None:
+                if arg.key in filled:
+                    continue
                 if arg.key in ("defaults", "create_defaults") and value.kind == "map":
                     for inner in value.args:
                         if inner.key:
@@ -312,14 +389,15 @@ class _Linker:
                         self._lookup(src, base, inner.value.text, inner.node.start_point[0] + 1)
             elif value.kind == "map":
                 for inner in value.args:
-                    if inner.key:
+                    if inner.key and inner.key not in filled:
                         self._option(src, base, inner)
 
     def _call(self, src: SourceFile, node: Node, e: Expr, scope: _Scope) -> None:
         if e.base is None:
             if src.grammar == "python":
-                if e.text in self.models:
-                    self._asked(src, _Known("class", e.text), "new", e.args)
+                if e.text[:1].isupper():
+                    if self._model(src, e.text):
+                        self._asked(src, _Known("class", self._model(src, e.text)), "new", e.args)
                 elif e.text in ("get_object_or_404", "aget_object_or_404") and e.args:
                     target = self.known(src, e.args[0].value, scope)
                     if target is not None:
@@ -349,7 +427,7 @@ class _Linker:
         arguments = node.child_by_field_name("arguments")
         for inner in _walk(arguments) if arguments is not None else ():
             if inner.type == "call" and last_name(src.text(inner.child_by_field_name("function"))) in _DJANGO_EXPRESSIONS:
-                self._asked(src, base, "values", expr(src, inner).args)
+                self._asked(src, base, "_expression", expr(src, inner).args)
 
     def _bind_blocks(self, src: SourceFile, node: Node, e: Expr, base: _Known) -> None:
         """Say what the parameter of a block or closure given to this call is."""
@@ -397,6 +475,17 @@ class _Linker:
         elif kind == "foreach_statement" and len(node.named_children) > 1:
             target = node.named_children[1]
             self._loop(src, target.named_children[-1] if target.type == "pair" else target, node.named_children[0], scope)
+        elif kind == "for":  # Ruby
+            self._set(src, get("pattern"), scope)
+        elif kind in ("exception_variable", "in_clause", "as_pattern_target"):
+            self._set(src, get("pattern") or node, scope)
+        elif kind == "catch_clause" and get("name") is not None:
+            self._set(src, get("name"), scope)
+        elif kind == "operator_assignment" and get("left").type == "identifier" or kind == "named_expression":
+            left, right = get("left") or get("name"), get("right") or get("value")
+            self.visit(src, right, scope)
+            scope.vars[src.text(left)] = self.known(src, expr(src, right), scope) or self._guess(src.text(left))
+            return
         elif kind in ("assignment", "assignment_expression"):
             self._assignment(src, node, scope)
             return
@@ -418,6 +507,14 @@ class _Linker:
                 self._call(src, node, e, scope)
         for child in node.named_children:
             self.visit(src, child, scope)
+
+    def _set(self, src: SourceFile, pattern: Node, scope: _Scope) -> None:
+        """The variables in `pattern` now hold something else."""
+        for item in _walk(pattern):
+            named = item.type == "keyword_pattern" and item.child_by_field_name("value") is None  # `in {nick:}`
+            if named or item.type in ("identifier", "variable_name"):
+                word = src.text(item.named_children[0] if named else item).strip("$:")
+                scope.vars[word] = self._guess(word)
 
     def _qualified(self, src: SourceFile, node: Node) -> None:
         """`'users.nick'` given to a call that takes columns; on its own it is only possible, and in any other call it is
@@ -480,6 +577,9 @@ class _Linker:
         parameters = node.child_by_field_name("parameters")
         value = self.block_values.get(node.id)
         for index, item in enumerate(parameters.named_children if parameters is not None else ()):
+            if item.type == "destructured_parameter":
+                self._set(src, item, scope)
+                continue
             name = item.child_by_field_name("name")
             if name is None:
                 name = item if item.type == "identifier" else next(
@@ -502,8 +602,9 @@ class _Linker:
         text = re.sub(r"\|?\b(None|null)\b\|?", "", text)
         text = re.sub(r"^(?:\w+\.)?Optional\[(.*)\]$", r"\1", text)
         many = re.fullmatch(r"(?:\w+\.)*(?:QuerySet|list|List|Collection|Iterable|Sequence|Builder)\[([\w.]+)[^\]]*\]", text)
-        name = last_name(many.group(1) if many else text)
-        return _Known("many" if many else "one", name) if name in self.models else None
+        written = many.group(1) if many else text.split("[")[0]
+        model = self._model(src, written) if re.fullmatch(r"[\w.\\]+", written) else None
+        return _Known("many" if many else "one", model) if model else None
 
     def _loop(self, src: SourceFile, left: Node | None, right: Node | None, scope: _Scope) -> None:
         if left is None or right is None:
@@ -511,6 +612,11 @@ class _Linker:
         target, value = expr(src, left), self.known(src, expr(src, right), scope)
         if target.kind == "name":
             scope.vars[target.text] = replace(value, shape="one") if value is not None and value.shape == "many" else self._guess(target.text)
+        elif target.kind == "list" or left.type == "pattern_list":
+            self._set(src, left, scope)
+            counted = expr(src, right)
+            if counted.kind == "call" and counted.text == "enumerate" and counted.args and len(left.named_children) == 2:
+                self._loop(src, left.named_children[1], counted.args[0].node, scope)
 
     def _assignment(self, src: SourceFile, node: Node, scope: _Scope) -> None:
         left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
@@ -518,10 +624,14 @@ class _Linker:
             return
         target = expr(src, left)
         plain = target.kind == "name" and left.type in ("identifier", "variable_name", "instance_variable")
-        if not plain:
-            self.visit(src, left, scope)
         if right is not None:
             self.visit(src, right, scope)
+        if left.type in ("left_assignment_list", "pattern_list", "tuple_pattern", "list_literal"):
+            for item in left.named_children:
+                if item.type in ("identifier", "variable_name"):
+                    self._set(src, item, scope)
+        if not plain:
+            self.visit(src, left, scope)
         if plain:
             annotation = node.child_by_field_name("type")
             value = self._annotated(src, annotation) if annotation is not None else None
@@ -530,10 +640,6 @@ class _Linker:
             if value is None and (right is None or right.type not in _LITERALS):
                 value = self._guess(target.text)
             scope.vars[target.text] = value
-        elif left.type in ("left_assignment_list", "pattern_list", "tuple_pattern", "list_literal"):
-            for item in left.named_children:
-                word = src.text(item).lstrip("$")
-                scope.vars[word] = self._guess(word)
 
     def _class_fields(self, src: SourceFile, node: Node, scope: _Scope) -> dict[str, _Known]:
         """What `self.x`, `@x` and `$this->x` hold, when every assignment in the class agrees."""
@@ -570,13 +676,14 @@ class _Linker:
 
     # ---- templates, where only names say what a value is
 
-    _OUTPUT = re.compile(r"\{\{(.*?)\}\}|\{!!(.*?)!!\}|@(?:if|elseif|foreach|include|unless|php|can|isset|forelse)\b[^\n]*|\{%(.*?)%\}"
-                         r"|<\?(?:php|=)(.*?)\?>|:[\w-]+=\"[^\"]*\"", re.S)
+    _OUTPUT = re.compile(r"\{\{(?:(?!\{\{).)*?\}\}|\{!!(?:(?!\{!!).)*?!!\}|@(?:if|elseif|foreach|include|unless|php|can|isset|forelse)\b[^\n]*|\{%(?:(?!\{%).)*?%\}"
+                         r"|<\?(?:php|=)(?:(?!<\?).)*?\?>|:[\w-]+=\"[^\"]*\"", re.S)
     _BLADE = re.compile(r"\$(\w+)((?:\??->\w+(?!\w*\())+)")
     _DOTTED = re.compile(r"(?<![\w.'\"/-])([a-z]\w*)((?:\.\w+)+)")
 
     def _template(self, src: SourceFile) -> None:
         text = src.source.decode("utf-8", "replace")
+        starts = [0, *(m.end() for m in re.finditer("\n", text))]
         for block in self._OUTPUT.finditer(text):
             for m in (self._BLADE if src.language == "blade" else self._DOTTED).finditer(block.group(0)):
                 known = self._guess(m.group(1))
@@ -586,19 +693,29 @@ class _Linker:
                         continue
                     at = block.start() + m.start(2) + part.start()
                     if known.shape == "one":
-                        self.record(src, known, part.group(0), text.count("\n", 0, at) + 1, query=False)
+                        self.record(src, known, part.group(0), bisect_right(starts, at), query=False)
                     known = self._follow(known, part.group(0))
 
 
+def _module(path: str) -> str:
+    """`app/models/__init__.py` as `/app/models/`, to look module names up in."""
+    return f"/{path.removesuffix('.py').removesuffix('/__init__')}/"
+
+
 def link_columns(files: Sequence[SourceFile], models: dict[str, Model], wanted: set[tuple[str, str]],
-                 skipped: list[str] | None = None) -> list[Use]:
+                 skipped: list[str] | None = None, dropped: dict[tuple[str, str], str | None] | None = None) -> list[Use]:
     """Every use of the `wanted` (table, column) pairs, by file and line, one row per line. Files too deeply nested to follow are
-    added to `skipped`."""
+    added to `skipped`. `dropped` holds the columns that are gone, with the relation each was the key of, which its model no longer has."""
+    for model in models.values():
+        for (table, column), relation in (dropped or {}).items():
+            if relation and model.table == table and relation not in model.one and relation not in model.many:
+                model.keys[relation] = column
     words = {w for _, column in wanted for w in (column, column.removesuffix("_id")) if w}
+    words |= {name for model in models.values() for name, key in model.keys.items() if (model.table, key) in wanted}
     if not words:
         return []
     named = re.compile(rf"(?<![A-Za-z0-9])(?:{'|'.join(re.escape(w) for w in sorted(words))})(?![A-Za-z0-9])".encode())  # `_` ends a word: owner__nick
-    linker = _Linker(models, wanted, named)
+    linker = _Linker(models, wanted, named, [_module(f.path) for f in files if f.language == "python"], dropped)
     for src in files:
         if named.search(src.source):
             try:

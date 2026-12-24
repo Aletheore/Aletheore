@@ -17,6 +17,7 @@ from aletheore.scanner.detect import _iter_pruned_tree
 _LANGUAGES = {".py": "python", ".rb": "ruby", ".rake": "ruby", ".jbuilder": "ruby", ".erb": "erb", ".php": "php",
               ".html": "html", ".jinja": "html", ".jinja2": "html", ".j2": "html"}
 _UNREAD_TEMPLATES = (".haml", ".slim", ".twig")
+READ_SUFFIXES = tuple(_LANGUAGES)
 _LEFT_OUT = re.compile(
     r"(^|/)(\w*migrations?|migrate|versions|vendor|tests?|spec|e2e|testing|seeders|seeds|factories|static|public|docs?|locales?|lang)/"
     r"|(^|/)(test_[^/]*|conftest\.py|seeds\.rb|schema\.rb)$|_(test|spec)\.\w+$|Test\.php$")
@@ -37,8 +38,10 @@ _IRREGULAR = {"person": "people", "child": "children", "datum": "data", "man": "
 @dataclass
 class Model:
     """`one` and `many` map a relation's name to a model's name. `members` are names the class itself answers to (methods,
-    properties, accessors), its parents and mixins included, so `object.name` may not be the column. `parent` is the nearest
-    parent model on another table: the child has that table's columns too."""
+    properties, accessors), its parents and mixins included, so `object.name` may not be the column; `stands_in` are the ones that
+    answer in a query too. `keys` maps a relation to the column that holds its key, when that column is on this table. `parent` is
+    the nearest parent model on another table: the child has that table's columns too. `files` and `full` are where the class is
+    written and its names with their namespace; `others` are other files with a class of this name."""
 
     name: str
     file: str
@@ -47,7 +50,12 @@ class Model:
     one: dict[str, str] = field(default_factory=dict)
     many: dict[str, str] = field(default_factory=dict)
     members: set[str] = field(default_factory=set)
+    stands_in: set[str] = field(default_factory=set)
+    keys: dict[str, str] = field(default_factory=dict)
     parent: str | None = None
+    files: set[str] = field(default_factory=set)
+    full: set[str] = field(default_factory=set)
+    others: set[str] = field(default_factory=set)
 
 
 @dataclass
@@ -61,6 +69,8 @@ class _Class:
     one: dict[str, str] = field(default_factory=dict)
     many: dict[str, str] = field(default_factory=dict)
     members: set[str] = field(default_factory=set)
+    stands_in: set[str] = field(default_factory=set)
+    keys: dict[str, str] = field(default_factory=dict)
     reverse: list[tuple[str, str, bool]] = field(default_factory=list)  # target model, name on it, whether it is one row
 
 
@@ -154,10 +164,15 @@ def _python_class(cls: _Class, src: SourceFile, node: Node) -> None:
     for item in _body(node):
         if item.type == "expression_statement" and item.named_children:
             item = item.named_children[0]
+        in_queries = False
         if item.type == "decorated_definition":
+            in_queries = any(c.type == "decorator" and "hybrid" in text(c) for c in item.named_children)
             item = item.child_by_field_name("definition")
         if item.type == "function_definition":
-            cls.members.add(text(item.child_by_field_name("name")))
+            name = text(item.child_by_field_name("name"))
+            cls.members.add(name)
+            if in_queries:
+                cls.stands_in.add(name)
         elif item.type == "class_definition" and text(item.child_by_field_name("name")) == "Meta":
             meta = text(item)
             named = re.search(r"\bdb_table\s*=\s*[\"']([\w.]+)", meta)
@@ -169,7 +184,12 @@ def _python_class(cls: _Class, src: SourceFile, node: Node) -> None:
         cls.table = expr(src, assigned["__tablename__"][0]).text or None
     for name, (right, annotation) in assigned.items():
         value = expr(src, right)
-        if value.kind != "call" or value.text.split(".")[-1] not in _PYTHON_RELATIONS:
+        made_by = value.text.split(".")[-1] if value.kind == "call" else ""
+        if made_by in _PYTHON_STAND_INS and "Column(" not in text(right) or right is not None and right.type in _PLAIN and not annotation:
+            cls.members.add(name)
+            if made_by in _PYTHON_STAND_INS[2:]:
+                cls.stands_in.add(name)
+        if made_by not in _PYTHON_RELATIONS:
             continue
         kind = value.text.split(".")[-1]
         options = {a.key: a.value for a in value.args if a.key}
@@ -199,8 +219,19 @@ def _python_class(cls: _Class, src: SourceFile, node: Node) -> None:
                     cls.reverse.append((target, back or (cls.name.lower() if alone else cls.name.lower() + "_set"), alone))
         if target:
             (cls.one if single else cls.many)[name] = target
+            if kind == "relationship":
+                given = options.get("foreign_keys")
+                given = given.args[0].value if given is not None and given.kind == "list" and len(given.args) == 1 else given
+                key = last_name(given.text.strip("[]")) if given is not None and given.kind in ("name", "attr", "str") else f"{name}_id"
+                if key in assigned:
+                    cls.keys[name] = key
+            elif single:
+                cls.keys[name] = f"{name}_id"
 
 
+# Class attributes that are not columns; from the third on, a query reaches them too.
+_PYTHON_STAND_INS = ("property", "cached_property", "hybrid_property", "association_proxy", "synonym", "column_property")
+_PLAIN = {"string", "integer", "float", "true", "false", "none", "list", "dictionary", "tuple", "set"}
 _PYTHON_RELATIONS = {"ForeignKey", "OneToOneField", "ManyToManyField", "TreeForeignKey", "relationship"}
 
 
@@ -229,6 +260,8 @@ def _ruby_statements(cls: _Class, src: SourceFile, statements: list[Node]) -> No
             elif call.text in ("attr_accessor", "attr_reader", "delegate", "has_one_attached", "has_many_attached", "attribute",
                                "alias_attribute", "alias_method", "define_method", "has_secure_password", "has_rich_text"):
                 cls.members.update(names[:1] if call.text.startswith("alias") else names)
+                if call.text == "alias_attribute":
+                    cls.stands_in.update(names[:1])
             elif call.text in ("store_accessor", "store"):
                 cls.members.update(names[1:])
             elif call.text == "monetize":
@@ -239,12 +272,15 @@ def _ruby_statements(cls: _Class, src: SourceFile, statements: list[Node]) -> No
                     given = options.get("class_name")
                     (cls.one if single else cls.many)[names[0]] = (
                         last_name(given.text) if given is not None and given.text else _camel(names[0] if single else _singular(names[0])))
+                    if call.text == "belongs_to":
+                        key = options.get("foreign_key")
+                        cls.keys[names[0]] = key.text if key is not None and key.kind == "str" else f"{names[0]}_id"
 
 
 _PHP_ONE = {"belongsTo", "hasOne", "hasOneThrough", "morphOne"}
 _PHP_RELATION = re.compile(
     r"\$this\s*->\s*(belongsTo|hasOneThrough|hasOne|hasManyThrough|hasMany|belongsToMany|morphMany|morphOne|morphToMany|morphedByMany)"
-    r"\(\s*([\w\\]+)::class")
+    r"\(\s*([\w\\]+)::class(?:\s*,\s*['\"](\w+)['\"])?")
 
 
 def _php_class(cls: _Class, src: SourceFile, node: Node) -> None:
@@ -269,6 +305,14 @@ def _php_class(cls: _Class, src: SourceFile, node: Node) -> None:
             if relation:
                 target = last_name(relation.group(2))
                 (cls.one if relation.group(1) in _PHP_ONE else cls.many)[name] = cls.name if target in ("self", "static") else target
+                if relation.group(1) == "belongsTo":
+                    cls.keys[name] = relation.group(3) or f"{snake(name)}_id"
+
+
+def _full(cls: _Class) -> str:
+    """The class's name with its namespace."""
+    space = re.search(rb"^[ \t]*(?:<\?php\s+)?namespace\s+([\w\\]+)", cls.src.source, re.M) if cls.src.grammar == "php" else None
+    return f"{space.group(1).decode()}\\{cls.name}" if space else cls.full_name
 
 
 def _table_for(cls: _Class, tables: dict[str, set[str]]) -> str | None:
@@ -283,9 +327,9 @@ def _table_for(cls: _Class, tables: dict[str, set[str]]) -> str | None:
     return next((t for t in likely if t in tables), None)
 
 
-def find_models(files: Sequence[SourceFile], schema: dict) -> dict[str, Model]:
+def find_models(files: Sequence[SourceFile], schema: dict, skipped: list[str] | None = None) -> dict[str, Model]:
     """The models of `schema`'s tables, by class name. Two models that share a name but not a table are both left out: an object of
-    that name could be either."""
+    that name could be either. Files too deeply nested to read are added to `skipped`."""
     tables = {t["name"]: {c["name"] for c in t["columns"]} for t in schema.get("tables") or []}
     where: dict[str, list[SourceFile]] = defaultdict(list)
     bases: dict[str, set[str]] = defaultdict(set)
@@ -318,6 +362,8 @@ def find_models(files: Sequence[SourceFile], schema: dict) -> dict[str, Model]:
             try:
                 found = _read_classes(wanted[path])
             except RecursionError:
+                if skipped is not None:
+                    skipped.append(path)
                 continue
             for cls in found:
                 classes[cls.name].append(cls)
@@ -339,22 +385,26 @@ def find_models(files: Sequence[SourceFile], schema: dict) -> dict[str, Model]:
 
     models: dict[str, Model] = {}
     for name, same_name in classes.items():
-        choices: dict[str, _Class] = {}
+        choices: dict[str, list[_Class]] = defaultdict(list)
         for cls in same_name:
             line = lineage(cls)
             if cls.abstract or not any(c.table or _ROOTS & set(c.bases) for c in line):
                 continue
             table = next((t for t in (_table_for(c, tables) for c in line if not c.abstract) if t), None)
             if table:
-                choices.setdefault(table, cls)
+                choices[table].append(cls)
         if len(choices) != 1:
             continue
-        table, cls = next(iter(choices.items()))
-        model = models[name] = Model(name, cls.src.path, table, tables[table])
+        table, found = next(iter(choices.items()))
+        cls = found[0]
+        model = models[name] = Model(name, cls.src.path, table, tables[table], files={c.src.path for c in found}, full={_full(c) for c in found})
+        model.others = {s.path for s in where[name]} - model.files
         for item in lineage(cls):
             model.one = item.one | model.one
             model.many = item.many | model.many
             model.members |= item.members
+            model.stands_in |= item.stands_in
+            model.keys = item.keys | model.keys
             if model.parent is None and item is not cls and not item.abstract and _table_for(item, tables) not in (None, table):
                 model.parent = item.name
     for same_name in classes.values():
@@ -364,4 +414,6 @@ def find_models(files: Sequence[SourceFile], schema: dict) -> dict[str, Model]:
                     side = models[target].one if single else models[target].many
                     if back not in models[target].one and back not in models[target].many:
                         side[back] = cls.name
+                        if single and any(cls.many.get(name) == target for name in cls.many):  # the other end of a list holds the key
+                            models[target].keys.setdefault(back, f"{back}_id")
     return models

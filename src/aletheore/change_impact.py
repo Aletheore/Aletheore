@@ -771,16 +771,20 @@ def _diff_commits(repo: Path, base_ref: str | None) -> tuple[str | None, str | N
     return (merge_base.strip() if merge_base else _commit(repo, base_ref)), head
 
 
-def _dropped_columns(repo: Path, changes: Sequence[FileChange], base_ref: str | None) -> tuple[list[dict], list[str]]:
+def _dropped_columns(repo: Path, changes: Sequence[FileChange], base_ref: str | None, limit: int) -> tuple[list[dict], list[str]]:
     """The columns the diff drops, with the code that still uses them. A failure here is a limit, never an error."""
-    from aletheore.column_use import dropped_column_uses
+    from aletheore.column_use import READ_SUFFIXES, dropped_column_uses
 
     try:
         found = dropped_column_uses(repo, changes)
     except Exception as exc:  # this step is an addition to the report and must not cost the rest of it
         return [], [f"dropped columns were not checked: {type(exc).__name__}: {exc}"]
     limits = found["limits"]
-    if found["columns"] and base_ref is not None and _git_output(repo, "status", "--porcelain"):
+    for column in found["columns"]:
+        column["used_total"] = len(column["used"])
+        column["used"] = column["used"][:limit]
+    edited = (_git_output(repo, "status", "--porcelain") or "").splitlines() if found["columns"] and base_ref is not None else []
+    if any(line.strip().strip('"').endswith(READ_SUFFIXES) for line in edited):
         limits = [*limits, "column uses were read from the files on disk, which have uncommitted edits"]
     return found["columns"], limits
 
@@ -872,7 +876,7 @@ def change_impact(evidence: dict, repo: Path, *, targets: Sequence[str] = (), ch
     if skipped:
         limits.append(f"{skipped} changed files could not be compared for signature changes")
     limits.extend(w for w in coverage["warnings"] if w not in limits)
-    columns, column_limits = _dropped_columns(repo, changes, base_ref) if changes else ([], [])
+    columns, column_limits = _dropped_columns(repo, changes, base_ref, limit) if changes else ([], [])
     limits.extend(column_limits)
 
     result = {"changed": [{**asdict(s), "lines": list(s.lines) if s.lines else None} for s in seeds], "callers": walk,
