@@ -791,9 +791,10 @@ def _dropped_columns(repo: Path, changes: Sequence[FileChange], base_ref: str | 
 
 def change_impact(evidence: dict, repo: Path, *, targets: Sequence[str] = (), changes: Sequence[FileChange] | None = None,
                   base_ref: str | None = None, depth: int = 3, limit: int = 200,
-                  candidate_limit: int | None = DEFAULT_CANDIDATE_LIMIT) -> dict:
+                  candidate_limit: int | None = DEFAULT_CANDIDATE_LIMIT, check_columns: bool = False) -> dict:
     """What a change reaches: symbols/files named in `targets`, or the parsed diff in `changes` (`base_ref` is the ref the
-    diff was taken against, None for the working tree). Raises ImpactError for neither or both, or an unknown target."""
+    diff was taken against, None for the working tree). Raises ImpactError for neither or both, or an unknown target.
+    `check_columns` also looks for code that uses a column the diff drops; without it, `dropped_columns` is None."""
     if bool(targets) == (changes is not None):
         raise ImpactError("give targets (FILE or FILE:SYMBOL) or a diff, not neither or both")
     repo = Path(repo)
@@ -876,7 +877,7 @@ def change_impact(evidence: dict, repo: Path, *, targets: Sequence[str] = (), ch
     if skipped:
         limits.append(f"{skipped} changed files could not be compared for signature changes")
     limits.extend(w for w in coverage["warnings"] if w not in limits)
-    columns, column_limits = _dropped_columns(repo, changes, base_ref, limit) if changes else ([], [])
+    columns, column_limits = _dropped_columns(repo, changes, base_ref, limit) if changes and check_columns else ([] if check_columns else None, [])
     limits.extend(column_limits)
 
     result = {"changed": [{**asdict(s), "lines": list(s.lines) if s.lines else None} for s in seeds], "callers": walk,

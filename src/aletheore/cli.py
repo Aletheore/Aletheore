@@ -3960,6 +3960,7 @@ def impact(
     path_option: Optional[str] = _PATH_OPTION,
     diff: bool = typer.Option(False, "--diff", help="trace the change in the working tree (against HEAD), or against --base"),
     base: Optional[str] = typer.Option(None, "--base", help="with --diff: compare BASE...HEAD instead of the working tree"),
+    check_columns: bool = typer.Option(False, "--check-columns", help="with --diff: also list code that uses a database column the change drops or renames; under a third of its reports were real problems when measured, so check each one"),
     depth: int = typer.Option(3, "--depth", min=1, max=10, help="how many caller hops to follow"),
     limit: int = typer.Option(200, "--limit", min=1, help="most callers to list (the total is always counted)"),
     candidates: int = typer.Option(25, "--candidates", min=0, help="most import and filename candidate tests to list, strongest first (0 lists all)"),
@@ -3975,9 +3976,11 @@ def impact(
     try:
         if base is not None and not diff:
             raise ImpactError("--base only applies with --diff")
+        if check_columns and not diff:
+            raise ImpactError("--check-columns only applies with --diff")
         changes = git_changes(repo, base) if diff else None
         result = change_impact(evidence, repo, targets=targets or (), changes=changes, base_ref=base, depth=depth, limit=limit,
-                               candidate_limit=candidates or None)
+                               candidate_limit=candidates or None, check_columns=check_columns)
     except (ImpactError, DiffError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         raise typer.Exit(code=1)

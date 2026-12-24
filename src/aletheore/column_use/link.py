@@ -115,11 +115,11 @@ def _walk(node: Node) -> Iterator[Node]:
 
 
 class _Linker:
-    def __init__(self, models: dict[str, Model], wanted: set[tuple[str, str]], named: re.Pattern[bytes], modules: Sequence[str] = (),
+    def __init__(self, models: dict[str, Model], wanted: set[tuple[str, str]], named: re.Pattern[bytes], modules: dict[str, SourceFile] | None = None,
                  dropped: dict[tuple[str, str], str | None] | None = None):
         self.dropped = dropped or {}
         self.models, self.wanted, self.named = models, wanted, named
-        self.modules, self.resolved = modules, {}
+        self.modules, self.resolved = modules or {}, {}
         self.by_table: dict[str, str] = {}
         guesses: dict[str, set[str]] = {}
         for name, model in models.items():
@@ -198,6 +198,18 @@ class _Linker:
             return name if model is not None and src.path not in model.others else None
         return next((n for n in (last_name(p) for p in paths if self._module_has(p)) if n), None)
 
+    def _in_module(self, src: SourceFile, e: Expr, scope: _Scope) -> str | None:
+        """The model that `models.User` names in Python, where `models` is an imported module and not a variable."""
+        if src.grammar != "python" or not e.text[:1].isupper():
+            return None
+        parts, base = [e.text], e.base
+        while base is not None and base.kind == "attr":
+            parts.append(base.text)
+            base = base.base
+        if base is None or base.kind != "name" or base.text in scope.vars:
+            return None
+        return self._model(src, ".".join([base.text, *reversed(parts)]))
+
     def _module_has(self, path: str) -> bool:
         """Whether `app.models.User` can be the model User: its module is in this repository, and holds or passes on the model
         and not another class of that name."""
@@ -209,9 +221,14 @@ class _Linker:
         if parts == [""]:
             return True
         for inside in (parts, parts[1:]):  # an installed package's own name is often not a folder
-            found = [m for m in self.modules if f"/{'/'.join(inside)}/" in m] if inside else []
+            folder = f"/{'/'.join(inside)}/"
+            found = [m for m in self.modules if folder in m] if inside else []
+            if inside is parts and not module.startswith("."):  # `import stripe` is not `billing/stripe.py` when billing is a package
+                found = [m for m in found if f"{m[:m.index(folder)]}/" not in self.modules]
             if found:
-                return any(_module(f) in found for f in model.files) or not any(_module(f) in found for f in model.others)
+                if any(_module(f) in found for f in model.files):
+                    return True
+                return not any(_module(f) in found for f in model.others) and any({name, "*"} & self.modules[m].imports.keys() for m in found)
         return False
 
     def _follow(self, known: _Known, name: str) -> _Known | None:
@@ -256,6 +273,9 @@ class _Linker:
 
     def _known_attr(self, src: SourceFile, e: Expr, scope: _Scope) -> _Known | None:
         name = e.text.rstrip("?!")
+        model = self._in_module(src, e, scope)
+        if model:
+            return _Known("class", model)
         if e.base.kind == "name" and e.base.text in ("self", "this"):
             field = scope.fields.get(name)
             if field is not None:
@@ -284,6 +304,9 @@ class _Linker:
             if src.grammar == "ruby" and scope.owner and not scope.instance:
                 return self._result(src, _Known("class", scope.owner), e.text, e.args)
             return None
+        model = self._in_module(src, e, scope)
+        if model:
+            return _Known("one", model)
         if e.text == "query" and src.grammar == "python" and e.args:  # session.query(User)
             target = self.known(src, e.args[0].value, scope)
             return replace(target, shape="many") if target is not None and target.shape == "class" else None
@@ -405,6 +428,9 @@ class _Linker:
             elif src.grammar == "ruby" and scope.owner and (e.text in _ASKS or e.text in _ASKS_IN_CLASS):
                 self._asked(src, _Known("one" if scope.instance else "class", scope.owner), e.text, e.args)
             base = self.known(src, e, scope)
+        elif self._in_module(src, e, scope):  # models.User(nick=1)
+            base = _Known("one", self._in_module(src, e, scope))
+            self._asked(src, replace(base, shape="class"), "new", e.args)
         else:
             base = self.known(src, e.base, scope)
             if base is not None and e.text in _ASKS:
@@ -715,7 +741,7 @@ def link_columns(files: Sequence[SourceFile], models: dict[str, Model], wanted: 
     if not words:
         return []
     named = re.compile(rf"(?<![A-Za-z0-9])(?:{'|'.join(re.escape(w) for w in sorted(words))})(?![A-Za-z0-9])".encode())  # `_` ends a word: owner__nick
-    linker = _Linker(models, wanted, named, [_module(f.path) for f in files if f.language == "python"], dropped)
+    linker = _Linker(models, wanted, named, {_module(f.path): f for f in files if f.language == "python"}, dropped)
     for src in files:
         if named.search(src.source):
             try:

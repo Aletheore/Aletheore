@@ -100,7 +100,7 @@ def found(clone: str, listed: str) -> None:
 
 def dropping_commits(clone: str) -> list[str]:
     """Commits on the default branch that add a migration which drops or renames a column of a table it did not create."""
-    log = git(clone, "log", "--first-parent", "-m", "--reverse", "--diff-filter=A", "--no-renames", "--name-only", "--format=@%H")
+    log = git(clone, "log", "--first-parent", "-m", "--min-parents=1", "--reverse", "--diff-filter=A", "--no-renames", "--name-only", "--format=@%H")
     commits, commit = [], ""
     for line in log.split("\n"):
         if line.startswith("@"):

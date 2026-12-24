@@ -1,4 +1,4 @@
-"""`aletheore impact --diff` names the dropped columns that code still uses."""
+"""`aletheore impact --diff --check-columns` names the dropped columns that code still uses."""
 
 import subprocess
 
@@ -44,7 +44,7 @@ def impact(repo):
     def run(files, base=None):
         for name, text in files.items():
             (repo / name).write_text(text)
-        return change_impact(EVIDENCE, repo, changes=git_changes(repo, base), base_ref=base)
+        return change_impact(EVIDENCE, repo, changes=git_changes(repo, base), base_ref=base, check_columns=True)
     return run
 
 
@@ -121,11 +121,30 @@ def test_with_a_base_uncommitted_edits_are_named(repo, impact):
 
 def test_targets_do_not_look_for_columns(repo):
     evidence = {"repository": {"modules": [{"path": "app/email_parser.rb", "symbols": {"functions": [], "classes": []}}]}}
-    assert change_impact(evidence, repo, targets=["app/email_parser.rb"])["dropped_columns"] == []
+    assert change_impact(evidence, repo, targets=["app/email_parser.rb"], check_columns=True)["dropped_columns"] == []
+
+
+def test_columns_are_checked_only_when_asked_for(repo, monkeypatch):
+    (repo / "db/migrate/20240202000000_rename.rb").write_text(RENAME)
+    monkeypatch.setattr(column_use, "extract_schema", lambda *a: pytest.fail("read the schema"))
+    result = change_impact(EVIDENCE, repo, changes=git_changes(repo, None))
+    assert result["dropped_columns"] is None and result["risk"]["level"] == "low"
+    _print_impact(result)
+
+
+def test_the_command_checks_columns_when_asked(repo, monkeypatch):
+    monkeypatch.setattr("aletheore.cli._load_evidence_or_exit", lambda repo: EVIDENCE)
+    monkeypatch.setattr("aletheore.code_graph.source.evidence_on_index", lambda evidence, *a, **k: evidence)
+    (repo / "db/migrate/20240202000000_rename.rb").write_text(RENAME)
+    run = lambda *args: CliRunner().invoke(app, ["impact", "--path", str(repo), *args])
+    assert "mailing_list_mode" not in run("--diff").output
+    assert "users.mailing_list_enabled, now mailing_list_mode" in run("--diff", "--check-columns").output
+    wrong = run("app/email_parser.rb", "--check-columns")
+    assert wrong.exit_code == 1 and "--check-columns only applies with --diff" in wrong.output
 
 
 def test_the_command(repo):
     assert CliRunner().invoke(app, ["scan", str(repo)]).exit_code == 0
     (repo / "db/migrate/20240202000000_rename.rb").write_text(RENAME)
-    result = CliRunner().invoke(app, ["impact", "--path", str(repo), "--diff"])
+    result = CliRunner().invoke(app, ["impact", "--path", str(repo), "--diff", "--check-columns"])
     assert result.exit_code == 0 and "users.mailing_list_enabled" in result.output

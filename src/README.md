@@ -1092,7 +1092,7 @@ commit crashed: files that differ from it are downgraded, which also covers the 
 compare. Without a commit, a Java, Go or PHP crash in code that was edited above the crash line, inside the same function,
 can still show the old line number.
 
-### `aletheore impact [TARGET ...] [--diff [--base <ref>]] [--depth N] [--limit N] [--candidates N] [--json]`
+### `aletheore impact [TARGET ...] [--diff [--base <ref>]] [--depth N] [--limit N] [--candidates N] [--check-columns] [--json]`
 
 What a change reaches, from the evidence a scan stored. It needs a prior `aletheore scan`. Give it `FILE` or `FILE:SYMBOL`
 (`Class.method` works), or `--diff` for the working tree against `HEAD` (untracked files included), or `--diff --base main`
@@ -1115,6 +1115,8 @@ The answer lists, each entry with file:line evidence:
   says a test can reach the code, not that it runs the changed lines.
 - **importers** that import a changed file but were not shown to call it (the fallback for dynamic dispatch).
 - **signature changes** (diff input): functions whose parameters changed incompatibly with their callers.
+- **dropped columns** (diff input, only with `--check-columns`): code that still uses a database column the change drops or renames. It is off by
+  default because only 10 of 33 reports were real problems when measured. Details: [`docs/column-use.md`](../docs/column-use.md).
 - **risk**: two separate signals, because they predict different things and blending them was worse for both.
   - **The level** (low, medium, high, plus the raw file risk score) answers "does this code tend to get fixed again?". It is the
     riskiest changed file's churn-and-size score (medium from 0.6, high from 0.9), raised by *severity floors*: an incompatible

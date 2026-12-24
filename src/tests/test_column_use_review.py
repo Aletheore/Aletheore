@@ -302,7 +302,7 @@ def test_the_mcp_answer_keeps_to_its_limit(tmp_path):
 
     write(tmp_path, {**USERS, **RUBY_USER, "app/x.rb": "User.where(nick: 1)\n" * 50,
                      "db/migrate/20240102000000_c2.rb": RAILS.format(2, "  def change\n    remove_column :users, :nick\n  end")})
-    result = change_impact({"repository": {"modules": []}}, tmp_path, limit=5,
+    result = change_impact({"repository": {"modules": []}}, tmp_path, limit=5, check_columns=True,
                            changes=[FileChange("db/migrate/20240102000000_c2.rb", None, "added", [Hunk(0, 0, 1, 1)])])
     column = result["dropped_columns"][0]
     assert (len(column["used"]), column["used_total"]) == (5, 50)
@@ -319,3 +319,35 @@ def test_a_relationship_that_names_its_key_in_a_string(tmp_path):
                        "    owner = relationship('User', uselist=False, foreign_keys='[Post.creator_id]')\n    creator: Mapped['User'] = relationship(foreign_keys='[Post.creator_id]')\n"),
              "x.py": "joinedload(Post.creator)"}
     assert ("query", "used") in links(tmp_path, files, "posts.creator_id", only="x.py")
+
+
+@pytest.mark.parametrize("line, name", [
+    ("from api import models", "models.Check"), ("from . import models", "models.Check"), ("from api import models as m", "m.Check"),
+    ("import api.models", "api.models.Check")])
+@pytest.mark.parametrize("use, link", [
+    ("{}.objects.filter(nick=1)", "query"), ("{}(nick=1)", "query"), ("{}.objects.get(id=1).nick", "object"), ("u = {}.objects.get(id=1)\nu.nick", "object"),
+    ("get_object_or_404({}, nick=1)", "query"), ("session.query({}.nick)", "query")])
+def test_a_model_named_through_its_module(tmp_path, line, name, use, link):
+    files = {"api/__init__.py": "", "api/models.py": "class Check(models.Model):\n    nick = models.CharField(max_length=9)\n",
+             "api/x.py": f"{line}\n{use.format(name)}\n"}
+    assert links(tmp_path, files, "api_check.nick", only="api/x.py") == [(link, "used")]
+
+
+@pytest.mark.parametrize("code", [
+    "import stripe\nstripe.Check.objects.filter(nick=1)", "import stripe\nstripe.Check(nick=1)",
+    "from api import models\ndef f(models):\n    return models.Check(nick=1)", "def f(self):\n    return self.Check(nick=1)"])
+def test_a_class_of_another_module_is_not_the_model(tmp_path, code):
+    files = {"api/__init__.py": "", "api/models.py": "class Check(models.Model):\n    nick = models.CharField(max_length=9)\n", "api/x.py": code}
+    assert links(tmp_path, files, "api_check.nick", only="api/x.py") == []
+
+
+@pytest.mark.parametrize("extra, use, expected", [
+    ("import stripe\n", "import stripe\nstripe.Check.objects.filter(nick=1)", []),  # billing/stripe.py is not the library
+    ("import stripe\nfrom api.models import Check\n", "import stripe\nstripe.Check.objects.filter(nick=1)", []),
+    ("import stripe\n", "import stripe\ndef f(c: stripe.Check):\n    return c.nick", []),
+    ("from api.models import Check\n", "from billing import stripe\nstripe.Check.objects.filter(nick=1)", [("query", "used")]),
+    ("from api.models import *\n", "from billing.stripe import Check\nCheck.objects.filter(nick=1)", [("query", "used")])])
+def test_a_file_with_the_name_of_a_library(tmp_path, extra, use, expected):
+    files = {"api/__init__.py": "", "api/models.py": "class Check(models.Model):\n    nick = models.CharField(max_length=9)\n",
+             "billing/__init__.py": "", "billing/stripe.py": extra, "billing/x.py": use}
+    assert links(tmp_path, files, "api_check.nick", only="billing/x.py") == expected

@@ -5,6 +5,9 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Added: `aletheore query column-use TABLE.COLUMN` and the `aletheore_column_use` MCP tool list the code that uses a database column, in Django, SQLAlchemy, Rails and Laravel. On eight apps not used to write the rules, 98 of 99 sampled lines were right. See `docs/column-use.md`.
+- Added: `aletheore impact --diff --check-columns` lists code that still uses a column the change drops or renames. Off by default: 10 of 33 reports were real problems when measured.
+- Fixed: the database map no longer keeps a Django foreign key column after the field is removed or renamed, and reads more of the ways Rails and Laravel migrations drop columns. The rollback half of an SQL migration is no longer applied.
 - Fixed: the database map of a Rails app now reads `db/schema.rb`, so tables whose old migrations were deleted or squashed are found (43 tables instead of 5 in one app). Migrations newer than that file are applied on top. Tables with `id: :uuid` keep their `id` column, and generated, enum and other database-specific column types, multi-column `t.index` and `t.check_constraint` are no longer dropped.
 - Fixed: a scan of a C# repository with long method chains (about 20 or more linked calls, common in database queries and mapping setup) no longer hangs while building the call graph. The edges found are the same.
 

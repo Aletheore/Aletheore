@@ -118,3 +118,10 @@ either way.
 ## Left to the builder
 
 Wording, the lists of query methods per framework, and row order.
+
+## Outcome
+
+Measured on the eight new apps on 2026-12-24. Mark 1 passed (98 of 99), mark 2 passed (34 of 42, 81%), mark 3 failed (10 of 33 reports real). By the
+rule above, the query and the MCP tool ship, and `impact` checks dropped columns only with `--check-columns`. On the old apps, 6 of 9 known problems are
+"still used", all 9 are listed, and none of the 5 false alarms is "still used". The speed goal was missed for 4 of 20 columns on monica (5 to 7
+seconds). Details: `benchmarks/column-use/README.md`.
