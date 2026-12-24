@@ -6546,3 +6546,19 @@ deselected**), confirming the four input sources reach the existing CWE-120
 sink rule. This adds regression evidence for the model's existing coverage; it
 does not claim interprocedural C flow or prove general buffer-overflow
 precision.
+
+### Ruby header and event-stream flow review (2026-12-24)
+
+Reviewed all **16** legacy `header-log-injection-ruby-hint` finding rows from
+the pinned Sinatra cohort, including the repeated `content_for_spec.rb:221`
+row. A fresh Semgrep 1.177.0 run of the current Ruby rule on commit
+`2e3f79139154b8bfdaad7ad516f35dcb0e70446a` returned one finding at
+`examples/chat.rb:31`. The request message is interpolated into an SSE `data:`
+field without CR/LF encoding, then the browser app appends event data as HTML;
+this source-to-sink path is confirmed statically, but no exploit was run.
+Four other legacy rows did not reproduce and refer to route input or local
+configuration values rather than header/log sinks; ten are test-context rows;
+one is a duplicate finding at the same source line. Per-row evidence is in
+[`ruby-header-log-injection-2026-12-24.csv`](../benchmarks/deterministic-sast-corpora/reviews/ruby-header-log-injection-2026-12-24.csv).
+This reused, previously scanned cohort is a post-change review, not a blind
+held-out precision estimate.
