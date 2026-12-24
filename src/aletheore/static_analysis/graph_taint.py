@@ -44,7 +44,17 @@ _MAX_PYTHON_FILES = 5_000
 _MAX_AST_NODES_PER_FILE = 500_000
 _MAX_CALL_EDGES = 100_000
 _MAX_FLOW_STATES = 100_000
-_SQL_LITERAL = re.compile(r"\b(?:SELECT|INSERT|UPDATE|DELETE|REPLACE|ALTER|DROP|CREATE|CALL)\b", re.IGNORECASE)
+_SQL_LITERAL = re.compile(
+    r"\b(?:SELECT|INSERT|UPDATE|DELETE|REPLACE|ALTER|DROP|CREATE|CALL)\b"
+    # CTEs are common in application SQL and begin with WITH, so matching only
+    # the nested SELECT misses dynamic values in the CTE name/column prefix.
+    r"|\bWITH(?:\s+RECURSIVE)?\s+[A-Z_][A-Z_0-9$]*(?:\s*\([^)]*\))?\s+AS\s*\("
+    r"|\bMERGE\s+INTO\b"
+    r"|\bTRUNCATE\s+(?:TABLE\s+)?[A-Z_][A-Z_0-9$]*(?:\s*;|\s+CASCADE\b|\s+RESTART\b|$)"
+    r"|\bEXEC(?:UTE)?\s+[A-Z_][A-Z_0-9$]*"
+    r"|\bPRAGMA\s+[A-Z_][A-Z_0-9$]*",
+    re.IGNORECASE,
+)
 _SQL_SINKS = {"execute", "executemany", "executescript", "query", "raw", "executesql", "exec_driver_sql"}
 _HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "options", "request"}
 _LOG_METHODS = {"debug", "info", "warning", "warn", "error", "exception", "critical", "log"}

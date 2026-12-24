@@ -5,6 +5,8 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Improved native SQL flow recognition for common CTE, `MERGE`, `TRUNCATE`, stored procedure, and SQLite `PRAGMA` query forms across supported languages, with prose controls to keep plain-text calls quiet.
+
 - Fixed: Aletheore-native file scanners now use the shared per-file content-hash cache. Entries are invalidated by scanner code and tree-sitter grammar versions; changed files and malformed-file skip reasons are recomputed and reported correctly.
 
 - Added: Aletheore's native path-sensitive SQL guard proof now suppresses a Semgrep SQL hint only when both findings identify the same file, line, and column. Unknown or unguarded flows, missing locations, and other sinks on the same line remain visible.
