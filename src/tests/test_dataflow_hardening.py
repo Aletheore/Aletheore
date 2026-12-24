@@ -152,3 +152,21 @@ def test_a_path_on_another_machine_is_dropped_without_being_resolved(tmp_path, m
 
 def test_a_file_uri_with_a_host_does_not_raise(tmp_path):
     assert _file_of("file://host.example/share/x.py", tmp_path) is None
+
+
+def test_a_relative_base_does_not_pull_an_absolute_path_into_the_repository(tmp_path):
+    assert _file_of("/outside/app.py", tmp_path, "services/api") is None
+    assert _file_of("app.py", tmp_path, "services/api") == "services/api/app.py"
+    assert _file_of("../app.py", tmp_path, "services/api") == "services/app.py"
+    assert _file_of("../../../app.py", tmp_path, "services/api") is None
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symlinks")
+def test_a_relative_base_that_links_outside_the_repository_is_dropped(tmp_path):
+    repo, outside = tmp_path / "repo", tmp_path / "outside"
+    (repo / "real").mkdir(parents=True)
+    outside.mkdir()
+    (repo / "linked").symlink_to(outside)
+    (repo / "inside").symlink_to(repo / "real")
+    assert _file_of("app.py", repo, "linked") is None
+    assert _file_of("app.py", repo, "inside") == "inside/app.py"

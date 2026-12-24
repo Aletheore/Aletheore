@@ -85,7 +85,14 @@ def _location(location: dict, repo: Path, run: dict | None = None) -> dict | Non
                     except (ValueError, OSError):
                         pass
             elif not base_parsed.scheme and base_text.strip("/"):
-                rel = posixpath.normpath(f"{base_text.strip('/')}/{rel}")
+                if rel.startswith("/"):  # already absolute, so the base does not apply
+                    return None
+                joined = f"{base_text.strip('/')}/{rel}"
+                try:
+                    (repo / joined).resolve().relative_to(repo.resolve())  # a link in the base can lead outside
+                except (ValueError, OSError):
+                    return None
+                rel = posixpath.normpath(joined)
         while rel.startswith("./"):
             rel = rel[2:]
         if not rel or rel == "." or rel.startswith("/") or any(part == ".." for part in rel.split("/")):
