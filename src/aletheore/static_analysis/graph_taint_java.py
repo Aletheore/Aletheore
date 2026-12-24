@@ -41,7 +41,8 @@ _JAVA_FUNCTIONS = {"method_declaration", "constructor_declaration"}
 _JAVA_SCOPE_BOUNDARIES = _JAVA_FUNCTIONS | {"lambda_expression", "class_body"}
 _JAVA_SQL_SINKS = {
     "execute", "executeQuery", "executeUpdate", "executeLargeUpdate", "addBatch", "prepareStatement",
-    "prepareCall", "createQuery", "createNativeQuery",
+    "prepareCall", "createQuery", "createNativeQuery", "query", "queryForObject", "queryForList",
+    "queryForMap", "update", "batchUpdate",
 }
 _JAVA_NOSQL_QUERY_METHODS = {
     "find", "findone", "countdocuments", "distinct", "updateone", "updatemany", "updatefirst",
@@ -212,6 +213,12 @@ def _java_call_name(node, source: bytes) -> str:
 
 
 def _java_flows(fx, node, source: bytes, names: set[str]) -> bool:
+    if node is not None and node.type == "method_invocation" and _java_call_name(node, source) == "nextElement":
+        receiver = node.child_by_field_name("object")
+        if receiver is not None and (
+            _java_is_source(receiver, source) or _contains_identifier_base(receiver, source, names)
+        ):
+            return True
     if fx is None:
         return _java_is_source(node, source) or _contains_identifier_base(node, source, names)
     return fx.flows(node, names)

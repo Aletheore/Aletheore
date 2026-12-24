@@ -57,3 +57,19 @@ void customBigIntegerIsNotAStandardSanitizer(HttpServletRequest request, JdbcTem
     // ruleid-next-line: sql-injection-java-hint
     jdbc.query(query, rowMapper);
 }
+
+class HeaderEnumerationSql {
+    void lookup(HttpServletRequest request, JdbcTemplate jdbc) {
+        java.util.Enumeration<String> headers = request.getHeaders("X-Account");
+        String account = headers.nextElement();
+        String query = "SELECT * FROM accounts WHERE name = '" + account + "'";
+        // ruleid-next-line: sql-injection-java-hint
+        jdbc.query(query, rowMapper);
+    }
+
+    void fixedEnumeration(java.util.Enumeration<String> headers, JdbcTemplate jdbc) {
+        String account = headers.nextElement();
+        // ok: sql-injection-java-hint
+        jdbc.query("SELECT * FROM accounts WHERE name = ?", rowMapper, account);
+    }
+}

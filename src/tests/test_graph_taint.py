@@ -2470,6 +2470,49 @@ def test_java_graph_taint_tracks_parameter_map_and_array_to_route_local_sql_sink
     assert finding["path"] == "Controller.java"
 
 
+def test_java_graph_taint_tracks_request_header_enumeration_to_sql_sink(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { static java.sql.Statement stmt; '
+        'void handler(javax.servlet.http.HttpServletRequest request) { '
+        'java.util.Enumeration<String> values = request.getHeaders("X-Account"); '
+        'String value = values.nextElement(); '
+        'stmt.executeQuery("SELECT * FROM users WHERE name = " + value); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/users"}],
+    )
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "java-graph-route-sql-injection"]
+    assert finding["cwe"] == ["CWE-89"]
+
+
+def test_java_graph_taint_detects_dynamic_sql_in_spring_jdbc_template_query(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(javax.servlet.http.HttpServletRequest request, '
+        'org.springframework.jdbc.core.JdbcTemplate jdbc) { '
+        'java.util.Enumeration<String> values = request.getHeaders("X-Account"); '
+        'String value = values.nextElement(); '
+        'String sql = "SELECT * FROM users WHERE name = \'" + value + "\'"; '
+        'jdbc.queryForObject(sql, String.class); '
+        'jdbc.queryForObject("SELECT * FROM users WHERE name = ?", new Object[] {value}, String.class); } }\n',
+        encoding="utf-8",
+    )
+    endpoints = [{"file": "Controller.java", "handler": "Controller.handler", "path": "/users"}]
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]), endpoints,
+    )
+
+    assert skipped == []
+    sql_findings = [item for item in findings if item["rule_id"] == "java-graph-route-sql-injection"]
+    finding, = sql_findings
+    assert finding["cwe"] == ["CWE-89"]
+
+
 def test_java_collection_precision_model_only_accepts_standard_implementations():
     assert _java_standard_collection_kind("java.util.HashMap<String, String>", b"") == "map"
     assert _java_standard_collection_kind("ArrayList<String>", b"import java.util.ArrayList;\n") == "list"
