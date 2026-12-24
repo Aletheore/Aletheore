@@ -3,8 +3,10 @@
 OSV's Go database can name affected package symbols. For those advisories,
 this module matches direct imported calls and uses Aletheore's own call graph
 to check whether the caller is reachable from a Go main or a mapped route.
-For npm, Cargo, Maven, NuGet, and Packagist, it matches direct package calls
-against the route graph.
+For npm, PyPI, Cargo, Maven, NuGet, Packagist, RubyGems, and SwiftPM, it
+matches direct imported package calls and supported CLI entrypoints against
+Aletheore's route and call graphs. Outside Go's advisory-provided symbol data,
+this establishes package-call reachability, not use of a vulnerable symbol.
 Reachability never suppresses the package advisory finding.
 """
 
