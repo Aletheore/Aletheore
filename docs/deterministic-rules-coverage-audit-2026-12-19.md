@@ -6815,7 +6815,9 @@ Route-auth sibling analysis now inspects the mapped route registration as well
 as the handler, so Express-style callback middleware and FastAPI `Depends`
 authorization dependencies count when attached to that specific route. FastAPI
 `APIRouter(dependencies=[Depends(...)])` is also matched by the router instance
-used in each decorator. A rate-limit-only callback remains unprotected, while
+used in each decorator. A middleware callback named exactly `auth` is recognized
+in route-registration context without broadening handler-body or class-level
+matches. A rate-limit-only callback remains unprotected, while
 public siblings are still reported. Prior Express `router.use(authMiddleware)`
 calls are followed by receiver identity, so middleware on one router does not
 bless another router's routes in the same file. Path-prefixed

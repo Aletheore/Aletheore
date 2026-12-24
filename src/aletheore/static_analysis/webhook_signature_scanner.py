@@ -45,6 +45,7 @@ _AUTH_DEPENDENCY = re.compile(
     r"authenticate(?:_user)?|verify_(?:token|jwt))\b",
     re.IGNORECASE,
 )
+_BARE_AUTH_CALLBACK = re.compile(r"\b(?:auth|authentication)\b", re.IGNORECASE)
 _AUTH_HANDLER_NODES = frozenset({
     "function_definition", "function_declaration", "method_definition", "method_declaration",
     "constructor_declaration", "function_item", "method", "singleton_method",
@@ -314,7 +315,11 @@ def _route_registration_has_auth(
             depth -= 1
             if depth == 0:
                 registration = masked_source[opening:index + 1]
-                if _AUTH_SIGNAL.search(registration) or _AUTH_DEPENDENCY.search(registration):
+                if (
+                    _AUTH_SIGNAL.search(registration)
+                    or _AUTH_DEPENDENCY.search(registration)
+                    or _BARE_AUTH_CALLBACK.search(registration)
+                ):
                     return True
                 break
     route = re.match(
@@ -340,7 +345,8 @@ def _route_registration_has_auth(
                 elif masked_source[index] == ")":
                     constructor_depth -= 1
                     if constructor_depth == 0:
-                        if _AUTH_DEPENDENCY.search(masked_source[constructor_open:index + 1]):
+                        constructor_args = masked_source[constructor_open:index + 1]
+                        if _AUTH_DEPENDENCY.search(constructor_args) or _BARE_AUTH_CALLBACK.search(constructor_args):
                             return True
                         break
     use_pattern = re.compile(rf"\b{re.escape(receiver)}\s*\.\s*use\s*\(", re.IGNORECASE)
@@ -376,7 +382,12 @@ def _route_registration_has_auth(
                 candidates = masked_args[1:] if in_scope else []
             else:
                 candidates = masked_args
-            if any(_AUTH_SIGNAL.search(arg) or _AUTH_DEPENDENCY.search(arg) for arg in candidates):
+            if any(
+                _AUTH_SIGNAL.search(arg)
+                or _AUTH_DEPENDENCY.search(arg)
+                or _BARE_AUTH_CALLBACK.search(arg)
+                for arg in candidates
+            ):
                 return True
     return False
 

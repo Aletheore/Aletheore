@@ -297,7 +297,7 @@ def test_route_auth_siblings_recognize_csharp_class_level_authorize(tmp_path):
 def test_route_auth_siblings_recognize_express_route_middleware(tmp_path):
     path = "routes.js"
     (tmp_path / path).write_text(
-        "router.get('/private', authMiddleware, privateRoute);\n"
+        "router.get('/private', auth, privateRoute);\n"
         "router.get('/limited', rateLimit, rateLimitedRoute);\n"
         "router.get('/public', publicRoute);\n"
         "function privateRoute(req, res) { res.send('private'); }\n"
