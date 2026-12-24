@@ -27,84 +27,153 @@ def _index_functions(evidence: dict) -> dict[tuple[str, str], str | None]:
 _TWO_CHAR_TOKENS = ("=>", "<=", ">=", "==", "!=", "<<", ">>", "->")
 _OPEN_TO_CLOSE = {"(": ")", "[": "]", "{": "}"}
 _CLOSE_TO_OPEN = {")": "(", "]": "[", "}": "{"}
+_REGEX_PREV_CHARS = set("([=;:?!&|^~+-*/%<>{")
+
+
+def _skip_quoted(text: str, start: int) -> int:
+    quote_char = text[start]
+    i = start + 1
+    n = len(text)
+    escaped = False
+    while i < n:
+        char = text[i]
+        if escaped:
+            escaped = False
+        elif char == "\\":
+            escaped = True
+        elif char == quote_char:
+            return i + 1
+        i += 1
+    return n
+
+
+def _skip_regex(text: str, start: int, prev_sig: str | None) -> int | None:
+    """Return index after a JS/TS/Ruby `/pattern/` literal, or None if `/` is division/marker."""
+    n = len(text)
+    if start + 1 >= n or text[start + 1] in "/*":
+        return None
+    if prev_sig is not None and prev_sig not in _REGEX_PREV_CHARS and not (
+        prev_sig == "," and text[start + 1 :].lstrip()[:1] not in ("", ",", ")")
+    ):
+        return None
+    i = start + 1
+    in_class = False
+    escaped = False
+    while i < n:
+        char = text[i]
+        if escaped:
+            escaped = False
+        elif char == "\\":
+            escaped = True
+        elif char == "[" and not in_class:
+            in_class = True
+        elif char == "]" and in_class:
+            in_class = False
+        elif char == "/" and not in_class:
+            return i + 1
+        i += 1
+    return None
+
+
+def _scan_literal_end(text: str, i: int, prev_sig: str | None) -> int | None:
+    if text[i] in "\"'`":
+        return _skip_quoted(text, i)
+    if text[i] == "/":
+        return _skip_regex(text, i, prev_sig)
+    return None
 
 
 def _paired_angle_brackets(text: str) -> set[int]:
-    """Return indices of paired generic '<' and '>' characters outside strings and operators."""
+    """Return indices of paired generic '<' and '>' characters outside strings, regexes, and operators."""
     paired: set[int] = set()
-    stack: list[tuple[str, int]] = []
-    quote_char: str | None = None
-    escaped = False
+    # Stack entries are (char, index, opened_after_default) for '<', '(', '[', '{'.
+    stack: list[tuple[str, int, bool]] = []
+    bracket_depth = 0
+    in_default = False
+    prev_sig: str | None = None
     i = 0
     n = len(text)
     while i < n:
+        lit_end = _scan_literal_end(text, i, prev_sig)
+        if lit_end is not None:
+            prev_sig = text[lit_end - 1]
+            i = lit_end
+            continue
         char = text[i]
-        if quote_char is not None:
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif char == quote_char:
-                quote_char = None
+        if char == ">" and stack and stack[-1][0] == "<":
+            _, open_idx, _ = stack.pop()
+            paired.add(open_idx)
+            paired.add(i)
+            prev_sig = char
             i += 1
             continue
-        if char in "\"'`":
-            quote_char = char
-            i += 1
+        matched_two = next((tok for tok in _TWO_CHAR_TOKENS if text.startswith(tok, i)), None)
+        if matched_two is not None:
+            prev_sig = matched_two[-1]
+            i += len(matched_two)
             continue
-        if text.startswith(_TWO_CHAR_TOKENS, i):
-            i += 2
-            continue
-        if char in _OPEN_TO_CLOSE or char == "<":
-            stack.append((char, i))
-        elif char == ">":
-            if stack and stack[-1][0] == "<":
-                _, open_idx = stack.pop()
-                paired.add(open_idx)
-                paired.add(i)
+        if char == "=" and bracket_depth == 0:
+            if in_default:
+                # A second bare '=' at top-level bracket depth starts a new param's default; drop any unclosed '<'.
+                while stack and stack[-1][0] == "<":
+                    stack.pop()
+            in_default = True
+        elif char == "," and not stack:
+            in_default = False
+        elif char in _OPEN_TO_CLOSE:
+            stack.append((char, i, False))
+            bracket_depth += 1
+        elif char == "<":
+            # Space on both sides (`x < y`) marks a binary comparison rather than a generic argument list.
+            is_spaced_cmp = i > 0 and text[i - 1].isspace() and i + 1 < n and text[i + 1].isspace()
+            if not is_spaced_cmp:
+                stack.append((char, i, in_default and bracket_depth == 0))
         elif char in _CLOSE_TO_OPEN:
             expected = _CLOSE_TO_OPEN[char]
             while stack and stack[-1][0] == "<":
                 stack.pop()
             if stack and stack[-1][0] == expected:
                 stack.pop()
+                bracket_depth = max(0, bracket_depth - 1)
+        if not char.isspace():
+            prev_sig = char
         i += 1
     return paired
 
 
 def _iter_tokens(text: str):
-    """Yield `(index, token, at_top_level)` outside string literals, skipping multi-char operators."""
+    """Yield `(index, token, at_top_level)` outside string/regex literals, handling generics and operators."""
     paired_angles = _paired_angle_brackets(text)
     depth = 0
-    quote_char: str | None = None
-    escaped = False
+    prev_sig: str | None = None
     i = 0
     n = len(text)
     while i < n:
-        char = text[i]
-        if quote_char is not None:
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif char == quote_char:
-                quote_char = None
-            i += 1
+        lit_end = _scan_literal_end(text, i, prev_sig)
+        if lit_end is not None:
+            prev_sig = text[lit_end - 1]
+            i = lit_end
             continue
-        if char in "\"'`":
-            quote_char = char
+        char = text[i]
+        if char == ">" and i in paired_angles:
+            yield i, char, depth == 0
+            depth = max(0, depth - 1)
+            prev_sig = char
             i += 1
             continue
         matched_two = next((tok for tok in _TWO_CHAR_TOKENS if text.startswith(tok, i)), None)
         if matched_two is not None:
             yield i, matched_two, depth == 0
+            prev_sig = matched_two[-1]
             i += len(matched_two)
             continue
         yield i, char, depth == 0
         if char in "([{" or (char == "<" and i in paired_angles):
             depth += 1
-        elif char in ")]}" or (char == ">" and i in paired_angles):
+        elif char in ")]}":
             depth = max(0, depth - 1)
+        if not char.isspace():
+            prev_sig = char
         i += 1
 
 

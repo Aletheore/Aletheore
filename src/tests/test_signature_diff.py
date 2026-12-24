@@ -251,8 +251,11 @@ def test_is_backward_compatible_change_handles_arrows_comparisons_and_quoted_equ
         is True
     )
     # Unpaired comparisons (`<`, `>`, `<=`, `>=`) and shifts (`<<`, `>>`) must not corrupt comma splitting.
-    assert is_backward_compatible_change("(a)", "(a, mask = 1 << 2, limit = x < y, next_opt = 0)") is True
-    # Generic angle brackets with commas inside (including arrow types) must still keep the type intact.
+    assert is_backward_compatible_change("(a)", "(a, mask = 1 << 2, shifted = 16 >> 2, limit = x < y, next_opt = 0)") is True
+    # Comparison `<` and later comparison `>` across a required parameter `c` must not pair as `<...>`.
+    assert is_backward_compatible_change("(a)", "(a, limit = x < y, c, next_opt = z > w)") is False
+    assert is_backward_compatible_change("(a)", "(a, limit = x<y, c, next_opt = z>w)") is False
+    # Generic angle brackets with commas inside (including nested `>>` and `>=` spacing) must stay intact.
     assert (
         is_backward_compatible_change(
             "(a)",
@@ -260,6 +263,17 @@ def test_is_backward_compatible_change_handles_arrows_comparisons_and_quoted_equ
         )
         is True
     )
+    assert (
+        is_backward_compatible_change(
+            "(a)",
+            "(a, m: Map<string, Set<number>> = new Map(), xs: Array<number>= [], ys: Array<number> = [])",
+        )
+        is True
+    )
+    # A backtick inside a JS/TS regex literal default must not start a template literal and swallow `, required`.
+    assert is_backward_compatible_change("(a: string)", "(a: string, pattern = /`/, required: string)") is False
+    # Positional-only `/` followed by division `/` in a default must not behave like a regex literal.
+    assert is_backward_compatible_change("(a)", "(a, /, x = 1 / 2, b = 3)") is True
 
 
 def test_regression_fence_stays_silent_when_only_a_body_changes(tmp_path):
