@@ -1374,7 +1374,10 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     # collection reads. Apply it to every Java security sink,
                     # not only SQL, so dead input paths do not become XSS,
                     # LDAP, command, or path candidates either.
-                    if finding_uses_only_proven_dead_java_input(repo_path / current.path, line):
+                    if finding_uses_only_proven_dead_java_input(
+                        repo_path / current.path, line,
+                        set(names | html_names | path_names),
+                    ):
                         continue
                     flow_prefix = "java-graph-cross-file-" if flow_crosses_file else "java-graph-route-"
                     rule_id = (

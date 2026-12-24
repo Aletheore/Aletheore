@@ -767,7 +767,39 @@ the assignment. Replaying this one labeled case produces a
 `java-graph-cross-file-sql-injection` candidate at the SQL sink, with a hop to
 `SeparateClassRequest.getTheParameter` and no graph skips.
 
-The 504-case aggregate above is the pre-fix replay and has not been recomputed
-with this follow-up change. A fixture verifies the null-fallback case, and a
-safe control verifies that assignments to the same value on both `if` branches
-still clear taint.
+The same 504-case SQL slice was replayed with Aletheore's endpoint extractor
+and the saved post-filter Semgrep result. The native graph pass found 185 SQL
+candidates across 169 cases, used 1,011 route endpoints, built 1,893 call
+edges, and reported no skips. The earlier result had 246 true positives, 0
+false positives, and 26 false negatives. The updated combined result is:
+
+| CWE-89 case-level outcome | Before conditional-flow fix | Follow-up |
+| --- | ---: | ---: |
+| True positives | 246 | 259 |
+| False positives | 0 | 0 |
+| False negatives | 26 | 13 |
+| True negatives | 232 | 232 |
+| Precision | 100.0% | 100.0% |
+| Recall | 90.4% | 95.2% |
+| Specificity | 100.0% | 100.0% |
+| F1 | 95.0% | 97.6% |
+
+The graph added 13 previously missed vulnerable cases, including
+`BenchmarkTest00043`, and no safe-case alerts. The 13 remaining missed cases
+are `BenchmarkTest00196`, `BenchmarkTest00673`, `BenchmarkTest00678`,
+`BenchmarkTest00760`, `BenchmarkTest00769`, `BenchmarkTest00770`,
+`BenchmarkTest00771`, `BenchmarkTest01558`, `BenchmarkTest01560`,
+`BenchmarkTest02090`, `BenchmarkTest02356`, `BenchmarkTest02449`, and
+`BenchmarkTest02454`.
+
+The follow-up graph and score artifacts are saved outside the repository under
+`/private/tmp/aletheore-owasp-cwe89-pr2041-faithful-followup/`. The graph
+findings JSON SHA-256 is
+`58293051c9e2f1351c4f88e1cd68939b4a672cb166c644c9ac10ab59b98359ba`; the
+score JSON SHA-256 is
+`88b799d828fd2c3693fdad8aa9a192a01a7012d4d5c9f8c2f230f7cf7df7c379`.
+
+This remains development evidence from the planted OWASP corpus, not held-out
+real-repository precision evidence or promotion evidence. The null-fallback
+and constant-dead-branch behavior also have focused positive and safe-control
+fixtures.

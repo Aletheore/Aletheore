@@ -2553,6 +2553,28 @@ def test_java_graph_taint_clears_value_overwritten_on_both_if_branches(tmp_path)
     assert findings == []
 
 
+def test_java_graph_taint_uses_flow_facts_to_filter_constant_dead_branch(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { static java.sql.Statement stmt;\n'
+        'void handler(javax.servlet.http.HttpServletRequest request) {\n'
+        'String param = request.getParameter("id");\n'
+        'int num = 86; String value;\n'
+        'if ((7 * 42) - num > 200) value = "safe"; else value = param;\n'
+        'String sql = "SELECT * FROM users WHERE id = \'" + value + "\'";\n'
+        'stmt.executeQuery(sql);\n'
+        '} }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/users"}],
+    )
+
+    assert skipped == []
+    assert findings == []
+
+
 def test_java_collection_precision_model_only_accepts_standard_implementations():
     assert _java_standard_collection_kind("java.util.HashMap<String, String>", b"") == "map"
     assert _java_standard_collection_kind("ArrayList<String>", b"import java.util.ArrayList;\n") == "list"

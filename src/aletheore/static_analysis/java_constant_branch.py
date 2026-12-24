@@ -938,7 +938,9 @@ def _is_safe_alias(expression: Node, safe_names: set[str]) -> bool:
     )
 
 
-def finding_uses_only_proven_dead_java_input(path: Path, line: int) -> bool:
+def finding_uses_only_proven_dead_java_input(
+    path: Path, line: int, seeded_names: set[str] | None = None,
+) -> bool:
     """Return true when a supported Java sink only receives proven-dead input."""
     try:
         source = Path(path).read_bytes()
@@ -960,7 +962,7 @@ def finding_uses_only_proven_dead_java_input(path: Path, line: int) -> bool:
         return False
     method_text = _text(source, method)
     cookie_source_present = "getCookies(" in method_text and "getValue(" in method_text
-    dead = _dead_assignments(method, source, cookie_source_present)
+    dead = _dead_assignments(method, source, cookie_source_present, seeded_names)
 
     sink_names = _sink_variables(method, source, line)
     if not sink_names:
@@ -984,7 +986,7 @@ def finding_uses_only_proven_dead_java_input(path: Path, line: int) -> bool:
     # Semgrep correctly carries taint through collections but conservatively
     # taints the whole collection after any mutation. Prove direct get() values
     # from local collection models before dropping such a finding.
-    tainted_names = _source_variables(method, source, cookie_source_present)
+    tainted_names = _source_variables(method, source, cookie_source_present, seeded_names)
     safe_collection_outputs = {
         name
         for name in before_sink
