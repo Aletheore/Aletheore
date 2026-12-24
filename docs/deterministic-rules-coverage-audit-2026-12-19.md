@@ -6180,13 +6180,16 @@ dynamic request-builder flows remain unresolved; this is additional native
 coverage, not a claim of complete Java SSRF coverage.
 
 The Java receiver-type check now follows a bounded superclass chain for
-inherited HTTP client fields. It resolves classes in the same source file and
-unique repository-local superclass declarations across files. Route fixtures
-confirm that a subclass using its base class's typed JDK `HttpClient` field
-retains its SSRF finding, while the existing fake-client shadowing cases stay
-quiet. The Java graph subset passed **213 tests**. Ambiguous superclass names,
-superclasses outside the scanned repository, interface-typed wrappers, and
-the other listed gaps remain unresolved.
+inherited HTTP client fields and for repository-defined subclasses of known
+HTTP client types. It resolves classes in the same source file and unique
+repository-local superclass declarations across files; private inherited
+fields and ambiguous superclass names do not establish a client receiver.
+Route fixtures confirm that inherited JDK `HttpClient` fields and a local
+subclass retain their SSRF findings, while the existing fake-client shadowing
+cases stay quiet. The Java graph subset passed **214 tests**, and the full
+cross-language graph-taint test file passed **841 tests** with Ruff clean.
+Superclasses outside the scanned repository, interface-typed wrappers, and the
+other listed gaps remain unresolved.
 
 ### Java graph path traversal and File API sinks (2026-12-24)
 

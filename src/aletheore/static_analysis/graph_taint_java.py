@@ -1101,6 +1101,20 @@ def _java_is_declared_receiver_type(
     function: _Function, receiver_name: str, call, accepted_types: set[str],
     class_index: dict[str, list[dict[str, object]]] | None = None,
 ) -> bool:
+    def type_matches(type_name: str, seen: set[str] | None = None) -> bool:
+        simple_name = re.sub(r"<.*>$", "", type_name.strip()).rsplit(".", 1)[-1]
+        if simple_name in accepted_types:
+            return True
+        visited = set() if seen is None else seen
+        if simple_name in visited:
+            return False
+        visited.add(simple_name)
+        candidates = (class_index or {}).get(simple_name, [])
+        if len(candidates) != 1:
+            return False
+        superclass_name = candidates[0].get("superclass")
+        return isinstance(superclass_name, str) and type_matches(superclass_name, visited)
+
     parameters = function.node.child_by_field_name("parameters")
     if parameters is not None:
         for parameter in parameters.named_children:
@@ -1110,7 +1124,7 @@ def _java_is_declared_receiver_type(
                 parameter_name is not None
                 and _text(function.source, parameter_name) == receiver_name
                 and parameter_type is not None
-                and _text(function.source, parameter_type).rsplit(".", 1)[-1] in accepted_types
+                and type_matches(_text(function.source, parameter_type))
             ):
                 return True
 
@@ -1118,7 +1132,7 @@ def _java_is_declared_receiver_type(
         declared_type = declaration.child_by_field_name("type")
         declared_http_client = (
             declared_type is not None
-            and _text(function.source, declared_type).rsplit(".", 1)[-1] in accepted_types
+            and type_matches(_text(function.source, declared_type))
         )
         inferred_http_client = False
         has_receiver = False
@@ -1188,7 +1202,7 @@ def _java_is_declared_receiver_type(
             fields = current_class.get("fields", {})
             if isinstance(fields, dict) and receiver_name in fields:
                 field_type, is_private = fields[receiver_name]
-                return not is_private and str(field_type) in accepted_types
+                return not is_private and type_matches(str(field_type))
             superclass_name = current_class.get("superclass")
             if not isinstance(superclass_name, str):
                 return False
