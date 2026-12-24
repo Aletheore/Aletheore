@@ -33,7 +33,6 @@ from aletheore.static_analysis.graph_taint_flow import (
 from aletheore.static_analysis.graph_taint_models import (
     is_header_log_sanitizer,
     is_html_sanitizer,
-    is_path_sanitizer,
     request_source_text,
 )
 
@@ -422,7 +421,7 @@ def _ruby_path_tainted_names_at(function: _Function, seeds: set[str], before_byt
             if _ruby_flows(fx, right, function.source, names):
                 names.add(name)
             continue
-        if right.type == "call" and is_path_sanitizer("ruby", _ruby_call_name(right, function.source)):
+        if right.type == "call" and _ruby_is_path_sanitizer(right, function.source):
             names.discard(name)
         elif _ruby_flows(fx, right, function.source, names):
             names.add(name)
@@ -442,7 +441,7 @@ def _ruby_is_path_sink(function: _Function, call, tainted: set[str]) -> bool:
     if not args:
         return False
     path = args[0]
-    if path.type == "call" and is_path_sanitizer("ruby", _ruby_call_name(path, function.source)):
+    if path.type == "call" and _ruby_is_path_sanitizer(path, function.source):
         return False
     return _ruby_is_source(path, function.source) or _contains_identifier(path, function.source, tainted)
 
@@ -773,7 +772,15 @@ _RUBY_ADAPTER = LanguageAdapter(
 
 
 def _ruby_path_clean(node, source: bytes) -> bool:
-    return node.type == "call" and is_path_sanitizer("ruby", _ruby_call_name(node, source))
+    return node.type == "call" and _ruby_is_path_sanitizer(node, source)
+
+
+def _ruby_is_path_sanitizer(call, source: bytes) -> bool:
+    """Trust basename only on Ruby's File constant."""
+    if _ruby_call_name(call, source) != "basename":
+        return False
+    receiver = _text(source, call.child_by_field_name("receiver")).strip()
+    return receiver in {"File", "::File"}
 
 
 def _ruby_models() -> dict[str, ClassModel]:

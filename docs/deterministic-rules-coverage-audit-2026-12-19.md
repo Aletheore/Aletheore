@@ -7059,3 +7059,12 @@ The Rust graph previously cleared path taint for any method named
 `FakePath::file_name()` identity method retains the path-traversal finding.
 The full graph-taint and orchestrator suites passed (**967 tests**), Ruff
 passed, and `git diff --check` passed.
+
+### Trust Ruby `basename` by receiver (2026-12-25)
+
+The Ruby graph previously cleared path taint for any method named `basename`.
+It now trusts only `File.basename` and `::File.basename`. A custom
+`CustomPath.basename` identity helper retains the path-traversal finding;
+controls using Ruby's `File.basename` remain quiet. The full graph-taint and
+orchestrator suites passed (**968 tests**), Ruff passed, and
+`git diff --check` passed.

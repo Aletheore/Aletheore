@@ -7507,6 +7507,23 @@ def test_ruby_graph_taint_keeps_file_basename_control_quiet(tmp_path):
     assert skipped == []
 
 
+def test_ruby_graph_does_not_trust_custom_basename_as_path_sanitizer(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(file_name)\n    Storage.read(file_name)\n  end\nend\n',
+        'class CustomPath\n  def self.basename(value)\n    value\n  end\nend\n'
+        'class Storage\n  def self.read(name)\n    safe = CustomPath.basename(name)\n    File.read(safe)\n  end\nend\n',
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/files/{file_name}"}],
+    )
+
+    assert skipped == []
+    assert [finding["cwe"] for finding in findings] == [["CWE-22"]]
+
+
 def test_ruby_graph_taint_keeps_cross_file_basename_return_quiet(tmp_path):
     repo = _ruby_repo(
         tmp_path,
