@@ -36,7 +36,7 @@ def test_java_command_rule_is_loaded_and_normalized(tmp_path):
     payload = {"results": [{
         "check_id": f"src.aletheore.static_analysis.semgrep_rules.{rule_id}",
         "path": str(tmp_path / "Commands.java"),
-        "start": {"line": 7},
+        "start": {"line": 7, "col": 19},
         "extra": {"severity": "WARNING", "message": "Review variable command",
                   "metadata": {"category": "security"}},
     }]}
@@ -48,7 +48,7 @@ def test_java_command_rule_is_loaded_and_normalized(tmp_path):
     assert result["checked"] is True
     assert result["findings"][0] == {
         "tool": "semgrep", "rule_id": rule_id, "severity": "major", "type": "vulnerability",
-        "path": "Commands.java", "line": 7, "message": "Review variable command", "category": "security", "hint": True,
+        "path": "Commands.java", "line": 7, "column": 19, "message": "Review variable command", "category": "security", "hint": True,
     }
     command = run.call_args.args[0]
     assert run.call_args.kwargs["timeout"] is None

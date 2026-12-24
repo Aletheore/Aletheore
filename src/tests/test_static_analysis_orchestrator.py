@@ -120,6 +120,40 @@ def test_duplicate_semgrep_rules_on_same_sink_and_cwe_merge_with_both_rule_ids()
     assert finding["corroborating_evidence"][0]["rule_id"] == second["rule_id"]
 
 
+def test_cross_engine_dedup_keeps_distinct_same_line_sink_columns():
+    semgrep = {
+        "tool": "semgrep", "rule_id": "sql-injection-java", "path": "app.java", "line": 18,
+        "column": 12, "category": "security", "cwe": ["CWE-89"],
+    }
+    graph = {
+        "tool": "aletheore_graph", "rule_id": "java-graph-cross-file-sql-injection",
+        "path": "app.java", "line": 18, "column": 48, "category": "security",
+        "cwe": ["CWE-89"], "evidence_type": "internal_graph_taint_candidate",
+    }
+
+    findings = _deduplicate_graph_candidates([semgrep, graph])
+
+    assert len(findings) == 2
+    assert [item["column"] for item in findings] == [12, 48]
+
+
+def test_cross_engine_dedup_merges_matching_sink_columns():
+    semgrep = {
+        "tool": "semgrep", "rule_id": "sql-injection-java", "path": "app.java", "line": 18,
+        "column": 48, "category": "security", "cwe": ["CWE-89"],
+    }
+    graph = {
+        "tool": "aletheore_graph", "rule_id": "java-graph-cross-file-sql-injection",
+        "path": "app.java", "line": 18, "column": 48, "category": "security",
+        "cwe": ["CWE-89"], "evidence_type": "internal_graph_taint_candidate",
+    }
+
+    finding, = _deduplicate_graph_candidates([semgrep, graph])
+
+    assert finding["rule_id"] == semgrep["rule_id"]
+    assert finding["also_matched_by"] == [graph["rule_id"]]
+
+
 def test_check_static_analysis_keeps_proven_safe_flow_out_of_actionable_findings(tmp_path, monkeypatch):
     proven = {
         "tool": "aletheore_graph", "rule_id": "python-graph-cross-file-path-traversal",

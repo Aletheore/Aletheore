@@ -287,6 +287,17 @@ def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
                 key = (path, line, cwe)
                 for previous_index in index_by_sink.get(key, ()):
                     previous = merged[previous_index]
+                    previous_column = previous.get("column")
+                    finding_column = finding.get("column")
+                    if (
+                        type(previous_column) is int and previous_column > 0
+                        and type(finding_column) is int and finding_column > 0
+                        and previous_column != finding_column
+                    ):
+                        # Multiple sinks can occupy one source line. When both
+                        # producers preserve a sink column, keep those sites
+                        # independent even when their CWE and line are equal.
+                        continue
                     # Merge duplicate rule IDs only within the same rule engine; retain other cross-engine and
                     # same-engine graph candidates as separate rows.
                     previous_graph = is_graph_candidate(previous)

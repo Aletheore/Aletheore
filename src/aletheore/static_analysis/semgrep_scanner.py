@@ -1285,6 +1285,9 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
             "line": line,
             "message": (extra.get("message") or "").strip(),
         }
+        start_column = (item.get("start") or {}).get("col")
+        if type(start_column) is int and start_column > 0:
+            finding["column"] = start_column
         rule_evidence = custom_rule_metadata.get(normalized_rule_id, {}).get("evidence_type")
         if rule_evidence:
             finding["evidence_type"] = rule_evidence

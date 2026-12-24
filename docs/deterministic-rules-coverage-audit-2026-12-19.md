@@ -6059,3 +6059,16 @@ constant-branch and graph-taint test files passed **790 tests**. This is
 benchmark-specific evidence for the mapped Java path-traversal cases; it does
 not establish precision on arbitrary repositories or cover every Java
 filesystem API and dynamic path transformation.
+
+### Same-line cross-engine finding identity (2026-12-24)
+
+Semgrep findings now preserve their start column in normalized output, and the
+cross-engine merger uses that column when both findings provide one. Findings
+with the same path, line, and CWE but different known sink columns stay
+separate; matching columns still merge and retain corroborating evidence.
+Findings without a column keep the prior line-level fallback for compatibility
+with scanners that do not expose a sink column. The static-analysis
+orchestrator suite passed **67 tests**, including regressions for both distinct
+same-line sinks and matching sink locations. The Semgrep scanner suite passed
+**78 tests** with the system certificate bundle and temporary Semgrep log,
+settings, and version-cache paths set for the sandbox.
