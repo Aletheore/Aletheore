@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ast
 import operator
+from functools import lru_cache
 from pathlib import Path
 
 import tree_sitter_java
@@ -432,6 +433,77 @@ def _dead_assignments(
                 if values and all(_eval_constant(expression, source, constants) is not _UNKNOWN for expression in values):
                     dead.append((name, node.end_byte, node.end_point.row + 1))
     return dead
+
+
+@lru_cache(maxsize=16)
+def proven_dead_java_assignment_offsets(source: bytes) -> frozenset[int]:
+    """Assignment offsets that lie in a branch proven unreachable by constants.
+
+    This is the flow-side counterpart of ``_dead_assignments``: it lets a
+    taint walk ignore the dead write itself, so a later live write does not
+    erase taint merely because the syntax tree visits branches in source order.
+    """
+    root = Parser(Language(tree_sitter_java.language())).parse(source).root_node
+    if root.has_error:
+        return frozenset()
+    dead_offsets: set[int] = set()
+    for method in (node for node in _walk(root) if node.type in {"method_declaration", "constructor_declaration"}):
+        for node in _walk(method):
+            if node.type == "if_statement":
+                condition = node.child_by_field_name("condition")
+                consequence = node.child_by_field_name("consequence")
+                alternative = node.child_by_field_name("alternative")
+                if condition is None or consequence is None or alternative is None:
+                    continue
+                value = _eval_constant(condition, source, _constant_environment_before(method, source, node.start_byte))
+                if value is _UNKNOWN:
+                    continue
+                unreachable = alternative if value else consequence
+                stack = [unreachable]
+                while stack:
+                    current = stack.pop()
+                    if current is not unreachable and current.type in {"method_declaration", "constructor_declaration", "lambda_expression"}:
+                        continue
+                    if current.type in {"assignment_expression", "variable_declarator"}:
+                        dead_offsets.add(current.start_byte)
+                    stack.extend(reversed(_children(current)))
+            elif node.type in {"switch_expression", "switch_statement"}:
+                selector = node.child_by_field_name("condition")
+                body = node.child_by_field_name("body")
+                selected = _eval_constant(
+                    selector, source, _constant_environment_before(method, source, node.start_byte),
+                ) if selector is not None else _UNKNOWN
+                if selected is _UNKNOWN or body is None:
+                    continue
+                groups = [child for child in _children(body) if child.type == "switch_block_statement_group"]
+                selected_index: int | None = None
+                default_index: int | None = None
+                for index, group in enumerate(groups):
+                    for label in (child for child in _children(group) if child.type == "switch_label"):
+                        label_values = _children(label)
+                        if not label_values:
+                            default_index = index
+                        elif any(_eval_constant(label_value, source, {}) == selected for label_value in label_values):
+                            selected_index = index
+                if selected_index is None:
+                    selected_index = default_index
+                if selected_index is None:
+                    continue
+                live_groups = []
+                for group in groups[selected_index:]:
+                    live_groups.append(group)
+                    if any(child.type in {"break_statement", "yield_statement", "return_statement", "throw_statement"} for child in _children(group)):
+                        break
+                for index, group in enumerate(groups):
+                    if group in live_groups:
+                        continue
+                    stack = [group]
+                    while stack:
+                        current = stack.pop()
+                        if current.type in {"assignment_expression", "variable_declarator"}:
+                            dead_offsets.add(current.start_byte)
+                        stack.extend(reversed(_children(current)))
+    return frozenset(dead_offsets)
 
 
 def _method_parameters(method: Node) -> list[str] | None:
@@ -1069,7 +1141,12 @@ def finding_uses_only_proven_dead_java_input(
             name for name in sink_names
             if name in tainted_names or depends_on_tainted_list_get(name)
         }
-        if potentially_tainted_outputs and potentially_tainted_outputs <= safe_collection_outputs:
+        graph_tainted_sink_values = set(sink_names) & set(seeded_names or ())
+        if (
+            potentially_tainted_outputs
+            and potentially_tainted_outputs <= safe_collection_outputs
+            and not graph_tainted_sink_values
+        ):
             return True
 
     if dependencies:

@@ -34,7 +34,10 @@ from aletheore.static_analysis.graph_taint_models import (
     is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer, is_ldap_filter_sanitizer,
     is_numeric_sanitizer, is_path_sanitizer, request_source_text,
 )
-from aletheore.static_analysis.java_constant_branch import finding_uses_only_proven_dead_java_input
+from aletheore.static_analysis.java_constant_branch import (
+    finding_uses_only_proven_dead_java_input,
+    proven_dead_java_assignment_offsets,
+)
 
 _contains_identifier = fx_contains(_contains_identifier_base)
 _JAVA_FUNCTIONS = {"method_declaration", "constructor_declaration"}
@@ -241,15 +244,15 @@ def _java_collection_kind(type_text: str) -> str | None:
     return None
 
 
-def _java_partial_if_assignment(node, target: str, source: bytes) -> bool:
-    """Whether an assignment can be skipped on another branch of its if.
+def _java_if_assignment_may_preserve_taint(node, target: str, source: bytes, tainted: set[str], fx) -> bool:
+    """Whether an if assignment has a sibling path that keeps the target tainted.
 
     A common request pattern is ``value = request.getParameter(...); if
     (value == null) value = \"\";``. Treating the fallback as a strong update
     erases the tainted value on the path where the condition is false. Keep
-    the previous fact when only one branch writes the target; when both
-    branches write it, the ordinary ordered updates can still resolve the
-    merged result.
+    the old taint when the sibling branch can skip the assignment or assigns
+    a tainted expression. If every sibling path definitely assigns a clean
+    expression, the ordinary strong update can clear taint.
     """
     current = node
     while current is not None and current.type not in _JAVA_FUNCTIONS:
@@ -266,7 +269,21 @@ def _java_partial_if_assignment(node, target: str, source: bytes) -> bool:
                     continue
                 if other is None:
                     return True
-                return not _java_branch_definitely_assigns(other, target, source)
+                matches = []
+                for candidate in _walk(other):
+                    if candidate.type == "assignment_expression":
+                        left = candidate.child_by_field_name("left")
+                        right = candidate.child_by_field_name("right")
+                    elif candidate.type == "variable_declarator":
+                        left = candidate.child_by_field_name("name")
+                        right = candidate.child_by_field_name("value")
+                    else:
+                        continue
+                    if left is not None and right is not None and _text(source, left) == target:
+                        matches.append(right)
+                if not _java_branch_definitely_assigns(other, target, source):
+                    return True
+                return any(_java_flows(fx, value, source, tainted) for value in matches)
         current = current.parent
     return False
 
@@ -528,6 +545,7 @@ def _java_reset_reassigned_collection(
 
 def _java_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None, fx=None) -> set[str]:
     tainted = set(seeds)
+    proven_dead_assignments = proven_dead_java_assignment_offsets(function.source)
     kinds: dict[str, str] = {}
     maps: dict[str, dict[str, bool]] = {}
     lists: dict[str, list[bool]] = {}
@@ -538,6 +556,8 @@ def _java_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
     for declaration in fx_steps(function, fx):
         if before_byte is not None and declaration.start_byte >= before_byte:
             break
+        if declaration.start_byte in proven_dead_assignments:
+            continue
         if not hasattr(declaration, "type"):
             calls = calls_at.get(declaration.start_byte, ())
             for call in calls:
@@ -739,11 +759,11 @@ def _java_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
                 else:
                     tainted.discard(name)
             elif _java_is_sanitized(right, function.source):
-                if not _java_partial_if_assignment(assignment, name, function.source):
+                if not _java_if_assignment_may_preserve_taint(assignment, name, function.source, tainted, fx):
                     tainted.discard(name)
             elif _java_flows(fx, right, function.source, tainted):
                 tainted.add(name)
-            elif not _java_partial_if_assignment(assignment, name, function.source):
+            elif not _java_if_assignment_may_preserve_taint(assignment, name, function.source, tainted, fx):
                 tainted.discard(name)
     return tainted
 

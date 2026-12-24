@@ -755,7 +755,7 @@ manually reviewed sample of real repository findings. It does not satisfy the
 backlog's 50-hit public-repository precision gate or justify promoting the
 rule beyond its current hint tier.
 
-### Follow-up: conditional fallback propagation
+### Follow-up: conditional and collection dataflow
 
 After this replay, a focused graph reproduction of `BenchmarkTest00043`
 identified a Java dataflow gap: the route reads request input through
@@ -763,43 +763,42 @@ identified a Java dataflow gap: the route reads request input through
 the value is null. The graph treated that conditional fallback as a strong
 overwrite and dropped taint on the path where the original request value
 remained. The graph now keeps the taint when the opposite `if` branch may skip
-the assignment. Replaying this one labeled case produces a
+the assignment. It also skips assignments in branches proven unreachable by
+constant conditions, merges taint from unknown `if` branches, and gives a
+graph-proven tainted value priority over a conservative local collection
+filter. Replaying this one labeled case produces a
 `java-graph-cross-file-sql-injection` candidate at the SQL sink, with a hop to
 `SeparateClassRequest.getTheParameter` and no graph skips.
 
 The same 504-case SQL slice was replayed with Aletheore's endpoint extractor
-and the saved post-filter Semgrep result. The native graph pass found 185 SQL
-candidates across 169 cases, used 1,011 route endpoints, built 1,893 call
-edges, and reported no skips. The earlier result had 246 true positives, 0
-false positives, and 26 false negatives. The updated combined result is:
+and the saved post-filter Semgrep result. The latest native graph pass found
+277 SQL candidates across 261 cases, used 1,011 route endpoints, built 1,893
+call edges, and reported no skips. The combined results are:
 
-| CWE-89 case-level outcome | Before conditional-flow fix | Follow-up |
-| --- | ---: | ---: |
-| True positives | 246 | 259 |
-| False positives | 0 | 0 |
-| False negatives | 26 | 13 |
-| True negatives | 232 | 232 |
-| Precision | 100.0% | 100.0% |
-| Recall | 90.4% | 95.2% |
-| Specificity | 100.0% | 100.0% |
-| F1 | 95.0% | 97.6% |
+| CWE-89 case-level outcome | Before graph follow-ups | Conditional-flow follow-up | Latest graph follow-up |
+| --- | ---: | ---: | ---: |
+| True positives | 246 | 259 | 272 |
+| False positives | 0 | 0 | 0 |
+| False negatives | 26 | 13 | 0 |
+| True negatives | 232 | 232 | 232 |
+| Precision | 100.0% | 100.0% | 100.0% |
+| Recall | 90.4% | 95.2% | 100.0% |
+| Specificity | 100.0% | 100.0% | 100.0% |
+| F1 | 95.0% | 97.6% | 100.0% |
 
-The graph added 13 previously missed vulnerable cases, including
-`BenchmarkTest00043`, and no safe-case alerts. The 13 remaining missed cases
-are `BenchmarkTest00196`, `BenchmarkTest00673`, `BenchmarkTest00678`,
-`BenchmarkTest00760`, `BenchmarkTest00769`, `BenchmarkTest00770`,
-`BenchmarkTest00771`, `BenchmarkTest01558`, `BenchmarkTest01560`,
-`BenchmarkTest02090`, `BenchmarkTest02356`, `BenchmarkTest02449`, and
-`BenchmarkTest02454`.
+The graph follow-ups added 26 vulnerable cases that the earlier combined run
+missed, including `BenchmarkTest00043`; the latest combined run has no missed
+or safe-case alerts in this SQL slice. The graph pass detected 261 cases and
+Semgrep supplied the remaining 11.
 
-The follow-up graph and score artifacts are saved outside the repository under
-`/private/tmp/aletheore-owasp-cwe89-pr2041-faithful-followup/`. The graph
-findings JSON SHA-256 is
-`58293051c9e2f1351c4f88e1cd68939b4a672cb166c644c9ac10ab59b98359ba`; the
+The latest graph and score artifacts are saved outside the repository under
+`/private/tmp/aletheore-owasp-cwe89-pr2041-map-followup/`. The graph findings
+JSON SHA-256 is
+`b137ff52e09060a11f12bb03d69a4ac3f6e19f8701d2850e8fd835ff60fbfeb3`; the
 score JSON SHA-256 is
-`88b799d828fd2c3693fdad8aa9a192a01a7012d4d5c9f8c2f230f7cf7df7c379`.
+`78a8499598d4be147ef3aaa654c36efe854ff83f5ae4c2efc13501e6f1ba444d`.
 
 This remains development evidence from the planted OWASP corpus, not held-out
-real-repository precision evidence or promotion evidence. The null-fallback
-and constant-dead-branch behavior also have focused positive and safe-control
-fixtures.
+real-repository precision evidence or promotion evidence. The null-fallback,
+constant-dead-branch, unknown-branch merge, and tainted-collection behavior
+also have focused positive and safe-control fixtures.

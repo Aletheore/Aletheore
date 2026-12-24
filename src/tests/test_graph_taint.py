@@ -2575,6 +2575,74 @@ def test_java_graph_taint_uses_flow_facts_to_filter_constant_dead_branch(tmp_pat
     assert findings == []
 
 
+def test_java_graph_taint_keeps_live_taint_when_constant_if_selects_it(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { static java.sql.Statement stmt;\n'
+        'void handler(javax.servlet.http.HttpServletRequest request) {\n'
+        'String param = request.getParameter("id");\n'
+        'int num = 196; String value;\n'
+        'if ((500 / 42) + num > 200) value = param; else value = "safe";\n'
+        'String sql = "SELECT * FROM users WHERE id = \'" + value + "\'";\n'
+        'stmt.executeQuery(sql);\n'
+        '} }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/users"}],
+    )
+
+    assert skipped == []
+    assert any(item["cwe"] == ["CWE-89"] for item in findings)
+
+
+def test_java_graph_taint_merges_tainted_and_clean_unknown_if_branches(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { static java.sql.Statement stmt;\n'
+        'void handler(javax.servlet.http.HttpServletRequest request) {\n'
+        'String[] values = request.getParameterValues("id");\n'
+        'String value;\n'
+        'if (values != null && values.length > 0) value = values[0]; else value = "";\n'
+        'String sql = "SELECT * FROM users WHERE id = \'" + value + "\'";\n'
+        'stmt.executeQuery(sql);\n'
+        '} }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/users"}],
+    )
+
+    assert skipped == []
+    assert any(item["cwe"] == ["CWE-89"] for item in findings)
+
+
+def test_java_graph_taint_keeps_proven_tainted_map_value_from_safe_collection_filter(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { static java.sql.Statement stmt;\n'
+        'void handler(javax.servlet.http.HttpServletRequest request) {\n'
+        'String param = request.getParameter("id");\n'
+        'if (param == null) param = "";\n'
+        'java.util.HashMap<String, Object> values = new java.util.HashMap<>();\n'
+        'values.put("safe", "constant"); values.put("tainted", param);\n'
+        'String value = (String) values.get("tainted");\n'
+        'String sql = "SELECT * FROM users WHERE id = \'" + value + "\'";\n'
+        'stmt.addBatch(sql);\n'
+        '} }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/users"}],
+    )
+
+    assert skipped == []
+    assert any(item["cwe"] == ["CWE-89"] for item in findings)
+
+
 def test_java_collection_precision_model_only_accepts_standard_implementations():
     assert _java_standard_collection_kind("java.util.HashMap<String, String>", b"") == "map"
     assert _java_standard_collection_kind("ArrayList<String>", b"import java.util.ArrayList;\n") == "list"
