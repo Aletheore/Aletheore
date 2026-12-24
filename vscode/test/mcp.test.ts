@@ -279,7 +279,10 @@ test('McpClient rejects immediately when stdin is closed instead of waiting for 
     + '  if (msg.method === "initialize") {'
     + '    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: "2025-06-18" } }) + "\\n");'
     + '  }'
-    + '});';
+    + '});'
+    // Outlive a closed stdin, so only the client's own check can reject: a
+    // server that exited would reject the call through the 'exit' handler.
+    + 'setInterval(() => {}, 1000);';
   const client = new McpClient({
     command: process.execPath,
     args: ['-e', script],
@@ -295,6 +298,27 @@ test('McpClient rejects immediately when stdin is closed instead of waiting for 
     const start = Date.now();
     await assert.rejects(() => client.callTool('aletheore_list'), McpTransportError);
     assert.ok(Date.now() - start < 2_000, 'request should reject immediately when stdin is destroyed');
+  } finally {
+    client.dispose();
+  }
+});
+
+test('McpClient marks itself dead when the server process reports an error', async () => {
+  const script =
+    'require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {'
+    + '  const msg = JSON.parse(line);'
+    + '  if (msg.method === "initialize") {'
+    + '    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: {} }) + "\\n");'
+    + '  }'
+    + '});';
+  const client = new McpClient({ command: process.execPath, args: ['-e', script], repoPath: os.tmpdir() });
+
+  try {
+    await client.start();
+    // Node can emit 'error' with no 'exit', for example when a kill fails.
+    const child = (client as unknown as { child: { emit: (event: string, error: Error) => void } }).child;
+    child.emit('error', new Error('kill failed'));
+    assert.equal(client.alive, false);
   } finally {
     client.dispose();
   }
