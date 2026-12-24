@@ -7,7 +7,7 @@ from tree_sitter import Parser
 from aletheore.call_edges import build_call_graph
 from aletheore.call_edges.model import CallEdge, CallGraph
 from aletheore.endpoints import map_api_endpoints
-from aletheore.scanner.graph import SWIFT_LANGUAGE, build_module_graph
+from aletheore.scanner.graph import PHP_LANGUAGE, SWIFT_LANGUAGE, build_module_graph
 from aletheore.scip.merge import merge_scip
 from aletheore.scip.reader import ROLE_DEFINITION, ROLE_IMPORT
 from aletheore.static_analysis import annotate_route_reachable_findings
@@ -16,7 +16,7 @@ from aletheore.static_analysis.graph_taint_javascript import find_javascript_gra
 from aletheore.static_analysis.graph_taint_java import find_java_graph_sql_candidates, _java_standard_collection_kind
 from aletheore.static_analysis.graph_taint_csharp import find_csharp_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_go import find_go_graph_sql_candidates, _go_functions
-from aletheore.static_analysis.graph_taint_php import find_php_graph_sql_candidates, _php_functions
+from aletheore.static_analysis.graph_taint_php import find_php_graph_sql_candidates, _php_functions, _php_is_path_sanitizer
 from aletheore.static_analysis.graph_taint_ruby import find_ruby_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_rust import find_rust_graph_sql_candidates, _rust_functions
 from aletheore.static_analysis.graph_taint_kotlin import find_kotlin_graph_sql_candidates
@@ -6808,6 +6808,21 @@ def test_php_graph_taint_keeps_basename_delete_control_quiet(tmp_path):
 
     assert findings == []
     assert skipped == []
+
+
+def test_php_graph_does_not_trust_namespaced_basename_function(tmp_path):
+    source = (
+        b"<?php namespace App; function basename($value) { return $value; } "
+        b"function handler($fileName) { $safe = basename($fileName); unlink($safe); }"
+    )
+    tree = Parser(PHP_LANGUAGE).parse(source)
+    call = next(
+        node for node in graph_taint._walk(tree.root_node)
+        if node.type == "function_call_expression"
+        and graph_taint._text(source, node.child_by_field_name("function")) == "basename"
+    )
+
+    assert not _php_is_path_sanitizer(call, source)
 
 
 def test_php_graph_taint_keeps_cross_file_basename_return_quiet(tmp_path):

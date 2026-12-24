@@ -29,7 +29,7 @@ from aletheore.static_analysis.graph_taint_flow import (
     Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx,
 )
 from aletheore.static_analysis.graph_taint_models import (
-    is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer, is_path_sanitizer, request_source_text,
+    is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer, request_source_text,
 )
 
 _PHP_FUNCTIONS = {"function_definition", "method_declaration"}
@@ -211,7 +211,7 @@ def _php_path_tainted_names_at(function: _Function, seeds: set[str], before_byte
         name = _taint_binding_name(left, function.source) if left is not None else None
         if name is None or right is None:
             continue
-        if right.type in _PHP_CALLS and is_path_sanitizer("php", _php_call_name(right, function.source)):
+        if right.type in _PHP_CALLS and _php_is_path_sanitizer(right, function.source):
             names.discard(name)
         elif _php_flows(fx, right, function.source, names):
             names.add(name)
@@ -232,7 +232,7 @@ def _php_is_path_sink(function: _Function, call, tainted: set[str]) -> bool:
         return False
     paths = args[:2] if name in {"rename", "copy"} else args[:1]
     return any(
-        not (arg.type in _PHP_CALLS and is_path_sanitizer("php", _php_call_name(arg, function.source)))
+        not (arg.type in _PHP_CALLS and _php_is_path_sanitizer(arg, function.source))
         and (_php_is_source(arg, function.source) or _php_contains(arg, function.source, tainted))
         for arg in paths
     )
@@ -251,6 +251,21 @@ def _php_call_name(call, source: bytes) -> str:
         return _text(source, name).lstrip("$")
     function = call.child_by_field_name("function")
     return _text(source, function).lstrip("\\").rsplit("\\", 1)[-1].lstrip("$") if function is not None else ""
+
+
+def _php_is_path_sanitizer(call, source: bytes) -> bool:
+    """Trust basename only when PHP resolves it to the global builtin."""
+    function = call.child_by_field_name("function")
+    if call.type != "function_call_expression" or function is None:
+        return False
+    qualified = _text(source, function).strip()
+    if qualified.casefold() == r"\basename":
+        return True
+    if qualified.casefold() != "basename":
+        return False
+    # In a namespace, an unqualified function call may resolve to a local
+    # basename implementation before PHP falls back to the builtin.
+    return re.search(r"\bnamespace(?:\s+[\\\w]+)?\s*[;{]", source.decode("utf-8", errors="replace")) is None
 
 
 def _php_is_open_redirect_sink(function: _Function, call, tainted: set[str]) -> bool:
@@ -611,7 +626,7 @@ _PHP_ADAPTER = LanguageAdapter(
 
 
 def _php_path_clean(node, source: bytes) -> bool:
-    return node.type in _PHP_CALLS and is_path_sanitizer("php", _php_call_name(node, source))
+    return node.type in _PHP_CALLS and _php_is_path_sanitizer(node, source)
 
 
 def _php_models() -> dict[str, ClassModel]:

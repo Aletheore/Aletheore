@@ -7087,3 +7087,13 @@ for unqualified `URL`. A custom `FakePath.lastPathComponent` property retains
 the path-traversal finding; Foundation URL controls, including a cross-file
 sanitizer return, remain quiet. The full graph-taint and orchestrator suites
 passed (**970 tests**), Ruff passed, and `git diff --check` passed.
+
+### Trust PHP `basename` by namespace resolution (2026-12-25)
+
+The PHP graph previously trusted every call named `basename`. It now accepts
+the explicit global `\basename` builtin or an unqualified call only when the
+source has no namespace declaration; an unqualified namespaced call may
+resolve to a project function and remains tainted. Parsed-call regression
+coverage checks that namespaced case, while global built-in end-to-end
+controls remain quiet. The full graph-taint and orchestrator suites passed
+(**971 tests**), Ruff passed, and `git diff --check` passed.
