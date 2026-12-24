@@ -60,3 +60,9 @@ def test_without_a_call_graph_it_says_so(scanned):
 def test_without_a_symbol_the_answer_is_as_before(scanned):
     repo, evidence = scanned
     assert "symbol_callers" not in find_blast_radius(evidence, repo, "pricing.py")
+
+
+def test_a_path_written_another_way_finds_the_same_callers(scanned):
+    repo, evidence = scanned
+    data = find_blast_radius(evidence, repo, "./pricing.py", "total")["symbol_callers"]
+    assert data["available"] is True and data["total_found"] == 2

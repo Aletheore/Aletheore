@@ -536,7 +536,7 @@ def find_blast_radius(
         result["symbol"] = symbol
         result["confirmed_callers"] = confirmed_callers
         result["same_file_caller"] = same_file_caller
-        result["symbol_callers"] = _symbol_callers(evidence, target, symbol)
+        result["symbol_callers"] = _symbol_callers(evidence, module["path"], symbol)
 
     blast_radius_modules = {target, *direct_dependents, *all_transitive}
     violations = evidence.get("architecture", {}).get("layer_violations", {}).get("violations") or []
