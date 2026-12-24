@@ -6901,3 +6901,13 @@ nested arguments across all 13 supported languages and an end-to-end mapped
 Python route. The webhook/route-auth suite passed (**30 tests**), the evidence
 integration test passed (**1 test**), Ruff passed, and `git diff --check`
 passed.
+
+### Validate cookie prefix and SameSite attributes in DAST (2026-12-25)
+
+The dynamic response check now validates `__Host-` cookie requirements
+(`Secure`, `Path=/`, and no `Domain`), the `__Secure-` secure requirement,
+and accepted `SameSite` values. Existing missing-flag findings carry CWE tags
+only for attributes the response actually violates. Regression controls cover
+valid prefixed cookies, missing `Secure`, invalid `SameSite`, and invalid
+`__Host-` path/domain combinations. The full DAST module passed (**134
+tests**), Ruff passed, and `git diff --check` passed.

@@ -953,11 +953,41 @@ def _inspect(endpoint: dict, base_url: str, timeout: float, request_headers: dic
     if is_html and not _has_frame_protection(headers):
         findings.append(_finding("missing-frame-protection", "minor", "HTML response has no X-Frame-Options or CSP frame-ancestors directive.", endpoint, "both frame protections absent"))
     for cookie in headers.get_all("Set-Cookie", []) or []:
-        cookie_name = cookie.split("=", 1)[0].strip() or "(unnamed)"
-        attrs = {part.strip().split("=", 1)[0].lower() for part in cookie.split(";")[1:]}
+        parts = [part.strip() for part in cookie.split(";")]
+        cookie_name = parts[0].split("=", 1)[0].strip() or "(unnamed)"
+        attrs = {}
+        for part in parts[1:]:
+            name, separator, value = part.partition("=")
+            attrs[name.strip().casefold()] = value.strip().strip('"') if separator else None
         missing = [name for name in ("secure", "httponly", "samesite") if name not in attrs]
-        if missing:
-            findings.append(_finding("cookie-flags", "minor", f"Cookie {cookie_name!r} is missing recommended flags: {', '.join(missing)}.", endpoint, f"missing {', '.join(missing)}"))
+        attribute_issues = []
+        same_site = attrs.get("samesite")
+        if "samesite" in attrs and (
+            not isinstance(same_site, str) or same_site.casefold() not in {"lax", "strict", "none"}
+        ):
+            attribute_issues.append("SameSite must be Lax, Strict, or None")
+        if cookie_name.startswith("__Host-"):
+            if attrs.get("path") != "/":
+                attribute_issues.append("__Host- cookies require Path=/")
+            if "domain" in attrs:
+                attribute_issues.append("__Host- cookies must not set Domain")
+        if missing or attribute_issues:
+            details = [*(f"missing {name}" for name in missing), *attribute_issues]
+            finding = _finding(
+                "cookie-flags", "minor",
+                f"Cookie {cookie_name!r} violates recommended security attributes: {', '.join(details)}.",
+                endpoint, ", ".join(details),
+            )
+            cookie_cwes = []
+            if "secure" in missing:
+                cookie_cwes.append("CWE-614")
+            if "httponly" in missing:
+                cookie_cwes.append("CWE-1004")
+            if "samesite" in missing or "SameSite must be Lax, Strict, or None" in attribute_issues:
+                cookie_cwes.append("CWE-1275")
+            if cookie_cwes:
+                finding["cwe"] = cookie_cwes
+            findings.append(finding)
 
     cors_findings, cors_requests, cors_preflight_truncated, cors_actual_truncated = _inspect_cors(
         endpoint, request_url, timeout, request_headers, "GET"

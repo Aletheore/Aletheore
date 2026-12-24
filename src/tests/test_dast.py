@@ -111,6 +111,18 @@ class _PolicyOpener(_FakeOpener):
         return response
 
 
+class _CookieOpener(_FakeOpener):
+    def __init__(self, cookies):
+        super().__init__(cors_origin="https://other.example")
+        self.cookies = cookies
+
+    def open(self, request, timeout):
+        response = super().open(request, timeout)
+        for cookie in self.cookies:
+            response.headers.add_header("Set-Cookie", cookie)
+        return response
+
+
 class _CrawlOpener(_FakeOpener):
     root_html = (
         '<a href="/app/same?x=1">same</a>'
@@ -237,6 +249,35 @@ def test_dast_flags_unsafe_script_csp_but_accepts_nonce_policy(monkeypatch):
     multiple_policies = run_dast(endpoint, "http://example.test")
     assert not any(finding["rule_id"] == "weak-script-csp" for finding in multiple_policies["findings"])
 
+
+def test_dast_checks_host_and_secure_cookie_prefix_constraints(monkeypatch):
+    import aletheore.dast as dast
+
+    valid_cookies = [
+        "__Host-session=abc; Secure; HttpOnly; SameSite=Lax; Path=/",
+        "__Secure-session=abc; Secure; HttpOnly; SameSite=None; Path=/app",
+    ]
+    monkeypatch.setattr(dast, "_NO_REDIRECT_OPENER", _CookieOpener(valid_cookies))
+    valid = run_dast([{"method": "GET", "path": "/api"}], "http://example.test")
+    assert not any(finding["rule_id"] == "cookie-flags" for finding in valid["findings"])
+
+    invalid_cookies = [
+        "__Host-bad=abc; Secure; HttpOnly; SameSite=Lax; Path=/app; Domain=example.test",
+        "__Secure-bad=abc; HttpOnly; SameSite=Strict; Path=/",
+        "session=abc; Secure; HttpOnly; SameSite=Default",
+    ]
+    monkeypatch.setattr(dast, "_NO_REDIRECT_OPENER", _CookieOpener(invalid_cookies))
+    invalid = run_dast([{"method": "GET", "path": "/api"}], "http://example.test")
+    findings = [finding for finding in invalid["findings"] if finding["rule_id"] == "cookie-flags"]
+
+    assert len(findings) == 3
+    assert any("__Host- cookies must not set Domain" in item["evidence"] for item in findings)
+    assert any("__Host- cookies require Path=/" in item["evidence"] for item in findings)
+    assert any("missing secure" in item["evidence"] for item in findings)
+    assert any("SameSite must be Lax, Strict, or None" in item["evidence"] for item in findings)
+    assert next(item for item in findings if "missing secure" in item["evidence"])["cwe"] == ["CWE-614"]
+    assert next(item for item in findings if "SameSite must" in item["evidence"])["cwe"] == ["CWE-1275"]
+    assert "cwe" not in next(item for item in findings if "must not set Domain" in item["evidence"])
 
 @pytest.mark.parametrize(
     "policies,missing",
