@@ -6561,4 +6561,6 @@ configuration values rather than header/log sinks; ten are test-context rows;
 one is a duplicate finding at the same source line. Per-row evidence is in
 [`ruby-header-log-injection-2026-12-24.csv`](../benchmarks/deterministic-sast-corpora/reviews/ruby-header-log-injection-2026-12-24.csv).
 This reused, previously scanned cohort is a post-change review, not a blind
-held-out precision estimate.
+held-out precision estimate. The Ruby rule's finding text and remediation now
+explicitly cover SSE field encoding as well as header/log CRLF handling; the
+complete deterministic marked-line gate still passes.
