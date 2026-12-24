@@ -8991,7 +8991,7 @@ def test_swift_graph_taint_keeps_last_path_component_control_quiet(tmp_path):
     repo = _swift_repo(
         tmp_path,
         'struct Controller { func handler(fileName: String) { Storage.read(name: fileName) } }\n',
-        'struct Storage { static func read(name: String) { let safe = URL(fileURLWithPath: name).lastPathComponent; '
+        'import Foundation\nstruct Storage { static func read(name: String) { let safe = URL(fileURLWithPath: name).lastPathComponent; '
         'FileManager.default.contents(atPath: safe) } }\n',
     )
 
@@ -9026,7 +9026,7 @@ def test_swift_graph_taint_keeps_cross_file_path_sanitizer_return_quiet(tmp_path
     repo = _swift_repo(
         tmp_path,
         'struct Controller { func handler(fileName: String) { Storage.read(name: Storage.safe(name: fileName)) } }\n',
-        'struct Storage { static func safe(name: String) -> String { '
+        'import Foundation\nstruct Storage { static func safe(name: String) -> String { '
         'return URL(fileURLWithPath: name).lastPathComponent }; '
         'static func read(name: String) { FileManager.default.contents(atPath: name) } }\n',
     )
@@ -9045,7 +9045,7 @@ def test_swift_graph_taint_keeps_mixed_cross_file_path_sanitizer_return_tainted(
         tmp_path,
         'struct Controller { func handler(fileName: String) { Storage.read(name: Storage.safe(name: fileName, '
         'trusted: true)) } }\n',
-        'struct Storage { static func safe(name: String, trusted: Bool) -> String { '
+        'import Foundation\nstruct Storage { static func safe(name: String, trusted: Bool) -> String { '
         'if trusted { return URL(fileURLWithPath: name).lastPathComponent }; return name }; '
         'static func read(name: String) { FileManager.default.contents(atPath: name) } }\n',
     )

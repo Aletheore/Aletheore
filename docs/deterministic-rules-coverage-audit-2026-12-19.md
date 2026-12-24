@@ -7081,8 +7081,9 @@ controls remain quiet. The full graph-taint and orchestrator suites passed
 ### Trust Swift `lastPathComponent` by expression provenance (2026-12-25)
 
 The Swift graph previously cleared path taint for any expression ending in
-`.lastPathComponent`. It now requires a `URL(fileURLWithPath:)` expression.
-A custom `FakePath.lastPathComponent` property retains the path-traversal
-finding; Foundation URL controls, including a cross-file sanitizer return,
-remain quiet. The full graph-taint and orchestrator suites passed
-(**970 tests**), Ruff passed, and `git diff --check` passed.
+`.lastPathComponent`. It now requires a `URL(fileURLWithPath:)` expression
+and either an explicit `Foundation.URL` reference or a `Foundation` import
+for unqualified `URL`. A custom `FakePath.lastPathComponent` property retains
+the path-traversal finding; Foundation URL controls, including a cross-file
+sanitizer return, remain quiet. The full graph-taint and orchestrator suites
+passed (**970 tests**), Ruff passed, and `git diff --check` passed.

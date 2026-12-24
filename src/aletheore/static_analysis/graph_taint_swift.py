@@ -702,7 +702,15 @@ def _swift_is_path_sanitizer(node, source: bytes) -> bool:
     if not expression.endswith(".lastPathComponent"):
         return False
     receiver = expression[:-len(".lastPathComponent")]
-    return bool(re.search(r"(?:Foundation\.)?URL\(fileURLWithPath:", receiver))
+    if not re.search(r"(?:Foundation\.)?URL\(fileURLWithPath:", receiver):
+        return False
+    if receiver.startswith("Foundation.URL("):
+        return True
+    text = source.decode("utf-8", errors="replace")
+    return bool(
+        re.search(r"(?m)^\s*import\s+Foundation\s*$", text)
+        and not re.search(r"\b(?:class|struct|enum)\s+URL\b", text)
+    )
 
 
 def _swift_models() -> dict[str, ClassModel]:
