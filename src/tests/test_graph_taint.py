@@ -4365,6 +4365,34 @@ def test_python_graph_keeps_linear_regex_out_of_cross_file_redos(tmp_path):
     assert skipped == []
 
 
+@pytest.mark.parametrize(
+    ("pattern", "expected"),
+    [
+        ("(a+)+$", True),
+        ("(a|aa)+$", True),
+        ("(a{2,})+$", True),
+        ("(a{1,5})+$", False),
+        ("(a{2})+$", False),
+        ("^[a-z]+$", False),
+    ],
+)
+def test_redos_pattern_classifier_distinguishes_unbounded_from_bounded_quantifiers(pattern, expected):
+    assert graph_taint._redos_pattern_is_dangerous(pattern) is expected
+
+
+def test_python_graph_keeps_bounded_regex_repetition_out_of_cross_file_redos(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'from db import check\ndef handler(request):\n    return check(request.args.get("value"))\n',
+        'import re\ndef check(value):\n    return re.search(r"(a{1,5})+$", value)\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert not any(finding["cwe"] == ["CWE-1333"] for finding in findings)
+    assert skipped == []
+
+
 def test_python_graph_maps_redos_flow_into_cli_dataflow(tmp_path):
     repo = _repo(
         tmp_path,

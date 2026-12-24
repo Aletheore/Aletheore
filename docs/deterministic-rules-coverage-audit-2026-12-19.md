@@ -6355,4 +6355,9 @@ quantifiers and overlapping alternatives are reported as LOW-confidence INFO
 hints; a linear pattern stays quiet. CLI dataflow uses
 `request-input-to-redos`. Regressions cover a direct positive, a precompiled
 pattern, a safe linear control, and CLI mapping. The full graph suite passes
-**823 tests**; Ruff and `git diff --check` pass.
+**830 tests**; Ruff and `git diff --check` pass.
+
+The shared regex shape classifier now treats only unbounded `{n,}` quantifiers
+as nested repetition. Bounded `{n}` and `{n,m}` groups do not trigger the
+ReDoS hint by themselves. Regression cases cover bounded, unbounded, nested,
+and overlapping patterns, plus an end-to-end safe bounded Python flow.

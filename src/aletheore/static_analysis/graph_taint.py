@@ -935,7 +935,7 @@ def _redos_pattern_is_dangerous(pattern: str) -> bool:
         if not suffix or suffix[0] not in "+*{":
             continue
         inner = pattern[start + 1:end]
-        if re.search(r"(?<!\\)[+*]|(?<!\\)\{\d", inner):
+        if re.search(r"(?<!\\)[+*]|(?<!\\)\{\d+,\}", inner):
             return True
         alternatives: list[str] = []
         alternative_start = 0
