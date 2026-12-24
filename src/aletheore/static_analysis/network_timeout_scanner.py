@@ -137,9 +137,22 @@ def _descendants(node: Node):
         stack.extend(reversed(current.named_children))
 
 
-def _js_options_are_bounded(source: bytes, arguments: Node, method: str) -> bool:
+def _js_options_are_bounded(source: bytes, arguments: Node, method: str, callee: str = "") -> bool:
     values = arguments.named_children
-    option = values[1] if len(values) > 1 else None
+    if method in {"fetch", "subprocess"}:
+        option_index = 1
+    elif method == "axios":
+        axios_method = callee.rsplit(".", 1)[-1]
+        if axios_method == "request":
+            option_index = 0
+        elif axios_method in {"post", "put", "patch"}:
+            option_index = 2
+        else:
+            # axios.get/delete(url, config), plus head/options(url, config).
+            option_index = 1
+    else:
+        return False
+    option = values[option_index] if len(values) > option_index else None
     if option is None or option.type != "object":
         return False
     for item in option.named_children:
@@ -183,7 +196,7 @@ def _javascript_findings(source: bytes, relative: str, language: str) -> tuple[l
             method = "axios"
         else:
             continue
-        if not _js_options_are_bounded(source, args, method):
+        if not _js_options_are_bounded(source, args, method, name):
             found.append(_finding(relative, node.start_point.row + 1, language, subprocess=subprocess))
     return found, None
 
