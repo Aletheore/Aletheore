@@ -5524,6 +5524,9 @@ def test_php_graph_taint_tracks_mysqli_sql_argument_and_multi_query_sink(tmp_pat
         'class Db { public static function run($value) {\n'
         'mysqli_query($conn, "SELECT * FROM items WHERE id=" . $value);\n'
         'mysqli_multi_query($conn, "SELECT * FROM items WHERE id=" . $value);\n'
+        'mysqli_real_query($conn, "SELECT * FROM items WHERE id=" . $value);\n'
+        'pg_query($conn, "SELECT * FROM items WHERE id=" . $value);\n'
+        'pg_query("SELECT * FROM items WHERE id=" . $value);\n'
         'mysqli_query($conn, "SELECT * FROM items");\n'
         '} }\n',
     )
@@ -5535,7 +5538,7 @@ def test_php_graph_taint_tracks_mysqli_sql_argument_and_multi_query_sink(tmp_pat
 
     assert skipped == []
     sql_findings = [item for item in findings if item["rule_id"] == "php-graph-cross-file-sql-injection"]
-    assert len(sql_findings) == 2
+    assert len(sql_findings) == 5
     assert all(item["path"] == "Db.php" for item in sql_findings)
 
 

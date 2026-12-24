@@ -37,7 +37,10 @@ _PHP_CALLS = {
     "function_call_expression", "member_call_expression", "nullsafe_member_call_expression", "scoped_call_expression",
     "object_creation_expression",
 }
-_PHP_SQL_SINKS = {"query", "exec", "prepare", "mysqli_query", "mysqli_multi_query", "pg_query", "sqlite_query", "select"}
+_PHP_SQL_SINKS = {
+    "query", "exec", "prepare", "mysqli_query", "mysqli_multi_query", "mysqli_real_query",
+    "pg_query", "sqlite_query", "select",
+}
 _PHP_HTTP_SINKS = {"file_get_contents", "fopen", "readfile", "curl_init"}
 
 
@@ -320,7 +323,9 @@ def _php_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
     if name not in _PHP_SQL_SINKS:
         return False
     args = _php_arguments(call)
-    query_index = 1 if name in {"mysqli_query", "mysqli_multi_query"} else 0
+    query_index = 1 if name in {"mysqli_query", "mysqli_multi_query", "mysqli_real_query"} else 0
+    if name == "pg_query" and len(args) > 1:
+        query_index = 1
     if len(args) <= query_index:
         return False
     query = args[query_index]

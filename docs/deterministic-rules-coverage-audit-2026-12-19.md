@@ -2068,9 +2068,12 @@ calls stay quiet.
 The native PHP graph pass also had an argument-position gap: `mysqli_query`
 places SQL in argument 2, while the adapter checked argument 1, and
 `mysqli_multi_query` was absent from its sink list despite being present in
-Semgrep. The adapter now checks the SQL argument for both functions. A
-cross-file route fixture proves both dynamic sinks fire and a static query
-stays quiet; the graph-taint module passed 740 tests after the change.
+Semgrep. The adapter now checks the SQL argument for these MySQLi calls,
+including `mysqli_real_query`, and handles `pg_query` with either one or two
+arguments. The Semgrep rule now includes `mysqli_real_query` as well. A
+cross-file route fixture proves five dynamic calls are found and a static query
+stays quiet; the graph-taint module passed 740 tests and the marked-line
+Semgrep fixture passed after the changes.
 
 The current integrated `check_semgrep` wrapper was then run against that
 checkout with the pinned Semgrep environment. It returned `checked=True` with

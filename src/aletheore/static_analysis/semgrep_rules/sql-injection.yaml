@@ -564,6 +564,7 @@ rules:
           - pattern: $DB->exec($SQL)
           - pattern: mysqli_query($DB, $SQL)
           - pattern: mysqli_multi_query($DB, $SQL)
+          - pattern: mysqli_real_query($DB, $SQL)
           - pattern: $PDO->query($SQL)
   - id: sql-injection-c-hint
     languages: [c]
