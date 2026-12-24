@@ -103,7 +103,8 @@ def _java_parameters(node, source: bytes) -> tuple[str, ...]:
     return tuple(result)
 
 
-def _java_functions(repo_path: Path):
+def _java_functions_and_classes(repo_path: Path):
+    """Index Java functions plus a class index used to resolve client types."""
     indexed: dict[tuple[str, str], list[_Function]] = {}
     class_index: dict[str, list[dict[str, object]]] = {}
     skipped: list[dict] = []
@@ -170,6 +171,12 @@ def _java_functions(repo_path: Path):
             )
             indexed.setdefault(fn.key, []).append(fn)
     return indexed, skipped, class_index
+
+
+def _java_functions(repo_path: Path):
+    """(functions, skipped) in the shape every language loader shares."""
+    indexed, skipped, _class_index = _java_functions_and_classes(repo_path)
+    return indexed, skipped
 
 
 def _java_is_source(node, source: bytes) -> bool:
@@ -1711,7 +1718,7 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
     edges = trusted_call_edges(call_graph)
     if len(edges) > _MAX_CALL_EDGES:
         return [], [{"reason": f"Java graph-taint pass exceeded its {_MAX_CALL_EDGES}-edge limit"}]
-    functions, skipped, class_index = _java_functions(repo_path)
+    functions, skipped, class_index = _java_functions_and_classes(repo_path)
     unique = {key: values[0] for key, values in functions.items() if len(values) == 1}
     outgoing: dict[tuple[str, str], list[CallEdge]] = {}
     for edge in edges:
