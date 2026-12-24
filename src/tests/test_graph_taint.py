@@ -5164,6 +5164,43 @@ def test_go_graph_taint_tracks_standard_http_body_read_into_cross_file_sql(tmp_p
     assert safe_skipped == []
 
 
+@pytest.mark.parametrize("decode_statement", [
+    'json.NewDecoder(r.Body).Decode(&filter)',
+    'body, _ := io.ReadAll(r.Body); json.Unmarshal(body, &filter)',
+])
+def test_go_graph_taint_tracks_json_decoder_output_from_http_body(tmp_path, decode_statement):
+    imports = 'import ("encoding/json"; "net/http"; "example.test/app/db")\n'
+    if "io.ReadAll" in decode_statement:
+        imports = 'import ("encoding/json"; "io"; "net/http"; "example.test/app/db")\n'
+    repo = _go_repo(
+        tmp_path, imports + 'func Handler(w http.ResponseWriter, r *http.Request) { '
+        f'var filter map[string]interface{{}}; {decode_statement}; db.Run(filter["id"].(string)) }}\n',
+        'func Run(value string) { conn.Query("SELECT * FROM items WHERE id=" + value) }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/query", "framework": "net_http"}],
+    )
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "go-graph-cross-file-sql-injection"]
+    assert finding["path"] == "db/db.go"
+
+    (tmp_path / "safe").mkdir()
+    safe_repo = _go_repo(
+        tmp_path / "safe", imports + 'func Handler(w http.ResponseWriter, r *http.Request) { '
+        f'var filter map[string]interface{{}}; {decode_statement}; db.Run(filter["id"].(string)) }}\n',
+        'func Run(value string) { conn.Query("SELECT * FROM items WHERE id=?", value) }\n',
+    )
+    safe_findings, safe_skipped = find_go_graph_sql_candidates(
+        safe_repo, build_call_graph(safe_repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/query", "framework": "net_http"}],
+    )
+    assert not [item for item in safe_findings if item["cwe"] == ["CWE-89"]]
+    assert safe_skipped == []
+
+
 
 
 

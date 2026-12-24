@@ -6293,6 +6293,7 @@ Added `http.Request.Body` to the shared Go request-source model, including the
 `net_http` framework model. A regression follows `io.ReadAll(r.Body)` through
 `string(body)` and a cross-file query builder to a dynamic SQL sink; a
 parameterized query using that same body remains quiet. The full graph suite
-passes **795 tests**, and Ruff plus `git diff --check` pass. This covers the
-standard body-read path; decoding JSON into a destination through
-`json.Decoder.Decode` or `json.Unmarshal` is not yet modeled by this change.
+passes **797 tests**, and Ruff plus `git diff --check` pass. The flow model also
+propagates body taint through standard `json.Decoder.Decode(&target)` and
+`json.Unmarshal(body, &target)` calls. Regressions confirm both decoded values
+reach cross-file dynamic SQL and remain quiet when the SQL uses a bound value.

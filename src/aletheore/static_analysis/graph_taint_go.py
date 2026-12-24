@@ -244,9 +244,41 @@ def _go_compound(assignment, source: bytes) -> bool:
 
 def _go_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None, fx=None) -> set[str]:
     names = set(seeds)
-    for assignment in fx_steps(function, fx):
-        if before_byte is not None and assignment.start_byte >= before_byte:
+    events = [(assignment.start_byte, "assignment", assignment) for assignment in fx_steps(function, fx)]
+    events.extend(
+        (call.start_byte, "decode", call)
+        for call in function.calls
+        if _go_call_name(call, function.source) in {"Decode", "Unmarshal"}
+    )
+    for position, kind, item in sorted(events, key=lambda event: event[0]):
+        if before_byte is not None and position >= before_byte:
             break
+        if kind == "decode":
+            call_name = _go_call_name(item, function.source)
+            args = _go_arguments(item)
+            if call_name == "Decode":
+                source_flows = (
+                    "NewDecoder(" in _text(function.source, item)
+                    and _go_is_source(item, function.source)
+                )
+                target = args[0] if args else None
+            else:
+                source_flows = (
+                    "encoding/json" in function.source.decode("utf-8", errors="replace")
+                    and bool(args)
+                    and _go_flows(fx, args[0], function.source, names)
+                )
+                target = args[1] if len(args) > 1 else None
+            if not source_flows or target is None:
+                continue
+            target_name = next(
+                (_text(function.source, node) for node in _walk(target) if node.type == "identifier"),
+                None,
+            )
+            if target_name and target_name != "_":
+                names.add(target_name)
+            continue
+        assignment = item
         if fx_event(assignment, names, fx):
             continue
         left = assignment.child_by_field_name("left")
