@@ -2,31 +2,12 @@
 // and removeChild errors when counters or the pinned scene unmount during client-side navigation.
 // Run against `npm run dev` (dev mode prints the warnings) with the server on :3100.
 import puppeteer from "puppeteer-core";
-import { existsSync, realpathSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { realpathSync } from "node:fs";
+import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { chromeCandidates, findChromeExecutable } from "./chrome-lookup.mjs";
 
-export function chromeCandidates(env = process.env, platform = process.platform) {
-  const fromEnv = [env.CHROME, env.CHROME_BIN, env.CHROME_PATH].filter((v) => typeof v === "string" && v.trim() !== "");
-  const defaults = platform === "darwin"
-    ? ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium"]
-    : platform === "win32"
-      ? [
-          join(env.PROGRAMFILES ?? "C:/Program Files", "Google/Chrome/Application/chrome.exe"),
-          join(env["PROGRAMFILES(X86)"] ?? "C:/Program Files (x86)", "Google/Chrome/Application/chrome.exe"),
-          ...(env.LOCALAPPDATA ? [join(env.LOCALAPPDATA, "Google/Chrome/Application/chrome.exe")] : []),
-        ]
-      : ["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser"];
-  return [...fromEnv, ...defaults];
-}
-
-export function findChromeExecutable({ env = process.env, platform = process.platform, pathExists = existsSync } = {}) {
-  const match = chromeCandidates(env, platform).find((candidate) => pathExists(candidate));
-  if (!match) {
-    throw new Error("Could not find Chrome or Chromium; set CHROME, CHROME_BIN, or CHROME_PATH.");
-  }
-  return match;
-}
+export { chromeCandidates, findChromeExecutable };
 
 export async function main() {
   const executablePath = findChromeExecutable();
