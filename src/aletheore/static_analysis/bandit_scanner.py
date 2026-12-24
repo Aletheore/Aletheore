@@ -314,5 +314,17 @@ def check_bandit(repo_path: Path, timeout: int = DEFAULT_BANDIT_TIMEOUT_SECONDS)
                     "subprocess is imported; this does not establish that an untrusted value reaches a command"
                 ),
             )
+        elif test_id == "B604":
+            # Bandit reports any non-subprocess callable with a shell keyword,
+            # including ordinary helpers whose parameter is named ``shell``.
+            # The warning does not prove that the callable starts a process.
+            finding.update(
+                category="security",
+                confidence="LOW",
+                hint=True,
+                confidence_basis=(
+                    "a callable receives a shell-named argument; process execution and untrusted command data are unproven"
+                ),
+            )
         findings.append(finding)
     return {"checked": True, "reason": None, "findings": filter_findings(findings, repo_path)}

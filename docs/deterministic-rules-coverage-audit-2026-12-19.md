@@ -6757,6 +6757,21 @@ JSR or direct HTTP(S) imports in config aliases or resolved lock entries set
 supported OSV package ecosystem. The full vulnerability suite passed (**138
 tests**), Ruff passed, and `git diff --check` passed.
 
+### Keep unverified shell-keyword warnings as hints (2026-12-25)
+
+Bandit `B604` flags calls to arbitrary non-subprocess functions when a
+keyword argument is named `shell`. That syntax alone does not prove that the
+callee starts a process or that command data is untrusted. The scanner now
+retains these records as LOW-confidence security hints. A live replay against
+the pinned Typer revision produced 10 B604 findings, all at calls to its
+`get_completion_script` helper, which selects a completion template and does
+not launch a process. All 10 were reviewed as contextual; the per-hit
+revisions, locations, dispositions, and notes are recorded in
+[`bandit-b604-2026-12-22.csv`](../benchmarks/deterministic-sast-corpora/reviews/bandit-b604-2026-12-22.csv).
+This small population does not meet the 50-hit promotion review gate. The
+Bandit scanner suite passed (**19 tests**), Ruff passed, and
+`git diff --check` passed.
+
 ### Merge duplicate same-engine graph findings at one sink (2026-12-25)
 
 The cross-engine deduplicator merged corroborating Semgrep and graph results,
