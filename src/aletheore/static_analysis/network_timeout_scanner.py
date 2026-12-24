@@ -76,6 +76,7 @@ def _python_findings(source: str, relative: str) -> tuple[list[dict], str | None
     direct_requests: set[str] = set()
     direct_urlopen: set[str] = set()
     direct_subprocess: set[str] = set()
+    direct_sessions: set[str] = set()
     for item in tree.body:
         if isinstance(item, ast.Import):
             for alias in item.names:
@@ -89,6 +90,7 @@ def _python_findings(source: str, relative: str) -> tuple[list[dict], str | None
         elif isinstance(item, ast.ImportFrom):
             if item.module == "requests":
                 direct_requests.update(a.asname or a.name for a in item.names if a.name in {"get", "post", "put", "patch", "delete"})
+                direct_sessions.update(a.asname or a.name for a in item.names if a.name == "Session")
             elif item.module == "urllib.request":
                 direct_urlopen.update(a.asname or a.name for a in item.names if a.name == "urlopen")
             elif item.module == "subprocess":
@@ -97,14 +99,48 @@ def _python_findings(source: str, relative: str) -> tuple[list[dict], str | None
                     if a.name in {"run", "check_output"}
                 )
 
+    session_names: set[str] = set()
+    other_assigned_names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)):
+            value = node.value
+            constructor = value.func if isinstance(value, ast.Call) else None
+            is_session = isinstance(constructor, ast.Name) and constructor.id in direct_sessions
+            is_session = is_session or (
+                isinstance(constructor, ast.Attribute)
+                and constructor.attr == "Session"
+                and isinstance(constructor.value, ast.Name)
+                and constructor.value.id in request_modules
+            )
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            names = {target.id for target in targets if isinstance(target, ast.Name)}
+            if is_session:
+                session_names.update(names)
+            else:
+                other_assigned_names.update(names)
+    # An alias that is rebound anywhere in the file is not safe to treat as a
+    # requests Session at every call site without path-sensitive assignment data.
+    session_names.difference_update(other_assigned_names)
+
     found = []
-    methods = {"get", "post", "put", "patch", "delete"}
+    methods = {"get", "post", "put", "patch", "delete", "head", "options", "request"}
     for node in (item for item in ast.walk(tree) if isinstance(item, ast.Call)):
         fn = node.func
         supported = False
         is_subprocess = False
         if isinstance(fn, ast.Attribute) and fn.attr in methods:
             supported = isinstance(fn.value, ast.Name) and fn.value.id in request_modules
+            supported = supported or isinstance(fn.value, ast.Name) and fn.value.id in session_names
+            if isinstance(fn.value, ast.Call):
+                constructor = fn.value.func
+                supported = supported or (
+                    isinstance(constructor, ast.Name) and constructor.id in direct_sessions
+                ) or (
+                    isinstance(constructor, ast.Attribute)
+                    and constructor.attr == "Session"
+                    and isinstance(constructor.value, ast.Name)
+                    and constructor.value.id in request_modules
+                )
         elif isinstance(fn, ast.Attribute) and fn.attr == "urlopen":
             owner = fn.value
             supported = isinstance(owner, ast.Attribute) and owner.attr == "request" and isinstance(owner.value, ast.Name) and owner.value.id == "urllib"

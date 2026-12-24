@@ -62,6 +62,32 @@ def test_python_import_aliases_and_direct_import_timeout_control(tmp_path):
     ]
 
 
+def test_python_requests_session_methods_are_checked_without_flagging_other_objects(tmp_path):
+    source = tmp_path / "client.py"
+    source.write_text(
+        """import requests as http
+from requests import Session as ClientSession
+session = http.Session()
+session.get(url)
+session.post(url, timeout=3)
+ClientSession().request('GET', url)
+ordinary = object()
+ordinary.get(url)
+reassigned = http.Session()
+reassigned = object()
+reassigned.get(url)
+""",
+        encoding="utf-8",
+    )
+
+    result = check_network_timeouts(tmp_path)
+
+    assert [(item["line"], item["rule_id"]) for item in result["findings"]] == [
+        (4, "python-http-no-timeout"),
+        (6, "python-http-no-timeout"),
+    ]
+
+
 def test_go_import_alias_is_resolved_and_client_methods_are_quiet(tmp_path):
     source = tmp_path / "client.go"
     source.write_text(
