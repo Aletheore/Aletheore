@@ -721,6 +721,8 @@ def annotate_route_reachable_findings(
                         if finding.get("rule_id") in {
                             "python-graph-cross-file-redos",
                             "javascript-graph-cross-file-redos",
+                            "java-graph-cross-file-redos",
+                            "java-graph-route-redos",
                         }
                         else "request-input-to-ldap-injection"
                         if finding.get("rule_id") == "python-graph-cross-file-ldap-injection"

@@ -3977,6 +3977,67 @@ def test_java_graph_taint_follows_route_parameter_to_cross_file_shell_command(tm
     assert finding["path"] == "Db.java" and finding["line"] == 1
 
 
+def test_java_graph_tracks_route_input_into_cross_file_redos_and_cli_flow(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        "class Controller { boolean handler(String value) { return Checker.check(value); } }\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "Checker.java").write_text(
+        'class Checker { static boolean check(String value) { return java.util.regex.Pattern.matches("(a+)+$", value); } }\n',
+        encoding="utf-8",
+    )
+    route = [{"file": "Controller.java", "handler": "Controller.handler", "path": "/check/{value}"}]
+    modules, _module_graph, _warnings = build_module_graph(tmp_path)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(evidence, modules, route, tmp_path, build_call_graph(tmp_path, ["java"]))
+
+    finding, = [item for item in evidence["findings"] if item["cwe"] == ["CWE-1333"]]
+    assert finding["rule_id"] == "java-graph-cross-file-redos"
+    assert finding["path"] == "Checker.java"
+    path, = [item for item in evidence["dataflow_paths"] if item["rule_id"] == finding["rule_id"]]
+    assert path["category"] == "request-input-to-redos"
+
+
+def test_java_graph_keeps_linear_regex_out_of_cross_file_redos(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        "class Controller { boolean handler(String value) { return Checker.check(value); } }\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "Checker.java").write_text(
+        'class Checker { static boolean check(String value) { return java.util.regex.Pattern.matches("^[a-z]+$", value); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/check/{value}"}],
+    )
+
+    assert not any(finding["cwe"] == ["CWE-1333"] for finding in findings)
+    assert skipped == []
+
+
+def test_java_graph_tracks_precompiled_regex_variable_in_cross_file_redos(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        "class Controller { boolean handler(String value) { return Checker.check(value); } }\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "Checker.java").write_text(
+        'class Checker { static boolean check(String value) { java.util.regex.Pattern pattern = java.util.regex.Pattern.compile("((a|b)+)+$"); return pattern.matcher(value).matches(); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/check/{value}"}],
+    )
+
+    finding, = [item for item in findings if item["cwe"] == ["CWE-1333"]]
+    assert finding["rule_id"] == "java-graph-cross-file-redos"
+    assert skipped == []
+
+
 def test_java_graph_taint_keeps_direct_process_arguments_quiet(tmp_path):
     (tmp_path / "Controller.java").write_text(
         'class Controller { void handler(String command) { Db.run(command); } }\n', encoding="utf-8"

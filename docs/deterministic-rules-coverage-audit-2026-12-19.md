@@ -6345,3 +6345,14 @@ complexity analysis or prove worst-case runtime behavior.
 Direct and constructed regex positives, a safe linear control, and CLI flow
 mapping pass in the graph suite: **820 tests**. Ruff and `git diff --check`
 pass.
+
+### Native Java cross-file ReDoS flow (2026-12-24)
+
+The native Java graph pass follows route parameters through resolved helper
+calls into `Pattern.matches` and `Pattern.compile(...).matcher(...).matches()`
+when the regex is a literal or a locally precompiled literal. Nested
+quantifiers and overlapping alternatives are reported as LOW-confidence INFO
+hints; a linear pattern stays quiet. CLI dataflow uses
+`request-input-to-redos`. Regressions cover a direct positive, a precompiled
+pattern, a safe linear control, and CLI mapping. The full graph suite passes
+**823 tests**; Ruff and `git diff --check` pass.
