@@ -39,6 +39,7 @@ columns to code. Scans and the evidence format do not change. `change_impact.py`
 `src/tests/test_column_use_dropped.py`.
 
 **Interfaces**
+
 - Consumes: `FileChange` (`diff_symbols.py`), `django_events_from_source`, `alembic_events_from_source`, `rails_events_from_source`,
   `laravel_events_from_source`, `looks_like_django_migration`, `sql_events_from_text`, `_detect_migration_directories`.
 - Produces: `DroppedColumn(table: str, column: str, renamed_to: str | None, file: str, line: int)`, a frozen dataclass, and
@@ -63,6 +64,7 @@ columns to code. Scans and the evidence format do not change. `change_impact.py`
 **Files:** create `src/aletheore/column_use/models.py`; test `src/tests/test_column_use_models.py`.
 
 **Interfaces**
+
 - Produces:
   - `SourceFile(path: str, language: str, source: bytes)` with a cached `root` that parses on first use. `language` is `python`, `ruby`, `php`,
     `erb`, `blade` or `html`.
@@ -89,6 +91,7 @@ columns to code. Scans and the evidence format do not change. `change_impact.py`
 **Files:** create `src/aletheore/column_use/link.py`; test `src/tests/test_column_use_link.py`.
 
 **Interfaces**
+
 - Consumes: `SourceFile`, `Model` from task 2.
 - Produces: `Use(table: str, column: str, file: str, line: int, text: str, link: str, certainty: str)`. `link` is `query`, `object`, `relation` or
   `name`; `certainty` is `used` or `possible`. And
@@ -121,6 +124,7 @@ columns to code. Scans and the evidence format do not change. `change_impact.py`
 (`_print_impact`); test `src/tests/test_column_use_impact.py`.
 
 **Interfaces**
+
 - Produces, in `column_use/__init__.py`:
   `dropped_column_uses(repo: Path, changes: Sequence[FileChange]) -> dict` returning
   `{"columns": [{"table", "column", "renamed_to", "file", "line", "used": [Use as dict], "possible": [first 5], "possible_total": int}], "limits": [str]}`.
@@ -143,6 +147,7 @@ columns to code. Scans and the evidence format do not change. `change_impact.py`
 `src/tests/test_column_use_query.py`, and the tool counts and size budget in `test_mcp_server.py` and `test_dashboard.py`.
 
 **Interfaces**
+
 - Produces: `column_use(repo: Path, target: str) -> dict` returning `{"table", "column", "used": [...], "possible": [...], "limits": [str]}`. It raises
   `ColumnUseError(ValueError)` for a bad target.
 - MCP tool `aletheore_column_use(column: str) -> str`, read-only, paged like the other large results.
