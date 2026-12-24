@@ -171,6 +171,102 @@ def test_check_bandit_keeps_unverified_shell_keyword_calls_as_hints(tmp_path):
     assert "process execution" in finding["confidence_basis"]
 
 
+def test_check_bandit_marks_literal_subprocess_arguments_as_hints(tmp_path):
+    (tmp_path / "app.py").write_text('import subprocess\nsubprocess.run(["git", "status"])\n')
+    payload = {
+        "results": [{
+            "filename": "./app.py",
+            "issue_severity": "HIGH",
+            "issue_text": "subprocess call - check for execution of untrusted input.",
+            "line_number": 2,
+            "test_id": "B603",
+        }]
+    }
+    mock_result = _mock_run(1, stdout=json.dumps(payload))
+
+    with patch("aletheore.static_analysis.bandit_scanner.shutil.which", return_value="/usr/bin/bandit"), \
+         patch("aletheore.static_analysis.bandit_scanner.subprocess.run", return_value=mock_result):
+        result = check_bandit(tmp_path)
+
+    finding, = result["findings"]
+    assert finding["category"] == "security"
+    assert finding["severity"] == "minor"
+    assert finding["confidence"] == "LOW"
+    assert finding["hint"] is True
+
+
+def test_check_bandit_does_not_promote_variable_subprocess_arguments_without_source_flow(tmp_path):
+    (tmp_path / "app.py").write_text('import subprocess\nsubprocess.run(["git", user_command])\n')
+    payload = {
+        "results": [{
+            "filename": "./app.py",
+            "issue_severity": "HIGH",
+            "issue_text": "subprocess call - check for execution of untrusted input.",
+            "line_number": 2,
+            "test_id": "B603",
+        }]
+    }
+    mock_result = _mock_run(1, stdout=json.dumps(payload))
+
+    with patch("aletheore.static_analysis.bandit_scanner.shutil.which", return_value="/usr/bin/bandit"), \
+         patch("aletheore.static_analysis.bandit_scanner.subprocess.run", return_value=mock_result):
+        result = check_bandit(tmp_path)
+
+    finding, = result["findings"]
+    assert finding["category"] == "security"
+    assert finding["severity"] == "minor"
+    assert finding["confidence"] == "LOW"
+    assert finding["hint"] is True
+
+
+def test_check_bandit_marks_dynamic_shell_command_medium(tmp_path):
+    (tmp_path / "app.py").write_text('import subprocess\nsubprocess.run(command, shell=True)\n')
+    payload = {
+        "results": [{
+            "filename": "./app.py",
+            "issue_severity": "HIGH",
+            "issue_text": "subprocess call with shell=True identified, security issue.",
+            "line_number": 2,
+            "test_id": "B602",
+        }]
+    }
+    mock_result = _mock_run(1, stdout=json.dumps(payload))
+
+    with patch("aletheore.static_analysis.bandit_scanner.shutil.which", return_value="/usr/bin/bandit"), \
+         patch("aletheore.static_analysis.bandit_scanner.subprocess.run", return_value=mock_result):
+        result = check_bandit(tmp_path)
+
+    finding, = result["findings"]
+    assert finding["category"] == "security"
+    assert finding["severity"] == "major"
+    assert finding["confidence"] == "MEDIUM"
+    assert finding["evidence_type"] == "dangerous_api_variable_input"
+    assert finding.get("hint") is not True
+
+
+def test_check_bandit_keeps_literal_shell_command_as_hint(tmp_path):
+    (tmp_path / "app.py").write_text('import subprocess\nsubprocess.run("echo safe", shell=True)\n')
+    payload = {
+        "results": [{
+            "filename": "./app.py",
+            "issue_severity": "HIGH",
+            "issue_text": "subprocess call with shell=True identified, security issue.",
+            "line_number": 2,
+            "test_id": "B602",
+        }]
+    }
+    mock_result = _mock_run(1, stdout=json.dumps(payload))
+
+    with patch("aletheore.static_analysis.bandit_scanner.shutil.which", return_value="/usr/bin/bandit"), \
+         patch("aletheore.static_analysis.bandit_scanner.subprocess.run", return_value=mock_result):
+        result = check_bandit(tmp_path)
+
+    finding, = result["findings"]
+    assert finding["severity"] == "minor"
+    assert finding["confidence"] == "LOW"
+    assert finding["hint"] is True
+
+
 def test_check_bandit_treats_a_fatal_exit_code_as_a_real_failure(tmp_path):
     (tmp_path / "app.py").write_text("import os\n")
     mock_result = _mock_run(3, stdout="", stderr="fatal")

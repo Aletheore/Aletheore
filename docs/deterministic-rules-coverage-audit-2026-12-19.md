@@ -6772,6 +6772,22 @@ This small population does not meet the 50-hit promotion review gate. The
 Bandit scanner suite passed (**19 tests**), Ruff passed, and
 `git diff --check` passed.
 
+### Tier Bandit subprocess warnings by command evidence (2026-12-25)
+
+Bandit `B603` marks subprocess calls without proving that command arguments
+come from an external source. These findings now remain visible as LOW-
+confidence security hints; a native request-to-sink flow can supply stronger
+evidence independently. For `B602` (`shell=True`), a matched call with a
+nonliteral command argument is MEDIUM confidence with
+`dangerous_api_variable_input` evidence, while a literal command remains a
+hint. If the call site cannot be matched to source confidently, its original
+Bandit result is preserved. On pinned Typer revision
+`6d6383fca42f7f451cc04c49b7bf828e18245a53`, a live replay returned 321 B603
+findings, all LOW-confidence hints, plus 10 B604 hints. The existing
+deterministic review of 50 B603 hits found only contextual subprocess uses.
+The Bandit suite passed (**23 tests**), Ruff passed, and `git diff --check`
+passed.
+
 ### Merge duplicate same-engine graph findings at one sink (2026-12-25)
 
 The cross-engine deduplicator merged corroborating Semgrep and graph results,
