@@ -586,6 +586,16 @@
     "defaultdict",
     "sqli",
     "isdigit",
-    "strncmp"
+    "strncmp",
+    "malloc",
+    "calloc",
+    "realloc",
+    "strcat",
+    "strncat",
+    "sprintf",
+    "snprintf",
+    "strlen",
+    "strtol",
+    "atoi"
   ]
 }
