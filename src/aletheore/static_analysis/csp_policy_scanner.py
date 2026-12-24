@@ -11,7 +11,6 @@ from aletheore.scope_filter import is_test_path
 from aletheore.scanner.graph import _iter_source_files
 from aletheore.static_analysis.native_file_cache import cached_findings
 
-_MAX_POLICY_FILE_BYTES = 1_000_000
 _HTML_SUFFIXES = {".html", ".htm"}
 _POLICY_SUFFIXES = {
     ".c", ".cc", ".cpp", ".cs", ".go", ".h", ".hpp", ".java", ".js", ".jsx",
@@ -132,8 +131,6 @@ def _analyze_policy_file(path: Path, relative: str) -> tuple[list[dict], str | N
     source = read_bytes_or_none(path)
     if source is None:
         return [], "file was unreadable"
-    if len(source) > _MAX_POLICY_FILE_BYTES:
-        return [], f"file exceeded the {_MAX_POLICY_FILE_BYTES}-byte CSP parsing limit"
     decoded = source.decode("utf-8", errors="replace")
     if suffix in _HTML_SUFFIXES:
         try:
