@@ -6603,3 +6603,34 @@ reported **no fixpoint timeout**. It retained two parser errors in unrelated
 JavaScript files (`site/src/lib/companion/service.ts` and
 `src/aletheore/skills/video-media/pr-to-video/scripts/ingest.mjs`), which are
 separately visible coverage gaps.
+
+### Model Express header getters as request sources (2026-12-24)
+
+Express documents `req.get(field)` as returning the corresponding incoming
+request header and `req.header(field)` as its alias. The Express open-redirect
+and dynamic-evaluation rules previously omitted both methods. Their request
+sources now use the shared `javascript.express_request` Semgrep model, which
+also contains the existing query, path, body, and header-property sources. The
+native JS/TS graph source model recognizes the same getter calls in Express
+flows. Marked fixtures cover both getters reaching redirect and code-evaluation
+sinks; cross-file graph tests cover both getter forms and both common request
+parameter names reaching redirect sinks. The deterministic marked-line gate
+passed (**1 test**), the full native graph-taint and shared-model suites passed
+(**955 tests**), the real-engine open-redirect suite passed (**5 tests**), and
+Ruff passed. These are regression results, not held-out precision measurements.
+See the [Express request API](https://expressjs.com/en/api/request/) for the
+documented getter behavior.
+
+### Scope caught-exception response taint away from browser bundles (2026-12-24)
+
+The full-catalog replay after the shared Express source change returned the
+same **1,909 findings** and no findings from either Express rule in this
+checkout; its remaining timeout was `javascript-exception-text-in-http-response`
+on `src/aletheore/static/map.js`. This rule targets server error details
+returned over HTTP, so static browser assets and bundled UMD libraries are now
+excluded. The marked-rule gate includes quiet controls under both paths. A
+direct Semgrep 1.190.0 replay of the materialized rule across the checkout at
+the scanner's **20-second per-rule budget** scanned **350 targets**, returned
+**0 findings**, and had **0 timeouts**. It retained eight unrelated raw
+partial-parse diagnostics; the normal production retry still reports parse
+gaps rather than treating these files as clean.

@@ -1909,16 +1909,20 @@ def test_javascript_graph_keeps_linear_regex_out_of_cross_file_redos(tmp_path):
     assert skipped == []
 
 
+@pytest.mark.parametrize("request_source", [
+    'req.query.next', 'req.get("x-next")', 'req.header("x-next")',
+    'request.get("x-next")', 'request.header("x-next")',
+])
 @pytest.mark.parametrize(
     "helper", [
         'function sendNext(url) { res.redirect(url); }\nmodule.exports = { sendNext };\n',
         'function sendNext(url) { window.location.href = url; }\nmodule.exports = { sendNext };\n',
     ],
 )
-def test_javascript_graph_follows_request_input_to_cross_file_open_redirect(tmp_path, helper):
+def test_javascript_graph_follows_request_input_to_cross_file_open_redirect(tmp_path, helper, request_source):
     repo = _js_repo(
         tmp_path, ".js",
-        'const { sendNext } = require("./db");\nfunction handler(req) { sendNext(req.query.next); }\n',
+        f'const {{ sendNext }} = require("./db");\nfunction handler({"request" if request_source.startswith("request.") else "req"}) {{ sendNext({request_source}); }}\n',
         helper,
     )
     modules, _graph, _warnings = build_module_graph(repo)

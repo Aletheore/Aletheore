@@ -197,6 +197,38 @@ models:
       - pattern-either:
           - pattern: ldap.filter.escape_filter_chars(...)
           - pattern: escape_filter_chars(...)
+  javascript.express_request:
+    source_context: request_input
+    pattern-sources:
+      - pattern-either:
+          - pattern: req.query
+          - pattern: req.query.$FIELD
+          - pattern: req.query[$FIELD]
+          - pattern: req.params
+          - pattern: req.params.$FIELD
+          - pattern: req.params[$FIELD]
+          - pattern: req.body
+          - pattern: req.body.$FIELD
+          - pattern: req.body[$FIELD]
+          - pattern: req.headers
+          - pattern: req.headers.$FIELD
+          - pattern: req.headers[$FIELD]
+          - pattern: req.get(...)
+          - pattern: req.header(...)
+          - pattern: request.query
+          - pattern: request.query.$FIELD
+          - pattern: request.query[$FIELD]
+          - pattern: request.params
+          - pattern: request.params.$FIELD
+          - pattern: request.params[$FIELD]
+          - pattern: request.body
+          - pattern: request.body.$FIELD
+          - pattern: request.body[$FIELD]
+          - pattern: request.headers
+          - pattern: request.headers.$FIELD
+          - pattern: request.headers[$FIELD]
+          - pattern: request.get(...)
+          - pattern: request.header(...)
   javascript.web_request_fields:
     source_context: request_input
     pattern-sources:
@@ -1313,7 +1345,7 @@ runtime_models:
   javascript:
     common: ['\b(?:req|request)\s*\.\s*(?:query|params|body|headers)\b', '\bctx\s*\.\s*request\s*\.\s*(?:query|body|headers)\b', '\b(?:event|evt)\s*\.\s*(?:queryStringParameters|pathParameters|body)\b', '\b(?:request|url)\s*\.\s*(?:nextUrl\s*\.\s*)?searchParams\b']
     structured-json-sources: ['^\s*(?:req|request)\s*\.\s*(?:body|query)\s*$', '^\s*ctx\s*\.\s*request\s*\.\s*(?:body|query)\s*$']
-    express: ['\breq\s*\.\s*(?:query|params|body|headers)\b']
+    express: ['\b(?:req|request)\s*\.\s*(?:query|params|body|headers)\b', '\b(?:req|request)\s*\.\s*(?:get|header)\s*\(']
     fastify: ['\brequest\s*\.\s*(?:query|params|body|headers)\b']
     hono: ['\b\w+\s*\.\s*req\s*\.\s*(?:query|param|json|header)\s*\(']
     koa: ['\bctx\s*\.\s*(?:query|params|request\s*\.\s*(?:query|body))\b']

@@ -23,3 +23,7 @@ rules:
           - pattern: $RESPONSE.end($DATA)
           - pattern: Response.json($DATA, ...)
           - pattern: new Response($DATA, ...)
+    paths:
+      exclude:
+        - "**/static/**"
+        - "**/*.umd.js"

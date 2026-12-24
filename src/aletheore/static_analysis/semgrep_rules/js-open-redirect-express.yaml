@@ -13,8 +13,8 @@
 # the redirect argument; a prefixed string built in a variable first is still
 # reported.
 #
-# Sources are req.query, req.body, req.params and req.headers. Header getters
-# (req.get(), req.header()) are not sources, same as js-eval-express-request.
+# Sources are shared with the Express dynamic-evaluation rule and the native
+# graph model, including req.get() and req.header() header values.
 #
 # Accepted sanitizers (the value is treated as checked inside the guard):
 #   - allow-list membership: if (allowList.includes(x)) { ... }, the same with
@@ -39,6 +39,7 @@ rules:
       category: security
       cwe: "CWE-601"
       confidence: HIGH
+      taint_source_models: [javascript.express_request]
       references:
         - https://expressjs.com/en/api.html#res.redirect
         - https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html
@@ -51,20 +52,6 @@ rules:
       (`allowList.includes(x)`), or accept only a relative path
       (`x.startsWith("/") && !x.startsWith("//") && !x.startsWith("/\\")`).
     mode: taint
-    pattern-sources:
-      - pattern-either:
-          - pattern: req.query
-          - pattern: req.query.$FIELD
-          - pattern: req.query[...]
-          - pattern: req.body
-          - pattern: req.body.$FIELD
-          - pattern: req.body[...]
-          - pattern: req.params
-          - pattern: req.params.$FIELD
-          - pattern: req.params[...]
-          - pattern: req.headers
-          - pattern: req.headers.$FIELD
-          - pattern: req.headers[...]
     pattern-sanitizers:
       - patterns:
           - pattern-either:

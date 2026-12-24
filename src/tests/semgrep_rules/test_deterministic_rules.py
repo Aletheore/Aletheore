@@ -1133,6 +1133,8 @@ CASES = [
     ("python-xml-external-entities-enabled", "python-xml-external-entities-enabled.py"),
     ("python-exception-text-in-http-response", "exception-response/python.py"),
     ("javascript-exception-text-in-http-response", "exception-response/javascript.js"),
+    ("javascript-exception-text-in-http-response", "exception-response/static/asset.js"),
+    ("javascript-exception-text-in-http-response", "exception-response/bundled/asset.umd.js"),
     ("javascript-exception-text-in-http-response", "exception-response/typescript.ts"),
     ("java-exception-text-in-http-response", "exception-response/java.java"),
     ("javascript-xml-external-entities-enabled", "javascript-xml-entity-expansion-enabled.js"),

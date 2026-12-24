@@ -6,6 +6,7 @@ rules:
       category: security
       cwe: "CWE-95"
       confidence: HIGH
+      taint_source_models: [javascript.express_request]
       references:
         - https://nodejs.org/api/vm.html#vmruninnewcontextcode-contextobject-options
         - https://owasp.org/www-community/attacks/Code_Injection
@@ -17,20 +18,6 @@ rules:
       server process. Parse structured input with `JSON.parse` or pass a
       function reference to `setTimeout` instead.
     mode: taint
-    pattern-sources:
-      - pattern-either:
-          - pattern: req.query
-          - pattern: req.query.$FIELD
-          - pattern: req.query[...]
-          - pattern: req.body
-          - pattern: req.body.$FIELD
-          - pattern: req.body[...]
-          - pattern: req.params
-          - pattern: req.params.$FIELD
-          - pattern: req.params[...]
-          - pattern: req.headers
-          - pattern: req.headers.$FIELD
-          - pattern: req.headers[...]
     pattern-sanitizers:
       - pattern-either:
           - pattern: parseInt(...)

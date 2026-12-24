@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -30,6 +31,18 @@ class JsOpenRedirectExpressRuleTests(unittest.TestCase):
         root = Path(cls.temp.name)
         cls.scan_root = root
         cls.repo = root / "repo"
+        sys.path.insert(0, str(SRC))
+        from aletheore.static_analysis.taint_models import materialize_semgrep_rules
+
+        rule_source = root / "rule-source"
+        rule_source.mkdir()
+        shutil.copyfile(RULE, rule_source / RULE.name)
+        compiled_rules = materialize_semgrep_rules(
+            rule_source,
+            SRC / "aletheore" / "static_analysis" / "taint_models.yaml",
+            root / "compiled-rules",
+        )
+        cls.compiled_rule = compiled_rules / RULE.name
         for rel in COPIES + ["test/run.js", "tests/run.js"]:
             target = cls.repo / rel
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -52,7 +65,7 @@ class JsOpenRedirectExpressRuleTests(unittest.TestCase):
             env["SSL_CERT_FILE"] = certifi.where()
         binary = str(Path(shutil.which("semgrep")).absolute())
         result = subprocess.run(
-            [binary, "scan", "--config", str(RULE), "--metrics=off",
+            [binary, "scan", "--config", str(cls.compiled_rule), "--metrics=off",
              "--disable-version-check", "--strict", "--json", str(cls.repo)],
             cwd=root, env=env, capture_output=True, text=True, timeout=90,
         )

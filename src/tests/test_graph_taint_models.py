@@ -57,6 +57,15 @@ def test_fastapi_parameter_factories_are_not_generic_python_sources():
     assert not request_source_text("python", 'Path("/srv/items").resolve()')
 
 
+@pytest.mark.parametrize("source", [
+    "req.get('x-next')", "req.header('x-next')",
+    "request.get('x-next')", "request.header('x-next')",
+])
+def test_express_header_getters_are_shared_request_sources_only_with_express_context(source):
+    assert request_source_text("javascript", source, "express")
+    assert not request_source_text("javascript", source, "fastify")
+
+
 @pytest.mark.parametrize("parameter", [
     "self",
     "cls",
