@@ -5201,13 +5201,27 @@ def test_go_graph_taint_tracks_json_decoder_output_from_http_body(tmp_path, deco
     assert safe_skipped == []
 
 
-def test_go_graph_tracks_request_decoded_mongo_filter_but_keeps_scalar_filter_builder_quiet(tmp_path):
+@pytest.mark.parametrize("operation", [
+    "collection.Find(ctx, filter)",
+    "collection.FindOne(ctx, filter)",
+    "collection.CountDocuments(ctx, filter)",
+    "collection.DeleteOne(ctx, filter)",
+    "collection.DeleteMany(ctx, filter)",
+    "collection.FindOneAndDelete(ctx, filter)",
+    'collection.UpdateOne(ctx, filter, bson.M{"$set": bson.M{"active": true}})',
+    'collection.UpdateMany(ctx, filter, bson.M{"$set": bson.M{"active": true}})',
+    'collection.ReplaceOne(ctx, filter, bson.M{"active": true})',
+    'collection.FindOneAndUpdate(ctx, filter, bson.M{"$set": bson.M{"active": true}})',
+    'collection.FindOneAndReplace(ctx, filter, bson.M{"active": true})',
+    'collection.Distinct(ctx, "name", filter)',
+])
+def test_go_graph_tracks_request_decoded_mongo_filter_but_keeps_scalar_filter_builder_quiet(tmp_path, operation):
     imports = 'import ("encoding/json"; "net/http"; "example.test/app/db")\n'
     vulnerable = _go_repo(
         tmp_path, imports + 'func Handler(w http.ResponseWriter, r *http.Request) { '
         'var filter map[string]interface{}; json.NewDecoder(r.Body).Decode(&filter); db.Run(filter) }\n',
-        'import "go.mongodb.org/mongo-driver/mongo"\n'
-        'func Run(filter map[string]interface{}) { collection.Find(ctx, filter) }\n',
+        'import ("go.mongodb.org/mongo-driver/mongo"; "go.mongodb.org/mongo-driver/bson")\n'
+        f'func Run(filter map[string]interface{{}}) {{ {operation} }}\n',
     )
 
     findings, skipped = find_go_graph_sql_candidates(
@@ -5225,7 +5239,7 @@ def test_go_graph_tracks_request_decoded_mongo_filter_but_keeps_scalar_filter_bu
         tmp_path / "safe", imports + 'func Handler(w http.ResponseWriter, r *http.Request) { '
         'db.Run(r.URL.Query().Get("id")) }\n',
         'import ("go.mongodb.org/mongo-driver/mongo"; "go.mongodb.org/mongo-driver/bson")\n'
-        'func Run(id string) { filter := bson.M{"id": id}; collection.Find(ctx, filter) }\n',
+        f'func Run(id string) {{ filter := bson.M{{"id": id}}; {operation} }}\n',
     )
     safe_findings, safe_skipped = find_go_graph_sql_candidates(
         safe, build_call_graph(safe, ["go"]),
@@ -5233,6 +5247,27 @@ def test_go_graph_tracks_request_decoded_mongo_filter_but_keeps_scalar_filter_bu
     )
     assert not [item for item in safe_findings if item["cwe"] == ["CWE-943"]]
     assert safe_skipped == []
+
+
+def test_go_graph_tracks_request_decoded_mongo_aggregation_pipeline(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import ("encoding/json"; "net/http"; "example.test/app/db")\n'
+        'func Handler(w http.ResponseWriter, r *http.Request) { '
+        'var pipeline []bson.M; json.NewDecoder(r.Body).Decode(&pipeline); db.Run(pipeline) }\n',
+        'import "go.mongodb.org/mongo-driver/mongo"\n'
+        'func Run(pipeline []bson.M) { collection.Aggregate(ctx, pipeline) }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/aggregate", "framework": "net_http"}],
+    )
+
+    finding, = [item for item in findings if item["cwe"] == ["CWE-943"]]
+    assert finding["rule_id"] == "go-graph-cross-file-nosql-injection"
+    assert finding["path"] == "db/db.go"
+    assert skipped == []
 
 
 

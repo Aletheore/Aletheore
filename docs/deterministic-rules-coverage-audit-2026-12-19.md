@@ -6306,5 +6306,6 @@ value placed into a server-built `bson.M` stays quiet. Mongo method candidates
 are gated on the MongoDB Go-driver import and require the query argument to be
 typed document variable; server-built BSON filters with a fixed key and only
 an untrusted scalar value remain quiet, including filters stored in a local
-variable. The full graph suite passes **798 tests**, and
-Ruff plus `git diff --check` pass.
+variable. Cross-file regressions cover Find/FindOne, count, delete, update,
+replace, find-and-modify, distinct, and aggregate operations. The full graph
+suite passes **810 tests**, and Ruff plus `git diff --check` pass.
