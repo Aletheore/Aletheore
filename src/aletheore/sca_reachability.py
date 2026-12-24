@@ -46,6 +46,26 @@ def _text(source: bytes, node) -> str:
     return source[node.start_byte:node.end_byte].decode("utf-8", errors="replace")
 
 
+def _npm_package_for_specifier(specifier: str) -> str | None:
+    """Normalize bare npm and Deno ``npm:`` imports to an npm package name."""
+    specifier = specifier.strip("\"'")
+    if specifier.startswith(("jsr:", "http://", "https://", "file:", "workspace:")):
+        return None
+    if specifier.startswith("npm:"):
+        specifier = specifier.removeprefix("npm:")
+        if specifier.startswith("@"):  # @scope/name@version/subpath
+            parts = specifier.split("/")
+            if len(parts) < 2:
+                return None
+            package = parts[1].split("@", 1)[0]
+            return f"{parts[0]}/{package}" if package else None
+        package = specifier.split("/", 1)[0].split("@", 1)[0]
+        return package or None
+    if not specifier or specifier.startswith((".", "/", "#")):
+        return None
+    return "/".join(specifier.split("/")[:2]) if specifier.startswith("@") else specifier.split("/")[0]
+
+
 def _npm_cli_paths(repo_path: Path, skips: list[dict]) -> set[str]:
     """Return safe, repository-relative JavaScript paths declared as npm bins."""
     manifest_path = repo_path / "package.json"
@@ -93,6 +113,38 @@ def _js_imported_packages(
     uncertain_packages: set[str] = set()
     cli_paths = _npm_cli_paths(repo_path, skips)
     cli_entrypoints: set[tuple[str, str]] = set()
+    deno_alias_cache: dict[Path, dict[str, str | None]] = {}
+
+    def deno_aliases_for(source_path: Path) -> dict[str, str | None]:
+        current = source_path.parent
+        while current == repo_path or repo_path in current.parents:
+            if current in deno_alias_cache:
+                return deno_alias_cache[current]
+            config_path = next(
+                (current / name for name in ("deno.json", "deno.jsonc") if (current / name).is_file()),
+                None,
+            )
+            if config_path is not None:
+                from .scanner.js_resolve import _strip_jsonc
+
+                try:
+                    config = json.loads(_strip_jsonc(config_path.read_text(encoding="utf-8")))
+                except (OSError, ValueError, RecursionError):
+                    aliases: dict[str, str | None] = {}
+                else:
+                    imports = config.get("imports") if isinstance(config, dict) else None
+                    aliases = {
+                        key: _npm_package_for_specifier(value)
+                        for key, value in imports.items()
+                        if isinstance(key, str) and isinstance(value, str)
+                    } if isinstance(imports, dict) else {}
+                deno_alias_cache[current] = aliases
+                return aliases
+            if current == repo_path:
+                break
+            current = current.parent
+        return {}
+
     files_seen = 0
     for path in _iter_source_files(repo_path):
         if path.suffix not in _JS_EXTENSIONS:
@@ -116,14 +168,23 @@ def _js_imported_packages(
             continue
 
         bindings: dict[str, str] = {}
+        deno_aliases = deno_aliases_for(path)
+
+        def resolved_package(specifier: str) -> str | None:
+            if specifier in deno_aliases:
+                return deno_aliases[specifier]
+            for alias, package in deno_aliases.items():
+                if alias.endswith("/") and specifier.startswith(alias):
+                    return package
+            return _npm_package_for_specifier(specifier)
 
         def add_import(specifier_node: Node | None, locals_by_package: list[str]) -> None:
             if specifier_node is None:
                 return
             specifier = _text(source, specifier_node).strip("\\\"'")
-            if not specifier or specifier.startswith((".", "/", "#")):
+            package = resolved_package(specifier)
+            if package is None:
                 return
-            package = "/".join(specifier.split("/")[:2]) if specifier.startswith("@") else specifier.split("/")[0]
             for local in locals_by_package:
                 if local:
                     bindings[local] = package
@@ -132,9 +193,7 @@ def _js_imported_packages(
             if specifier_node is None:
                 return None
             specifier = _text(source, specifier_node).strip("\\\"'")
-            if not specifier or specifier.startswith((".", "/", "#")):
-                return None
-            return "/".join(specifier.split("/")[:2]) if specifier.startswith("@") else specifier.split("/")[0]
+            return resolved_package(specifier)
 
         for top in tree.root_node.named_children:
             if top.type == "import_statement":

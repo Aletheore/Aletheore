@@ -6766,3 +6766,15 @@ rule ID and source/flow evidence retained under `also_matched_by` and
 `corroborating_evidence`. Distinct same-line sink columns remain separate. The
 full orchestrator suite passed (**69 tests**), Ruff passed, and
 `git diff --check` passed.
+
+### Resolve Deno npm imports in SCA reachability (2026-12-25)
+
+A reproduced Deno `npm:` advisory previously became `no_static_package_call`
+when its source imported `npm:package@version`, because the reachability pass
+treated the runtime scheme and version as part of the npm package name. It now
+maps unscoped and scoped Deno npm specifiers to their npm identity. Per-file
+nearest `deno.json`/`deno.jsonc` `imports` aliases are also resolved, so an
+import such as `parser` can match the locked/advisory package it names. Direct,
+scoped subpath, and alias imports now become route-reachable; the full SCA
+reachability suite passed (**118 tests**), Ruff passed, and `git diff --check`
+passed.
