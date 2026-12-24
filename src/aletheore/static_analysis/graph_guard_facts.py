@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Callable
 
 from tree_sitter import Node
@@ -2511,12 +2512,82 @@ def _hop_evidence(flow, caller, call: Node, target, edge) -> dict:
                 "reason": f"binding evidence could not be built: {type(error).__name__}"}
 
 
-def split_by_guard(findings: list[dict]) -> tuple[list[dict], list[dict]]:
+
+def _guard_proves_native_sql(item: dict) -> bool:
+    guard = item.get("guard")
+    if (
+        not isinstance(guard, dict) or guard.get("status") != "proven"
+        or guard.get("sink_class") != "sql" or item.get("request_input_flow") is not True
+    ):
+        return False
+    if item.get("tool") == "aletheore_graph" and item.get("evidence_type") == "internal_graph_taint_candidate":
+        return True
+    corroborating = item.get("corroborating_evidence")
+    return isinstance(corroborating, list) and any(
+        isinstance(entry, dict)
+        and entry.get("tool") == "aletheore_graph"
+        and entry.get("evidence_type") == "internal_graph_taint_candidate"
+        for entry in corroborating
+    )
+
+
+def _sql_finding_site(item: dict, repo_path: Path | None) -> tuple[Path | str, int, int] | None:
+    rule_id = str(item.get("rule_id") or item.get("check_id") or "").rsplit(".", 1)[-1].casefold()
+    cwes = item.get("cwe")
+    is_sql_rule = "sql-injection" in rule_id or (
+        isinstance(cwes, list) and any(str(cwe).upper() == "CWE-89" for cwe in cwes)
+    )
+    raw_path = item.get("path")
+    line = item.get("line")
+    if line is None:
+        start = item.get("start")
+        line = start.get("line") if isinstance(start, dict) else None
+    column = item.get("column")
+    if column is None:
+        start = item.get("start")
+        column = start.get("col") if isinstance(start, dict) else None
+    if (
+        not is_sql_rule or not isinstance(raw_path, str)
+        or not isinstance(line, int) or line < 1
+        or not isinstance(column, int) or column < 1
+    ):
+        return None
+    candidate = Path(raw_path)
+    if repo_path is not None:
+        root = repo_path.resolve()
+        if not candidate.is_absolute():
+            candidate = root / candidate
+        try:
+            candidate = candidate.resolve()
+            candidate.relative_to(root)
+        except (OSError, ValueError):
+            return None
+        return candidate, line, column
+    return Path(candidate).as_posix(), line, column
+
+
+def split_by_guard(
+    findings: list[dict], repo_path: Path | None = None,
+) -> tuple[list[dict], list[dict]]:
     """Split annotated findings into (proven guarded, candidates).
 
     Only a ``proven`` guard moves a finding to the first list; ``unguarded``, ``unknown`` and findings with no
-    guard block stay candidates, so uncertainty never silently suppresses a flow.
+    guard block stay candidates, so uncertainty never silently suppresses a flow. A proven native SQL guard
+    also removes a Semgrep SQL alert at the exact same file, line, and column; this lets Aletheore's own path-sensitive
+    analysis reduce a duplicate rule alert without trusting Semgrep to model sanitizer control flow.
     """
     proven = [item for item in findings if (item.get("guard") or {}).get("status") == "proven"]
-    candidates = [item for item in findings if (item.get("guard") or {}).get("status") != "proven"]
+    proven_sql_sites = {
+        site for item in findings if _guard_proves_native_sql(item)
+        if (site := _sql_finding_site(item, repo_path)) is not None
+    }
+    candidates = []
+    for item in findings:
+        if (item.get("guard") or {}).get("status") == "proven":
+            continue
+        site = _sql_finding_site(item, repo_path)
+        is_semgrep = str(item.get("tool") or "").casefold() == "semgrep"
+        if is_semgrep and site is not None and site in proven_sql_sites:
+            continue
+        candidates.append(item)
     return proven, candidates

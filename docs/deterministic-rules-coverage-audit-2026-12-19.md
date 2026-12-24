@@ -5894,3 +5894,22 @@ are not inferred by this graph check.
   passed**); Ruff and `git diff --check` passed. These checks are still bounded
   to statically visible configuration and builder flows; unknown clients,
   runtime policy assembly, and dynamic timeout aliases are not inferred.
+
+### Native SQL guard filtering of exact-site Semgrep hints (2026-12-24)
+
+Aletheore's graph-taint candidates now include the native sink column across
+the supported graph languages. When the native path-sensitive guard engine
+proves that the exact SQL value reaching a sink is numeric on every path, the
+scanner removes a Semgrep SQL hint only when its canonical file path, line,
+and column match that native sink. A missing location, another sink on the same
+line, an unknown proof, or an unguarded flow keeps the Semgrep alert
+actionable. The native proof remains in `guarded_flows` with its check and
+cross-file binding evidence. This is a precise duplicate-finding reduction;
+it does not claim that all SQL hints are semantically proven or that the
+catalog has held-out precision.
+
+The guard suite passed **277 tests** and the complete graph-taint suite passed
+**704 tests**. Ruff passed for the changed analysis and test files. An
+integration fixture exercises a request value checked in a route handler,
+passed through the graph to a dynamic SQL sink, and matched to a same-site
+Semgrep result; the paired unchecked flow remains actionable.

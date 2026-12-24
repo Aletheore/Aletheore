@@ -1284,6 +1284,7 @@ def find_python_graph_sql_candidates(
                         "request_input_flow": True,
                         "path": current.path,
                         "line": sink_line,
+                        "column": sink.start_point[1] + 1,
                         "message": (
                             "Request-derived Python input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
                             if ssrf_flow else
