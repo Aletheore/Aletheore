@@ -4224,6 +4224,57 @@ def test_python_graph_tracks_request_xml_into_entity_enabled_lxml_parser(tmp_pat
     assert skipped == []
 
 
+@pytest.mark.parametrize(
+    "helper",
+    [
+        'import re\ndef check(value):\n    return re.search(r"(a+)+$", value)\n',
+        'import re\ndef check(value):\n    pattern = re.compile(r"^(a|aa)+$")\n    return pattern.search(value)\n',
+    ],
+)
+def test_python_graph_tracks_request_input_into_cross_file_redos(tmp_path, helper):
+    repo = _repo(
+        tmp_path,
+        'from db import check\ndef handler(request):\n    return check(request.args.get("value"))\n',
+        helper,
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    redos_findings = [finding for finding in findings if finding["cwe"] == ["CWE-1333"]]
+    assert len(redos_findings) == 1
+    assert redos_findings[0]["rule_id"] == "python-graph-cross-file-redos"
+    assert redos_findings[0]["path"] == "db.py"
+    assert skipped == []
+
+
+def test_python_graph_keeps_linear_regex_out_of_cross_file_redos(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'from db import check\ndef handler(request):\n    return check(request.args.get("value"))\n',
+        'import re\ndef check(value):\n    return re.search(r"^[a-z]+$", value)\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert not any(finding["cwe"] == ["CWE-1333"] for finding in findings)
+    assert skipped == []
+
+
+def test_python_graph_maps_redos_flow_into_cli_dataflow(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'from db import check\ndef handler(request):\n    return check(request.args.get("value"))\n',
+        'import re\ndef check(value):\n    return re.search(r"(a+)+$", value)\n',
+    )
+    modules, _module_graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(evidence, modules, _route(), repo, build_call_graph(repo))
+
+    path, = [item for item in evidence["dataflow_paths"] if item["rule_id"] == "python-graph-cross-file-redos"]
+    assert path["category"] == "request-input-to-redos"
+
+
 def test_python_graph_follows_structured_json_to_cross_file_nosql_query_and_cli_flow(tmp_path):
     repo = _repo(
         tmp_path,

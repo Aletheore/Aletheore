@@ -1373,6 +1373,18 @@ already reported under CWE-120. These are same-corpus development results,
 not held-out precision evidence. The graph suite passes **771 tests**; Ruff
 and `git diff --check` pass.
 
+### Native Python cross-file ReDoS flow (2026-12-24)
+
+Added a native graph-taint candidate for request input reaching Python regex
+matching across a resolved route-to-helper call edge. It recognizes literal
+nested quantifiers and overlapping alternatives, including patterns compiled
+into a local regex variable before use. Linear literal patterns remain quiet.
+The finding is categorized in CLI dataflow as `request-input-to-redos`; it
+remains a LOW-confidence INFO hint because this static shape check does not
+prove exploitable runtime behavior. Regressions cover direct and compiled
+patterns, a safe linear control, and CLI flow mapping. The full graph suite
+passes **817 tests**, and Ruff plus `git diff --check` pass.
+
 ### C/C++ double-free flow tracking (2026-12-24)
 
 The existing C/C++ pointer lifetime pass now emits CWE-415 when a second

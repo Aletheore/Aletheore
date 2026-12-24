@@ -878,6 +878,119 @@ def _xxe_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
     return enabled
 
 
+def _redos_pattern_text(function: _Function, pattern: Node, before_byte: int) -> str | None:
+    if pattern.type == "string":
+        try:
+            value = python_ast.literal_eval(_text(function.source, pattern))
+        except (RecursionError, SyntaxError, ValueError):
+            return None
+        return value if isinstance(value, str) else None
+    if pattern.type != "identifier":
+        return None
+    name = _text(function.source, pattern)
+    compiled: str | None = None
+    for assignment in sorted(function.assignments, key=lambda item: item.start_byte):
+        if assignment.start_byte >= before_byte:
+            break
+        left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
+        if left is None or right is None or left.type != "identifier" or _text(function.source, left) != name:
+            continue
+        compiled = None
+        if right.type != "call":
+            continue
+        function_node = right.child_by_field_name("function")
+        if function_node is None or _text(function.source, function_node).casefold().rsplit(".", 1)[-1] != "compile":
+            continue
+        receiver = function_node.child_by_field_name("object")
+        if receiver is None or _text(function.source, receiver).casefold() not in {"re", "regex"}:
+            continue
+        positional, _keywords = _call_arguments(right, function.source)
+        if positional:
+            compiled = _redos_pattern_text(function, positional[0], right.start_byte)
+    return compiled
+
+
+def _redos_pattern_is_dangerous(pattern: str) -> bool:
+    pairs: list[tuple[int, int]] = []
+    stack: list[int] = []
+    escaped = False
+    in_class = False
+    for index, character in enumerate(pattern):
+        if escaped:
+            escaped = False
+            continue
+        if character == "\\":
+            escaped = True
+            continue
+        if character == "[":
+            in_class = True
+        elif character == "]":
+            in_class = False
+        elif not in_class and character == "(":
+            stack.append(index)
+        elif not in_class and character == ")" and stack:
+            pairs.append((stack.pop(), index))
+    for start, end in pairs:
+        suffix = pattern[end + 1:].lstrip()
+        if not suffix or suffix[0] not in "+*{":
+            continue
+        inner = pattern[start + 1:end]
+        if re.search(r"(?<!\\)[+*]|(?<!\\)\{\d", inner):
+            return True
+        alternatives: list[str] = []
+        alternative_start = 0
+        depth = 0
+        escaped = False
+        for index, character in enumerate(inner):
+            if escaped:
+                escaped = False
+            elif character == "\\":
+                escaped = True
+            elif character == "(":
+                depth += 1
+            elif character == ")":
+                depth = max(0, depth - 1)
+            elif character == "|" and depth == 0:
+                alternatives.append(inner[alternative_start:index])
+                alternative_start = index + 1
+        if alternatives:
+            alternatives.append(inner[alternative_start:])
+            if any(
+                left and right and (left.startswith(right) or right.startswith(left))
+                for index, left in enumerate(alternatives)
+                for right in alternatives[index + 1:]
+            ):
+                return True
+    return False
+
+
+def _redos_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
+    """Detect request input tested against a constant nested-quantifier regex."""
+    function_node = call.child_by_field_name("function")
+    if function_node is None:
+        return False
+    qualified = _text(function.source, function_node).casefold()
+    method = qualified.rsplit(".", 1)[-1]
+    regex_methods = {"search", "match", "fullmatch", "findall", "finditer", "split", "sub", "subn"}
+    if method not in regex_methods:
+        return False
+    positional, _keywords = _call_arguments(call, function.source)
+    if qualified.rsplit(".", 1)[0] in {"re", "regex"}:
+        if len(positional) < 2:
+            return False
+        pattern, value = positional[0], positional[1]
+    else:
+        receiver = function_node.child_by_field_name("object") if function_node.type == "attribute" else None
+        if receiver is None or receiver.type != "identifier" or not positional:
+            return False
+        value = positional[0]
+        pattern = receiver
+    if not (_is_request_source(value, function.source) or _contains_identifier(value, function.source, tainted)):
+        return False
+    pattern_text = _redos_pattern_text(function, pattern, call.start_byte)
+    return pattern_text is not None and _redos_pattern_is_dangerous(pattern_text)
+
+
 def _redirect_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
     """Detect request-tainted destinations passed to common Python redirect APIs."""
     qualified = _text(function.source, call.child_by_field_name("function")).casefold()
@@ -1253,6 +1366,7 @@ def find_python_graph_sql_candidates(
                     if sink.type == "assignment":
                         html_names = set()
                         sql_flow = ssrf_flow = command_flow = xpath_flow = False
+                        redos_flow = False
                         redirect_flow = template_flow = path_flow = xss_flow = False
                         ldap_flow = nosql_flow = False
                         xxe_flow = False
@@ -1268,6 +1382,7 @@ def find_python_graph_sql_candidates(
                             redirect_flow = _redirect_sink(current, sink, sink_names)
                             template_flow = _template_sink(current, sink, sink_names)
                             xxe_flow = _xxe_sink(current, sink, sink_names)
+                            redos_flow = _redos_sink(current, sink, sink_names)
                         path_names = _path_tainted_names_at(current, set(path_names_frozen), sink.start_byte, fx["path"])
                         with use_fx(fx["path"]):
                             path_flow = _path_traversal_sink(current, sink, path_names) and not _python_path_is_guarded(
@@ -1284,7 +1399,7 @@ def find_python_graph_sql_candidates(
                         )
                         with use_fx(fx["structured"]):
                             nosql_flow = _nosql_sink(current, sink, structured_names)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not xpath_flow and not redirect_flow and not template_flow and not xxe_flow and not ldap_flow and not nosql_flow and not header_log_flow:
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not xpath_flow and not redirect_flow and not template_flow and not xxe_flow and not redos_flow and not ldap_flow and not nosql_flow and not header_log_flow:
                         continue
                     sink_line = sink.start_point[0] + 1
                     rule_id = (
@@ -1298,7 +1413,8 @@ def find_python_graph_sql_candidates(
                         if template_flow else "python-graph-cross-file-ldap-injection"
                         if ldap_flow else "python-graph-cross-file-nosql-injection"
                         if nosql_flow else "python-graph-cross-file-xxe"
-                        if xxe_flow else "python-graph-cross-file-header-log-injection"
+                        if xxe_flow else "python-graph-cross-file-redos"
+                        if redos_flow else "python-graph-cross-file-header-log-injection"
                         if header_log_flow else "python-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, sink_line, root.path, source_line, rule_id)
@@ -1326,6 +1442,8 @@ def find_python_graph_sql_candidates(
                             if template_flow else
                             "Request input may reach an lxml parser with entity resolution or DTD loading enabled through a resolved cross-file call path"
                             if xxe_flow else
+                            "Request input may reach a regular expression with nested or overlapping quantifiers through a resolved cross-file call path"
+                            if redos_flow else
                             "Request input may reach an LDAP search filter through a resolved cross-file call path"
                             if ldap_flow else
                             "Client-controlled JSON structure may reach a document database query through a resolved cross-file call path"
@@ -1339,7 +1457,7 @@ def find_python_graph_sql_candidates(
                         "severity": "info",
                         "type": "vulnerability",
                         "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-643" if xpath_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-611" if xxe_flow else "CWE-90" if ldap_flow else "CWE-943" if nosql_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-643" if xpath_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-611" if xxe_flow else "CWE-1333" if redos_flow else "CWE-90" if ldap_flow else "CWE-943" if nosql_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW",
                         "hint": True,
                         "evidence_type": "internal_graph_taint_candidate",
@@ -1364,6 +1482,8 @@ def find_python_graph_sql_candidates(
                             if template_flow else
                             "Request-derived XML reaches an lxml parser with entity resolution or DTD loading enabled; disable both options or use a hardened XML parser."
                             if xxe_flow else
+                            "Request-derived Python input is tested by a regex with nested or overlapping quantifiers; simplify the pattern or use a linear-time regex engine."
+                            if redos_flow else
                             "Request-derived Python input reaches an LDAP search filter through Aletheore's resolved cross-file call graph; escape assertion values and keep filter structure server-controlled."
                             if ldap_flow else
                             "Client-controlled JSON structure reaches a document database query through Aletheore's resolved cross-file call graph; build query operators server-side and validate scalar values."
