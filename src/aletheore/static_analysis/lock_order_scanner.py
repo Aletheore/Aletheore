@@ -488,7 +488,7 @@ def _body_lock_order(body, source: bytes) -> set[tuple[str, str]]:
 
 def find_lock_order_inversions(repo_path: Path) -> dict:
     repo = Path(repo_path).resolve()
-    parser_by_language: dict[str, Parser] = {}
+    parser_by_extension: dict[str, Parser] = {}
     functions: dict[tuple[str, str], dict[tuple[str, str, int], tuple[int, str]]] = defaultdict(dict)
     cross_file_helper_summaries: list[
         tuple[str, str, str, tuple[str, ...], set[tuple[str, str]]]
@@ -515,7 +515,10 @@ def find_lock_order_inversions(repo_path: Path) -> dict:
         total_bytes += len(source)
         language, grammar = language_info
         checked_languages.add(language)
-        parser = parser_by_language.setdefault(language, Parser(grammar))
+        extension = path.suffix.lower()
+        parser = parser_by_extension.get(extension)
+        if parser is None:
+            parser = parser_by_extension[extension] = Parser(grammar)
         tree = parser.parse(source)
         if tree.root_node.has_error:
             skipped.append(f"{path.relative_to(repo).as_posix()}: syntax errors prevent lock-order analysis")

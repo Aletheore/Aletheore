@@ -6250,6 +6250,26 @@ benchmark-specific evidence for the mapped Java path-traversal cases; it does
 not establish precision on arbitrary repositories or cover every Java
 filesystem API and dynamic path transformation.
 
+### Keep TypeScript and TSX scanner grammars separate (2026-12-24)
+
+The duplicate-code, lock-order, and parser-cap scanners cached parsers by the
+shared language label `typescript`. Once a `.ts` file selected the TypeScript
+grammar, later `.tsx` files reused it instead of the TSX grammar. The cache is
+now keyed by source extension in all three scanners. A regression puts `.ts`
+before `.tsx` and verifies each scanner parses the TSX file without a grammar
+skip. Their combined regression suites passed **130 tests**; Ruff and
+`git diff --check` passed.
+
+A full self-scan of this worktree with static analysis then reduced reported
+scanner skips from **399 to 112**. Duplicate-code, lock-order, and parser-cap
+parsing now each report only four parse-error skips; duplicate-code also
+reports its independent result cap. Remaining parse skips include deliberately
+invalid fixture files and `site/src/components/site/footer.tsx`, where the
+current TSX grammar reports a raw ampersand in a quoted URL attribute. The
+self-scan completed with **206 HIGH, 138 MEDIUM, and 4,899 INFO** findings.
+These are repository-wide scanner counts, not precision measurements; one
+Semgrep process exit and 32 bounded IDOR skips remain visible in the report.
+
 ### Same-line cross-engine finding identity (2026-12-24)
 
 Semgrep findings now preserve their start column in normalized output, and the

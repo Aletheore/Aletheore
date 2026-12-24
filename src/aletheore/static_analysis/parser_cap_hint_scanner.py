@@ -86,7 +86,7 @@ def _has_cap(function, source: bytes) -> bool:
 
 def find_sibling_parser_cap_gaps(repo_path: Path) -> dict:
     repo = Path(repo_path).resolve()
-    parser_by_language: dict[str, Parser] = {}
+    parser_by_extension: dict[str, Parser] = {}
     siblings: dict[tuple[str, str], list[tuple[str, int, bool]]] = defaultdict(list)
     skipped: list[str] = []
     checked_languages: set[str] = set()
@@ -107,9 +107,10 @@ def find_sibling_parser_cap_gaps(repo_path: Path) -> dict:
         total_bytes += len(source)
         language, grammar = info
         checked_languages.add(language)
-        parser = parser_by_language.get(language)
+        extension = path.suffix.lower()
+        parser = parser_by_extension.get(extension)
         if parser is None:
-            parser = parser_by_language[language] = Parser(grammar)
+            parser = parser_by_extension[extension] = Parser(grammar)
         tree = parser.parse(source)
         if tree.root_node.has_error:
             skipped.append(f"{path.relative_to(repo).as_posix()}: syntax errors prevent parser-cap analysis")

@@ -1,6 +1,8 @@
 import pytest
 
 from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION
+from aletheore.static_analysis.duplicate_code_scanner import find_duplicate_code_blocks
+from aletheore.static_analysis.lock_order_scanner import find_lock_order_inversions
 from aletheore.static_analysis.parser_cap_hint_scanner import find_sibling_parser_cap_gaps
 
 
@@ -81,3 +83,19 @@ def test_parser_cap_scan_includes_source_beyond_previous_two_megabyte_limit(tmp_
     assert len(result["findings"]) == 1
     assert "parse_yaml" in result["findings"][0]["message"].lower()
     assert result["tools_skipped"] == []
+
+
+def test_scanners_keep_typescript_and_tsx_grammars_separate(tmp_path):
+    (tmp_path / "a.ts").write_text('export const label: string = "site";\n', encoding="utf-8")
+    (tmp_path / "b.tsx").write_text(
+        'export function Panel() { return <div>ok</div>; }\n', encoding="utf-8",
+    )
+
+    results = (
+        find_duplicate_code_blocks(tmp_path),
+        find_lock_order_inversions(tmp_path),
+        find_sibling_parser_cap_gaps(tmp_path),
+    )
+
+    for result in results:
+        assert not any("b.tsx" in item for item in result["tools_skipped"]), result

@@ -83,7 +83,7 @@ def find_duplicate_code_blocks(repo_path: Path) -> dict:
     repo = Path(repo_path).resolve()
     skipped: list[str] = []
     checked_languages: set[str] = set()
-    parser_by_language: dict[str, Parser] = {}
+    parser_by_extension: dict[str, Parser] = {}
     bodies: dict[str, list[tuple[str, int, int]]] = defaultdict(list)
     total_files = 0
     total_candidates = 0
@@ -98,9 +98,10 @@ def find_duplicate_code_blocks(repo_path: Path) -> dict:
         total_files += 1
         language, grammar = language_info
         checked_languages.add(language)
-        parser = parser_by_language.get(language)
+        extension = path.suffix.lower()
+        parser = parser_by_extension.get(extension)
         if parser is None:
-            parser = parser_by_language[language] = Parser(grammar)
+            parser = parser_by_extension[extension] = Parser(grammar)
         relative = path.relative_to(repo).as_posix()
         file_bodies: list[tuple[str, str, int, int]] = []
         try:
