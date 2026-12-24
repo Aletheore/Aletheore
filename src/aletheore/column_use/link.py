@@ -391,7 +391,7 @@ class _Linker:
             e = expr(src, node)
             if e.kind == "index" and e.args[0].value.kind == "str":
                 base = self.known(src, e.base, scope)
-                if base is not None and base.shape == "one":
+                if base is not None and base.shape == "one" and not base.guess:  # a hash is often named like a model
                     self.record(src, base, e.args[0].value.text, node.start_point[0] + 1, query=False)
         elif kind in ("string", "encapsed_string"):
             self._qualified(src, node)

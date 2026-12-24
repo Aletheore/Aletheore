@@ -196,7 +196,7 @@ QUERY_KIND_GROUPS: dict[str, list[str]] = {
         "calls",
     ],
     "Security": ["secrets", "vulnerabilities", "licenses", "static-analysis"],
-    "Runtime": ["endpoints", "http-clients", "observed", "database", "infrastructure", "environment-variables", "error-handling"],
+    "Runtime": ["endpoints", "http-clients", "observed", "database", "column-use", "infrastructure", "environment-variables", "error-handling"],
     "History": ["branch", "ownership", "hotspots", "changes"],
     "Evidence": [
         "coverage",
@@ -210,7 +210,7 @@ QUERY_KIND_GROUPS: dict[str, list[str]] = {
 # Derived from the groups rather than maintained beside them - a kind added
 # to QUERY_FUNCTIONS but forgotten in a group would otherwise silently vanish
 # from the listing while still being dispatchable. The four kinds not in
-# QUERY_FUNCTIONS ("changes", "search-codebase", "answer", "symbol-source")
+# QUERY_FUNCTIONS ("changes", "search-codebase", "answer", "column-use"...)
 # are dispatched by hand inside _query, so the check runs one way only.
 QUERY_KIND_CHOICES = [kind for kinds in QUERY_KIND_GROUPS.values() for kind in kinds]
 
@@ -1212,6 +1212,7 @@ _QUERY_TARGET_HINTS = {
     "ast-pattern": "a tree-sitter query",
     "observed": "'METHOD /path' (a template or a concrete path), a function name, or FILE:NAME; omit for the whole picture",
     "environment-variables": "an exact setting name; omit for all settings",
+    "column-use": "a database column as TABLE.COLUMN, e.g. users.email",
     "http-clients": "an exact source file or route path; omit for all HTTP evidence",
 }
 
@@ -1289,6 +1290,20 @@ def _query(
             return 1
         if any(item.get("keyword_only") for item in result):
             console.print("[dim]keyword-only: embeddings still building[/dim]")
+        _print_query_result(result)
+        return 0
+
+    if kind == "column-use":
+        from aletheore.column_use import ColumnUseError, column_use
+
+        if target is None:
+            print("error: query type 'column-use' requires a column as TABLE.COLUMN", file=sys.stderr)
+            return 1
+        try:
+            result = column_use(Path(repo_path).resolve(), target)
+        except ColumnUseError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
         _print_query_result(result)
         return 0
 
@@ -2869,7 +2884,7 @@ def _query_flow(kwargs: dict) -> bool:
         start = [row.key for row in rows].index(picked.key)
         kind = picked.key
         required = QUERY_FUNCTIONS.get(kind, (None, False))[1] or kind in (
-            "answer", "search-codebase", "symbol-source", "ast-pattern", "calls"
+            "answer", "search-codebase", "symbol-source", "ast-pattern", "calls", "column-use"
         )
         target = None
         if required or kind not in ("schema", "changes"):
@@ -3771,6 +3786,25 @@ def cycles(
         print(cycles_report(evidence, repo, exclude, under))
 
 
+def _print_dropped_columns(columns: list[dict]) -> None:
+    """Dropped columns with the code that uses them: the sure ones in full, then a few of the possible ones."""
+    for title, some in (("still used", [c for c in columns if c["used"]]),
+                        ("possibly used", [c for c in columns if not c["used"] and c["possible_total"]])):
+        if some:
+            print(f"dropped or renamed columns {title} in code ({len(some)}):")
+        for column in some:
+            renamed = f", now {column['renamed_to']}" if column["renamed_to"] else ""
+            print(f"  {column['table']}.{column['column']}{renamed}  ({column['file']}:{column['line']})")
+            for use in column["used"]:
+                print(f"    {use['file']}:{use['line']}  {use['text']}")
+            if column["possible_total"]:
+                print(f"    possibly used in {column['possible_total']} more places:" if column["used"] else "    only the variable or method name suggests it:")
+            for use in column["possible"]:
+                print(f"      {use['file']}:{use['line']}  {use['text']}")
+            if column["possible_total"] > len(column["possible"]):
+                print(f"      ... and {column['possible_total'] - len(column['possible'])} more (aletheore query column-use lists all)")
+
+
 def _print_impact(result: dict) -> None:
     """The change-impact result as readable text: what changed, who is reached, what the answer cannot see."""
     if result.get("message"):
@@ -3828,6 +3862,7 @@ def _print_impact(result: dict) -> None:
         print("signature changes (incompatible):")
         for item in result["signature_changes"]:
             print(f"  {item['file']}:{item['function']}  {item['old_params']} -> {item['new_params']}")
+    _print_dropped_columns(result.get("dropped_columns") or [])
     risk = result["risk"]
     scored = risk.get("file_risk")
     print(f"risk: {risk['level']}" + (f" (file risk {scored['score']:.2f} in {scored['file']})" if scored else ""))

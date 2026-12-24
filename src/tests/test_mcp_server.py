@@ -269,6 +269,7 @@ async def test_build_server_registers_expected_tools(tmp_path):
         "aletheore_locate",
         "aletheore_verify_citations",
         "aletheore_change_impact",
+        "aletheore_column_use",
         "aletheore_explain",
         "aletheore_runtime_error",
         "aletheore_scan",
@@ -290,7 +291,7 @@ async def test_build_server_registers_expected_tools(tmp_path):
         "aletheore_remove_custom_skill",
     }
     assert expected.issubset(names)
-    assert len(names) == 52
+    assert len(names) == 53
     assert "aletheore_answer" not in names
 
 
@@ -2616,7 +2617,8 @@ def test_server_instructions_tell_agents_to_search_hallbook_before_specialist_ta
 # The environment-variables and http-clients targets are now described: 29,541 plus the longest wording change.
 # aletheore_explain (one symbol from the code graph index) adds one more tool, 52 in all: 29,887 characters measured.
 # aletheore_explain also returns the function card (what it does): 56 characters more in its description, 29,960.
-FULL_PROFILE_DEFINITION_CHAR_BUDGET = 29_960
+# aletheore_column_use (code that uses a database column) adds one more tool, 53 in all: 30,181 characters measured.
+FULL_PROFILE_DEFINITION_CHAR_BUDGET = 30_181
 
 
 async def _full_profile_tools(tmp_path):
@@ -2699,6 +2701,7 @@ TARGET_SWEEP_CASES: dict[str, dict] = {
     "aletheore_symbols": {"target": "no/such/module.py"},
     "aletheore_verify_citations": {"report_text": "See `no/such/module.py:99` for details."},
     "aletheore_change_impact": {"target": "no/such/module.py"},
+    "aletheore_column_use": {"column": "no_table.no_column"},
     "aletheore_explain": {"symbol": "no/such/module.py:nothing"},
     "aletheore_runtime_error": {"trace": "not a stack trace"},
 }

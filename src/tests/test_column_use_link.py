@@ -150,6 +150,7 @@ def test_a_python_property_and_a_php_accessor_are_only_possible(tmp_path):
     ("app/models/user.rb", "class User < ApplicationRecord\n  def a(nick)\n    nick\n  end\nend\n", "users.nick"),
     ("lib/x.rb", "p = Page.find(1)\nputs p.title", "posts.title"),
     ("lib/x.rb", "config.nick", "users.nick"),
+    ("lib/x.rb", "def f(user)\n  user[:nick]\nend", "users.nick"),
     ("lib/x.rb", "x = 'nick'\ny = data['nick']\nputs({ nick: 1 })", "users.nick"),
     ("lib/x.rb", "user = { nick: 1 }\nputs user.nick", "users.nick"),
     ("lib/x.rb", "# user.nick\nputs 'user.nick'", "users.nick"),
