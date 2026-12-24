@@ -168,6 +168,7 @@ def git_diff_text(repo: Path, base: str | None) -> str:
     if base is not None:
         _check_ref(base)
     done = _git(repo, "diff", "-U0", "--no-color", "--no-ext-diff", "--find-renames",
+                "--no-relative", "--inter-hunk-context=0",      # whatever the user's git config says
                 "--src-prefix=a/", "--dst-prefix=b/",
                 "HEAD" if base is None else f"{base}...HEAD", "--")
     if done.returncode != 0:
@@ -183,11 +184,12 @@ def git_prefix(repo: Path) -> str:
     return done.stdout.rstrip("\n")
 
 
-def git_changes(repo: Path, base: str | None) -> list[FileChange]:
+def git_changes(repo: Path, base: str | None, untracked_from_top: bool = False) -> list[FileChange]:
     """The parsed diff, plus (for the working tree) untracked files as added: `git diff` cannot see them."""
     changes = parse_unified_diff(git_diff_text(repo, base))
     if base is None:
-        listed = _git(repo, "ls-files", "--others", "--exclude-standard", "--full-name", "-z")
+        listed = _git(repo, "ls-files", "--others", "--exclude-standard",
+                      *(["--full-name"] if untracked_from_top else []), "-z")
         if listed.returncode == 0:
             changes.extend(FileChange(name, None, "added", []) for name in listed.stdout.split("\0") if name)
     return changes

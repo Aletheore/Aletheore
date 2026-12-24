@@ -986,6 +986,7 @@ aletheore coverage-diff --base main --fail-under 80
 - Only lines the report measured count, so comments and blank lines never count against a change.
 - Changed files the report does not mention are listed and not counted. A new module that no test imports can be one,
   so read that list.
+- With `--base`, a changed file that also has uncommitted edits is an error: the report would number other lines.
 - A file edited after the report was written is listed too: its line numbers may no longer match.
 - Exit code 1 means the percentage is below `--fail-under`; 2 means the diff or report could not be read.
 

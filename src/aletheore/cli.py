@@ -3972,8 +3972,8 @@ def coverage_diff(
     as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON instead of the text report"),
 ) -> None:
     from aletheore.coverage_reports import discover_coverage_reports, infer_coverage_format, parse_coverage_report
-    from aletheore.diff_symbols import DiffError, git_changes
-    from aletheore.patch_coverage import line_ranges, patch_coverage
+    from aletheore.diff_symbols import DiffError
+    from aletheore.patch_coverage import line_ranges, patch_changes, patch_coverage
 
     repo = Path(_resolve_path(path, path_option)).resolve()
     _checked_dir(str(repo))
@@ -3989,7 +3989,7 @@ def coverage_diff(
                 raise ValueError("no coverage report found at the usual paths; name one with --coverage PATH")
             report_path, report_format = found[0]
         report = parse_coverage_report(report_path, report_format, repo)
-        result = patch_coverage(repo, report, report_path.resolve(), git_changes(repo, base))
+        result = patch_coverage(repo, report, report_path.resolve(), patch_changes(repo, base))
     except (DiffError, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         raise typer.Exit(code=2)
@@ -4010,7 +4010,8 @@ def coverage_diff(
                 typer.echo(heading)
                 for name in result[key]:
                     typer.echo(f"  {name}")
-    if fail_under is not None and result["percent"] is not None and result["percent"] < fail_under:
+    # from the counts, not the rounded percentage: 2 of 3 must not pass 66.67
+    if fail_under is not None and result["total"] and result["covered"] * 100 < fail_under * result["total"]:
         raise typer.Exit(code=1)
 
 

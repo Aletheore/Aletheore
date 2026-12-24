@@ -10,7 +10,19 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from aletheore.coverage_reports import CoverageReport
-from aletheore.diff_symbols import FileChange, git_prefix
+from aletheore.diff_symbols import DiffError, FileChange, git_changes, git_prefix
+
+
+def patch_changes(repo: Path, base: str | None) -> list[FileChange]:
+    """The diff to measure, every path named from the top of the repository. With `base` the line numbers are those of
+    HEAD, so a changed file with uncommitted edits is refused: the report would be numbering different lines."""
+    changes = git_changes(repo, base, untracked_from_top=True)
+    if base is not None:
+        dirty = {c.path for c in git_changes(repo, None, untracked_from_top=True)}
+        both = sorted(dirty & {c.path for c in changes})
+        if both:
+            raise DiffError(f"uncommitted edits in {', '.join(both)}: commit or stash them, or leave out --base")
+    return changes
 
 
 def patch_coverage(repo: Path, report: CoverageReport, report_path: Path, changes: Sequence[FileChange]) -> dict:
@@ -22,8 +34,11 @@ def patch_coverage(repo: Path, report: CoverageReport, report_path: Path, change
         if change.status == "deleted" or not change.path.startswith(prefix):
             continue
         path = change.path[len(prefix):]
-        if path == report_path.name and repo / path == report_path:
+        if repo / path == report_path:
             continue
+        source = repo / path
+        if source.is_file() and source.stat().st_mtime > written:
+            stale.append(path)
         # An untracked file has no hunks: all of it is new.
         added = None if change.status == "added" and not change.hunks else {
             line for hunk in change.hunks for line in range(hunk.new_start, hunk.new_start + hunk.new_len)
@@ -39,9 +54,6 @@ def patch_coverage(repo: Path, report: CoverageReport, report_path: Path, change
         if not covered and not uncovered:
             continue
         files.append({"path": path, "covered_lines": covered, "uncovered_lines": uncovered})
-        source = repo / path
-        if source.is_file() and source.stat().st_mtime > written:
-            stale.append(path)
     covered_count = sum(len(f["covered_lines"]) for f in files)
     total = covered_count + sum(len(f["uncovered_lines"]) for f in files)
     return {
