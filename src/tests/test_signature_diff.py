@@ -273,7 +273,18 @@ def test_is_backward_compatible_change_handles_arrows_comparisons_and_quoted_equ
     # A backtick inside a JS/TS regex literal default must not start a template literal and swallow `, required`.
     assert is_backward_compatible_change("(a: string)", "(a: string, pattern = /`/, required: string)") is False
     # Positional-only `/` followed by division `/` in a default must not behave like a regex literal.
-    assert is_backward_compatible_change("(a)", "(a, /, x = 1 / 2, b = 3)") is True
+    assert is_backward_compatible_change("(a, /)", "(a, /, x = 1 / 2, b = 3)") is True
+    # An unmatched apostrophe inside a flattened comment must not swallow later parameters.
+    assert is_backward_compatible_change("(a)", "(a, b = 1  # don't\n, c: int)") is False
+    # Block comments around parameters/defaults must not trigger regex scanning across commas.
+    assert is_backward_compatible_change("(a)", "(a, b = 1 /* one */, required /* two */)") is False
+    # Postfix `++`/`--`/`!` followed by `/` is division, while `return /` opens a regex literal.
+    assert is_backward_compatible_change("(a)", "(a, b = i++ / 2, required, c = i / 3)") is False
+    assert is_backward_compatible_change("(a)", "(a, b = x! / 2, required, c = y / 3)") is False
+    assert is_backward_compatible_change("(x: int)", "(x: int, f = () => { return /`/ }, required: int)") is False
+    # Generic callbacks with multiple default type params and spaced type generics must stay paired.
+    assert is_backward_compatible_change("(a: string)", "(a: string, cb: <T = string, U = number>() => void)") is False
+    assert is_backward_compatible_change("(a)", "(a, m: Map < string, number > = new Map())") is True
 
 
 def test_regression_fence_stays_silent_when_only_a_body_changes(tmp_path):

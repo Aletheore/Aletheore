@@ -24,13 +24,16 @@ def _index_functions(evidence: dict) -> dict[tuple[str, str], str | None]:
     return index
 
 
-_TWO_CHAR_TOKENS = ("=>", "<=", ">=", "==", "!=", "<<", ">>", "->")
+_TWO_CHAR_TOKENS = ("=>", "<=", ">=", "==", "!=", "<<", ">>", "++", "--", "->")
 _OPEN_TO_CLOSE = {"(": ")", "[": "]", "{": "}"}
 _CLOSE_TO_OPEN = {")": "(", "]": "[", "}": "{"}
-_REGEX_PREV_CHARS = set("([=;:?!&|^~+-*/%<>{")
+_REGEX_PREFIX_KEYWORDS = frozenset(
+    {"return", "typeof", "yield", "await", "throw", "case", "delete", "void", "in", "of", "else", "new"}
+)
 
 
-def _skip_quoted(text: str, start: int) -> int:
+def _skip_quoted(text: str, start: int) -> int | None:
+    """Return index after matching closing quote, or None if unmatched (e.g. apostrophe in comment)."""
     quote_char = text[start]
     i = start + 1
     n = len(text)
@@ -44,17 +47,13 @@ def _skip_quoted(text: str, start: int) -> int:
         elif char == quote_char:
             return i + 1
         i += 1
-    return n
+    return None
 
 
-def _skip_regex(text: str, start: int, prev_sig: str | None) -> int | None:
-    """Return index after a JS/TS/Ruby `/pattern/` literal, or None if `/` is division/marker."""
+def _skip_regex(text: str, start: int) -> int | None:
+    """Return index after a `/pattern/` literal when `/` starts a regex, or None."""
     n = len(text)
     if start + 1 >= n or text[start + 1] in "/*":
-        return None
-    if prev_sig is not None and prev_sig not in _REGEX_PREV_CHARS and not (
-        prev_sig == "," and text[start + 1 :].lstrip()[:1] not in ("", ",", ")")
-    ):
         return None
     i = start + 1
     in_class = False
@@ -75,12 +74,42 @@ def _skip_regex(text: str, start: int, prev_sig: str | None) -> int | None:
     return None
 
 
-def _scan_literal_end(text: str, i: int, prev_sig: str | None) -> int | None:
+def _scan_trivia_or_literal(text: str, i: int, allow_regex: bool) -> tuple[int, bool] | None:
+    """Skip whitespace, block comments, closed quotes, and regex literals. Returns (next_idx, next_allow_regex)."""
+    n = len(text)
+    if text[i].isspace():
+        j = i + 1
+        while j < n and text[j].isspace():
+            j += 1
+        return j, allow_regex
+    if text.startswith("/*", i):
+        end = text.find("*/", i + 2)
+        if end != -1:
+            return end + 2, allow_regex
     if text[i] in "\"'`":
-        return _skip_quoted(text, i)
-    if text[i] == "/":
-        return _skip_regex(text, i, prev_sig)
+        end = _skip_quoted(text, i)
+        if end is not None:
+            return end, False
+        return None
+    if text[i] == "/" and allow_regex and text[i + 1 :].lstrip()[:1] not in ("", ",", ")"):
+        end = _skip_regex(text, i)
+        if end is not None:
+            return end, False
     return None
+
+
+def _next_allow_regex(tok: str, current_allow: bool) -> bool:
+    if tok in ("++", "--"):
+        return False
+    if tok == "!":
+        return current_allow
+    if tok in (")", "]", "}"):
+        return False
+    if len(tok) == 1 and (tok.isalnum() or tok in "_$"):
+        return tok in _REGEX_PREFIX_KEYWORDS
+    if tok[0].isalnum() or tok[0] in "_$":
+        return tok in _REGEX_PREFIX_KEYWORDS
+    return True
 
 
 def _paired_angle_brackets(text: str) -> set[int]:
@@ -90,32 +119,38 @@ def _paired_angle_brackets(text: str) -> set[int]:
     stack: list[tuple[str, int, bool]] = []
     bracket_depth = 0
     in_default = False
-    prev_sig: str | None = None
+    allow_regex = True
     i = 0
     n = len(text)
     while i < n:
-        lit_end = _scan_literal_end(text, i, prev_sig)
-        if lit_end is not None:
-            prev_sig = text[lit_end - 1]
-            i = lit_end
+        skipped = _scan_trivia_or_literal(text, i, allow_regex)
+        if skipped is not None:
+            i, allow_regex = skipped
             continue
         char = text[i]
         if char == ">" and stack and stack[-1][0] == "<":
             _, open_idx, _ = stack.pop()
             paired.add(open_idx)
             paired.add(i)
-            prev_sig = char
+            allow_regex = True
             i += 1
             continue
         matched_two = next((tok for tok in _TWO_CHAR_TOKENS if text.startswith(tok, i)), None)
         if matched_two is not None:
-            prev_sig = matched_two[-1]
+            allow_regex = _next_allow_regex(matched_two, allow_regex)
             i += len(matched_two)
+            continue
+        if char.isalnum() or char in "_$":
+            j = i + 1
+            while j < n and (text[j].isalnum() or text[j] in "_$"):
+                j += 1
+            allow_regex = _next_allow_regex(text[i:j], allow_regex)
+            i = j
             continue
         if char == "=" and bracket_depth == 0:
             if in_default:
-                # A second bare '=' at top-level bracket depth starts a new param's default; drop any unclosed '<'.
-                while stack and stack[-1][0] == "<":
+                # Only discard '<' opened after a parameter default, preserving `<T = X, U = Y>` type params.
+                while stack and stack[-1][0] == "<" and stack[-1][2]:
                     stack.pop()
             in_default = True
         elif char == "," and not stack:
@@ -124,8 +159,8 @@ def _paired_angle_brackets(text: str) -> set[int]:
             stack.append((char, i, False))
             bracket_depth += 1
         elif char == "<":
-            # Space on both sides (`x < y`) marks a binary comparison rather than a generic argument list.
-            is_spaced_cmp = i > 0 and text[i - 1].isspace() and i + 1 < n and text[i + 1].isspace()
+            # Spaced `x < y` inside a default expression is a binary comparison, not a generic type arg list.
+            is_spaced_cmp = in_default and i > 0 and text[i - 1].isspace() and i + 1 < n and text[i + 1].isspace()
             if not is_spaced_cmp:
                 stack.append((char, i, in_default and bracket_depth == 0))
         elif char in _CLOSE_TO_OPEN:
@@ -135,45 +170,49 @@ def _paired_angle_brackets(text: str) -> set[int]:
             if stack and stack[-1][0] == expected:
                 stack.pop()
                 bracket_depth = max(0, bracket_depth - 1)
-        if not char.isspace():
-            prev_sig = char
+        allow_regex = _next_allow_regex(char, allow_regex)
         i += 1
     return paired
 
 
 def _iter_tokens(text: str):
-    """Yield `(index, token, at_top_level)` outside string/regex literals, handling generics and operators."""
+    """Yield `(index, token, at_top_level)` outside literals/comments, handling generics and operators."""
     paired_angles = _paired_angle_brackets(text)
     depth = 0
-    prev_sig: str | None = None
+    allow_regex = True
     i = 0
     n = len(text)
     while i < n:
-        lit_end = _scan_literal_end(text, i, prev_sig)
-        if lit_end is not None:
-            prev_sig = text[lit_end - 1]
-            i = lit_end
+        skipped = _scan_trivia_or_literal(text, i, allow_regex)
+        if skipped is not None:
+            i, allow_regex = skipped
             continue
         char = text[i]
         if char == ">" and i in paired_angles:
             yield i, char, depth == 0
             depth = max(0, depth - 1)
-            prev_sig = char
+            allow_regex = True
             i += 1
             continue
         matched_two = next((tok for tok in _TWO_CHAR_TOKENS if text.startswith(tok, i)), None)
         if matched_two is not None:
             yield i, matched_two, depth == 0
-            prev_sig = matched_two[-1]
+            allow_regex = _next_allow_regex(matched_two, allow_regex)
             i += len(matched_two)
+            continue
+        if char.isalnum() or char in "_$":
+            j = i + 1
+            while j < n and (text[j].isalnum() or text[j] in "_$"):
+                j += 1
+            allow_regex = _next_allow_regex(text[i:j], allow_regex)
+            i = j
             continue
         yield i, char, depth == 0
         if char in "([{" or (char == "<" and i in paired_angles):
             depth += 1
         elif char in ")]}":
             depth = max(0, depth - 1)
-        if not char.isspace():
-            prev_sig = char
+        allow_regex = _next_allow_regex(char, allow_regex)
         i += 1
 
 
