@@ -6255,3 +6255,10 @@ an in-range neighboring expression stays quiet, chained multiplication is
 evaluated, and an out-of-range `atoi` literal is reported. The graph suite passes **778 tests**; Ruff and
 `git diff --check` pass. No CASTLE replay was run for this change, so there is
 no benchmark metric claim.
+
+The same pass also adds a distinct medium-confidence hint when external input
+reaches a multiplied `malloc` size in the same function. A tainted count in
+`malloc(count * sizeof(int))` is reported, while a constant allocation stays
+quiet. This is a review candidate rather than an overflow proof: no range or
+guard-dominance claim is made. The rule currently covers local flows to
+`malloc`, not interprocedural allocation sizes or other allocators.

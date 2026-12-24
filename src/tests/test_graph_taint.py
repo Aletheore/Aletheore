@@ -8428,6 +8428,34 @@ def test_c_graph_reports_proven_signed_integer_overflow_and_keeps_safe_arithmeti
     assert chain_skipped == []
 
 
+def test_c_graph_marks_untrusted_multiplication_reaching_malloc_as_overflow_hint(tmp_path):
+    (tmp_path / "tainted").mkdir()
+    (tmp_path / "safe").mkdir()
+    tainted = _c_repo(
+        tmp_path / "tainted", ".c",
+        '#include <stdlib.h>\nint main(int argc, char **argv) { '
+        'int count = atoi(argv[1]); int *items = malloc(count * sizeof(int)); '
+        'return items == 0 || argc < 1; }\n',
+        "",
+    )
+    safe = _c_repo(
+        tmp_path / "safe", ".c",
+        '#include <stdlib.h>\nint main(void) { int *items = malloc(8 * sizeof(int)); '
+        'return items == 0; }\n',
+        "",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(tainted, build_call_graph(tainted, ["c"]))
+    safe_findings, safe_skipped = find_c_cpp_memory_candidates(safe, build_call_graph(safe, ["c"]))
+
+    candidate, = [finding for finding in findings if finding["rule_id"] == "c-cpp-graph-untrusted-allocation-size-overflow"]
+    assert candidate["confidence"] == "MEDIUM" and candidate["hint"] is True
+    assert candidate["proof"]["size_expression"] == "count * sizeof(int)"
+    assert skipped == []
+    assert not [finding for finding in safe_findings if finding["rule_id"] == candidate["rule_id"]]
+    assert safe_skipped == []
+
+
 def test_cpp_graph_path_flow_follows_external_input_to_open(tmp_path):
     repo = _c_repo(
         tmp_path, ".cpp",

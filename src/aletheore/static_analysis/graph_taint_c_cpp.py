@@ -1685,6 +1685,53 @@ def _c_signed_integer_overflow_findings(function: dict) -> list[dict]:
     return findings
 
 
+def _c_tainted_allocation_size_findings(function: dict, flow: Flow, model) -> list[dict]:
+    """Surface untrusted multiplication used as a heap allocation size."""
+    seeds, source_line = _source_buffers(function)
+    if not seeds:
+        return []
+    fx = flow.effects(function["fn"], model)
+    findings: list[dict] = []
+    for call in function["calls"]:
+        if _call_name(call, function["source"]) != "malloc":
+            continue
+        names = _tainted_names(function, seeds, call.start_byte, fx=fx)
+        if not names:
+            continue
+        args = _arguments(call)
+        if len(args) != 1:
+            continue
+        multiplication = next(
+            (
+                node for node in _walk(args[0])
+                if node.type == "binary_expression"
+                and node.child_by_field_name("operator") is not None
+                and _text(function["source"], node.child_by_field_name("operator")) == "*"
+                and any(
+                    _contains_base(operand, function["source"], names)
+                    for operand in (node.child_by_field_name("left"), node.child_by_field_name("right"))
+                    if operand is not None
+                )
+            ),
+            None,
+        )
+        if multiplication is None:
+            continue
+        line = call.start_point[0] + 1
+        findings.append({
+            "tool": "aletheore_graph", "rule_id": "c-cpp-graph-untrusted-allocation-size-overflow",
+            "rule_name": "External input controls a multiplied heap allocation size",
+            "severity": "info", "type": "vulnerability", "category": "security",
+            "cwe": ["CWE-190", "CWE-131"], "confidence": "MEDIUM", "hint": True,
+            "evidence_type": "internal_graph_taint_candidate", "path": function["path"],
+            "line": line,
+            "message": "External input reaches a multiplied malloc size; validate the count and use checked multiplication before allocating.",
+            "flow_source": {"file": function["path"], "line": source_line or function["line"]},
+            "proof": {"allocation": "malloc", "size_expression": _text(function["source"], multiplication)},
+        })
+    return findings
+
+
 def _c_loop_index_range(function: dict, access, index_name: str, values: dict[str, int]) -> tuple[int, int] | None:
     parent = access.parent
     while parent is not None and parent.type != "function_definition":
@@ -3672,6 +3719,7 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
         findings.extend(_unbounded_scan_write_findings(function))
         findings.extend(_c_out_of_bounds_read_findings(function, local_definitions_by_name))
         findings.extend(_c_signed_integer_overflow_findings(function))
+        findings.extend(_c_tainted_allocation_size_findings(function, flow, model))
         resolved = resolved_callees_by_call.get((function["path"], function["name"]), {})
         function["_resolved_callees"] = resolved
         bindings = _c_scope_bindings(function)
