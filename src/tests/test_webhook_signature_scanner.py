@@ -254,10 +254,10 @@ def test_route_auth_siblings_recognize_kotlin_class_level_pre_authorize(tmp_path
     path = "Controllers.kt"
     (tmp_path / path).write_text(
         "@PreAuthorize(\"hasRole('ADMIN')\")\nclass ProtectedController {\n"
-        "  fun privateRoute() { return \"private\" }\n"
+        "  fun privateRoute() = \"private\"\n"
         "}\n"
         "class PublicController {\n"
-        "  fun publicRoute() { return \"public\" }\n"
+        "  fun publicRoute() = \"public\"\n"
         "}\n"
     )
 

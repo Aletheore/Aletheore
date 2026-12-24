@@ -8,6 +8,8 @@ import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from tree_sitter import Parser
+
 from aletheore.endpoint_clients import (
     _COMPILED_CALLS,
     _METHODS as _CLIENT_METHODS,
@@ -292,6 +294,31 @@ def _handler_body(
         tail = text[match.end():]
         end_match = re.search(r"(?m)^\s*end\b", tail)
         return tail[:end_match.start()] if end_match else None
+    kotlin_close = text.find(")", match.end(), match.end() + 2048) if language == "kotlin" else -1
+    kotlin_tail = text[kotlin_close + 1:kotlin_close + 2049] if kotlin_close >= 0 else ""
+    kotlin_equal = kotlin_tail.find("=")
+    kotlin_brace = kotlin_tail.find("{")
+    if language == "kotlin" and kotlin_equal >= 0 and (kotlin_brace < 0 or kotlin_equal < kotlin_brace):
+        source = text.encode("utf-8")
+        try:
+            tree = Parser(LANGUAGE_BY_EXTENSION[".kt"][1]).parse(source)
+        except (RecursionError, ValueError, TypeError):
+            return None
+        name_offset = match.start() + match.group(0).rfind(name)
+        byte_offset = len(text[:name_offset].encode("utf-8"))
+        stack = [tree.root_node]
+        while stack:
+            node = stack.pop()
+            if node.start_byte <= byte_offset < node.end_byte:
+                if node.type == "function_declaration":
+                    body = next((child for child in node.named_children if child.type == "function_body"), None)
+                    if body is not None:
+                        body_text = source[body.start_byte:body.end_byte].decode("utf-8", errors="ignore").strip()
+                        if body_text.startswith("="):
+                            return "return " + body_text[1:].strip()
+                        return body_text
+                stack.extend(reversed(node.named_children))
+        return None
     opening = match.end() - 1 if text[match.end() - 1:match.end()] == "{" else text.find("{", match.end(), match.end() + 2048)
     if opening < 0:
         return None

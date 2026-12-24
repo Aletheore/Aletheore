@@ -6799,3 +6799,12 @@ which it previously could not isolate. Regression cases cover guarded and
 unguarded sibling controllers in each language. The route/webhook and OpenAPI
 contract suites passed (**47 tests**), Ruff passed, and `git diff --check`
 passed.
+
+### Extract expression-bodied Kotlin route handlers (2026-12-25)
+
+The shared handler extractor now uses Kotlin syntax-tree body spans for
+expression-bodied functions, including their implicit return value. This lets
+route authorization and contract-shape checks inspect valid handlers such as
+`fun route() = ...` instead of silently treating them as unisolatable. The
+route/webhook and OpenAPI contract suites passed (**47 tests**), Ruff passed,
+and `git diff --check` passed.

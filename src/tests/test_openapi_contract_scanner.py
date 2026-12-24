@@ -438,7 +438,7 @@ _HANDLER_SHAPES = [
     ("go", 'func handle(w, r) { body.Accepted; return map[string]any{"known": 1} }', "handle"),
     ("rust", 'fn handle(body: Body) { body.accepted; return Json({"known": 1}); }', "handle"),
     ("java", 'Response handle(Request request) { request.getAccepted(); return new Response(){known = 1}; }', "handle"),
-    ("kotlin", 'fun handle(request: Request) { request.getAccepted(); return Response(known = 1) }', "handle"),
+    ("kotlin", 'fun handle(request: Request): Response = Response(known = 1).also { request.getAccepted() }', "handle"),
     ("ruby", 'def handle\n params[:accepted]\n return {known: 1}\nend\n', "handle"),
     ("php", '<?php\nfunction handle($request) { $request->input("accepted"); return ["known" => 1]; }', "handle"),
     ("c", 'void handle() { cJSON_GetObjectItem(body, "accepted"); cJSON_AddStringToObject(response, "known", "x"); }', "handle"),
