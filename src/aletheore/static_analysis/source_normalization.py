@@ -239,3 +239,138 @@ def mask_javascript_html_comment_dotall_regexes(source: bytes) -> bytes:
             previous_significant = current
         index += 1
     return bytes(output)
+
+
+def normalize_javascript_html_comment_regexes(source: bytes) -> tuple[bytes, tuple[int, ...]]:
+    """Normalize Semgrep-hostile HTML comment regexes and record byte insertions.
+
+    The common dotall form is byte-length preserving and handled above. A
+    smaller literal such as ``/<!--/`` has no redundant regex syntax to trade
+    for an equivalent escape, so encode ``<`` as ``\\x3c`` and return its
+    original byte position for the scanner's location mapper.
+    """
+    normalized = mask_javascript_html_comment_dotall_regexes(source)
+    if normalized != source:
+        source = normalized
+    output = bytearray()
+    insertions: list[int] = []
+    index = 0
+    previous_significant: int | None = None
+    while index < len(source):
+        current = source[index]
+        following = source[index + 1] if index + 1 < len(source) else None
+        if current in (ord("'"), ord('"'), ord("`")):
+            quote = current
+            start = index
+            index += 1
+            while index < len(source):
+                if source[index] == ord("\\"):
+                    index += 2
+                elif source[index] == quote:
+                    index += 1
+                    break
+                else:
+                    index += 1
+            output.extend(source[start:index])
+            previous_significant = quote
+            continue
+        if current == ord("/") and following == ord("/"):
+            newline = source.find(b"\n", index + 2)
+            end = len(source) if newline < 0 else newline + 1
+            output.extend(source[index:end])
+            index = end
+            continue
+        if current == ord("/") and following == ord("*"):
+            closing = source.find(b"*/", index + 2)
+            end = len(source) if closing < 0 else closing + 2
+            output.extend(source[index:end])
+            index = end
+            continue
+        regex_prefix = False
+        if current == ord("/"):
+            regex_prefix = previous_significant in b"([{=,:;!&|?+-*%^~<>" if previous_significant is not None else False
+            if not regex_prefix:
+                prefix = source[max(0, index - 24):index].rstrip()
+                regex_prefix = re.search(
+                    rb"\b(?:return|throw|case|yield|await|delete|void|typeof)\s*$", prefix,
+                ) is not None
+        if current == ord("/") and regex_prefix:
+            cursor = index + 1
+            escaped = False
+            in_class = False
+            while cursor < len(source):
+                char = source[cursor]
+                if escaped:
+                    escaped = False
+                elif char == ord("\\"):
+                    escaped = True
+                elif char == ord("["):
+                    in_class = True
+                elif char == ord("]"):
+                    in_class = False
+                elif char == ord("/") and not in_class:
+                    end = cursor + 1
+                    while end < len(source) and source[end] in b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ":
+                        end += 1
+                    literal = source[index:end]
+                    if literal.startswith(b"/<!--"):
+                        insertion = index + 1
+                        output.extend(source[index:insertion])
+                        output.extend(b"\\x3c")
+                        output.extend(source[insertion + 1:end])
+                        insertions.append(insertion)
+                    else:
+                        output.extend(literal)
+                    index = end
+                    previous_significant = ord("r")
+                    break
+                cursor += 1
+            else:
+                output.append(current)
+                index += 1
+            continue
+        output.append(current)
+        if current not in b" \t\r\n":
+            previous_significant = current
+        index += 1
+    return bytes(output), tuple(insertions)
+
+
+def escape_jsx_url_attribute_ampersands(source: bytes) -> tuple[bytes, tuple[int, ...]]:
+    """Encode raw query separators in JSX URL attributes for older parsers.
+
+    JSX decodes ``&amp;`` back to ``&`` at runtime. Some Semgrep parser
+    versions reject otherwise valid quoted URL attributes at the first raw
+    ampersand. Only URL-bearing attributes on opening JSX tags are changed;
+    existing named and numeric entities, text, comments, and JS strings remain
+    intact. Returned positions allow scan results to be mapped to the source.
+    """
+    tag_pattern = re.compile(rb"<[A-Za-z][^<>]*>")
+    attribute_pattern = re.compile(rb"\b(?:href|src|action|formAction|poster|cite)\s*=\s*\"([^\"]*)\"", re.IGNORECASE)
+    entity_pattern = re.compile(rb"&(?:[A-Za-z][A-Za-z0-9]+|#[0-9]+|#x[0-9A-Fa-f]+);")
+    positions: list[int] = []
+    for tag in tag_pattern.finditer(source):
+        for attribute in attribute_pattern.finditer(tag.group(0)):
+            value_start = tag.start() + attribute.start(1)
+            value = attribute.group(1)
+            cursor = 0
+            while True:
+                amp = value.find(b"&", cursor)
+                if amp < 0:
+                    break
+                entity = entity_pattern.match(value, amp)
+                if entity:
+                    cursor = entity.end()
+                    continue
+                positions.append(value_start + amp)
+                cursor = amp + 1
+    if not positions:
+        return source, ()
+    output = bytearray()
+    cursor = 0
+    for position in positions:
+        output.extend(source[cursor:position])
+        output.extend(b"&amp;")
+        cursor = position + 1
+    output.extend(source[cursor:])
+    return bytes(output), tuple(positions)

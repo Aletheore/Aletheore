@@ -6654,3 +6654,17 @@ checkout replay of both rules at the **20-second per-rule budget** scanned
 **350 targets** with **0 findings** and **0 timeouts**. Remaining parser errors
 are five `PartialParsing` diagnostics in TypeScript/JavaScript files and are
 separate from the fixed rule/file timeouts.
+
+### Recover valid HTML-comment regexes and JSX URL attributes (2026-12-24)
+
+The remaining TypeScript/JavaScript parser skips included valid HTML-comment
+regex literals (`/<!--/`) and query separators in quoted JSX URLs. The
+normalization retry now encodes those forms equivalently for the temporary
+Semgrep input, leaves source files untouched, and maps finding byte offsets and
+columns back through each transformation. Tests cover ordinary comments,
+quoted strings, existing HTML entities, both regex forms, and real-engine
+finding positions after the normalized text. The complete Semgrep scanner test
+module passed (**81 tests**), Ruff passed, and a focused replay of the three
+previously skipped files reduced visible partial-parse errors from **3 to 0**
+while retaining **8 findings**. This closes only those reproduced parser gaps;
+it does not establish complete parser coverage for all supported syntax.

@@ -17,7 +17,8 @@ from aletheore.subprocess_utils import command_argv
 from aletheore.static_analysis._exclusions import excluded_dir_names, filter_findings
 from aletheore.safe_io import read_bytes_or_none
 from aletheore.static_analysis.source_normalization import (
-    mask_javascript_html_comment_dotall_regexes,
+    escape_jsx_url_attribute_ampersands,
+    normalize_javascript_html_comment_regexes,
     mask_typescript_type_star_exports,
     mask_typescript_variance_annotations,
 )
@@ -1016,7 +1017,7 @@ def _retry_normalized_javascript_partials(
     and offsets back to the untouched source.
     """
     errors = payload.get("errors") or []
-    partials: list[tuple[dict, str, Path, bytes]] = []
+    partials: list[tuple[dict, str, Path, bytes, tuple[tuple[tuple[int, ...], int], ...], bytes]] = []
     root = repo_path.resolve()
     for error in errors:
         if not isinstance(error, dict):
@@ -1045,9 +1046,15 @@ def _retry_normalized_javascript_partials(
         normalized = mask_typescript_variance_annotations(source) if suffix in {".ts", ".tsx", ".mts", ".cts"} else source
         if suffix in {".ts", ".tsx", ".mts", ".cts"}:
             normalized = mask_typescript_type_star_exports(normalized)
-        normalized = mask_javascript_html_comment_dotall_regexes(normalized)
+        normalized, html_regex_insertions = normalize_javascript_html_comment_regexes(normalized)
+        normalized, jsx_ampersand_insertions = escape_jsx_url_attribute_ampersands(normalized)
+        position_transforms = tuple(
+            (positions, delta)
+            for positions, delta in ((html_regex_insertions, 3), (jsx_ampersand_insertions, 4))
+            if positions
+        )
         if normalized != source:
-            partials.append((error, relative, relative_path, normalized))
+            partials.append((error, relative, relative_path, normalized, position_transforms, source))
     if not partials:
         return payload, None
 
@@ -1057,7 +1064,7 @@ def _retry_normalized_javascript_partials(
             project_root = Path(temp_name)
             path_map: dict[str, str] = {}
             targets: list[str] = []
-            for _error, relative, relative_path, normalized in partials:
+            for _error, relative, relative_path, normalized, _transforms, _original in partials:
                 staged = project_root / relative_path
                 staged.parent.mkdir(parents=True, exist_ok=True)
                 staged.write_bytes(normalized)
@@ -1073,7 +1080,7 @@ def _retry_normalized_javascript_partials(
             unresolved: set[str] = set()
             for error in retry_errors:
                 if not isinstance(error, dict):
-                    unresolved.update(relative for _item, relative, _path, _source in partials)
+                    unresolved.update(relative for _item, relative, _path, _source, _transforms, _original in partials)
                     continue
                 raw_path = error.get("path")
                 if isinstance(raw_path, str):
@@ -1085,7 +1092,7 @@ def _retry_normalized_javascript_partials(
                         unresolved.add(relative)
                         error["path"] = str(root / relative)
                 else:
-                    unresolved.update(relative for _item, relative, _path, _source in partials)
+                    unresolved.update(relative for _item, relative, _path, _source, _transforms, _original in partials)
             scanned_paths = (retry.get("paths") or {}).get("scanned") or []
             scanned = set()
             for raw_path in scanned_paths:
@@ -1096,7 +1103,7 @@ def _retry_normalized_javascript_partials(
                         relative = None
                     if relative:
                         scanned.add(relative)
-            candidates = {relative for _item, relative, _path, _source in partials}
+            candidates = {relative for _item, relative, _path, _source, _transforms, _original in partials}
             recovered = candidates & scanned - unresolved
             retained_errors = [
                 error for error in errors
@@ -1123,6 +1130,10 @@ def _retry_normalized_javascript_partials(
                     error_positions[identity] = len(merged_errors)
                 merged_errors.append(error)
             result_payload["errors"] = merged_errors
+            insertion_maps = {
+                relative: (transforms, original)
+                for _item, relative, _path, _normalized, transforms, original in partials
+            }
             mapped_results = []
             for item in retry.get("results") or []:
                 if not isinstance(item, dict):
@@ -1136,6 +1147,9 @@ def _retry_normalized_javascript_partials(
                         relative = None
                     if relative is not None:
                         normalized_item["path"] = str(root / relative)
+                        transforms, original_source = insertion_maps.get(relative, ((), b""))
+                        if transforms:
+                            _restore_normalized_positions(normalized_item, original_source, transforms)
                 mapped_results.append(normalized_item)
             merged_results = []
             seen_results = set()
@@ -1157,6 +1171,89 @@ def _retry_normalized_javascript_partials(
     except OSError as exc:
         return result_payload, f"normalized TypeScript retry could not stage files: {type(exc).__name__}"
     return result_payload, None
+
+
+def _restore_normalized_positions(
+    item: dict,
+    original_source: bytes,
+    transforms: tuple[tuple[tuple[int, ...], int], ...],
+) -> None:
+    """Map Semgrep locations from escaped temporary regexes to original bytes."""
+    def map_offset(normalized_offset: int, stages: tuple[tuple[tuple[int, ...], int], ...]) -> int:
+        offset = normalized_offset
+        for positions, delta in reversed(stages):
+            shift = 0
+            for position in positions:
+                normalized_start = position + shift
+                if offset < normalized_start:
+                    break
+                if offset < normalized_start + 1 + delta:
+                    offset = position
+                    break
+                offset -= delta
+                shift += delta
+        return max(0, offset)
+
+    def original_offset(normalized_offset: int) -> int:
+        return map_offset(normalized_offset, transforms)
+
+    def line_column(offset: int) -> tuple[int, int]:
+        prefix = original_source[:max(0, min(offset, len(original_source)))]
+        line = prefix.count(b"\n") + 1
+        line_start = prefix.rfind(b"\n") + 1
+        column = len(prefix[line_start:].decode("utf-8", errors="replace")) + 1
+        return line, column
+
+    insertion_lines = []
+    for stage_index, (positions, delta) in enumerate(transforms):
+        previous_stages = transforms[:stage_index]
+        for position in positions:
+            original_position = map_offset(position, previous_stages)
+            insertion_lines.append((original_position, delta, *line_column(original_position)))
+    insertion_lines.sort(key=lambda item: (item[2], item[3]))
+
+    def visit(value):
+        if isinstance(value, dict):
+            if isinstance(value.get("line"), int) and ("offset" in value or "col" in value or "column" in value):
+                offset = value.get("offset")
+                if isinstance(offset, int):
+                    mapped = original_offset(offset)
+                    line, _original_column = line_column(mapped)
+                    value["offset"] = mapped
+                    value["line"] = line
+                    for column_key in ("col", "column"):
+                        column = value.get(column_key)
+                        if not isinstance(column, int):
+                            continue
+                        shift = 0
+                        for _position, delta, insertion_line, insertion_column in insertion_lines:
+                            if line != insertion_line:
+                                continue
+                            normalized_column = insertion_column + shift
+                            if column >= normalized_column + 1 + delta:
+                                column -= delta
+                                shift += delta
+                            elif column >= normalized_column:
+                                column = insertion_column
+                        value[column_key] = column
+                else:
+                    line = value["line"]
+                    column_key = "col" if "col" in value else "column"
+                    column = value.get(column_key)
+                    if isinstance(column, int):
+                        shift = 0
+                        for _position, delta, insertion_line, insertion_column in insertion_lines:
+                            if line == insertion_line and column >= insertion_column + 1 + delta + shift:
+                                column -= delta
+                                shift += delta
+                        value[column_key] = column
+            for child in value.values():
+                visit(child)
+        elif isinstance(value, list):
+            for child in value:
+                visit(child)
+
+    visit(item)
 
 
 def _run_incremental_semgrep(binary: str, repo_path: Path, timeout: int | None, plan: dict) -> tuple[dict | None, str | None]:

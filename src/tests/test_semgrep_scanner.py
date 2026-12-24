@@ -598,7 +598,11 @@ def test_real_semgrep_recovers_typescript_type_star_export_with_same_line_mappin
 
 
 def test_javascript_html_comment_regex_normalization_preserves_offsets_and_non_code_text():
-    from aletheore.static_analysis.source_normalization import mask_javascript_html_comment_dotall_regexes
+    from aletheore.static_analysis.source_normalization import (
+        mask_javascript_html_comment_dotall_regexes,
+        escape_jsx_url_attribute_ampersands,
+        normalize_javascript_html_comment_regexes,
+    )
 
     source = (
         b'// /<!--[\\s\\S]*?-->/g must stay a comment\n'
@@ -612,6 +616,19 @@ def test_javascript_html_comment_regex_normalization_preserves_offsets_and_non_c
     assert b'// /<!--[\\s\\S]*?-->/g must stay a comment' in normalized
     assert b'const example = "/<!--[\\s\\S]*?-->/g";' in normalized
     assert b'input.replace(/\\x3c!--[^]*?-->/g, " ")' in normalized
+
+    short_source = b'if (/<!--/.test(value)) return false; // literal remains in the original file\n'
+    escaped, insertions = normalize_javascript_html_comment_regexes(short_source)
+    assert escaped == b'if (/\\x3c!--/.test(value)) return false; // literal remains in the original file\n'
+    assert len(escaped) == len(short_source) + 3
+    assert len(insertions) == 1
+    assert short_source[insertions[0]:insertions[0] + 1] == b"<"
+
+    jsx = b'<a href="https://example.test/?a=1&b=2&amp;c=3">x</a>\nconst text = "a&b";\n'
+    encoded, ampersands = escape_jsx_url_attribute_ampersands(jsx)
+    assert encoded == b'<a href="https://example.test/?a=1&amp;b=2&amp;c=3">x</a>\nconst text = "a&b";\n'
+    assert len(ampersands) == 1
+    assert jsx[ampersands[0]:ampersands[0] + 1] == b"&"
 
 
 def test_typescript_variance_normalization_preserves_offsets_and_parses():
@@ -687,7 +704,7 @@ def test_real_semgrep_recovers_javascript_html_comment_regex_with_same_line_mapp
     source_path.parent.mkdir(parents=True)
     source_path.write_text(
         'const cleaned = html.replace(/<!--[\\s\\S]*?-->/g, " ");\n'
-        'console.log("html-comment-regex-marker");\n',
+        'const denied = /<!--/.test(question); console.log("html-comment-regex-marker");\n',
         encoding="utf-8",
     )
     config = tmp_path / "rules.yaml"
@@ -724,6 +741,57 @@ def test_real_semgrep_recovers_javascript_html_comment_regex_with_same_line_mapp
     finding, = recovered["results"]
     assert Path(finding["path"]).resolve() == source_path.resolve()
     assert finding["start"]["line"] == 2
+    original = source_path.read_bytes()
+    marker_offset = original.index(b"console.log")
+    assert finding["start"].get("offset") == marker_offset
+    assert finding["start"].get("col") == len(original[original.rfind(b"\n", 0, marker_offset) + 1:marker_offset]) + 1
+
+
+def test_real_semgrep_recovers_jsx_url_ampersand_with_original_location_mapping(tmp_path):
+    import shutil
+
+    from aletheore.static_analysis import semgrep_scanner
+
+    binary = shutil.which("semgrep")
+    if binary is None:
+        pytest.skip("real Semgrep is not installed")
+    source_path = tmp_path / "site" / "footer.tsx"
+    source_path.parent.mkdir(parents=True)
+    source_path.write_text(
+        'const denied = /<!--/.test("x"); export const Footer = () => <a href="https://example.test/?utm_source=badge&utm_medium=referral">Status</a>; console.log("jsx-url-marker");\n',
+        encoding="utf-8",
+    )
+    config = tmp_path / "rules.yaml"
+    config.write_text(
+        "rules:\n"
+        "  - id: jsx-url-marker\n"
+        "    languages: [typescript]\n"
+        "    severity: WARNING\n"
+        "    message: marker\n"
+        '    pattern: console.log("jsx-url-marker")\n',
+        encoding="utf-8",
+    )
+    payload = {
+        "results": [],
+        "errors": [{"type": ["PartialParsing", []], "path": str(source_path), "message": "raw JSX query separator rejected"}],
+        "paths": {"scanned": []},
+    }
+
+    recovered, retry_error = semgrep_scanner._retry_normalized_javascript_partials(
+        binary, [str(config)], tmp_path, 60, payload,
+    )
+
+    assert retry_error is None
+    assert not any(
+        isinstance(item, dict) and semgrep_scanner._semgrep_error_type(item) == "partialparsing"
+        for item in recovered.get("errors", [])
+    )
+    finding, = recovered["results"]
+    original = source_path.read_bytes()
+    marker_offset = original.index(b"console.log")
+    assert finding["start"]["offset"] == marker_offset
+    assert finding["start"]["line"] == 1
+    assert finding["start"]["col"] == marker_offset + 1
 
 
 def test_findings_in_conventional_test_sources_are_retained_as_collapsed_hints(tmp_path):
