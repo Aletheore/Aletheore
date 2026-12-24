@@ -5,6 +5,8 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Tightened Rust header/log taint reporting: validated `HeaderValue::from_str` and `from_bytes` construction is no longer called a header-injection sink, and the rule checks tainted values in formatted tracing/log arguments.
+
 - Removed the native CSP scanner's 1,000,000-byte file cap. A regression verifies a weak policy after the former limit is still analyzed and reported.
 
 - Added optional Maven-Lockfile support to dependency scanning. Configured modules recognize JSON and frozen POM lockfiles, including custom JSON names, and report missing per-module locks without requiring a lockfile for ordinary Maven projects.
