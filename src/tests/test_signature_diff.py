@@ -411,3 +411,17 @@ def test_a_comment_between_parameters_is_not_part_of_the_signature(tmp_path):
     assert changed("def f(a, b='#1'):\n    pass\n", "def f(a, b='#2'):\n    pass\n") == ["f"]
     old = "export function f(a: number) {}\n"
     assert changed(old, "export function f(a: number, c = 1 // note, e = 2\n, e: number) {}\n", "m.ts") == ["f"]
+
+
+def test_swift_regex_defaults_stay_one_parameter():
+    old = "(a: Int)"
+    assert is_backward_compatible_change(old, "(a: Int, re: Regex<Substring> = /[(]/, required: Int)", "f.swift") is False
+    assert is_backward_compatible_change(old, "(a: Int, re: Regex<Substring> = /a,b/)", "f.swift") is True
+    assert is_backward_compatible_change(old, "(a: Int, half: Int = total / 2, required: Int, c: Int = n / 3)", "f.swift") is False
+
+
+def test_comparisons_pair_as_type_arguments_only_where_a_language_has_them():
+    assert is_backward_compatible_change("(a)", "(a, *, limit=x<y, required: z>w)", "m.py") is False
+    assert is_backward_compatible_change("(a)", "(a, *, limit=x<y, other=z>w)", "m.py") is True
+    assert is_backward_compatible_change("(a)", "(a, f = g<x, y>(c))", "m.ts") is True
+    assert is_backward_compatible_change("(a)", "(a, m: Map<string, number>)", "m.ts") is False
