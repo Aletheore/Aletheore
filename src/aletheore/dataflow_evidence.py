@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import posixpath
+import re
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 from urllib.request import url2pathname
@@ -22,11 +23,17 @@ class DataflowError(ValueError):
 
 
 def _file_uri_to_path(parsed) -> Path | None:
-    if parsed.netloc and parsed.netloc.lower() != "localhost":
-        raw_path = url2pathname(f"//{parsed.netloc}{unquote(parsed.path)}")
-    else:
-        raw_path = url2pathname(unquote(parsed.path))
-    return Path(raw_path) if raw_path else None
+    """The local path of a file: URI. The host is ignored, and a path that names another machine is None: on Windows,
+    resolving `//host/share` would connect to that host, and the report is untrusted input."""
+    if parsed.path.startswith("//"):
+        return None
+    try:
+        raw_path = url2pathname(parsed.path)  # also decodes the percent escapes
+    except OSError:
+        return None
+    if not raw_path or raw_path.replace("\\", "/").startswith("//"):
+        return None
+    return Path(raw_path)
 
 
 def _location(location: dict, repo: Path, run: dict | None = None) -> dict | None:
@@ -54,11 +61,15 @@ def _location(location: dict, repo: Path, run: dict | None = None) -> dict | Non
         return None
     else:
         rel = unquote(uri.split("?", 1)[0].split("#", 1)[0]).replace("\\", "/")
+        if rel.startswith("//"):
+            return None
         uri_base_id = artifact.get("uriBaseId")
         base_entry = ((run or {}).get("originalUriBaseIds") or {}).get(uri_base_id) if uri_base_id else None
         base = base_entry.get("uri") if isinstance(base_entry, dict) else None
         if isinstance(base, str) and base:
             base_parsed = urlparse(base)
+            base_text = unquote(base.split("?", 1)[0].split("#", 1)[0]).replace("\\", "/")
+            is_drive = bool(re.match(r"[A-Za-z]:/", base_text))
             if base_parsed.scheme == "file":
                 base_path = _file_uri_to_path(base_parsed)
                 if base_path is None:
@@ -67,12 +78,14 @@ def _location(location: dict, repo: Path, run: dict | None = None) -> dict | Non
                     rel = (base_path / rel).resolve().relative_to(repo.resolve()).as_posix()
                 except (ValueError, OSError):
                     return None
-            elif base_parsed.scheme:
-                return None
-            else:
-                base_rel = unquote(base.split("?", 1)[0].split("#", 1)[0]).replace("\\", "/").strip("/")
-                if base_rel:
-                    rel = posixpath.normpath(f"{base_rel}/{rel}")
+            elif base_text.startswith("/") or is_drive:  # a plain absolute path, perhaps of the machine that wrote the report
+                if not base_text.startswith("//") and (not is_drive or os.name == "nt"):
+                    try:
+                        rel = (Path(base_text) / rel).resolve().relative_to(repo.resolve()).as_posix()
+                    except (ValueError, OSError):
+                        pass
+            elif not base_parsed.scheme and base_text.strip("/"):
+                rel = posixpath.normpath(f"{base_text.strip('/')}/{rel}")
         while rel.startswith("./"):
             rel = rel[2:]
         if not rel or rel == "." or rel.startswith("/") or any(part == ".." for part in rel.split("/")):
