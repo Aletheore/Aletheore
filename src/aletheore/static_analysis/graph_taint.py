@@ -910,6 +910,32 @@ def _redos_pattern_text(function: _Function, pattern: Node, before_byte: int) ->
     return compiled
 
 
+def _redos_has_unbounded_quantifier(pattern: str) -> bool:
+    escaped = False
+    in_class = False
+    index = 0
+    while index < len(pattern):
+        character = pattern[index]
+        if escaped:
+            escaped = False
+            index += 1
+            continue
+        if character == "\\":
+            escaped = True
+        elif character == "[":
+            in_class = True
+        elif character == "]":
+            in_class = False
+        elif not in_class and character in "+*":
+            return True
+        elif not in_class and character == "{":
+            closing = pattern.find("}", index + 1)
+            if closing != -1 and re.fullmatch(r"\d+,", pattern[index + 1:closing]):
+                return True
+        index += 1
+    return False
+
+
 def _redos_pattern_is_dangerous(pattern: str) -> bool:
     pairs: list[tuple[int, int]] = []
     stack: list[int] = []
@@ -935,22 +961,27 @@ def _redos_pattern_is_dangerous(pattern: str) -> bool:
         if not suffix or suffix[0] not in "+*{":
             continue
         inner = pattern[start + 1:end]
-        if re.search(r"(?<!\\)[+*]|(?<!\\)\{\d+,\}", inner):
+        if _redos_has_unbounded_quantifier(inner):
             return True
         alternatives: list[str] = []
         alternative_start = 0
         depth = 0
         escaped = False
+        in_class = False
         for index, character in enumerate(inner):
             if escaped:
                 escaped = False
             elif character == "\\":
                 escaped = True
+            elif character == "[":
+                in_class = True
+            elif character == "]":
+                in_class = False
             elif character == "(":
                 depth += 1
             elif character == ")":
                 depth = max(0, depth - 1)
-            elif character == "|" and depth == 0:
+            elif character == "|" and depth == 0 and not in_class:
                 alternatives.append(inner[alternative_start:index])
                 alternative_start = index + 1
         if alternatives:

@@ -4373,6 +4373,8 @@ def test_python_graph_keeps_linear_regex_out_of_cross_file_redos(tmp_path):
         ("(a{2,})+$", True),
         ("(a{1,5})+$", False),
         ("(a{2})+$", False),
+        ("([+])+$", False),
+        ("([a|aa])+$", False),
         ("^[a-z]+$", False),
     ],
 )

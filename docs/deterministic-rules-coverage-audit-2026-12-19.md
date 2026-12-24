@@ -6364,4 +6364,6 @@ and overlapping patterns, plus an end-to-end safe bounded Python flow.
 Python's third-party `regex` module is also modeled when a call supplies a
 literal positive timeout of at most one second. That bounded call remains
 quiet; a longer timeout still produces the LOW-confidence shape hint. Direct
-and precompiled calls are covered.
+and precompiled calls are covered. The classifier ignores regex operators and
+alternation characters inside character classes and respects escaped tokens;
+`([+])+` and `([a|aa])+` remain safe controls.
