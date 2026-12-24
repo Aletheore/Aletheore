@@ -502,10 +502,14 @@ def _helper_call_is_constant_after_tainted_branch(
         return False
 
     helper, parameters = candidates[0]
+    constants = _constant_environment_before(caller, source, call.start_byte)
     seeded = {
         parameter
         for parameter, argument in zip(parameters, call_args)
-        if _expression_identifiers(argument) & tainted_names
+        if (
+            _expression_identifiers(argument) & tainted_names
+            or _eval_constant(argument, source, constants) is _UNKNOWN
+        )
     }
     if not seeded:
         return False

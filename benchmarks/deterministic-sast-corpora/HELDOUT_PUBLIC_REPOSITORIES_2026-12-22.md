@@ -210,11 +210,15 @@ a locally proven-safe collection value. Parse failures and unproven or live
 input keep the finding.
 
 Replayed the updated filter against the saved OWASP Benchmark JSON at
-`/private/tmp/aletheore-pr2041-current-owasp-plus-native.json`. Of 49 labeled
-safe CWE-78 cases reported by the Java command rule, 37 were suppressed; all
-46 labeled vulnerable cases remained. Across the full saved scan, the scored
-CWE-78 outcome changed from TP 46 / FP 49 / FN 80 / TN 76 to TP 46 / FP 12 /
-FN 80 / TN 113. The saved case-level cohort now has 79.3% precision and
-36.5% recall for CWE-78. This is a targeted replay against previously saved
-results and the benchmark labels, not a fresh scan or an independent precision
-estimate. The remaining 12 safe command hits need further review.
+`/private/tmp/aletheore-pr2041-current-owasp-plus-native.json`. The first pass
+suppressed 37 of 49 labeled safe CWE-78 cases while retaining all 46 labeled
+vulnerable cases. A follow-up extended the proof across a unique same-file
+helper: unknown call arguments are conservatively treated as tainted, and the
+helper must prove the input is excluded from its returned value. The replay
+now suppresses 42 of 49 labeled safe cases and still retains all 46 vulnerable
+cases. Across the full saved scan, the scored CWE-78 outcome changed from TP
+46 / FP 49 / FN 80 / TN 76 to TP 46 / FP 7 / FN 80 / TN 118. The saved
+case-level cohort now has 86.8% precision and 36.5% recall for CWE-78. This is
+a targeted replay against previously saved results and benchmark labels, not
+a fresh scan or an independent precision estimate. Seven safe command hits
+remain unproven by the local filter.

@@ -548,6 +548,58 @@ def test_java_command_filter_keeps_live_request_command(tmp_path):
     assert _filter_proven_dead_java_findings([finding], tmp_path) == [finding]
 
 
+def test_java_command_filter_proves_dead_input_through_unique_helper(tmp_path):
+    path = tmp_path / "CommandExample.java"
+    path.write_text(
+        "class CommandExample {\n"
+        "  void run(Wrapper wrapper) throws Exception {\n"
+        '    String value = wrapper.read();\n'
+        '    String command = new Helper().choose(value);\n'
+        "    Runtime.getRuntime().exec(command);\n"
+        "  }\n"
+        "  static class Helper {\n"
+        "    String choose(String input) {\n"
+        "      String output;\n"
+        '      if (false) output = input; else output = "echo safe";\n'
+        "      return output;\n"
+        "    }\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    finding = {
+        "check_id": "local.java-runtime-exec-command-injection",
+        "path": str(path),
+        "start": {"line": 5, "col": 5},
+    }
+    assert finding_uses_only_proven_dead_java_input(path, 5)
+    assert _filter_proven_dead_java_findings([finding], tmp_path) == []
+
+
+def test_java_command_filter_keeps_live_helper_passthrough(tmp_path):
+    path = tmp_path / "CommandExample.java"
+    path.write_text(
+        "class CommandExample {\n"
+        "  void run(Wrapper wrapper) throws Exception {\n"
+        '    String value = wrapper.read();\n'
+        '    String command = new Helper().choose(value);\n'
+        "    Runtime.getRuntime().exec(command);\n"
+        "  }\n"
+        "  static class Helper {\n"
+        "    String choose(String input) { return input; }\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    finding = {
+        "check_id": "local.java-runtime-exec-command-injection",
+        "path": str(path),
+        "start": {"line": 5, "col": 5},
+    }
+    assert not finding_uses_only_proven_dead_java_input(path, 5)
+    assert _filter_proven_dead_java_findings([finding], tmp_path) == [finding]
+
+
 def test_scanner_filter_removes_java_xss_only_when_response_value_is_proven_dead(tmp_path):
     path = tmp_path / "Example.java"
     path.write_text(
