@@ -950,7 +950,7 @@ def _java_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
         # HttpClient.send(HttpRequest, ...) is the network sink; do not treat
         # arbitrary application methods named send as outbound HTTP. Restrict
         # this adapter to locals or enclosing-class fields declared HttpClient.
-        if not _java_is_http_client_receiver(function, receiver_name):
+        if not _java_is_http_client_receiver(function, receiver_name, call):
             return False
     elif name not in {"getforobject", "getforentity", "exchange", "uri"}:
         return False
@@ -963,30 +963,44 @@ def _java_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
     )
 
 
-def _java_is_http_client_receiver(function: _Function, receiver_name: str) -> bool:
-    def declaration_has_receiver(declaration) -> bool:
+def _java_is_http_client_receiver(function: _Function, receiver_name: str, call) -> bool:
+    def declaration_binding(declaration) -> tuple[bool, bool]:
         declared_type = declaration.child_by_field_name("type")
-        if declared_type is None or _text(function.source, declared_type).rsplit(".", 1)[-1] != "HttpClient":
-            return False
-        return any(
+        is_http_client = (
+            declared_type is not None
+            and _text(function.source, declared_type).rsplit(".", 1)[-1] == "HttpClient"
+        )
+        has_receiver = any(
             variable.type == "variable_declarator"
             and (name := variable.child_by_field_name("name")) is not None
             and _text(function.source, name) == receiver_name
             for variable in _walk(declaration)
         )
+        return has_receiver, is_http_client
 
-    if any(
-        declaration.type == "local_variable_declaration" and declaration_has_receiver(declaration)
-        for declaration in function.assignments
-    ):
-        return True
+    for declaration in function.assignments:
+        if declaration.type != "local_variable_declaration" or declaration.start_byte >= call.start_byte:
+            continue
+        has_receiver, is_http_client = declaration_binding(declaration)
+        scope = declaration.parent
+        while scope is not None and scope.type not in {
+            "block", "constructor_body", "switch_block", "for_statement",
+            "enhanced_for_statement", "lambda_expression",
+        }:
+            scope = scope.parent
+        if has_receiver and scope is not None and scope.start_byte <= call.start_byte < scope.end_byte:
+            # A same-named local shadows the class field, including when it is
+            # a non-HTTP client whose method is also named send.
+            return is_http_client
 
     parent = function.node.parent
     while parent is not None:
         if parent.type in {"class_declaration", "interface_declaration", "enum_declaration", "record_declaration"}:
             body = parent.child_by_field_name("body")
             return body is not None and any(
-                declaration.type == "field_declaration" and declaration_has_receiver(declaration)
+                declaration.type == "field_declaration"
+                and (binding := declaration_binding(declaration))[0]
+                and binding[1]
                 for declaration in body.named_children
             )
         parent = parent.parent

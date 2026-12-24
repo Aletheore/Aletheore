@@ -3463,6 +3463,46 @@ def test_java_graph_keeps_fixed_jdk_httpclient_url_and_other_send_methods_quiet(
     assert not any(item["cwe"] == ["CWE-918"] for item in findings)
 
 
+def test_java_graph_does_not_use_shadowed_httpclient_field_for_fake_local_send(tmp_path):
+    (tmp_path / "Proxy.java").write_text(
+        "class Proxy { private final java.net.http.HttpClient client = "
+        "java.net.http.HttpClient.newHttpClient(); "
+        "Object handler(String url) { FakeClient client = new FakeClient(); "
+        "return client.send(url); } }\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Proxy.java", "handler": "Proxy.handler", "path": "/proxy/{url}"}],
+    )
+
+    assert skipped == []
+    assert not any(item["cwe"] == ["CWE-918"] for item in findings)
+
+
+def test_java_graph_stops_local_httpclient_shadow_at_its_block_boundary(tmp_path):
+    (tmp_path / "Proxy.java").write_text(
+        "class Proxy { private final java.net.http.HttpClient client = "
+        "java.net.http.HttpClient.newHttpClient(); "
+        "String handler(String url) throws Exception { "
+        "java.net.http.HttpRequest request = java.net.http.HttpRequest.newBuilder("
+        "java.net.URI.create(url)).build(); "
+        "{ FakeClient client = new FakeClient(); client.send(url); } "
+        "return client.send(request, java.net.http.HttpResponse.BodyHandlers.ofString()).body(); } }\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Proxy.java", "handler": "Proxy.handler", "path": "/proxy/{url}"}],
+    )
+
+    assert skipped == []
+    finding, = [item for item in findings if item["cwe"] == ["CWE-918"]]
+    assert finding["rule_id"] == "java-graph-route-ssrf"
+
+
 def test_java_graph_taint_follows_route_parameter_to_cross_file_file_read(tmp_path):
     (tmp_path / "Controller.java").write_text(
         'class Controller { String handler(String fileName) { return Storage.read(fileName); } }\n', encoding="utf-8"

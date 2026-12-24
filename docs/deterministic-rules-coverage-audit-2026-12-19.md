@@ -5942,8 +5942,9 @@ The Java graph now recognizes request-tainted `HttpRequest` values passed to
 Spring `RestTemplate` calls while keeping unrelated methods named `send`
 outside the sink model. Regression fixtures cover a route parameter wrapped
 through `HttpRequest.newBuilder(URI.create(...))` for both local and injected
-clients, a literal safe URL, and an unrelated `FakeClient.send` call. The
-Java-focused graph suite passed **208 tests**. Inherited client fields,
-interface-typed wrapper aliases, and dynamic request-builder flows remain
-unresolved; this is additional native coverage, not a claim of complete Java
-SSRF coverage.
+clients, a literal safe URL, an unrelated `FakeClient.send`, and a same-named
+non-HTTP local shadowing a class field, including a local whose lexical block
+ends before a later field call. The Java-focused graph suite passed **210
+tests**. Inherited client fields, interface-typed wrapper aliases, and dynamic
+request-builder flows remain unresolved; this is additional native coverage,
+not a claim of complete Java SSRF coverage.
