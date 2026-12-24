@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { chromeCandidates, findChromeExecutable } from "../scripts/chrome-lookup.mjs";
 import * as frames from "../scripts/e2e-frames.mjs";
@@ -25,6 +28,17 @@ describe("chrome-lookup", () => {
         pathExists: (candidate) => candidate === "/usr/bin/chromium",
       }),
     ).toBe("/usr/bin/chromium");
+  });
+
+  it("skips a candidate that is a directory", () => {
+    const dir = mkdtempSync(join(tmpdir(), "chrome-lookup-"));
+    try {
+      const binary = join(dir, "chrome");
+      writeFileSync(binary, "");
+      expect(findChromeExecutable({ env: { CHROME: dir, CHROME_BIN: binary }, platform: "linux" })).toBe(binary);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("throws with the env names when nothing exists", () => {
