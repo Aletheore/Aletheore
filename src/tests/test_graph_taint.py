@@ -8435,7 +8435,8 @@ def test_c_graph_marks_untrusted_multiplication_reaching_malloc_as_overflow_hint
         tmp_path / "tainted", ".c",
         '#include <stdlib.h>\nint main(int argc, char **argv) { '
         'int count = atoi(argv[1]); int *items = malloc(count * sizeof(int)); '
-        'return items == 0 || argc < 1; }\n',
+        'int *resized = realloc(items, count * sizeof(int)); '
+        'return resized == 0 || argc < 1; }\n',
         "",
     )
     safe = _c_repo(
@@ -8448,11 +8449,12 @@ def test_c_graph_marks_untrusted_multiplication_reaching_malloc_as_overflow_hint
     findings, skipped = find_c_cpp_memory_candidates(tainted, build_call_graph(tainted, ["c"]))
     safe_findings, safe_skipped = find_c_cpp_memory_candidates(safe, build_call_graph(safe, ["c"]))
 
-    candidate, = [finding for finding in findings if finding["rule_id"] == "c-cpp-graph-untrusted-allocation-size-overflow"]
-    assert candidate["confidence"] == "MEDIUM" and candidate["hint"] is True
-    assert candidate["proof"]["size_expression"] == "count * sizeof(int)"
+    candidates = [finding for finding in findings if finding["rule_id"] == "c-cpp-graph-untrusted-allocation-size-overflow"]
+    assert {finding["proof"]["allocation"] for finding in candidates} == {"malloc", "realloc"}
+    assert all(finding["confidence"] == "MEDIUM" and finding["hint"] is True for finding in candidates)
+    assert all(finding["proof"]["size_expression"] == "count * sizeof(int)" for finding in candidates)
     assert skipped == []
-    assert not [finding for finding in safe_findings if finding["rule_id"] == candidate["rule_id"]]
+    assert not [finding for finding in safe_findings if finding["rule_id"] == "c-cpp-graph-untrusted-allocation-size-overflow"]
     assert safe_skipped == []
 
 

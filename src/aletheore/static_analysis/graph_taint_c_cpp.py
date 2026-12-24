@@ -1693,17 +1693,19 @@ def _c_tainted_allocation_size_findings(function: dict, flow: Flow, model) -> li
     fx = flow.effects(function["fn"], model)
     findings: list[dict] = []
     for call in function["calls"]:
-        if _call_name(call, function["source"]) != "malloc":
+        allocator = _call_name(call, function["source"])
+        if allocator not in {"malloc", "realloc"}:
             continue
         names = _tainted_names(function, seeds, call.start_byte, fx=fx)
         if not names:
             continue
         args = _arguments(call)
-        if len(args) != 1:
+        size_index = 0 if allocator == "malloc" else 1
+        if len(args) <= size_index:
             continue
         multiplication = next(
             (
-                node for node in _walk(args[0])
+                node for node in _walk(args[size_index])
                 if node.type == "binary_expression"
                 and node.child_by_field_name("operator") is not None
                 and _text(function["source"], node.child_by_field_name("operator")) == "*"
@@ -1725,9 +1727,9 @@ def _c_tainted_allocation_size_findings(function: dict, flow: Flow, model) -> li
             "cwe": ["CWE-190", "CWE-131"], "confidence": "MEDIUM", "hint": True,
             "evidence_type": "internal_graph_taint_candidate", "path": function["path"],
             "line": line,
-            "message": "External input reaches a multiplied malloc size; validate the count and use checked multiplication before allocating.",
+            "message": f"External input reaches a multiplied {allocator} size; validate the count and use checked multiplication before allocating.",
             "flow_source": {"file": function["path"], "line": source_line or function["line"]},
-            "proof": {"allocation": "malloc", "size_expression": _text(function["source"], multiplication)},
+            "proof": {"allocation": allocator, "size_expression": _text(function["source"], multiplication)},
         })
     return findings
 
