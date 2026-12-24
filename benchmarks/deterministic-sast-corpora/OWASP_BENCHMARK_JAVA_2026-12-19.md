@@ -698,3 +698,59 @@ Filtered JSON SHA-256:
 `8b5f71d448a7474b9340de7fe855f60dc9184cfb48e8680147c9a14c3a736e12`.
 Score JSON SHA-256:
 `4266c35ea45808e7ebeaf973bb710e46a67f0db7d3ae1d764e4056fe48746987`.
+
+## CWE-89 Java rule and native graph replay — PR head `042b6582d` (2026-12-24)
+
+This replay targets only the 504 labeled CWE-89 Java cases from the pinned
+BenchmarkJava checkout `86d670ff5ef683a73ba81926c7ba69412e77d364`. The label
+file is Benchmark 1.2 with SHA-256
+`1809f6a690c6cf7dd6685df6ebe2eef8fe3ca93d19a7ca0ce45987ca4f5d78e1`. The
+selected Java test files and the benchmark helper package were copied while
+preserving their original package paths; other benchmark test classes were
+excluded. The application was not built or executed.
+
+Semgrep OSS 1.177.0 scanned the materialized `sql-injection.yaml` rule file
+with the current shared taint models, four jobs, a 20-second per-rule timeout,
+a three-timeout threshold, and uncapped target size. The production Java
+constant-branch post-filter was applied. Semgrep reported 364 raw Java SQL
+rule hits before that filter and detected 227 labeled SQL cases after it. The
+native Java graph pass extracted 1,011 API endpoints and 1,931 call edges,
+produced 135 CWE-89 case candidates, and reported no graph skips. The union
+added 19 cases that Semgrep did not report.
+
+| CWE-89 case-level outcome | Semgrep after production filter + native Java graph |
+| --- | ---: |
+| True positives | 246 |
+| False positives | 0 |
+| False negatives | 26 |
+| True negatives | 232 |
+| Precision | 100.0% |
+| Recall | 90.4% |
+| Specificity | 100.0% |
+| F1 | 95.0% |
+
+Semgrep reported zero errors and timeouts; the graph pass reported zero skips.
+The 26 missed cases are `BenchmarkTest00043`, `BenchmarkTest00196`,
+`BenchmarkTest00428`, `BenchmarkTest00435`, `BenchmarkTest00673`,
+`BenchmarkTest00677`, `BenchmarkTest00678`, `BenchmarkTest00679`,
+`BenchmarkTest00681`, `BenchmarkTest00760`, `BenchmarkTest00769`,
+`BenchmarkTest00770`, `BenchmarkTest00771`, `BenchmarkTest01552`,
+`BenchmarkTest01554`, `BenchmarkTest01557`, `BenchmarkTest01558`,
+`BenchmarkTest01559`, `BenchmarkTest01560`, `BenchmarkTest02090`,
+`BenchmarkTest02356`, `BenchmarkTest02449`, `BenchmarkTest02451`,
+`BenchmarkTest02453`, `BenchmarkTest02454`, and `BenchmarkTest02455`.
+
+The replay artifacts are saved outside the repository under
+`/private/tmp/aletheore-owasp-cwe89-pr2041-2026-12-24/`:
+
+- Post-filter Semgrep JSON: SHA-256
+  `2edf56f124c0c7cfec8573e198cd0503b05a87d01af2a693a02d48b5779de87e`.
+- Native graph findings and skips JSON: SHA-256
+  `1522e7ea418574cfb294297c9426081cbee26247f1bf3f43f662671f42365454`.
+- Combined score JSON: SHA-256
+  `67f07e7c9a1c0a575de424d136427c1249baafc27d6f6a01b680ee1e3a161ba8`.
+
+This is case-level development evidence from a planted benchmark, not a
+manually reviewed sample of real repository findings. It does not satisfy the
+backlog's 50-hit public-repository precision gate or justify promoting the
+rule beyond its current hint tier.
