@@ -16,11 +16,20 @@ today and is a genuine, real signal even at that coarser level.
 from typing import NamedTuple
 
 
+_JS_REGEX_PREFIX_KEYWORDS = frozenset(
+    {"return", "typeof", "yield", "await", "throw", "case", "delete", "void", "in", "of", "else", "new"}
+)
+_SWIFT_REGEX_PREFIX_KEYWORDS = frozenset({"return", "throw", "try", "await", "case", "in", "else"})
+_RUBY_REGEX_PREFIX_KEYWORDS = frozenset({"return", "yield", "case", "in", "else", "then", "when", "and", "or", "not"})
+
+
 class _Syntax(NamedTuple):
     """What `/` and `<` can mean in a language. The default allows both, for a caller that does not know the file."""
 
     regex_literals: bool = True
     angle_generics: bool = True
+    regex_prefix_keywords: frozenset[str] = _JS_REGEX_PREFIX_KEYWORDS
+    positional_only_slash: bool = True
 
 
 def _index_functions(evidence: dict) -> dict[tuple[str, str], str | None]:
@@ -40,9 +49,24 @@ _CLOSE_TO_OPEN = {")": "(", "]": "[", "}": "{"}
 _REGEX_LITERAL_SUFFIXES = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".vue", ".svelte", ".rb", ".swift")
 # Here `<` and `>` only ever compare, so `limit=x<y, required: z>w` is two parameters and not one type argument list.
 _NO_ANGLE_GENERICS_SUFFIXES = (".py", ".pyi", ".rb", ".php")
-_REGEX_PREFIX_KEYWORDS = frozenset(
-    {"return", "typeof", "yield", "await", "throw", "case", "delete", "void", "in", "of", "else", "new"}
-)
+
+
+def _syntax_for_path(path: str | None) -> _Syntax:
+    if not path:
+        return _Syntax()
+    name = path.lower()
+    if name.endswith(".swift"):
+        return _Syntax(True, True, _SWIFT_REGEX_PREFIX_KEYWORDS, False)
+    if name.endswith(".rb"):
+        return _Syntax(True, False, _RUBY_REGEX_PREFIX_KEYWORDS, False)
+    if name.endswith(_REGEX_LITERAL_SUFFIXES):
+        return _Syntax(True, True, _JS_REGEX_PREFIX_KEYWORDS, False)
+    return _Syntax(
+        False,
+        not name.endswith(_NO_ANGLE_GENERICS_SUFFIXES),
+        frozenset(),
+        name.endswith((".py", ".pyi")),
+    )
 
 
 def _skip_quoted(text: str, start: int) -> int | None:
@@ -87,41 +111,42 @@ def _skip_regex(text: str, start: int) -> int | None:
     return None
 
 
-def _scan_trivia_or_literal(text: str, i: int, allow_regex: bool) -> tuple[int, bool] | None:
-    """Skip whitespace, block comments, closed quotes, and regex literals. Returns (next_idx, next_allow_regex)."""
+def _scan_trivia_or_literal(
+    text: str, i: int, allow_regex: bool, after_param_sep: bool, allow_pos_only: bool
+) -> tuple[int, bool, bool] | None:
+    """Skip whitespace, block comments, closed quotes, and regex literals. Returns (next_idx, allow_regex, after_sep)."""
     n = len(text)
     if text[i].isspace():
         j = i + 1
         while j < n and text[j].isspace():
             j += 1
-        return j, allow_regex
+        return j, allow_regex, after_param_sep
     if text.startswith("/*", i):
         end = text.find("*/", i + 2)
         if end != -1:
-            return end + 2, allow_regex
+            return end + 2, allow_regex, after_param_sep
     if text[i] in "\"'`":
         end = _skip_quoted(text, i)
         if end is not None:
-            return end, False
+            return end, False, False
         return None
-    if text[i] == "/" and allow_regex and text[i + 1 :].lstrip()[:1] not in ("", ",", ")"):
+    is_pos_only_slash = after_param_sep and allow_pos_only and text[i + 1 :].lstrip()[:1] in ("", ",", ")")
+    if text[i] == "/" and allow_regex and not is_pos_only_slash:
         end = _skip_regex(text, i)
         if end is not None:
-            return end, False
+            return end, False, False
     return None
 
 
-def _next_allow_regex(tok: str, current_allow: bool) -> bool:
+def _next_allow_regex(tok: str, current_allow: bool, prefix_keywords: frozenset[str]) -> bool:
     if tok in ("++", "--"):
         return False
     if tok == "!":
         return current_allow
     if tok in (")", "]", "}"):
         return False
-    if len(tok) == 1 and (tok.isalnum() or tok in "_$"):
-        return tok in _REGEX_PREFIX_KEYWORDS
     if tok[0].isalnum() or tok[0] in "_$":
-        return tok in _REGEX_PREFIX_KEYWORDS
+        return tok in prefix_keywords
     return True
 
 
@@ -133,12 +158,15 @@ def _paired_angle_brackets(text: str, syntax: _Syntax) -> set[int]:
     bracket_depth = 0
     in_default = False
     allow_regex = True
+    after_param_sep = True
     i = 0
     n = len(text)
     while i < n:
-        skipped = _scan_trivia_or_literal(text, i, allow_regex and syntax.regex_literals)
+        skipped = _scan_trivia_or_literal(
+            text, i, allow_regex and syntax.regex_literals, after_param_sep, syntax.positional_only_slash
+        )
         if skipped is not None:
-            i, allow_regex = skipped
+            i, allow_regex, after_param_sep = skipped
             continue
         char = text[i]
         if char == ">" and stack and stack[-1][0] == "<":
@@ -146,18 +174,21 @@ def _paired_angle_brackets(text: str, syntax: _Syntax) -> set[int]:
             paired.add(open_idx)
             paired.add(i)
             allow_regex = True
+            after_param_sep = False
             i += 1
             continue
         matched_two = next((tok for tok in _TWO_CHAR_TOKENS if text.startswith(tok, i)), None)
         if matched_two is not None:
-            allow_regex = _next_allow_regex(matched_two, allow_regex)
+            allow_regex = _next_allow_regex(matched_two, allow_regex, syntax.regex_prefix_keywords)
+            after_param_sep = False
             i += len(matched_two)
             continue
         if char.isalnum() or char in "_$":
             j = i + 1
             while j < n and (text[j].isalnum() or text[j] in "_$"):
                 j += 1
-            allow_regex = _next_allow_regex(text[i:j], allow_regex)
+            allow_regex = _next_allow_regex(text[i:j], allow_regex, syntax.regex_prefix_keywords)
+            after_param_sep = False
             i = j
             continue
         if char == "=" and bracket_depth == 0:
@@ -183,7 +214,8 @@ def _paired_angle_brackets(text: str, syntax: _Syntax) -> set[int]:
             if stack and stack[-1][0] == expected:
                 stack.pop()
                 bracket_depth = max(0, bracket_depth - 1)
-        allow_regex = _next_allow_regex(char, allow_regex)
+        allow_regex = _next_allow_regex(char, allow_regex, syntax.regex_prefix_keywords)
+        after_param_sep = char in ("(", ",")
         i += 1
     return paired
 
@@ -193,31 +225,37 @@ def _iter_tokens(text: str, syntax: _Syntax = _Syntax()):
     paired_angles = _paired_angle_brackets(text, syntax) if syntax.angle_generics else set()
     depth = 0
     allow_regex = True
+    after_param_sep = True
     i = 0
     n = len(text)
     while i < n:
-        skipped = _scan_trivia_or_literal(text, i, allow_regex and syntax.regex_literals)
+        skipped = _scan_trivia_or_literal(
+            text, i, allow_regex and syntax.regex_literals, after_param_sep, syntax.positional_only_slash
+        )
         if skipped is not None:
-            i, allow_regex = skipped
+            i, allow_regex, after_param_sep = skipped
             continue
         char = text[i]
         if char == ">" and i in paired_angles:
             yield i, char, depth == 0
             depth = max(0, depth - 1)
             allow_regex = True
+            after_param_sep = False
             i += 1
             continue
         matched_two = next((tok for tok in _TWO_CHAR_TOKENS if text.startswith(tok, i)), None)
         if matched_two is not None:
             yield i, matched_two, depth == 0
-            allow_regex = _next_allow_regex(matched_two, allow_regex)
+            allow_regex = _next_allow_regex(matched_two, allow_regex, syntax.regex_prefix_keywords)
+            after_param_sep = False
             i += len(matched_two)
             continue
         if char.isalnum() or char in "_$":
             j = i + 1
             while j < n and (text[j].isalnum() or text[j] in "_$"):
                 j += 1
-            allow_regex = _next_allow_regex(text[i:j], allow_regex)
+            allow_regex = _next_allow_regex(text[i:j], allow_regex, syntax.regex_prefix_keywords)
+            after_param_sep = False
             i = j
             continue
         yield i, char, depth == 0
@@ -225,7 +263,8 @@ def _iter_tokens(text: str, syntax: _Syntax = _Syntax()):
             depth += 1
         elif char in ")]}":
             depth = max(0, depth - 1)
-        allow_regex = _next_allow_regex(char, allow_regex)
+        allow_regex = _next_allow_regex(char, allow_regex, syntax.regex_prefix_keywords)
+        after_param_sep = char in ("(", ",")
         i += 1
 
 
@@ -295,8 +334,7 @@ def is_backward_compatible_change(old_params: str | None, new_params: str | None
     """
     if old_params is None or new_params is None:
         return False
-    name = (path or "").lower()
-    syntax = _Syntax(name.endswith(_REGEX_LITERAL_SUFFIXES), not name.endswith(_NO_ANGLE_GENERICS_SUFFIXES)) if path else _Syntax()
+    syntax = _syntax_for_path(path)
     old_parts = _split_params(old_params, syntax)
     new_parts = _split_params(new_params, syntax)
     if len(new_parts) < len(old_parts):

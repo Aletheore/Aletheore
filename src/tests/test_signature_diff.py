@@ -417,7 +417,12 @@ def test_swift_regex_defaults_stay_one_parameter():
     old = "(a: Int)"
     assert is_backward_compatible_change(old, "(a: Int, re: Regex<Substring> = /[(]/, required: Int)", "f.swift") is False
     assert is_backward_compatible_change(old, "(a: Int, re: Regex<Substring> = /a,b/)", "f.swift") is True
+    assert is_backward_compatible_change(old, "(a: Int, re: Regex = /,x/)", "f.swift") is True
+    assert is_backward_compatible_change(old, "(a: Int, re: Regex = /,x/, required: Int)", "f.swift") is False
     assert is_backward_compatible_change(old, "(a: Int, half: Int = total / 2, required: Int, c: Int = n / 3)", "f.swift") is False
+    # `new` is an ordinary Swift identifier (not a regex-prefix keyword), so `new / 2` stays division.
+    assert is_backward_compatible_change(old, "(a: Int, b: Int = new / 2, needed: Int, c: Int = value / 3)", "f.swift") is False
+    assert is_backward_compatible_change("(a)", "(a, /, re = /,x/)") is True
 
 
 def test_comparisons_pair_as_type_arguments_only_where_a_language_has_them():
