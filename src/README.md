@@ -4,7 +4,7 @@
 
 # Aletheore
 
-<!-- mcp-name: io.github.aletheore/aletheore -->
+<!-- mcp-name: io.github.Aletheore/aletheore -->
 
 Evidence-grounded repository intelligence: a deterministic scanner (tree-sitter + git log, no
 LLM, fully unit-tested) reads a repository and writes `.aletheore/air.json` — languages, module
