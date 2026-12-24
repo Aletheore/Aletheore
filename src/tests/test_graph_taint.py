@@ -9423,6 +9423,27 @@ def test_c_graph_proves_constant_and_loop_array_read_bounds(
     assert bool(read_findings) is expected_read_finding
     assert skipped == []
 
+
+@pytest.mark.parametrize("count_return, expected_read_finding", [(7, True), (4, False)])
+def test_c_graph_tracks_same_file_heap_capacity_and_count_helper(
+    tmp_path, count_return, expected_read_finding,
+):
+    source = "".join([
+        "#include <stdio.h>\n#include <stdlib.h>\n",
+        "typedef struct { int value; } Item;\n",
+        "Item *allocate_items(void) { Item *items = (Item *)malloc(sizeof(Item) * 4); return items; }\n",
+        f"int item_count(Item *items) {{ if (items != NULL) return {count_return}; return 0; }}\n",
+        "int main(void) { Item *items = allocate_items(); int count = item_count(items); ",
+        "for (int i = 0; i < count; ++i) printf(\"%d\", items[i].value); free(items); return 0; }\n",
+    ])
+    repo = _c_repo(tmp_path, ".c", source, "")
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    read_findings = [finding for finding in findings if finding["cwe"] == ["CWE-125"]]
+    assert bool(read_findings) is expected_read_finding
+    assert skipped == []
+
 def test_c_graph_does_not_trust_an_incomplete_digit_validator(tmp_path):
     repo = _c_repo(
         tmp_path, ".c",

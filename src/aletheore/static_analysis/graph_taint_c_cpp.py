@@ -1473,7 +1473,89 @@ def _c_array_info(function: dict, name: str, values: dict[str, int]) -> tuple[in
     return (capacity, type_name) if capacity is not None and capacity >= 0 else None
 
 
-def _c_integer_values(function: dict, before: int, arrays: dict[str, tuple[int, str]]) -> dict[str, int]:
+def _integer_return_max(function: dict, values: dict[str, int]) -> int | None:
+    returns = []
+    for node in _walk(function["node"]):
+        if node.type != "return_statement":
+            continue
+        expression = next(iter(node.named_children), None)
+        if expression is None:
+            continue
+        value = _eval_c_integer(_text(function["source"], expression), values)
+        if value is None:
+            return None
+        returns.append(value)
+    return max(returns) if returns else None
+
+
+def _heap_array_capacity(function: dict, local_definitions: dict) -> int | None:
+    """Infer a same-file returned heap-array count from its malloc/calloc."""
+    returns = [
+        next(iter(node.named_children), None)
+        for node in _walk(function["node"])
+        if node.type == "return_statement"
+    ]
+    returned_names = {
+        _text(function["source"], node).strip()
+        for node in returns
+        if node is not None and node.type == "identifier"
+    }
+    if len(returned_names) != 1:
+        return None
+    returned_name = next(iter(returned_names))
+    values: dict[str, int] = {}
+    for macro, expression in re.findall(
+        r"^\s*#\s*define\s+([A-Za-z_]\w*)\s+([^\n]+)",
+        function["source"].decode("utf-8", errors="replace"),
+        re.MULTILINE,
+    ):
+        value = _eval_c_integer(expression, values)
+        if value is not None:
+            values[macro] = value
+    capacities = []
+    for call in function["calls"]:
+        call_name = _call_name(call, function["source"])
+        args = _arguments(call)
+        if call_name not in {"malloc", "calloc"} or not args:
+            continue
+        assigned = False
+        for node in _walk(function["node"]):
+            if node.type not in {"init_declarator", "assignment_expression"}:
+                continue
+            value = node.child_by_field_name("value") or node.child_by_field_name("right")
+            left = node.child_by_field_name("declarator") or node.child_by_field_name("left")
+            if value is None or left is None or not (value.start_byte <= call.start_byte < value.end_byte):
+                continue
+            if _text(function["source"], _decl_identifier(left) or left).strip() == returned_name:
+                assigned = True
+                break
+        if not assigned:
+            continue
+        if call_name == "calloc":
+            count = _eval_c_integer(_text(function["source"], args[0]), values)
+            if count is not None:
+                capacities.append(count)
+            continue
+        allocation = _text(function["source"], args[0]).strip()
+        match = re.fullmatch(
+            r"sizeof\s*\([^)]*\)\s*\*\s*(.+)|(.+)\s*\*\s*sizeof\s*\([^)]*\)",
+            allocation,
+        )
+        if match is None:
+            continue
+        count_expression = match.group(1) or match.group(2)
+        count = _eval_c_integer(count_expression, values)
+        if count is not None:
+            capacities.append(count)
+    return min(capacities) if capacities else None
+
+
+def _c_integer_values(
+    function: dict,
+    before: int,
+    arrays: dict[str, tuple[int, str]],
+    call_returns: dict[str, int] | None = None,
+) -> dict[str, int]:
     source_text = function["source"].decode("utf-8", errors="replace")
     values: dict[str, int] = {}
     for name, expression in re.findall(r"^\s*#\s*define\s+([A-Za-z_]\w*)\s+([^\n]+)", source_text, re.MULTILINE):
@@ -1491,6 +1573,11 @@ def _c_integer_values(function: dict, before: int, arrays: dict[str, tuple[int, 
             continue
         name = _text(function["source"], name_node)
         value_text = _text(function["source"], value_node).strip()
+        if value_node.type == "call_expression":
+            returned = (call_returns or {}).get(_call_name(value_node, function["source"]))
+            if returned is not None:
+                values[name] = returned
+                continue
         size_match = re.fullmatch(r"sizeof\s*\(\s*([A-Za-z_]\w*)\s*\)\s*/\s*sizeof\s*\(\s*([A-Za-z_]\w*)\s*\)", value_text)
         if size_match is not None:
             array = arrays.get(size_match.group(1))
@@ -1540,11 +1627,35 @@ def _c_loop_index_range(function: dict, access, index_name: str, values: dict[st
     return None
 
 
-def _c_out_of_bounds_read_findings(function: dict) -> list[dict]:
+def _c_out_of_bounds_read_findings(function: dict, local_definitions: dict) -> list[dict]:
     """Find constant or loop-bounded reads beyond known fixed C arrays."""
     findings = []
     deduplicated = set()
     source = function["source"]
+    call_returns = {}
+    for (file_path, helper_name), candidates in local_definitions.items():
+        if file_path != function["path"] or len(candidates) != 1:
+            continue
+        maximum = _integer_return_max(candidates[0], {})
+        if maximum is not None:
+            call_returns[helper_name] = maximum
+    heap_capacities = {}
+    for node in _walk(function["node"]):
+        if node.type not in {"init_declarator", "assignment_expression"}:
+            continue
+        value = node.child_by_field_name("value") or node.child_by_field_name("right")
+        left = node.child_by_field_name("declarator") or node.child_by_field_name("left")
+        if value is None or left is None or value.type != "call_expression":
+            continue
+        pointer_name = _decl_identifier(left)
+        if pointer_name is None:
+            continue
+        callee_name = _call_name(value, source)
+        candidates = local_definitions.get((function["path"], callee_name), ())
+        if len(candidates) == 1:
+            capacity = _heap_array_capacity(candidates[0], local_definitions)
+            if capacity is not None:
+                heap_capacities[_text(source, pointer_name)] = (capacity, "heap")
     for access in (node for node in _walk(function["node"]) if node.type == "subscript_expression"):
         if access.child_by_field_name("argument") is None:
             index_node = access.named_children[1] if len(access.named_children) > 1 else None
@@ -1564,13 +1675,13 @@ def _c_out_of_bounds_read_findings(function: dict) -> list[dict]:
         if parent is not None and parent.type == "assignment_expression" and parent.child_by_field_name("left") == access:
             continue
         array_name = _text(source, array_node)
-        base_values = _c_integer_values(function, access.start_byte, {})
-        array_info = _c_array_info(function, array_name, base_values)
+        base_values = _c_integer_values(function, access.start_byte, {}, call_returns)
+        array_info = _c_array_info(function, array_name, base_values) or heap_capacities.get(array_name)
         if array_info is None:
             continue
         capacity, _type_name = array_info
         arrays = {array_name: array_info}
-        values = _c_integer_values(function, access.start_byte, arrays)
+        values = _c_integer_values(function, access.start_byte, arrays, call_returns)
         index_text = _text(source, index_node).strip()
         offending_index = None
         if index_node.type == "identifier":
@@ -3436,7 +3547,7 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
     states_seen = set()
     for function in unique.values():
         findings.extend(_unbounded_scan_write_findings(function))
-        findings.extend(_c_out_of_bounds_read_findings(function))
+        findings.extend(_c_out_of_bounds_read_findings(function, local_definitions_by_name))
         resolved = resolved_callees_by_call.get((function["path"], function["name"]), {})
         function["_resolved_callees"] = resolved
         bindings = _c_scope_bindings(function)

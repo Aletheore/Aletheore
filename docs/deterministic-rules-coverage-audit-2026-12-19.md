@@ -1373,6 +1373,21 @@ already reported under CWE-120. These are same-corpus development results,
 not held-out precision evidence. The graph suite passes **771 tests**; Ruff
 and `git diff --check` pass.
 
+### C/C++ same-file heap capacity and count summaries (2026-12-24)
+
+The prior CWE-125 heap-size gap is now covered for same-file helper flows.
+The graph pass infers element capacity from returned `malloc`/`calloc`
+allocations and the maximum constant integer returned by a local count
+helper, then compares that count with the caller's loop range. CASTLE-125-6
+is now detected because the allocation holds 9 elements while the helper
+returns 99; CASTLE-125-10 remains quiet because its helper returns 9. Across
+CASTLE's CWE-125 slice, results are now **6 TP, 0 FP, 0 FN, 4 TN**. The full
+250-case replay is **36 TP, 3 FP, 114 FN, 97 TN, 0 skipped**. This summary is
+same-file and relies on constant return/allocation expressions; cross-file
+heap ownership, aliases, and path-sensitive allocation/count relations still
+need coverage. The graph suite passes **773 tests**; Ruff and
+`git diff --check` pass.
+
 ### C/C++ cross-function rejecting path guard and shell reachability (2026-12-24)
 
 The graph pass now follows a narrow same-file case where a path string is
