@@ -494,7 +494,7 @@ def downrank_findings_in_unreachable_modules(static_analysis: dict, dead_code: d
     The module graph cannot prove function-level or route-level reachability.
     This only uses the dead-code pass's stronger file-level result (which also
     accounts for recognized entry points and route handlers), and never drops
-    findings. Test-only paths are handled independently by Semgrep.
+    findings. Route annotation separately marks test-only paths as visible hints.
     """
     findings = static_analysis.get("findings")
     unreachable = dead_code.get("unreachable_modules")
@@ -769,20 +769,21 @@ def annotate_route_reachable_findings(
 
         marked_test_code = False
         for finding in findings:
-            if not isinstance(finding, dict) or finding.get("request_input_flow") is not True:
+            if not isinstance(finding, dict):
                 continue
             sink_path = finding.get("path")
             sink_is_test = isinstance(sink_path, str) and is_test_path(sink_path.replace("\\", "/"))
             flow_paths = []
-            source = finding.get("flow_source")
-            if isinstance(source, dict) and isinstance(source.get("file"), str):
-                flow_paths.append(source["file"])
-            hops = finding.get("flow_hops")
-            if isinstance(hops, list):
-                flow_paths.extend(
-                    hop["file"] for hop in hops
-                    if isinstance(hop, dict) and isinstance(hop.get("file"), str)
-                )
+            if finding.get("request_input_flow") is True:
+                source = finding.get("flow_source")
+                if isinstance(source, dict) and isinstance(source.get("file"), str):
+                    flow_paths.append(source["file"])
+                hops = finding.get("flow_hops")
+                if isinstance(hops, list):
+                    flow_paths.extend(
+                        hop["file"] for hop in hops
+                        if isinstance(hop, dict) and isinstance(hop.get("file"), str)
+                    )
             flow_uses_test = any(is_test_path(path.replace("\\", "/")) for path in flow_paths)
             if sink_is_test or flow_uses_test:
                 finding["test_code"] = True

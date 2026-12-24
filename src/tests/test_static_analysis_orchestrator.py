@@ -944,6 +944,27 @@ def test_request_flow_findings_in_test_paths_are_kept_as_hints(tmp_path):
     assert finding["test_code_basis"] == "finding is in a test, fixture, or spec path"
 
 
+def test_non_flow_scanner_findings_in_test_paths_are_kept_as_hints():
+    result = {"findings": [
+        {
+            "tool": "bandit", "rule_id": "B603", "type": "vulnerability",
+            "category": "security", "path": "tests/test_subprocess.py", "line": 12,
+        },
+        {
+            "tool": "bandit", "rule_id": "B603", "type": "vulnerability",
+            "category": "security", "path": "src/cli.py", "line": 12,
+        },
+    ]}
+
+    annotate_route_reachable_findings(result, [], [])
+
+    test_finding, production_finding = result["findings"]
+    assert test_finding["test_code"] is True
+    assert test_finding["hint"] is True
+    assert test_finding["test_code_basis"] == "finding is in a test, fixture, or spec path"
+    assert "hint" not in production_finding
+
+
 def test_request_flow_with_test_only_source_or_helper_is_marked_test_code(tmp_path):
     result = {"findings": [{
         "tool": "aletheore_graph", "path": "src/cJSON.c", "line": 566,

@@ -6911,3 +6911,27 @@ only for attributes the response actually violates. Regression controls cover
 valid prefixed cookies, missing `Secure`, invalid `SameSite`, and invalid
 `__Host-` path/domain combinations. The full DAST module passed (**134
 tests**), Ruff passed, and `git diff --check` passed.
+
+### Keep all test-path scanner findings as collapsed hints (2026-12-25)
+
+An orchestrator replay exposed that test-path downgrading only ran for native
+request-flow findings. Static warnings from other tools, including Bandit's
+`B603`, stayed at their ordinary report tier. Findings in conventional test,
+fixture, spec, and fuzz paths now remain visible but are marked as test code
+and hints, whether or not the scanner emitted taint-flow evidence. Findings in
+production paths keep their existing tier. The focused orchestrator tests
+passed (**3 tests**) and the full orchestrator suite passed (**70 tests**);
+Ruff and `git diff --check` passed.
+
+The pinned cohort's `B603` population had 332 findings. A deterministic
+SHA-256 sample of 50 was reviewed across the pinned Typer and fmt revisions;
+all 50 were contextual, with no confirmed command-injection cases. Forty-six
+were test-harness invocations using argument arrays and repository-controlled
+modules or fixed inputs. The remaining four were intentional fixed-argument
+tool invocations: URL opening restricted to HTTP(S), completion installation,
+a fixed UnicodeData download, and a Git `-C` directory argument. These hits
+show that the generic B603 message does not establish untrusted command data.
+Per-hit revisions, locations, dispositions, and notes are recorded in
+[`reviews/bandit-b603-2026-12-22.csv`](reviews/bandit-b603-2026-12-22.csv).
+This sample does not promote or suppress Bandit B603; it supplies context for
+its existing review-level warning.
