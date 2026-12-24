@@ -304,6 +304,11 @@ def _sink_variables(method: Node, source: bytes, line: int) -> set[str]:
                 # path arguments can be aliases of request values assigned in
                 # an earlier constant-dead branch.
                 "newInputStream", "newOutputStream", "readString", "getResource", "getResourceAsStream",
+                # Process execution sinks. Runtime.exec and ProcessBuilder's
+                # command setter receive the executable and its arguments;
+                # later input in a local array/list is handled by the
+                # collection proof below.
+                "exec", "command",
             }:
                 arguments = node.child_by_field_name("arguments")
                 if arguments is not None:
@@ -317,6 +322,7 @@ def _sink_variables(method: Node, source: bytes, line: int) -> set[str]:
             if type_name in {
                 "File", "FileInputStream", "FileOutputStream", "FileReader", "FileWriter",
                 "RandomAccessFile",
+                "ProcessBuilder",
             }:
                 variables.update(_expression_identifiers(arguments))
     return variables

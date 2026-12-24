@@ -508,6 +508,46 @@ def test_scanner_filter_removes_only_proven_dead_java_sql_hit(tmp_path):
     assert _filter_proven_dead_java_findings([other], tmp_path) == [other]
 
 
+def test_java_command_filter_removes_only_command_input_proven_dead(tmp_path):
+    path = tmp_path / "CommandExample.java"
+    path.write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "class CommandExample { void run(HttpServletRequest request) throws Exception {\n"
+        'String input = request.getParameter("cmd");\n'
+        'String command;\n'
+        'if (false) command = input; else command = "echo safe";\n'
+        "Runtime.getRuntime().exec(command);\n"
+        "} }\n",
+        encoding="utf-8",
+    )
+    finding = {
+        "check_id": "local.java-runtime-exec-command-injection",
+        "path": str(path),
+        "start": {"line": 6, "col": 1},
+    }
+    assert finding_uses_only_proven_dead_java_input(path, 6)
+    assert _filter_proven_dead_java_findings([finding], tmp_path) == []
+
+
+def test_java_command_filter_keeps_live_request_command(tmp_path):
+    path = tmp_path / "CommandExample.java"
+    path.write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "class CommandExample { void run(HttpServletRequest request) throws Exception {\n"
+        'String command = request.getParameter("cmd");\n'
+        "Runtime.getRuntime().exec(command);\n"
+        "} }\n",
+        encoding="utf-8",
+    )
+    finding = {
+        "check_id": "local.java-runtime-exec-command-injection",
+        "path": str(path),
+        "start": {"line": 4, "col": 1},
+    }
+    assert not finding_uses_only_proven_dead_java_input(path, 4)
+    assert _filter_proven_dead_java_findings([finding], tmp_path) == [finding]
+
+
 def test_scanner_filter_removes_java_xss_only_when_response_value_is_proven_dead(tmp_path):
     path = tmp_path / "Example.java"
     path.write_text(

@@ -199,3 +199,22 @@ manual precision review. The 52 retained candidates are not confirmed
 vulnerabilities. Alamofire is now consumed for this rule and must not be used
 as blind held-out precision evidence for it. The replay does not satisfy the
 50-hit manual-review or 80% promotion gate.
+
+### Follow-up — Java command-injection dead-input filter replay (2026-12-24)
+
+Extended the existing conservative Java dead-input proof to the Java command
+execution hint. It now inspects the inputs to `Runtime.exec`,
+`ProcessBuilder`, and `ProcessBuilder.command` and suppresses a finding only
+when the command value is proven to depend solely on a constant-dead input or
+a locally proven-safe collection value. Parse failures and unproven or live
+input keep the finding.
+
+Replayed the updated filter against the saved OWASP Benchmark JSON at
+`/private/tmp/aletheore-pr2041-current-owasp-plus-native.json`. Of 49 labeled
+safe CWE-78 cases reported by the Java command rule, 37 were suppressed; all
+46 labeled vulnerable cases remained. Across the full saved scan, the scored
+CWE-78 outcome changed from TP 46 / FP 49 / FN 80 / TN 76 to TP 46 / FP 12 /
+FN 80 / TN 113. The saved case-level cohort now has 79.3% precision and
+36.5% recall for CWE-78. This is a targeted replay against previously saved
+results and the benchmark labels, not a fresh scan or an independent precision
+estimate. The remaining 12 safe command hits need further review.

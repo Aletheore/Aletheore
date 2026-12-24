@@ -579,6 +579,7 @@ def _filter_proven_dead_java_findings(results: list[dict], repo_path: Path) -> l
         if not isinstance(item, dict) or str(item.get("check_id") or "").rsplit(".", 1)[-1] not in {
             "sql-injection-java-hint", "jvm-ldap-injection", "java-xss-taint",
             "path-traversal-java-hint", "java-graph-route-path-traversal",
+            "java-runtime-exec-command-injection",
         }:
             filtered.append(item)
             continue
