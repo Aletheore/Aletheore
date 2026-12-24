@@ -1,0 +1,250 @@
+"""Native checks for parser settings that enable XML external entities."""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+import tree_sitter_c_sharp
+import tree_sitter_java
+import tree_sitter_javascript
+import tree_sitter_php
+import tree_sitter_ruby
+import tree_sitter_typescript
+from tree_sitter import Language, Node, Parser
+
+from aletheore.safe_io import read_bytes_or_none
+from aletheore.scanner.graph import _iter_source_files
+
+_JAVA = Language(tree_sitter_java.language())
+_CSHARP = Language(tree_sitter_c_sharp.language())
+_PHP = Language(tree_sitter_php.language_php())
+_RUBY = Language(tree_sitter_ruby.language())
+_JS = Language(tree_sitter_javascript.language())
+_TS = Language(tree_sitter_typescript.language_typescript())
+_TSX = Language(tree_sitter_typescript.language_tsx())
+_JS_EXTENSIONS = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"}
+_JAVA_FEATURES = (
+    "external-general-entities",
+    "external-parameter-entities",
+    "load-external-dtd",
+    "isSupportingExternalEntities",
+    "supportDTD",
+    "IS_SUPPORTING_EXTERNAL_ENTITIES",
+    "SUPPORT_DTD",
+)
+_RUBY_OPTIONS = {"NOENT", "DTDLOAD", "DTDATTR", "DTDVALID"}
+
+
+def _finding(relative: str, line: int, language: str) -> dict:
+    high = language in {"python", "java", "php", "javascript", "typescript"}
+    return {
+        "tool": "aletheore_xml_entity",
+        "rule_id": {
+            "python": "python-xml-external-entities-enabled",
+            "java": "java-xml-entity-expansion-enabled",
+            "csharp": "csharp-xml-entity-expansion-enabled",
+            "php": "php-xml-entity-expansion-enabled",
+            "ruby": "ruby-xml-entity-expansion-enabled",
+            "javascript": "javascript-xml-external-entities-enabled",
+            "typescript": "javascript-xml-external-entities-enabled",
+        }[language],
+        "rule_name": "XML parser enables external entity processing",
+        "severity": "warning" if high else "info",
+        "type": "security",
+        "category": "security",
+        "cwe": ["CWE-611"],
+        "confidence": "HIGH" if high else "MEDIUM",
+        "path": relative,
+        "line": line,
+        "message": "This XML parser setting enables DTD or external-entity processing. Disable it when parsing untrusted XML.",
+    }
+
+
+def _python_findings(source: str, relative: str) -> tuple[list[dict], str | None]:
+    try:
+        tree = ast.parse(source, filename=relative)
+    except (SyntaxError, RecursionError, ValueError) as exc:
+        return [], f"Python source could not be parsed ({type(exc).__name__})"
+    findings = []
+    enabled_uris = {
+        "http://xml.org/sax/features/external-general-entities",
+        "http://xml.org/sax/features/external-parameter-entities",
+        "http://apache.org/xml/features/nonvalidating/load-external-dtd",
+    }
+    for node in (item for item in ast.walk(tree) if isinstance(item, ast.Call)):
+        function = node.func
+        method = function.attr if isinstance(function, ast.Attribute) else function.id if isinstance(function, ast.Name) else ""
+        if method == "XMLParser":
+            if any(
+                keyword.arg in {"resolve_entities", "load_dtd"}
+                and isinstance(keyword.value, ast.Constant)
+                and keyword.value.value is True
+                for keyword in node.keywords
+            ):
+                findings.append(_finding(relative, node.lineno, "python"))
+        elif method == "setFeature" and len(node.args) >= 2:
+            feature, enabled = node.args[:2]
+            feature_name = feature.value if isinstance(feature, ast.Constant) and isinstance(feature.value, str) else (
+                feature.id if isinstance(feature, ast.Name) else ""
+            )
+            if feature_name in enabled_uris or feature_name in {"feature_external_ges", "feature_external_pes"}:
+                if isinstance(enabled, ast.Constant) and enabled.value is True:
+                    findings.append(_finding(relative, node.lineno, "python"))
+    return findings, None
+
+
+def _text(source: bytes, node: Node | None) -> str:
+    return "" if node is None else source[node.start_byte:node.end_byte].decode("utf-8", errors="replace")
+
+
+def _walk(root: Node):
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        yield node
+        stack.extend(reversed(node.named_children))
+
+
+def _java_findings(source: bytes, relative: str) -> tuple[list[dict], str | None]:
+    tree = Parser(_JAVA).parse(source)
+    if tree.root_node.has_error:
+        return [], "Java source did not parse cleanly"
+    findings = []
+    for node in _walk(tree.root_node):
+        if node.type != "method_invocation":
+            continue
+        name = _text(source, node.child_by_field_name("name"))
+        args = node.child_by_field_name("arguments")
+        values = args.named_children if args is not None else []
+        if name == "setXIncludeAware" and values and _text(source, values[-1]).strip() == "true":
+            findings.append(_finding(relative, node.start_point.row + 1, "java"))
+        elif name in {"setFeature", "setProperty"} and len(values) >= 2:
+            key = _text(source, values[0])
+            enabled = _text(source, values[-1]).strip()
+            if enabled == "true" and any(feature in key for feature in _JAVA_FEATURES):
+                findings.append(_finding(relative, node.start_point.row + 1, "java"))
+    return findings, None
+
+
+def _csharp_findings(source: bytes, relative: str) -> tuple[list[dict], str | None]:
+    tree = Parser(_CSHARP).parse(source)
+    if tree.root_node.has_error:
+        return [], "C# source did not parse cleanly"
+    findings = []
+    for node in _walk(tree.root_node):
+        if node.type != "assignment_expression":
+            continue
+        left = _text(source, node.child_by_field_name("left"))
+        right = _text(source, node.child_by_field_name("right"))
+        if left.endswith(".DtdProcessing") and right.endswith(".DtdProcessing.Parse"):
+            findings.append(_finding(relative, node.start_point.row + 1, "csharp"))
+        elif left.endswith(".XmlResolver") and "XmlUrlResolver" in right:
+            findings.append(_finding(relative, node.start_point.row + 1, "csharp"))
+    return findings, None
+
+
+def _php_findings(source: bytes, relative: str) -> tuple[list[dict], str | None]:
+    tree = Parser(_PHP).parse(source)
+    if tree.root_node.has_error:
+        return [], "PHP source did not parse cleanly"
+    findings = []
+    for node in _walk(tree.root_node):
+        if node.type not in {"function_call_expression", "member_call_expression"}:
+            continue
+        name_node = node.child_by_field_name("function") or node.child_by_field_name("name")
+        name = _text(source, name_node).casefold()
+        args = node.child_by_field_name("arguments")
+        values = args.named_children if args is not None else []
+        if name == "libxml_disable_entity_loader" and values and _text(source, values[0]).strip().casefold() == "false":
+            findings.append(_finding(relative, node.start_point.row + 1, "php"))
+        elif name in {"simplexml_load_string", "simplexml_load_file", "loadxml", "load"} and any(
+            "LIBXML_NOENT" in _text(source, arg) or "LIBXML_DTDLOAD" in _text(source, arg)
+            for arg in values
+        ):
+            findings.append(_finding(relative, node.start_point.row + 1, "php"))
+    return findings, None
+
+
+def _ruby_findings(source: bytes, relative: str) -> tuple[list[dict], str | None]:
+    tree = Parser(_RUBY).parse(source)
+    if tree.root_node.has_error:
+        return [], "Ruby source did not parse cleanly"
+    findings = []
+    for node in _walk(tree.root_node):
+        if node.type != "scope_resolution":
+            continue
+        value = _text(source, node)
+        tail = value.rsplit("::", 1)[-1]
+        if value.startswith("Nokogiri::XML::ParseOptions::") and tail in _RUBY_OPTIONS:
+            findings.append(_finding(relative, node.start_point.row + 1, "ruby"))
+    return findings, None
+
+
+def _js_findings(source: bytes, relative: str, language: str, language_parser: Language) -> tuple[list[dict], str | None]:
+    tree = Parser(language_parser).parse(source)
+    if tree.root_node.has_error:
+        return [], "JavaScript/TypeScript source did not parse cleanly"
+    findings = []
+    for node in _walk(tree.root_node):
+        if node.type != "call_expression":
+            continue
+        callee = node.child_by_field_name("function")
+        args = node.child_by_field_name("arguments")
+        if callee is None or args is None or _text(source, callee).rsplit(".", 1)[-1] not in {"parseXml", "parseXmlString"}:
+            continue
+        values = args.named_children
+        options = values[1] if len(values) > 1 else None
+        if options is None or options.type != "object":
+            continue
+        for pair in options.named_children:
+            if pair.type != "pair":
+                continue
+            key = _text(source, pair.child_by_field_name("key")).strip("\"' ")
+            value = _text(source, pair.child_by_field_name("value")).strip()
+            if key == "noent" and value == "true":
+                findings.append(_finding(relative, node.start_point.row + 1, language))
+                break
+    return findings, None
+
+
+def _analyze(path: Path, relative: str) -> tuple[list[dict], str | None]:
+    source = read_bytes_or_none(path)
+    if source is None:
+        return [], "source file could not be read"
+    suffix = path.suffix.lower()
+    if suffix == ".py":
+        return _python_findings(source.decode("utf-8", errors="replace"), relative)
+    if suffix == ".java":
+        return _java_findings(source, relative)
+    if suffix == ".cs":
+        return _csharp_findings(source, relative)
+    if suffix == ".php":
+        return _php_findings(source, relative)
+    if suffix == ".rb":
+        return _ruby_findings(source, relative)
+    if suffix in _JS_EXTENSIONS:
+        language = "typescript" if suffix in {".ts", ".tsx", ".mts", ".cts"} else "javascript"
+        language_parser = _TSX if suffix == ".tsx" else _TS if language == "typescript" else _JS
+        return _js_findings(source, relative, language, language_parser)
+    return [], None
+
+
+def check_xml_entity_settings(repo_path: Path) -> dict:
+    """Find explicit unsafe XML parser settings across supported ecosystems."""
+    repo = Path(repo_path).resolve()
+    findings: list[dict] = []
+    skipped: list[str] = []
+    suffixes = _JS_EXTENSIONS | {".py", ".java", ".cs", ".php", ".rb"}
+    for path in _iter_source_files(repo):
+        if path.suffix.lower() not in suffixes:
+            continue
+        relative = path.relative_to(repo).as_posix()
+        try:
+            file_findings, reason = _analyze(path, relative)
+            findings.extend(file_findings)
+            if reason:
+                skipped.append(f"{relative}: {reason}")
+        except Exception as exc:  # malformed repository input must not abort a scan
+            skipped.append(f"{relative}: XML entity analysis failed ({type(exc).__name__})")
+    return {"checked": True, "reason": None, "findings": findings, "tools_skipped": skipped}
