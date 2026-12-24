@@ -161,3 +161,24 @@ script are committed so the scan can be reproduced. Next evaluation work is a
 deterministic review of a 50-hit sample for each highest-volume unconsumed
 security rule, with confirmed, contextual, and unconfirmed outcomes recorded
 individually.
+
+### Follow-up — Java recursion graph filter replay (2026-12-24)
+
+Replayed only `java-unbounded-recursion` on the pinned Commons IO revision
+`5fd146fdf094321a3fd6f420eb5663a6b9ec900a` with Semgrep 1.177.0, the current
+local rule catalog, `--max-target-bytes 0`, and Aletheore's
+`filter_proven_java_overload_recursion` post-filter. Semgrep returned 25
+candidates with zero reported parse or scan errors. The native Java call graph
+removed seven candidates: six resolved to a different overload or method, and
+one pair was a reflection walk protected by a visited-class set. The removed
+sites were `CloseShieldChannel.java:73`, `BoundedReader.java:112`,
+`CharSequenceReader.java:243`, `QueueInputStream.java:256`,
+`ReadAheadInputStream.java:345`, and `ValidatingObjectInputStream.java:741`
+and `:744`. Eighteen candidates remained.
+
+This is a targeted post-filter replay, not a manually reviewed 50-hit sample.
+The 18 remaining candidates are not confirmed vulnerabilities, and this result
+does not establish a precision estimate or satisfy the 80% promotion gate.
+Commons IO is now consumed for `java-unbounded-recursion`; use another pinned
+project for a blind rule-specific evaluation. Earlier saved full-scan output
+predates this replay and must not be used as the current rule's hit population.
