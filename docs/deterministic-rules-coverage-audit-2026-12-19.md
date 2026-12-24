@@ -6468,7 +6468,7 @@ the same path. The shared deterministic-rule fixture gate passed with the new
 positive case and the direct-open safe control quiet. This remains a syntactic
 same-path candidate.
 
-# Semgrep startup and large-file regression runtime (2026-12-24)
+### Semgrep startup and large-file regression runtime (2026-12-24)
 
 - Local Semgrep startup was spending about 98 seconds in its unrelated
   version/banner request on this host. The scanner now passes
@@ -6482,7 +6482,7 @@ same-path candidate.
   passed **79 tests in 72.51 seconds**, compared with **78 tests in 476.39
   seconds** before the startup change. Ruff and `git diff --check` passed.
 
-# JavaScript SSRF scope and per-rule timeout recovery (2026-12-24)
+### JavaScript SSRF scope and per-rule timeout recovery (2026-12-24)
 
 - The JavaScript SSRF rule repeatedly hit Semgrep's taint fixpoint timeout on
   `src/aletheore/static/map.js`, a browser-side asset that has no server request
