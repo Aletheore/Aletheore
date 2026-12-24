@@ -1683,12 +1683,16 @@ def collect_pins(repo_path: Path) -> tuple[list[tuple[str, str, str]], dict[tupl
                 entries.extend(scopes.values())
             deno_jsr_present |= any(
                 isinstance(mapping, dict)
-                and any(isinstance(value, str) and value.strip().casefold().startswith("jsr:") for value in mapping.values())
+                and any(
+                    isinstance(value, str)
+                    and value.strip().casefold().startswith(("jsr:", "http://", "https://"))
+                    for value in mapping.values()
+                )
                 for mapping in entries
             )
     if deno_jsr_present:
         partial_reasons.append(
-            "Deno JSR advisory coverage is unavailable from OSV; npm packages in deno.lock were checked, but jsr: packages were not."
+            "Deno advisory coverage is partial: npm packages in deno.lock were checked, but JSR and direct HTTP(S) imports do not map to a supported OSV package ecosystem."
         )
     info = {
         "manifest_dirs": list(discovery["dirs"]),

@@ -1265,7 +1265,7 @@ def test_deno_lock_npm_packages_are_checked_and_jsr_gap_is_reported(tmp_path, mo
     (repo / "deno.jsonc").write_text(
         '{\n  // JSR is explicitly visible as partial coverage\n'
         '  "imports": {"npm-lib": "npm:left-pad@^1", "scoped": "npm:@scope/pkg@^2", '
-        '"assert": "jsr:@std/assert@^1"},\n}\n'
+        '"remote": "https://example.test/mod.ts", "assert": "jsr:@std/assert@^1"},\n}\n'
     )
     (repo / "deno.lock").write_text(json.dumps({
         "version": "5",
@@ -1291,7 +1291,7 @@ def test_deno_lock_npm_packages_are_checked_and_jsr_gap_is_reported(tmp_path, mo
     assert captured["pins"] == [("left-pad", "1.3.0", "npm"), ("@scope/pkg", "2.0.1", "npm")]
     assert result["checked"] is True
     assert result["partial_advisory_coverage"] is True
-    assert "Deno JSR advisory coverage is unavailable" in result["note"]
+    assert "JSR and direct HTTP(S) imports" in result["note"]
 
 
 def test_parse_cargo_pins_falls_back_to_cargo_toml_when_no_lockfile(tmp_path):

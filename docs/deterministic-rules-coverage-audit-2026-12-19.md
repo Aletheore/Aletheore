@@ -6741,9 +6741,10 @@ gets a separate `dependency-lockfile-disabled` finding when external
 dependencies are declared. The focused dependency lock and manifest discovery
 suites passed (**120 tests**), Ruff passed, and `git diff --check` passed.
 This adds lock-integrity coverage. Deno lock parsing now feeds pinned npm
-packages into the existing OSV query pipeline. JSR dependencies are explicitly
-labeled partial because OSV does not currently accept a JSR ecosystem; they are
-not silently counted as scanned. Transitive call-site reachability remains
+packages into the existing OSV query pipeline. JSR and direct HTTP(S)
+dependencies are explicitly labeled partial because they do not map to a
+supported OSV package ecosystem; they are not silently counted as scanned.
+Transitive call-site reachability remains
 separate SCA work.
 
 ### Query Deno npm lock pins for advisories (2026-12-25)
@@ -6751,6 +6752,6 @@ separate SCA work.
 The vulnerability collector now reads npm package identities and resolved
 versions from Deno's default or configured lockfile and sends those pins
 through the existing npm OSV query path. JSONC Deno configs are supported, and
-JSR imports set `partial_advisory_coverage` with an explicit note because OSV
-does not currently provide a JSR ecosystem. The full vulnerability suite
+JSR or direct HTTP(S) imports set `partial_advisory_coverage` with an explicit
+note because they do not map to a supported OSV package ecosystem. The full vulnerability suite
 passed (**137 tests**), Ruff passed, and `git diff --check` passed.
