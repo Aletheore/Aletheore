@@ -6467,6 +6467,7 @@ The Go TOCTOU rule now also detects `os.Lstat()` followed by `os.Open()` on
 the same path. The shared deterministic-rule fixture gate passed with the new
 positive case and the direct-open safe control quiet. This remains a syntactic
 same-path candidate.
+
 # Semgrep startup and large-file regression runtime (2026-12-24)
 
 - Local Semgrep startup was spending about 98 seconds in its unrelated
