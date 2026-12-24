@@ -974,7 +974,7 @@ def _redos_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
     regex_methods = {"search", "match", "fullmatch", "findall", "finditer", "split", "sub", "subn"}
     if method not in regex_methods:
         return False
-    positional, _keywords = _call_arguments(call, function.source)
+    positional, keywords = _call_arguments(call, function.source)
     if qualified.rsplit(".", 1)[0] in {"re", "regex"}:
         if len(positional) < 2:
             return False
@@ -987,6 +987,34 @@ def _redos_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
         pattern = receiver
     if not (_is_request_source(value, function.source) or _contains_identifier(value, function.source, tainted)):
         return False
+    timeout = keywords.get("timeout")
+    regex_module = qualified.rsplit(".", 1)[0] == "regex"
+    if not regex_module and pattern.type == "identifier":
+        pattern_name = _text(function.source, pattern)
+        for assignment in sorted(function.assignments, key=lambda item: item.start_byte):
+            if assignment.start_byte >= call.start_byte:
+                break
+            left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
+            if left is None or right is None or left.type != "identifier" or _text(function.source, left) != pattern_name:
+                continue
+            if right.type != "call":
+                regex_module = False
+                continue
+            compile_function = right.child_by_field_name("function")
+            receiver = compile_function.child_by_field_name("object") if compile_function is not None else None
+            regex_module = (
+                compile_function is not None
+                and _text(function.source, compile_function).casefold().rsplit(".", 1)[-1] == "compile"
+                and receiver is not None
+                and _text(function.source, receiver).casefold() == "regex"
+            )
+    if regex_module and timeout is not None:
+        try:
+            timeout_value = python_ast.literal_eval(_text(function.source, timeout))
+        except (RecursionError, SyntaxError, ValueError):
+            timeout_value = None
+        if isinstance(timeout_value, (int, float)) and not isinstance(timeout_value, bool) and 0 < timeout_value <= 1:
+            return False
     pattern_text = _redos_pattern_text(function, pattern, call.start_byte)
     return pattern_text is not None and _redos_pattern_is_dangerous(pattern_text)
 

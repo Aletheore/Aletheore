@@ -4393,6 +4393,27 @@ def test_python_graph_keeps_bounded_regex_repetition_out_of_cross_file_redos(tmp
     assert skipped == []
 
 
+@pytest.mark.parametrize(
+    ("body", "expect_redos"),
+    [
+        ('return regex.search(r"(a+)+$", value, timeout=0.1)', False),
+        ('pattern = regex.compile(r"(a+)+$")\n    return pattern.search(value, timeout=0.1)', False),
+        ('return regex.search(r"(a+)+$", value, timeout=2)', True),
+    ],
+)
+def test_python_graph_models_only_short_literal_regex_module_timeouts(tmp_path, body, expect_redos):
+    repo = _repo(
+        tmp_path,
+        'from db import check\ndef handler(request):\n    return check(request.args.get("value"))\n',
+        f'import regex\ndef check(value):\n    {body}\n',
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert any(finding["cwe"] == ["CWE-1333"] for finding in findings) is expect_redos
+    assert skipped == []
+
+
 def test_python_graph_maps_redos_flow_into_cli_dataflow(tmp_path):
     repo = _repo(
         tmp_path,

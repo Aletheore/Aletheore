@@ -6361,3 +6361,7 @@ The shared regex shape classifier now treats only unbounded `{n,}` quantifiers
 as nested repetition. Bounded `{n}` and `{n,m}` groups do not trigger the
 ReDoS hint by themselves. Regression cases cover bounded, unbounded, nested,
 and overlapping patterns, plus an end-to-end safe bounded Python flow.
+Python's third-party `regex` module is also modeled when a call supplies a
+literal positive timeout of at most one second. That bounded call remains
+quiet; a longer timeout still produces the LOW-confidence shape hint. Direct
+and precompiled calls are covered.
