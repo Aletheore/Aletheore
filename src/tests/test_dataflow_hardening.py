@@ -58,3 +58,55 @@ def test_a_symlinked_output_file_is_not_replaced(tmp_path):
     with pytest.raises(DataflowError):
         import_sarif(_log(tmp_path, {"version": "2.1.0", "runs": []}), repo)
     assert victim.read_text() == "keep"
+
+
+def test_file_uri_and_relative_uribase_resolve_inside_repo(tmp_path):
+    repo = tmp_path / "repo"
+    (repo / "services" / "api").mkdir(parents=True)
+    src = repo / "services" / "api" / "app.py"
+    src.write_text("x = 1\n", encoding="utf-8")
+
+    sarif = {
+        "version": "2.1.0",
+        "runs": [
+            {
+                "tool": {"driver": {"name": "codeql"}},
+                "originalUriBaseIds": {"SRC": {"uri": "services/api"}},
+                "results": [
+                    {
+                        "ruleId": "r1",
+                        "codeFlows": [
+                            {
+                                "threadFlows": [
+                                    {
+                                        "locations": [
+                                            {
+                                                "location": {
+                                                    "physicalLocation": {
+                                                        "artifactLocation": {"uri": src.as_uri()},
+                                                        "region": {"startLine": 1},
+                                                    }
+                                                }
+                                            },
+                                            {
+                                                "location": {
+                                                    "physicalLocation": {
+                                                        "artifactLocation": {"uri": "app.py", "uriBaseId": "SRC"},
+                                                        "region": {"startLine": 1},
+                                                    }
+                                                }
+                                            },
+                                        ]
+                                    }
+                                ]
+                            }
+                        ],
+                    }
+                ],
+            }
+        ],
+    }
+    doc = import_sarif(_log(tmp_path, sarif), repo)
+    assert len(doc["paths"]) == 1
+    assert doc["paths"][0]["source"]["file"] == "services/api/app.py"
+    assert doc["paths"][0]["sink"]["file"] == "services/api/app.py"
