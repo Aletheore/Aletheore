@@ -6691,3 +6691,18 @@ slice still had **6/6 vulnerable cases detected and 0/4 safe cases alerted**:
 four HIGH findings, one MEDIUM finding, and one LOW ABI-dependent hint. The
 replay details and hashes are in the [CASTLE CWE-787 report](../benchmarks/deterministic-sast-corpora/CASTLE_CWE787_2026-12-21.md).
 This same-corpus result is not a held-out precision measurement.
+
+### Recheck previously missed OWASP Java SQL cases on the current graph (2026-12-25)
+
+A targeted native-graph replay used the 30 vulnerable CWE-89 case IDs listed as
+false negatives in the saved pre-fix score. The temporary cohort contained
+those 30 servlet classes plus the benchmark's 21 helper classes, including
+`SeparateClassRequest`, which returns values read from the servlet request.
+With each `doPost` mapped as a route handler, Aletheore's current Java graph
+found SQL flows in **30/30** cases across **295 call edges**, with **0 graph
+skips**. Findings split between route-local and cross-file SQL flows. This
+rechecks those previously missed cases; it is not a new score for all 504
+cases, nor a held-out precision estimate. The benchmark snapshot is
+`86d670ff5ef683a73ba81926c7ba69412e77d364`; the tested
+`graph_taint_java.py` SHA-256 is
+`4a42c612c297b3d5b1d1cbcf0617b27065f3e5c714bd25ca9f92f4173fbf226d`.
