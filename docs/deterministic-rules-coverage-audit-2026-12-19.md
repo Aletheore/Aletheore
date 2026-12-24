@@ -4096,6 +4096,24 @@ symbol or prove that a reachable package call triggers it.
   pass (**678 tests**); Ruff
   and `git diff --check` pass.
 
+### C/C++ in-place shell allowlist proof (2026-12-24)
+
+The C/C++ graph pass now recognizes a narrow in-place cleanup helper that
+copies only alphanumeric, slash, underscore, and dot characters into a fresh
+buffer and overwrites the original argument. It clears a shell finding only
+when the call cleans the exact untrusted suffix after a fixed literal command
+prefix, the full buffer reaches `system` afterward, and there are no
+intervening writes, aliases, or calls that receive the command buffer.
+Regression controls keep findings when cleanup starts one byte too late or
+when tainted data is appended again after cleanup.
+
+CASTLE-C250's label-based replay moved to **27 true positives, 5 false
+positives, 123 false negatives, 95 true negatives, and 0 skipped cases** over
+250 cases, 25 CWEs, and 94 graph edges. The remaining misses mostly come from
+CWE classes outside this scanner's current implementation. This is
+same-corpus development evidence, not held-out precision evidence. The full
+C/C++ graph suite passes **752 tests**; Ruff and `git diff --check` pass.
+
 ### Native C/C++ cross-file CGI XSS candidates (2026-12-21)
 
 - The native C/C++ graph pass now follows modeled CGI input to the same narrow

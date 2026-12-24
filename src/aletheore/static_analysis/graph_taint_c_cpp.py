@@ -370,6 +370,145 @@ def _validated_format_arguments(
     return False
 
 
+def _proven_shell_allowlist_cleanup(function: dict) -> bool:
+    """Prove a helper overwrites its whole char buffer with shell-safe bytes."""
+    if not function["parameters"]:
+        return False
+    parameter = function["parameters"][0]
+    declaration = _function_declarator(function["node"])
+    parameters = declaration.child_by_field_name("parameters") if declaration is not None else None
+    first = next((item for item in parameters.named_children if item.type == "parameter_declaration"), None) if parameters is not None else None
+    if (
+        first is None
+        or _decl_identifier(first.child_by_field_name("declarator")) is None
+        or _text(function["source"], _decl_identifier(first.child_by_field_name("declarator"))) != parameter
+        or not re.search(r"\bchar\s*\*", _text(function["source"], first))
+    ):
+        return False
+    body = function["node"].child_by_field_name("body")
+    if body is None:
+        return False
+    text = re.sub(r"\s+", " ", _text(function["source"], body)).strip()
+    escaped = re.escape(parameter)
+    return re.fullmatch(
+        rf"\{{ char \w+\s*\[[^]]+\]\s*=\s*\"\"\s*; "
+        rf"char \*([A-Za-z_]\w*)\s*=\s*{escaped}\s*,\s*\*([A-Za-z_]\w*)\s*=\s*([A-Za-z_]\w*)\s*; "
+        rf"for\s*\(\s*;\s*\*\1\s*!=\s*'\\0'\s*;\s*\1\+\+\s*\)\s*\{{ "
+        rf"if\s*\(\s*isalnum\s*\(\s*\*\1\s*\)\s*\|\|\s*\*\1\s*==\s*'/'\s*"
+        rf"\|\|\s*\*\1\s*==\s*'_'\s*\|\|\s*\*\1\s*==\s*'\.'\s*\)\s*"
+        rf"\*\2\+\+\s*=\s*\*\1\s*; \}} \*\2\s*=\s*'\\0'\s*; "
+        rf"strcpy\s*\(\s*{escaped}\s*,\s*\3\s*\)\s*; \}}",
+        text,
+    ) is not None
+
+
+def _control_ancestors(node) -> set[int]:
+    controls = set()
+    current = node.parent
+    while current is not None:
+        if current.type in {"if_statement", "switch_statement", "for_statement", "while_statement", "do_statement"}:
+            controls.add(current.id)
+        current = current.parent
+    return controls
+
+
+def _proven_shell_allowlist_at_sink(function: dict, sink, tainted: set[str], definitions: dict) -> bool:
+    """Prove a filtered suffix is the only untrusted part of a shell command."""
+    source = function["source"]
+    sink_args = _arguments(sink)
+    if (
+        function["name"].rsplit(".", 1)[-1] != "main"
+        or _call_name(sink, source) not in _SHELL_SINKS
+        or not sink_args
+        or sink_args[0].type != "identifier"
+    ):
+        return False
+    command_name = _text(source, sink_args[0])
+    text = source.decode("utf-8", errors="replace")
+    cleanup_calls = [
+        call for call in function["calls"]
+        if call.start_byte < sink.start_byte and _call_name(call, source) == "cleanup"
+    ]
+    candidates = []
+    for call in cleanup_calls:
+        args = _arguments(call)
+        if len(args) != 1:
+            continue
+        match = re.fullmatch(
+            r"\s*([A-Za-z_]\w*)\s*\+\s*([A-Za-z_]\w*)\s*-\s*1\s*",
+            _text(source, args[0]),
+        )
+        if match is None or match.group(1) != command_name:
+            continue
+        callee_definitions = definitions.get((function["path"], "cleanup"), ())
+        if len(callee_definitions) != 1 or not _proven_shell_allowlist_cleanup(callee_definitions[0]):
+            continue
+        size_name = match.group(2)
+        size_match = re.search(rf"#\s*define\s+{re.escape(size_name)}\s+(\d+)\b", text)
+        declaration = re.search(
+            rf"const\s+char\s+([A-Za-z_]\w*)\s*\[\s*{re.escape(size_name)}\s*\]\s*=\s*(\"[^\"\n]*\")\s*;",
+            text,
+        )
+        if size_match is None or declaration is None:
+            continue
+        try:
+            prefix = ast.literal_eval(declaration.group(2))
+        except (SyntaxError, ValueError):
+            continue
+        if not isinstance(prefix, str) or len(prefix) != int(size_match.group(1)) - 1:
+            continue
+        prefix_name = declaration.group(1)
+        first_concat = next((item for item in function["calls"] if item.start_byte < call.start_byte and _call_name(item, source) == "strcat" and len(_arguments(item)) == 2 and _text(source, _arguments(item)[0]).strip() == command_name and _text(source, _arguments(item)[1]).strip() == prefix_name), None)
+        tainted_concat = next((item for item in function["calls"] if first_concat is not None and first_concat.start_byte < item.start_byte < call.start_byte and _call_name(item, source) == "strcat" and len(_arguments(item)) == 2 and _text(source, _arguments(item)[0]).strip() == command_name and _contains(_arguments(item)[1], source, tainted)), None)
+        if first_concat is None or tainted_concat is None:
+            continue
+        if not re.search(rf"\b{re.escape(command_name)}\s*\[\s*0\s*\]\s*=\s*'\\0'\s*;", text[:first_concat.start_byte]):
+            continue
+        if not (first_concat.start_byte < tainted_concat.start_byte < call.start_byte < sink.start_byte):
+            continue
+        if any(
+            first_concat.start_byte < item.start_byte < call.start_byte
+            and item.start_byte not in {first_concat.start_byte, tainted_concat.start_byte}
+            and any(_contains(argument, source, {command_name}) for argument in _arguments(item))
+            for item in function["calls"]
+        ):
+            continue
+        if any(
+            first_concat.start_byte < item.start_byte < call.start_byte
+            and item.type in {"assignment_expression", "init_declarator"}
+            and (
+                (left := item.child_by_field_name("left") or item.child_by_field_name("declarator")) is not None
+                and _text(source, left).strip() == command_name
+                or (right := item.child_by_field_name("right") or item.child_by_field_name("value")) is not None
+                and _contains(right, source, {command_name})
+            )
+            for item in _walk(function["node"])
+        ):
+            continue
+        if any(
+            call.end_byte < item.start_byte < sink.start_byte
+            and any(_contains(argument, source, {command_name}) for argument in _arguments(item))
+            for item in function["calls"]
+        ):
+            continue
+        if any(
+            item.start_byte > call.end_byte and item.start_byte < sink.start_byte
+            and item.type in {"assignment_expression", "init_declarator"}
+            and (
+                (left := item.child_by_field_name("left") or item.child_by_field_name("declarator")) is not None
+                and _text(source, left).strip() == command_name
+                or (right := item.child_by_field_name("right") or item.child_by_field_name("value")) is not None
+                and _contains(right, source, {command_name})
+            )
+            for item in _walk(function["node"])
+        ):
+            continue
+        if not _control_ancestors(call).issubset(_control_ancestors(sink)):
+            continue
+        candidates.append(call)
+    return len(candidates) == 1
+
+
 def _proven_contained_path_validator(function: dict) -> bool:
     """Prove a local C validator canonicalizes input and checks path boundaries.
 
@@ -2674,6 +2813,10 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                         vulnerable, cwe = _sink_tainted(current, sink, tainted)
                         ssrf = _ssrf_sink_tainted(current, sink, tainted)
                         command = _command_sink_tainted(current, sink, tainted)
+                        if command and _proven_shell_allowlist_at_sink(
+                            current, sink, tainted, local_definitions_by_name,
+                        ):
+                            command = False
                         if cwe == "CWE-134" and _validated_format_arguments(
                             current, sink,
                             format_validators_by_caller.get((current["path"], current["name"]), set()),

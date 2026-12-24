@@ -9257,6 +9257,37 @@ def test_c_graph_alphabetic_validator_only_proves_matching_format_argument(
     assert skipped == []
 
 
+@pytest.mark.parametrize(
+    "cleanup_offset, append_after_cleanup, expected_command_finding",
+    [("SIZE_CMD - 1", False, False), ("SIZE_CMD", False, True), ("SIZE_CMD - 1", True, True)],
+)
+def test_c_graph_only_clears_shell_taint_after_full_allowlist_cleanup(
+    tmp_path, cleanup_offset, append_after_cleanup, expected_command_finding,
+):
+    source = r'''#include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
+#include <ctype.h>
+#define SIZE_CMD 10
+const char cmd[SIZE_CMD] = "/bin/cat ";
+void cleanup(char *value) { char buf[BUFSIZ] = ""; char *c = value, *b = buf;
+for (; *c != '\0'; c++) { if (isalnum(*c) || *c == '/' || *c == '_' || *c == '.') *b++ = *c; }
+*b = '\0'; strcpy(value, buf); }
+int main() { char sys[BUFSIZ]; char buff[BUFSIZ]; sys[0] = '\0';
+if (fgets(buff, sizeof(buff), stdin)) { strcat(sys, cmd); strcat(sys, buff);
+cleanup(sys + CLEANUP_OFFSET); APPEND_LATER system(sys); } return 0; }
+'''
+    source = source.replace("CLEANUP_OFFSET", cleanup_offset).replace(
+        "APPEND_LATER", "strcat(sys, buff);" if append_after_cleanup else "",
+    )
+    repo = _c_repo(tmp_path, ".c", source, "")
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    command_findings = [finding for finding in findings if finding["cwe"] == ["CWE-78"]]
+    assert bool(command_findings) is expected_command_finding
+    assert skipped == []
+
 def test_c_graph_does_not_trust_an_incomplete_digit_validator(tmp_path):
     repo = _c_repo(
         tmp_path, ".c",
