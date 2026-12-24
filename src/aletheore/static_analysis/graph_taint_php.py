@@ -37,7 +37,7 @@ _PHP_CALLS = {
     "function_call_expression", "member_call_expression", "nullsafe_member_call_expression", "scoped_call_expression",
     "object_creation_expression",
 }
-_PHP_SQL_SINKS = {"query", "exec", "prepare", "mysqli_query", "pg_query", "sqlite_query", "select"}
+_PHP_SQL_SINKS = {"query", "exec", "prepare", "mysqli_query", "mysqli_multi_query", "pg_query", "sqlite_query", "select"}
 _PHP_HTTP_SINKS = {"file_get_contents", "fopen", "readfile", "curl_init"}
 
 
@@ -316,12 +316,14 @@ def _php_edge_call(function: _Function, edge: CallEdge):
 
 
 def _php_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
-    if _php_call_name(call, function.source).lower() not in _PHP_SQL_SINKS:
+    name = _php_call_name(call, function.source).lower()
+    if name not in _PHP_SQL_SINKS:
         return False
     args = _php_arguments(call)
-    if not args:
+    query_index = 1 if name in {"mysqli_query", "mysqli_multi_query"} else 0
+    if len(args) <= query_index:
         return False
-    query = args[0]
+    query = args[query_index]
     if not (_php_is_source(query, function.source) or _php_contains(query, function.source, tainted)):
         return False
     return any(node.type in {"string", "encapsed_string", "string_content"} and _SQL_LITERAL.search(_text(function.source, node)) for node in _walk(query))

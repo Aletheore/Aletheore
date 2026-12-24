@@ -5517,6 +5517,28 @@ def test_php_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     assert finding["path"] == "Db.php"
 
 
+def test_php_graph_taint_tracks_mysqli_sql_argument_and_multi_query_sink(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($itemId) { Db::run($itemId); } }\n',
+        'class Db { public static function run($value) {\n'
+        'mysqli_query($conn, "SELECT * FROM items WHERE id=" . $value);\n'
+        'mysqli_multi_query($conn, "SELECT * FROM items WHERE id=" . $value);\n'
+        'mysqli_query($conn, "SELECT * FROM items");\n'
+        '} }\n',
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/items/{itemId}"}],
+    )
+
+    assert skipped == []
+    sql_findings = [item for item in findings if item["rule_id"] == "php-graph-cross-file-sql-injection"]
+    assert len(sql_findings) == 2
+    assert all(item["path"] == "Db.php" for item in sql_findings)
+
+
 @pytest.mark.parametrize(
     ("framework", "request_type", "request_read"),
     [

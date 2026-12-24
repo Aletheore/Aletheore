@@ -2065,6 +2065,13 @@ three regressions; it is not a fresh full 504-case score. A graph fixture also
 checks that concatenated SQL reaches all three methods and that parameterized
 calls stay quiet.
 
+The native PHP graph pass also had an argument-position gap: `mysqli_query`
+places SQL in argument 2, while the adapter checked argument 1, and
+`mysqli_multi_query` was absent from its sink list despite being present in
+Semgrep. The adapter now checks the SQL argument for both functions. A
+cross-file route fixture proves both dynamic sinks fire and a static query
+stays quiet; the graph-taint module passed 740 tests after the change.
+
 The current integrated `check_semgrep` wrapper was then run against that
 checkout with the pinned Semgrep environment. It returned `checked=True` with
 1,201 findings and one reported skip; the earlier full AIR for the same
