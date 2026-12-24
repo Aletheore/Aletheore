@@ -6097,3 +6097,19 @@ The new digit proof removes the safe-labeled CASTLE-78-7 alert. The graph test
 file passes **746 tests**; Ruff and `git diff --check` pass. CASTLE is a
 development corpus and these same-corpus results are not held-out precision
 evidence.
+
+### C/C++ format-validator precision follow-up (2026-12-24)
+
+The graph scanner now recognizes a narrow whole-string alphabetic validator
+and suppresses a CWE-134 candidate only when `main` checks the exact same
+`argv[index]`, returns on validation failure, and later passes that unchanged
+expression as the format argument. The proof is scoped to format-string
+findings and does not clear taint for SQL, shell, or other sinks. Tests cover
+the matching guard, a guard on a different argument, and a non-negated guard.
+
+On the same 250-case CASTLE-C250 replay, label-based results moved to **27
+true positives, 6 false positives, 123 false negatives, 94 true negatives,
+and 0 skipped cases**. The remaining false negatives mostly reflect CWE
+families not implemented by this C/C++ graph pass; the result is not
+held-out precision evidence. The 746-test C/C++ graph suite, Ruff, and
+`git diff --check` pass.

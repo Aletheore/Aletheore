@@ -9233,6 +9233,30 @@ def test_c_graph_digit_validator_accepts_strlen_bounded_loop_for_nul_terminated_
     assert skipped == []
 
 
+@pytest.mark.parametrize(
+    "guard_expression, expected_format_finding",
+    [("!is_text(argv[1])", False), ("is_text(argv[1])", True), ("!is_text(argv[2])", True)],
+)
+def test_c_graph_alphabetic_validator_only_proves_matching_format_argument(
+    tmp_path, guard_expression, expected_format_finding,
+):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <stdio.h>\n#include <string.h>\n#include <ctype.h>\n'
+        'int is_text(char *input) { for (int i = 0; i < strlen(input); i++) '
+        '{ if (!isalpha(input[i])) return 0; } return 1; }\n'
+        f'int main(int argc, char **argv) {{ if (argc < {3 if "argv[2]" in guard_expression else 2}) return 1; '
+        f'if ({guard_expression}) return 1; printf(argv[1]); return 0; }}\n',
+        "",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    format_findings = [finding for finding in findings if finding["cwe"] == ["CWE-134"]]
+    assert bool(format_findings) is expected_format_finding
+    assert skipped == []
+
+
 def test_c_graph_does_not_trust_an_incomplete_digit_validator(tmp_path):
     repo = _c_repo(
         tmp_path, ".c",

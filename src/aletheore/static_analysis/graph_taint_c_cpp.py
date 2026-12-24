@@ -303,6 +303,73 @@ def _proven_digit_validator(function: dict) -> bool:
     return False
 
 
+def _proven_alphabetic_validator(function: dict) -> bool:
+    """Recognize a whole-string C validator that rejects non-letters."""
+    if not function["parameters"]:
+        return False
+    parameter = function["parameters"][0]
+    declaration = _function_declarator(function["node"])
+    parameters = declaration.child_by_field_name("parameters") if declaration is not None else None
+    first = next((item for item in parameters.named_children if item.type == "parameter_declaration"), None) if parameters is not None else None
+    if (
+        first is None
+        or _decl_identifier(first.child_by_field_name("declarator")) is None
+        or _text(function["source"], _decl_identifier(first.child_by_field_name("declarator"))) != parameter
+        or not re.search(r"\bchar\s*\*", _text(function["source"], first))
+    ):
+        return False
+    text = _text(function["source"], function["node"])
+    escaped = re.escape(parameter)
+    return re.search(
+        rf"for\s*\(\s*(?:int\s+)?([A-Za-z_]\w*)\s*=\s*0\s*;\s*\1\s*<\s*strlen\s*\(\s*{escaped}\s*\)\s*;\s*\1\s*\+\+\s*\)\s*"
+        rf"\{{\s*if\s*\(\s*!\s*isalpha\s*\(\s*{escaped}\s*\[\s*\1\s*\]\s*\)\s*\)\s*"
+        r"(?:\{\s*)?return\s+(?:0|false)\s*;\s*(?:\}\s*)?\}\s*"
+        r"return\s+(?:1|true)\s*;",
+        text,
+    ) is not None
+
+
+def _validated_format_arguments(
+    function: dict, sink, validators: set[tuple[str, int, int]],
+) -> bool:
+    """Prove a printf format expression passed an exiting alphabetic guard."""
+    source = function["source"]
+    sink_args = _arguments(sink)
+    format_index = _FORMAT_SINK_ARGUMENTS.get(_call_name(sink, source))
+    if format_index is None or format_index >= len(sink_args):
+        return False
+    format_text = _text(source, sink_args[format_index]).strip()
+    if function["name"].rsplit(".", 1)[-1] != "main" or not re.fullmatch(r"argv\[\s*\d+\s*\]", format_text):
+        return False
+    for statement in (item for item in _walk(function["node"]) if item.type == "if_statement"):
+        condition = statement.child_by_field_name("condition")
+        consequence = statement.child_by_field_name("consequence")
+        if condition is None or consequence is None or statement.end_byte >= sink.start_byte:
+            continue
+        if not re.search(r"\breturn\s+[^;]*;", _text(source, consequence)):
+            continue
+        for call in function["calls"]:
+            if not condition.start_byte <= call.start_byte < condition.end_byte:
+                continue
+            args = _arguments(call)
+            validator_name = _call_name(call, source)
+            if validator_name not in {item[0] for item in validators} or not args:
+                continue
+            if _text(source, args[0]).strip() != format_text:
+                continue
+            condition_text = _text(source, condition)
+            if re.fullmatch(
+                rf"\s*\(*\s*!\s*{re.escape(validator_name)}\s*\(\s*{re.escape(format_text)}\s*\)\s*\)*\s*",
+                condition_text,
+            ) is None:
+                continue
+            function_node = call.child_by_field_name("function")
+            column = function_node.start_point[1] if function_node is not None else call.start_point[1]
+            if (validator_name, call.start_point[0] + 1, column) in validators:
+                return True
+    return False
+
+
 def _proven_contained_path_validator(function: dict) -> bool:
     """Prove a local C validator canonicalizes input and checks path boundaries.
 
@@ -2475,6 +2542,7 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
         value["repo_by_key"] = repo_by_key
     numeric_validators_by_caller: dict[tuple[str, str], set[tuple[str, int, int]]] = {}
     path_validators_by_caller: dict[tuple[str, str], set[tuple[str, int, int]]] = {}
+    format_validators_by_caller: dict[tuple[str, str], set[tuple[str, int, int]]] = {}
     local_definitions_by_name: dict[tuple[str, str], list[dict]] = {}
     for (file_path, name), definitions in functions.items():
         local_definitions_by_name.setdefault((file_path, name.rsplit(".", 1)[-1]), []).extend(definitions)
@@ -2508,6 +2576,12 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                 function_node = call.child_by_field_name("function")
                 callee_column = function_node.start_point[1] if function_node is not None else call.start_point[1]
                 path_validators_by_caller.setdefault(caller_key, set()).add(
+                    (callee_name, call.start_point[0] + 1, callee_column)
+                )
+            if len(local_definitions) == 1 and _proven_alphabetic_validator(local_definitions[0]):
+                function_node = call.child_by_field_name("function")
+                callee_column = function_node.start_point[1] if function_node is not None else call.start_point[1]
+                format_validators_by_caller.setdefault(caller_key, set()).add(
                     (callee_name, call.start_point[0] + 1, callee_column)
                 )
             if len(local_definitions) == 1 and _proven_digit_validator(local_definitions[0]):
@@ -2600,6 +2674,11 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                         vulnerable, cwe = _sink_tainted(current, sink, tainted)
                         ssrf = _ssrf_sink_tainted(current, sink, tainted)
                         command = _command_sink_tainted(current, sink, tainted)
+                        if cwe == "CWE-134" and _validated_format_arguments(
+                            current, sink,
+                            format_validators_by_caller.get((current["path"], current["name"]), set()),
+                        ):
+                            vulnerable, cwe = False, None
                         path_flow = _path_sink_tainted(current, sink, path_tainted)
                         sql = _sql_sink_tainted(current, sink, tainted)
                         xxe = _xml_entity_sink_tainted(current, sink, tainted)
