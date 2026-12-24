@@ -31,6 +31,14 @@ LEAKS = [
     ("a.php", "<?php function f() { define('DB_PASSWORD', '§'); }"), ("a.php", "<?php function f() { new mysqli('h', 'root', '§', 'db'); }"),
     ("a.php", "<?php function f() { return new PDO('mysql:host=h', 'root', '§'); }"), ("a.kt", 'fun f() { mapOf("password" to "§") }'), ("a.kt", 'fun f() { when (password) { "§" -> g() } }'),
 ]
+LEAKS += [
+    *[("a.py", PY.format(line)) for line in (
+        "assert x.check_password('§')", "h = make_password('§')", "h = bcrypt.hashpw('§', x)", "PASSWORDS = ['§']", "raise E('bad password: §')", "x.password('§')",
+    )],
+    *[("a.js", JS.format(line)) for line in ("expect(password).toBe('§')", "expect(x.password).toEqual('§')", "bcrypt.hash('§', 10)")],
+    ("a.go", 'package a\nfunc f() { r.SetBasicAuth("u", "§") }'), ("A.java", JAVA.format('assertEquals("§", x.getPassword());')),
+    ("a.php", "<?php function f() { password_verify('§', $h); }"),
+]
 BASIC = ("a.js", "function f() { g({ headers: { Authorization: 'Basic §' } }) }")
 
 
@@ -42,6 +50,7 @@ def _facts(tmp_path, path, source):
 @pytest.mark.parametrize("path,source", LEAKS)
 def test_a_credential_told_by_its_place_is_hidden(tmp_path, path, source):
     first, second = (_facts(tmp_path, path, source.replace("§", secret)) for secret in (ONE, TWO))
+    assert "FunctionFacts(" in first and "failed" not in first          # a file that could not be read holds no credential either
     assert ONE not in first and TWO not in second and first == second
 
 

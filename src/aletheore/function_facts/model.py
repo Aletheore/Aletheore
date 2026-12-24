@@ -175,6 +175,7 @@ def gaps(fn: FunctionFacts) -> tuple[str, ...]:
     return tuple(sorted(set(fn.flags) & FLAGS))
 
 
+_MOST_PAIRS = 250_000    # above this, functions that share a name and have changed are matched in order
 _REPEAT = re.compile(r"#\d+")      # the second `<anonymous>` of a function is `<anonymous>#2`
 _AS_WRITTEN = frozenset(("made_by", "line", "col", "action_line", "text", "normal", "callee_text", "args_text", "when", "condition", "action", "exc_type", "message", "target", "key", "value", "type", "to"))
 
@@ -193,22 +194,54 @@ def compared(fn: FunctionFacts) -> dict[str, tuple]:
 
 def paired(old: Iterable[FunctionFacts], new: Iterable[FunctionFacts]) -> list[tuple[FunctionFacts | None, FunctionFacts | None]]:
     """The functions of two versions of a file, matched by name. Overloads and callbacks passed to the same call share a name: those are
-    matched by what they do, then by their signature, then in order. A function in one version only has None beside it."""
+    matched by what they do: exactly, then by signature and by how much they have in common, then in order. A function in one version only has None beside it."""
     def name(fn: FunctionFacts) -> str:
         return _REPEAT.sub("", fn.qualified_name)
 
     waiting: dict[str, list[FunctionFacts]] = {}
     for fn in new:
         waiting.setdefault(name(fn), []).append(fn)
-    olds, match = list(old), {}
-    for key in (compared, lambda fn: fn.signature_sha, lambda fn: None):
-        for i, fn in enumerate(olds):
-            left = waiting.get(name(fn), ())
-            found = next((n for n in left if key(n) == key(fn)), None) if left and i not in match else None
-            if found is not None:
-                match[i] = found
-                waiting[name(fn)] = [n for n in left if n is not found]
-    return [(fn, match.get(i)) for i, fn in enumerate(olds)] + [(None, fn) for left in waiting.values() for fn in left]
+    olds: dict[str, list[tuple[int, FunctionFacts]]] = {}
+    match: dict[int, FunctionFacts] = {}
+    everything = list(old)
+    for i, fn in enumerate(everything):
+        olds.setdefault(name(fn), []).append((i, fn))
+    for shared, ones in olds.items():
+        twos = waiting.get(shared, [])
+        if len(ones) == len(twos) == 1:
+            match[ones[0][0]] = twos.pop()
+            continue
+        found = _matched([_parts(fn) for _, fn in ones], [_parts(fn) for fn in twos]) if twos else {}
+        match.update((ones[a][0], twos[b]) for a, b in found.items())
+        taken = set(found.values())
+        waiting[shared] = [fn for b, fn in enumerate(twos) if b not in taken]
+    return [(fn, match.get(i)) for i, fn in enumerate(everything)] + [(None, fn) for left in waiting.values() for fn in left]
+
+
+def _parts(fn: FunctionFacts) -> tuple[dict, str, frozenset]:
+    facts = compared(fn)
+    return facts, fn.signature_sha, frozenset((kind, fact) for kind, many in facts.items() if kind not in ("signature", "decorators", "flags", "omitted") for fact in many)
+
+
+def _matched(ones: list, twos: list) -> dict[int, int]:
+    """Which of `twos` each of `ones` is: the same facts first, then the same signature, then the most facts in common, then order."""
+    out: dict[int, int] = {}
+    same: dict[str, list[int]] = {}
+    for b, (facts, _, _) in enumerate(twos):
+        same.setdefault(repr(facts), []).append(b)
+    for a, (facts, _, _) in enumerate(ones):
+        if left := same.get(repr(facts)):
+            out[a] = left.pop(0)
+    taken = set(out.values())
+    rest_a, rest_b = [a for a in range(len(ones)) if a not in out], [b for b in range(len(twos)) if b not in taken]
+    if len(rest_a) * len(rest_b) > _MOST_PAIRS:
+        return out | dict(zip(rest_a, rest_b))
+    ranked = sorted((ones[a][1] != twos[b][1], -len(ones[a][2] & twos[b][2]), abs(i - j), a, b) for i, a in enumerate(rest_a) for j, b in enumerate(rest_b))
+    for *_, a, b in ranked:
+        if a not in out and b not in taken:
+            out[a] = b
+            taken.add(b)
+    return out
 
 
 def file_to_dict(f: FileFacts) -> dict:

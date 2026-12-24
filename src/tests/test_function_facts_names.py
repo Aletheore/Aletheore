@@ -1,6 +1,7 @@
 """A function keeps its name when code around it moves or is reformatted, and versions of functions that share a name are paired."""
 import pytest
 
+from aletheore.function_facts import model
 from aletheore.function_facts.engine import extract_file
 from aletheore.function_facts.model import paired
 from aletheore.function_facts.spec import spec_for
@@ -62,3 +63,20 @@ def test_a_callback_put_in_front_does_not_shift_the_others():
 
 def test_a_changed_function_is_paired_with_itself():
     assert _pairs("a.py", "def f():\n    a()\ndef g():\n    b()\n", "def g():\n    c()\n") == [(1, None), (3, 1)]
+
+
+def test_an_edited_callback_keeps_its_partner_when_another_is_added():
+    one = "use(() => { x(1); y(); });\n"
+    assert _pairs("a.js", one, "use(() => { z(); });\nuse(() => { x(2); y(); });\n") == [(1, 2), (None, 1)]
+
+
+def test_an_edited_callback_keeps_its_partner_when_another_is_removed():
+    assert _pairs("a.js", "use(() => { z(); });\nuse(() => { x(1); y(); });\n", "use(() => { x(2); y(); });\n") == [(1, None), (2, 1)]
+
+
+def test_many_functions_with_one_name_are_read_once(monkeypatch):
+    seen = []
+    monkeypatch.setattr(model, "compared", lambda fn, real=model.compared: seen.append(fn) or real(fn))
+    one, two = ("".join(f"use(() => {{ a{i}({i * k}); }});\n" for i in range(300)) for k in (1, 2))
+    assert len(_pairs("a.js", one, two)) == 300
+    assert len(seen) == 600

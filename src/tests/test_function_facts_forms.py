@@ -149,3 +149,17 @@ def test_a_hash_does_not_depend_on_what_is_around_the_code():
     def call(code):
         return next(c.sha for fn in extract_file("a.js", code.encode(), spec_for("a.js")).functions for c in fn.calls if c.callee_text == "b")
     assert call("function f() { b(1) }") == call("function f() { return b(1) && c || d }") == call("function f() { return (() => b(1)).x }") == call("function f() { return a && b(1) || d }")
+
+
+BODY = {"a.py": "def f():\n    %s\n", "a.rb": "def f\n  %s\nend\n", "a.php": "<?php function f() { %s; }", "a.kt": "fun f() { %s }", "a.swift": "func f() { %s }", "a.go": "package a\nfunc f() { %s }",
+        "A.cs": "class A { void f() { %s; } }", "a.js": "function f() { %s; }", "a.c": "void f() { %s; }", "a.cpp": "void f() { %s; }"}
+
+
+@pytest.mark.parametrize("path,one,two", [
+    *[(path, 'd["a b"] = 1', 'd["ab"] = 1') for path in ("a.py", "a.rb", "a.kt", "a.go", "A.cs", "a.js", "a.cpp")], ("a.php", '$d["a b"] = 1', '$d["ab"] = 1'),
+    ("a.py", 'd["a b"]["c"] = 1', 'd["ab"]["c"] = 1'), ("a.js", 'x = { "a b": 1 }', 'x = { "ab": 1 }'),
+    ("a.c", "g(sizeof(a) + b)", "g(sizeof(a + b))"), ("a.cpp", "g((co_await a).b)", "g(co_await a.b)"), ("a.php", "g((clone $a)->b)", "g(clone $a->b)"),
+    ("a.kt", "g((-a).abs())", "g(-a.abs())"), ("a.kt", "g((!a).b())", "g(!a.b())"), ("a.js", "for (;a;) { g(); }", "for (;;a) { g(); }"),
+])
+def test_code_that_means_something_else_does_not_compare_equal(path, one, two):
+    assert _compared(path, BODY[path] % one) != _compared(path, BODY[path] % two)

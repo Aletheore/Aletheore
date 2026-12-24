@@ -17,6 +17,7 @@ from .redact import REDACTED, _ADDRESS, _RANDOM, _WORD, _is_plain
 
 _NAME = rf"(?<![\w$@.])[$@\w.>:?-]{{0,80}}?{_WORD}(?![\w(-])"
 _LIT = r"""[bfru]{0,2}(?P<q>["'`])(?P<val>(?:\\.|(?!(?P=q))[^\\\n]){1,400})(?P=q)"""
+_READ = rf"[$@\w.>:?-]{{0,80}}?{_WORD}(?:\(\))?"
 _KEY = rf"""["'`][\w.-]{{0,60}}?{_WORD}["'`]"""
 # In code: (pattern, whether the value must look random). The value is the group `val`.
 _IN_CODE = [(re.compile(p, re.I | re.A), weak) for p, weak in (
@@ -30,6 +31,10 @@ _IN_CODE = [(re.compile(p, re.I | re.A), weak) for p, weak in (
     (rf"(?P<name>{_KEY})\s*,\s*{_LIT}", True),
     (rf"(?P<name>(?<![a-z])(?:pw|pass_?code))\s*(?::\s*\w{{1,20}}\s*)?(?::=|=>|=(?!=)|:)\s*{_LIT}", False),
     (rf"(?P<name>(?<![a-z])(?:pin|salt|pin_?code))\s*(?::\s*\w{{1,20}}\s*)?(?::=|=>|=(?!=)|:)\s*{_LIT}", True),
+    (rf"\bexpect\(\s*(?P<name>{_READ})\s*\)\.(?:\w+\.){{0,3}}to\w+\(\s*{_LIT}", True),
+    (rf"\bassert\w*!?\(\s*(?P<name>{_READ})\s*,\s*{_LIT}", True),
+    (rf"\bassert\w*!?\(\s*{_LIT}\s*,\s*(?P<name>{_READ})\s*[,)]", True),
+    (rf"(?:\.|->){_WORD}\(\s*{_LIT}", True),
     (r"""(?P<q>["'])-p(?P<val>[^\s"'\\]{6,200})(?P=q)""", True),
 )]
 _VALUE = r"""(?P<val>[^\s;&'"`\\,<>{}$%:?@()\[\]][^\s;&'"`\\,<>{}()\[\]]{2,200})"""
@@ -38,22 +43,24 @@ _IN_TEXT = [(re.compile(p, re.I | re.A), weak) for p, weak in (
     (rf"(?<![\w-])(?!PublicKeyToken)(?P<name>[\w-]{{0,60}}?{_WORD})={_VALUE}", False),
     (rf"--(?P<name>[\w-]{{0,60}}?{_WORD})\s+{_VALUE}", True),
     (rf"\b(?:with|using)\s+(?:the\s+)?(?P<name>{_WORD})\s+{_VALUE}", True),
-    (rf"\b(?P<name>{_WORD})\s+is\s+{_VALUE}", True),
+    (rf"\b(?P<name>{_WORD})(?:\s+is|:)\s+{_VALUE}", True),
     (r"""\bcurl\b[^\n]{0,200}?\s(?:-u|--user)[ =]?["']?(?:[^\s:'"]|\{[^}\n]*\}){1,80}:(?P<val>[^\s@'"{$<%\\][^\s'"\\]{0,200})""", False),
     (r"""\b(?:user|role|grant|login)\b[^\n]{1,200}?\b(?:identified(?:\s+with\s+\S+)?\s+by|(?:with|set|encrypted)\s+password)\s+(?:=\s*)?\\?["'](?P<val>[^"'\\\n%{$?:][^"'\\\n]{0,200})\\?["']""", False),
     (r"""(?:(?P<name>authorization)["']?\]?\s*[:=,]\s*\\?["'`])?\bBasic (?P<val>[A-Za-z0-9+/]{8,400}={0,2})(?![\w+/=])""", None),
 )]
 # Calls told by their name: which of the strings handed to them is the credential.
 _CALLS = [(re.compile(rf"(?<![\w])(?:{p})\s*(?P<open>\()", re.I | re.A), at, weak) for p, at, weak in (
-    (r"log_?in|sign_?in|authenticate|http_?basic_?auth|basic_?auth", 1, False),
+    (r"log_?in|sign_?in|authenticate|(?:http_?|set_?)?basic_?auth", 1, False),
     (r"get_?connection|mysqli|mysqli_connect|pdo|(?:psycopg\w*|pymysql|mysql\w*|oracledb|cx_oracle|pyodbc)\.connect", 2, False),
     (r"connect", 2, True),
     (r"hmac\.new", 0, False),
+    (rf"(?:check|make|verify|validate|hash)_?{_WORD}|{_WORD}_(?:verify|hash)|hash_?pw|check_?pw|bcrypt\.(?:hash|compare)(?:sync)?", 0, True),
     (r"create_?hmac", 1, False),
     (r"jwt\.(?:encode|decode|sign|verify)", 1, False),
 )]
 _CHOICE = re.compile(rf"\b(?P<word>switch|when|match|case)\s*\(?\s*(?P<name>{_NAME})\s*\)?\s*[:{{\n]", re.I | re.A)
 _AMONG = re.compile(rf"(?P<name>{_NAME})\s+(?:not\s+)?in\s*(?P<open>[(\[{{])", re.I | re.A)
+_SEVERAL = re.compile(rf"(?P<name>\b\w{{0,60}}?{_WORD}s)\s*(?::\s*[\w\[\], <>]{{1,40}}?)?=\s*(?P<open>[(\[{{])", re.I | re.A)
 _INCLUDES = re.compile(rf"(?P<open>\])\s*\.(?:includes|contains|include\?|indexOf)\(\s*(?P<name>{_NAME})\s*\)", re.I | re.A)
 _MAKES = re.compile(rf"(?:\b(?:def|func|fun|function|fn|const|let|var|val)\s+|[\w\]>?*]\s+)(?P<name>\w{{0,60}}?{_WORD})\s*(?=[(={{\n])", re.I | re.A)
 _ALWAYS = re.compile(r"(?i)(?:get_?|default_?|db_?|database_?|admin_?|root_?)*(?:password|passwd|passphrase|secret)")
@@ -61,9 +68,9 @@ _ACTS = re.compile(r"(?i)(?:is|has|check|validate|verify|reset|forgot|change|upd
 # Every pattern above needs one of these near it. Finding them is much faster than trying the patterns on a whole file.
 _KEYS = tuple(b"%s%skey" % (kind, sep) for kind in (b"api", b"secret", b"access", b"private", b"signing", b"encryption", b"auth", b"client", b"jwt", b"master", b"service") for sep in (b"", b"_", b"-"))
 _STEMS = (b"pass", b"pwd", b"pw", b"_pw", b"pin", b"salt", b"secret", b"token", b"credential", b"login", b"log_in", b"signin", b"sign_in", b"authenticate", b"basic", b"connect", b"mysqli", b"pdo", b"hmac",
-          b"jwt", b"curl", b"identified", b"'-p", b'"-p')
-_STEM = re.compile(rb"pass|pwd|\bpw\b|_pw\b|pin(?:_?code)?\b|salt\b|secret|(?<!cancellation)token|credential|(?:api|secret|access|private|signing|encryption|auth|client|jwt|master|service)[_-]?key"
-                   rb"|log_?in|sign_?in|authenticate|basic|connect\b|connection|mysqli|\bpdo\b|hmac|jwt|curl|identified|['\"]-p")
+          b"jwt", b"bcrypt", b"curl", b"identified", b"'-p", b'"-p')
+_STEM = re.compile(rb"pass|pwd|\bpw\b|(?<=hash)pw\b|(?<=check)pw\b|_pw\b|pin(?:_?code)?\b|salt\b|secret|(?<!cancellation)token|credential|(?:api|secret|access|private|signing|encryption|auth|client|jwt|master|service)[_-]?key"
+                   rb"|log_?in|sign_?in|authenticate|basic|connect\b|connection|mysqli|\bpdo\b|hmac|jwt|bcrypt|curl|identified|['\"]-p")
 _QUOTE = re.compile(rb"[\"'`]")
 
 _TEXT = re.compile(r"string|comment|heredoc|char_literal|template_chars|text")
@@ -198,7 +205,7 @@ def _found(root: Node, src: str, near: list[tuple[int, int]]) -> Iterator[tuple[
     for pattern, weak in _IN_CODE:
         for m in matches(pattern):
             name = m.groupdict().get("name") or ""
-            if _taken(name.strip("\"'`$"), m["val"], weak) and not _in_text(root, m.start("name") - 1 if name[:1] in "\"'`" and m.start("name") else m.start("name") if name else m.start() - 1):
+            if _taken(name.strip("\"'`$"), m["val"], weak) and not _in_text(root, max(0, (m.start("name") if name else m.start()) - (name[:1] in ("", '"', "'", "`")))):
                 yield m.span("val")
     for pattern, weak in _IN_TEXT:
         for m in matches(pattern):
@@ -214,7 +221,7 @@ def _found(root: Node, src: str, near: list[tuple[int, int]]) -> Iterator[tuple[
             # `login(user, "saml")` names a way to log in
             if span is not None and _taken("", src[slice(*span)], weak or (at == 1 and "jwt" not in m.group().lower() and "hmac" not in m.group().lower() and _content(given[0], src) is None)):
                 yield span
-    for pattern in (_AMONG, _INCLUDES):
+    for pattern in (_AMONG, _INCLUDES, _SEVERAL):
         for m in matches(pattern):
             held = _leaf(root, m.start("open")).parent
             if held is not None and not _in_text(root, m.start("open")):
