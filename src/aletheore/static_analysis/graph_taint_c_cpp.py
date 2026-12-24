@@ -2376,6 +2376,17 @@ def _use_after_free_candidate(
             definitions = (local_definitions_by_name or {}).get((function["path"], name), ())
             target = definitions[0] if len(definitions) == 1 else None
         summary = (free_summaries or {}).get((target["path"], target["name"])) if target else None
+        if summary is None:
+            macro = re.search(
+                rf"#\s*define\s+{re.escape(name)}\s*\(\s*([A-Za-z_]\w*)\s*\)\s*([A-Za-z_]\w*)\s*\(\s*\1\s*\)",
+                function["source"].decode("utf-8", errors="replace"),
+            )
+            if macro is not None:
+                helper = macro.group(2)
+                helper_definitions = (local_definitions_by_name or {}).get((function["path"], helper), ())
+                if len(helper_definitions) == 1:
+                    target = helper_definitions[0]
+                    summary = (free_summaries or {}).get((target["path"], target["name"]))
         if summary is not None:
             freed_parameters, used_parameters, replaced_parameters = summary
             for index in used_parameters:
@@ -2461,6 +2472,26 @@ def _use_after_free_candidate(
     for position, kind, name, node in sorted(events, key=lambda item: item[0]):
         if kind == "free":
             identity = aliases.setdefault(name, (name, 0))
+            if identity in freed:
+                first_free_line, _first_free_node = freed[identity]
+                return {
+                    "tool": "aletheore_graph",
+                    "rule_id": "c-cpp-graph-double-free",
+                    "rule_name": "A C/C++ allocation may be released more than once",
+                    "severity": "info",
+                    "type": "vulnerability",
+                    "category": "security",
+                    "cwe": ["CWE-415"],
+                    "confidence": "MEDIUM",
+                    "hint": True,
+                    "evidence_type": "internal_graph_memory_candidate",
+                    "request_input_flow": False,
+                    "path": function["path"],
+                    "line": node.start_point[0] + 1,
+                    "message": f"Pointer `{name}` may be freed again after its allocation was released on line {first_free_line}.",
+                    "flow_source": {"file": function["path"], "line": first_free_line},
+                    "flow_hops": [],
+                }
             freed[identity] = (node.start_point[0] + 1, node)
         elif kind == "assign":
             generation += 1

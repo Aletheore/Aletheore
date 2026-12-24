@@ -1373,6 +1373,19 @@ already reported under CWE-120. These are same-corpus development results,
 not held-out precision evidence. The graph suite passes **771 tests**; Ruff
 and `git diff --check` pass.
 
+### C/C++ double-free flow tracking (2026-12-24)
+
+The existing C/C++ pointer lifetime pass now emits CWE-415 when a second
+release reaches the same allocation identity. It composes local free-helper
+summaries, tracks validated pointer swaps, and resolves simple one-argument
+free macros. It keeps findings quiet when a swap moves a freed pointer away
+and the later free targets a distinct live allocation. CASTLE-C250's CWE-415
+slice scores **6 TP, 0 FP, 0 FN, and 4 TN** across direct, helper, macro, and
+swap cases. The full corpus replay is now **42 TP, 3 FP, 108 FN, 97 TN, and 0
+skipped**. Conditional path feasibility and aliasing beyond recognized
+swaps remain open. The C/C++ graph suite passes **777 tests**; Ruff and
+`git diff --check` pass.
+
 ### C/C++ same-file heap capacity and count summaries (2026-12-24)
 
 The prior CWE-125 heap-size gap is now covered for same-file helper flows.

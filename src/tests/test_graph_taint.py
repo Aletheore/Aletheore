@@ -9444,6 +9444,27 @@ def test_c_graph_tracks_same_file_heap_capacity_and_count_helper(
     assert bool(read_findings) is expected_read_finding
     assert skipped == []
 
+
+@pytest.mark.parametrize(
+    "source, expected_double_free",
+    [
+        ('#include <stdlib.h>\nint main() { int *p = malloc(sizeof(int)); free(p); free(p); return 0; }\n', True),
+        ('#include <stdlib.h>\nvoid release(int *p) { free(p); } int main() { int *p = malloc(sizeof(int)); release(p); free(p); return 0; }\n', True),
+        ('#include <stdlib.h>\nvoid swap(int **a, int **b) { int *t = *a; *a = *b; *b = t; } int main() { int x; int *a = malloc(sizeof(int)); free(a); int *p = &x; swap(&a, &p); free(a); return 0; }\n', False),
+        ('#include <stdlib.h>\n#define CHECK(ptr) release(ptr)\nvoid release(void *p) { free(p); } int main() { int *p = malloc(sizeof(int)); CHECK(p); free(p); return 0; }\n', True),
+    ],
+)
+def test_c_graph_tracks_double_free_through_helpers_and_pointer_swaps(
+    tmp_path, source, expected_double_free,
+):
+    repo = _c_repo(tmp_path, ".c", source, "")
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    double_frees = [finding for finding in findings if finding["cwe"] == ["CWE-415"]]
+    assert bool(double_frees) is expected_double_free
+    assert skipped == []
+
 def test_c_graph_does_not_trust_an_incomplete_digit_validator(tmp_path):
     repo = _c_repo(
         tmp_path, ".c",
