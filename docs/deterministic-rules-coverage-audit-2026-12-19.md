@@ -2043,6 +2043,16 @@ earlier combined run exposed an ineffective comment exclusion; the corrected
 rule structure passed both the focused and combined reruns. This is a
 development inspection of one repository, not a held-out precision estimate.
 
+### SCA and graph regression pass (2026-12-24)
+
+The dependency-lockfile, SCA reachability, and SQL schema/index test modules
+passed together (**225 passed**, 4.67 seconds). The named Pipfile, configured
+Maven lock plugin, pubspec, Mix, and CocoaPods lock formats already have
+declaration, parsing, and consistency coverage in this checkout. The graph
+taint, shared-model, return-flow, dataflow-edge, and path-guard suites also
+passed (**1,311 passed**, 26.00 seconds). This verifies existing regressions;
+it is not a held-out reachability or SQL-injection precision measurement.
+
 ### Shared native C/C++ high-traffic taint models (2026-12-20)
 
 The C and C++ SQL injection, command injection, path traversal, and SSRF rules
