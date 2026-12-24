@@ -9004,6 +9004,24 @@ def test_swift_graph_taint_keeps_last_path_component_control_quiet(tmp_path):
     assert skipped == []
 
 
+def test_swift_graph_does_not_trust_custom_last_path_component_property(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(fileName: String) { Storage.read(name: fileName) } }\n',
+        'struct FakePath { let lastPathComponent: String }\n'
+        'struct Storage { static func read(name: String) { let fake = FakePath(lastPathComponent: name); '
+        'FileManager.default.contents(atPath: fake.lastPathComponent) } }\n',
+    )
+
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/files/{fileName}"}],
+    )
+
+    assert skipped == []
+    assert [finding["cwe"] for finding in findings] == [["CWE-22"]]
+
+
 def test_swift_graph_taint_keeps_cross_file_path_sanitizer_return_quiet(tmp_path):
     repo = _swift_repo(
         tmp_path,

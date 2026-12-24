@@ -30,7 +30,7 @@ from aletheore.static_analysis.graph_taint_flow import (
     Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx,
 )
 from aletheore.static_analysis.graph_taint_models import (
-    is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer, is_path_sanitizer, request_source_text,
+    is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer, request_source_text,
 )
 
 _SWIFT_FUNCTIONS = {"function_declaration", "init_declaration"}
@@ -310,10 +310,7 @@ def _swift_path_tainted_names_at(function: _Function, seeds: set[str], before_by
         name = _taint_binding_name(left, function.source)
         if name is None:
             continue
-        right_text = _text(function.source, right)
-        if right.type == "call_expression" and is_path_sanitizer("swift", _swift_call_name(right, function.source)):
-            names.discard(name)
-        elif right_text.rstrip().endswith(".lastPathComponent"):
+        if _swift_is_path_sanitizer(right, function.source):
             names.discard(name)
         elif _swift_flows(fx, right, function.source, names):
             names.add(name)
@@ -694,9 +691,18 @@ _SWIFT_ADAPTER = LanguageAdapter(
 
 
 def _swift_path_clean(node, source: bytes) -> bool:
-    if node.type == "navigation_expression":
-        return _text(source, node).rstrip().endswith(".lastPathComponent")
-    return node.type == "call_expression" and is_path_sanitizer("swift", _swift_call_name(node, source))
+    return _swift_is_path_sanitizer(node, source)
+
+
+def _swift_is_path_sanitizer(node, source: bytes) -> bool:
+    """Trust lastPathComponent only on Foundation URL(fileURLWithPath:)."""
+    if node.type != "navigation_expression":
+        return False
+    expression = _text(source, node).replace(" ", "")
+    if not expression.endswith(".lastPathComponent"):
+        return False
+    receiver = expression[:-len(".lastPathComponent")]
+    return bool(re.search(r"(?:Foundation\.)?URL\(fileURLWithPath:", receiver))
 
 
 def _swift_models() -> dict[str, ClassModel]:
