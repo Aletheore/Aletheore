@@ -34,7 +34,7 @@ from aletheore.static_analysis.graph_taint_flow import (
     Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx,
 )
 from aletheore.static_analysis.graph_taint_models import (
-    is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer, is_numeric_sanitizer, is_path_sanitizer,
+    is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer, is_numeric_sanitizer,
     request_source_text,
 )
 
@@ -388,9 +388,7 @@ def _go_path_tainted_names_at(function: _Function, seeds: set[str], before_byte:
                 if _go_flows(fx, value, function.source, names):
                     names.add(name)
                 continue
-            if value.type == "call_expression" and is_path_sanitizer(
-                "go", _go_call_name(value, function.source),
-            ):
+            if value.type == "call_expression" and _go_is_path_sanitizer(value, function.source):
                 names.discard(name)
             elif _go_flows(fx, value, function.source, names):
                 names.add(name)
@@ -411,7 +409,7 @@ def _go_is_path_sink(function: _Function, call, tainted: set[str]) -> bool:
     if not args:
         return False
     path = args[0]
-    if path.type == "call_expression" and is_path_sanitizer("go", _go_call_name(path, function.source)):
+    if path.type == "call_expression" and _go_is_path_sanitizer(path, function.source):
         return False
     return _go_is_source(path, function.source) or _contains_identifier(path, function.source, tainted)
 
@@ -419,6 +417,30 @@ def _go_is_path_sink(function: _Function, call, tainted: set[str]) -> bool:
 def _go_call_name(call, source: bytes) -> str:
     function = call.child_by_field_name("function")
     return _text(source, function).rsplit(".", 1)[-1]
+
+
+def _go_is_path_sanitizer(call, source: bytes) -> bool:
+    """Trust Base only through an imported standard-library path package."""
+    function = call.child_by_field_name("function")
+    if function is None or function.type != "selector_expression":
+        return False
+    if _go_call_name(call, source) != "Base":
+        return False
+    receiver = function.child_by_field_name("operand") or function.child_by_field_name("object")
+    if receiver is None:
+        return False
+    receiver_name = _text(source, receiver)
+    text = source.decode("utf-8", errors="replace")
+    import_decl = re.compile(r"\bimport\s*(?:\((.*?)\)|([^\n;]+))", re.DOTALL)
+    spec = re.compile(r"(?:(\w+)\s+)?([\"`])(path(?:/filepath)?)\2")
+    for declaration in import_decl.finditer(text):
+        contents = declaration.group(1) if declaration.group(1) is not None else declaration.group(2)
+        for match in spec.finditer(contents):
+            alias, imported = match.group(1), match.group(3)
+            package_name = imported.rsplit("/", 1)[-1] if alias is None else alias
+            if receiver_name == package_name:
+                return True
+    return False
 
 
 def _go_edge_call(function: _Function, edge: CallEdge):
@@ -881,7 +903,7 @@ _GO_ADAPTER = LanguageAdapter(
 
 
 def _go_path_clean(node, source: bytes) -> bool:
-    return node.type == "call_expression" and is_path_sanitizer("go", _go_call_name(node, source))
+    return node.type == "call_expression" and _go_is_path_sanitizer(node, source)
 
 
 def _go_models() -> dict[str, ClassModel]:

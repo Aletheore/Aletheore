@@ -7040,3 +7040,13 @@ now trusts only `System.IO.Path.GetFileName`, either fully qualified or via a
 controls using the .NET API remain quiet. The full graph-taint and
 orchestrator suites passed (**965 tests**), Ruff passed, and
 `git diff --check` passed.
+
+### Trust Go `Base` by import provenance (2026-12-25)
+
+The Go graph previously cleared path taint for any method named `Base`. It
+now requires the receiver to be imported from the standard `path` or
+`path/filepath` package, including explicit import aliases and grouped import
+declarations. A `filepath.Base` call without the standard package import
+retains the path-traversal finding. Controls using the standard library stay
+quiet. The full graph-taint and orchestrator suites passed (**966 tests**),
+Ruff passed, and `git diff --check` passed.

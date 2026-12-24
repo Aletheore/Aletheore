@@ -6519,6 +6519,22 @@ def test_go_graph_taint_keeps_filepath_base_control_quiet(tmp_path):
     assert skipped == []
 
 
+def test_go_graph_does_not_trust_unimported_base_as_path_sanitizer(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(fileName string) { db.Read(fileName) }\n',
+        'import "os"\nfunc Read(name string) { safe := filepath.Base(name); os.ReadFile(safe) }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/files/{fileName}"}],
+    )
+
+    assert skipped == []
+    assert [finding["cwe"] for finding in findings] == [["CWE-22"]]
+
+
 def test_go_graph_taint_keeps_cross_file_filepath_base_return_quiet(tmp_path):
     repo = _go_repo(
         tmp_path,
