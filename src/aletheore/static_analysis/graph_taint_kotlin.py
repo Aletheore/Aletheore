@@ -30,7 +30,7 @@ from aletheore.static_analysis.graph_taint_flow import (
     Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx, constructor_suffix, pick_constructor,
 )
 from aletheore.static_analysis.graph_taint_models import (
-    is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer, is_path_sanitizer, request_source_text,
+    is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer, request_source_text,
 )
 
 _contains_identifier = fx_contains(_contains_identifier_base)
@@ -281,10 +281,7 @@ def _kotlin_path_tainted_names_at(function: _Function, seeds: set[str], before_b
             if _kotlin_flows(fx, right, function.source, names):
                 names.add(name)
             continue
-        right_text = _text(function.source, right).casefold()
-        if right.type == "call_expression" and is_path_sanitizer("kotlin", _kotlin_call_name(right, function.source)):
-            names.discard(name)
-        elif any(right_text.endswith("." + sanitizer) for sanitizer in {"name"}):
+        if _kotlin_is_path_sanitizer(right, function.source):
             names.discard(name)
         elif _kotlin_flows(fx, right, function.source, names):
             names.add(name)
@@ -656,9 +653,27 @@ _KOTLIN_ADAPTER = LanguageAdapter(
 
 
 def _kotlin_path_clean(node, source: bytes) -> bool:
-    if node.type == "navigation_expression":
-        return _text(source, node).casefold().endswith(".name")
-    return node.type == "call_expression" and is_path_sanitizer("kotlin", _kotlin_call_name(node, source))
+    return _kotlin_is_path_sanitizer(node, source)
+
+
+def _kotlin_is_path_sanitizer(node, source: bytes) -> bool:
+    """Trust File.name only when the expression resolves to java.io.File."""
+    if node.type != "navigation_expression":
+        return False
+    expression = _text(source, node).replace(" ", "")
+    if not expression.endswith(".name"):
+        return False
+    receiver = expression[:-len(".name")]
+    if re.search(r"(?:^|\.)java\.io\.File\(.*\)$", receiver):
+        return True
+    text = source.decode("utf-8", errors="replace")
+    if not re.search(r"(?m)^\s*import\s+java\.io\.File\s*$", text):
+        return False
+    if re.search(r"\bclass\s+File\b", text):
+        return False
+    return bool(re.fullmatch(r"[A-Za-z_]\w*", receiver) and re.search(
+        rf"\b(?:val|var)\s+{re.escape(receiver)}\s*=\s*File\s*\(", text,
+    ))
 
 
 def _kotlin_models() -> dict[str, ClassModel]:

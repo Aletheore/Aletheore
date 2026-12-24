@@ -8494,6 +8494,24 @@ def test_kotlin_graph_taint_keeps_file_name_control_quiet(tmp_path):
     assert skipped == []
 
 
+def test_kotlin_graph_does_not_trust_custom_name_property_as_path_sanitizer(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(fileName: String) { Db.read(fileName) } }\n',
+        'class FakePath(val name: String)\n'
+        'object Db { fun read(name: String) { val fake = FakePath(name); val safe = fake.name; '
+        'java.io.File(safe).readText() } }\n',
+    )
+
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        repo, build_call_graph(repo, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/files/{fileName}"}],
+    )
+
+    assert skipped == []
+    assert [finding["cwe"] for finding in findings] == [["CWE-22"]]
+
+
 def test_kotlin_graph_taint_keeps_cross_file_file_name_return_quiet(tmp_path):
     repo = _kotlin_repo(
         tmp_path,

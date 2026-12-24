@@ -7068,3 +7068,12 @@ It now trusts only `File.basename` and `::File.basename`. A custom
 controls using Ruby's `File.basename` remain quiet. The full graph-taint and
 orchestrator suites passed (**968 tests**), Ruff passed, and
 `git diff --check` passed.
+
+### Trust Kotlin `File.name` by receiver provenance (2026-12-25)
+
+The Kotlin graph previously cleared path taint for any expression ending in
+`.name`. It now requires an expression constructed by `java.io.File` or a
+binding declared from the imported `java.io.File` type. A custom
+`FakePath.name` property retains the path-traversal finding; real File name
+controls remain quiet. The full graph-taint and orchestrator suites passed
+(**969 tests**), Ruff passed, and `git diff --check` passed.
