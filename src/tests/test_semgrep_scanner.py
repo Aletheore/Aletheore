@@ -624,11 +624,19 @@ def test_javascript_html_comment_regex_normalization_preserves_offsets_and_non_c
     assert len(insertions) == 1
     assert short_source[insertions[0]:insertions[0] + 1] == b"<"
 
-    jsx = b'<a href="https://example.test/?a=1&b=2&amp;c=3">x</a>\nconst text = "a&b";\n'
+    jsx = (
+        b'<a href="https://example.test/?a=1&b=2&amp;c=3">x</a>\n'
+        b"<a href='https://example.test/?x=1&y=2'>y</a>\n"
+        b'const text = "a&b";\n'
+    )
     encoded, ampersands = escape_jsx_url_attribute_ampersands(jsx)
-    assert encoded == b'<a href="https://example.test/?a=1&amp;b=2&amp;c=3">x</a>\nconst text = "a&b";\n'
-    assert len(ampersands) == 1
-    assert jsx[ampersands[0]:ampersands[0] + 1] == b"&"
+    assert encoded == (
+        b'<a href="https://example.test/?a=1&amp;b=2&amp;c=3">x</a>\n'
+        b"<a href='https://example.test/?x=1&amp;y=2'>y</a>\n"
+        b'const text = "a&b";\n'
+    )
+    assert len(ampersands) == 2
+    assert all(jsx[position:position + 1] == b"&" for position in ampersands)
 
 
 def test_typescript_variance_normalization_preserves_offsets_and_parses():

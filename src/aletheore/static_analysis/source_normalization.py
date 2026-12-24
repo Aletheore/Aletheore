@@ -346,13 +346,17 @@ def escape_jsx_url_attribute_ampersands(source: bytes) -> tuple[bytes, tuple[int
     intact. Returned positions allow scan results to be mapped to the source.
     """
     tag_pattern = re.compile(rb"<[A-Za-z][^<>]*>")
-    attribute_pattern = re.compile(rb"\b(?:href|src|action|formAction|poster|cite)\s*=\s*\"([^\"]*)\"", re.IGNORECASE)
+    attribute_pattern = re.compile(
+        rb"\b(?:href|src|action|formAction|poster|cite)\s*=\s*(?:\"([^\"]*)\"|'([^']*)')",
+        re.IGNORECASE,
+    )
     entity_pattern = re.compile(rb"&(?:[A-Za-z][A-Za-z0-9]+|#[0-9]+|#x[0-9A-Fa-f]+);")
     positions: list[int] = []
     for tag in tag_pattern.finditer(source):
         for attribute in attribute_pattern.finditer(tag.group(0)):
-            value_start = tag.start() + attribute.start(1)
-            value = attribute.group(1)
+            value_group = 1 if attribute.group(1) is not None else 2
+            value_start = tag.start() + attribute.start(value_group)
+            value = attribute.group(value_group)
             cursor = 0
             while True:
                 amp = value.find(b"&", cursor)
