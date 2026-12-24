@@ -1133,16 +1133,50 @@ def _java_is_declared_receiver_type(
             return is_http_client
 
     parent = function.node.parent
-    while parent is not None:
-        if parent.type in {"class_declaration", "interface_declaration", "enum_declaration", "record_declaration"}:
-            body = parent.child_by_field_name("body")
-            return body is not None and any(
-                declaration.type == "field_declaration"
-                and (binding := declaration_binding(declaration))[0]
-                and binding[1]
-                for declaration in body.named_children
-            )
+    while parent is not None and parent.type not in {
+        "class_declaration", "interface_declaration", "enum_declaration", "record_declaration",
+    }:
         parent = parent.parent
+    if parent is None:
+        return False
+
+    root = function.node
+    while root.parent is not None:
+        root = root.parent
+    classes_by_name: dict[str, list] = {}
+    for candidate in _walk(root):
+        if candidate.type not in {"class_declaration", "interface_declaration", "enum_declaration", "record_declaration"}:
+            continue
+        candidate_name = candidate.child_by_field_name("name")
+        if candidate_name is not None:
+            classes_by_name.setdefault(_text(function.source, candidate_name), []).append(candidate)
+    seen_classes: set[str] = set()
+    current_class = parent
+    for _ in range(8):
+        class_name_node = current_class.child_by_field_name("name")
+        class_name = _text(function.source, class_name_node) if class_name_node is not None else ""
+        if not class_name or class_name in seen_classes:
+            return False
+        seen_classes.add(class_name)
+
+        body = current_class.child_by_field_name("body")
+        if body is None:
+            return False
+        for declaration in body.named_children:
+            if declaration.type != "field_declaration":
+                continue
+            has_receiver, is_http_client = declaration_binding(declaration)
+            if has_receiver:
+                return is_http_client
+
+        superclass = current_class.child_by_field_name("superclass")
+        if superclass is None or not superclass.named_children:
+            return False
+        superclass_name = _text(function.source, superclass.named_children[-1]).rsplit(".", 1)[-1]
+        matches = classes_by_name.get(superclass_name, [])
+        if len(matches) != 1:
+            return False
+        current_class = matches[0]
     return False
 
 
