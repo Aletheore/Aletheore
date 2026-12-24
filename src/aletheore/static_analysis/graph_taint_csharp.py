@@ -32,7 +32,7 @@ from aletheore.static_analysis.graph_taint_flow import (
 )
 from aletheore.static_analysis.graph_taint_models import (
     is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer, is_numeric_sanitizer,
-    is_path_sanitizer, request_source_text,
+    request_source_text,
 )
 
 _contains_identifier = fx_contains(_contains_identifier_base)
@@ -338,7 +338,7 @@ def _csharp_path_tainted_names_at(function: _Function, seeds: set[str], before_b
                 if _csharp_flows(fx, right, function.source, names):
                     names.add(name)
                 continue
-            if right.type == "invocation_expression" and is_path_sanitizer("csharp", _csharp_name(right, function.source)):
+            if right.type == "invocation_expression" and _csharp_is_path_sanitizer(right, function.source):
                 names.discard(name)
             elif _csharp_flows(fx, right, function.source, names):
                 names.add(name)
@@ -362,7 +362,7 @@ def _csharp_is_path_sink(function: _Function, call, tainted: set[str]) -> bool:
     if not args:
         return False
     path = args[0]
-    if path.type == "invocation_expression" and is_path_sanitizer("csharp", _csharp_name(path, function.source)):
+    if path.type == "invocation_expression" and _csharp_is_path_sanitizer(path, function.source):
         return False
     return _csharp_is_source(path, function.source) or _contains_identifier(path, function.source, tainted)
 
@@ -924,7 +924,24 @@ _CSHARP_ADAPTER = LanguageAdapter(
 
 
 def _csharp_path_clean(node, source: bytes) -> bool:
-    return node.type == "invocation_expression" and is_path_sanitizer("csharp", _csharp_name(node, source))
+    return node.type == "invocation_expression" and _csharp_is_path_sanitizer(node, source)
+
+
+def _csharp_is_path_sanitizer(node, source: bytes) -> bool:
+    """Trust GetFileName only when it resolves to System.IO.Path."""
+    function = node.child_by_field_name("function")
+    if function is None:
+        return False
+    qualified = _text(source, function).replace(" ", "").casefold()
+    if qualified == "system.io.path.getfilename":
+        return True
+    if qualified != "path.getfilename":
+        return False
+    text = source.decode("utf-8", errors="replace")
+    return bool(
+        re.search(r"(?m)^\s*using\s+System\.IO\s*;", text)
+        and not re.search(r"\b(?:class|struct|record)\s+Path\b", text)
+    )
 
 
 def _csharp_models() -> dict[str, ClassModel]:

@@ -5741,6 +5741,27 @@ def test_csharp_graph_taint_keeps_get_filename_control_quiet(tmp_path):
     assert skipped == []
 
 
+def test_csharp_graph_does_not_trust_custom_get_filename_as_path_sanitizer(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public string Handler([FromRoute] string fileName) { return Storage.Read(fileName); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Storage.cs").write_text(
+        'class FakePath { public static string GetFileName(string value) { return value; } }\n'
+        'class Storage { public static string Read(string name) { string safe = FakePath.GetFileName(name); '
+        'return System.IO.File.ReadAllText(safe); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/files/{fileName}"}],
+    )
+
+    assert skipped == []
+    assert [finding["cwe"] for finding in findings] == [["CWE-22"]]
+
+
 def test_csharp_graph_taint_keeps_cross_file_path_helper_return_quiet(tmp_path):
     (tmp_path / "Controller.cs").write_text(
         'class Controller { public string Handler([FromRoute] string fileName) { return Storage.Read(Storage.Safe(fileName)); } }\n',

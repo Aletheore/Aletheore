@@ -7030,3 +7030,13 @@ qualified `Path.of(...)` expression or a typed `Path` binding. A custom
 controls using the JDK `Path` API remain quiet. The full graph-taint and
 orchestrator suites passed (**964 tests**), Ruff passed, and `git diff
 --check` passed.
+
+### Trust C# `GetFileName` by API provenance (2026-12-25)
+
+The C# graph previously cleared path taint for any `GetFileName()` call. It
+now trusts only `System.IO.Path.GetFileName`, either fully qualified or via a
+`using System.IO` binding without a local `Path` type. A custom
+`FakePath.GetFileName()` identity method retains the path-traversal finding;
+controls using the .NET API remain quiet. The full graph-taint and
+orchestrator suites passed (**965 tests**), Ruff passed, and
+`git diff --check` passed.
