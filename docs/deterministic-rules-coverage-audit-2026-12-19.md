@@ -6390,3 +6390,8 @@ deterministic-rule fixture gate passed with the new C positives while the
 existing C and C++ direct-open controls stayed quiet. This is still a same-path
 syntax check; it does not establish attacker control or prove an exploitable
 race window.
+
+The Go TOCTOU rule now also detects `os.Lstat()` followed by `os.Open()` on
+the same path. The shared deterministic-rule fixture gate passed with the new
+positive case and the direct-open safe control quiet. This remains a syntactic
+same-path candidate.
