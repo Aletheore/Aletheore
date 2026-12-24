@@ -6174,18 +6174,19 @@ outside the sink model. Regression fixtures cover route parameters wrapped
 through JDK and Apache request builders, URL open calls, literal safe URLs,
 unrelated fake client methods, and same-named local shadowing, including a
 local whose lexical block ends before a later field call. The Java-focused
-graph suite passed **221 tests**. Cross-file inherited client fields,
-interface-typed wrapper aliases, Apache `var` factory inference, and dynamic
-request-builder flows remain unresolved; this is additional native coverage,
-not a claim of complete Java SSRF coverage.
+graph suite passed **221 tests**. Ambiguous cross-file inherited client
+fields, interface-typed wrapper aliases, Apache `var` factory inference, and
+dynamic request-builder flows remain unresolved; this is additional native
+coverage, not a claim of complete Java SSRF coverage.
 
-The Java receiver-type check now follows a bounded superclass chain within the
-same source file for inherited HTTP client fields. A route-to-helper fixture
-confirms that a subclass using its base class's typed JDK `HttpClient` field
+The Java receiver-type check now follows a bounded superclass chain for
+inherited HTTP client fields. It resolves classes in the same source file and
+unique repository-local superclass declarations across files. Route fixtures
+confirm that a subclass using its base class's typed JDK `HttpClient` field
 retains its SSRF finding, while the existing fake-client shadowing cases stay
-quiet. The Java graph subset passed **212 tests**. Cross-file superclass
-resolution, interface-typed wrappers, and the other listed gaps remain
-unresolved.
+quiet. The Java graph subset passed **213 tests**. Ambiguous superclass names,
+superclasses outside the scanned repository, interface-typed wrappers, and
+the other listed gaps remain unresolved.
 
 ### Java graph path traversal and File API sinks (2026-12-24)
 

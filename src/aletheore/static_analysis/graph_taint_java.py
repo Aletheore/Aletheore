@@ -105,6 +105,7 @@ def _java_parameters(node, source: bytes) -> tuple[str, ...]:
 
 def _java_functions(repo_path: Path):
     indexed: dict[tuple[str, str], list[_Function]] = {}
+    class_index: dict[str, list[dict[str, object]]] = {}
     skipped: list[dict] = []
     parser = Parser(JAVA_LANGUAGE)
     files_seen = 0
@@ -128,6 +129,32 @@ def _java_functions(repo_path: Path):
             skipped.append({"path": relative, "reason": f"Java AST exceeded its {_MAX_AST_NODES_PER_FILE}-node graph-taint limit"})
             continue
         for node in _walk(tree.root_node):
+            if node.type in {"class_declaration", "interface_declaration", "enum_declaration", "record_declaration"}:
+                class_name_node = node.child_by_field_name("name")
+                body = node.child_by_field_name("body")
+                if class_name_node is not None and body is not None:
+                    superclass = node.child_by_field_name("superclass")
+                    superclass_name = (
+                        _text(source, superclass.named_children[-1]).rsplit(".", 1)[-1]
+                        if superclass is not None and superclass.named_children else None
+                    )
+                    fields: dict[str, tuple[str, bool]] = {}
+                    for declaration in body.named_children:
+                        if declaration.type != "field_declaration":
+                            continue
+                        declared_type = declaration.child_by_field_name("type")
+                        type_text = _text(source, declared_type).rsplit(".", 1)[-1] if declared_type is not None else ""
+                        is_private = bool(re.search(r"\bprivate\b", _text(source, declaration).split(";", 1)[0]))
+                        for variable in _walk(declaration):
+                            if variable.type != "variable_declarator":
+                                continue
+                            field_name = variable.child_by_field_name("name")
+                            if field_name is not None:
+                                fields[_text(source, field_name)] = (type_text, is_private)
+                    class_index.setdefault(_text(source, class_name_node), []).append({
+                        "superclass": superclass_name,
+                        "fields": fields,
+                    })
             if node.type not in _JAVA_FUNCTIONS:
                 continue
             body = node.child_by_field_name("body")
@@ -142,7 +169,7 @@ def _java_functions(repo_path: Path):
                 tuple(sorted((item for item in scoped if item.type in {"method_invocation", "object_creation_expression"}), key=lambda item: item.start_byte)),
             )
             indexed.setdefault(fn.key, []).append(fn)
-    return indexed, skipped
+    return indexed, skipped, class_index
 
 
 def _java_is_source(node, source: bytes) -> bool:
@@ -1004,7 +1031,10 @@ def _java_edge_call(function: _Function, edge: CallEdge):
     return possible[0] if len(possible) == 1 else None
 
 
-def _java_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
+def _java_ssrf_sink(
+    function: _Function, call, tainted: set[str],
+    class_index: dict[str, list[dict[str, object]]] | None = None,
+) -> bool:
     name = _text(function.source, call.child_by_field_name("name")).casefold()
     if name in {"send", "sendasync"}:
         receiver = call.child_by_field_name("object")
@@ -1014,7 +1044,7 @@ def _java_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
         # HttpClient.send(HttpRequest, ...) is the network sink; do not treat
         # arbitrary application methods named send as outbound HTTP. Restrict
         # this adapter to locals or enclosing-class fields declared HttpClient.
-        if not _java_is_declared_receiver_type(function, receiver_name, call, {"HttpClient"}):
+        if not _java_is_declared_receiver_type(function, receiver_name, call, {"HttpClient"}, class_index):
             return False
     elif name in {"execute", "enqueue"}:
         receiver = call.child_by_field_name("object")
@@ -1025,7 +1055,7 @@ def _java_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
                 return False
             receiver_name = _text(function.source, receiver)
             if not _java_is_declared_receiver_type(
-                function, receiver_name, call, {"HttpClient", "CloseableHttpClient"}
+                function, receiver_name, call, {"HttpClient", "CloseableHttpClient"}, class_index,
             ):
                 return False
         elif (
@@ -1037,7 +1067,7 @@ def _java_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
             if (
                 client is None or client.type != "identifier"
                 or not _java_is_declared_receiver_type(
-                    function, _text(function.source, client), call, {"OkHttpClient"}
+                    function, _text(function.source, client), call, {"OkHttpClient"}, class_index,
                 )
                 or not request_arguments
                 or not (
@@ -1068,7 +1098,8 @@ def _java_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
 
 
 def _java_is_declared_receiver_type(
-    function: _Function, receiver_name: str, call, accepted_types: set[str]
+    function: _Function, receiver_name: str, call, accepted_types: set[str],
+    class_index: dict[str, list[dict[str, object]]] | None = None,
 ) -> bool:
     parameters = function.node.child_by_field_name("parameters")
     if parameters is not None:
@@ -1152,31 +1183,47 @@ def _java_is_declared_receiver_type(
             classes_by_name.setdefault(_text(function.source, candidate_name), []).append(candidate)
     seen_classes: set[str] = set()
     current_class = parent
-    for _ in range(8):
-        class_name_node = current_class.child_by_field_name("name")
-        class_name = _text(function.source, class_name_node) if class_name_node is not None else ""
-        if not class_name or class_name in seen_classes:
-            return False
-        seen_classes.add(class_name)
+    for depth in range(8):
+        if isinstance(current_class, dict):
+            fields = current_class.get("fields", {})
+            if isinstance(fields, dict) and receiver_name in fields:
+                field_type, is_private = fields[receiver_name]
+                return not is_private and str(field_type) in accepted_types
+            superclass_name = current_class.get("superclass")
+            if not isinstance(superclass_name, str):
+                return False
+        else:
+            class_name_node = current_class.child_by_field_name("name")
+            class_name = _text(function.source, class_name_node) if class_name_node is not None else ""
+            if not class_name or class_name in seen_classes:
+                return False
+            seen_classes.add(class_name)
 
-        body = current_class.child_by_field_name("body")
-        if body is None:
-            return False
-        for declaration in body.named_children:
-            if declaration.type != "field_declaration":
-                continue
-            has_receiver, is_http_client = declaration_binding(declaration)
-            if has_receiver:
-                return is_http_client
+            body = current_class.child_by_field_name("body")
+            if body is None:
+                return False
+            for declaration in body.named_children:
+                if declaration.type != "field_declaration":
+                    continue
+                has_receiver, is_http_client = declaration_binding(declaration)
+                if has_receiver:
+                    if depth and re.search(r"\bprivate\b", _text(function.source, declaration).split(";", 1)[0]):
+                        return False
+                    return is_http_client
 
-        superclass = current_class.child_by_field_name("superclass")
-        if superclass is None or not superclass.named_children:
-            return False
-        superclass_name = _text(function.source, superclass.named_children[-1]).rsplit(".", 1)[-1]
+            superclass = current_class.child_by_field_name("superclass")
+            if superclass is None or not superclass.named_children:
+                return False
+            superclass_name = _text(function.source, superclass.named_children[-1]).rsplit(".", 1)[-1]
+
         matches = classes_by_name.get(superclass_name, [])
-        if len(matches) != 1:
+        if len(matches) == 1:
+            current_class = matches[0]
+            continue
+        external_matches = (class_index or {}).get(superclass_name, [])
+        if len(external_matches) != 1:
             return False
-        current_class = matches[0]
+        current_class = external_matches[0]
     return False
 
 
@@ -1624,7 +1671,7 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
     edges = trusted_call_edges(call_graph)
     if len(edges) > _MAX_CALL_EDGES:
         return [], [{"reason": f"Java graph-taint pass exceeded its {_MAX_CALL_EDGES}-edge limit"}]
-    functions, skipped = _java_functions(repo_path)
+    functions, skipped, class_index = _java_functions(repo_path)
     unique = {key: values[0] for key, values in functions.items() if len(values) == 1}
     outgoing: dict[tuple[str, str], list[CallEdge]] = {}
     for edge in edges:
@@ -1690,7 +1737,7 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     html_names = _java_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"])
                     with use_fx(fx["general"]):
                         sql_flow = _java_is_sql_sink(current, sink, names)
-                        ssrf_flow = _java_ssrf_sink(current, sink, names)
+                        ssrf_flow = _java_ssrf_sink(current, sink, names, class_index)
                         command_flow = _java_command_sink(current, sink, names)
                         redirect_flow = _java_open_redirect_sink(current, sink, names)
                         template_flow = _java_template_sink(current, sink, names)
