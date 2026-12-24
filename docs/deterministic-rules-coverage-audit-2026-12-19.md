@@ -6854,3 +6854,15 @@ restricts the same script directive; repeated broad policies still report.
 Script fallback directives are included in the intersection. The CSP scanner
 suite passed (**9 tests**), the full deterministic Semgrep fixture/catalog
 suite passed (**13 tests**), Ruff passed, and `git diff --check` passed.
+
+### Follow vectored and message-buffer input in C/C++ (2026-12-25)
+
+The native C/C++ graph now treats POSIX `readv` and `recvmsg` as external
+buffer-writing sources. It follows `iovec` and `msghdr` values into unsafe
+string copies, including when the copy happens in a called helper. Paired
+`snprintf` controls stay quiet. Semgrep's current taint engine did not follow
+these struct-field flows in the fixture replay, so the coverage is provided by
+the native graph instead of claiming an ineffective Semgrep model. The focused
+native C/C++ graph cases passed (**248 tests**), the deterministic Semgrep
+fixture/catalog suite passed (**13 tests**), Ruff passed, and the diff check
+passed.

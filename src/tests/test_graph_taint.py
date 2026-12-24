@@ -8957,7 +8957,88 @@ def test_cpp_graph_memory_taint_tracks_namespaced_stdio_buffer_reads(tmp_path, r
     )
     findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
     assert skipped == []
+
+
+@pytest.mark.parametrize(
+    "suffix,language,reader,source_expression",
+    [
+        (".c", "c", "readv(0, &vectors, 1);", "vectors.iov_base"),
+        (".cpp", "cpp", "::readv(0, &vectors, 1);", "vectors.iov_base"),
+        (".c", "c", "recvmsg(0, &message, 0);", "message.msg_iov[0].iov_base"),
+        (".cpp", "cpp", "::recvmsg(0, &message, 0);", "message.msg_iov[0].iov_base"),
+    ],
+)
+def test_c_cpp_graph_memory_taint_tracks_vector_and_message_reads(
+    tmp_path, suffix, language, reader, source_expression,
+):
+    source = tmp_path / f"input{suffix}"
+    source.write_text(
+        "struct iovec { void *iov_base; unsigned long iov_len; };\n"
+        "struct msghdr { struct iovec *msg_iov; unsigned long msg_iovlen; };\n"
+        "#include <string.h>\n"
+        "void copy_input(int socket_fd) { char input[256]; char destination[8]; "
+        "struct iovec vectors = {input, sizeof(input)}; "
+        "struct msghdr message = {&vectors, 1}; "
+        f"{reader} strcpy(destination, (char *){source_expression}); }}\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(tmp_path, build_call_graph(tmp_path, [language]))
+
+    assert skipped == []
     assert any(finding.get("cwe") == ["CWE-120"] for finding in findings), findings
+    assert any(item.get("cwe") == ["CWE-120"] for item in findings), findings
+
+
+@pytest.mark.parametrize(
+    "reader,source_expression",
+    [
+        ("readv(0, &vectors, 1);", "vectors.iov_base"),
+        ("recvmsg(0, &message, 0);", "message.msg_iov[0].iov_base"),
+    ],
+)
+def test_c_graph_memory_taint_keeps_bounded_vector_and_message_reads_quiet(
+    tmp_path, reader, source_expression,
+):
+    (tmp_path / "input.c").write_text(
+        "struct iovec { void *iov_base; unsigned long iov_len; };\n"
+        "struct msghdr { struct iovec *msg_iov; unsigned long msg_iovlen; };\n"
+        "#include <stdio.h>\n"
+        "void copy_input(int socket_fd) { char input[256]; char destination[8]; "
+        "struct iovec vectors = {input, sizeof(input)}; "
+        "struct msghdr message = {&vectors, 1}; "
+        f"{reader} snprintf(destination, sizeof(destination), \"%s\", (char *){source_expression}); }}\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(tmp_path, build_call_graph(tmp_path, ["c"]))
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_c_graph_memory_taint_follows_vector_and_message_reads_across_calls(tmp_path):
+    (tmp_path / "main.c").write_text(
+        "struct iovec { void *iov_base; unsigned long iov_len; };\n"
+        "struct msghdr { struct iovec *msg_iov; unsigned long msg_iovlen; };\n"
+        "void copy_input(const char *);\n"
+        "void handle(int socket_fd) { char vector_bytes[128]; char message_bytes[128]; "
+        "struct iovec vectors = {vector_bytes, sizeof(vector_bytes)}; "
+        "struct msghdr message = {&vectors, 1}; readv(socket_fd, &vectors, 1); "
+        "copy_input((char *)vectors.iov_base); recvmsg(socket_fd, &message, 0); "
+        "copy_input((char *)message.msg_iov[0].iov_base); }\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "copy.c").write_text(
+        "#include <string.h>\n"
+        "void copy_input(const char *input) { char destination[8]; strcpy(destination, input); }\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(tmp_path, build_call_graph(tmp_path, ["c"]))
+
+    assert skipped == []
+    assert any(item.get("cwe") == ["CWE-120"] and item["path"] == "copy.c" for item in findings), findings
 
 
 @pytest.mark.parametrize(

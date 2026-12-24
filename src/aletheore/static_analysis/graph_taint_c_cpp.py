@@ -37,7 +37,7 @@ from aletheore.static_analysis.graph_taint_models import (
 _SQL_HINT_RULE_IDS = {"sql-injection-c-hint", "sql-injection-cpp-hint"}
 _C_EXTENSIONS = {".c", ".h"}
 _CPP_EXTENSIONS = {".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx"}
-_INPUT_CALLS = {"getenv", "secure_getenv", "read", "pread", "recv", "recvfrom", "fgets", "fread", "gets", "scanf", "fscanf", "sscanf", "getline"}
+_INPUT_CALLS = {"getenv", "secure_getenv", "read", "pread", "readv", "recv", "recvfrom", "recvmsg", "fgets", "fread", "gets", "scanf", "fscanf", "sscanf", "getline"}
 _BUFFER_SINKS = {"strcpy", "strcat", "sprintf", "vsprintf", "memcpy", "memmove", "bcopy", "gets"}
 _FORMAT_SINK_ARGUMENTS = {
     "printf": 0, "vprintf": 0, "fprintf": 1, "vfprintf": 1,
@@ -83,8 +83,10 @@ def _c_input_output_index(call, source: bytes) -> int | None:
     return {
         "read": 1,
         "pread": 1,
+        "readv": 1,
         "recv": 1,
         "recvfrom": 1,
+        "recvmsg": 1,
         "fgets": 0,
         "fread": 0,
         "gets": 0,
@@ -2574,8 +2576,8 @@ def _use_after_free_candidate(
                 pointer = _decl_identifier(argument)
                 if pointer is not None:
                     events.append((call.start_byte, "use", _text(function["source"], pointer), call))
-        elif name in {"read", "pread", "recv", "recvfrom", "fgets", "fread"}:
-            index = 1 if name in {"read", "pread", "recv", "recvfrom"} else 0
+        elif name in {"read", "pread", "readv", "recv", "recvfrom", "recvmsg", "fgets", "fread"}:
+            index = 1 if name in {"read", "pread", "readv", "recv", "recvfrom", "recvmsg"} else 0
             if index < len(args):
                 pointer = _decl_identifier(args[index])
                 if pointer is not None:
