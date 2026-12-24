@@ -122,9 +122,12 @@ def test_native_subprocess_finding_is_primary_when_semgrep_reports_same_call():
         "line": 7,
         "category": "reliability",
         "confidence": "LOW",
+        "severity": "info",
     }
     semgrep = {**native, "tool": "semgrep"}
     findings = _deduplicate_native_rule_candidates([semgrep, native])
     assert len(findings) == 1
     assert findings[0]["tool"] == "aletheore_subprocess_timeout"
+    assert findings[0]["severity"] == "info"
+    assert findings[0]["confidence"] == "LOW"
     assert findings[0]["corroborating_evidence"][0]["tool"] == "semgrep"

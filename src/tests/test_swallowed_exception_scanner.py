@@ -30,6 +30,8 @@ def test_native_scanner_matches_existing_swallowed_exception_fixtures():
         assert reason is None, (name, reason)
         assert {finding["line"] for finding in findings} == _annotated_lines(fixture, "ruleid:"), name
         assert not ({finding["line"] for finding in findings} & _annotated_lines(fixture, "ok:")), name
+        if name.startswith(("python-", "java-")):
+            assert all(finding.get("hint") is True for finding in findings)
 
 
 def test_scanner_skips_malformed_source_and_keeps_other_files(tmp_path):

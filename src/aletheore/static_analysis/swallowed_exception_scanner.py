@@ -54,6 +54,7 @@ def _finding(relative: str, line: int, language: str) -> dict:
         "category": "correctness",
         "cwe": ["CWE-390"],
         "confidence": "LOW" if low else "MEDIUM",
+        **({"hint": True} if language in {"python", "java"} else {}),
         "path": relative,
         "line": line,
         "message": "This exception handler discards the failure. Handle it, add context, or re-raise it so callers can respond correctly.",
