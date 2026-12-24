@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from collections import defaultdict
 from collections.abc import Iterator, Sequence
@@ -69,13 +70,15 @@ def code_files(repo: Path) -> tuple[list[SourceFile], list[str]]:
     for path, is_dir in _iter_pruned_tree(repo):
         if is_dir:
             continue
+        suffix = os.path.splitext(path.name)[1]
+        language = "blade" if path.name.endswith(".blade.php") else _LANGUAGES.get(suffix)
+        if language is None and suffix not in _UNREAD_TEMPLATES:
+            continue
         rel = path.relative_to(repo).as_posix()
-        language = "blade" if rel.endswith(".blade.php") else _LANGUAGES.get(path.suffix)
         if _LEFT_OUT.search(rel) or path.is_symlink():
             continue
         if language is None:
-            if path.suffix in _UNREAD_TEMPLATES:
-                unread.append(rel)
+            unread.append(rel)
             continue
         try:
             source = path.read_bytes()

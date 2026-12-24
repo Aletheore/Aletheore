@@ -6,7 +6,7 @@ named like a model (`user.nick`) is a guess, and so is `self.nick` when the clas
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
 
 from tree_sitter import Node
@@ -78,12 +78,24 @@ class _Known:
     related: bool = False
 
 
+class _Fields:
+    """What a class's fields hold, worked out the first time one is asked for."""
+
+    def __init__(self, read: Callable[[], dict[str, _Known]] = dict):
+        self._read, self._values = read, None
+
+    def get(self, name: str) -> _Known | None:
+        if self._values is None:
+            self._values = self._read()
+        return self._values.get(name)
+
+
 class _Scope:
     """The variables of one function. `owner` is the model whose class we are in; `instance` whether `self` is an object of it."""
 
     __slots__ = ("vars", "owner", "instance", "fields")
 
-    def __init__(self, vars_: dict[str, _Known | None], owner: str | None, instance: bool, fields: dict[str, _Known]):
+    def __init__(self, vars_: dict[str, _Known | None], owner: str | None, instance: bool, fields: _Fields):
         self.vars, self.owner, self.instance, self.fields = vars_, owner, instance, fields
 
     def copy(self) -> _Scope:
@@ -95,7 +107,7 @@ def _walk(node: Node) -> Iterator[Node]:
     while stack:
         item = stack.pop()
         yield item
-        stack.extend(reversed(item.children))
+        stack.extend(reversed(item.named_children))
 
 
 class _Linker:
@@ -180,8 +192,10 @@ class _Linker:
 
     def _known_attr(self, src: SourceFile, e: Expr, scope: _Scope) -> _Known | None:
         name = e.text.rstrip("?!")
-        if e.base.kind == "name" and e.base.text in ("self", "this") and name in scope.fields:
-            return scope.fields[name]
+        if e.base.kind == "name" and e.base.text in ("self", "this"):
+            field = scope.fields.get(name)
+            if field is not None:
+                return field
         base = self.known(src, e.base, scope)
         if base is None:
             return self._guess(name)
@@ -358,7 +372,7 @@ class _Linker:
         if src.language in ("html", "blade"):
             self._template(src)
         else:
-            self.visit(src, src.root, _Scope({}, None, False, {}))
+            self.visit(src, src.root, _Scope({}, None, False, _Fields()))
 
     def visit(self, src: SourceFile, node: Node, scope: _Scope) -> None:
         kind, get = node.type, node.child_by_field_name
@@ -367,8 +381,9 @@ class _Linker:
         if kind in ("class_definition", "class", "module", "class_declaration", "trait_declaration") and get("name") is not None:
             name = last_name(src.text(get("name")))
             model = self.models.get(name)
-            scope = _Scope({}, name if model is not None and model.file == src.path else None, False, {})
-            scope.fields = self._class_fields(src, node, scope)
+            scope = _Scope({}, name if model is not None and model.file == src.path else None, False, _Fields())
+            bare = scope.copy()
+            scope.fields = _Fields(lambda: self._class_fields(src, node, bare))
         elif kind in _FUNCTIONS and not (kind == "block" and src.grammar != "ruby"):
             self._function(src, node, scope)
             return
@@ -401,7 +416,7 @@ class _Linker:
             e = expr(src, node)
             if e.kind in ("call", "attr"):
                 self._call(src, node, e, scope)
-        for child in node.children:
+        for child in node.named_children:
             self.visit(src, child, scope)
 
     def _qualified(self, src: SourceFile, node: Node) -> None:
@@ -447,7 +462,7 @@ class _Linker:
         elif src.grammar == "ruby" and scope.owner and not scope.instance:
             scope.instance = self._on_the_object(src, node)
         self._parameters(src, node, scope)
-        for child in node.children:
+        for child in node.named_children:
             if child.type not in ("parameters", "method_parameters", "block_parameters", "lambda_parameters", "formal_parameters"):
                 self.visit(src, child, scope)
 
@@ -582,7 +597,7 @@ def link_columns(files: Sequence[SourceFile], models: dict[str, Model], wanted: 
     words = {w for _, column in wanted for w in (column, column.removesuffix("_id")) if w}
     if not words:
         return []
-    named = re.compile("|".join(re.escape(w) for w in sorted(words)).encode())
+    named = re.compile(rf"(?<![A-Za-z0-9])(?:{'|'.join(re.escape(w) for w in sorted(words))})(?![A-Za-z0-9])".encode())  # `_` ends a word: owner__nick
     linker = _Linker(models, wanted, named)
     for src in files:
         if named.search(src.source):
