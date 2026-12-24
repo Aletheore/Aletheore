@@ -6204,6 +6204,17 @@ dataflow category `request-input-to-ssrf`; ambiguous implementation controls
 stay quiet. The cross-language graph-taint file passed **852 tests**, including
 these interface controls and Ruff.
 
+The Java graph also tracks a staged JDK `HttpRequest.Builder` when it is
+initialized with the recognized `HttpRequest.newBuilder()` factory, carries a
+request-derived value through `builder.uri(...)`, and is later passed to
+`HttpClient.send`. Both `var` and explicit builder declarations are covered.
+The builder's `.uri(...)` setter is not reported as the network sink; the
+finding is attached to the later `send`. Literal fixed URLs and resetting the
+builder to a fresh factory after a tainted URI stay quiet. The full graph-taint
+suite passed **856 tests**, the Java graph selection passed **138 tests**, and
+Ruff plus `git diff --check` passed. This models local staged JDK builders;
+other builder APIs and complex aliasing remain open.
+
 ### Java graph path traversal and File API sinks (2026-12-24)
 
 The Java graph scanner now treats path arguments to `FileInputStream`,

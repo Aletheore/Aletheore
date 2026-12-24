@@ -3523,6 +3523,74 @@ def test_java_graph_taint_follows_route_url_through_jdk_httpclient_request(tmp_p
     assert finding["path"] == "Proxy.java"
 
 
+@pytest.mark.parametrize("builder_decl", ["var", "java.net.http.HttpRequest.Builder"])
+def test_java_graph_taint_tracks_staged_http_request_builder_url(tmp_path, builder_decl):
+    (tmp_path / "Proxy.java").write_text(
+        "class Proxy {\n"
+        "  String handler(String url) throws Exception {\n"
+        f"    {builder_decl} builder = java.net.http.HttpRequest.newBuilder();\n"
+        "    builder.uri(java.net.URI.create(url));\n"
+        "    var request = builder.build();\n"
+        "    var client = java.net.http.HttpClient.newHttpClient();\n"
+        "    return client.send(request, java.net.http.HttpResponse.BodyHandlers.ofString()).body();\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Proxy.java", "handler": "Proxy.handler", "path": "/proxy/{url}"}],
+    )
+
+    assert skipped == []
+    finding, = [item for item in findings if item["cwe"] == ["CWE-918"]]
+    assert finding["rule_id"] == "java-graph-route-ssrf"
+    assert finding["line"] == 7
+
+
+def test_java_graph_keeps_fixed_staged_http_request_builder_url_quiet(tmp_path):
+    (tmp_path / "Proxy.java").write_text(
+        "class Proxy { String handler(String url) throws Exception { "
+        "var builder = java.net.http.HttpRequest.newBuilder(); "
+        "builder.uri(java.net.URI.create(\"https://api.example.test/status\")); "
+        "var request = builder.build(); "
+        "var client = java.net.http.HttpClient.newHttpClient(); "
+        "return client.send(request, java.net.http.HttpResponse.BodyHandlers.ofString()).body(); } }\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Proxy.java", "handler": "Proxy.handler", "path": "/proxy/{url}"}],
+    )
+
+    assert skipped == []
+    assert not any(item["cwe"] == ["CWE-918"] for item in findings)
+
+
+def test_java_graph_clears_staged_http_request_builder_after_factory_reset(tmp_path):
+    (tmp_path / "Proxy.java").write_text(
+        "class Proxy { String handler(String url) throws Exception { "
+        "var builder = java.net.http.HttpRequest.newBuilder(); "
+        "builder.uri(java.net.URI.create(url)); "
+        "builder = java.net.http.HttpRequest.newBuilder(); "
+        "builder.uri(java.net.URI.create(\"https://api.example.test/status\")); "
+        "var request = builder.build(); "
+        "var client = java.net.http.HttpClient.newHttpClient(); "
+        "return client.send(request, java.net.http.HttpResponse.BodyHandlers.ofString()).body(); } }\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Proxy.java", "handler": "Proxy.handler", "path": "/proxy/{url}"}],
+    )
+
+    assert skipped == []
+    assert not any(item["cwe"] == ["CWE-918"] for item in findings)
+
+
 @pytest.mark.parametrize("factory", [
     "java.net.http.HttpClient.newHttpClient()",
     "java.net.http.HttpClient.newBuilder().build()",

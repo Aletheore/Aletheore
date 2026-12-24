@@ -212,6 +212,39 @@ def _java_is_sanitized(node, source: bytes) -> bool:
     return is_numeric_sanitizer("java", name, owner)
 
 
+def _java_is_jdk_http_request_builder_factory(node, source: bytes) -> bool:
+    if node is None or node.type != "method_invocation" or _java_call_name(node, source) != "newBuilder":
+        return False
+    receiver = node.child_by_field_name("object")
+    receiver_text = _text(source, receiver).strip() if receiver is not None else ""
+    if receiver_text == "java.net.http.HttpRequest":
+        return True
+    return receiver_text == "HttpRequest" and re.search(
+        r"(?m)^\s*import\s+java\.net\.http\.HttpRequest\s*;",
+        source.decode("utf-8", errors="replace"),
+    ) is not None
+
+
+def _java_track_http_request_builder_uri(
+    call, source: bytes, builders: set[str], tainted: set[str],
+) -> bool:
+    if _java_call_name(call, source) != "uri":
+        return False
+    receiver = call.child_by_field_name("object")
+    if receiver is None or receiver.type != "identifier":
+        return False
+    receiver_name = _text(source, receiver)
+    if receiver_name not in builders:
+        return False
+    arguments = _java_arguments(call, source)
+    if arguments and (
+        _java_is_source(arguments[0], source)
+        or _contains_identifier(arguments[0], source, tainted)
+    ):
+        tainted.add(receiver_name)
+    return True
+
+
 def _java_is_html_sanitized(node, source: bytes) -> bool:
     if node.type != "method_invocation":
         return False
@@ -618,6 +651,7 @@ def _java_tainted_names_at(
     kinds: dict[str, str] = {}
     maps: dict[str, dict[str, bool]] = {}
     lists: dict[str, list[bool]] = {}
+    request_builders: set[str] = set()
     collection_calls_seen: set[int] = set()
     calls_at: dict[int, list] = {}
     for call in function.calls:
@@ -634,6 +668,8 @@ def _java_tainted_names_at(
                 receiver = call.child_by_field_name("object")
                 path = _java_path(receiver, function.source) if receiver is not None else None
                 arguments = _java_arguments(call, function.source)
+                if _java_track_http_request_builder_uri(call, function.source, request_builders, tainted):
+                    continue
                 _java_reconcile_collection_call(path, call_name, arguments, function.source, kinds, maps, lists)
                 _java_callback_touches_collections(fx, receiver, arguments, function.source, kinds, maps, lists, tainted)
                 if path in maps and call_name == "put" and len(arguments) >= 2:
@@ -680,6 +716,19 @@ def _java_tainted_names_at(
             fx_event(declaration, tainted, fx)
             continue
         if getattr(declaration, "type", None) == "local_variable_declaration":
+            for item in _walk(declaration):
+                if item.type != "variable_declarator":
+                    continue
+                name_node = item.child_by_field_name("name")
+                value = item.child_by_field_name("value")
+                if name_node is None:
+                    continue
+                name = _text(function.source, name_node)
+                if _java_is_jdk_http_request_builder_factory(value, function.source):
+                    request_builders.add(name)
+                    tainted.discard(name)
+                else:
+                    request_builders.discard(name)
             type_node = declaration.child_by_field_name("type")
             kind = _java_collection_kind(_text(function.source, type_node)) if type_node is not None else None
             if kind is not None:
@@ -699,6 +748,14 @@ def _java_tainted_names_at(
                     else:
                         lists[name] = []
         if getattr(declaration, "type", None) == "assignment_expression":
+            left = declaration.child_by_field_name("left")
+            right = declaration.child_by_field_name("right")
+            name = _text(function.source, left) if left is not None and left.type == "identifier" else None
+            if name is not None and name in request_builders:
+                if _java_is_jdk_http_request_builder_factory(right, function.source):
+                    tainted.discard(name)
+                else:
+                    request_builders.discard(name)
             _java_reset_reassigned_collection(declaration, function.source, kinds, maps, lists)
         calls = [
             call for start, matching in calls_at.items()
@@ -715,6 +772,8 @@ def _java_tainted_names_at(
             receiver = call.child_by_field_name("object")
             path = _java_path(receiver, function.source) if receiver is not None else None
             arguments = _java_arguments(call, function.source)
+            if _java_track_http_request_builder_uri(call, function.source, request_builders, tainted):
+                continue
             if fx is not None and path in kinds and call_name in {"put", "add", "remove", "set"}:
                 continue  # CallEffects contributes one ordered Step for collection mutators.
             _java_reconcile_collection_call(path, call_name, arguments, function.source, kinds, maps, lists)
@@ -1231,7 +1290,15 @@ def _java_ssrf_sink(
         return _java_is_source(receiver, function.source) or _contains_identifier(
             receiver, function.source, tainted
         )
-    elif name not in {"getforobject", "getforentity", "exchange", "uri"}:
+    elif name == "uri":
+        receiver = call.child_by_field_name("object")
+        if (
+            receiver is not None
+            and receiver.type == "identifier"
+            and _java_is_jdk_http_request_builder_name(function, _text(function.source, receiver), call)
+        ):
+            return False
+    elif name not in {"getforobject", "getforentity", "exchange"}:
         return False
     arguments = _java_arguments(call, function.source)
     if not arguments:
@@ -1410,6 +1477,39 @@ def _java_is_declared_receiver_type(
             return False
         current_class = external_matches[0]
     return False
+
+
+def _java_is_jdk_http_request_builder_name(function: _Function, receiver_name: str, call) -> bool:
+    bindings = []
+    for declaration in function.assignments:
+        if declaration.type != "local_variable_declaration" or declaration.start_byte >= call.start_byte:
+            continue
+        scope = declaration.parent
+        while scope is not None and scope.type not in {
+            "block", "constructor_body", "switch_block", "for_statement",
+            "enhanced_for_statement", "lambda_expression",
+        }:
+            scope = scope.parent
+        if scope is None or not scope.start_byte <= call.start_byte < scope.end_byte:
+            continue
+        declared_type = declaration.child_by_field_name("type")
+        typed_builder = (
+            declared_type is not None
+            and _text(function.source, declared_type).replace(" ", "")
+            in {"java.net.http.HttpRequest.Builder", "HttpRequest.Builder"}
+        )
+        for variable in _walk(declaration):
+            if variable.type != "variable_declarator":
+                continue
+            name = variable.child_by_field_name("name")
+            if name is None or _text(function.source, name) != receiver_name:
+                continue
+            value = variable.child_by_field_name("value")
+            bindings.append((
+                declaration.start_byte,
+                typed_builder or _java_is_jdk_http_request_builder_factory(value, function.source),
+            ))
+    return bool(bindings and max(bindings, key=lambda item: item[0])[1])
 
 
 def _java_is_url_value(function: _Function, receiver, call) -> bool:
