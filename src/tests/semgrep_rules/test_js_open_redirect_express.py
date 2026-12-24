@@ -18,6 +18,7 @@ SRC = Path(__file__).resolve().parents[2]
 RULE = SRC / "aletheore" / "static_analysis" / "semgrep_rules" / f"{RULE_ID}.yaml"
 FIXTURE = SRC / "tests" / "fixtures" / "semgrep" / f"{RULE_ID}.js"
 COPIES = ["production/run.js", "contest/run.js"]
+STATIC_ASSET = "static/map.js"
 
 
 @unittest.skipUnless(shutil.which("semgrep"), "optional Semgrep binary is not installed")
@@ -33,6 +34,9 @@ class JsOpenRedirectExpressRuleTests(unittest.TestCase):
             target = cls.repo / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(FIXTURE, target)
+        asset = cls.repo / STATIC_ASSET
+        asset.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(FIXTURE, asset)
         env = dict(os.environ)
         env.pop("SEMGREP_APP_TOKEN", None)
         env.update({
@@ -86,6 +90,12 @@ class JsOpenRedirectExpressRuleTests(unittest.TestCase):
         }
         self.assertTrue(ok_lines, "fixture must exercise negative examples")
         self.assertFalse(reported & ok_lines, f"reported a safe shape: {reported & ok_lines}")
+
+    def test_server_redirect_rule_ignores_static_browser_assets(self):
+        reported_paths = {self._relative_path(item["path"]) for item in self.payload["results"]}
+        self.assertNotIn(STATIC_ASSET, reported_paths)
+        scanned = {self._relative_path(path) for path in self.payload["paths"]["scanned"]}
+        self.assertNotIn(STATIC_ASSET, scanned)
 
     def test_reported_severity_and_confidence(self):
         extras = [item["extra"] for item in self.payload["results"]]

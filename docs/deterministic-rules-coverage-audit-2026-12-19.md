@@ -6581,8 +6581,25 @@ asset safe-control fixture. The deterministic marked-line suite passed again
 and **0 mass-assignment findings** (23 other findings from the full local
 catalog). A post-change full-repository replay of the mass-assignment rule
 scanned **312 targets**, produced **0 findings**, and reported **0 fixpoint
-timeouts**. It still reported eight unrelated partial parses in TypeScript and
-JavaScript files, which remain visible. The pre-change full-repository Semgrep
-catalog replay completed with **1,909 findings**; its other reported skips
-were the unavailable remote registry config and two site TypeScript partial
-parses.
+timeouts**. A direct single-rule replay also surfaced eight raw
+JavaScript/TypeScript partial-parse diagnostics; the production wrapper retries
+these through its source normalizer. A later full-catalog production replay
+returned **1,909 findings** and four visible skips: unavailable remote registry
+configuration, partial parsing in `site/src/components/site/footer.tsx` and
+`site/src/lib/companion/service.ts`, and a timeout from
+`js-open-redirect-express` on `src/aletheore/static/map.js`. The timeout is
+resolved in the following entry; the two parser skips remain visible.
+
+### Skip Express open-redirect taint analysis for static browser assets (2026-12-24)
+
+A full-catalog production replay reported a fixpoint timeout for
+`js-open-redirect-express` on `src/aletheore/static/map.js`. This rule models
+Express server redirects, so the browser asset is outside its execution scope.
+The rule now excludes `**/static/**`; its real-engine regression suite adds a
+static asset control and still checks the unsafe/safe redirect cases and
+parsing. All **5 tests** pass. A direct Semgrep 1.190.0 replay of the rule over
+the full checkout scanned **351 targets**, produced **0 findings**, and
+reported **no fixpoint timeout**. It retained two parser errors in unrelated
+JavaScript files (`site/src/lib/companion/service.ts` and
+`src/aletheore/skills/video-media/pr-to-video/scripts/ingest.mjs`), which are
+separately visible coverage gaps.

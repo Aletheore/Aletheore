@@ -144,5 +144,6 @@ rules:
           - focus-metavariable: $URL
     paths:
       exclude:
+        - "**/static/**"
         - "**/test/**"
         - "**/tests/**"
