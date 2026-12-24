@@ -9398,6 +9398,31 @@ def test_c_graph_detects_unbounded_scanf_string_writes_and_respects_widths(
         assert write_findings[0]["cwe"] == ["CWE-787"]
     assert skipped == []
 
+
+@pytest.mark.parametrize(
+    "body, expected_read_finding",
+    [
+        ("int a[5]; for (int i = 0; i <= 5; ++i) printf(\"%d\", a[i]);", True),
+        ("int a[5]; for (int i = 0; i < 5; ++i) printf(\"%d\", a[i]);", False),
+        ("int a[200]; int n = sizeof(a) / sizeof(char); for (int i = 0; i < n; ++i) printf(\"%d\", a[i]);", True),
+        ("int a[5]; for (int i = 4; i >= -1; --i) printf(\"%d\", a[i]);", True),
+        ("int a[5]; printf(\"%d\", a[-1]);", True),
+        ("int a[300]; printf(\"%d\", a[255]);", False),
+    ],
+)
+def test_c_graph_proves_constant_and_loop_array_read_bounds(
+    tmp_path, body, expected_read_finding,
+):
+    repo = _c_repo(
+        tmp_path, ".c", f'#include <stdio.h>\nint main() {{ {body} return 0; }}\n', "",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    read_findings = [finding for finding in findings if finding["cwe"] == ["CWE-125"]]
+    assert bool(read_findings) is expected_read_finding
+    assert skipped == []
+
 def test_c_graph_does_not_trust_an_incomplete_digit_validator(tmp_path):
     repo = _c_repo(
         tmp_path, ".c",

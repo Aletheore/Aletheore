@@ -1354,6 +1354,25 @@ are outside this scanner's implemented CWE set; these same-corpus results
 are not held-out precision evidence. The graph suite passes **765 tests**;
 Ruff and `git diff --check` pass.
 
+### C/C++ constant and loop-bounded array reads (2026-12-24)
+
+The native graph pass now checks fixed-array reads against literal and macro
+capacities, constant indices, inclusive/exclusive ascending loop bounds,
+descending negative bounds, and `sizeof(array) / sizeof(type)` length
+calculations. It excludes plain assignment writes from CWE-125 read findings
+and keeps in-bounds controls quiet. CASTLE-C250 CWE-125 cases 1 through 5
+are detected; safe cases 7 through 10 remain quiet. Case 6, which allocates a
+heap array in one function and returns an incorrect element count through a
+separate helper, remains a cross-function heap-size gap.
+
+The full 250-case replay produced **35 true positives, 3 false positives,
+115 false negatives, 97 true negatives, and 0 skipped cases**. On CWE-125
+specifically it produced **5 TP, 0 FP, 1 FN, and 4 TN**. CWE-787 produced
+**4 TP, 0 FP, 2 FN, and 4 TN**. The CWE-787 misses include unsafe copies
+already reported under CWE-120. These are same-corpus development results,
+not held-out precision evidence. The graph suite passes **771 tests**; Ruff
+and `git diff --check` pass.
+
 ### C/C++ cross-function rejecting path guard and shell reachability (2026-12-24)
 
 The graph pass now follows a narrow same-file case where a path string is

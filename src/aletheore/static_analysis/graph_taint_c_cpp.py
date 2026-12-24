@@ -1413,6 +1413,201 @@ def _char_array_capacity(function: dict, expression: str) -> int | None:
     return int(declaration.group(1)) if declaration is not None else None
 
 
+_C_TYPE_SIZES = {"char": 1, "short": 2, "int": 4, "long": 8, "long long": 8, "float": 4, "double": 8}
+
+
+def _eval_c_integer(expression: str, values: dict[str, int]) -> int | None:
+    """Evaluate a small integer-only C expression without executing code."""
+    normalized = re.sub(r"(?<=\d)[uUlL]+\b", "", expression.strip())
+    try:
+        root = ast.parse(normalized, mode="eval").body
+    except SyntaxError:
+        return None
+
+    def visit(node) -> int | None:
+        if isinstance(node, ast.Constant) and isinstance(node.value, int):
+            return node.value
+        if isinstance(node, ast.Name):
+            return values.get(node.id)
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+            value = visit(node.operand)
+            if value is None:
+                return None
+            return value if isinstance(node.op, ast.UAdd) else -value
+        if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod)):
+            left, right = visit(node.left), visit(node.right)
+            if left is None or right is None or (isinstance(node.op, (ast.Div, ast.FloorDiv, ast.Mod)) and right == 0):
+                return None
+            if isinstance(node.op, ast.Add):
+                return left + right
+            if isinstance(node.op, ast.Sub):
+                return left - right
+            if isinstance(node.op, ast.Mult):
+                return left * right
+            if isinstance(node.op, (ast.Div, ast.FloorDiv)):
+                return int(left / right)
+            return left % right
+        return None
+
+    return visit(root)
+
+
+def _c_array_info(function: dict, name: str, values: dict[str, int]) -> tuple[int, str] | None:
+    source_text = function["source"].decode("utf-8", errors="replace")
+    pattern = rf"\b(char|short|int|long\s+long|long|float|double)\s+[^;{{}}]*?\b{re.escape(name)}\s*\[\s*([^\]]*)\s*\]([^;]*);"
+    declaration = re.search(pattern, source_text)
+    if declaration is None:
+        return None
+    type_name = re.sub(r"\s+", " ", declaration.group(1)).strip()
+    dimension = declaration.group(2).strip()
+    if dimension:
+        capacity = _eval_c_integer(dimension, values)
+    elif type_name == "char":
+        literals = re.findall(r'"(?:\\.|[^"\\])*"', declaration.group(3))
+        try:
+            capacity = sum(len(ast.literal_eval(literal)) for literal in literals) + 1
+        except (SyntaxError, ValueError):
+            capacity = None
+    else:
+        capacity = None
+    return (capacity, type_name) if capacity is not None and capacity >= 0 else None
+
+
+def _c_integer_values(function: dict, before: int, arrays: dict[str, tuple[int, str]]) -> dict[str, int]:
+    source_text = function["source"].decode("utf-8", errors="replace")
+    values: dict[str, int] = {}
+    for name, expression in re.findall(r"^\s*#\s*define\s+([A-Za-z_]\w*)\s+([^\n]+)", source_text, re.MULTILINE):
+        value = _eval_c_integer(expression, values)
+        if value is not None:
+            values[name] = value
+    for item in sorted(
+        (node for node in _walk(function["node"]) if node.type == "init_declarator" and node.start_byte < before),
+        key=lambda node: node.start_byte,
+    ):
+        declarator = item.child_by_field_name("declarator")
+        value_node = item.child_by_field_name("value")
+        name_node = _decl_identifier(declarator)
+        if name_node is None or value_node is None:
+            continue
+        name = _text(function["source"], name_node)
+        value_text = _text(function["source"], value_node).strip()
+        size_match = re.fullmatch(r"sizeof\s*\(\s*([A-Za-z_]\w*)\s*\)\s*/\s*sizeof\s*\(\s*([A-Za-z_]\w*)\s*\)", value_text)
+        if size_match is not None:
+            array = arrays.get(size_match.group(1))
+            denominator = size_match.group(2)
+            numerator_type_size = _C_TYPE_SIZES.get(array[1]) if array is not None else None
+            denominator_size = _C_TYPE_SIZES.get(denominator)
+            if array is not None and numerator_type_size is not None and denominator_size:
+                values[name] = array[0] * numerator_type_size // denominator_size
+                continue
+        value = _eval_c_integer(value_text, values)
+        if value is not None:
+            values[name] = value
+    return values
+
+
+def _c_loop_index_range(function: dict, access, index_name: str, values: dict[str, int]) -> tuple[int, int] | None:
+    parent = access.parent
+    while parent is not None and parent.type != "function_definition":
+        if parent.type == "for_statement":
+            initializer = parent.child_by_field_name("initializer")
+            condition = parent.child_by_field_name("condition")
+            update = parent.child_by_field_name("update")
+            if initializer is not None and condition is not None and update is not None:
+                init_match = re.fullmatch(
+                    rf"\s*(?:int|long|short|size_t|unsigned\s+int|long\s+long(?:\s+int)?)?\s*{re.escape(index_name)}\s*=\s*(.+?)\s*;?\s*",
+                    _text(function["source"], initializer),
+                )
+                condition_match = re.fullmatch(
+                    rf"\s*{re.escape(index_name)}\s*(<=|<|>=|>)\s*(.+?)\s*",
+                    _text(function["source"], condition),
+                )
+                if init_match is not None and condition_match is not None:
+                    start = _eval_c_integer(init_match.group(1), values)
+                    bound = _eval_c_integer(condition_match.group(2), values)
+                    update_text = re.sub(r"\s+", "", _text(function["source"], update))
+                    if start is None or bound is None:
+                        pass
+                    elif update_text in {f"{index_name}++", f"++{index_name}"}:
+                        if condition_match.group(1) in {"<", "<="}:
+                            end = bound - 1 if condition_match.group(1) == "<" else bound
+                            return (start, end) if start <= end else None
+                    elif update_text in {f"{index_name}--", f"--{index_name}"}:
+                        if condition_match.group(1) in {">", ">="}:
+                            end = bound + 1 if condition_match.group(1) == ">" else bound
+                            return (end, start) if end <= start else None
+        parent = parent.parent
+    return None
+
+
+def _c_out_of_bounds_read_findings(function: dict) -> list[dict]:
+    """Find constant or loop-bounded reads beyond known fixed C arrays."""
+    findings = []
+    deduplicated = set()
+    source = function["source"]
+    for access in (node for node in _walk(function["node"]) if node.type == "subscript_expression"):
+        if access.child_by_field_name("argument") is None:
+            index_node = access.named_children[1] if len(access.named_children) > 1 else None
+            array_node = access.named_children[0] if access.named_children else None
+        else:
+            index_node = access.child_by_field_name("argument")
+            array_node = access.child_by_field_name("argument")
+        if index_node is None or array_node is None:
+            continue
+        # C grammars expose the indexed base and index as the first two named children.
+        if len(access.named_children) < 2:
+            continue
+        array_node, index_node = access.named_children[0], access.named_children[1]
+        if array_node.type != "identifier":
+            continue
+        parent = access.parent
+        if parent is not None and parent.type == "assignment_expression" and parent.child_by_field_name("left") == access:
+            continue
+        array_name = _text(source, array_node)
+        base_values = _c_integer_values(function, access.start_byte, {})
+        array_info = _c_array_info(function, array_name, base_values)
+        if array_info is None:
+            continue
+        capacity, _type_name = array_info
+        arrays = {array_name: array_info}
+        values = _c_integer_values(function, access.start_byte, arrays)
+        index_text = _text(source, index_node).strip()
+        offending_index = None
+        if index_node.type == "identifier":
+            bounds = _c_loop_index_range(function, access, index_text, values)
+            if bounds is not None and (bounds[0] < 0 or bounds[1] >= capacity):
+                offending_index = bounds[0] if bounds[0] < 0 else bounds[1]
+            elif bounds is None:
+                index = _eval_c_integer(index_text, values)
+                if index is not None and (index < 0 or index >= capacity):
+                    offending_index = index
+        else:
+            index = _eval_c_integer(index_text, values)
+            if index is not None and (index < 0 or index >= capacity):
+                offending_index = index
+        if offending_index is None:
+            continue
+        identity = (access.start_point[0], array_name, index_text)
+        if identity in deduplicated:
+            continue
+        deduplicated.add(identity)
+        line = access.start_point[0] + 1
+        findings.append({
+            "rule_id": "c-cpp-graph-out-of-bounds-read",
+            "title": "Out-of-bounds array read",
+            "message": f"Read from `{array_name}[{index_text}]` can exceed the known {capacity}-element array bounds (example index {offending_index}).",
+            "path": function["path"],
+            "line": line,
+            "severity": "warning",
+            "confidence": "HIGH",
+            "type": "vulnerability",
+            "category": "security",
+            "cwe": ["CWE-125"],
+            "evidence_type": "constant_array_bound_proof",
+        })
+    return findings
+
+
 def _unbounded_scan_write_findings(function: dict) -> list[dict]:
     """Find scanf-family string writes whose format can exceed char arrays."""
     layouts = {"scanf": 0, "fscanf": 1, "sscanf": 1}
@@ -3241,6 +3436,7 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
     states_seen = set()
     for function in unique.values():
         findings.extend(_unbounded_scan_write_findings(function))
+        findings.extend(_c_out_of_bounds_read_findings(function))
         resolved = resolved_callees_by_call.get((function["path"], function["name"]), {})
         function["_resolved_callees"] = resolved
         bindings = _c_scope_bindings(function)
