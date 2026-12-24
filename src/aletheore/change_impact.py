@@ -694,7 +694,7 @@ def _file_risk_scores(evidence: dict) -> dict[str, float]:
 def risk_summary(result: dict, evidence: dict) -> dict:
     """The level is the higher of two things. **The file band**: the highest churn-and-size risk score among the changed files, banded at
     the calibrated cuts (0 low, 1 medium, 2 high); the raw score is returned too. **Severity floors**: an incompatible signature change,
-    an endpoint with observed traffic, or a very wide reach raise the level, never lower it. Signals with no calibrated signal (callers
+    an endpoint with observed traffic, a dropped column that code still uses, or a very wide reach raise the level, never lower it. Signals with no calibrated signal (callers
     below the floors, untested symbols, thin or missing call-graph coverage) are `notes` or nothing: they never move the level."""
     reasons: list[dict] = []
     notes: list[str] = []
@@ -724,6 +724,12 @@ def risk_summary(result: dict, evidence: dict) -> dict:
         if (endpoint.get("observed_traffic") or {}).get("observed"):
             floor = 2
             reasons.append({"kind": "severity", "tier": "high", "text": f"endpoint {endpoint.get('method')} {endpoint.get('path')} has observed traffic"})
+
+    for column in result.get("dropped_columns") or []:
+        if column["used"]:
+            floor = 2
+            reasons.append({"kind": "severity", "tier": "high",
+                            "text": f"column {column['table']}.{column['column']} is dropped or renamed, but code still uses it"})
 
     untested = (result.get("tests") or {}).get("untested") or []
     if untested:
@@ -763,6 +769,20 @@ def _diff_commits(repo: Path, base_ref: str | None) -> tuple[str | None, str | N
     _check_ref(base_ref)
     merge_base = _git_output(repo, "merge-base", base_ref, "HEAD")
     return (merge_base.strip() if merge_base else _commit(repo, base_ref)), head
+
+
+def _dropped_columns(repo: Path, changes: Sequence[FileChange], base_ref: str | None) -> tuple[list[dict], list[str]]:
+    """The columns the diff drops, with the code that still uses them. A failure here is a limit, never an error."""
+    from aletheore.column_use import dropped_column_uses
+
+    try:
+        found = dropped_column_uses(repo, changes)
+    except Exception as exc:  # this step is an addition to the report and must not cost the rest of it
+        return [], [f"dropped columns were not checked: {type(exc).__name__}: {exc}"]
+    limits = found["limits"]
+    if found["columns"] and base_ref is not None and _git_output(repo, "status", "--porcelain"):
+        limits = [*limits, "column uses were read from the files on disk, which have uncommitted edits"]
+    return found["columns"], limits
 
 
 def change_impact(evidence: dict, repo: Path, *, targets: Sequence[str] = (), changes: Sequence[FileChange] | None = None,
@@ -852,6 +872,8 @@ def change_impact(evidence: dict, repo: Path, *, targets: Sequence[str] = (), ch
     if skipped:
         limits.append(f"{skipped} changed files could not be compared for signature changes")
     limits.extend(w for w in coverage["warnings"] if w not in limits)
+    columns, column_limits = _dropped_columns(repo, changes, base_ref) if changes else ([], [])
+    limits.extend(column_limits)
 
     result = {"changed": [{**asdict(s), "lines": list(s.lines) if s.lines else None} for s in seeds], "callers": walk,
               "importers": importers, "endpoints": endpoints, "http_clients": http_clients,
@@ -861,7 +883,7 @@ def change_impact(evidence: dict, repo: Path, *, targets: Sequence[str] = (), ch
               "observed_calls": observed_calls[:limit], "observed_calls_total": len(observed_calls),
               "observed_calls_truncated": len(observed_calls) > limit, "tests": tests,
               "referenced_by": references,
-              "signature_changes": signatures, "coverage": coverage, "limits": limits,
+              "signature_changes": signatures, "dropped_columns": columns, "coverage": coverage, "limits": limits,
               "lines_added": sum(h.new_len for c in changes for h in c.hunks) if changes is not None else None}
     if not seeds:
         result["message"] = "no changed source files in this diff, so there is nothing to trace"
