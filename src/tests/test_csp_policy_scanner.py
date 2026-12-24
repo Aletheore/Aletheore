@@ -65,6 +65,20 @@ def test_native_csp_scanner_reads_literal_headers_across_languages_and_config(tm
     ]
 
 
+def test_native_csp_scanner_analyzes_files_larger_than_one_megabyte(tmp_path):
+    oversized = tmp_path / "large.html"
+    policy = '<meta http-equiv="Content-Security-Policy" content="script-src https:">'
+    oversized.write_text("<html><body>" + ("x" * 1_000_100) + policy + "</body></html>", encoding="utf-8")
+
+    result = check_csp_policies(tmp_path)
+
+    assert oversized.stat().st_size > 1_000_000
+    assert [(item["path"], item["weak_directives"]) for item in result["findings"]] == [
+        ("large.html", ["script-src"]),
+    ]
+    assert result["tools_skipped"] == []
+
+
 def test_csp_parser_respects_script_fallback_and_nonce_hash_exceptions():
     assert _weak_directives("default-src https:") == ["default-src"]
     assert _weak_directives("default-src https:; script-src 'self'") == []
