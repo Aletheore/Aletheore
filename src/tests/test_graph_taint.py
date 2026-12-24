@@ -3710,6 +3710,78 @@ def test_java_graph_taint_follows_route_parameter_to_cross_file_file_read(tmp_pa
     assert finding["cwe"] == ["CWE-22"]
 
 
+def test_java_graph_taint_tracks_file_stream_and_file_object_sinks(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(String fileName) throws Exception { Storage.open(fileName); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Storage.java").write_text(
+        'class Storage { static void open(String name) throws Exception {\n'
+        'new java.io.FileInputStream(name);\n'
+        'new java.io.FileOutputStream(name);\n'
+        'java.io.File file = new java.io.File(name);\n'
+        'file.exists();\n'
+        'new java.io.FileInputStream("safe.txt");\n'
+        '} }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/files/{fileName}"}],
+    )
+
+    assert skipped == []
+    path_findings = [item for item in findings if item["cwe"] == ["CWE-22"]]
+    assert len(path_findings) == 3
+    assert all(item["path"] == "Storage.java" for item in path_findings)
+
+
+def test_java_graph_taint_tracks_request_parameter_through_file_object_metadata_check(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(javax.servlet.http.HttpServletRequest request) {\n'
+        'String param = request.getParameter("path");\n'
+        'if (param == null) param = "";\n'
+        'java.io.File file = new java.io.File(param);\n'
+        'if (file.exists()) { System.out.println("present"); }\n'
+        '} }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/files"}],
+    )
+
+    assert skipped == []
+    path_findings = [item for item in findings if item["cwe"] == ["CWE-22"]]
+    assert len(path_findings) == 1
+
+
+def test_java_graph_path_flow_keeps_only_constant_live_switch_assignments(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(javax.servlet.http.HttpServletRequest request) throws Exception {\n'
+        'String param = request.getParameter("path");\n'
+        'String live;\n'
+        'switch ("ABC".charAt(2)) { case \'A\': live = "safe"; break; case \'C\': live = param; break; default: live = "safe"; }\n'
+        'new java.io.FileInputStream(live);\n'
+        'String dead;\n'
+        'switch ("ABC".charAt(2)) { case \'A\': dead = param; break; case \'C\': dead = "safe"; break; default: dead = "safe"; }\n'
+        'new java.io.FileInputStream(dead);\n'
+        '} }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/files"}],
+    )
+
+    assert skipped == []
+    path_findings = [item for item in findings if item["cwe"] == ["CWE-22"]]
+    assert len(path_findings) == 1
+
+
 def test_java_graph_taint_keeps_path_filename_control_quiet(tmp_path):
     (tmp_path / "Controller.java").write_text(
         'class Controller { String handler(String fileName) { return Storage.read(fileName); } }\n', encoding="utf-8"

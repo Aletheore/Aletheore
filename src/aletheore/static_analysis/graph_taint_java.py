@@ -47,6 +47,14 @@ _JAVA_SQL_SINKS = {
     "prepareCall", "createQuery", "createNativeQuery", "query", "queryForObject", "queryForList",
     "queryForMap", "queryForRowSet", "queryForLong", "queryForInt", "update", "batchUpdate",
 }
+_JAVA_PATH_OPEN_CONSTRUCTORS = {
+    "fileinputstream", "fileoutputstream", "filereader", "filewriter", "randomaccessfile",
+    "zipfile", "jarfile",
+}
+_JAVA_FILE_PATH_METHODS = {
+    "exists", "isfile", "isdirectory", "canread", "canwrite", "delete", "deleteonexit",
+    "createnewfile", "mkdir", "mkdirs", "length", "list", "listfiles", "renameto",
+}
 _JAVA_NOSQL_QUERY_METHODS = {
     "find", "findone", "countdocuments", "distinct", "updateone", "updatemany", "updatefirst",
     "updatemulti", "replaceone", "upsert", "remove", "deleteone", "deletemany", "aggregate",
@@ -543,7 +551,13 @@ def _java_reset_reassigned_collection(
             lists[name] = []
 
 
-def _java_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None, fx=None) -> set[str]:
+def _java_tainted_names_at(
+    function: _Function,
+    seeds: set[str],
+    before_byte: int | None = None,
+    fx=None,
+    collection_results: dict[int, tuple[str, bool]] | None = None,
+) -> set[str]:
     tainted = set(seeds)
     proven_dead_assignments = proven_dead_java_assignment_offsets(function.source)
     kinds: dict[str, str] = {}
@@ -723,6 +737,8 @@ def _java_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
             if collection_value is None:
                 continue
             name = _text(function.source, left)
+            if collection_results is not None:
+                collection_results[item.start_byte] = (name, collection_value)
             if collection_value:
                 tainted.add(name)
             else:
@@ -754,6 +770,8 @@ def _java_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
                 continue
             collection_value = _java_collection_lookup(right, function.source, kinds, maps, lists)
             if collection_value is not None:
+                if collection_results is not None:
+                    collection_results[assignment.start_byte] = (name, collection_value)
                 if collection_value:
                     tainted.add(name)
                 else:
@@ -847,6 +865,9 @@ def _java_writer_parameter(function: _Function, receiver: str) -> bool:
 
 def _java_path_tainted_names_at(function: _Function, seeds: set[str], before_byte: int, fx=None) -> set[str]:
     tainted = set(seeds)
+    collection_results: dict[int, tuple[str, bool]] = {}
+    _java_tainted_names_at(function, seeds, before_byte, fx, collection_results)
+    proven_dead_assignments = proven_dead_java_assignment_offsets(function.source)
     for declaration in fx_steps(function, fx):
         if declaration.start_byte >= before_byte:
             break
@@ -854,12 +875,21 @@ def _java_path_tainted_names_at(function: _Function, seeds: set[str], before_byt
             continue
         declarators = [declaration] if declaration.type == "assignment_expression" else [n for n in _walk(declaration) if n.type == "variable_declarator"]
         for assignment in declarators:
+            if assignment.start_byte in proven_dead_assignments:
+                continue
             left = assignment.child_by_field_name("left") if assignment.type == "assignment_expression" else assignment.child_by_field_name("name")
             right = assignment.child_by_field_name("right") if assignment.type == "assignment_expression" else assignment.child_by_field_name("value")
             name = _taint_binding_name(left, function.source) if left is not None else None
             if name is None or right is None:
                 continue
             name = _text(function.source, left)
+            collection_result = collection_results.get(assignment.start_byte)
+            if collection_result is not None and collection_result[0] == name:
+                if collection_result[1]:
+                    tainted.add(name)
+                else:
+                    tainted.discard(name)
+                continue
             if _java_compound(assignment, function.source):
                 if _java_flows(fx, right, function.source, tainted):
                     tainted.add(name)
@@ -867,17 +897,50 @@ def _java_path_tainted_names_at(function: _Function, seeds: set[str], before_byt
             if right.type == "method_invocation" and is_path_sanitizer(
                 "java", _java_call_name(right, function.source),
             ):
-                tainted.discard(name)
+                if not _java_if_assignment_may_preserve_taint(assignment, name, function.source, tainted, fx):
+                    tainted.discard(name)
             elif _java_flows(fx, right, function.source, tainted):
                 tainted.add(name)
-            else:
+            elif not _java_if_assignment_may_preserve_taint(assignment, name, function.source, tainted, fx):
                 tainted.discard(name)
     return tainted
 
 
 def _java_path_traversal_sink(function: _Function, call, tainted: set[str]) -> bool:
+    if call.type == "object_creation_expression":
+        constructed_type = call.child_by_field_name("type")
+        if constructed_type is None or _text(function.source, constructed_type).rsplit(".", 1)[-1].casefold() not in _JAVA_PATH_OPEN_CONSTRUCTORS:
+            return False
+        arguments = _java_arguments(call, function.source)
+        if not arguments:
+            return False
+        path = arguments[0]
+        if path.type == "method_invocation" and is_path_sanitizer(
+            "java", _java_call_name(path, function.source),
+        ):
+            return False
+        return _java_is_source(path, function.source) or _contains_identifier(path, function.source, tainted)
     name = _java_call_name(call, function.source).casefold()
-    receiver = _text(function.source, call.child_by_field_name("object")).casefold()
+    receiver_node = call.child_by_field_name("object")
+    receiver = _text(function.source, receiver_node).casefold()
+    if name in _JAVA_FILE_PATH_METHODS:
+        if receiver_node is None:
+            return False
+        if receiver_node.type == "object_creation_expression":
+            created_type = receiver_node.child_by_field_name("type")
+            arguments = _java_arguments(receiver_node, function.source)
+            if created_type is None or _text(function.source, created_type).rsplit(".", 1)[-1].casefold() != "file" or not arguments:
+                return False
+            return _java_is_source(arguments[0], function.source) or _contains_identifier(
+                arguments[0], function.source, tainted,
+            )
+        if receiver_node.type != "identifier" or not _java_is_declared_receiver_type(
+            function, _text(function.source, receiver_node), call, {"File"},
+        ):
+            return False
+        return _java_is_source(receiver_node, function.source) or _contains_identifier(
+            receiver_node, function.source, tainted,
+        )
     if "files" not in receiver or name not in {
         "readallbytes", "readstring", "newinputstream", "newbufferedreader",
         "newoutputstream", "write", "delete", "deleteifexists", "exists",

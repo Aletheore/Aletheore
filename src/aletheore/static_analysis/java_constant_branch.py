@@ -310,10 +310,27 @@ def _sink_variables(method: Node, source: bytes, line: int) -> set[str]:
                 # later input in a local array/list is handled by the
                 # collection proof below.
                 "exec", "command",
+                # File metadata and mutation methods consume their receiver
+                # path rather than a method argument.
+                "exists", "isFile", "isDirectory", "canRead", "canWrite",
+                "delete", "deleteOnExit", "createNewFile", "mkdir", "mkdirs",
+                "length", "list", "listFiles", "renameTo",
             }:
                 arguments = node.child_by_field_name("arguments")
                 if arguments is not None:
                     variables.update(_expression_identifiers(arguments))
+                # File metadata and mutation methods consume the path stored
+                # on their receiver (for example, `file.exists()`). Include
+                # that receiver in the dependency walk so constant-returning
+                # helpers used to construct the File can be proven safe too.
+                if name in {
+                    "exists", "isFile", "isDirectory", "canRead", "canWrite",
+                    "delete", "deleteOnExit", "createNewFile", "mkdir", "mkdirs",
+                    "length", "list", "listFiles", "renameTo",
+                }:
+                    receiver = node.child_by_field_name("object")
+                    if receiver is not None:
+                        variables.update(_expression_identifiers(receiver))
         elif node.type == "object_creation_expression":
             type_node = node.child_by_field_name("type")
             arguments = node.child_by_field_name("arguments")

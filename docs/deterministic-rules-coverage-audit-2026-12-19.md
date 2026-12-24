@@ -6040,3 +6040,22 @@ graph suite passed **221 tests**. Inherited client fields, interface-typed
 wrapper aliases, Apache `var` factory inference, and dynamic request-builder
 flows remain unresolved; this is additional native coverage, not a claim of
 complete Java SSRF coverage.
+
+### Java graph path traversal and File API sinks (2026-12-24)
+
+The Java graph scanner now treats path arguments to `FileInputStream`,
+`FileOutputStream`, `FileReader`, `FileWriter`, `RandomAccessFile`, `ZipFile`,
+and `JarFile` as filesystem sinks. It also follows tainted `File` receivers
+through metadata and mutation methods such as `exists`, `isDirectory`,
+`canRead`, `delete`, and `listFiles`. Path-specific taint propagation keeps
+constant-dead assignments and proven safe collection reads quiet while
+preserving taint across null-fallback branches.
+
+The local OWASP Benchmark Java CWE-22 replay covered all 268 expected cases
+(133 vulnerable and 135 safe), using 804 path-traversal routes and 7,837 call
+graph edges. It produced **133 true positives, 0 false positives, 0 false
+negatives, 135 true negatives, and 0 skipped cases**. The focused Java
+constant-branch and graph-taint test files passed **790 tests**. This is
+benchmark-specific evidence for the mapped Java path-traversal cases; it does
+not establish precision on arbitrary repositories or cover every Java
+filesystem API and dynamic path transformation.
