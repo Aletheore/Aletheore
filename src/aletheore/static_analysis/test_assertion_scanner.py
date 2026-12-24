@@ -9,6 +9,7 @@ from tree_sitter import Parser
 
 from aletheore.safe_io import read_bytes_or_none
 from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION, _iter_source_files
+from aletheore.static_analysis.native_file_cache import cached_findings
 
 _MAX_TEST_FILES = 5_000
 _NON_TEST_FIXTURE_DIRS = {"fixture", "fixtures", "testdata", "golden", "snapshots"}
@@ -149,57 +150,76 @@ def _contains_assertion(node, source: bytes, language: str) -> bool:
     return False
 
 
+def _analyze_file(path: Path, relative: str) -> tuple[list[dict], str | None]:
+    language_info = LANGUAGE_BY_EXTENSION.get(path.suffix.lower())
+    if language_info is None:
+        return [], None
+    source = read_bytes_or_none(path)
+    if source is None:
+        return [], "test source could not be read"
+    language, grammar = language_info
+    tree = Parser(grammar).parse(source)
+    if tree.root_node.has_error:
+        return [], "syntax errors prevent reliable test-body analysis"
+    findings: list[dict] = []
+    stack = [tree.root_node]
+    while stack:
+        node = stack.pop()
+        if node.type in _FUNCTION_NODES or (language == "ruby" and node.type in {"block", "do_block"}):
+            name = _function_name(node, source)
+            if _is_test_node(node, source, language, name):
+                body = node.child_by_field_name("body") or node
+                if not _contains_assertion(body, source, language):
+                    line = source[:node.start_byte].count(b"\n") + 1
+                    findings.append({
+                        "tool": "test_assertions",
+                        "rule_id": "test-function-without-assertion",
+                        "severity": "minor",
+                        "type": "code_smell",
+                        "path": relative,
+                        "line": line,
+                        "message": "This test function has no recognizable assertion or explicit failure check; verify that it can fail when behavior is wrong.",
+                        "hint": True,
+                    })
+        stack.extend(reversed(node.named_children))
+    return findings, None
+
+
 def check_test_assertions(repo_path: Path) -> dict:
     repo = Path(repo_path).resolve()
     findings: list[dict] = []
     skipped: list[str] = []
-    checked_languages: set[str] = set()
-    total_files = 0
-    parsers = {}
+    candidates = []
+    capped = False
     for path in _iter_source_files(repo):
         language_info = LANGUAGE_BY_EXTENSION.get(path.suffix.lower())
-        if language_info is None:
-            continue
-        if not _is_test_file(path):
-            continue
-        if total_files >= _MAX_TEST_FILES:
-            skipped.append(f"test assertion review reached its {_MAX_TEST_FILES}-file cap")
-            break
-        source = read_bytes_or_none(path)
-        if source is None:
-            skipped.append(f"{path.relative_to(repo).as_posix()}: test source could not be read")
-            continue
-        total_files += 1
-        language, grammar = language_info
-        checked_languages.add(language)
-        if language not in parsers:
-            parsers[language] = Parser(grammar)
-        parser = parsers[language]
-        tree = parser.parse(source)
-        if tree.root_node.has_error:
-            skipped.append(f"{path.relative_to(repo).as_posix()}: syntax errors prevent reliable test-body analysis")
-            continue
-        stack = [tree.root_node]
-        while stack:
-            node = stack.pop()
-            if node.type in _FUNCTION_NODES or (language == "ruby" and node.type in {"block", "do_block"}):
-                name = _function_name(node, source)
-                if _is_test_node(node, source, language, name):
-                    body = node.child_by_field_name("body") or node
-                    if not _contains_assertion(body, source, language):
-                        rel = path.relative_to(repo).as_posix()
-                        line = source[:node.start_byte].count(b"\n") + 1
-                        findings.append({
-                            "tool": "test_assertions",
-                            "rule_id": "test-function-without-assertion",
-                            "severity": "minor",
-                            "type": "code_smell",
-                            "path": rel,
-                            "line": line,
-                            "message": "This test function has no recognizable assertion or explicit failure check; verify that it can fail when behavior is wrong.",
-                            "hint": True,
-                        })
-            stack.extend(reversed(node.named_children))
+        if language_info is not None and _is_test_file(path):
+            if len(candidates) >= _MAX_TEST_FILES:
+                capped = True
+                break
+            candidates.append((path, path.relative_to(repo).as_posix()))
+    jobs = candidates
+    result = cached_findings(
+        repo,
+        kind="static_test_assertions",
+        module_file=__file__,
+        jobs=jobs,
+        analyze=_analyze_file,
+        failure_label="test assertion",
+    )
+    findings.extend(result["findings"])
+    skipped.extend(result["tools_skipped"])
+    if capped:
+        skipped.append(f"test assertion review reached its {_MAX_TEST_FILES}-file cap")
+    unreadable = {
+        item.split(": ", 1)[0]
+        for item in skipped
+        if item.endswith(": test source could not be read")
+    }
+    checked_languages = {
+        LANGUAGE_BY_EXTENSION[path.suffix.lower()][0]
+        for path, relative in jobs if relative not in unreadable
+    }
     return {
         "checked": True,
         "findings": findings,

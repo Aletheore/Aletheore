@@ -7117,3 +7117,12 @@ trusted. Positive controls cover the supported forms, and the project-local
 identity helper remains a path-traversal finding. The full graph-taint and
 orchestrator suites passed (**975 tests**), Ruff passed, and
 `git diff --check` passed.
+
+### Cache test-assertion findings per file hash (2026-12-25)
+
+The native test-assertion scanner now uses the shared per-file result cache.
+It reuses unchanged file findings and parse errors, reanalyzes changed content,
+and stops test-file enumeration at the existing 5,000-file cap. Cache tests
+prove unchanged reuse and invalidation after a content edit. The test-assertion
+and static-analysis orchestrator suites passed (**103 tests**), Ruff passed,
+and `git diff --check` passed.
