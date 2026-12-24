@@ -112,6 +112,44 @@ def test_upload_validation_words_in_comments_do_not_silence_review_hint(tmp_path
     assert "type, size, filename" in result["findings"][0]["message"]
 
 
+def test_upload_checks_after_storage_do_not_silence_review_hint(tmp_path):
+    (tmp_path / "routes.py").write_text(
+        'def upload_file(request):\n'
+        '    file = request.files["file"]\n'
+        '    file.save(destination)\n'
+        '    if file.content_type not in allowed_types or file.size > MAX_UPLOAD_SIZE:\n'
+        '        raise ValueError("invalid upload")\n'
+        '    name = secure_filename(file.filename)\n'
+    )
+
+    result = check_upload_handling(tmp_path, [{
+        "method": "POST", "path": "/upload", "file": "routes.py",
+        "line": 1, "handler": "upload_file",
+    }])
+
+    assert len(result["findings"]) == 1
+    assert "type, size, filename" in result["findings"][0]["message"]
+    assert result["findings"][0]["line"] == 3
+
+
+def test_upload_filename_property_does_not_count_as_sanitization(tmp_path):
+    (tmp_path / "routes.js").write_text(
+        "function uploadFile(req) {\n"
+        "  const file = req.file;\n"
+        "  const name = file.fileName;\n"
+        "  fs.writeFile(destination, file.buffer);\n"
+        "}\n"
+    )
+
+    result = check_upload_handling(tmp_path, [{
+        "method": "POST", "path": "/upload", "file": "routes.js",
+        "line": 1, "handler": "uploadFile",
+    }])
+
+    assert len(result["findings"]) == 1
+    assert "type, size, filename" in result["findings"][0]["message"]
+
+
 def test_upload_review_reports_unisolatable_handlers_and_ignores_non_upload_routes(tmp_path):
     (tmp_path / "routes.py").write_text('app.post("/upload", inline_handler)\n')
 

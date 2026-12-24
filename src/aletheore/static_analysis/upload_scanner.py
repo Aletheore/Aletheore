@@ -47,7 +47,7 @@ _STORE_SIGNAL = {
 _VALIDATION_SIGNALS = {
     "type": re.compile(r"content.?type|mime.?type|allowed.?types?|file.?extension|extension.?allow|is_allowed_type", re.I),
     "size": re.compile(r"(?:file|upload|content).{0,24}(?:size|length)|(?:size|length).{0,24}(?:file|upload)|max.?bytes|MAX_\w*SIZE|size_limit", re.I),
-    "filename": re.compile(r"secure_filename|basename|filepath\.Base|\.getFileName\b|Path\.GetFileName|\.fileName\b|lastPathComponent|sanitize\w*name|safe_filename|filename.{0,24}(?:valid|safe|clean|sanitize)", re.I),
+    "filename": re.compile(r"secure_filename|basename|filepath\.Base|\.getFileName\b|Path\.GetFileName|(?:Paths|Path)\.get\([^()\n]{0,256}\)\.fileName\b|lastPathComponent|sanitize\w*name|safe_filename|filename.{0,24}(?:valid|safe|clean|sanitize)", re.I),
 }
 _UPLOAD_ROUTE = re.compile(r"upload|file|attachment|import", re.I)
 
@@ -99,6 +99,34 @@ def _without_comments(language: str, text: str) -> str:
     return "".join(output)
 
 
+def _store_call_end(text: str, start: int, match_end: int) -> int:
+    """Include the first storage call's arguments without scanning later code."""
+    opening = text.find("(", start, min(len(text), match_end + 128))
+    if opening < 0:
+        return match_end
+    depth = 0
+    quote = ""
+    escaped = False
+    for index in range(opening, len(text)):
+        char = text[index]
+        if quote:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = ""
+        elif char in {"'", '"', "`"}:
+            quote = char
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return index + 1
+    return match_end
+
+
 def check_upload_handling(repo_path: Path, endpoints: list[dict]) -> dict:
     """Flag mapped upload handlers for review when common validation is unclear.
 
@@ -144,22 +172,34 @@ def check_upload_handling(repo_path: Path, endpoints: list[dict]) -> dict:
             re.search(declaration_pattern.replace("{name}", re.escape(handler_name)), text)
             if declaration_pattern else None
         )
-        context = body
+        declaration_context = ""
         if declaration is not None and body_offset >= declaration.start():
             body_offset = text.find(body, declaration.start())
             if body_offset >= declaration.start() and body_offset - declaration.start() <= 2048:
-                context = text[declaration.start():body_offset] + body
+                declaration_context = text[declaration.start():body_offset]
+        context = declaration_context + body
         upload_signal = _UPLOAD_SIGNAL.get(language)
         store_signal = _STORE_SIGNAL.get(language)
         if not upload_signal or not store_signal or not upload_signal.search(context) or not store_signal.search(body):
             continue
-        validation_context = _without_comments(language, context)
-        missing = [name for name, pattern in _VALIDATION_SIGNALS.items() if not pattern.search(validation_context)]
+        store_match = store_signal.search(body)
+        assert store_match is not None  # checked above
+        before_storage = _without_comments(language, declaration_context + body[:store_match.start()])
+        through_storage_call = _without_comments(
+            language,
+            declaration_context + body[:_store_call_end(body, store_match.start(), store_match.end())],
+        )
+        missing = [
+            name for name in ("type", "size")
+            if not _VALIDATION_SIGNALS[name].search(before_storage)
+        ]
+        if not _VALIDATION_SIGNALS["filename"].search(through_storage_call):
+            missing.append("filename")
         if not missing:
             continue
         line = endpoint.get("line", 1)
         if body_offset >= 0:
-            line = text.count("\n", 0, body_offset + store_signal.search(body).start()) + 1
+            line = text.count("\n", 0, body_offset + store_match.start()) + 1
         missing_text = ", ".join(missing)
         findings.append({
             "tool": "upload_hints",

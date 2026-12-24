@@ -6876,3 +6876,16 @@ longer suppress the missing-frame-protection hint. It reads all CSP header
 values and comma-separated policies, so a restrictive policy in the enforced
 intersection is recognized. The full DAST module passed (**133 tests**), Ruff
 passed, and the diff check passed.
+
+### Require upload checks before storage (2026-12-25)
+
+Upload review now considers type and size validation only before the first
+storage operation. Filename checks may also appear in that operation's
+arguments, so inline sanitizers such as `secure_filename(...)` remain valid
+controls; validation that runs after storage no longer suppresses the review
+hint. The storage-call boundary handles nested arguments and quoted text.
+Filename properties by themselves no longer count as sanitization, while
+path-basename operations remain recognized. The upload scanner suite passed
+(**8 tests**), including positive and safe controls for all 13 supported
+languages. The evidence integration test passed (**1 test**); Ruff and the
+diff check passed.
