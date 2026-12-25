@@ -71,6 +71,24 @@ def unpack(archive: ZipFile, destination):
     assert result["findings"] == []
 
 
+def test_python_nested_conditional_exit_does_not_prove_archive_containment(tmp_path):
+    result = _scan(tmp_path, '''
+from zipfile import ZipFile
+
+def unpack(archive: ZipFile, destination, allow_escape):
+    for member in archive.infolist():
+        root = destination.resolve()
+        target = (root / member.filename).resolve()
+        if not target.is_relative_to(root):
+            if allow_escape:
+                raise ValueError("archive member escapes root")
+        target.write_bytes(archive.read(member))
+''')
+
+    finding, = result["findings"]
+    assert finding["rule_id"] == "python-archive-member-path-traversal"
+
+
 def test_lexical_containment_without_resolve_does_not_suppress_traversal(tmp_path):
     result = _scan(tmp_path, '''
 from zipfile import ZipFile

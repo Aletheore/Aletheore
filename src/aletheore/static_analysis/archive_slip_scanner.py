@@ -227,8 +227,7 @@ def _contained_before_write(
             if not rejecting and _writes_path(ast.Module(body=guard.body, type_ignores=[]), path_names, ""):
                 return True
             if rejecting and any(
-                isinstance(item, (ast.Raise, ast.Return, ast.Continue)) for statement in guard.body
-                for item in ast.walk(statement)
+                isinstance(statement, (ast.Raise, ast.Return, ast.Continue)) for statement in guard.body
             ):
                 after_guard = [node for node in loop.body if node.lineno > guard.end_lineno]
                 if _writes_path(ast.Module(body=after_guard, type_ignores=[]), path_names, ""):

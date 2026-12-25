@@ -8474,3 +8474,19 @@ unchanged. Added negative controls for the exact TypeScript documentation
 forms and a positive PHP nested-call fixture. This is a targeted regression
 fix, not a precision estimate; its marked-line fixtures are verified by the
 deterministic Semgrep suite.
+
+
+### Archive traversal rejecting-guard proof correction (2026-12-26)
+
+- An adversarial Python case showed the native archive-slip scanner could
+  suppress a finding when an unsafe-path guard contained only a nested,
+  conditional `raise`. Escaping paths where that nested condition was false
+  still reached the file write.
+- The proof now accepts a rejecting containment guard only when its body has a
+  top-level `raise`, `return`, or `continue`; nested conditional exits no
+  longer count as unconditional path termination. The regression first failed
+  against the old code because it produced no finding, then passed after the
+  correction.
+- Archive-slip scanner suite: **19 passed**. Ruff and `git diff --check`
+  passed. This tightens the existing Python proof; it does not establish
+  complete control-flow or symlink-race analysis across languages.
