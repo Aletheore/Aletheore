@@ -46,6 +46,7 @@ AUDITED_SECURITY_RULE_PATTERNS = (
     "java-cookie-flags-unset-hint",
     "csp-weak-policy",
     "session-cookie-insecure-setting",
+    "jwt-inline-claims-missing-expiry-hint",
     "x-frame-options-protection-disabled",
     "java-saml-signature-validation-disabled",
     "javascript-saml-inresponse-to-disabled",
@@ -1545,6 +1546,9 @@ CASES = [
     ("jwt-algorithm-none", "jwt-algorithm-none/cpp.cpp"),
     ("jwt-algorithm-none", "jwt-algorithm-none/csharp.cs"),
     ("jwt-algorithm-none", "jwt-algorithm-none/swift.swift"),
+    ("jwt-inline-claims-missing-expiry-hint", "jwt-missing-expiry/python.py"),
+    ("jwt-inline-claims-missing-expiry-hint", "jwt-missing-expiry/javascript.js"),
+    ("jwt-inline-claims-missing-expiry-hint", "jwt-missing-expiry/typescript.ts"),
     ("jwt-verification-disabled", "jwt-misuse/python.py"),
     ("jwt-token-in-url", "jwt-misuse/python.py"),
     ("jwt-verification-disabled", "jwt-misuse/javascript.js"),
@@ -2124,7 +2128,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 514
+    assert len(rules) == 515
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")

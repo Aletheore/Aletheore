@@ -8521,3 +8521,16 @@ deterministic Semgrep suite.
   static-analysis orchestrator, and evidence suites: **206 passed**. Ruff and
   `git diff --check` passed. This remains a heuristic hint, not a proof of
   object-level authorization.
+
+
+### JWT inline-claims expiry hint (2026-12-26)
+
+- Added a LOW-confidence INFO hint for common Python PyJWT `encode` and
+  JavaScript/TypeScript `jsonwebtoken` `sign` calls whose inline claims have no
+  visible `exp` field and, for Node calls, no visible `expiresIn` option.
+- Positive fixtures cover each supported syntax family; safe controls cover
+  an `exp` claim and a signing option. The rule remains advisory because
+  expiry requirements are policy-specific and variable claim objects or
+  library wrappers cannot be resolved by this syntax match.
+- The full real-Semgrep deterministic fixture/catalog suite passed (**14
+  tests**); Ruff and `git diff --check` passed. Catalog count: **515 rules**.

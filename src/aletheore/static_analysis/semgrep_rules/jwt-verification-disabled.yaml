@@ -1,4 +1,28 @@
 rules:
+  - id: jwt-inline-claims-missing-expiry-hint
+    languages: [generic]
+    severity: INFO
+    metadata:
+      cwe: "CWE-613"
+      category: security
+      confidence: LOW
+      hint: true
+      fix: "Review token lifetime. Add an explicit expiration claim or signing option when these tokens should expire, and validate expiry during verification."
+      references:
+        - https://cwe.mitre.org/data/definitions/613.html
+        - https://datatracker.ietf.org/doc/html/rfc7519#section-4.1.4
+    message: >
+      This JWT signing call uses an inline claims object without a visible
+      expiration. Review whether the token needs an explicit finite lifetime.
+    paths:
+      include:
+        - "**/*.py"
+        - "**/*.js"
+        - "**/*.jsx"
+        - "**/*.ts"
+        - "**/*.tsx"
+    pattern-regex: >-
+      (?is)(?:\b(?:jwt|JWT)\.encode\s*\(\s*\{(?![^{}]*["']exp["']\s*:)[^{}]*\}\s*(?:,|\))|\b(?:jwt|jsonwebtoken)\.sign\s*\(\s*\{(?![^{}]*(?:\bexp\s*:|["']exp["']\s*:))[^{}]*\}\s*,(?![^;\r\n]*\bexpiresIn\s*:)[^;\r\n]*\))
   - id: jwt-verification-disabled
     languages: [generic]
     severity: INFO
