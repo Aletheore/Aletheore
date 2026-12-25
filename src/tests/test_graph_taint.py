@@ -4060,6 +4060,32 @@ def test_java_graph_taint_keeps_proven_tainted_map_value_from_safe_collection_fi
     assert any(item["cwe"] == ["CWE-89"] for item in findings)
 
 
+@pytest.mark.parametrize("key,expected_xss", [("safe", False), ("tainted", True)])
+def test_java_graph_taint_tracks_constant_map_value_at_xss_sink(tmp_path, key, expected_xss):
+    (tmp_path / "Controller.java").write_text(
+        'import java.util.HashMap;\n'
+        'class Controller {\n'
+        '  void handler(javax.servlet.http.HttpServletRequest request, javax.servlet.http.HttpServletResponse response) throws Exception {\n'
+        '    String param = request.getParameter("id");\n'
+        '    HashMap<String, Object> values = new HashMap<>();\n'
+        '    values.put("safe", "constant");\n'
+        '    values.put("tainted", param);\n'
+        f'    String value = (String) values.get("{key}");\n'
+        '    response.getWriter().print(value);\n'
+        '  }\n'
+        '}\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/items"}],
+    )
+
+    assert skipped == []
+    assert any(item["cwe"] == ["CWE-79"] for item in findings) is expected_xss
+
+
 def test_java_collection_precision_model_only_accepts_standard_implementations():
     assert _java_standard_collection_kind("java.util.HashMap<String, String>", b"") == "map"
     assert _java_standard_collection_kind("ArrayList<String>", b"import java.util.ArrayList;\n") == "list"
