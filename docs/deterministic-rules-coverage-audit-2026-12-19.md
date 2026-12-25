@@ -7196,3 +7196,19 @@ JavaScript/TypeScript handler check: it does not yet follow Origin aliases or
 cross-file helper calls, prove branch dominance, model framework CORS APIs, or
 cover other supported languages. DAST remains the runtime check for reflected
 origins and browser-visible behavior.
+
+### Add Python route-local credentialed CORS Origin reflection (2026-12-25)
+
+The Python graph pass now covers direct `request.headers.get("Origin")`,
+`request.headers["origin"]`, and Django-style `request.META.get("HTTP_ORIGIN")`
+values assigned to `Access-Control-Allow-Origin`, when the same response
+object also enables credentials. Static origins, query parameters, false or
+missing credentials, and credentials assigned to another response object are
+safe controls. The candidate maps to CLI dataflow as
+`request-input-to-cors-origin-reflection`. The graph-taint suite passed
+(**921 tests**), Ruff passed, and `git diff --check` passed. This remains a
+LOW/INFO direct-assignment hint: it does not follow aliases or helpers, prove
+branch dominance, establish that a generic `response` binding is returned to a
+client, model framework CORS middleware, or cover the other supported
+languages. DAST remains the runtime check for reflected origins and
+browser-visible behavior.

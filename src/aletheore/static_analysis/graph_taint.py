@@ -822,6 +822,56 @@ def _python_header_assignment_sink(function: _Function, assignment: Node, tainte
     )
 
 
+def _python_cors_reflection_sink(function: _Function, assignment: Node) -> bool:
+    """Match direct request Origin reflection and credential enablement on one response."""
+    target = assignment.child_by_field_name("left")
+    value = assignment.child_by_field_name("right")
+    if target is None or value is None:
+        return False
+    target_text = re.sub(r"\s+", "", _text(function.source, target))
+    match = re.fullmatch(
+        r"(?P<receiver>(?:response|resp)(?:\.headers)?)\[(?P<quote>['\"])(?P<header>[^'\"]+)(?P=quote)\]",
+        target_text,
+        re.IGNORECASE,
+    )
+    if match is None or match.group("header").casefold() != "access-control-allow-origin":
+        return False
+    origin_expression = _text(function.source, value)
+    if not re.search(
+        r"\b(?:request|req)\s*(?:\.\s*headers\s*(?:\.\s*get\s*\(\s*['\"]origin['\"]\s*\)|\[\s*['\"]origin['\"]\s*\])|\.\s*META\s*\.\s*get\s*\(\s*['\"]HTTP_ORIGIN['\"]\s*\))",
+        origin_expression,
+        re.IGNORECASE,
+    ):
+        return False
+    receiver = match.group("receiver").casefold()
+    for other in function.assignments:
+        if other == assignment:
+            continue
+        other_target = other.child_by_field_name("left")
+        other_value = other.child_by_field_name("right")
+        if other_target is None or other_value is None:
+            continue
+        other_text = re.sub(r"\s+", "", _text(function.source, other_target))
+        other_match = re.fullmatch(
+            r"(?P<receiver>(?:response|resp)(?:\.headers)?)\[(?P<quote>['\"])(?P<header>[^'\"]+)(?P=quote)\]",
+            other_text,
+            re.IGNORECASE,
+        )
+        if (
+            other_match is None
+            or other_match.group("receiver").casefold() != receiver
+            or other_match.group("header").casefold() != "access-control-allow-credentials"
+        ):
+            continue
+        try:
+            credential_value = python_ast.literal_eval(_text(function.source, other_value))
+        except (RecursionError, SyntaxError, ValueError):
+            continue
+        if credential_value is True or isinstance(credential_value, str) and credential_value.casefold() == "true":
+            return True
+    return False
+
+
 def _html_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
     qualified = _text(function.source, call.child_by_field_name("function"))
     name = qualified.rsplit(".", 1)[-1]
@@ -1602,7 +1652,7 @@ def find_python_graph_sql_candidates(
             states_seen.add(state)
             cross_file = flow_source_file != root.path or any(item["file"] != root.path for item in path) or current.path != root.path
             fx = {name: flow.effects(current, model) for name, model in models.items()}
-            if cross_file:
+            if cross_file or current.key == root.key:
                 for sink in [*_call_nodes(current), *(item for item in current.assignments if item.type == "assignment")]:
                     sink_names = _tainted_names_at(current, set(current_names_frozen), sink.start_byte, fx["general"])
                     if sink.type == "assignment":
@@ -1612,7 +1662,8 @@ def find_python_graph_sql_candidates(
                         redirect_flow = template_flow = path_flow = xss_flow = False
                         ldap_flow = nosql_flow = False
                         xxe_flow = False
-                        header_log_flow = "header" if _python_header_assignment_sink(current, sink, sink_names) else None
+                        header_log_flow = "header" if cross_file and _python_header_assignment_sink(current, sink, sink_names) else None
+                        cors_flow = _python_cors_reflection_sink(current, sink)
                         ldap_names = structured_names = path_names = set()
                     else:
                         html_names = _html_tainted_names_at(current, set(html_names_frozen), sink.start_byte, fx["html"])
@@ -1641,11 +1692,20 @@ def find_python_graph_sql_candidates(
                         )
                         with use_fx(fx["structured"]):
                             nosql_flow = _nosql_sink(current, sink, structured_names)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not xpath_flow and not redirect_flow and not template_flow and not xxe_flow and not redos_flow and not ldap_flow and not nosql_flow and not header_log_flow:
+                        cors_flow = False
+                    if not cross_file and not cors_flow:
+                        sql_flow = ssrf_flow = command_flow = path_flow = xss_flow = xpath_flow = False
+                        redirect_flow = template_flow = xxe_flow = redos_flow = ldap_flow = nosql_flow = False
+                        header_log_flow = None
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not xpath_flow and not redirect_flow and not template_flow and not xxe_flow and not redos_flow and not ldap_flow and not nosql_flow and not header_log_flow and not cors_flow:
                         continue
                     sink_line = sink.start_point[0] + 1
+                    cors_value = sink.child_by_field_name("right") if cors_flow else None
+                    candidate_source_file = current.path if cors_flow else flow_source_file
+                    candidate_source_line = cors_value.start_point[0] + 1 if cors_value is not None else source_line
                     rule_id = (
-                        "python-graph-cross-file-ssrf"
+                        "python-graph-cors-origin-reflection"
+                        if cors_flow else "python-graph-cross-file-ssrf"
                         if ssrf_flow else "python-graph-cross-file-command-injection"
                         if command_flow else "python-graph-cross-file-path-traversal"
                         if path_flow else "python-graph-cross-file-reflected-xss"
@@ -1659,7 +1719,7 @@ def find_python_graph_sql_candidates(
                         if redos_flow else "python-graph-cross-file-header-log-injection"
                         if header_log_flow else "python-graph-cross-file-sql-injection"
                     )
-                    identity = (current.path, sink_line, root.path, source_line, rule_id)
+                    identity = (current.path, sink_line, candidate_source_file, candidate_source_line, rule_id)
                     if identity in seen:
                         continue
                     seen.add(identity)
@@ -1668,6 +1728,8 @@ def find_python_graph_sql_candidates(
                         "tool": "aletheore_graph",
                         "rule_id": rule_id,
                         "rule_name": (
+                            "Request Origin may be reflected into Access-Control-Allow-Origin while credentials are enabled"
+                            if cors_flow else
                             "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
                             if ssrf_flow else
                             "Request input may reach shell execution through a resolved cross-file call path"
@@ -1699,7 +1761,7 @@ def find_python_graph_sql_candidates(
                         "severity": "info",
                         "type": "vulnerability",
                         "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-643" if xpath_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-611" if xxe_flow else "CWE-1333" if redos_flow else "CWE-90" if ldap_flow else "CWE-943" if nosql_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
+                        "cwe": ["CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-643" if xpath_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-611" if xxe_flow else "CWE-1333" if redos_flow else "CWE-90" if ldap_flow else "CWE-943" if nosql_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW",
                         "hint": True,
                         "evidence_type": "internal_graph_taint_candidate",
@@ -1708,6 +1770,8 @@ def find_python_graph_sql_candidates(
                         "line": sink_line,
                         "column": sink.start_point[1] + 1,
                         "message": (
+                            "Request-derived Origin is reflected into Access-Control-Allow-Origin while Access-Control-Allow-Credentials is enabled; validate Origin against an explicit allowlist and return only an approved origin."
+                            if cors_flow else
                             "Request-derived Python input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
                             if ssrf_flow else
                             "Request-derived Python input reaches shell execution through Aletheore's resolved cross-file call graph; pass arguments without a shell or use a strict allowlist."
@@ -1736,8 +1800,8 @@ def find_python_graph_sql_candidates(
                             if header_log_flow else
                             "Request-derived Python input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters."
                         ),
-                        "flow_source": {"file": flow_source_file, "line": source_line},
-                        "flow_hops": list(path),
+                        "flow_source": {"file": candidate_source_file, "line": candidate_source_line},
+                        "flow_hops": [] if cors_flow else list(path),
                     })
                     findings[-1]["guard"] = guard
 

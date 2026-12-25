@@ -113,6 +113,76 @@ def test_python_native_graph_follows_request_data_to_cross_file_response_header(
         assert finding["flow_hops"]
 
 
+@pytest.mark.parametrize(
+    ("origin_value", "credentials", "include_credentials", "expected"),
+    [
+        ('request.headers.get("Origin")', '"true"', True, True),
+        ('request.headers["origin"]', "True", True, True),
+        ('"https://trusted.example"', '"true"', True, False),
+        ('request.headers.get("Origin")', '"false"', True, False),
+        ('request.args.get("origin")', '"true"', True, False),
+        ('request.headers.get("Origin")', '"true"', False, False),
+    ],
+)
+def test_python_native_graph_detects_only_credentialed_cors_origin_reflection(
+    tmp_path, origin_value, credentials, include_credentials, expected,
+):
+    handler = (
+        "def handler(request):\n"
+        "    response = {}\n"
+        f'    response["Access-Control-Allow-Origin"] = {origin_value}\n'
+        + (f'    response["Access-Control-Allow-Credentials"] = {credentials}\n' if include_credentials else "")
+    )
+    repo = _repo(tmp_path, handler, "")
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert skipped == []
+    cors = [item for item in findings if item["rule_id"] == "python-graph-cors-origin-reflection"]
+    assert bool(cors) is expected
+    if expected:
+        assert cors[0]["cwe"] == ["CWE-942"]
+        assert cors[0]["flow_source"] == {"file": "app.py", "line": 4}
+        assert cors[0]["flow_hops"] == []
+
+
+def test_python_cors_candidate_requires_credentials_on_same_response(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n'
+        '    response = {}\n'
+        '    other = {}\n'
+        '    response["Access-Control-Allow-Origin"] = request.headers.get("Origin")\n'
+        '    other["Access-Control-Allow-Credentials"] = "true"\n',
+        "",
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert skipped == []
+    assert not any(item["rule_id"] == "python-graph-cors-origin-reflection" for item in findings)
+
+
+def test_python_cors_reflection_is_mapped_to_cli_dataflow(tmp_path):
+    repo = _repo(
+        tmp_path,
+        'def handler(request):\n'
+        '    response = {}\n'
+        '    response["Access-Control-Allow-Origin"] = request.headers.get("Origin")\n'
+        '    response["Access-Control-Allow-Credentials"] = "true"\n',
+        "",
+    )
+    result = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(result, [], _route(), repo, build_call_graph(repo))
+
+    finding, = [item for item in result["findings"] if item["rule_id"] == "python-graph-cors-origin-reflection"]
+    path, = [item for item in result["dataflow_paths"] if item["rule_id"] == finding["rule_id"]]
+    assert path["category"] == "request-input-to-cors-origin-reflection"
+    assert path["source"] == {"file": "app.py", "line": 4}
+    assert path["sink"] == {"file": "app.py", "line": 4}
+
+
 @pytest.mark.parametrize("target", ['response.headers["X-Message"]', 'response["X-Message"]'])
 @pytest.mark.parametrize("sanitize,expected", [(False, True), (True, False)])
 def test_python_native_graph_follows_request_data_to_cross_file_header_assignment(
