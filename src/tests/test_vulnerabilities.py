@@ -809,6 +809,67 @@ def test_parse_nuget_pins_reads_resolved_versions(tmp_path):
     assert ("Serilog", "4.0.1", "NuGet") in pins
 
 
+def test_parse_paket_lock_reads_resolved_nuget_packages_across_groups(tmp_path):
+    from aletheore.vulnerabilities import _parse_paket_lock_pins
+
+    (tmp_path / "paket.lock").write_text(
+        "NUGET\n"
+        "  remote: https://api.nuget.org/v3/index.json\n"
+        "    Newtonsoft.Json (13.0.3)\n"
+        "      System.Runtime (>= 4.3.0)\n"
+        "    Serilog (4.0.1)\n"
+        "GROUP Test\n"
+        "NUGET\n"
+        "  remote: https://api.nuget.org/v3/index.json\n"
+        "    Serilog (4.0.1)\n"
+        "    Test.Package (2.1.0-beta.1)\n"
+        "GITHUB\n"
+        "  remote: fsprojects/example\n"
+        "    Source.Package (abcdef1234567890)\n",
+        encoding="utf-8",
+    )
+
+    assert _parse_paket_lock_pins(tmp_path) == [
+        ("Newtonsoft.Json", "13.0.3", "NuGet"),
+        ("Serilog", "4.0.1", "NuGet"),
+        ("Test.Package", "2.1.0-beta.1", "NuGet"),
+    ]
+
+
+def test_paket_lock_is_discovered_by_repository_advisory_collection(tmp_path):
+    from aletheore.vulnerabilities import collect_pins
+
+    (tmp_path / "paket.lock").write_text(
+        "NUGET\n  remote: https://api.nuget.org/v3/index.json\n"
+        "    Example.Package (1.2.3)\n",
+        encoding="utf-8",
+    )
+    pins, owners, info = collect_pins(tmp_path)
+
+    assert pins == [("Example.Package", "1.2.3", "NuGet")]
+    assert owners[pins[0]] == ["."]
+    assert info["manifest_dirs"] == ["."]
+
+
+def test_paket_lock_package_limit_is_visible_as_partial_advisory_coverage(tmp_path, monkeypatch):
+    from aletheore.vulnerabilities import collect_pins
+
+    (tmp_path / "paket.lock").write_text(
+        "NUGET\n  remote: https://api.nuget.org/v3/index.json\n"
+        "    First.Package (1.0.0)\n"
+        "    Second.Package (2.0.0)\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("aletheore.vulnerabilities._MAX_LOCKFILE_PACKAGES", 1)
+
+    pins, _owners, info = collect_pins(tmp_path)
+
+    assert pins == [("First.Package", "1.0.0", "NuGet")]
+    assert info["dependency_tree_truncation_reasons"] == [
+        ".: paket.lock package count limit exceeded",
+    ]
+
+
 def test_parse_nuget_pins_empty_when_no_lock_file(tmp_path):
     from aletheore.vulnerabilities import _parse_nuget_pins
 

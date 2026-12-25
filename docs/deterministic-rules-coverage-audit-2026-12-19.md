@@ -8215,3 +8215,15 @@ request principal suppresses it. Comments and string literals cannot supply
 the ORM receiver evidence. The full IDOR/webhook scanner suite passed
 (**32 tests**), as did the evidence integration check (**1 test**). Ruff,
 `py_compile`, and `git diff --check` passed.
+
+### Add Paket lockfile coverage to NuGet SCA (2026-12-25)
+
+The SCA collector now discovers `paket.lock` and extracts resolved packages
+from Paket `NUGET` sections across dependency groups. It ignores Git-backed
+source entries and more-indented dependency constraints, deduplicates the
+same package/version across groups, preserves distinct resolved versions, and
+reports the bounded package cap as partial advisory coverage. Direct parser,
+repository-discovery, and truncation regressions passed (**3 tests**). The
+full vulnerability suite passed (**144 tests**) and the SCA reachability
+suite passed (**118 tests**); Ruff, `py_compile`, and `git diff --check`
+passed.

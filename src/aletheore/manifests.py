@@ -35,7 +35,7 @@ MANIFEST_FILENAMES = frozenset(
         "Package.swift", "Package.resolved",
         "pubspec.yaml", "pubspec.lock",
         "Directory.Packages.props", "packages.lock.json",
-        "mix.exs", "mix.lock", "Podfile", "Podfile.lock",
+        "mix.exs", "mix.lock", "paket.lock", "Podfile", "Podfile.lock",
         "vcpkg.json", "vcpkg-lock.json", "conanfile.txt", "conanfile.py", "conan.lock",
     }
 )

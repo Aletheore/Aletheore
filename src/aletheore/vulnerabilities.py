@@ -1324,6 +1324,41 @@ def _parse_nuget_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
+def _parse_paket_lock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+    """Read resolved NuGet packages from Paket's grouped ``paket.lock`` file."""
+    lock_file = repo_path / "paket.lock"
+    if not lock_file.is_file() or lock_file.is_symlink():
+        return []
+    pins = _DependencyPins()
+    seen: set[tuple[str, str, str]] = set()
+    in_nuget_section = False
+    lines = _read_manifest_text(lock_file).splitlines()
+    for index, line in enumerate(lines):
+        if index >= _MAX_LOCKFILE_PACKAGES * 4:
+            pins.truncation_reason = "paket.lock line count limit exceeded"
+            break
+        section = line.strip().upper()
+        if not line[:1].isspace() and section in {"NUGET", "GITHUB", "GIT", "GIST", "HTTP"}:
+            in_nuget_section = section == "NUGET"
+            continue
+        if not in_nuget_section:
+            continue
+        # Paket writes resolved packages two indentation levels below NUGET.
+        # More deeply indented lines are dependency constraints, not resolved
+        # package records, so they must not be sent to the advisory service.
+        match = re.fullmatch(r" {4}([A-Za-z0-9_.+-]+) \(([^()\s]+)\)\s*", line)
+        if match is None:
+            continue
+        pin = (match.group(1), match.group(2), "NuGet")
+        if pin not in seen:
+            if len(pins) >= _MAX_LOCKFILE_PACKAGES:
+                pins.truncation_reason = "paket.lock package count limit exceeded"
+                break
+            seen.add(pin)
+            pins.append(pin)
+    return pins
+
+
 _GRADLE_DEPENDENCY_CONFIGURATIONS = {
     "implementation", "api", "compileOnly", "runtimeOnly",
     "testImplementation", "testApi", "testCompileOnly", "testRuntimeOnly",
@@ -1642,7 +1677,7 @@ def _pin_parsers():
         _parse_python_pins, _parse_npm_pins, _parse_deno_lock_pins, _parse_go_pins, _parse_cargo_pins, _parse_maven_pins,
         _parse_gemfile_lock_pins, _parse_composer_pins, _parse_nuget_pins, _parse_gradle_pins,
         _parse_swift_package_resolved_pins, _parse_mix_lock_pins, _parse_pubspec_lock_pins,
-        _parse_podfile_lock_pins, _parse_vcpkg_pins,
+        _parse_podfile_lock_pins, _parse_vcpkg_pins, _parse_paket_lock_pins,
     )
 
 
