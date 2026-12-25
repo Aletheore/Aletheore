@@ -5651,6 +5651,37 @@ def test_csharp_cors_candidate_requires_credentials_on_same_response(tmp_path):
     assert not any(item["rule_id"] == "csharp-graph-cors-origin-reflection" for item in findings)
 
 
+@pytest.mark.parametrize(
+    "origin_expression,expected",
+    [
+        ('request.Headers["Origin"]', True),
+        ('request.Query["origin"]', False),
+    ],
+)
+def test_csharp_cors_origin_provenance_flows_through_resolved_helper_return(
+    tmp_path, origin_expression, expected,
+):
+    (tmp_path / "Controller.cs").write_text(
+        "class Controller {\n"
+        "  public void Handler(HttpRequest Request, HttpResponse Response) {\n"
+        "    var origin = Origin.Get(Request);\n"
+        '    Response.Headers.Append("Access-Control-Allow-Origin", origin);\n'
+        '    Response.Headers.Append("Access-Control-Allow-Credentials", "true");\n'
+        "  }\n}\n"
+        "class Origin { public static string Get(HttpRequest request) { return "
+        + origin_expression + "; } }\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/cors", "framework": "aspnet"}],
+    )
+
+    assert skipped == []
+    assert any(item["rule_id"] == "csharp-graph-cors-origin-reflection" for item in findings) is expected
+
+
 
 def test_csharp_graph_taint_uses_qualified_route_handler_when_method_names_collide(tmp_path):
     (tmp_path / "Controllers.cs").write_text(
@@ -9953,6 +9984,38 @@ def test_kotlin_cors_candidate_requires_credentials_on_same_response(tmp_path):
 
     assert skipped == []
     assert not any(item["rule_id"] == "kotlin-graph-cors-origin-reflection" for item in findings)
+
+
+@pytest.mark.parametrize(
+    "origin_expression,expected",
+    [
+        ('call.request.headers["Origin"]', True),
+        ('call.request.queryParameters["origin"]', False),
+    ],
+)
+def test_kotlin_cors_origin_provenance_flows_through_resolved_helper_return(
+    tmp_path, origin_expression, expected,
+):
+    repo = _kotlin_repo(
+        tmp_path,
+        "class Controller {\n"
+        "  fun handler(call: ApplicationCall) {\n"
+        "    val origin = Origin.get(call)\n"
+        '    call.response.header("Access-Control-Allow-Origin", origin)\n'
+        '    call.response.header("Access-Control-Allow-Credentials", "true")\n'
+        "  }\n}",
+        "object Origin {\n"
+        "  fun get(call: ApplicationCall): String? { return " + origin_expression + " }\n"
+        "}\n",
+    )
+
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        repo, build_call_graph(repo, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/cors", "framework": "ktor"}],
+    )
+
+    assert skipped == []
+    assert any(item["rule_id"] == "kotlin-graph-cors-origin-reflection" for item in findings) is expected
 
 
 def test_kotlin_cors_reflection_is_mapped_to_cli_dataflow(tmp_path):

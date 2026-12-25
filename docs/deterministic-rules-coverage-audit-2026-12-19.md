@@ -7556,3 +7556,13 @@ a helper returning a query parameter stays quiet. The full graph-taint,
 shared-model, and return-flow suites passed (**1,294 tests**), Ruff passed,
 and `git diff --check` passed. Kotlin, C#, PHP, Ruby, Rust, and Swift still
 need equivalent helper-return coverage.
+
+### Preserve Origin provenance through Kotlin and C# helper returns (2025-12-25)
+
+Kotlin and C# native graph passes now carry a dedicated Origin taint class
+through the existing resolved call and return summaries. A handler that writes
+a helper-returned request Origin to a credentialed CORS response produces a
+CWE-942 hint; helper returns of query parameters remain quiet. The full
+graph-taint, shared-model, and return-flow suites passed (**1,298 tests**),
+Ruff passed, and `git diff --check` passed. PHP, Ruby, Rust, and Swift still
+need equivalent helper-return coverage.
