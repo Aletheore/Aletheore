@@ -7320,3 +7320,14 @@ still LOW/INFO; this is deterministic graph-flow coverage, not held-out
 precision evidence or proof that every Mongo API and wrapper is modeled. The
 graph-taint, return-flow, and shared-model suites passed (**1,234 tests**),
 Ruff passed, and `git diff --check` passed.
+
+### Add Ruby route-local dynamic SQL flow (2026-12-25)
+
+The Ruby native graph pass now checks SQL sinks in the route handler itself,
+not only sinks reached through a helper call or returned source. A handler that
+concatenates `params[:id]` into an SQL string produces a CWE-89 candidate;
+passing the value as a separate bound parameter remains quiet. The new
+route-local candidate maps to CLI dataflow as `request-input-to-sql`. It remains
+LOW/INFO and does not claim query-builder or sanitizer coverage beyond the
+existing sink model. The graph-taint, return-flow, and shared-model suites
+passed (**1,237 tests**), Ruff passed, and `git diff --check` passed.

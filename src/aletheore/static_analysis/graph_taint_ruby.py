@@ -941,6 +941,28 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     "message": "A structured request document may reach a MongoDB query through Aletheore's route call graph; construct filters from an allowlisted schema and bind scalar values.",
                     "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
                 })
+            if current.key == root.key:
+                for sink in current.calls:
+                    tainted = _ruby_tainted_names_at(current, set(seed_names), sink.start_byte, fx["general"])
+                    with use_fx(fx["general"]):
+                        sql_flow = _ruby_is_sql_sink(current, sink, tainted)
+                    if not sql_flow:
+                        continue
+                    line = sink.start_point[0] + 1
+                    identity = (current.path, line, root.path, source_line, "ruby-graph-route-sql-injection")
+                    if identity in seen:
+                        continue
+                    seen.add(identity)
+                    findings.append({
+                        "tool": "aletheore_graph", "rule_id": "ruby-graph-route-sql-injection",
+                        "rule_name": "Request input may reach dynamic SQL in a route handler",
+                        "severity": "info", "type": "vulnerability", "category": "security",
+                        "cwe": ["CWE-89"], "confidence": "LOW", "hint": True,
+                        "evidence_type": "internal_graph_taint_candidate", "request_input_flow": True,
+                        "path": current.path, "line": line, "column": sink.start_point[1] + 1,
+                        "message": "Request-derived Ruby input may be concatenated into SQL in this route handler; use a prepared statement with bound parameters.",
+                        "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
+                    })
             for stream_sink in _ruby_event_stream_writes(current):
                 event_tainted = _ruby_tainted_names_at(
                     current, set(seed_names), stream_sink.start_byte, fx["general"]
