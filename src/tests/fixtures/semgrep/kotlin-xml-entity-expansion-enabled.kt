@@ -5,6 +5,7 @@ class XmlEntities {
     fun insecure(factory: DocumentBuilderFactory) {
         factory.setFeature("http://xml.org/sax/features/external-general-entities", true) // ruleid: kotlin-xml-entity-expansion-enabled
         factory.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", true) // ruleid: kotlin-xml-entity-expansion-enabled
+        factory.setXIncludeAware(true) // ruleid: kotlin-xml-entity-expansion-enabled
     }
 
     fun insecureStax(factory: XMLInputFactory) {
@@ -14,6 +15,7 @@ class XmlEntities {
 
     fun secure(factory: DocumentBuilderFactory, stax: XMLInputFactory) {
         factory.setFeature("http://xml.org/sax/features/external-general-entities", false) // ok: kotlin-xml-entity-expansion-enabled
+        factory.setXIncludeAware(false) // ok: kotlin-xml-entity-expansion-enabled
         factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false) // ok: kotlin-xml-entity-expansion-enabled
     }
 }

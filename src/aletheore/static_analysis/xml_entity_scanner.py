@@ -153,6 +153,9 @@ def _kotlin_findings(source: bytes, relative: str) -> tuple[list[dict], str | No
             continue
         method = _text(source, callee).rsplit(".", 1)[-1]
         values = arguments.named_children
+        if method == "setXIncludeAware" and values and _text(source, values[-1]).strip() == "true":
+            findings.append(_finding(relative, node.start_point.row + 1, "kotlin"))
+            continue
         if method not in {"setFeature", "setProperty"} or len(values) < 2:
             continue
         key = _text(source, values[0]).strip()
