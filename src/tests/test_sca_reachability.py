@@ -27,9 +27,17 @@ def test_swift_argument_labels_accept_missing_value_arguments():
     [
         ("app.cpp", '#include <fmt/format.h>\nvoid handler() { fmt::format("{}", 7); }\n', "fmt"),
         ("app.c", "#include <zlib.h>\nvoid handler() { zlibVersion(); }\n", "zlib"),
+        ("app.c", "#include <curl/curl.h>\nvoid handler() { curl_easy_init(); }\n", "libcurl"),
+        ("app.c", "#include <openssl/ssl.h>\nvoid handler() { SSL_new(ctx); }\n", "openssl"),
+        ("app.c", "#include <libxml/parser.h>\nvoid handler() { xmlReadMemory(data, 1, 0, 0, 0); }\n", "libxml2"),
+        ("app.c", "#include <sqlite3.h>\nvoid handler() { sqlite3_open(path, &db); }\n", "sqlite3"),
+        ("app.c", "#include <ares.h>\nvoid handler() { ares_init(&channel); }\n", "c-ares"),
+        ("app.c", "#include <libssh2.h>\nvoid handler() { libssh2_init(0); }\n", "libssh2"),
+        ("app.c", "#include <png.h>\nvoid handler() { png_create_read_struct(version, 0, 0, 0); }\n", "libpng"),
+        ("app.c", "#include <archive.h>\nvoid handler() { archive_read_new(); }\n", "libarchive"),
     ],
 )
-def test_vcpkg_direct_cpp_package_api_call_is_route_reachable(tmp_path, filename, source, package):
+def test_vcpkg_direct_c_cpp_package_api_call_is_route_reachable(tmp_path, filename, source, package):
     (tmp_path / filename).write_text(source, encoding="utf-8")
     result = {"findings": [{"ecosystem": "vcpkg", "package": package, "advisory_id": "GHSA-test"}]}
 
