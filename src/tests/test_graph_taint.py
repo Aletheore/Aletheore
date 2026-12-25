@@ -8689,6 +8689,9 @@ def test_go_graph_taint_detects_route_local_file_read(tmp_path):
         ('import "os"', 'os.WriteFile(fileName, []byte("x"), 0600)'),
         ('import legacy "io/ioutil"', 'legacy.WriteFile(fileName, []byte("x"), 0600)'),
         ('import files "os"', 'files.Rename("/srv/old", fileName)'),
+        ('import filesystem "os"', 'filesystem.ReadDir(fileName)'),
+        ('import filesystem "os"', 'filesystem.MkdirTemp(fileName, "upload-*")'),
+        ('import filesystem "os"', 'filesystem.Symlink("/etc/passwd", fileName)'),
     ],
 )
 def test_go_graph_path_flow_resolves_import_aliases_and_write_apis(tmp_path, imports, operation):
