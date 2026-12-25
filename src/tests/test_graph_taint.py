@@ -8383,6 +8383,41 @@ def test_ruby_graph_does_not_trust_unknown_ldap_escape_helper(tmp_path):
     assert any(item["rule_id"] == "ruby-graph-route-ldap-injection" for item in findings)
 
 
+def test_ruby_graph_tracks_cross_file_ldap_filter_flow(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        "class Controller\n  def handler(uid)\n    Search.build(uid)\n  end\nend\n",
+        'class Search\n  def self.build(value)\n    Net::LDAP::Filter.construct("(uid=#{value})")\n  end\nend\n',
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/users/{uid}"}],
+    )
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "ruby-graph-cross-file-ldap-injection"]
+    assert finding["cwe"] == ["CWE-90"]
+    assert finding["path"] == "db.rb"
+    assert finding["flow_hops"]
+
+
+def test_ruby_graph_keeps_cross_file_net_ldap_escape_control_quiet(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        "class Controller\n  def handler(uid)\n    Search.build(uid)\n  end\nend\n",
+        'class Search\n  def self.build(value)\n    Net::LDAP::Filter.construct("(uid=#{Net::LDAP::Filter.escape(value)})")\n  end\nend\n',
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/users/{uid}"}],
+    )
+
+    assert skipped == []
+    assert not any(item["rule_id"] == "ruby-graph-cross-file-ldap-injection" for item in findings)
+
+
 def test_ruby_route_local_sql_flow_is_mapped_to_cli_dataflow(tmp_path):
     repo = _ruby_repo(
         tmp_path,
@@ -8559,6 +8594,26 @@ def test_ruby_route_local_ldap_flow_is_mapped_to_cli_dataflow(tmp_path):
     )
 
     finding, = [item for item in evidence["findings"] if item["rule_id"] == "ruby-graph-route-ldap-injection"]
+    assert finding["cwe"] == ["CWE-90"]
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-ldap-injection"
+
+
+def test_ruby_cross_file_ldap_flow_is_mapped_to_cli_dataflow(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        "class Controller\n  def handler(uid)\n    Search.build(uid)\n  end\nend\n",
+        'class Search\n  def self.build(value)\n    Net::LDAP::Filter.construct("(uid=#{value})")\n  end\nend\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules,
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/users/{uid}"}],
+        repo, build_call_graph(repo, ["ruby"]),
+    )
+
+    finding, = [item for item in evidence["findings"] if item["rule_id"] == "ruby-graph-cross-file-ldap-injection"]
     assert finding["cwe"] == ["CWE-90"]
     assert evidence["dataflow_paths"][0]["category"] == "request-input-to-ldap-injection"
 

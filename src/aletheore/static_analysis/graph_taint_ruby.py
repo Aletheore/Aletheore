@@ -1056,8 +1056,8 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         ssrf_flow = _ruby_is_ssrf_sink(current, sink, tainted)
                         redirect_flow = _ruby_is_open_redirect_sink(current, sink, tainted)
                         template_flow = _ruby_is_template_sink(current, sink, tainted)
-                        xxe_flow = _ruby_is_xxe_sink(current, sink, tainted)
                         ldap_flow = _ruby_is_ldap_sink(current, sink, tainted)
+                        xxe_flow = _ruby_is_xxe_sink(current, sink, tainted)
                         xss_flow = _ruby_is_xss_sink(current, sink, _ruby_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"]))
                     path_tainted = _ruby_path_tainted_names_at(current, set(path_seed_names), sink.start_byte, fx["path"])
                     with use_fx(fx["path"]):
@@ -1216,12 +1216,13 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         command_flow = _ruby_is_command_sink(current, sink, tainted)
                         redirect_flow = _ruby_is_open_redirect_sink(current, sink, tainted)
                         template_flow = _ruby_is_template_sink(current, sink, tainted)
+                        ldap_flow = _ruby_is_ldap_sink(current, sink, tainted)
                     path_tainted = _ruby_path_tainted_names_at(current, set(path_seed_names), sink.start_byte, fx["path"])
                     with use_fx(fx["path"]):
                         path_flow = _ruby_is_path_sink(current, sink, path_tainted)
                     with use_fx(fx["html"]):
                         xss_flow = _ruby_is_xss_sink(current, sink, html_tainted)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow:
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow and not ldap_flow:
                         continue
                     line = sink.start_point[0] + 1
                     rule_id = (
@@ -1231,6 +1232,7 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         "ruby-graph-cross-file-reflected-xss" if xss_flow else
                         "ruby-graph-cross-file-open-redirect" if redirect_flow else
                         "ruby-graph-cross-file-template-injection" if template_flow else
+                        "ruby-graph-cross-file-ldap-injection" if ldap_flow else
                         "ruby-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, line, root.path, source_line, rule_id)
@@ -1247,10 +1249,11 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                             if path_flow else "Request input may reach unsafe HTML output through a resolved cross-file call path"
                             if xss_flow else "Request input may reach an HTTP redirect destination through a resolved cross-file call path"
                             if redirect_flow else "Request input may reach dynamic template source through a resolved cross-file call path"
-                            if template_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                            if template_flow else "Request input may reach an LDAP filter constructor through a resolved cross-file call path"
+                            if ldap_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-89"],
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-90" if ldap_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "column": sink.start_point[1] + 1,
@@ -1261,7 +1264,8 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                             if path_flow else "Request-derived Ruby input reaches html_safe or raw through Aletheore's resolved cross-file call graph; HTML-escape it before marking it safe."
                             if xss_flow else "Request-derived Ruby input reaches an HTTP redirect destination through Aletheore's resolved cross-file call graph; accept only local paths or validate against an explicit origin allowlist."
                             if redirect_flow else "Request-derived Ruby input reaches dynamic template source through Aletheore's resolved cross-file call graph; keep template source static and pass untrusted values as context data."
-                            if template_flow else "Request-derived Ruby input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
+                            if template_flow else "Request-derived Ruby input reaches an LDAP filter constructor through Aletheore's resolved cross-file call graph; escape assertion values with Net::LDAP::Filter.escape and keep filter structure server-controlled."
+                            if ldap_flow else "Request-derived Ruby input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
                         ),
                         "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
                     })
