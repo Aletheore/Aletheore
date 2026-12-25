@@ -986,3 +986,18 @@ are saved outside the repository under `/private/tmp`:
 Validation: Java branch/constant-flow, XPath graph/CLI, and deterministic
 Semgrep tests passed (**75 tests**); the focused Java graph suite passed
 (**161 tests**). Ruff, `py_compile`, and `git diff --check` passed.
+
+
+### CWE-78 Java ProcessBuilder collection flow follow-up (2026-12-26)
+
+Aletheore's native Java graph now resolves a uniquely declared local `List` built with `ArrayList`, `LinkedList`, or `Vector` when its explicit `add` calls feed a `ProcessBuilder` constructor or `command(...)` setter. It requires a shell executable, shell flag, and request-derived command argument to coexist on a compatible control-flow path. Unsupported mutations, aliases, and branch-dependent builder state stay unknown. Positive tests cover the constructor and setter; safe tests cover a non-shell executable and mutually exclusive shell/input branches.
+
+On the pinned OWASP Benchmark Java 1.2 snapshot, the native graph analyzed all 251 servlet `doPost` endpoints labeled CWE-78, across 7,837 call edges, with 21 candidates and zero graph skips. The combined CWE-78 case-level score moved from **46 TP / 3 FP / 80 FN / 122 TN** to **65 TP / 5 FP / 61 FN / 120 TN** (precision 92.9%, recall 51.6%, specificity 96.0%). Across the supported ten-CWE cohort, the combined score moved from **1,182 / 39 / 150 / 1,243** to **1,201 / 41 / 131 / 1,241** (TP / FP / FN / TN; 96.7% precision, 90.2% recall, 96.8% specificity, 93.3% F1). The two added CWE-78 false positives and the 61 remaining misses mean the command-injection gap is still open; this is development evidence from a planted benchmark, not held-out precision or promotion evidence.
+
+Artifacts are outside the repository under `/private/tmp`:
+
+- Native graph: `aletheore-owasp-cwe78-native-graph-list-followup.json`, SHA-256 `532740be5ccae052dae048e5ccd2a3c7a970498c47a5614cf2e39915211d1d74`.
+- Combined findings: `aletheore-owasp-514-java-command-sql-path-xpath-list-followup.json`, SHA-256 `77fb7b977b2a374c685c48c83ec8cd9fd64af71bdc9c3de2d4b14ace6d981172`.
+- Combined score: `aletheore-owasp-514-java-command-sql-path-xpath-list-followup-score.json`, SHA-256 `2c8ccf3150e06bd03ac6c1d67c5d4edfb097d67de9be4d861663bec68a2888ae`.
+
+Validation: Java graph-taint tests **165 passed**; Ruff and `git diff --check` passed.
