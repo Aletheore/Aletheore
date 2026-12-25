@@ -6603,6 +6603,41 @@ def test_java_cors_candidate_requires_credentials_on_same_response(tmp_path):
     assert not any(item["rule_id"] == "java-graph-route-cors-origin-reflection" for item in findings)
 
 
+@pytest.mark.parametrize(
+    "origin_expression,expected",
+    [
+        ('request.getHeader("Origin")', True),
+        ('request.getParameter("origin")', False),
+    ],
+)
+def test_java_cors_origin_provenance_flows_through_resolved_helper_return(
+    tmp_path, origin_expression, expected,
+):
+    (tmp_path / "Controller.java").write_text(
+        "class Controller {\n"
+        "  void handler(HttpServletRequest request, HttpServletResponse response) {\n"
+        "    String origin = Origin.get(request);\n"
+        '    response.setHeader("Access-Control-Allow-Origin", origin);\n'
+        '    response.setHeader("Access-Control-Allow-Credentials", "true");\n'
+        "  }\n}",
+        encoding="utf-8",
+    )
+    (tmp_path / "Origin.java").write_text(
+        "class Origin {\n"
+        "  static String get(HttpServletRequest request) { return " + origin_expression + "; }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/cors", "framework": "spring"}],
+    )
+
+    assert skipped == []
+    assert any(item["rule_id"] == "java-graph-route-cors-origin-reflection" for item in findings) is expected
+
+
 def test_java_cors_reflection_is_mapped_to_cli_dataflow(tmp_path):
     (tmp_path / "Controller.java").write_text(
         "class Controller {\n"

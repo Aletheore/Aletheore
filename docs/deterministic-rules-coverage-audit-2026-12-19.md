@@ -7546,3 +7546,13 @@ helper returning a query parameter remains quiet. The full graph-taint,
 shared-model, and return-flow suites passed (**1,292 tests**), Ruff passed,
 and `git diff --check` passed. Equivalent helper-return coverage is still
 needed for the other native web-language graph passes.
+
+### Preserve Origin provenance through Java helper returns (2025-12-25)
+
+The Java native graph pass now carries a dedicated Origin taint class through
+resolved calls and return summaries. A handler that writes a helper-returned
+request Origin to a response with credentials enabled produces a CWE-942 hint;
+a helper returning a query parameter stays quiet. The full graph-taint,
+shared-model, and return-flow suites passed (**1,294 tests**), Ruff passed,
+and `git diff --check` passed. Kotlin, C#, PHP, Ruby, Rust, and Swift still
+need equivalent helper-return coverage.
