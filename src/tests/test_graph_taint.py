@@ -8250,6 +8250,68 @@ def _rust_repo(tmp_path: Path, handler: str, helper: str) -> Path:
     return tmp_path
 
 
+@pytest.mark.parametrize(
+    ("origin_value", "allow_origin", "credentials", "credentials_receiver", "expected"),
+    [
+        ('req.headers().get("Origin").unwrap().to_str().unwrap()', '"Access-Control-Allow-Origin"', '"true"', "response", True),
+        ('"https://trusted.example"', '"Access-Control-Allow-Origin"', '"true"', "response", False),
+        ('req.headers().get("Origin").unwrap().to_str().unwrap()', '"Access-Control-Allow-Origin"', '"false"', "response", False),
+        ('req.headers().get("Origin").unwrap().to_str().unwrap()', '"Access-Control-Allow-Origin"', None, "response", False),
+        ('req.headers().get("Origin").unwrap().to_str().unwrap()', '"Access-Control-Allow-Origin"', '"true"', "other", False),
+        ('req.headers().get("Origin").unwrap().to_str().unwrap()', '"X-Allowed-Origin"', '"true"', "response", False),
+    ],
+)
+def test_rust_native_graph_detects_only_credentialed_cors_origin_reflection(
+    tmp_path, origin_value, allow_origin, credentials, credentials_receiver, expected,
+):
+    handler = (
+        "use axum::http::{HeaderName, HeaderValue};\n"
+        "pub fn handler(req: Request) -> Response {\n"
+        " let mut response = Response::new();\n"
+        f" response.headers_mut().insert(HeaderName::from_static({allow_origin}), HeaderValue::from_str({origin_value}).unwrap());\n"
+        + (f" {credentials_receiver}.headers_mut().insert(HeaderName::from_static(\"Access-Control-Allow-Credentials\"), HeaderValue::from_static({credentials}));\n" if credentials else "")
+        + " response\n}\n"
+    )
+    repo = _rust_repo(tmp_path, handler, "")
+
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo,
+        build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/cors", "framework": "axum"}],
+    )
+
+    assert skipped == []
+    cors = [item for item in findings if item["rule_id"] == "rust-graph-cors-origin-reflection"]
+    assert bool(cors) is expected
+    if expected:
+        assert cors[0]["cwe"] == ["CWE-942"]
+        assert cors[0]["flow_hops"] == []
+
+
+def test_rust_cors_reflection_is_mapped_to_cli_dataflow(tmp_path):
+    handler = (
+        "use axum::http::{HeaderName, HeaderValue};\n"
+        "pub fn handler(req: Request) -> Response {\n"
+        " let mut response = Response::new();\n"
+        ' response.headers_mut().insert(HeaderName::from_static("Access-Control-Allow-Origin"), HeaderValue::from_str(req.headers().get("Origin").unwrap().to_str().unwrap()).unwrap());\n'
+        ' response.headers_mut().insert(HeaderName::from_static("Access-Control-Allow-Credentials"), HeaderValue::from_static("true"));\n'
+        " response\n}\n"
+    )
+    repo = _rust_repo(tmp_path, handler, "")
+    result = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "src/lib.rs", "handler": "handler", "path": "/cors", "framework": "axum"}]
+
+    annotate_route_reachable_findings(
+        result, build_module_graph(repo)[0], endpoints, repo, build_call_graph(repo, ["rust"]),
+    )
+
+    finding, = [item for item in result["findings"] if item["rule_id"] == "rust-graph-cors-origin-reflection"]
+    path, = [item for item in result["dataflow_paths"] if item["rule_id"] == finding["rule_id"]]
+    assert path["category"] == "request-input-to-cors-origin-reflection"
+    assert path["source"]["file"] == "src/lib.rs"
+    assert path["sink"]["file"] == "src/lib.rs"
+
+
 def test_rust_graph_taint_keeps_functions_when_macro_syntax_is_unparsed(tmp_path):
     (tmp_path / "lib.rs").write_text(
         "macro_rules! broken { () => { ~~~~~~~~~~~~ }; }\nfn clean() {}\n",

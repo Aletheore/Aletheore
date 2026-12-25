@@ -1469,7 +1469,7 @@ runtime_models:
     html-sanitizers: [CGI.escapeHTML, ERB::Util.html_escape, Rack::Utils.escape_html]
     header-log-sanitizers: [delete, gsub, tr]
   rust:
-    common: ['\b(?:request|req)\s*\.\s*(?:query_string|uri|path|method)\b', '\b(?:params|query_params|path_params)\s*\.']
+    common: ['\b(?:request|req)\s*\.\s*(?:query_string|uri|path|method)\b', '\b(?:request|req)\s*\.\s*headers\s*\(\s*\)', '\b(?:params|query_params|path_params)\s*\.']
     actix-parameters: ['\b(?:Query|Path|Form)\s*<', '\b(?:query|path|form)\s*:\s*(?:Query|Path|Form)\b']
     axum-parameters: ['\b(?:Query|Path|Form)\s*\(', '\b(?:query|path|form)\s*:\s*(?:Query|Path|Form)\b']
     path-sanitizers: [file_name]

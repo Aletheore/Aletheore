@@ -829,6 +829,45 @@ def _rust_constructed_variable(call, source: bytes):
     return None
 
 
+def _rust_cors_reflection_sink(function: _Function, call) -> bool:
+    """Match a request Origin copied to a response header with credentials enabled."""
+    if call.type != "call_expression" or _rust_call_name(call, function.source) != "insert":
+        return False
+    called = _text(function.source, call.child_by_field_name("function"))
+    receiver = called.rsplit(".", 1)[0].replace(" ", "").casefold() if "." in called else ""
+    if not receiver.endswith(".headers_mut()"):
+        return False
+    args = _rust_arguments(call)
+    if len(args) != 2:
+        return False
+    header_text = _text(function.source, args[0])
+    header_match = re.search(r"(?:from_static\s*\(\s*)?(['\"])(.*?)\1", header_text, re.DOTALL)
+    if header_match is None or header_match.group(2).casefold() != "access-control-allow-origin":
+        return False
+    origin_text = _text(function.source, args[1])
+    if not re.search(
+        r"\b(?:request|req)\s*\.\s*headers\s*\(\s*\)\s*\.\s*get\s*\(\s*(['\"])Origin\1\s*\)",
+        origin_text,
+        re.IGNORECASE,
+    ):
+        return False
+    for other in function.calls:
+        if other == call or other.type != "call_expression" or _rust_call_name(other, function.source) != "insert":
+            continue
+        other_called = _text(function.source, other.child_by_field_name("function"))
+        other_receiver = other_called.rsplit(".", 1)[0].replace(" ", "").casefold() if "." in other_called else ""
+        other_args = _rust_arguments(other)
+        if other_receiver != receiver or len(other_args) != 2:
+            continue
+        other_header = re.search(r"(?:from_static\s*\(\s*)?(['\"])(.*?)\1", _text(function.source, other_args[0]), re.DOTALL)
+        if other_header is None or other_header.group(2).casefold() != "access-control-allow-credentials":
+            continue
+        credential_text = _text(function.source, other_args[1])
+        if re.search(r"\bfrom_static\s*\(\s*(['\"])true\1\s*\)", credential_text, re.IGNORECASE):
+            return True
+    return False
+
+
 def _rust_literal_bound(node, source: bytes) -> bool:
     """A struct literal stored straight into a variable: its fields are tracked on that variable."""
     literal = _rust_literal(node)
@@ -942,24 +981,31 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
             if state in states_seen:
                 continue
             states_seen.add(state)
-            if flow_source_file != root.path or current.path != root.path or any(hop["file"] != root.path for hop in hops):
+            cross_file = flow_source_file != root.path or current.path != root.path or any(hop["file"] != root.path for hop in hops)
+            if cross_file or current.key == root.key:
                 for sink in current.calls:
+                    cors_flow = _rust_cors_reflection_sink(current, sink)
                     tainted = _rust_tainted_names_at(current, set(seed_names), sink.start_byte, fx["general"])
                     html_tainted = _rust_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"])
                     with use_fx(fx["general"]):
-                        sql_flow = _rust_is_sql_sink(current, sink, tainted)
-                        ssrf_flow = _rust_is_ssrf_sink(current, sink, tainted)
-                        command_flow = _rust_is_command_sink(current, sink, tainted)
+                        sql_flow = cross_file and _rust_is_sql_sink(current, sink, tainted)
+                        ssrf_flow = cross_file and _rust_is_ssrf_sink(current, sink, tainted)
+                        command_flow = cross_file and _rust_is_command_sink(current, sink, tainted)
                     path_tainted = _rust_path_tainted_names_at(current, set(path_seed_names), sink.start_byte, fx["path"])
                     with use_fx(fx["path"]):
-                        path_flow = _rust_is_path_sink(current, sink, path_tainted)
+                        path_flow = cross_file and _rust_is_path_sink(current, sink, path_tainted)
                     with use_fx(fx["html"]):
-                        xss_flow = _rust_is_xss_sink(current, sink, html_tainted)
-                    header_log_flow = _rust_header_log_sink(current, sink, tainted)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not header_log_flow:
+                        xss_flow = cross_file and _rust_is_xss_sink(current, sink, html_tainted)
+                    header_log_flow = _rust_header_log_sink(current, sink, tainted) if cross_file else None
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not header_log_flow and not cors_flow:
                         continue
                     line = sink.start_point[0] + 1
+                    cors_args = _rust_arguments(sink) if cors_flow else []
+                    cors_value = cors_args[1] if cors_args else None
+                    candidate_source_file = current.path if cors_flow else flow_source_file
+                    candidate_source_line = cors_value.start_point[0] + 1 if cors_value is not None else source_line
                     rule_id = (
+                        "rust-graph-cors-origin-reflection" if cors_flow else
                         "rust-graph-cross-file-ssrf" if ssrf_flow else
                         "rust-graph-cross-file-command-injection" if command_flow else
                         "rust-graph-cross-file-path-traversal" if path_flow else
@@ -975,6 +1021,8 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     findings.append({
                         "tool": "aletheore_graph", "rule_id": rule_id,
                         "rule_name": (
+                            "Request Origin may be reflected into a credentialed Rust CORS response"
+                            if cors_flow else
                             "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
                             if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
                             if command_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
@@ -983,11 +1031,13 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                             if not header_log_flow else "Request input may reach an HTTP response header or log message through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
+                        "cwe": ["CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "column": sink.start_point[1] + 1,
                         "message": (
+                            "Request-derived Rust Origin is copied to Access-Control-Allow-Origin while credentials are enabled; validate the Origin against an explicit allowlist."
+                            if cors_flow else
                             "Request-derived Rust input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
                             if ssrf_flow else "Request-derived Rust input reaches shell execution through Aletheore's resolved cross-file call graph; avoid shell interpreters or pass validated arguments separately."
                             if command_flow else "Request-derived Rust input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
@@ -995,7 +1045,7 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                             if xss_flow else "Request-derived Rust input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values with the database API."
                             if not header_log_flow else "Request-derived Rust input reaches an HTTP header or log message through Aletheore's resolved cross-file call graph; remove both carriage returns and line feeds before emitting it."
                         ),
-                        "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
+                        "flow_source": {"file": candidate_source_file, "line": candidate_source_line}, "flow_hops": list(hops),
                     })
                     findings[-1]["guard"] = guard
             for edge in outgoing.get(current.key, ()):

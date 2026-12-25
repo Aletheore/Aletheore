@@ -100,6 +100,7 @@ def test_destructured_handler_source_paths_come_from_shared_framework_models():
 def test_rust_framework_extractors_are_not_generic_rust_sources():
     assert request_source_text("rust", "value: Path<String>", "actix")
     assert request_source_text("rust", "Query(query)", "axum")
+    assert request_source_text("rust", 'req.headers().get("Origin")')
     assert not request_source_text("rust", "value: Path<String>")
     assert not request_source_text("rust", "Query(query)")
 

@@ -7293,3 +7293,15 @@ safe controls. The candidate maps to CLI dataflow as
 (**960 tests**), Ruff passed, and `git diff --check` passed. This is a
 LOW/INFO direct-call hint and does not follow aliases/helpers, prove branch
 dominance, or model CORS middleware.
+
+### Add Rust/Axum route-local credentialed CORS Origin reflection (2026-12-25)
+
+The Rust graph pass now detects direct request `Origin` values written with
+`headers_mut().insert` when the same response header map enables credentials.
+Request headers are now included in the shared Rust source model. Fixed
+origins, another header name, false or absent credentials are safe controls.
+The candidate maps to CLI dataflow as
+`request-input-to-cors-origin-reflection`. The graph-taint and shared model
+suites passed (**1,065 tests**), Ruff passed, and `git diff --check` passed.
+This remains a LOW/INFO direct-call hint; it does not follow aliases/helpers,
+prove branch dominance, or model middleware configuration.
