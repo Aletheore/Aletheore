@@ -11561,6 +11561,61 @@ def _swift_repo(tmp_path: Path, handler: str, helper: str) -> Path:
     return tmp_path
 
 
+@pytest.mark.parametrize(
+    ("entity_setting", "expected"), [("true", True), ("false", False), ("", False)],
+)
+def test_swift_graph_traces_route_xml_to_external_entity_enabled_xmlparser(
+    tmp_path, entity_setting, expected,
+):
+    setting = f"parser.shouldResolveExternalEntities = {entity_setting}\n" if entity_setting else ""
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(xml: String) { Db.parse(xml: xml) } }\n',
+        "import Foundation\nclass Db { static func parse(xml: String) {\n"
+        "  let parser = XMLParser(data: Data(xml.utf8))\n"
+        + f"  {setting}"
+        + "  parser.parse()\n} }\n",
+    )
+
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/xml/{xml}"}],
+    )
+
+    xxe = [item for item in findings if item["cwe"] == ["CWE-611"]]
+    assert bool(xxe) is expected
+    assert skipped == []
+    if expected:
+        assert xxe[0]["rule_id"] == "swift-graph-cross-file-xxe"
+        evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+        endpoints = [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/xml/{xml}"}]
+        annotate_route_reachable_findings(
+            evidence, build_module_graph(repo)[0], endpoints, repo, build_call_graph(repo, ["swift"]),
+        )
+        path, = [item for item in evidence["dataflow_paths"] if item["rule_id"] == xxe[0]["rule_id"]]
+        assert path["category"] == "external-input-to-xxe"
+
+
+def test_swift_graph_drops_xml_parser_setting_after_parser_reassignment(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'struct Controller { func handler(xml: String) { Db.parse(xml: xml) } }\n',
+        "import Foundation\nclass Db { static func parse(xml: String) {\n"
+        "  var parser = XMLParser(data: Data(xml.utf8))\n"
+        "  parser.shouldResolveExternalEntities = true\n"
+        "  parser = FakeParser()\n"
+        "  parser.parse()\n} }\n",
+    )
+
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/xml/{xml}"}],
+    )
+
+    assert skipped == []
+    assert not any(item["cwe"] == ["CWE-611"] for item in findings)
+
+
 def test_swift_graph_taint_follows_route_parameter_to_cross_file_webkit_html(tmp_path):
     repo = _swift_repo(
         tmp_path,

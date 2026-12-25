@@ -7783,6 +7783,17 @@ requires local factory construction and direct property values; aliases,
 provider defaults, SAX factories, and parser setup returned from helper methods
 are not modeled.
 
+### Trace Swift route XML into Foundation XMLParser (2026-12-25)
+
+The Swift native graph follows request-derived XML through resolved calls into
+a Foundation `XMLParser` only when the same parser has
+`shouldResolveExternalEntities = true` before its `parse()` call. An explicit
+false setting, a missing setting, or reassignment of the parser before parsing
+stays quiet. Findings carry CWE-611 and CLI `external-input-to-xxe` dataflow.
+The Swift positive and safe-control cases pass. This bounded check does not
+model parser wrappers, `FoundationXML` configuration returned across helpers,
+or other Swift XML libraries.
+
 ### Add native C and C++ XML entity setting checks (2026-12-25)
 
 The native XML entity settings scanner now parses C and C++ source for direct
