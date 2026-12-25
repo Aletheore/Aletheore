@@ -62,6 +62,14 @@ _JAVA_NOSQL_QUERY_METHODS = {
     "findandmodify", "findandremove", "findoneandupdate", "findoneandreplace", "findoneanddelete",
 }
 _JAVA_LOG_METHODS = {"trace", "debug", "info", "warn", "warning", "error", "severe", "fine", "finer", "finest", "config", "log", "logp"}
+_JAVA_SENSITIVE_VALUE = re.compile(
+    r"\b(?:authorization|password|passwd|secret|token|api[_-]?key|credential|cookie|session)\b",
+    re.IGNORECASE,
+)
+_JAVA_SENSITIVE_BODY = re.compile(
+    r"\b(?:getInputStream|getReader)\s*\(|@RequestBody\b",
+    re.IGNORECASE,
+)
 
 
 def _walk_java_scope(node):
@@ -309,6 +317,61 @@ def _java_header_log_sink(function: _Function, call, tainted: set[str]) -> str |
         not _java_header_log_sanitized(value, function.source)
         and (_java_is_source(value, function.source) or _contains_identifier(value, function.source, tainted))
     ) else None
+
+
+def _java_sensitive_request_source(node, source: bytes) -> bool:
+    text = _text(source, node)
+    return _java_is_source(node, source) and bool(
+        _JAVA_SENSITIVE_VALUE.search(text) or _JAVA_SENSITIVE_BODY.search(text)
+    )
+
+
+def _java_sensitive_names_at(
+    function: _Function, seeds: set[str], before_byte: int | None = None, fx=None,
+) -> set[str]:
+    """Track request fields with sensitive names and full request bodies."""
+    names = set(seeds)
+    for assignment in fx_steps(function, fx):
+        if before_byte is not None and assignment.start_byte >= before_byte:
+            break
+        if fx_event(assignment, names, fx):
+            continue
+        items = [assignment] if assignment.type == "assignment_expression" else [
+            item for item in _walk(assignment) if item.type == "variable_declarator"
+        ]
+        for item in items:
+            left = item.child_by_field_name("left") if item.type == "assignment_expression" else item.child_by_field_name("name")
+            right = item.child_by_field_name("right") if item.type == "assignment_expression" else item.child_by_field_name("value")
+            name = _taint_binding_name(left, function.source) if left is not None else None
+            if name is None or right is None:
+                continue
+            if fx_flows(
+                fx, right, function.source, names,
+                _java_sensitive_request_source, _contains_identifier,
+            ):
+                names.add(name)
+            else:
+                names.discard(name)
+    return names
+
+
+def _java_sensitive_log_sink(function: _Function, call, names: set[str]) -> bool:
+    if call.type != "method_invocation":
+        return False
+    receiver = _text(function.source, call.child_by_field_name("object")).casefold()
+    method = _java_call_name(call, function.source).casefold()
+    if method not in _JAVA_LOG_METHODS or not (
+        re.search(r"(?:^|\.)(?:logger|logging|log)$", receiver)
+        or receiver.endswith("java.util.logging.logger")
+    ):
+        return False
+    args = _java_arguments(call, function.source)
+    offset = 3 if method == "logp" and len(args) > 3 else 1 if method == "log" and len(args) > 1 else 0
+    return any(
+        _java_sensitive_request_source(value, function.source)
+        or _contains_identifier(value, function.source, names)
+        for value in args[offset:]
+    )
 
 
 _JAVA_ORIGIN_SOURCE = re.compile(
@@ -2805,6 +2868,10 @@ def _java_ldap_sink(function: _Function, call, tainted: set[str]) -> bool:
 def _java_models() -> dict[str, ClassModel]:
     return {
         "general": ClassModel("general", _java_tainted_names_at, _java_is_source, _contains_identifier_base, _java_is_sanitized),
+        "sensitive": ClassModel(
+            "sensitive", _java_sensitive_names_at, _java_sensitive_request_source,
+            _contains_identifier_base, lambda _node, _source: False,
+        ),
         "html": ClassModel("html", _java_html_tainted_names_at, _java_is_source, _contains_identifier_base, _java_is_html_sanitized),
         "path": ClassModel("path", _java_path_tainted_names_at, _java_is_source, _contains_identifier_base, _java_path_clean),
         "ldap": ClassModel("ldap", _java_ldap_tainted_names_at, _java_is_source, _contains_identifier_base, _java_ldap_is_sanitized),
@@ -2842,6 +2909,8 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
     route_endpoints = _route_endpoint_index(endpoints)
     for root in _route_functions(functions, endpoints):
         annotated_sources = set()
+        sensitive_parameter_names: set[str] = set()
+        sensitive_parameter_lines: list[int] = []
         params_node = root.node.child_by_field_name("parameters")
         frameworks = {
             endpoint["framework"] for endpoint in route_endpoints.get(root.path, [])
@@ -2862,14 +2931,35 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     )
                 ):
                     annotated_sources.add(_text(root.source, name))
+                if name is not None and (
+                    _JAVA_SENSITIVE_BODY.search(parameter_text)
+                    or (
+                        _JAVA_SENSITIVE_VALUE.search(parameter_text)
+                        and (
+                            request_source_text("java", parameter_text)
+                            or any(request_source_text("java", parameter_text, framework) for framework in frameworks)
+                        )
+                    )
+                ):
+                    sensitive_parameter_names.add(_text(root.source, name))
+                    sensitive_parameter_lines.append(parameter.start_point[0] + 1)
         route_params = _route_parameter_names(root, route_endpoints)
         body = root.node.child_by_field_name("body")
         sources = [node for node in _walk_java_scope(body) if node.type in {"method_invocation", "field_access", "array_access"} and _java_is_source(node, root.source)] if body is not None else []
-        seeds = annotated_sources | route_params
+        sensitive_sources = [
+            node for node in _walk_java_scope(body)
+            if node.type in {"method_invocation", "field_access", "array_access"}
+            and _java_sensitive_request_source(node, root.source)
+        ] if body is not None else []
+        seeds = annotated_sources | route_params | sensitive_parameter_names
         returned_sources = flow.returned_sources(root)
         if not sources and not seeds and not returned_sources:
             continue
         source_line = min((node.start_point[0] + 1 for node in sources), default=root.line)
+        sensitive_source_line = min(
+            [node.start_point[0] + 1 for node in sensitive_sources] + sensitive_parameter_lines,
+            default=root.line,
+        )
         flow_source_file = root.path
         if not sources and not seeds and returned_sources:
             flow_source_file = returned_sources[0].source_file or root.path
@@ -2878,13 +2968,13 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
         root_origin_names = _java_tainted_names_at(
             root, set(), None, flow.effects(root, origin_model),
         )
-        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
-            (root, frozenset(seeds), frozenset(seeds), frozenset(seeds), frozenset(root_origin_names), initial_hops)
+        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
+            (root, frozenset(seeds), frozenset(seeds), frozenset(seeds), frozenset(root_origin_names), frozenset(sensitive_parameter_names), initial_hops)
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
-            current, seed_names, html_seed_names, path_seed_names, origin_names, hops = pending.pop()
+            current, seed_names, html_seed_names, path_seed_names, origin_names, sensitive_seed_names, hops = pending.pop()
             fx = {name: flow.effects(current, model) for name, model in models.items()}
-            state = (current.key, seed_names, html_seed_names, path_seed_names, origin_names, root.path, source_line)
+            state = (current.key, seed_names, html_seed_names, path_seed_names, origin_names, sensitive_seed_names, root.path, source_line)
             if state in states_seen:
                 continue
             states_seen.add(state)
@@ -2897,6 +2987,9 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         current, sink, set(origin_names), fx["request_origin"],
                     )
                     names = _java_tainted_names_at(current, set(seed_names), sink.start_byte, fx["general"])
+                    sensitive_names = _java_sensitive_names_at(
+                        current, set(sensitive_seed_names), sink.start_byte, fx["sensitive"],
+                    )
                     html_names = _java_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"])
                     with use_fx(fx["general"]):
                         sql_flow = _java_is_sql_sink(current, sink, names)
@@ -2921,12 +3014,17 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     with use_fx(fx["html"]):
                         xss_flow = _java_is_xss_sink(current, sink, html_names)
                     header_log_flow = _java_header_log_sink(current, sink, names)
-                    if not sql_flow and not xpath_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow and not xxe_flow and not jndi_flow and not ldap_flow and not nosql_flow and not redos_flow and not header_log_flow and not cors_flow:
+                    with use_fx(fx["sensitive"]):
+                        sensitive_log_flow = _java_sensitive_log_sink(current, sink, sensitive_names)
+                    if not sql_flow and not xpath_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow and not xxe_flow and not jndi_flow and not ldap_flow and not nosql_flow and not redos_flow and not header_log_flow and not cors_flow and not sensitive_log_flow:
                         continue
                     line = sink.start_point[0] + 1
                     cors_value = _java_arguments(sink, current.source)[-1] if cors_flow else None
                     candidate_source_file = current.path if cors_flow else flow_source_file
                     candidate_source_line = cors_value.start_point[0] + 1 if cors_value is not None else source_line
+                    if sensitive_log_flow:
+                        candidate_source_file = root.path
+                        candidate_source_line = sensitive_source_line
                     # The local proof is sink-generic: it traces the value at
                     # a sink through assignments, constant branches, and safe
                     # collection reads. Apply it to every Java security sink,
@@ -2946,6 +3044,7 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         continue
                     flow_prefix = "java-graph-cross-file-" if flow_crosses_file else "java-graph-route-"
                     rule_id = (
+                        "java-graph-sensitive-data-in-logs" if sensitive_log_flow else
                         flow_prefix + "cors-origin-reflection" if cors_flow else
                         flow_prefix + "ssrf" if ssrf_flow else
                         flow_prefix + "command-injection" if command_flow else
@@ -2966,10 +3065,15 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     if identity in seen:
                         continue
                     seen.add(identity)
-                    guard = guard_annotation("java", flow, root, hops, current, sink, set(names | html_names | path_names), rule_id)
+                    guard = guard_annotation(
+                        "java", flow, root, hops, current, sink,
+                        set(names | sensitive_names | html_names | path_names), rule_id,
+                    )
                     findings.append({
                         "tool": "aletheore_graph", "rule_id": rule_id,
                         "rule_name": (
+                            "Sensitive request data may reach a Java logger through Aletheore's resolved call graph"
+                            if sensitive_log_flow else
                             "Request Origin may be reflected into Access-Control-Allow-Origin while credentials are enabled"
                             if cors_flow else
                             "Request input may reach an outbound HTTP URL through Aletheore's resolved route call graph"
@@ -2988,11 +3092,13 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                             if not header_log_flow else "Request input may reach an HTTP response header or log message through Aletheore's resolved route call graph"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-643" if xpath_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-611" if xxe_flow else "CWE-90" if jndi_flow or ldap_flow else "CWE-1333" if redos_flow else "CWE-943" if nosql_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
+                        "cwe": ["CWE-532" if sensitive_log_flow else "CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-643" if xpath_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-611" if xxe_flow else "CWE-90" if jndi_flow or ldap_flow else "CWE-1333" if redos_flow else "CWE-943" if nosql_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "column": sink.start_point[1] + 1,
                         "message": (
+                            "Sensitive request data reaches a Java logger through Aletheore's resolved call graph; redact credentials and avoid logging request bodies."
+                            if sensitive_log_flow else
                             "Request-derived Origin is reflected into Access-Control-Allow-Origin while Access-Control-Allow-Credentials is enabled; validate Origin against an explicit allowlist and return only an approved origin."
                             if cors_flow else
                             "Request-derived Java input reaches an outbound HTTP URL through Aletheore's resolved route call graph; validate the destination against an explicit allowlist."
@@ -3022,17 +3128,23 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                 if call is None:
                     continue
                 tainted = _java_tainted_names_at(current, set(seed_names), call.start_byte, fx["general"])
+                sensitive_names = _java_sensitive_names_at(
+                    current, set(sensitive_seed_names), call.start_byte, fx["sensitive"],
+                )
                 html_tainted = _java_html_tainted_names_at(current, set(html_seed_names), call.start_byte, fx["html"])
                 path_tainted = _java_path_tainted_names_at(current, set(path_seed_names), call.start_byte, fx["path"])
                 origin_tainted = _java_tainted_names_at(
                     current, set(origin_names), call.start_byte, fx["request_origin"],
                 )
                 transferred = flow.transfer(current, call, target, tainted, models["general"])
+                sensitive_transferred = flow.transfer(
+                    current, call, target, sensitive_names, models["sensitive"],
+                )
                 html_transferred = flow.transfer(current, call, target, html_tainted, models["html"])
                 path_transferred = flow.transfer(current, call, target, path_tainted, models["path"])
                 origin_transferred = flow.transfer(current, call, target, origin_tainted, origin_model)
-                if transferred or html_transferred or path_transferred or origin_transferred:
-                    pending.append((target, frozenset(transferred), frozenset(html_transferred), frozenset(path_transferred), frozenset(origin_transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
+                if transferred or html_transferred or path_transferred or origin_transferred or sensitive_transferred:
+                    pending.append((target, frozenset(transferred), frozenset(html_transferred), frozenset(path_transferred), frozenset(origin_transferred), frozenset(sensitive_transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
         if len(states_seen) >= _MAX_FLOW_STATES:
             skipped.append({"reason": f"Java graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
             break

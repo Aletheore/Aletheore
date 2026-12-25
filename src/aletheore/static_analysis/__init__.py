@@ -848,6 +848,7 @@ def annotate_route_reachable_findings(
                             "python-graph-sensitive-data-in-logs",
                             "javascript-graph-sensitive-data-in-logs",
                             "go-graph-sensitive-data-in-logs",
+                            "java-graph-sensitive-data-in-logs",
                         }
                         else "request-input-to-sql"
                     ),
