@@ -2618,7 +2618,8 @@ def test_server_instructions_tell_agents_to_search_hallbook_before_specialist_ta
 # aletheore_explain (one symbol from the code graph index) adds one more tool, 52 in all: 29,887 characters measured.
 # aletheore_explain also returns the function card (what it does): 56 characters more in its description, 29,960.
 # aletheore_decisions adds one more tool, 53 in all: 30,271 characters measured with the symbol blast radius description.
-FULL_PROFILE_DEFINITION_CHAR_BUDGET = 30_271
+# The decisions target argument is described: 30,332 measured.
+FULL_PROFILE_DEFINITION_CHAR_BUDGET = 30_332
 
 
 async def _full_profile_tools(tmp_path):
