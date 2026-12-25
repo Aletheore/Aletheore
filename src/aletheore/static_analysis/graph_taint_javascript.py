@@ -661,6 +661,37 @@ def _js_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
     return False
 
 
+def _js_xxe_sink(function: _Function, call, tainted: set[str]) -> bool:
+    """Match request XML passed to libxmljs with entity substitution enabled."""
+    method, receiver_node = _js_call_parts(call, function.source)
+    if method not in {"parseXml", "parseXmlString"} or receiver_node is None or receiver_node.type != "identifier":
+        return False
+    arguments = _js_arguments(call, function.source)
+    if len(arguments) < 2:
+        return False
+    xml_input, options = arguments[0], arguments[1]
+    if not (_js_is_source(xml_input, function.source) or _contains_identifier(xml_input, function.source, tainted)):
+        return False
+    if options.type != "object":
+        return False
+    if not re.search(r"(?:^|[,\{])\s*noent\s*:\s*true\s*(?:[,}]|$)", _text(function.source, options)):
+        return False
+    receiver = _text(function.source, receiver_node)
+    source_text = function.source.decode("utf-8", errors="replace")
+    imported = re.search(
+        rf"\b(?:import\s+(?:\*\s+as\s+|))({re.escape(receiver)})\s+from\s*['\"]libxmljs['\"]"
+        rf"|\b(?:const|let|var)\s+({re.escape(receiver)})\s*=\s*require\(\s*['\"]libxmljs['\"]\s*\)",
+        source_text,
+    )
+    if imported is None or receiver in function.parameters:
+        return False
+    return not any(
+        left is not None and left.type == "identifier" and _text(function.source, left) == receiver
+        for assignment, left, _right in _js_assignments(function)
+        if assignment.start_byte < call.start_byte
+    )
+
+
 def _js_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
     function_node = call.child_by_field_name("function")
     qualified = _text(function.source, function_node).casefold()
@@ -1177,6 +1208,7 @@ def find_javascript_graph_sql_candidates(
                         redirect_flow = cross_file and _js_open_redirect_sink(current, sink, tainted)
                         template_flow = cross_file and is_call and _js_template_sink(current, sink, tainted)
                         redos_flow = cross_file and is_call and _js_redos_sink(current, sink, tainted)
+                        xxe_flow = cross_file and is_call and _js_xxe_sink(current, sink, tainted)
                     path_tainted = _js_path_tainted_names_at(current, set(path_seeds), sink.start_byte, fx["path"])
                     with use_fx(fx["path"]):
                         path_flow = (cross_file or current.key == root.key) and is_call and _js_path_traversal_sink(
@@ -1190,7 +1222,7 @@ def find_javascript_graph_sql_candidates(
                     )
                     with use_fx(fx["structured"]):
                         nosql_flow = cross_file and is_call and _js_nosql_sink(current, sink, structured_names)
-                    if not prototype_flow and not cors_flow and not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow and not redos_flow and not nosql_flow and not header_log_flow:
+                    if not prototype_flow and not cors_flow and not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow and not redos_flow and not xxe_flow and not nosql_flow and not header_log_flow:
                         continue
                     sink_line = sink.start_point[0] + 1
                     cors_value = _js_arguments(sink, current.source)[-1] if cors_flow else None
@@ -1207,7 +1239,8 @@ def find_javascript_graph_sql_candidates(
                         if xss_flow else "javascript-graph-cross-file-open-redirect"
                         if redirect_flow else "javascript-graph-cross-file-template-injection"
                         if template_flow else "javascript-graph-cross-file-redos"
-                        if redos_flow else "javascript-graph-cross-file-nosql-injection"
+                        if redos_flow else "javascript-graph-cross-file-xxe"
+                        if xxe_flow else "javascript-graph-cross-file-nosql-injection"
                         if nosql_flow else "javascript-graph-cross-file-header-log-injection"
                         if header_log_flow else "javascript-graph-cross-file-sql-injection"
                     )
@@ -1230,12 +1263,13 @@ def find_javascript_graph_sql_candidates(
                             if xss_flow else "Request input may reach a redirect destination through a resolved cross-file call path"
                             if redirect_flow else "Request input may reach dynamic template source through a resolved cross-file call path"
                             if template_flow else "Request input may reach a regular expression with nested or overlapping quantifiers through a resolved cross-file call path"
-                            if redos_flow else "Client-controlled JSON structure may reach a document database query through a resolved cross-file call path"
+                            if redos_flow else "Request input may reach libxmljs with entity substitution enabled through a resolved cross-file call path"
+                            if xxe_flow else "Client-controlled JSON structure may reach a document database query through a resolved cross-file call path"
                             if nosql_flow else "Request input may reach a response header or logger through a resolved cross-file call path"
                             if header_log_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-1321" if prototype_flow else "CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-1333" if redos_flow else "CWE-943" if nosql_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"], "confidence": "LOW", "hint": True,
+                        "cwe": ["CWE-1321" if prototype_flow else "CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-1333" if redos_flow else "CWE-611" if xxe_flow else "CWE-943" if nosql_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"], "confidence": "LOW", "hint": True,
                         "evidence_type": "internal_graph_taint_candidate", "request_input_flow": root.key in route_root_keys,
                         "path": current.path, "line": sink_line, "column": sink.start_point[1] + 1,
                         "message": (
@@ -1247,8 +1281,9 @@ def find_javascript_graph_sql_candidates(
                             if path_flow else "Request-derived JavaScript/TypeScript input reaches an HTML response through Aletheore's resolved cross-file call graph; escape for HTML or sanitize markup with a maintained context-aware sanitizer."
                             if xss_flow else "Request-derived JavaScript/TypeScript input reaches a redirect destination through Aletheore's resolved cross-file call graph; accept only local paths or validate against an explicit origin allowlist."
                             if redirect_flow else "Request-derived JavaScript/TypeScript input reaches dynamic template source through Aletheore's resolved cross-file call graph; keep the template static and pass input as escaped context data."
-                            if template_flow else "Client-controlled JSON structure reaches a document database query through Aletheore's resolved cross-file call graph; build query operators server-side and validate scalar values."
-                            if redos_flow else "Request-derived JavaScript/TypeScript input is tested by a regex with nested or overlapping quantifiers; simplify the pattern or use a linear-time regex engine."
+                            if template_flow else "Request-derived JavaScript/TypeScript input is tested by a regex with nested or overlapping quantifiers; simplify the pattern or use a linear-time regex engine."
+                            if redos_flow else "Request-derived JavaScript/TypeScript XML reaches libxmljs with noent enabled; keep entity substitution disabled when parsing untrusted XML."
+                            if xxe_flow else "Client-controlled JSON structure reaches a document database query through Aletheore's resolved cross-file call graph; build query operators server-side and validate scalar values."
                             if nosql_flow else "Request-derived JavaScript/TypeScript input reaches a response header through Aletheore's resolved cross-file call graph; remove CR and LF before writing the header."
                             if header_log_flow == "header" else "Request-derived JavaScript/TypeScript input reaches a logger through Aletheore's resolved cross-file call graph; remove CR and LF before logging and prefer structured fields."
                             if header_log_flow else "Request-derived JavaScript/TypeScript input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters."

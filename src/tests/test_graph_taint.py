@@ -1357,6 +1357,59 @@ def _js_repo(tmp_path: Path, extension: str, route: str, helper: str) -> Path:
     return tmp_path
 
 
+@pytest.mark.parametrize("extension,language", [(".js", "javascript"), (".ts", "typescript")])
+@pytest.mark.parametrize(("option", "expected"), [("noent: true", True), ("noent: false", False), ("", False)])
+def test_javascript_graph_traces_route_xml_to_libxmljs_with_entity_substitution(
+    tmp_path, extension, language, option, expected,
+):
+    repo = _js_repo(
+        tmp_path, extension,
+        'const { parseXml } = require("./db");\n'
+        'function handler(req) { return parseXml(req.body.xml); }\n',
+        'const libxmljs = require("libxmljs");\n'
+        'function parseXml(xml) { return libxmljs.parseXmlString(xml, {' + option + '}); }\n'
+        'module.exports = { parseXml };\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, [language]),
+        [{"file": f"app{extension}", "handler": "handler", "path": "/xml", "framework": "express"}],
+    )
+
+    xxe = [item for item in findings if item["cwe"] == ["CWE-611"]]
+    assert bool(xxe) is expected
+    assert skipped == []
+    if expected:
+        assert xxe[0]["rule_id"] == "javascript-graph-cross-file-xxe"
+        evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+        endpoints = [{"file": f"app{extension}", "handler": "handler", "path": "/xml", "framework": "express"}]
+        annotate_route_reachable_findings(
+            evidence, build_module_graph(repo)[0], endpoints, repo, build_call_graph(repo, [language]),
+        )
+        path, = [item for item in evidence["dataflow_paths"] if item["rule_id"] == xxe[0]["rule_id"]]
+        assert path["category"] == "external-input-to-xxe"
+
+
+def test_javascript_graph_rejects_shadowed_libxmljs_receiver(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { parseXml } = require("./db");\n'
+        'function handler(req) { return parseXml(req.body.xml); }\n',
+        'const libxmljs = require("libxmljs");\n'
+        'function parseXml(xml) { const libxmljs = fakeParser; '
+        'return libxmljs.parseXmlString(xml, { noent: true }); }\n'
+        'module.exports = { parseXml };\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/xml", "framework": "express"}],
+    )
+
+    assert skipped == []
+    assert not any(item["cwe"] == ["CWE-611"] for item in findings)
+
+
 def test_javascript_graph_tracks_request_path_to_lodash_set_in_same_function(tmp_path):
     repo = _js_repo(
         tmp_path, ".js",

@@ -7761,6 +7761,17 @@ dataflow. PHP graph regression selection passed (**43 tests**). This bounded
 check does not resolve flag aliases, global libxml loader state, XMLReader, or
 every DOM/SimpleXML API.
 
+### Trace JavaScript and TypeScript route XML into libxmljs (2026-12-25)
+
+The shared JavaScript/TypeScript native graph follows request-derived XML
+through resolved calls into `libxmljs.parseXml` and `parseXmlString` when the
+receiver is imported from the `libxmljs` package and the options object sets
+`noent: true`. Default, `noent: false`, and a locally shadowed receiver stay
+quiet. Findings carry CWE-611 and CLI `external-input-to-xxe` dataflow.
+JavaScript/TypeScript XML flow cases passed across both parser adapters. This
+bounded check requires a direct options object and does not model aliases or
+other XML libraries.
+
 ### Add native C and C++ XML entity setting checks (2026-12-25)
 
 The native XML entity settings scanner now parses C and C++ source for direct
