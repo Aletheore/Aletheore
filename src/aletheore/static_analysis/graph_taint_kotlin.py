@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast as python_ast
 import re
 from pathlib import Path
 
@@ -19,16 +20,19 @@ from aletheore.static_analysis.graph_taint import (
     _MAX_PYTHON_FILES,
     _SQL_LITERAL,
     _contains_identifier_base,
-    _route_parameter_names,
+    _route_parameter_names, _route_endpoint_index,
     _route_functions,
     _text,
     _walk,
 )
 from aletheore.static_analysis.graph_guard_facts import attach_inferred, guard_annotation
 from aletheore.static_analysis.graph_taint_flow import (
-    Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx, constructor_suffix, pick_constructor,
+    Binding, ClassModel, Flow, LanguageAdapter, conditional_write_may_skip, fx_contains, fx_event, fx_steps,
+    make_base_of, make_path_of, use_fx, constructor_suffix, pick_constructor,
 )
-from aletheore.static_analysis.graph_taint_models import is_html_sanitizer, is_path_sanitizer, request_source_text
+from aletheore.static_analysis.graph_taint_models import (
+    is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer, request_source_text,
+)
 
 _contains_identifier = fx_contains(_contains_identifier_base)
 _KOTLIN_SQL_SINKS = {"execSQL", "rawQuery", "query", "executeQuery", "executeUpdate", "prepareStatement", "exec", "createQuery"}
@@ -140,7 +144,10 @@ def _kotlin_compound(assignment, source: bytes) -> bool:
     return source[left.end_byte:right.start_byte].decode("utf-8", errors="replace").strip() != "="
 
 
-def _kotlin_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None, fx=None) -> set[str]:
+def _kotlin_tainted_names_at(
+    function: _Function, seeds: set[str], before_byte: int | None = None, fx=None,
+    preserve_conditional: bool = False,
+) -> set[str]:
     names = set(seeds)
     for assignment in fx_steps(function, fx):
         if before_byte is not None and assignment.start_byte >= before_byte:
@@ -161,7 +168,7 @@ def _kotlin_tainted_names_at(function: _Function, seeds: set[str], before_byte: 
             continue
         if _kotlin_flows(fx, right, function.source, names):
             names.add(name)
-        else:
+        elif not (preserve_conditional and name in names and conditional_write_may_skip(assignment, function.node)):
             names.discard(name)
     return names
 
@@ -212,6 +219,128 @@ def _kotlin_is_xss_sink(function: _Function, call, tainted: set[str]) -> bool:
     return _kotlin_is_source(args[0], function.source) or _contains_identifier(args[0], function.source, tainted)
 
 
+def _kotlin_header_log_sanitized(node, source: bytes) -> bool:
+    current = node
+    controls: set[str] = set()
+    while current.type == "value_argument" and current.named_children:
+        current = current.named_children[-1]
+    while current.type == "call_expression":
+        function = current.child_by_field_name("function") or (current.named_children[0] if current.named_children else None)
+        name = _kotlin_call_name(current, source)
+        args = _kotlin_arguments(current)
+        if function is None or name.casefold() != "replace" or len(args) != 2:
+            return False
+        if not is_header_log_sanitizer("kotlin", name):
+            return False
+        try:
+            control = python_ast.literal_eval(_text(source, args[0].named_children[-1] if args[0].type == "value_argument" else args[0]))
+            replacement = python_ast.literal_eval(_text(source, args[1].named_children[-1] if args[1].type == "value_argument" else args[1]))
+        except (RecursionError, SyntaxError, ValueError):
+            return False
+        if control not in {"\r", "\n", "\\r", "\\n"} or replacement != "":
+            return False
+        controls.add(control)
+        current = function.child_by_field_name("receiver") or (function.named_children[0] if function.named_children else None)
+        if current is None:
+            return False
+    return controls in ({"\r", "\n"}, {"\\r", "\\n"})
+
+
+def _kotlin_header_log_sink(function: _Function, call, tainted: set[str]) -> str | None:
+    function_node = call.child_by_field_name("function") or (call.named_children[0] if call.named_children else None)
+    qualified = _text(function.source, function_node)
+    method = _kotlin_call_name(call, function.source).casefold()
+    receiver = qualified.rsplit(".", 1)[0].casefold() if "." in qualified else ""
+    args = _kotlin_arguments(call)
+    if method in {"trace", "debug", "info", "warn", "warning", "error", "severe", "log"} and re.search(r"(?:^|\.)(?:logger|logging|log)$", receiver):
+        values = args[1:2] if method == "log" and len(args) > 1 else args[:1]
+        kind = "log"
+    elif method in {"set", "append", "add", "header"} and (receiver.endswith(".headers") or receiver.endswith(".response.headers")) and len(args) > 1:
+        values, kind = args[-1:], "header"
+    else:
+        return None
+    return kind if any(
+        not _kotlin_header_log_sanitized(value, function.source)
+        and (_kotlin_is_source(value, function.source) or _contains_identifier(value, function.source, tainted))
+        for value in values
+    ) else None
+
+
+_KOTLIN_ORIGIN_SOURCE = re.compile(
+    r"\b(?:call\s*\.\s*request\s*\.\s*headers\s*\[\s*['\"]Origin['\"]\s*\]|request\s*\.\s*(?:getHeader\s*\(\s*['\"]Origin['\"]\s*\)|headers\s*\[\s*['\"]Origin['\"]\s*\]))",
+    re.IGNORECASE,
+)
+
+
+def _kotlin_is_origin_source(node, source: bytes) -> bool:
+    expression = node.named_children[-1] if node.type == "value_argument" and node.named_children else node
+    return bool(_KOTLIN_ORIGIN_SOURCE.search(_text(source, expression)))
+
+
+def _kotlin_cors_reflection_sink(function: _Function, call, origin_names: set[str], origin_fx=None) -> bool:
+    """Match Origin aliases and credentials on one Ktor/servlet response."""
+    if call.type != "call_expression":
+        return False
+    function_node = call.child_by_field_name("function") or (call.named_children[0] if call.named_children else None)
+    qualified = _text(function.source, function_node)
+    receiver = qualified.rsplit(".", 1)[0].replace(" ", "").casefold() if "." in qualified else ""
+    method = _kotlin_call_name(call, function.source).casefold()
+    if method not in {"header", "setheader", "addheader", "set", "append", "add"}:
+        return False
+    if not (receiver.endswith(".response") or receiver.endswith(".response.headers") or receiver.endswith(".headers")):
+        return False
+
+    def argument_text(argument) -> str:
+        expression = argument.named_children[-1] if argument.type == "value_argument" and argument.named_children else argument
+        return _text(function.source, expression)
+
+    args = _kotlin_arguments(call)
+    if len(args) < 2:
+        return False
+    try:
+        header_name = python_ast.literal_eval(argument_text(args[0]))
+    except (RecursionError, SyntaxError, ValueError):
+        return False
+    if not isinstance(header_name, str) or header_name.casefold() != "access-control-allow-origin":
+        return False
+    origin_argument = args[-1].named_children[-1] if args[-1].type == "value_argument" and args[-1].named_children else args[-1]
+    if not re.search(
+        r"\b(?:call\s*\.\s*request\s*\.\s*headers\s*\[\s*['\"]Origin['\"]\s*\]|request\s*\.\s*(?:getHeader\s*\(\s*['\"]Origin['\"]\s*\)|headers\s*\[\s*['\"]Origin['\"]\s*\]))",
+        argument_text(args[-1]),
+        re.IGNORECASE,
+    ) and not _contains_identifier_base(
+        origin_argument, function.source, origin_names,
+    ) and not (origin_fx is not None and origin_fx.flows(origin_argument, origin_names)):
+        return False
+    for other in function.calls:
+        if other == call or other.type != "call_expression":
+            continue
+        other_function = other.child_by_field_name("function") or (other.named_children[0] if other.named_children else None)
+        other_qualified = _text(function.source, other_function)
+        other_receiver = other_qualified.rsplit(".", 1)[0].replace(" ", "").casefold() if "." in other_qualified else ""
+        if other_receiver != receiver or _kotlin_call_name(other, function.source).casefold() not in {"header", "setheader", "addheader", "set", "append", "add"}:
+            continue
+        other_args = _kotlin_arguments(other)
+        if len(other_args) < 2:
+            continue
+        try:
+            other_name = python_ast.literal_eval(argument_text(other_args[0]))
+        except (RecursionError, SyntaxError, ValueError):
+            continue
+        credential_text = argument_text(other_args[-1]).strip()
+        try:
+            credential_value = python_ast.literal_eval(credential_text)
+        except (RecursionError, SyntaxError, ValueError):
+            credential_value = None
+        if (
+            isinstance(other_name, str)
+            and other_name.casefold() == "access-control-allow-credentials"
+            and (credential_text.casefold() == "true" or credential_value is True or isinstance(credential_value, str) and credential_value.casefold() == "true")
+        ):
+            return True
+    return False
+
+
 def _kotlin_path_tainted_names_at(function: _Function, seeds: set[str], before_byte: int, fx=None) -> set[str]:
     names = set(seeds)
     for assignment in fx_steps(function, fx):
@@ -231,10 +360,7 @@ def _kotlin_path_tainted_names_at(function: _Function, seeds: set[str], before_b
             if _kotlin_flows(fx, right, function.source, names):
                 names.add(name)
             continue
-        right_text = _text(function.source, right).casefold()
-        if right.type == "call_expression" and is_path_sanitizer("kotlin", _kotlin_call_name(right, function.source)):
-            names.discard(name)
-        elif any(right_text.endswith("." + sanitizer) for sanitizer in {"name"}):
+        if _kotlin_is_path_sanitizer(right, function.source):
             names.discard(name)
         elif _kotlin_flows(fx, right, function.source, names):
             names.add(name)
@@ -278,6 +404,72 @@ def _kotlin_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
     if not args or not _contains_identifier(args[0], function.source, tainted):
         return False
     return any(node.type in {"string_literal", "line_string_literal", "multiline_string_literal", "string_content"} and _SQL_LITERAL.search(_text(function.source, node)) for node in _walk(args[0]))
+
+
+def _kotlin_is_xxe_sink(function: _Function, call, tainted: set[str]) -> bool:
+    """Match request XML parsed by a typed StAX factory with entities and DTDs enabled."""
+    if _kotlin_call_name(call, function.source) not in {"createXMLStreamReader", "createXMLEventReader"}:
+        return False
+    arguments = _kotlin_arguments(call)
+    if not arguments or not (_kotlin_is_source(arguments[0], function.source) or _contains_identifier(arguments[0], function.source, tainted)):
+        return False
+    call_text = _text(function.source, call)
+    function_text = call_text.split("(", 1)[0].strip()
+    receiver, separator, _method = function_text.rpartition(".")
+    if not separator or not re.fullmatch(r"[A-Za-z_]\w*", receiver):
+        return False
+
+    source_text = function.source.decode("utf-8", errors="replace")
+    imported = re.search(
+        r"(?m)^\s*import\s+javax\.xml\.stream\.XMLInputFactory(?:\s+as\s+([A-Za-z_]\w*))?\s*$",
+        source_text,
+    )
+    factory_type = imported.group(1) if imported and imported.group(1) else "XMLInputFactory"
+    wildcard_imported = re.search(r"(?m)^\s*import\s+javax\.xml\.stream\.\*\s*$", source_text) is not None
+    latest_factory = None
+    latest_factory_offset = -1
+    for assignment in function.assignments:
+        if assignment.start_byte >= call.start_byte:
+            break
+        left = assignment.child_by_field_name("left") or assignment.child_by_field_name("name")
+        right = assignment.child_by_field_name("right") or assignment.child_by_field_name("value")
+        if assignment.type == "property_declaration":
+            declaration = next((item for item in assignment.named_children if item.type == "variable_declaration"), None)
+            left = next((item for item in declaration.named_children if item.type == "identifier"), None) if declaration is not None else None
+            right = next((item for item in assignment.named_children if item.type == "call_expression"), None)
+        if left is None or _text(function.source, left).strip() != receiver:
+            continue
+        latest_factory = _text(function.source, right).strip() if right is not None else ""
+        latest_factory_offset = assignment.start_byte
+
+    constructor = re.compile(
+        rf"(?:javax\.xml\.stream\.)?{re.escape(factory_type)}\.(?:newFactory|newInstance)\s*\("
+    )
+    if latest_factory is None or not (
+        constructor.search(latest_factory)
+        and (imported is not None or wildcard_imported or "javax.xml.stream.XMLInputFactory" in latest_factory)
+    ):
+        return False
+
+    states: dict[str, bool] = {}
+    for candidate in function.calls:
+        if candidate.start_byte <= latest_factory_offset or candidate.start_byte >= call.start_byte:
+            continue
+        if _kotlin_call_name(candidate, function.source) != "setProperty":
+            continue
+        candidate_text = _text(function.source, candidate).split("(", 1)[0].strip()
+        if candidate_text != f"{receiver}.setProperty":
+            continue
+        options = _kotlin_arguments(candidate)
+        if len(options) < 2:
+            continue
+        property_name = _text(function.source, options[0]).casefold()
+        property_value = _text(function.source, options[1]).strip().casefold()
+        if "is_supporting_external_entities" in property_name or "issupportingexternalentities" in property_name:
+            states["external"] = property_value == "true"
+        elif "support_dtd" in property_name or "supportdtd" in property_name:
+            states["dtd"] = property_value == "true"
+    return states.get("external", False) and states.get("dtd", False)
 
 
 def _kotlin_is_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
@@ -606,9 +798,27 @@ _KOTLIN_ADAPTER = LanguageAdapter(
 
 
 def _kotlin_path_clean(node, source: bytes) -> bool:
-    if node.type == "navigation_expression":
-        return _text(source, node).casefold().endswith(".name")
-    return node.type == "call_expression" and is_path_sanitizer("kotlin", _kotlin_call_name(node, source))
+    return _kotlin_is_path_sanitizer(node, source)
+
+
+def _kotlin_is_path_sanitizer(node, source: bytes) -> bool:
+    """Trust File.name only when the expression resolves to java.io.File."""
+    if node.type != "navigation_expression":
+        return False
+    expression = _text(source, node).replace(" ", "")
+    if not expression.endswith(".name"):
+        return False
+    receiver = expression[:-len(".name")]
+    if re.search(r"(?:^|\.)java\.io\.File\(.*\)$", receiver):
+        return True
+    text = source.decode("utf-8", errors="replace")
+    if not re.search(r"(?m)^\s*import\s+java\.io\.File\s*$", text):
+        return False
+    if re.search(r"\bclass\s+File\b", text):
+        return False
+    return bool(re.fullmatch(r"[A-Za-z_]\w*", receiver) and re.search(
+        rf"\b(?:val|var)\s+{re.escape(receiver)}\s*=\s*File\s*\(", text,
+    ))
 
 
 def _kotlin_models() -> dict[str, ClassModel]:
@@ -633,21 +843,41 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
     for edge in edges:
         outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
     models = _kotlin_models()
+    origin_model = ClassModel(
+        "request_origin", _kotlin_tainted_names_at, _kotlin_is_origin_source,
+        _contains_identifier_base, lambda _node, _source: False,
+    )
+    models[origin_model.name] = origin_model
     flow = Flow(_KOTLIN_ADAPTER, unique, outgoing, models)
     attach_inferred(flow, call_graph)
     findings: list[dict] = []
     seen = set()
     states_seen = set()
+    route_endpoints = _route_endpoint_index(endpoints)
     for root in _route_functions(functions, endpoints):
         body = next((child for child in root.node.children if child.type == "function_body"), None)
         sources = [node for node in _walk(body) if node.type in {"call_expression", "navigation_expression", "identifier"} and _kotlin_is_source(node, root.source)] if body is not None else []
-        route_params = _route_parameter_names(root, endpoints)
+        route_params = _route_parameter_names(root, route_endpoints)
         annotated = set()
         params = next((child for child in root.node.children if child.type == "function_value_parameters"), None)
+        frameworks = {
+            endpoint["framework"] for endpoint in route_endpoints.get(root.path, [])
+            if isinstance(endpoint, dict) and endpoint.get("file") == root.path
+            and isinstance(endpoint.get("handler"), str)
+            and endpoint["handler"].rsplit(".", 1)[-1] == root.name.rsplit(".", 1)[-1]
+            and isinstance(endpoint.get("framework"), str)
+        }
         if params is not None:
             for parameter in params.named_children:
                 ident = next((item for item in parameter.children if item.type == "identifier"), None)
-                if ident is not None and request_source_text("kotlin", _text(root.source, parameter)):
+                parameter_text = _text(root.source, parameter)
+                if ident is not None and (
+                    request_source_text("kotlin", parameter_text)
+                    or any(
+                        is_framework_handler_parameter_source("kotlin", parameter_text, framework)
+                        for framework in frameworks
+                    )
+                ):
                     annotated.add(_text(root.source, ident))
         seeds = route_params | annotated
         returned_sources = flow.returned_sources(root)
@@ -658,37 +888,56 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
         if not sources and not seeds and returned_sources:
             flow_source_file = returned_sources[0].source_file or root.path
             source_line = returned_sources[0].source_line or root.line
-        pending: list[tuple[_Function, frozenset[str], frozenset[str], tuple[dict, ...]]] = [
-            (root, frozenset(seeds), frozenset(seeds), ())
+        root_origin_names = _kotlin_tainted_names_at(
+            root, set(), None, flow.effects(root, origin_model), preserve_conditional=True,
+        )
+        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
+            (root, frozenset(seeds), frozenset(seeds), frozenset(seeds), frozenset(root_origin_names), flow.returned_source_hops(root, flow_source_file))
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
-            current, seed_names, html_seed_names, hops = pending.pop()
+            current, seed_names, html_seed_names, path_seed_names, origin_names, hops = pending.pop()
             fx = {name: flow.effects(current, model) for name, model in models.items()}
-            state = (current.key, seed_names, html_seed_names, root.path, source_line)
+            state = (current.key, seed_names, html_seed_names, path_seed_names, origin_names, root.path, source_line)
             if state in states_seen:
                 continue
             states_seen.add(state)
-            if current.path != root.path or any(hop["file"] != root.path for hop in hops):
+            cross_file = flow_source_file != root.path or current.path != root.path or any(hop["file"] != root.path for hop in hops)
+            if cross_file or current.key == root.key:
                 for sink in current.calls:
+                    cors_flow = _kotlin_cors_reflection_sink(
+                        current, sink, set(origin_names), fx["request_origin"],
+                    )
                     tainted = _kotlin_tainted_names_at(current, set(seed_names), sink.start_byte, fx["general"])
                     html_tainted = _kotlin_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"])
                     with use_fx(fx["general"]):
-                        sql_flow = _kotlin_is_sql_sink(current, sink, tainted)
-                        ssrf_flow = _kotlin_is_ssrf_sink(current, sink, tainted)
-                        command_flow = _kotlin_is_command_sink(current, sink, tainted)
-                    path_tainted = _kotlin_path_tainted_names_at(current, set(seed_names), sink.start_byte, fx["path"])
+                        sql_flow = cross_file and _kotlin_is_sql_sink(current, sink, tainted)
+                        ssrf_flow = cross_file and _kotlin_is_ssrf_sink(current, sink, tainted)
+                        command_flow = cross_file and _kotlin_is_command_sink(current, sink, tainted)
+                    path_tainted = _kotlin_path_tainted_names_at(current, set(path_seed_names), sink.start_byte, fx["path"])
                     with use_fx(fx["path"]):
-                        path_flow = _kotlin_is_path_sink(current, sink, path_tainted)
+                        path_flow = (cross_file or current.key == root.key) and _kotlin_is_path_sink(
+                            current, sink, path_tainted,
+                        )
                     with use_fx(fx["html"]):
-                        xss_flow = _kotlin_is_xss_sink(current, sink, html_tainted)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow:
+                        xss_flow = cross_file and _kotlin_is_xss_sink(current, sink, html_tainted)
+                    xxe_flow = cross_file and _kotlin_is_xxe_sink(current, sink, tainted)
+                    header_log_flow = _kotlin_header_log_sink(current, sink, tainted) if cross_file else None
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not xxe_flow and not header_log_flow and not cors_flow:
                         continue
                     line = sink.start_point[0] + 1
+                    cors_value = _kotlin_arguments(sink)[-1] if cors_flow else None
+                    if cors_value is not None and cors_value.type == "value_argument" and cors_value.named_children:
+                        cors_value = cors_value.named_children[-1]
+                    candidate_source_file = current.path if cors_flow else flow_source_file
+                    candidate_source_line = cors_value.start_point[0] + 1 if cors_value is not None else source_line
                     rule_id = (
+                        "kotlin-graph-cors-origin-reflection" if cors_flow else
                         "kotlin-graph-cross-file-ssrf" if ssrf_flow else
                         "kotlin-graph-cross-file-command-injection" if command_flow else
-                        "kotlin-graph-cross-file-path-traversal" if path_flow else
+                        ("kotlin-graph-cross-file-path-traversal" if cross_file else "kotlin-graph-route-path-traversal") if path_flow else
                         "kotlin-graph-cross-file-reflected-xss" if xss_flow else
+                        "kotlin-graph-cross-file-xxe" if xxe_flow else
+                        "kotlin-graph-cross-file-header-log-injection" if header_log_flow else
                         "kotlin-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, line, root.path, source_line, rule_id)
@@ -699,24 +948,34 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                     findings.append({
                         "tool": "aletheore_graph", "rule_id": rule_id,
                         "rule_name": (
+                            "Request Origin may be reflected into Access-Control-Allow-Origin while credentials are enabled"
+                            if cors_flow else
                             "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
                             if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
                             if command_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
                             if path_flow else "Request input may reach a browser HTML rendering sink through a resolved cross-file call path"
-                            if xss_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                            if xss_flow else "Request input may reach a StAX factory with external entities enabled through a resolved cross-file call path"
+                            if xxe_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                            if not header_log_flow else "Request input may reach an HTTP response header or log message through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-89"],
+                        "cwe": ["CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-611" if xxe_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
+                        "column": sink.start_point[1] + 1,
                         "message": (
+                            "Request-derived Origin is reflected into Access-Control-Allow-Origin while Access-Control-Allow-Credentials is enabled; validate Origin against an explicit allowlist and return only an approved origin."
+                            if cors_flow else
                             "Request-derived Kotlin input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
                             if ssrf_flow else "Request-derived Kotlin input reaches shell execution through Aletheore's resolved cross-file call graph; avoid shell interpreters or validate arguments."
                             if command_flow else "Request-derived Kotlin input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
                             if path_flow else "Request-derived Kotlin input reaches WebView.loadData or loadDataWithBaseURL through Aletheore's resolved cross-file call graph; HTML-escape or sanitize the value first."
-                            if xss_flow else "Request-derived Kotlin input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as SQL parameters."
+                            if xss_flow else "Request-derived Kotlin XML reaches a StAX factory with external entities and DTD support enabled; disable both properties before creating the XML reader."
+                            if xxe_flow else "Request-derived Kotlin input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as SQL parameters."
+                            if not header_log_flow else "Request-derived Kotlin input reaches an HTTP header or log message through Aletheore's resolved cross-file call graph; remove both carriage returns and line feeds before emitting it."
                         ),
-                        "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
+                        "flow_source": {"file": candidate_source_file, "line": candidate_source_line},
+                        "flow_hops": [] if cors_flow else list(hops),
                     })
                     findings[-1]["guard"] = guard
             for edge in outgoing.get(current.key, ()):
@@ -728,11 +987,18 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                     continue
                 tainted = _kotlin_tainted_names_at(current, set(seed_names), call.start_byte, fx["general"])
                 html_tainted = _kotlin_html_tainted_names_at(current, set(html_seed_names), call.start_byte, fx["html"])
+                path_tainted = _kotlin_path_tainted_names_at(current, set(path_seed_names), call.start_byte, fx["path"])
+                origin_tainted = _kotlin_tainted_names_at(
+                    current, set(origin_names), call.start_byte, fx["request_origin"], preserve_conditional=True,
+                )
                 transferred = flow.transfer(current, call, target, tainted, models["general"])
                 html_transferred = flow.transfer(current, call, target, html_tainted, models["html"])
-                if transferred:
-                    pending.append((target, frozenset(transferred), frozenset(html_transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
+                path_transferred = flow.transfer(current, call, target, path_tainted, models["path"])
+                origin_transferred = flow.transfer(current, call, target, origin_tainted, origin_model)
+                if transferred or html_transferred or path_transferred or origin_transferred:
+                    pending.append((target, frozenset(transferred), frozenset(html_transferred), frozenset(path_transferred), frozenset(origin_transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
         if len(states_seen) >= _MAX_FLOW_STATES:
             skipped.append({"reason": f"Kotlin graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
             break
     return findings, skipped
+

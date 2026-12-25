@@ -52,7 +52,6 @@ _LANGUAGES = {
     **{ext: ('cpp', Language(cpp.language())) for ext in ('.h', '.hpp', '.hh', '.hxx', '.cpp', '.cc', '.cxx')},
 }
 _METHODS = {'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'TRACE', 'CONNECT'}
-_MAX_BYTES = 2 * 1024 * 1024
 _SYMBOLS = {'function_definition', 'function_declaration', 'method_definition', 'method_declaration', 'method', 'function_item'}
 _JS_URL_CONSTANT = re.compile(r'''(?m)^[ \t]*(?:export\s+)?const\s+([A-Z][A-Z0-9_]*)\s*=\s*(['"])([^'"\\\r\n]+)\2\s*;?[ \t]*\r?$''')
 _JS_NAMED_IMPORT = re.compile(r'''\bimport\s*\{([^{}]+)\}\s*from\s*(['"])([^'"]+)\2''', re.S)
@@ -897,10 +896,10 @@ _MAX_RUBY_REQUIRES = 500  # require_relative lines examined per Ruby file
 
 
 def _ruby_module_name(path):
-    """The first top-level module declared in a Ruby file, read once and never past the scan's size limit."""
+    """The first top-level module declared in a Ruby file."""
     try:
         with open(path, 'rb') as handle:
-            text = handle.read(_MAX_BYTES).decode('utf-8', 'replace')
+            text = handle.read().decode('utf-8', 'replace')
     except OSError:
         return None
     return re.search(r'(?m)^\s*module\s+([A-Z]\w*)', text)
@@ -1839,7 +1838,7 @@ def _repo_url_constants_and_env(repo: Path, source_files):
     for root in go_roots:
         go_mod_path = root / 'go.mod'
         try:
-            data = read_bytes_or_none(go_mod_path) if go_mod_path.stat().st_size <= _MAX_BYTES else None
+            data = read_bytes_or_none(go_mod_path)
         except OSError:
             data = None
         if data is not None:
@@ -1853,7 +1852,7 @@ def _repo_url_constants_and_env(repo: Path, source_files):
                              or name in {'env.example', 'example.env', 'sample.env', 'defaults.env'})
         if is_example_config:
             try:
-                data = read_bytes_or_none(path) if path.stat().st_size <= _MAX_BYTES else None
+                data = read_bytes_or_none(path)
             except OSError:
                 data = None
             if data is not None:
@@ -1864,7 +1863,7 @@ def _repo_url_constants_and_env(repo: Path, source_files):
             continue
         if suffix in {'.json', '.yaml', '.yml', '.toml', '.ini', '.properties', '.conf'}:
             try:
-                data = read_bytes_or_none(path) if path.stat().st_size <= _MAX_BYTES else None
+                data = read_bytes_or_none(path)
             except OSError:
                 data = None
             if data is not None:
@@ -1875,8 +1874,6 @@ def _repo_url_constants_and_env(repo: Path, source_files):
             continue
         rel = path.relative_to(repo).as_posix()
         try:
-            if path.stat().st_size > _MAX_BYTES:
-                continue
             data = read_bytes_or_none(path)
         except OSError:
             data = None
@@ -3139,7 +3136,7 @@ def _python_cross_file_wrappers(repo_path, source_files, cross_file_constants=No
             source = read_bytes_or_none(path)
         except OSError:
             source = None
-        if source is None or len(source) > _MAX_BYTES:
+        if source is None:
             continue
         if not re.search(rb'\b(?:requests|httpx|aiohttp|urllib3|tornado\.httpclient)\b', source):
             continue
@@ -3167,7 +3164,7 @@ def _python_cross_file_wrappers(repo_path, source_files, cross_file_constants=No
                 source = read_bytes_or_none(path)
             except OSError:
                 source = None
-        if source is None or len(source) > _MAX_BYTES:
+        if source is None:
             continue
         if not any(marker.encode('utf-8') in source for marker in module_markers):
             continue
@@ -6043,7 +6040,7 @@ def _js_cross_file_wrappers(repo, source_files, external_constants):
 
     for rel, path in available.items():
         try:
-            data = read_bytes_or_none(path) if path.stat().st_size <= _MAX_BYTES else None
+            data = read_bytes_or_none(path)
         except OSError:
             data = None
         if data is None:
@@ -6094,7 +6091,7 @@ def _js_cross_file_wrappers(repo, source_files, external_constants):
     calls_by_file, suppressed_by_file, unresolved_by_file = {}, {}, {}
     for rel, path in available.items():
         try:
-            data = read_bytes_or_none(path) if path.stat().st_size <= _MAX_BYTES else None
+            data = read_bytes_or_none(path)
         except OSError:
             data = None
         if data is None:
@@ -6162,7 +6159,7 @@ def _go_cross_file_wrappers(repo, source_files, external_constants):
     for root in roots:
         manifest = root / 'go.mod'
         try:
-            data = read_bytes_or_none(manifest) if manifest.stat().st_size <= _MAX_BYTES else None
+            data = read_bytes_or_none(manifest)
         except OSError:
             data = None
         match = re.search(r'(?m)^\s*module\s+([^\s]+)', data.decode('utf-8', 'replace')) if data else None
@@ -6173,7 +6170,7 @@ def _go_cross_file_wrappers(repo, source_files, external_constants):
     suppressed_offsets = {}
     for rel, path in go_paths.items():
         try:
-            data = read_bytes_or_none(path) if path.stat().st_size <= _MAX_BYTES else None
+            data = read_bytes_or_none(path)
         except OSError:
             data = None
         if data is None:
@@ -6295,7 +6292,7 @@ def _rust_cross_file_wrappers(repo, source_files, external_constants):
     suppressed_offsets = {}
     for rel, path in rust_paths.items():
         try:
-            data = read_bytes_or_none(path) if path.stat().st_size <= _MAX_BYTES else None
+            data = read_bytes_or_none(path)
         except OSError:
             data = None
         if data is None:
@@ -6414,7 +6411,7 @@ def _jvm_cross_file_wrappers(repo, source_files, external_constants):
     suppressed_offsets = {}
     for rel, path in paths.items():
         try:
-            data = read_bytes_or_none(path) if path.stat().st_size <= _MAX_BYTES else None
+            data = read_bytes_or_none(path)
         except OSError:
             data = None
         if data is None:
@@ -6604,7 +6601,7 @@ def _ruby_cross_file_wrappers(repo, source_files, external_constants):
     definitions, owners, conflicts, sources, suppressed_offsets = {}, {}, set(), {}, {}
     for rel, path in files.items():
         try:
-            data = read_bytes_or_none(path) if path.stat().st_size <= _MAX_BYTES else None
+            data = read_bytes_or_none(path)
         except OSError:
             data = None
         if data is None:
@@ -6737,7 +6734,7 @@ def _php_cross_file_wrappers(repo, source_files, external_constants):
     sources, definitions, owners, conflicts, suppressed_offsets = {}, {}, {}, set(), {}
     for rel, path in files.items():
         try:
-            data = read_bytes_or_none(path) if path.stat().st_size <= _MAX_BYTES else None
+            data = read_bytes_or_none(path)
         except OSError:
             data = None
         if data is None:
@@ -6870,7 +6867,7 @@ def _swift_cross_file_wrappers(repo, source_files, external_constants):
     sources, definitions, owners, conflicts, suppressed_offsets = {}, {}, {}, set(), {}
     for rel, path in files.items():
         try:
-            data = read_bytes_or_none(path) if path.stat().st_size <= _MAX_BYTES else None
+            data = read_bytes_or_none(path)
         except OSError:
             data = None
         if data is None:
@@ -6990,7 +6987,7 @@ def _csharp_cross_file_wrappers(repo, source_files, external_constants):
     sources, definitions, owners, conflicts, suppressed_offsets = {}, {}, {}, set(), {}
     for rel, path in files.items():
         try:
-            data = read_bytes_or_none(path) if path.stat().st_size <= _MAX_BYTES else None
+            data = read_bytes_or_none(path)
         except OSError:
             data = None
         if data is None:
@@ -7128,7 +7125,7 @@ def _cpp_cross_file_wrappers(repo, source_files, external_constants):
     sources, definitions, owners, conflicts, suppressed_offsets = {}, {}, {}, set(), {}
     for rel, path in files.items():
         try:
-            data = read_bytes_or_none(path) if path.stat().st_size <= _MAX_BYTES else None
+            data = read_bytes_or_none(path)
         except OSError:
             data = None
         if data is None:
@@ -7309,7 +7306,7 @@ def _c_cross_file_wrappers(repo, source_files, external_constants):
     }
     for rel, path in files.items():
         try:
-            data = read_bytes_or_none(path) if path.stat().st_size <= _MAX_BYTES else None
+            data = read_bytes_or_none(path)
         except OSError:
             data = None
         if data is None:
@@ -7486,9 +7483,6 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
         rel = path.relative_to(repo_path).as_posix()
         file_call_start, file_unresolved_start = len(calls), len(unresolved)
         try:
-            if path.stat().st_size > _MAX_BYTES:
-                skipped.append({'path': rel, 'reason': 'file too large'})
-                continue
             source = read_bytes_or_none(path)
         except OSError:
             source = None

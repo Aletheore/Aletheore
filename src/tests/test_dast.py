@@ -93,6 +93,36 @@ class _HtmlProbeOpener(_FakeOpener):
         return _Response({"Content-Type": "text/html; charset=utf-8"}, f"<html><body>{value}</body></html>".encode())
 
 
+class _PolicyOpener(_FakeOpener):
+    def __init__(self, policy):
+        super().__init__()
+        self.policies = policy if isinstance(policy, list) else [policy]
+
+    def open(self, request, timeout):
+        if request.get_method() == "OPTIONS":
+            return super().open(request, timeout)
+        self.requests.append(request)
+        response = _Response(
+            {"Content-Type": "text/html; charset=utf-8"},
+            b"<html><script>ready()</script></html>",
+        )
+        for policy in self.policies:
+            response.headers.add_header("Content-Security-Policy", policy)
+        return response
+
+
+class _CookieOpener(_FakeOpener):
+    def __init__(self, cookies):
+        super().__init__(cors_origin="https://other.example")
+        self.cookies = cookies
+
+    def open(self, request, timeout):
+        response = super().open(request, timeout)
+        for cookie in self.cookies:
+            response.headers.add_header("Set-Cookie", cookie)
+        return response
+
+
 class _CrawlOpener(_FakeOpener):
     root_html = (
         '<a href="/app/same?x=1">same</a>'
@@ -137,6 +167,185 @@ def test_run_dast_checks_reflection_and_real_cors_origin_reflection(monkeypatch)
     assert result["requests_attempted"] == 4
     assert result["query_probes_planned"] == result["query_probes_attempted"] == 1
     assert result["active_check_routes_skipped"] == 0
+
+
+def test_dast_flags_unsafe_script_csp_but_accepts_nonce_policy(monkeypatch):
+    import aletheore.dast as dast
+
+    endpoint = [{"method": "GET", "path": "/page"}]
+    monkeypatch.setattr(
+        dast, "_NO_REDIRECT_OPENER",
+        _PolicyOpener("default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' *"),
+    )
+    unsafe = run_dast(endpoint, "http://example.test")
+    unsafe_findings = {finding["rule_id"]: finding for finding in unsafe["findings"]}
+    assert "weak-script-csp" in unsafe_findings
+    assert "unsafe-eval" in unsafe_findings["weak-script-csp"]["message"]
+    assert "wildcard script source" in unsafe_findings["weak-script-csp"]["evidence"]
+
+    monkeypatch.setattr(
+        dast, "_NO_REDIRECT_OPENER",
+        _PolicyOpener("default-src 'self'; script-src 'self' 'nonce-abc123'"),
+    )
+    safe = run_dast(endpoint, "http://example.test")
+    assert not any(finding["rule_id"] == "weak-script-csp" for finding in safe["findings"])
+
+    monkeypatch.setattr(
+        dast, "_NO_REDIRECT_OPENER",
+        _PolicyOpener("script-src 'unsafe-eval'; script-src-elem 'self'"),
+    )
+    eval_policy = run_dast(endpoint, "http://example.test")
+    eval_finding = next(finding for finding in eval_policy["findings"] if finding["rule_id"] == "weak-script-csp")
+    assert eval_finding["evidence"] == "unsafe-eval"
+
+    monkeypatch.setattr(
+        dast, "_NO_REDIRECT_OPENER",
+        _PolicyOpener("object-src 'none'; base-uri 'self'"),
+    )
+    missing_script_policy = run_dast(endpoint, "http://example.test")
+    missing_finding = next(
+        finding for finding in missing_script_policy["findings"]
+        if finding["rule_id"] == "weak-script-csp"
+    )
+    assert "no effective script directive" in missing_finding["evidence"]
+
+    monkeypatch.setattr(
+        dast, "_NO_REDIRECT_OPENER",
+        _PolicyOpener("script-src-elem 'self'; script-src-attr 'unsafe-inline'"),
+    )
+    inline_attribute_policy = run_dast(endpoint, "http://example.test")
+    inline_finding = next(
+        finding for finding in inline_attribute_policy["findings"]
+        if finding["rule_id"] == "weak-script-csp"
+    )
+    assert "unsafe-inline" in inline_finding["evidence"]
+
+    monkeypatch.setattr(
+        dast, "_NO_REDIRECT_OPENER",
+        _PolicyOpener("script-src 'self'; script-src-elem 'self'; script-src-attr 'unsafe-inline' 'nonce-abc123'"),
+    )
+    nonce_attribute_policy = run_dast(endpoint, "http://example.test")
+    nonce_attribute_finding = next(
+        finding for finding in nonce_attribute_policy["findings"]
+        if finding["rule_id"] == "weak-script-csp"
+    )
+    assert nonce_attribute_finding["evidence"] == "unsafe-inline"
+
+    monkeypatch.setattr(
+        dast, "_NO_REDIRECT_OPENER",
+        _PolicyOpener("script-src 'unsafe-inline' 'nonce-abc123'"),
+    )
+    nonce_fallback_policy = run_dast(endpoint, "http://example.test")
+    nonce_fallback_finding = next(
+        finding for finding in nonce_fallback_policy["findings"]
+        if finding["rule_id"] == "weak-script-csp"
+    )
+    assert nonce_fallback_finding["evidence"] == "unsafe-inline"
+
+    monkeypatch.setattr(
+        dast, "_NO_REDIRECT_OPENER",
+        _PolicyOpener(["script-src 'self'", "script-src 'unsafe-inline' *"]),
+    )
+    multiple_policies = run_dast(endpoint, "http://example.test")
+    assert not any(finding["rule_id"] == "weak-script-csp" for finding in multiple_policies["findings"])
+
+
+@pytest.mark.parametrize(
+    "policies,weak",
+    [
+        (["base-uri *"], True),
+        (["base-uri https:"], True),
+        (["base-uri 'self'"], False),
+        (["base-uri *", "base-uri 'self'"], False),
+        (["script-src 'self'; base-uri *", "default-src 'self'"], True),
+    ],
+)
+def test_dast_reports_only_effectively_broad_base_uri_csp(monkeypatch, policies, weak):
+    import aletheore.dast as dast
+
+    monkeypatch.setattr(dast, "_NO_REDIRECT_OPENER", _PolicyOpener(policies))
+    result = run_dast([{"method": "GET", "path": "/page"}], "http://example.test")
+    findings = [finding for finding in result["findings"] if finding["rule_id"] == "weak-base-uri-csp"]
+
+    assert bool(findings) is weak
+    if weak:
+        assert findings[0]["cwe"] == ["CWE-693"]
+
+
+def test_dast_checks_host_and_secure_cookie_prefix_constraints(monkeypatch):
+    import aletheore.dast as dast
+
+    valid_cookies = [
+        "__Host-session=abc; Secure; HttpOnly; SameSite=Lax; Path=/",
+        "__Secure-session=abc; Secure; HttpOnly; SameSite=None; Path=/app",
+    ]
+    monkeypatch.setattr(dast, "_NO_REDIRECT_OPENER", _CookieOpener(valid_cookies))
+    valid = run_dast([{"method": "GET", "path": "/api"}], "http://example.test")
+    assert not any(finding["rule_id"] == "cookie-flags" for finding in valid["findings"])
+
+    invalid_cookies = [
+        "__Host-bad=abc; Secure; HttpOnly; SameSite=Lax; Path=/app; Domain=example.test",
+        "__Secure-bad=abc; HttpOnly; SameSite=Strict; Path=/",
+        "session=abc; Secure; HttpOnly; SameSite=Default",
+    ]
+    monkeypatch.setattr(dast, "_NO_REDIRECT_OPENER", _CookieOpener(invalid_cookies))
+    invalid = run_dast([{"method": "GET", "path": "/api"}], "http://example.test")
+    findings = [finding for finding in invalid["findings"] if finding["rule_id"] == "cookie-flags"]
+
+    assert len(findings) == 3
+    assert any("__Host- cookies must not set Domain" in item["evidence"] for item in findings)
+    assert any("__Host- cookies require Path=/" in item["evidence"] for item in findings)
+    assert any("missing secure" in item["evidence"] for item in findings)
+    assert any("SameSite must be Lax, Strict, or None" in item["evidence"] for item in findings)
+    assert next(item for item in findings if "missing secure" in item["evidence"])["cwe"] == ["CWE-614"]
+    assert next(item for item in findings if "SameSite must" in item["evidence"])["cwe"] == ["CWE-1275"]
+    assert "cwe" not in next(item for item in findings if "must not set Domain" in item["evidence"])
+
+@pytest.mark.parametrize(
+    "policies,missing",
+    [
+        (["frame-ancestors *"], True),
+        (["frame-ancestors https:"], True),
+        (["frame-ancestors 'self'"], False),
+        (["frame-ancestors https://trusted.example"], False),
+        (["frame-ancestors *", "frame-ancestors 'none'"], False),
+        (["frame-ancestors *", "frame-ancestors http:"], True),
+    ],
+)
+def test_dast_requires_effective_restrictive_frame_ancestors(monkeypatch, policies, missing):
+    import aletheore.dast as dast
+
+    monkeypatch.setattr(dast, "_NO_REDIRECT_OPENER", _PolicyOpener(policies))
+    result = run_dast([{"method": "GET", "path": "/page"}], "http://example.test")
+
+    assert any(finding["rule_id"] == "missing-frame-protection" for finding in result["findings"]) is missing
+
+
+def test_dast_frame_protection_validates_x_frame_options_values():
+    from email.message import Message
+
+    from aletheore.dast import _has_frame_protection
+
+    headers = Message()
+    headers["X-Frame-Options"] = "ALLOWALL"
+    assert not _has_frame_protection(headers)
+    headers.replace_header("X-Frame-Options", "SAMEORIGIN")
+    assert _has_frame_protection(headers)
+
+
+def test_csp_uses_first_duplicate_directive_and_reports_missing_policy(monkeypatch):
+    import aletheore.dast as dast
+
+    assert dast._weak_script_csp(["script-src 'unsafe-inline'; script-src 'self'"]) == ["unsafe-inline"]
+    assert dast._weak_script_csp(["script-src 'self'; script-src 'unsafe-inline'"]) == []
+    assert dast._weak_script_csp([]) == ["no effective script directive"]
+
+    monkeypatch.setattr(dast, "_NO_REDIRECT_OPENER", _HtmlProbeOpener())
+    result = run_dast([{"method": "GET", "path": "/page"}], "http://example.test")
+    findings = {finding["rule_id"]: finding for finding in result["findings"]}
+
+    assert "missing-csp" in findings
+    assert findings["weak-script-csp"]["evidence"] == "no effective script directive"
 
 
 def test_dast_substitutes_route_parameters_and_keeps_original_path(monkeypatch):
@@ -614,6 +823,29 @@ def test_crawled_post_form_is_skipped_when_exact_body_map_entry_is_missing(monke
     skipped = next(entry for entry in result["results"] if entry["endpoint"].get("method") == "POST")
     assert skipped["skipped"] is True
     assert "body missing" in skipped["reason"]
+
+
+def test_lowercase_post_form_still_requires_form_encoded_body(monkeypatch):
+    import aletheore.dast as dast
+
+    opener = _FakeOpener()
+    monkeypatch.setattr(dast, "_NO_REDIRECT_OPENER", opener)
+    result = run_dast(
+        [{"method": "post", "path": "/submit", "source": "crawl", "is_form": True}],
+        "http://example.test",
+        allow_write_methods=True,
+        request_bodies={
+            "POST /submit": {
+                "body": {"name": "sample"},
+                "content_type": "application/json",
+            }
+        },
+    )
+
+    entry = result["results"][0]
+    assert entry["skipped"] is True
+    assert "application/x-www-form-urlencoded" in entry["reason"]
+    assert all(request.get_method() != "POST" for request in opener.requests)
 
 
 def test_mapped_route_cannot_escape_supplied_base_path(monkeypatch):
@@ -1143,6 +1375,51 @@ def test_opt_in_json_body_probes_report_reflection_without_saving_values(monkeyp
     assert any(item["rule_id"] == "reflected-input" for item in result["findings"])
 
 
+def test_body_probe_limit_reports_fields_left_untested(monkeypatch):
+    import aletheore.dast as dast
+
+    opener = _FakeOpener()
+    monkeypatch.setattr(dast, "_NO_REDIRECT_OPENER", opener)
+    result = run_dast(
+        [{"method": "POST", "path": "/api/items", "source": "openapi"}],
+        "http://example.test",
+        allow_write_methods=True,
+        request_bodies={
+            "POST /api/items": {
+                "body": {"next": "/home", "a": "x", "b": "y", "c": "z", "d": "w"},
+                "content_type": "application/json",
+            }
+        },
+    )
+
+    entry = result["results"][0]
+    assert entry["body_fields_tested"] == ["next", "a", "b"]
+    assert entry["body_fields_unprobed"] == 2
+    assert entry["body_probe_limit_reached"] is True
+    assert result["body_fields_unprobed"] == 2
+
+
+def test_body_probe_limit_is_not_reported_when_all_fields_are_tested(monkeypatch):
+    import aletheore.dast as dast
+
+    monkeypatch.setattr(dast, "_NO_REDIRECT_OPENER", _FakeOpener())
+    result = run_dast(
+        [{"method": "POST", "path": "/api/items", "source": "openapi"}],
+        "http://example.test",
+        allow_write_methods=True,
+        request_bodies={
+            "POST /api/items": {
+                "body": {"a": "x", "b": "y"},
+                "content_type": "application/json",
+            }
+        },
+    )
+
+    entry = result["results"][0]
+    assert entry["body_fields_unprobed"] == 0
+    assert entry["body_probe_limit_reached"] is False
+
+
 def test_post_cors_check_requires_and_confirms_matching_preflight(monkeypatch):
     import aletheore.dast as dast
 
@@ -1470,6 +1747,72 @@ def test_redirect_probe_does_not_flag_an_existing_oauth_redirect(monkeypatch):
     assert not any(item["rule_id"] == "external-open-redirect" for item in result["findings"])
 
 
+def test_body_redirect_probe_detects_reflected_external_location_without_following(monkeypatch):
+    import aletheore.dast as dast
+
+    class BodyRedirectOpener(_FakeOpener):
+        def open(self, request, timeout):
+            self.requests.append(request)
+            if request.get_method() == "OPTIONS":
+                return _Response()
+            payload = json.loads(request.data.decode())
+            target = payload.get("next", "")
+            if target.startswith("https://aletheore-redirect.invalid/"):
+                return _Response({"Location": target}, status=302)
+            return _Response()
+
+    opener = BodyRedirectOpener()
+    monkeypatch.setattr(dast, "_NO_REDIRECT_OPENER", opener)
+    result = run_dast(
+        [{"method": "POST", "path": "/login", "source": "openapi"}],
+        "http://example.test",
+        allow_write_methods=True,
+        request_bodies={
+            "POST /login": {
+                "body": {"name": "sample", "description": "sample", "count": 1, "next": "/home"},
+                "content_type": "application/json",
+            }
+        },
+    )
+
+    finding = next(item for item in result["findings"] if item["rule_id"] == "external-open-redirect")
+    assert finding["parameter"] == "next"
+    assert finding["cwe"] == ["CWE-601"]
+    assert "redirect-probe.invalid" not in json.dumps(result)
+    assert result["results"][0]["body_fields_tested"] == ["next", "name", "description"]
+    redirect_probe = next(
+        probe for probe in result["results"][0]["probes"] if probe.get("probe_kind") == "external_redirect"
+    )
+    assert redirect_probe["status_code"] == 302
+    assert len(opener.requests) == 5
+    assert all(urlsplit(request.full_url).netloc == "example.test" for request in opener.requests)
+
+
+def test_body_redirect_probe_does_not_flag_fixed_external_oauth_location(monkeypatch):
+    import aletheore.dast as dast
+
+    class FixedOAuthOpener(_FakeOpener):
+        def open(self, request, timeout):
+            self.requests.append(request)
+            if request.get_method() == "OPTIONS":
+                return _Response()
+            return _Response({"Location": "https://identity.example.test/authorize"}, status=302)
+
+    monkeypatch.setattr(dast, "_NO_REDIRECT_OPENER", FixedOAuthOpener())
+    result = run_dast(
+        [{"method": "POST", "path": "/login", "source": "openapi"}],
+        "http://example.test",
+        allow_write_methods=True,
+        request_bodies={"POST /login": {"body": {"next": "/home"}, "content_type": "application/json"}},
+    )
+
+    assert not any(item["rule_id"] == "external-open-redirect" for item in result["findings"])
+    redirect_probe = next(
+        probe for probe in result["results"][0]["probes"] if probe.get("probe_kind") == "external_redirect"
+    )
+    assert redirect_probe["status_code"] == 302
+
+
 @pytest.mark.parametrize("escape_input, expected", [(False, True), (True, False)])
 def test_html_probe_detects_parsed_markup_but_not_escaped_text(monkeypatch, escape_input, expected):
     import aletheore.dast as dast
@@ -1631,6 +1974,7 @@ def test_dast_cli_reports_route_write_and_authorization_counts(tmp_path, monkeyp
             "requests_attempted": 7, "query_probes_planned": 3, "query_probes_attempted": 2,
             "active_check_routes_skipped": 1, "response_truncations": 1,
             "write_methods_enabled": True, "write_operations_probed": 1, "write_request_count": 2,
+            "body_fields_unprobed": 2,
             "authorization_rules_checked": 1, "authorization_role_requests": 2,
         },
     )
@@ -1645,6 +1989,7 @@ def test_dast_cli_reports_route_write_and_authorization_counts(tmp_path, monkeyp
 
     assert result.exit_code == 0, result.output
     assert "Checked 2 route(s); 1 skipped; 0 observations." in result.output
+    assert "Request body probe limit left 2 field(s) untested" in result.output
     assert "Requests attempted: 7; query probes: 2/3; active checks skipped after missing-method responses: 1; response truncations: 1." in result.output
     assert "Explicit write probes: 1 operation(s), 2 request(s)." in result.output
     assert "Authorization checks: 1 rule(s), 2 role request(s)." in result.output

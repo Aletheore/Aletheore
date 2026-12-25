@@ -18,6 +18,17 @@ def make_repo(tmp_path: Path) -> Path:
     return repo
 
 
+def test_python_dependency_manifest_reads_pin_after_former_two_megabyte_limit(tmp_path):
+    from aletheore.vulnerabilities import _parse_pip_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    manifest = repo / "requirements.txt"
+    manifest.write_text("# " + ("x" * (2 * 1024 * 1024)) + "\nlate-package==1.2.3\n", encoding="utf-8")
+
+    assert ("late-package", "1.2.3", "PyPI") in _parse_pip_pins(repo)
+
+
 def _mock_response(payload: dict):
     mock = MagicMock()
     mock.read.return_value = json.dumps(payload).encode("utf-8")
@@ -484,6 +495,34 @@ def test_parse_pubspec_lock_pins_returns_nothing_for_malformed_yaml(tmp_path, co
     (tmp_path / "pubspec.lock").write_text(content, encoding="utf-8")
 
     assert _parse_pubspec_lock_pins(tmp_path) == []
+
+
+def test_yaml_dependency_lockfiles_stream_past_two_megabytes(tmp_path, monkeypatch):
+    from aletheore.vulnerabilities import _parse_podfile_lock_pins, _parse_pubspec_lock_pins
+
+    (tmp_path / "pubspec.lock").write_text(
+        "# " + ("large lockfile comment " * 100_000) + "\n"
+        "packages:\n  collection:\n    source: hosted\n    version: \"1.19.1\"\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "Podfile.lock").write_text(
+        "# " + ("large lockfile comment " * 100_000) + "\n"
+        "PODS:\n  - Alamofire (5.9.1)\nEXTERNAL SOURCES:\n"
+        "  Alamofire:\n    :git: https://github.com/Alamofire/Alamofire.git\n    :tag: 5.9.1\n",
+        encoding="utf-8",
+    )
+    assert (tmp_path / "pubspec.lock").stat().st_size > 2 * 1024 * 1024
+    assert (tmp_path / "Podfile.lock").stat().st_size > 2 * 1024 * 1024
+
+    def reject_whole_file_read(_path):
+        raise AssertionError("YAML dependency scanning must parse from a file stream")
+
+    monkeypatch.setattr(Path, "read_text", reject_whole_file_read)
+
+    assert _parse_pubspec_lock_pins(tmp_path) == [("collection", "1.19.1", "Pub")]
+    assert _parse_podfile_lock_pins(tmp_path) == [
+        ("github.com/Alamofire/Alamofire", "5.9.1", "SwiftURL")
+    ]
 
 
 def test_parse_cargo_pins_empty_when_no_cargo_lock(tmp_path):
@@ -1216,6 +1255,61 @@ def test_parse_npm_pins_prefers_package_lock_resolved_versions(tmp_path):
     )
 
     assert _parse_npm_pins(repo) == [("left-pad", "1.3.0", "npm")]
+
+
+def test_deno_lock_npm_packages_are_checked_and_jsr_gap_is_reported(tmp_path, monkeypatch):
+    import aletheore.vulnerabilities as vulnerabilities
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "deno.jsonc").write_text(
+        '{\n  // JSR is explicitly visible as partial coverage\n'
+        '  "imports": {"npm-lib": "npm:left-pad@^1", "scoped": "npm:@scope/pkg@^2", '
+        '"remote": "https://example.test/mod.ts", "assert": "jsr:@std/assert@^1"},\n}\n'
+    )
+    (repo / "deno.lock").write_text(json.dumps({
+        "version": "5",
+        "specifiers": {
+            "npm:left-pad@^1": "npm:left-pad@1.3.0",
+            "npm:@scope/pkg@^2": "npm:@scope/pkg@2.0.1",
+        },
+        "npm": {
+            "left-pad@1.3.0": {"integrity": "sha512-test"},
+            "@scope/pkg@2.0.1": {"integrity": "sha512-test"},
+        },
+        "jsr": {"@std/assert@1.0.0": {"integrity": "sha512-test"}},
+    }))
+    captured = {}
+
+    def fake_query_batch(pins, timeout):
+        captured["pins"] = pins
+        return [{"vulns": []} for _ in pins]
+
+    monkeypatch.setattr(vulnerabilities, "_query_batch", fake_query_batch)
+    result = vulnerabilities.check_vulnerabilities(repo, cache_path=tmp_path / "cache.json")
+
+    assert captured["pins"] == [("left-pad", "1.3.0", "npm"), ("@scope/pkg", "2.0.1", "npm")]
+    assert result["checked"] is True
+    assert result["partial_advisory_coverage"] is True
+    assert "JSR and direct HTTP(S) imports" in result["note"]
+
+
+def test_deno_lock_transitive_jsr_and_remote_entries_mark_advisory_coverage_partial(tmp_path):
+    from aletheore.vulnerabilities import collect_pins
+
+    (tmp_path / "deno.json").write_text('{"imports":{"npm-lib":"npm:left-pad@^1"}}')
+    (tmp_path / "deno.lock").write_text(json.dumps({
+        "version": "5",
+        "npm": {"left-pad@1.3.0": {"integrity": "sha512-test"}},
+        "jsr": {"@scope/transitive@1.0.0": {"integrity": "sha512-test"}},
+        "remote": {"https://example.test/transitive.ts": {"integrity": "sha256-test"}},
+    }))
+
+    pins, _, info = collect_pins(tmp_path)
+
+    assert pins == [("left-pad", "1.3.0", "npm")]
+    assert info["partial_advisory_coverage"] is True
+    assert "JSR and direct HTTP(S) imports" in info["partial_advisory_reasons"][0]
 
 
 def test_parse_cargo_pins_falls_back_to_cargo_toml_when_no_lockfile(tmp_path):

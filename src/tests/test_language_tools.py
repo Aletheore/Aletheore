@@ -73,19 +73,17 @@ def test_language_tool_scan_reports_repository_inventory_limits(tmp_path):
     assert any("inventory limit of 500 source files reached" in item for item in result["tools_skipped"])
 
 
-def test_source_inventory_reports_byte_budget_skips_and_keeps_later_small_files(tmp_path):
-    oversized = tmp_path / "a_over_budget.py"
-    oversized.write_bytes(b"x" * (scanner._MAX_TOTAL_SOURCE_BYTES + 1))
+def test_source_inventory_does_not_cap_aggregate_source_bytes(tmp_path):
+    large = tmp_path / "a_large.py"
+    large.write_bytes(b"x" * (8 * 1024 * 1024 + 1))
     small = tmp_path / "z_small.py"
     small.write_text("x = 1\n", encoding="utf-8")
 
     inventory, skipped = scanner._source_inventory(tmp_path)
 
+    assert large in inventory["python"]
     assert small in inventory["python"]
-    assert oversized not in inventory["python"]
-    assert any(
-        f"byte budget of {scanner._MAX_TOTAL_SOURCE_BYTES} exceeded" in item for item in skipped
-    )
+    assert not any("byte budget" in item for item in skipped)
 
 
 def test_language_tool_scan_reports_source_symlinks_as_skipped(tmp_path):

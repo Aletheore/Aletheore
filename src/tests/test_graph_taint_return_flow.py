@@ -21,6 +21,7 @@ from aletheore.static_analysis.graph_taint_ruby import find_ruby_graph_sql_candi
 from aletheore.static_analysis.graph_taint_rust import find_rust_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_swift import find_swift_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_c_cpp import find_c_cpp_memory_candidates
+from aletheore.static_analysis.graph_taint import _SQL_LITERAL
 
 
 def _write(root: Path, files: dict[str, str]) -> Path:
@@ -44,7 +45,22 @@ SQL = "python-graph-cross-file-sql-injection"
 XSS = "python-graph-cross-file-reflected-xss"
 PATH = "python-graph-cross-file-path-traversal"
 
-DB = 'def run_query(value):\n    cursor.execute("SELECT * FROM items WHERE id=" + value)\n'
+DB = 'def run_query(value):\n    cursor.execute("WITH matching AS (SELECT id FROM items WHERE id=" + value + ") SELECT * FROM matching")\n'
+
+
+def test_shared_sql_shape_detector_covers_common_statement_families_without_plain_text_matches():
+    for statement in (
+        "WITH matching AS (SELECT id FROM items WHERE id = ",
+        "WITH RECURSIVE matching(id) AS (SELECT id FROM items WHERE id = ",
+        "MERGE INTO accounts USING updates ON accounts.id = ",
+        "TRUNCATE TABLE accounts",
+        "EXEC dbo.lookup_account ",
+        "PRAGMA foreign_keys = ",
+    ):
+        assert _SQL_LITERAL.search(statement), statement
+
+    for text in ("with open arms", "merge these results", "truncate this message"):
+        assert not _SQL_LITERAL.search(text), text
 
 
 # -- return value flow ---------------------------------------------------------
@@ -254,7 +270,7 @@ def test_python_unresolved_dynamic_call_keeps_the_conservative_argument_rule(tmp
 JS_SQL = "javascript-graph-cross-file-sql-injection"
 JS_XSS = "javascript-graph-cross-file-reflected-xss"
 JS_DB = (
-    'function runQuery(value) { db.query("SELECT * FROM items WHERE id=" + value); }\n'
+    'function runQuery(value) { db.query("WITH matching AS (SELECT id FROM items WHERE id=" + value + ") SELECT * FROM matching"); }\n'
     'module.exports = { runQuery };\n'
 )
 
@@ -385,7 +401,7 @@ JAVA_REQ = "javax.servlet.http.HttpServletRequest request"
 JAVA_RESP = "javax.servlet.http.HttpServletResponse response"
 JAVA_DB = (
     'class Db { static void run(String value) throws Exception { '
-    'java.sql.Statement st = null; st.executeQuery("SELECT * FROM items WHERE id=" + value); } '
+    'java.sql.Statement st = null; st.executeQuery("WITH matching AS (SELECT id FROM items WHERE id=" + value + ") SELECT * FROM matching"); } '
     'static void show(String value, ' + JAVA_RESP + ') throws Exception { response.getWriter().write("<p>" + value + "</p>"); } }\n'
 )
 
@@ -487,7 +503,7 @@ KT_SQL = "kotlin-graph-cross-file-sql-injection"
 KT_XSS = "kotlin-graph-cross-file-reflected-xss"
 KT_DB = (
     'object Db {\n'
-    '  fun run(value: String) { database.execSQL("SELECT * FROM items WHERE id=" + value) }\n'
+    '  fun run(value: String) { database.execSQL("WITH matching AS (SELECT id FROM items WHERE id=" + value + ") SELECT * FROM matching") }\n'
     '  fun render(value: String) { webView.loadData(value, "text/html", "UTF-8") }\n'
     '}\n'
 )
@@ -579,7 +595,7 @@ def test_kotlin_compound_assignment_keeps_taint(tmp_path):
 CS_SQL = "csharp-graph-cross-file-sql-injection"
 CS_DB = (
     'class Db { public static void Run(string value) { '
-    'context.Database.ExecuteSqlRaw("SELECT * FROM Items WHERE Id = " + value); } '
+    'context.Database.ExecuteSqlRaw("WITH matching AS (SELECT Id FROM Items WHERE Id = " + value + ") SELECT * FROM matching"); } '
     'public static object Render(string value) { return Html.Raw("<p>" + value + "</p>"); } }\n'
 )
 
@@ -683,7 +699,7 @@ def _go(tmp_path: Path, body: str, util: str, params: str = "itemID string") -> 
         "api.go": 'package app\n\nimport ("net/http"; "example.test/app/db"; "example.test/app/util")\n'
                   f"var _ = http.StatusOK\nvar _ = util.Pick\nfunc Handler({params}) {{\n{body}\n}}\n",
         "util/util.go": "package util\n\n" + util,
-        "db/db.go": 'package db\n\nfunc Run(value string) { conn.Query("SELECT * FROM items WHERE id=" + value) }\n',
+        "db/db.go": 'package db\n\nfunc Run(value string) { conn.Query("WITH matching AS (SELECT id FROM items WHERE id=" + value + ") SELECT * FROM matching") }\n',
     })
     findings, skipped = find_go_graph_sql_candidates(
         repo, build_call_graph(repo, ["go"]),
@@ -776,7 +792,7 @@ def test_go_method_receiver_state_is_not_summarized_away(tmp_path):
 PHP_SQL = "php-graph-cross-file-sql-injection"
 PHP_DB = (
     "<?php\nclass Db {\n"
-    '  public static function run($value) { $pdo->query("SELECT * FROM items WHERE id=" . $value); }\n'
+    '  public static function run($value) { $pdo->query("WITH matching AS (SELECT id FROM items WHERE id=" . $value . ") SELECT * FROM matching"); }\n'
     "}\n"
 )
 
@@ -871,7 +887,7 @@ def test_php_this_property_store_alias(tmp_path):
 RB_SQL = "ruby-graph-cross-file-sql-injection"
 RB_DB = (
     "class Db\n  def self.run(value)\n"
-    '    conn.execute("SELECT * FROM items WHERE id=" + value)\n  end\nend\n'
+    '    conn.execute("WITH matching AS (SELECT id FROM items WHERE id=" + value + ") SELECT * FROM matching")\n  end\nend\n'
 )
 
 
@@ -958,8 +974,8 @@ def test_ruby_operator_assignment_keeps_taint(tmp_path):
 
 RS_SQL = "rust-graph-cross-file-sql-injection"
 RS_DB = (
-    "pub fn run(value: String) { sqlx::query(&format!(\"SELECT * FROM items WHERE id={}\", value)); }\n"
-    "pub fn run_str(value: &str) { conn.execute(\"SELECT * FROM items WHERE id=\".to_owned() + value); }\n"
+    "pub fn run(value: String) { sqlx::query(&format!(\"WITH matching AS (SELECT id FROM items WHERE id={}) SELECT * FROM matching\", value)); }\n"
+    "pub fn run_str(value: &str) { conn.execute(\"WITH matching AS (SELECT id FROM items WHERE id=\".to_owned() + value + \") SELECT * FROM matching\"); }\n"
 )
 
 
@@ -1055,7 +1071,7 @@ def test_rust_write_macro_into_a_buffer_alias(tmp_path):
 # =============================== Swift =========================================
 
 SW_SQL = "swift-graph-cross-file-sql-injection"
-SW_DB = 'class Db { static func run(value: String) { db.execute("SELECT * FROM items WHERE id=" + value) } }\n'
+SW_DB = 'class Db { static func run(value: String) { db.execute("WITH matching AS (SELECT id FROM items WHERE id=" + value + ") SELECT * FROM matching") } }\n'
 
 
 def _swift(tmp_path: Path, body: str, util: str, params: str = "itemId: String") -> set[str]:

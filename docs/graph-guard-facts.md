@@ -6,7 +6,7 @@
 
 - **Which value was checked.** State maps access paths (`x`, `this.q`) to value ids. `y = x` shares the id (an alias); any other write mints a new id, so an overwrite voids earlier checks.
 - **Whether the check dominates the sink.** Early exits, `if`/`else`, loops, `switch`/`match`, `try`/`catch`, `&&`/`||`/`!` are interpreted. A check holds only if it holds on every path that reaches the sink.
-- **Across calls.** The check is followed down the reported call path: a validation in the caller is carried to the callee's parameter (and dropped if the value was rewritten before the call).
+- **Across calls.** The check is followed down the reported call path: a validation in the caller is carried to the callee's parameter (and dropped if the value was rewritten before the call). Only a binding that `graph_dataflow_edges` proves exact carries a check: a spread, keyword splat, variadic element or arity mismatch carries none. Each hop's bindings are listed in `guard.hop_bindings` (see [graph-dataflow-edges.md](graph-dataflow-edges.md)).
 - **Strength.** Numeric, charset, allowlist (inline literal containers or narrowly recognised immutable literal declarations), path-containment and anchored-regex checks are `strong` for the sink classes they protect (`PROTECTS`); everything else is `weak`. A name such as `ALLOWED` is not evidence by itself, and computed container members do not prove an allowlist.
 
 ## Result

@@ -1,6 +1,9 @@
 import pytest
 
 from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION
+from aletheore.static_analysis import parser_cap_hint_scanner
+from aletheore.static_analysis.duplicate_code_scanner import find_duplicate_code_blocks
+from aletheore.static_analysis.lock_order_scanner import find_lock_order_inversions
 from aletheore.static_analysis.parser_cap_hint_scanner import find_sibling_parser_cap_gaps
 
 
@@ -64,3 +67,67 @@ def test_fully_capped_siblings_are_clean(tmp_path):
     )
 
     assert find_sibling_parser_cap_gaps(tmp_path)["findings"] == []
+
+
+def test_parser_cap_scan_includes_source_beyond_previous_two_megabyte_limit(tmp_path):
+    source = tmp_path / "parser.py"
+    source.write_text(
+        "def parse_json(data, depth=0):\n    if depth >= MAX_DEPTH: return None\n"
+        + "# " + ("large parser source padding " * 100_000) + "\n"
+        + "def parse_yaml(data):\n    return yaml.safe_load(data)\n",
+        encoding="utf-8",
+    )
+    assert source.stat().st_size > 2 * 1024 * 1024
+
+    result = find_sibling_parser_cap_gaps(tmp_path)
+
+    assert len(result["findings"]) == 1
+    assert "parse_yaml" in result["findings"][0]["message"].lower()
+    assert result["tools_skipped"] == []
+
+
+def test_scanners_keep_typescript_and_tsx_grammars_separate(tmp_path):
+    (tmp_path / "a.ts").write_text('export const label: string = "site";\n', encoding="utf-8")
+    (tmp_path / "b.tsx").write_text(
+        'export function Panel() { return <div>ok</div>; }\n', encoding="utf-8",
+    )
+
+    results = (
+        find_duplicate_code_blocks(tmp_path),
+        find_lock_order_inversions(tmp_path),
+        find_sibling_parser_cap_gaps(tmp_path),
+    )
+
+    for result in results:
+        assert not any("b.tsx" in item for item in result["tools_skipped"]), result
+
+
+def test_parser_cap_cache_reuses_unchanged_file_and_invalidates_changed_content(tmp_path, monkeypatch):
+    (tmp_path / ".aletheore").mkdir()
+    source = tmp_path / "parser.py"
+    source.write_text(_CAP_GAP_SAMPLES[".py"], encoding="utf-8")
+    original = parser_cap_hint_scanner._analyze_file
+    analyzed = []
+
+    def counting_analyze(path, relative):
+        analyzed.append(relative)
+        return original(path, relative)
+
+    monkeypatch.setattr(parser_cap_hint_scanner, "_analyze_file", counting_analyze)
+    first = find_sibling_parser_cap_gaps(tmp_path)
+    assert len(first["findings"]) == 1
+    assert analyzed == ["parser.py"]
+
+    analyzed.clear()
+    second = find_sibling_parser_cap_gaps(tmp_path)
+    assert len(second["findings"]) == 1
+    assert analyzed == []
+
+    source.write_text(
+        "def parse_json(data, depth=0):\n    if depth >= MAX_DEPTH: return None\n"
+        "def parse_yaml(data, depth=0):\n    if depth >= MAX_DEPTH: return None\n",
+        encoding="utf-8",
+    )
+    third = find_sibling_parser_cap_gaps(tmp_path)
+    assert third["findings"] == []
+    assert analyzed == ["parser.py"]

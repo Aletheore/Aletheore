@@ -12,4 +12,25 @@ rules:
     message: >
       Re-enabling external entity loading permits XML entity attacks. Keep
       entity loading disabled and use a hardened XML parser.
-    pattern: libxml_disable_entity_loader(false)
+    pattern-either:
+      - pattern: libxml_disable_entity_loader(false)
+      - patterns:
+          - pattern: simplexml_load_string(..., $CLASS, $OPTIONS, ...)
+          - metavariable-regex:
+              metavariable: $OPTIONS
+              regex: '(?s)\bLIBXML_(?:NOENT|DTDLOAD)\b'
+      - patterns:
+          - pattern: simplexml_load_file(..., $CLASS, $OPTIONS, ...)
+          - metavariable-regex:
+              metavariable: $OPTIONS
+              regex: '(?s)\bLIBXML_(?:NOENT|DTDLOAD)\b'
+      - patterns:
+          - pattern: $DOCUMENT->loadXML(..., $OPTIONS)
+          - metavariable-regex:
+              metavariable: $OPTIONS
+              regex: '(?s)\bLIBXML_(?:NOENT|DTDLOAD)\b'
+      - patterns:
+          - pattern: $DOCUMENT->load(..., $OPTIONS)
+          - metavariable-regex:
+              metavariable: $OPTIONS
+              regex: '(?s)\bLIBXML_(?:NOENT|DTDLOAD)\b'

@@ -3,17 +3,17 @@
 from __future__ import annotations
 
 import hashlib
+import os
 from collections import defaultdict
+from contextlib import contextmanager
 from pathlib import Path
 
 from tree_sitter import Parser
 
-from aletheore.safe_io import read_bytes_or_none
+from aletheore.safe_io import mapped_or_read
 from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION, _iter_source_files
 
 _MAX_FILES = 10_000
-_MAX_FILE_BYTES = 2 * 1024 * 1024
-_MAX_TOTAL_BYTES = 64 * 1024 * 1024
 _MAX_FINDINGS = 200
 _MAX_CANDIDATE_BLOCKS = 250_000
 _MIN_BODY_LINES = 5
@@ -24,6 +24,25 @@ _FUNCTION_NODES = {
 }
 _COMMENT_NODES = {"comment", "line_comment", "block_comment"}
 _BODY_NODES = {"function_body", "block_body", "body_statement", "compound_statement", "statement_block", "block"}
+_PARSE_CHUNK_BYTES = 64 * 1024
+
+
+@contextmanager
+def _mapped_source(path: Path):
+    """Keep large source files mapped instead of copying them into a bytes object."""
+    with path.open("rb") as stream:
+        if os.fstat(stream.fileno()).st_size == 0:
+            yield b""
+            return
+        with mapped_or_read(stream) as source:
+            yield source
+
+
+def _parse(parser: Parser, source):
+    """Let tree-sitter request source chunks without materializing the whole file."""
+    return parser.parse(
+        lambda byte_offset, _point: source[byte_offset:byte_offset + _PARSE_CHUNK_BYTES]
+    )
 
 
 def _body_tokens(node, source: bytes) -> tuple[str, ...]:
@@ -64,9 +83,9 @@ def find_duplicate_code_blocks(repo_path: Path) -> dict:
     repo = Path(repo_path).resolve()
     skipped: list[str] = []
     checked_languages: set[str] = set()
-    parser_by_language: dict[str, Parser] = {}
+    parser_by_extension: dict[str, Parser] = {}
     bodies: dict[str, list[tuple[str, int, int]]] = defaultdict(list)
-    total_files = total_bytes = 0
+    total_files = 0
     total_candidates = 0
 
     for path in _iter_source_files(repo):
@@ -76,58 +95,52 @@ def find_duplicate_code_blocks(repo_path: Path) -> dict:
         if total_files >= _MAX_FILES:
             skipped.append(f"duplicate-code review reached its {_MAX_FILES}-file cap")
             break
-        try:
-            size = path.stat().st_size
-        except OSError:
-            skipped.append(f"{path.relative_to(repo).as_posix()}: could not stat source")
-            continue
-        if size > _MAX_FILE_BYTES:
-            skipped.append(f"{path.relative_to(repo).as_posix()}: exceeds the {_MAX_FILE_BYTES}-byte source limit")
-            continue
-        if total_bytes + size > _MAX_TOTAL_BYTES:
-            skipped.append(f"duplicate-code review reached its {_MAX_TOTAL_BYTES}-byte source cap")
-            break
-        source = read_bytes_or_none(path, max_bytes=_MAX_FILE_BYTES)
-        if source is None:
-            skipped.append(f"{path.relative_to(repo).as_posix()}: source could not be read")
-            continue
         total_files += 1
-        total_bytes += size
         language, grammar = language_info
         checked_languages.add(language)
-        parser = parser_by_language.get(language)
+        extension = path.suffix.lower()
+        parser = parser_by_extension.get(extension)
         if parser is None:
-            parser = parser_by_language[language] = Parser(grammar)
-        tree = parser.parse(source)
-        if tree.root_node.has_error:
-            skipped.append(f"{path.relative_to(repo).as_posix()}: syntax errors prevent duplicate-block analysis")
-            continue
-        stack = [tree.root_node]
-        while stack:
-            node = stack.pop()
-            body = None
-            if node.type in _FUNCTION_NODES:
-                body = node.child_by_field_name("body")
-                if body is None:
-                    body = next((child for child in node.named_children if child.type in _BODY_NODES), None)
-                if body is not None and body.type in _BODY_NODES:
-                    body = None  # The body node is visited directly below.
-            elif node.type in _BODY_NODES:
-                body = node
-            if body is not None:
-                for tokens, start_row, end_row in _block_candidates(body, source):
-                    total_candidates += 1
+            parser = parser_by_extension[extension] = Parser(grammar)
+        relative = path.relative_to(repo).as_posix()
+        file_bodies: list[tuple[str, str, int, int]] = []
+        try:
+            with _mapped_source(path) as source:
+                tree = _parse(parser, source)
+                if tree.root_node.has_error:
+                    skipped.append(f"{relative}: syntax errors prevent duplicate-block analysis")
+                    continue
+                stack = [tree.root_node]
+                while stack:
+                    node = stack.pop()
+                    body = None
+                    if node.type in _FUNCTION_NODES:
+                        body = node.child_by_field_name("body")
+                        if body is None:
+                            body = next((child for child in node.named_children if child.type in _BODY_NODES), None)
+                        if body is not None and body.type in _BODY_NODES:
+                            body = None  # The body node is visited directly below.
+                    elif node.type in _BODY_NODES:
+                        body = node
+                    if body is not None:
+                        for tokens, start_row, end_row in _block_candidates(body, source):
+                            total_candidates += 1
+                            if total_candidates > _MAX_CANDIDATE_BLOCKS:
+                                skipped.append(f"duplicate-code block inventory reached its {_MAX_CANDIDATE_BLOCKS}-block cap")
+                                break
+                            if len(tokens) >= _MIN_BODY_TOKENS and end_row - start_row + 1 >= _MIN_BODY_LINES:
+                                fingerprint = hashlib.sha256("\x1f".join(tokens).encode("utf-8")).hexdigest()
+                                file_bodies.append((fingerprint, relative, start_row + 1, end_row + 1))
                     if total_candidates > _MAX_CANDIDATE_BLOCKS:
-                        skipped.append(f"duplicate-code block inventory reached its {_MAX_CANDIDATE_BLOCKS}-block cap")
                         break
-                    if len(tokens) >= _MIN_BODY_TOKENS and end_row - start_row + 1 >= _MIN_BODY_LINES:
-                        fingerprint = hashlib.sha256("\x1f".join(tokens).encode("utf-8")).hexdigest()
-                        bodies[fingerprint].append((path.relative_to(repo).as_posix(), start_row + 1, end_row + 1))
-            if total_candidates > _MAX_CANDIDATE_BLOCKS:
-                break
-            stack.extend(reversed(node.named_children))
-        if total_candidates > _MAX_CANDIDATE_BLOCKS:
-            break
+                    stack.extend(reversed(node.named_children))
+                if total_candidates > _MAX_CANDIDATE_BLOCKS:
+                    break
+            for fingerprint, file_path, start_line, end_line in file_bodies:
+                bodies[fingerprint].append((file_path, start_line, end_line))
+        except (OSError, ValueError):
+            skipped.append(f"{relative}: source changed or could not be read during duplicate-block analysis")
+            continue
 
     findings: list[dict] = []
     matched_pairs: dict[tuple[str, str], tuple[int, int]] = {}

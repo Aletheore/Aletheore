@@ -963,6 +963,12 @@
             },
             "truncated": {
               "type": "boolean"
+            },
+            "tools_skipped": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           },
           "required": [
@@ -1333,6 +1339,9 @@
                   "type"
                 ]
               }
+            },
+            "guarded_flows": {
+              "type": "array"
             },
             "dataflow_paths": {
               "type": "array"

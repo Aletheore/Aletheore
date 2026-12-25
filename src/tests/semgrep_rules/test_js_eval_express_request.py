@@ -12,6 +12,11 @@ import subprocess
 import tempfile
 import unittest
 
+try:
+    from .rule_test_utils import materialize_rule
+except ImportError:
+    from rule_test_utils import materialize_rule
+
 
 RULE_ID = "js-eval-express-request"
 SRC = Path(__file__).resolve().parents[2]
@@ -28,6 +33,7 @@ class JsEvalExpressRequestRuleTests(unittest.TestCase):
         cls.addClassCleanup(cls.temp.cleanup)
         root = Path(cls.temp.name)
         cls.scan_root = root
+        config = materialize_rule(RULE, root)
         cls.repo = root / "repo"
         for rel in COPIES + ["test/run.js", "tests/run.js"]:
             target = cls.repo / rel
@@ -48,7 +54,7 @@ class JsEvalExpressRequestRuleTests(unittest.TestCase):
             env["SSL_CERT_FILE"] = certifi.where()
         binary = str(Path(shutil.which("semgrep")).absolute())
         result = subprocess.run(
-            [binary, "scan", "--config", str(RULE), "--metrics=off",
+            [binary, "scan", "--config", str(config), "--metrics=off",
              "--disable-version-check", "--strict", "--json", str(cls.repo)],
             cwd=root, env=env, capture_output=True, text=True, timeout=90,
         )

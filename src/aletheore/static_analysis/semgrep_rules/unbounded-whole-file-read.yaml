@@ -77,4 +77,4 @@ rules:
         - "**/*.mts"
         - "**/*.cts"
     pattern-regex: >-
-      (?i)(?:\b(?:fs\.)?readFile(?:Sync)?\s*\(|\bPath\s*\([^\r\n)]*\)\.(?:read_text|read_bytes)\s*\()
+      (?i)(?:\b(?:fs\.(?:promises\.)?)?readFile(?:Sync)?\s*\(|\bPath\s*\([^\r\n)]*\)\.(?:read_text|read_bytes)\s*\()

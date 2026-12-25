@@ -631,3 +631,174 @@ case-level score JSON SHA-256 is
 `e618782963d0f964007a9f478d328548ff75a712182893715961bfe81fc2283e`. This is
 still a retuning of the same inspected planted corpus, not held-out precision
 evidence or rule-promotion proof.
+
+## Java XSS graph and collection-model replay — PR head `4b0815509` (2026-12-23)
+
+The replay uses the same pinned BenchmarkJava checkout
+`86d670ff5ef683a73ba81926c7ba69412e77d364` and Benchmark 1.2 labels
+(SHA-256 `1809f6a690c6cf7dd6685df6ebe2eef8fe3ca93d19a7ca0ce45987ca4f5d78e1`).
+The Semgrep XSS payload contains 844 results with zero scan errors. Aletheore's
+Java call-graph pass produced 31 sink-deduplicated candidates before removing
+hits already present in Semgrep. The production Java constant-branch filter
+then applied the proven map/list and local-alias proofs. No BenchmarkJava code
+was built or executed.
+
+| CWE-79 case-level outcome | Combined Semgrep and graph |
+| --- | ---: |
+| True positives | 246 |
+| False positives | 9 |
+| False negatives | 0 |
+| True negatives | 200 |
+| Precision | 96.47% |
+| Recall | 100.0% |
+| Specificity | 95.69% |
+| F1 | 98.20% |
+
+The input Semgrep JSON SHA-256 is
+`d2ae262c16038b14f73a9db7debed1d3e069db011d08e775344b55330ca1ed52`; the
+combined and filtered JSON SHA-256 is
+`e0f01dce00219cea3ac3891ba1268fb1d9290926ee1b5f8b1f821640b54f0fe7`. The
+result is case-level development evidence from this planted corpus. It is not
+held-out repository precision evidence or a rule-promotion result.
+
+## Java path-traversal constant-branch proof — PR head `da22e236b` (2026-12-24)
+
+The Java constant-branch proof now also checks the arguments of filesystem
+constructors and APIs (`File`, `FileInputStream`, `FileOutputStream`,
+`FileReader`, `FileWriter`, `RandomAccessFile`, and the relevant `Files`
+methods). The Semgrep and native graph path-traversal candidates are removed
+only when their local request-derived value is proven to come exclusively from
+a statically dead branch. Unknown conditions, parse errors, later writes, and
+live request input keep the candidate.
+
+Reapplying this filter to the saved combined Semgrep and native graph scan
+removed 51 safe-case findings: 44 `path-traversal-java-hint` results and 7
+`java-graph-route-path-traversal` results. All 51 vulnerable cases remained
+detected. The CWE-22 case-level result changed as follows:
+
+| Case-level outcome | Before path proof | After path proof |
+| --- | ---: | ---: |
+| True positives | 51 | 51 |
+| False positives | 53 | 2 |
+| False negatives | 82 | 82 |
+| True negatives | 82 | 133 |
+| Precision | 49.0% | 96.2% |
+| Recall | 38.3% | 38.3% |
+| Specificity | 60.7% | 98.5% |
+
+This is a deterministic filter replay on the same planted OWASP corpus, not a
+fresh full-catalog scan or held-out repository measurement. The remaining two
+safe-case alerts and 82 misses show that Java path-traversal source, sink, and
+containment coverage still needs work. The replay does not satisfy the
+public-repository 50-hit precision gate and is not promotion evidence.
+
+Input scan JSON SHA-256:
+`6bde0b60c1d8e814facd0c9804dbb4e6fbcc721f20b52fa01c8a4a97373af597`.
+Filtered JSON SHA-256:
+`8b5f71d448a7474b9340de7fe855f60dc9184cfb48e8680147c9a14c3a736e12`.
+Score JSON SHA-256:
+`4266c35ea45808e7ebeaf973bb710e46a67f0db7d3ae1d764e4056fe48746987`.
+
+## CWE-89 Java rule and native graph replay — PR head `042b6582d` (2026-12-24)
+
+This replay targets only the 504 labeled CWE-89 Java cases from the pinned
+BenchmarkJava checkout `86d670ff5ef683a73ba81926c7ba69412e77d364`. The label
+file is Benchmark 1.2 with SHA-256
+`1809f6a690c6cf7dd6685df6ebe2eef8fe3ca93d19a7ca0ce45987ca4f5d78e1`. The
+selected Java test files and the benchmark helper package were copied while
+preserving their original package paths; other benchmark test classes were
+excluded. The application was not built or executed.
+
+Semgrep OSS 1.177.0 scanned the materialized `sql-injection.yaml` rule file
+with the current shared taint models, four jobs, a 20-second per-rule timeout,
+a three-timeout threshold, and uncapped target size. The production Java
+constant-branch post-filter was applied. Semgrep reported 364 raw Java SQL
+rule hits before that filter and detected 227 labeled SQL cases after it. The
+native Java graph pass extracted 1,011 API endpoints and 1,931 call edges,
+produced 135 CWE-89 case candidates, and reported no graph skips. The union
+added 19 cases that Semgrep did not report.
+
+| CWE-89 case-level outcome | Semgrep after production filter + native Java graph |
+| --- | ---: |
+| True positives | 246 |
+| False positives | 0 |
+| False negatives | 26 |
+| True negatives | 232 |
+| Precision | 100.0% |
+| Recall | 90.4% |
+| Specificity | 100.0% |
+| F1 | 95.0% |
+
+Semgrep reported zero errors and timeouts; the graph pass reported zero skips.
+The 26 missed cases are `BenchmarkTest00043`, `BenchmarkTest00196`,
+`BenchmarkTest00428`, `BenchmarkTest00435`, `BenchmarkTest00673`,
+`BenchmarkTest00677`, `BenchmarkTest00678`, `BenchmarkTest00679`,
+`BenchmarkTest00681`, `BenchmarkTest00760`, `BenchmarkTest00769`,
+`BenchmarkTest00770`, `BenchmarkTest00771`, `BenchmarkTest01552`,
+`BenchmarkTest01554`, `BenchmarkTest01557`, `BenchmarkTest01558`,
+`BenchmarkTest01559`, `BenchmarkTest01560`, `BenchmarkTest02090`,
+`BenchmarkTest02356`, `BenchmarkTest02449`, `BenchmarkTest02451`,
+`BenchmarkTest02453`, `BenchmarkTest02454`, and `BenchmarkTest02455`.
+
+The replay artifacts are saved outside the repository under
+`/private/tmp/aletheore-owasp-cwe89-pr2041-2026-12-24/`:
+
+- Post-filter Semgrep JSON: SHA-256
+  `2edf56f124c0c7cfec8573e198cd0503b05a87d01af2a693a02d48b5779de87e`.
+- Native graph findings and skips JSON: SHA-256
+  `1522e7ea418574cfb294297c9426081cbee26247f1bf3f43f662671f42365454`.
+- Combined score JSON: SHA-256
+  `67f07e7c9a1c0a575de424d136427c1249baafc27d6f6a01b680ee1e3a161ba8`.
+
+This is case-level development evidence from a planted benchmark, not a
+manually reviewed sample of real repository findings. It does not satisfy the
+backlog's 50-hit public-repository precision gate or justify promoting the
+rule beyond its current hint tier.
+
+### Follow-up: conditional and collection dataflow
+
+After this replay, a focused graph reproduction of `BenchmarkTest00043`
+identified a Java dataflow gap: the route reads request input through
+`SeparateClassRequest.getTheParameter`, then assigns an empty string only when
+the value is null. The graph treated that conditional fallback as a strong
+overwrite and dropped taint on the path where the original request value
+remained. The graph now keeps the taint when the opposite `if` branch may skip
+the assignment. It also skips assignments in branches proven unreachable by
+constant conditions, merges taint from unknown `if` branches, and gives a
+graph-proven tainted value priority over a conservative local collection
+filter. Replaying this one labeled case produces a
+`java-graph-cross-file-sql-injection` candidate at the SQL sink, with a hop to
+`SeparateClassRequest.getTheParameter` and no graph skips.
+
+The same 504-case SQL slice was replayed with Aletheore's endpoint extractor
+and the saved post-filter Semgrep result. The latest native graph pass found
+277 SQL candidates across 261 cases, used 1,011 route endpoints, built 1,893
+call edges, and reported no skips. The combined results are:
+
+| CWE-89 case-level outcome | Before graph follow-ups | Conditional-flow follow-up | Latest graph follow-up |
+| --- | ---: | ---: | ---: |
+| True positives | 246 | 259 | 272 |
+| False positives | 0 | 0 | 0 |
+| False negatives | 26 | 13 | 0 |
+| True negatives | 232 | 232 | 232 |
+| Precision | 100.0% | 100.0% | 100.0% |
+| Recall | 90.4% | 95.2% | 100.0% |
+| Specificity | 100.0% | 100.0% | 100.0% |
+| F1 | 95.0% | 97.6% | 100.0% |
+
+The graph follow-ups added 26 vulnerable cases that the earlier combined run
+missed, including `BenchmarkTest00043`; the latest combined run has no missed
+or safe-case alerts in this SQL slice. The graph pass detected 261 cases and
+Semgrep supplied the remaining 11.
+
+The latest graph and score artifacts are saved outside the repository under
+`/private/tmp/aletheore-owasp-cwe89-pr2041-map-followup/`. The graph findings
+JSON SHA-256 is
+`b137ff52e09060a11f12bb03d69a4ac3f6e19f8701d2850e8fd835ff60fbfeb3`; the
+score JSON SHA-256 is
+`78a8499598d4be147ef3aaa654c36efe854ff83f5ae4c2efc13501e6f1ba444d`.
+
+This remains development evidence from the planted OWASP corpus, not held-out
+real-repository precision evidence or promotion evidence. The null-fallback,
+constant-dead-branch, unknown-branch merge, and tainted-collection behavior
+also have focused positive and safe-control fixtures.

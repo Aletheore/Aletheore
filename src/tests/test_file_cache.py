@@ -192,6 +192,25 @@ def test_hash_memo_holds_one_entry_per_file(repo):
     assert list(file_cache._hash_memo) == [str(target)]
 
 
+def test_hash_memo_rehashes_same_size_edit_when_mtime_is_restored(repo):
+    import os
+
+    target = repo / "same-size.py"
+    original = b"value = 111\n"
+    changed = b"value = 222\n"
+    assert len(original) == len(changed)
+    target.write_bytes(original)
+    original_stat = target.stat()
+    old_digest = file_cache.content_hashes([target])[target]
+
+    target.write_bytes(changed)
+    os.utime(target, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
+
+    digest = file_cache.content_hashes([target])[target]
+    assert digest == file_cache._hash_one(target)
+    assert digest != old_digest
+
+
 def test_large_file_hash_is_cached_without_a_size_cap(repo):
     target = repo / "large.py"
     target.write_bytes(b"x" * (3 * 1024 * 1024 + 17))

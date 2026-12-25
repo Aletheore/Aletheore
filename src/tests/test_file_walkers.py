@@ -11,7 +11,7 @@ import pytest
 from aletheore.repo_config import is_ignored
 from aletheore.scanner import detect, graph
 from aletheore.scanner.detect import IGNORED_DIRS, _nested_git_roots
-from aletheore.secrets import BINARY_EXTENSIONS, MAX_SCANNED_FILE_BYTES, iter_all_files
+from aletheore.secrets import BINARY_EXTENSIONS, iter_all_files
 
 
 def _reference_walk(repo_path, ignored_paths, *, nested=True, secrets=False):
@@ -35,11 +35,6 @@ def _reference_walk(repo_path, ignored_paths, *, nested=True, secrets=False):
             if secrets:
                 if path.suffix in BINARY_EXTENSIONS:
                     continue
-                try:
-                    if path.stat().st_size > MAX_SCANNED_FILE_BYTES:
-                        continue
-                except OSError:
-                    continue
             if is_ignored(path.relative_to(repo_path).as_posix(), patterns):
                 continue
             yield path
@@ -54,7 +49,7 @@ def tree(tmp_path):
         path = repo / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("x\n")
-    (repo / "big.py").write_bytes(b"x" * (MAX_SCANNED_FILE_BYTES + 1))
+    (repo / "big.py").write_bytes(b"x" * (10 * 1024 * 1024 + 1))
     # Symlinks need Developer Mode or admin rights on Windows, and FIFOs don't
     # exist there: add what the platform allows, so the walkers are still
     # compared against the reference on every OS.

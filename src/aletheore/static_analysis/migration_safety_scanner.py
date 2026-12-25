@@ -15,8 +15,6 @@ from tree_sitter import Parser
 
 _MAX_FILES = 2_000
 _MAX_DIRECTORIES = 20_000
-_MAX_FILE_BYTES = 1_000_000
-_MAX_TOTAL_BYTES = 32 * 1024 * 1024
 _MAX_FINDINGS = 500
 _MAX_MODEL_FILES = 5_000
 _DJANGO_FIELDS = {
@@ -48,7 +46,6 @@ def _migration_files(root: Path) -> tuple[list[Path], list[str]]:
     files: list[Path] = []
     skipped: list[str] = []
     excluded = set(excluded_dir_names(root))
-    total_bytes = 0
     directories = 0
     for current, dirs, names in os.walk(root, followlinks=False):
         directories += 1
@@ -71,19 +68,10 @@ def _migration_files(root: Path) -> tuple[list[Path], list[str]]:
                 continue
             if is_test_path(relative):
                 continue
-            try:
-                size = path.stat().st_size
-            except OSError:
-                skipped.append(f"{relative}: could not stat migration")
-                continue
-            if size > _MAX_FILE_BYTES:
-                skipped.append(f"{relative}: exceeds migration size limit")
-                continue
-            if len(files) >= _MAX_FILES or total_bytes + size > _MAX_TOTAL_BYTES:
-                skipped.append("migration-safety scan reached its file or byte inventory cap")
+            if len(files) >= _MAX_FILES:
+                skipped.append("migration-safety scan reached its file inventory cap")
                 return files, skipped[:100]
             files.append(path)
-            total_bytes += size
     return files, skipped[:100]
 
 
@@ -158,7 +146,6 @@ def _django_model_migration_hints(root: Path, migrations: list[Path]) -> tuple[l
         return [], []
 
     model_files: list[Path] = []
-    total_bytes = 0
     skipped: list[str] = []
     excluded = set(excluded_dir_names(root))
     directories = 0
@@ -176,15 +163,7 @@ def _django_model_migration_hints(root: Path, migrations: list[Path]) -> tuple[l
             if len(model_files) >= _MAX_MODEL_FILES:
                 skipped.append(f"Django model scan reached its {_MAX_MODEL_FILES}-file cap")
                 break
-            try:
-                size = path.stat().st_size
-            except OSError:
-                continue
-            if size > _MAX_FILE_BYTES or total_bytes + size > _MAX_TOTAL_BYTES:
-                skipped.append(f"{_rel(root, path) or name}: exceeds Django model inventory size limit")
-                continue
             model_files.append(path)
-            total_bytes += size
         if directories >= _MAX_DIRECTORIES:
             skipped.append(f"Django model scan reached its {_MAX_DIRECTORIES}-directory cap")
             break
@@ -214,7 +193,7 @@ def _django_model_migration_hints(root: Path, migrations: list[Path]) -> tuple[l
             app_label = path.parent.name.lower()
         if app_label not in app_dirs:
             continue
-        source_text = read_text_or_none(path, encoding="utf-8", errors="strict", max_bytes=_MAX_FILE_BYTES)
+        source_text = read_text_or_none(path, encoding="utf-8", errors="strict")
         if source_text is None or "models.Model" not in source_text and "Model):" not in source_text:
             continue
         source = source_text.encode("utf-8")
@@ -301,7 +280,7 @@ def _alembic_parallel_table_hints(root: Path, migrations: list[Path]) -> tuple[l
     skipped: list[str] = []
     for relative in sources:
         path = root / relative
-        source_text = read_text_or_none(path, encoding="utf-8", errors="strict", max_bytes=_MAX_FILE_BYTES)
+        source_text = read_text_or_none(path, encoding="utf-8", errors="strict")
         if source_text is None:
             skipped.append(f"{relative}: could not read Alembic revision metadata")
             continue
@@ -418,7 +397,7 @@ def _django_parallel_table_hints(root: Path, migrations: list[Path]) -> tuple[li
     skipped: list[str] = []
     for relative in sources:
         path = root / relative
-        source_text = read_text_or_none(path, encoding="utf-8", errors="strict", max_bytes=_MAX_FILE_BYTES)
+        source_text = read_text_or_none(path, encoding="utf-8", errors="strict")
         if source_text is None:
             skipped.append(f"{relative}: could not read Django migration dependencies")
             continue
@@ -530,7 +509,7 @@ def check_migration_safety(repo_path: Path) -> dict:
         relative = _rel(root, path)
         if relative is None:
             continue
-        text = read_text_or_none(path, encoding="utf-8", errors="strict", max_bytes=_MAX_FILE_BYTES)
+        text = read_text_or_none(path, encoding="utf-8", errors="strict")
         if text is None:
             skipped.append(f"{relative}: could not read UTF-8 migration")
             continue

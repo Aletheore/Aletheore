@@ -500,6 +500,7 @@ _PICKER_ONLY_SUMMARIES = [
     ("skill-hub", "alias for the Hallbook skills command group"),
     ("ingest-sarif", "import source-to-sink paths from a SARIF 2.1.0 report"),
     ("query-dataflow", "show scan-graph and imported source-to-sink paths, optionally filtered by file or line"),
+    ("dataflow-edges", "show argument-to-parameter and return-to-caller edges across resolved calls"),
     ("intent", "show blame-linked commit and ADR context for current symbols"),
     ("messaging", "show statically matched message producer and consumer destinations"),
     ("service-graph", "map dependencies between already-scanned repositories"),
@@ -512,7 +513,7 @@ _COMMAND_GROUPS = [
         "Scan and explore",
         ["scan", "dast", "demo", "index", "query", "locate", "usages", "explain", "path", "neighbors", "dependents", "tests-for", "cycles", "diff", "verify", "healthcheck", "ingest-traces", "runtime-error", "impact", "cloud-report"],
     ),
-    ("Dataflow, intent and services", ["ingest-sarif", "query-dataflow", "intent", "messaging", "service-graph"]),
+    ("Dataflow, intent and services", ["ingest-sarif", "query-dataflow", "dataflow-edges", "intent", "messaging", "service-graph"]),
     ("Agents and skills", ["mcp", "mcp-install", "audit", "hallbook", "skill-hub", "hook", "tokens", "shield", "council"]),
     ("Dashboard and watch", ["dashboard", "watch", "init"]),
     ("Account", ["login", "logout", "status", "doctor", "config"]),
@@ -931,9 +932,12 @@ def _static_analysis_result_lines(evidence: dict) -> list[str]:
     raw_skipped = static.get("tools_skipped")
     skipped = raw_skipped if isinstance(raw_skipped, list) else []
     skip_label = f"; {len(skipped)} scanner skip(s)" if skipped else ""
+    raw_guarded = static.get("guarded_flows")
+    guarded_count = len(raw_guarded) if isinstance(raw_guarded, list) else 0
+    guarded_label = f"; {guarded_count} proven-safe flow(s)" if guarded_count else ""
     lines = [
         f"Static analysis: {counts['HIGH']} HIGH, {counts['MEDIUM']} MEDIUM, "
-        f"{counts['INFO']} INFO{skip_label}"
+        f"{counts['INFO']} INFO{skip_label}{guarded_label}"
     ]
     for item in skipped[:3]:
         if isinstance(item, dict):
@@ -1976,6 +1980,11 @@ def _dast(
             f"Explicit write probes: {result.get('write_operations_probed', 0)} operation(s), "
             f"{result.get('write_request_count', 0)} request(s)."
         )
+        if result.get("body_fields_unprobed", 0):
+            print(
+                f"Request body probe limit left {result['body_fields_unprobed']} field(s) untested; "
+                "review the endpoint result for affected routes."
+            )
     if result.get("authorization_rules_checked"):
         print(
             f"Authorization checks: {result['authorization_rules_checked']} rule(s), "
@@ -2986,7 +2995,7 @@ _COMMAND_PROMPTS = {
     "impact": ["File, or FILE:SYMBOL, to trace (run `aletheore scan` first); none with --diff"],
     "cloud-report": ["Redacted cloud posture report file (JSON)"],
 }
-_COMMAND_HELP = ("mcp", "council", "query-dataflow", "intent", "messaging", "service-graph")
+_COMMAND_HELP = ("mcp", "council", "query-dataflow", "dataflow-edges", "intent", "messaging", "service-graph")
 
 
 def _click_command(path: list[str]):
@@ -4682,6 +4691,99 @@ def query_dataflow(
         guard = row.get("guard")
         if isinstance(guard, dict) and isinstance(guard.get("status"), str):
             typer.echo(f"   Guard proof: {guard['status']}")
+        for hop in row.get("hops") or []:
+            bindings = hop.get("bindings") if isinstance(hop, dict) else None
+            if not isinstance(bindings, list) or not bindings:
+                continue
+            parts = []
+            for item in bindings[:8]:
+                if not isinstance(item, dict):
+                    continue
+                parameter = item.get("parameter") or "(no parameter)"
+                parts.append(f"{str(item.get('argument') or '?')[:60]} -> {str(parameter)[:60]} [{item.get('status') or 'unknown'}]")
+            complete = "" if hop.get("bindings_complete") else " (incomplete)"
+            typer.echo(f"   {hop.get('file')}:{hop.get('line') or '?'} binds {', '.join(parts)}{complete}")
+
+
+@app.command("dataflow-edges", help="show argument-to-parameter and return-to-caller edges across resolved calls")
+def dataflow_edges(
+    target: Optional[str] = typer.Argument(None, help="file, function name, or FILE:LINE to match"),
+    path: str = typer.Option(".", "--path", help="repository path"),
+    language: list[str] = typer.Option([], "--language", "-l", help="only this language; repeatable"),
+    status: Optional[str] = typer.Option(None, "--status", help="only edges with this status: exact, inferred or unknown"),
+    kind: Optional[str] = typer.Option(None, "--kind", help="only this kind: argument, receiver, return or call"),
+    follow: Optional[str] = typer.Option(None, "--from", help="FILE:LINE of a call: follow its values across functions"),
+    max_hops: int = typer.Option(12, "--max-hops", min=1, max=64, help="longest path --from follows"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
+) -> None:
+    from aletheore.static_analysis.graph_dataflow_edges import (
+        LANGUAGES,
+        export_dataflow_edges,
+        filter_records,
+        trace,
+    )
+
+    if status not in {None, "exact", "inferred", "unknown"}:
+        print("error: --status must be exact, inferred or unknown", file=sys.stderr)
+        raise typer.Exit(code=2)
+    if kind not in {None, "argument", "receiver", "return", "call"}:
+        print("error: --kind must be argument, receiver, return or call", file=sys.stderr)
+        raise typer.Exit(code=2)
+    unknown_languages = sorted(set(language) - set(LANGUAGES))
+    if unknown_languages:
+        print(f"error: unsupported language(s) {', '.join(unknown_languages)}; choose from {', '.join(LANGUAGES)}",
+              file=sys.stderr)
+        raise typer.Exit(code=2)
+    repo = Path(path).resolve()
+    if not repo.is_dir():
+        print(f"error: {path} is not a directory", file=sys.stderr)
+        raise typer.Exit(code=1)
+    document = export_dataflow_edges(repo, languages=language or None)
+    if follow is not None:
+        try:
+            result = trace(document, follow, max_hops=max_hops)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            raise typer.Exit(code=2)
+        if as_json:
+            typer.echo(json.dumps(result, ensure_ascii=False))
+            return
+        typer.echo(f"{len(result['paths'])} data-flow path(s) from {follow}")
+        for index, row in enumerate(result["paths"], 1):
+            typer.echo(f"{index}. weakest link: {row['weakest']}")
+            for hop in row["hops"]:
+                typer.echo("   " + _dataflow_edge_line(hop))
+        for stop in result["stops"]:
+            unknown = stop["unknown"]
+            where = unknown.get("call") or {}
+            typer.echo(f"stopped at {where.get('file')}:{where.get('line')}: {unknown['reason']} ({unknown.get('detail', '')})")
+        return
+    result = filter_records(document, target, status, kind)
+    if as_json:
+        typer.echo(json.dumps(result, ensure_ascii=False))
+        return
+    typer.echo(f"{len(result['edges'])} data-flow edge(s), {len(result['unknown'])} unknown")
+    for record in result["edges"]:
+        typer.echo(_dataflow_edge_line(record))
+    for record in result["unknown"]:
+        where = record.get("call") or {}
+        candidates = ", ".join(f"{item['function']} ({item['file']}:{item['line']})" for item in record.get("candidates", []))
+        typer.echo(f"unknown {record['kind']} at {where.get('file')}:{where.get('line')}: {record['reason']}"
+                   + (f"; candidates: {candidates}" if candidates else "")
+                   + (f"; {record['detail']}" if record.get("detail") else ""))
+    if result["coverage"]["truncated"]:
+        typer.echo(f"note: stopped after {result['coverage']['limit']} records")
+
+
+def _dataflow_edge_line(record: dict) -> str:
+    frm, to = record.get("from") or {}, record.get("to") or {}
+    if record["kind"] == "return":
+        use = to.get("binding", "")
+        targets = ", ".join(to.get("targets") or [])
+        return (f"[{record['status']}] return {frm.get('expression')!r} from {frm.get('function')} ({frm.get('file')}:"
+                f"{frm.get('line')}) -> {use}{(' ' + targets) if targets else ''} at {to.get('file')}:{to.get('line')}")
+    return (f"[{record['status']}] {record['kind']} {frm.get('expression')!r} at {frm.get('file')}:{frm.get('line')} -> "
+            f"{to.get('function')}({to.get('parameter')}) at {to.get('file')}:{to.get('parameter_line') or to.get('line')}")
 
 
 @app.command(help="show statically matched message producer and consumer destinations")

@@ -15,12 +15,13 @@ Everything is read from the syntax tree, never inferred, so each entry is a real
 summary counts every site, and `truncated` says when a list was cut.
 """
 import re
+import os
 from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
 from tree_sitter import Node, Parser
 
-from aletheore.safe_io import read_bytes_or_none
+from aletheore.safe_io import mapped_or_read
 from aletheore.scanner.graph import (
     LANGUAGE_BY_EXTENSION,
     PARALLEL_PARSE_MIN_FILES,
@@ -34,7 +35,8 @@ MAX_ERROR_TYPES = 200
 MAX_RAISE_SITES = 500
 MAX_HANDLERS = 300
 MAX_SUMMARY = 60
-_MAX_ERROR_SOURCE_BYTES = 2 * 1024 * 1024
+_PARSE_CHUNK_BYTES = 64 * 1024
+_FALLBACK_READ_CHARS = 64 * 1024
 
 _PY_ERROR_SEEDS = {"BaseException", "KeyboardInterrupt", "StopIteration", "SystemExit"}
 _CPP_ERROR_SEEDS = {
@@ -164,7 +166,7 @@ def _cpp_type_name(node: Node | None) -> str:
     return "(expression)"
 
 
-def _cpp(root: Node, rel: str, classes: list, raises: list, handlers: list, text: str = "") -> None:
+def _cpp(root: Node, rel: str, classes: list, raises: list, handlers: list, path: Path | None = None) -> None:
     first_class = len(classes)
     for node in _walk(root):
         if node.type in ("class_specifier", "struct_specifier"):
@@ -206,19 +208,30 @@ def _cpp(root: Node, rel: str, classes: list, raises: list, handlers: list, text
             handlers.append({"file": rel, "line": node.start_point[0] + 1, "catches": names,
                              "function": _enclosing_function(node)})
 
-    if root.has_error and text:
+    if root.has_error and path is not None:
         # Text fallback for classes the grammar couldn't parse (a C++ header read
         # as C, macro-heavy code). Dedupe against this file's own parsed classes
         # only: building the set from every file's classes made this quadratic,
         # and on the Linux kernel's ~64k C/H files it ran for hours.
         parsed = {c["name"] for c in classes[first_class:]}
-        for number, line in enumerate(text.splitlines(), 1):
-            if line.lstrip().startswith(("//", "*", "/*")):
-                continue
-            match = _CPP_CLASS_TEXT.match(line)
-            if match and match.group(1) not in parsed:
-                classes.append({"name": match.group(1), "file": rel, "line": number,
-                                "bases": [match.group(2)], "seeds": _CPP_ERROR_SEEDS})
+        try:
+            with path.open("r", encoding="utf-8", errors="replace", newline=None) as source:
+                number = 1
+                first_fragment = True
+                while line := source.readline(_FALLBACK_READ_CHARS):
+                    complete = line.endswith("\n")
+                    if first_fragment:
+                        if not line.lstrip().startswith(("//", "*", "/*")):
+                            match = _CPP_CLASS_TEXT.match(line)
+                            if match and match.group(1) not in parsed:
+                                classes.append({"name": match.group(1), "file": rel, "line": number,
+                                                "bases": [match.group(2)], "seeds": _CPP_ERROR_SEEDS})
+                                parsed.add(match.group(1))
+                    first_fragment = complete
+                    if complete:
+                        number += 1
+        except OSError:
+            pass
 
 
 def _text(node: Node | None) -> str:
@@ -591,7 +604,7 @@ def _error_type_names(classes: list[dict]) -> set[str]:
 _parsers: dict[str, Parser] = {}
 
 
-def _extract_one(job: tuple[Path, str]) -> tuple[list, list, list]:
+def _extract_one(job: tuple[Path, str]) -> tuple[list, list, list, list[str]]:
     path, rel = job
     language_name, language = LANGUAGE_BY_EXTENSION[path.suffix]
     parser = _parsers.get(path.suffix)
@@ -602,23 +615,36 @@ def _extract_one(job: tuple[Path, str]) -> tuple[list, list, list]:
     classes: list[dict] = []
     raises: list[dict] = []
     handlers: list[dict] = []
-    source = read_bytes_or_none(path, max_bytes=_MAX_ERROR_SOURCE_BYTES)
-    if source is None:
-        return classes, raises, handlers
-    root = parser.parse(source).root_node
-    if language_name == "cpp":
-        _cpp(root, rel, classes, raises, handlers, source.decode(errors="replace"))
-    else:
-        _EXTRACTORS[language_name](root, rel, classes, raises, handlers)
+    skipped: list[str] = []
+    try:
+        with path.open("rb") as source_file:
+            if os.fstat(source_file.fileno()).st_size == 0:
+                root = parser.parse(b"").root_node
+                if language_name == "cpp":
+                    _cpp(root, rel, classes, raises, handlers, path)
+                else:
+                    _EXTRACTORS[language_name](root, rel, classes, raises, handlers)
+            else:
+                with mapped_or_read(source_file) as source:
+                    root = parser.parse(
+                        lambda byte_offset, _point: source[byte_offset:byte_offset + _PARSE_CHUNK_BYTES]
+                    ).root_node
+                    if language_name == "cpp":
+                        _cpp(root, rel, classes, raises, handlers, path)
+                    else:
+                        _EXTRACTORS[language_name](root, rel, classes, raises, handlers)
+    except (OSError, ValueError):
+        skipped.append(f"{rel}: source changed or could not be mapped during error-handling analysis")
+        return [], [], [], skipped
     # Seeds as a sorted list, not a set, so the result is the same whether it
     # was just computed or read back from the per-file cache (JSON has no
     # sets); _is_errorish only does membership tests on it.
     for cls in classes:
         cls["seeds"] = sorted(cls["seeds"])
-    return classes, raises, handlers
+    return classes, raises, handlers, skipped
 
 
-def _extract_many(jobs: list[tuple[Path, str]]) -> list[tuple[list, list, list]]:
+def _extract_many(jobs: list[tuple[Path, str]]) -> list[tuple[list, list, list, list[str]]]:
     # Each file is independent, so large repos fan out across cores with the
     # same threshold, opt-out and core-count logic as build_module_graph's
     # parallel parse. Results come back in input order either way.
@@ -639,6 +665,7 @@ def map_error_handling(repo_path: Path, ignored_paths: list[str] | None = None) 
     classes: list[dict] = []
     raises: list[dict] = []
     handlers: list[dict] = []
+    tools_skipped: list[str] = []
 
     # Plain C (.c) is skipped: it has no classes, throw or catch, so walking
     # every node of every .c file found nothing while costing ~half of this
@@ -660,10 +687,11 @@ def map_error_handling(repo_path: Path, ignored_paths: list[str] | None = None) 
 
     version = code_version(__file__, _graph.__file__, parses=True)
     results = cached_per_file(repo_path, "error_handling", version, jobs, _extract_many)
-    for file_classes, file_raises, file_handlers in results:
+    for file_classes, file_raises, file_handlers, file_skipped in results:
         classes.extend(file_classes)
         raises.extend(file_raises)
         handlers.extend(file_handlers)
+        tools_skipped.extend(file_skipped)
 
     error_names = _error_type_names(classes)
     error_types = [
@@ -703,4 +731,5 @@ def map_error_handling(repo_path: Path, ignored_paths: list[str] | None = None) 
         "handlers": handlers[:MAX_HANDLERS],
         "by_error_type": ranked[:MAX_SUMMARY],
         "truncated": truncated,
+        "tools_skipped": tools_skipped[:100],
     }

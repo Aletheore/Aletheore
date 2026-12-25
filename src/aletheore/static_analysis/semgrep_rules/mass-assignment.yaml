@@ -31,6 +31,8 @@ rules:
         - "**/*_tests/**"
         - "**/*.test.*"
         - "**/*.spec.*"
+        - "**/static/**"
+        - "**/*.umd.js"
     metadata:
       cwe: "CWE-915"
       category: security

@@ -1062,12 +1062,39 @@ def test_findings_carry_a_guard_fact_that_follows_the_check_across_files(tmp_pat
     from aletheore.static_analysis.graph_guard_facts import SCHEMA, split_by_guard
     guarded = _python_flow(tmp_path / "a", "    if not v.isdigit():\n        return\n")
     assert guarded[0]["guard"]["schema"] == SCHEMA and guarded[0]["guard"]["status"] == "proven"
+    assert guarded[0]["column"] > 0
     check = guarded[0]["guard"]["checks"][0]
     assert check["file"] == "app.py" and check["dominates_sink"] == "yes"
     bare = _python_flow(tmp_path / "b", "")
     assert bare[0]["guard"]["status"] == "unguarded"
     proven, candidates = split_by_guard(guarded + bare)
     assert len(proven) == 1 and len(candidates) == 1
+
+
+def test_native_sql_guard_filters_matching_semgrep_flow_but_keeps_unguarded_site(tmp_path):
+    from aletheore.static_analysis.graph_guard_facts import split_by_guard
+
+    safe_repo = tmp_path / "safe"
+    safe = _python_flow(safe_repo, "    if not v.isdigit():\n        return\n")
+    safe_semgrep = {
+        "tool": "semgrep", "check_id": "local.sql-injection-python-hint",
+        "path": str(safe_repo / "db.py"),
+        "start": {"line": safe[0]["line"], "col": safe[0]["column"]},
+    }
+    proven, actionable = split_by_guard([*safe, safe_semgrep], safe_repo)
+    assert len(proven) == 1 and proven[0]["tool"] == "aletheore_graph"
+    assert actionable == []
+
+    unsafe_repo = tmp_path / "unsafe"
+    unsafe = _python_flow(unsafe_repo, "")
+    unsafe_semgrep = {
+        "tool": "semgrep", "check_id": "local.sql-injection-python-hint",
+        "path": str(unsafe_repo / "db.py"),
+        "start": {"line": unsafe[0]["line"], "col": unsafe[0]["column"]},
+    }
+    proven, actionable = split_by_guard([*unsafe, unsafe_semgrep], unsafe_repo)
+    assert proven == []
+    assert actionable == [*unsafe, unsafe_semgrep]
 
 
 def test_a_check_overwritten_before_the_call_is_not_carried_to_the_callee(tmp_path):
@@ -1080,3 +1107,62 @@ def test_split_by_guard_keeps_unknown_and_unannotated_as_candidates():
     items = [{"guard": {"status": "unknown"}}, {}, {"guard": {"status": "proven"}}]
     proven, candidates = split_by_guard(items)
     assert len(proven) == 1 and len(candidates) == 2
+
+
+def test_native_proven_sql_guard_suppresses_only_same_site_semgrep_alert(tmp_path):
+    from aletheore.static_analysis.graph_guard_facts import split_by_guard
+
+    source_file = tmp_path / "db.py"
+    source_file.write_text("# SQL checks live here\n", encoding="utf-8")
+    native = {
+        "tool": "aletheore_graph", "rule_id": "python-graph-cross-file-sql-injection",
+        "evidence_type": "internal_graph_taint_candidate", "request_input_flow": True,
+        "path": "db.py", "line": 12, "column": 9, "cwe": ["CWE-89"],
+        "guard": {"status": "proven", "sink_class": "sql", "sink_line": 12},
+    }
+    same_site = {
+        "tool": "semgrep", "check_id": "local.sql-injection-python-hint",
+        "path": str(source_file), "start": {"line": 12, "col": 9}, "extra": {"metadata": {"cwe": "CWE-89"}},
+    }
+    different_line = {
+        "tool": "semgrep", "check_id": "local.sql-injection-python-hint",
+        "path": str(source_file), "start": {"line": 13, "col": 9},
+    }
+    same_line_other_sink = {
+        "tool": "semgrep", "check_id": "local.sql-injection-python-hint",
+        "path": str(source_file), "start": {"line": 12, "col": 35},
+    }
+    missing_column = {
+        "tool": "semgrep", "check_id": "local.sql-injection-python-hint",
+        "path": str(source_file), "start": {"line": 12},
+    }
+    other_rule = {
+        "tool": "semgrep", "check_id": "local.path-traversal-python-hint",
+        "path": str(source_file), "start": {"line": 12},
+    }
+
+    proven, candidates = split_by_guard(
+        [native, same_site, different_line, same_line_other_sink, missing_column, other_rule], tmp_path,
+    )
+
+    assert proven == [native]
+    assert candidates == [different_line, same_line_other_sink, missing_column, other_rule]
+
+
+def test_unproven_native_sql_guard_does_not_suppress_semgrep_alert(tmp_path):
+    from aletheore.static_analysis.graph_guard_facts import split_by_guard
+
+    native = {
+        "tool": "aletheore_graph", "rule_id": "python-graph-cross-file-sql-injection",
+        "evidence_type": "internal_graph_taint_candidate", "path": "db.py", "line": 12, "column": 9,
+        "guard": {"status": "unknown", "sink_class": "sql", "sink_line": 12},
+    }
+    semgrep = {
+        "tool": "semgrep", "check_id": "local.sql-injection-python-hint",
+        "path": "db.py", "start": {"line": 12, "col": 9},
+    }
+
+    proven, candidates = split_by_guard([native, semgrep], tmp_path)
+
+    assert proven == []
+    assert candidates == [native, semgrep]

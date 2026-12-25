@@ -1,0 +1,28 @@
+rules:
+  - id: go-xpath-injection
+    languages: [go]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      cwe: "CWE-643"
+      taint_source_models: [go.net_http_request_fields]
+      references:
+        - https://cwe.mitre.org/data/definitions/643.html
+        - https://owasp.org/www-community/attacks/XPATH_Injection
+      fix: "Keep XPath expressions server-controlled and bind user values through the library's variable API."
+    message: Request data reaches an XPath expression; keep query structure server-controlled and bind values safely.
+    pattern-sinks:
+      - pattern-either:
+          - pattern: htmlquery.Query($NODE, $EXPRESSION)
+          - pattern: htmlquery.QueryAll($NODE, $EXPRESSION)
+          - pattern: htmlquery.Find($NODE, $EXPRESSION)
+          - pattern: htmlquery.FindOne($NODE, $EXPRESSION)
+          - pattern: xmlquery.Query($NODE, $EXPRESSION)
+          - pattern: xmlquery.QueryAll($NODE, $EXPRESSION)
+          - pattern: xmlquery.Find($NODE, $EXPRESSION)
+          - pattern: xmlquery.FindOne($NODE, $EXPRESSION)
+      - pattern-either:
+          - pattern: xpath.Compile($EXPRESSION)
+          - pattern: xpath.MustCompile($EXPRESSION)

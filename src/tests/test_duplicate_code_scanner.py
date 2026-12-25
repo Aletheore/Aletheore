@@ -75,3 +75,48 @@ def test_does_not_report_short_common_bodies_or_single_occurrences(tmp_path):
     (tmp_path / "one.py").write_text("def value():\n    return 1\n", encoding="utf-8")
 
     assert find_duplicate_code_blocks(tmp_path)["findings"] == []
+
+
+def test_duplicate_code_scan_maps_sources_beyond_previous_two_megabyte_cap(tmp_path, monkeypatch):
+    body = (
+        "def copy_a(value):\n"
+        "    result = value\n"
+        "    if result < 0:\n        result = 0\n"
+        "    for index in range(4):\n        result += index\n"
+        "    if result > 100:\n        result = 100\n"
+        "    return result\n"
+    )
+    padding = "# " + ("large duplicate source padding " * 100_000) + "\n"
+    left = tmp_path / "left.py"
+    right = tmp_path / "right.py"
+    left.write_text(padding + body, encoding="utf-8")
+    right.write_text(padding + body.replace("copy_a", "copy_b"), encoding="utf-8")
+    assert left.stat().st_size > 2 * 1024 * 1024
+    assert right.stat().st_size > 2 * 1024 * 1024
+
+    def reject_whole_file_read(_path):
+        raise AssertionError("duplicate scanner must parse mapped source, not copy the whole file")
+
+    monkeypatch.setattr(type(left), "read_bytes", reject_whole_file_read)
+
+    result = find_duplicate_code_blocks(tmp_path)
+
+    assert len(result["findings"]) == 1
+    assert result["findings"][0]["rule_id"] == "repeated-code-block"
+
+
+def test_duplicate_code_scan_reports_mapping_races_as_skipped(tmp_path, monkeypatch):
+    import aletheore.static_analysis.duplicate_code_scanner as scanner
+
+    source = tmp_path / "changing.py"
+    source.write_text("def f():\n    return 1\n", encoding="utf-8")
+
+    def source_changed(_path):
+        raise ValueError("file was truncated before mapping")
+
+    monkeypatch.setattr(scanner, "_mapped_source", source_changed)
+
+    result = find_duplicate_code_blocks(tmp_path)
+
+    assert result["findings"] == []
+    assert any("changing.py" in reason and "changed" in reason for reason in result["tools_skipped"])

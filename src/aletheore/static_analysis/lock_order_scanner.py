@@ -17,8 +17,6 @@ from aletheore.safe_io import read_bytes_or_none
 from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION, _iter_source_files
 
 _MAX_FILES = 5_000
-_MAX_FILE_BYTES = 2 * 1024 * 1024
-_MAX_TOTAL_BYTES = 32 * 1024 * 1024
 _MAX_FINDINGS = 200
 _MAX_HELPER_SUMMARY_DEPTH = 4
 _MAX_HELPER_SUMMARIES_PER_NAME = 32
@@ -35,9 +33,17 @@ _CALL_NODES = {
     "function_call_expression", "member_call_expression", "scoped_call_expression",
 }
 _ASSIGNMENT_NODES = {
-    "assignment", "assignment_expression", "variable_declarator",
+    "assignment", "assignment_expression", "named_expression", "variable_declarator",
     "short_var_declaration", "init_declarator", "let_declaration",
     "property_declaration",
+}
+_CONTROL_FLOW_NODES = {
+    "if_statement", "if_expression", "conditional_expression", "conditional",
+    "switch_statement", "switch_expression", "match_expression", "match_statement",
+    "case_statement", "case_expression", "for_statement", "for_in_statement",
+    "while_statement", "do_statement", "try_statement", "catch_clause",
+    "when_expression", "binary_expression", "boolean_operator",
+    "logical_and_expression", "logical_or_expression", "and_expression", "or_expression",
 }
 _ACQUIRE = {"acquire", "acquirelock", "lock", "lockinterruptibly"}
 _RELEASE = {"release", "releaselock", "unlock"}
@@ -81,14 +87,14 @@ def _binding_name(node, source: bytes) -> str | None:
     return None
 
 
-def _alias_assignment(node, source: bytes) -> tuple[str, str] | None:
+def _assignment_parts(node):
     if node.type not in _ASSIGNMENT_NODES:
         return None
     left = node.child_by_field_name("left")
     right = node.child_by_field_name("right")
-    if node.type == "variable_declarator":
-        left = node.child_by_field_name("name")
-        right = node.child_by_field_name("value")
+    if node.type in {"variable_declarator", "named_expression"}:
+        left = node.child_by_field_name("name") or left
+        right = node.child_by_field_name("value") or right
     elif node.type == "init_declarator":
         left = node.child_by_field_name("declarator")
         right = node.child_by_field_name("value")
@@ -105,8 +111,19 @@ def _alias_assignment(node, source: bytes) -> tuple[str, str] | None:
     if right is None and node.type == "variable_declarator":
         children = node.named_children
         right = children[-1] if len(children) > 1 else None
-    left = _first_expression(left)
-    right = _first_expression(right)
+    return _first_expression(left), _first_expression(right)
+
+
+def _assignment_binding_name(node, source: bytes) -> str | None:
+    parts = _assignment_parts(node)
+    return _binding_name(parts[0], source) if parts else None
+
+
+def _alias_assignment(node, source: bytes) -> tuple[str, str] | None:
+    parts = _assignment_parts(node)
+    if parts is None:
+        return None
+    left, right = parts
     name = _binding_name(left, source)
     value = _lock_path(_text(right, source)) if right is not None else None
     if name and value:
@@ -114,7 +131,20 @@ def _alias_assignment(node, source: bytes) -> tuple[str, str] | None:
     return None
 
 
-def _body_alias_assignments(body, source: bytes) -> list[tuple[int, str, str]]:
+def _conditional_alias_name(node, body, source: bytes) -> str | None:
+    """Return a written binding below control flow, where lexical order is unsafe."""
+    name = _assignment_binding_name(node, source)
+    if name is None:
+        return None
+    parent = node.parent
+    while parent is not None and parent is not body:
+        if parent.type in _CONTROL_FLOW_NODES:
+            return name
+        parent = parent.parent
+    return None
+
+
+def _body_alias_assignments(body, source: bytes) -> list[tuple[int, str, str | None]]:
     assignments = []
     stack = [body]
     while stack:
@@ -122,8 +152,16 @@ def _body_alias_assignments(body, source: bytes) -> list[tuple[int, str, str]]:
         if node is not body and node.type in _FUNCTION_NODES:
             continue
         alias = _alias_assignment(node, source)
-        if alias:
+        binding_name = _assignment_binding_name(node, source)
+        conditional_name = _conditional_alias_name(node, body, source)
+        if conditional_name:
+            # Forget any prior identity after this conditional write. Applying
+            # the branch-local value globally would invent a lock identity.
+            assignments.append((node.start_byte, conditional_name, None))
+        elif alias:
             assignments.append((node.start_byte, *alias))
+        elif binding_name:
+            assignments.append((node.start_byte, binding_name, None))
         stack.extend(reversed(node.named_children))
     return sorted(assignments)
 
@@ -155,7 +193,9 @@ def _instantiated_helper_edges(
     for node in sorted(calls, key=lambda call_node: call_node.start_byte):
         while assignment_index < len(assignments) and assignments[assignment_index][0] < node.start_byte:
             _position, alias_name, target = assignments[assignment_index]
-            if alias_name != target:
+            if target is None:
+                aliases.pop(alias_name, None)
+            elif alias_name != target:
                 aliases[alias_name] = _resolve_alias(target, aliases)
             else:
                 aliases.pop(alias_name, None)
@@ -343,7 +383,7 @@ def _critical_scope(node, source: bytes) -> tuple[str, list[str]] | None:
 def _body_lock_order(body, source: bytes) -> set[tuple[str, str]]:
     events: list[tuple[int, str, bool]] = []
     scopes: list[tuple[object, str, list[str]]] = []
-    aliases: list[tuple[int, str, str]] = []
+    aliases: list[tuple[int, str, str | None]] = []
     stack = [(body, False)]
     while stack:
         node, inside_structured_lock = stack.pop()
@@ -352,8 +392,14 @@ def _body_lock_order(body, source: bytes) -> set[tuple[str, str]]:
         if node.type in _LAMBDA_NODES and not inside_structured_lock:
             continue
         alias = _alias_assignment(node, source)
-        if alias:
+        binding_name = _assignment_binding_name(node, source)
+        conditional_name = _conditional_alias_name(node, body, source)
+        if conditional_name:
+            aliases.append((node.start_byte, conditional_name, None))
+        elif alias:
             aliases.append((node.start_byte, *alias))
+        elif binding_name:
+            aliases.append((node.start_byte, binding_name, None))
         critical = _critical_scope(node, source)
         if critical:
             name, names = critical
@@ -372,7 +418,7 @@ def _body_lock_order(body, source: bytes) -> set[tuple[str, str]]:
     resolved_events: list[tuple[int, str, bool]] = []
     resolved_scopes: list[tuple[object, str, list[str]]] = []
     timeline = [
-        (position, 0, "alias", name, target)
+        (position, 0, "alias" if target is not None else "invalidate", name, target or "")
         for position, name, target in aliases
     ]
     timeline.extend(
@@ -390,6 +436,9 @@ def _body_lock_order(body, source: bytes) -> set[tuple[str, str]]:
                 current_aliases[name] = _resolve_alias(target, current_aliases)
             else:
                 current_aliases.pop(name, None)
+        elif kind == "invalidate":
+            _position, _order, _kind, name, _unused = item
+            current_aliases.pop(name, None)
         elif kind == "event":
             position, _order, _kind, lock, acquire = item
             resolved_events.append((position, _resolve_alias(lock, current_aliases), acquire))
@@ -439,7 +488,7 @@ def _body_lock_order(body, source: bytes) -> set[tuple[str, str]]:
 
 def find_lock_order_inversions(repo_path: Path) -> dict:
     repo = Path(repo_path).resolve()
-    parser_by_language: dict[str, Parser] = {}
+    parser_by_extension: dict[str, Parser] = {}
     functions: dict[tuple[str, str], dict[tuple[str, str, int], tuple[int, str]]] = defaultdict(dict)
     cross_file_helper_summaries: list[
         tuple[str, str, str, tuple[str, ...], set[tuple[str, str]]]
@@ -458,23 +507,18 @@ def find_lock_order_inversions(repo_path: Path) -> dict:
         if files >= _MAX_FILES:
             skipped.append(f"lock-order review reached its {_MAX_FILES}-file cap")
             break
-        try:
-            size = path.stat().st_size
-        except OSError:
-            skipped.append(f"{path.relative_to(repo).as_posix()}: could not stat source")
-            continue
-        if size > _MAX_FILE_BYTES or total_bytes + size > _MAX_TOTAL_BYTES:
-            skipped.append(f"{path.relative_to(repo).as_posix()}: lock-order source budget exceeded")
-            continue
-        source = read_bytes_or_none(path, max_bytes=_MAX_FILE_BYTES)
+        source = read_bytes_or_none(path)
         if source is None:
             skipped.append(f"{path.relative_to(repo).as_posix()}: source could not be read")
             continue
         files += 1
-        total_bytes += size
+        total_bytes += len(source)
         language, grammar = language_info
         checked_languages.add(language)
-        parser = parser_by_language.setdefault(language, Parser(grammar))
+        extension = path.suffix.lower()
+        parser = parser_by_extension.get(extension)
+        if parser is None:
+            parser = parser_by_extension[extension] = Parser(grammar)
         tree = parser.parse(source)
         if tree.root_node.has_error:
             skipped.append(f"{path.relative_to(repo).as_posix()}: syntax errors prevent lock-order analysis")
@@ -547,7 +591,9 @@ def find_lock_order_inversions(repo_path: Path) -> dict:
             for node in sorted(calls, key=lambda call_node: call_node.start_byte):
                 while assignment_index < len(assignments) and assignments[assignment_index][0] < node.start_byte:
                     _position, alias_name, target = assignments[assignment_index]
-                    if alias_name != target:
+                    if target is None:
+                        aliases.pop(alias_name, None)
+                    elif alias_name != target:
                         aliases[alias_name] = _resolve_alias(target, aliases)
                     else:
                         aliases.pop(alias_name, None)

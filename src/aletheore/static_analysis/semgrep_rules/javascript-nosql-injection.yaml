@@ -5,6 +5,8 @@ rules:
     severity: WARNING
     paths:
       exclude:
+        - "**/static/**"
+        - "**/*.umd.js"
         - "**/__tests__/**"
         - "**/tests/**"
         - "**/test/**"
@@ -22,9 +24,13 @@ rules:
       fix: "Build query operators from server-owned structure and bind validated scalar values; reject client-supplied query objects and operators."
     message: Request-controlled query structure reaches a document database operation; construct operators server-side and validate scalar fields.
     pattern-sinks:
-      - pattern-either:
-          - pattern: $COLLECTION.find($QUERY)
-          - pattern: $COLLECTION.findOne($QUERY)
-          - pattern: $COLLECTION.updateOne($QUERY, ...)
-          - pattern: $COLLECTION.deleteOne($QUERY)
+      - patterns:
+          - pattern-either:
+              - pattern: $COLLECTION.find($QUERY)
+              - pattern: $COLLECTION.findOne($QUERY)
+              - pattern: $COLLECTION.updateOne($QUERY, ...)
+              - pattern: $COLLECTION.deleteOne($QUERY)
+          - focus-metavariable: $QUERY
+      - patterns:
           - pattern: $COLLECTION.aggregate($PIPELINE)
+          - focus-metavariable: $PIPELINE

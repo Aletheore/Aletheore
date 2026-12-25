@@ -25,6 +25,41 @@ def test_reports_unindexed_where_column_but_respects_declared_index(tmp_path):
     assert "users.status" in findings[0]["message"]
 
 
+def test_schema_index_scanner_reads_sql_file_beyond_previous_two_megabyte_cap(tmp_path):
+    schema = tmp_path / "schema.sql"
+    schema.write_text(
+        "CREATE TABLE users (id INTEGER PRIMARY KEY, state TEXT);\n"
+        + "-- large schema padding\n" * 100_000
+        + "SELECT id FROM users WHERE state = 'active';\n",
+        encoding="utf-8",
+    )
+    assert schema.stat().st_size > 2 * 1024 * 1024
+
+    findings = check_schema_indexes(tmp_path)["findings"]
+
+    assert len(findings) == 1
+    assert "users.state" in findings[0]["message"]
+
+
+def test_schema_index_scanner_parses_orm_model_beyond_previous_two_megabyte_cap(tmp_path):
+    model = tmp_path / "models.py"
+    model.write_text(
+        "# large ORM model padding\n" * 100_000
+        + "from sqlalchemy import Column, String\n"
+        + "class Account(Base):\n"
+        + "    __tablename__ = 'accounts'\n"
+        + "    email = Column(String)\n"
+        + "session.query(Account).filter_by(email='x')\n",
+        encoding="utf-8",
+    )
+    assert model.stat().st_size > 2 * 1024 * 1024
+
+    findings = check_schema_indexes(tmp_path)["findings"]
+
+    assert len(findings) == 1
+    assert "accounts.email" in findings[0]["message"]
+
+
 def test_resolves_aliases_and_composite_index_leftmost_column(tmp_path):
     (tmp_path / "schema.sql").write_text(
         "CREATE TABLE orders (id INTEGER PRIMARY KEY, account_id INTEGER, state TEXT);\n"

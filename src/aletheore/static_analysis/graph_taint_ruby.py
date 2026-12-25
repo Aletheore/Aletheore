@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import ast as python_ast
 from dataclasses import replace
 from pathlib import Path
 
@@ -21,16 +22,23 @@ from aletheore.static_analysis.graph_taint import (
     _MAX_PYTHON_FILES,
     _SQL_LITERAL,
     _contains_identifier_base,
-    _route_parameter_names,
+    _route_parameter_names, _route_endpoint_index,
     _route_functions,
     _text,
     _walk,
 )
 from aletheore.static_analysis.graph_guard_facts import attach_inferred, guard_annotation
 from aletheore.static_analysis.graph_taint_flow import (
-    Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx,
+    Binding, ClassModel, Flow, LanguageAdapter, conditional_write_may_skip, fx_contains, fx_event, fx_steps,
+    make_base_of, make_path_of, use_fx,
 )
-from aletheore.static_analysis.graph_taint_models import is_html_sanitizer, is_path_sanitizer, request_source_text
+from aletheore.static_analysis.graph_taint_models import (
+    is_header_log_sanitizer,
+    is_html_sanitizer,
+    is_ldap_filter_sanitizer,
+    is_structured_json_source,
+    request_source_text,
+)
 
 _contains_identifier = fx_contains(_contains_identifier_base)
 _RUBY_FUNCTIONS = {"method", "singleton_method"}
@@ -250,6 +258,44 @@ def _ruby_is_source(node, source: bytes) -> bool:
     return request_source_text("ruby", _text(source, node))
 
 
+def _ruby_structured_source(node, source: bytes) -> bool:
+    return is_structured_json_source("ruby", _text(source, node))
+
+
+def _ruby_structured_names_at(function: _Function, seeds: set[str], before_byte: int | None = None, fx=None) -> set[str]:
+    names = set(seeds)
+    for assignment in fx_steps(function, fx):
+        if before_byte is not None and assignment.start_byte >= before_byte:
+            break
+        if fx_event(assignment, names, fx):
+            continue
+        left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
+        name = _taint_binding_name(left, function.source) if left is not None else None
+        if name is None or right is None:
+            continue
+        name = _text(function.source, left)
+        if _ruby_flows(fx, right, function.source, names) or _ruby_structured_source(right, function.source):
+            names.add(name)
+        else:
+            names.discard(name)
+    return names
+
+
+def _ruby_nosql_sink(function: _Function, call, structured_names: set[str]) -> bool:
+    method = _ruby_call_name(call, function.source).casefold()
+    if method not in {"find", "find_one", "update_one", "update_many", "replace_one", "delete_one", "delete_many", "aggregate"}:
+        return False
+    receiver = _text(function.source, call.child_by_field_name("receiver")).casefold()
+    # Keep this specific to collection APIs; ActiveRecord's User.find(id) is scalar lookup.
+    if not re.search(r"(?:collection|mongo|\bcoll\b)", receiver):
+        return False
+    args = _ruby_arguments(call)
+    if not args:
+        return False
+    query = args[0]
+    return _ruby_structured_source(query, function.source) or _contains_identifier(query, function.source, structured_names)
+
+
 def _ruby_call_name(call, source: bytes) -> str:
     method = call.child_by_field_name("method")
     return _text(source, method).lstrip(":") if method is not None else ""
@@ -288,6 +334,8 @@ def _ruby_is_command_sink(function: _Function, call, tainted: set[str]) -> bool:
     command = args[0]
     if not (_ruby_is_source(command, function.source) or _contains_identifier(command, function.source, tainted)):
         return False
+    if _ruby_command_is_shell_escaped(function, command, tainted):
+        return False
     text = _text(function.source, command)
     text = re.sub(
         r"(?:Shellwords(?:::|\.)\s*)?(?:shell)?escape\s*\(\s*[A-Za-z_]\w*\s*\)|\b[A-Za-z_]\w*\.shellescape\b",
@@ -298,6 +346,41 @@ def _ruby_is_command_sink(function: _Function, call, tainted: set[str]) -> bool:
     return request_source_text("ruby", text) or any(
         re.search(rf"\b{re.escape(name)}\b", text) for name in tainted
     )
+
+
+def _ruby_command_is_shell_escaped(function: _Function, command, tainted: set[str]) -> bool:
+    candidates = [
+        node for node in _walk(command)
+        if _ruby_is_source(node, function.source)
+        or node.type in {"identifier", "instance_variable"}
+        and _text(function.source, node) in tainted
+    ]
+    untrusted_values = [
+        node for node in candidates
+        if not any(
+            other is not node
+            and node.start_byte <= other.start_byte and other.end_byte <= node.end_byte
+            for other in candidates
+        )
+    ]
+    if not untrusted_values:
+        return False
+    for value in untrusted_values:
+        current = value
+        escaped = False
+        while current is not None and current.start_byte >= command.start_byte and current.end_byte <= command.end_byte:
+            if current.type == "call":
+                method = _ruby_call_name(current, function.source).casefold()
+                receiver = _text(function.source, current.child_by_field_name("receiver")).casefold()
+                if (method == "escape" and receiver in {"shellwords", "shellwords::shellwords"}) or (
+                    method == "shellescape" and bool(receiver)
+                ):
+                    escaped = True
+                    break
+            current = current.parent
+        if not escaped:
+            return False
+    return True
 
 
 def _ruby_is_open_redirect_sink(function: _Function, call, tainted: set[str]) -> bool:
@@ -323,13 +406,98 @@ def _ruby_is_template_sink(function: _Function, call, tainted: set[str]) -> bool
     )
 
 
+def _ruby_is_xxe_sink(function: _Function, call, tainted: set[str]) -> bool:
+    method = _ruby_call_name(call, function.source).casefold()
+    receiver = _text(function.source, call.child_by_field_name("receiver")).casefold()
+    direct_nokogiri_parse = method == "xml" and receiver in {"nokogiri", "nokogiri::xml"}
+    document_parse = method == "parse" and "nokogiri::xml::document" in receiver
+    if not direct_nokogiri_parse and not document_parse:
+        return False
+    args = _ruby_arguments(call)
+    if not args or not (
+        _ruby_is_source(args[0], function.source)
+        or _contains_identifier(args[0], function.source, tainted)
+    ):
+        return False
+    # Nokogiri keeps entity substitution disabled by default. Require explicit
+    # NOENT in the parser options before treating the XML data as entity-enabled.
+    options = " ".join(_text(function.source, arg) for arg in args[1:])
+    return bool(re.search(r"\b(?:Nokogiri::XML::ParseOptions::)?NOENT\b", options, re.IGNORECASE))
+
+
+def _ruby_is_ldap_filter_sanitized(function: _Function, expression, tainted: set[str]) -> bool:
+    candidates = [
+        node for node in _walk(expression)
+        if _ruby_is_source(node, function.source)
+        or node.type in {"identifier", "instance_variable"}
+        and _text(function.source, node) in tainted
+    ]
+    values = [
+        node for node in candidates
+        if not any(
+            other is not node
+            and node.start_byte <= other.start_byte and other.end_byte <= node.end_byte
+            for other in candidates
+        )
+    ]
+    if not values:
+        return False
+    for value in values:
+        current = value
+        escaped = False
+        while current is not None and current.start_byte >= expression.start_byte and current.end_byte <= expression.end_byte:
+            if current.type == "call":
+                receiver = _text(function.source, current.child_by_field_name("receiver"))
+                qualified = f"{receiver}.{_ruby_call_name(current, function.source)}" if receiver else _ruby_call_name(current, function.source)
+                if is_ldap_filter_sanitizer("ruby", qualified):
+                    escaped = True
+                    break
+            current = current.parent
+        if not escaped:
+            return False
+    return True
+
+
+def _ruby_is_ldap_sink(function: _Function, call, tainted: set[str]) -> bool:
+    method = _ruby_call_name(call, function.source).casefold()
+    receiver = _text(function.source, call.child_by_field_name("receiver")).casefold()
+    if method != "construct" or receiver not in {"net::ldap::filter", "ldap::filter"}:
+        return False
+    args = _ruby_arguments(call)
+    if not args:
+        return False
+    filter_expression = args[0]
+    if _ruby_is_ldap_filter_sanitized(function, filter_expression, tainted):
+        return False
+    return _ruby_is_source(filter_expression, function.source) or _contains_identifier(
+        filter_expression, function.source, tainted,
+    )
+
+
+def _ruby_is_xpath_sink(function: _Function, call, tainted: set[str]) -> bool:
+    if _ruby_call_name(call, function.source).casefold() not in {"xpath", "at_xpath"}:
+        return False
+    if call.child_by_field_name("receiver") is None:
+        return False
+    args = _ruby_arguments(call)
+    if not args:
+        return False
+    expression = args[0]
+    return _ruby_is_source(expression, function.source) or _contains_identifier(
+        expression, function.source, tainted,
+    )
+
+
 def _ruby_flows(fx, node, source: bytes, names: set[str]) -> bool:
     if fx is None:
         return _ruby_is_source(node, source) or _contains_identifier_base(node, source, names)
     return fx.flows(node, names)
 
 
-def _ruby_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None, fx=None) -> set[str]:
+def _ruby_tainted_names_at(
+    function: _Function, seeds: set[str], before_byte: int | None = None, fx=None,
+    preserve_conditional: bool = False,
+) -> set[str]:
     names = set(seeds)
     for assignment in fx_steps(function, fx):
         if before_byte is not None and assignment.start_byte >= before_byte:
@@ -347,7 +515,7 @@ def _ruby_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
             continue
         if _ruby_flows(fx, right, function.source, names):
             names.add(name)
-        else:
+        elif not (preserve_conditional and name in names and conditional_write_may_skip(assignment, function.node)):
             names.discard(name)
     return names
 
@@ -417,7 +585,7 @@ def _ruby_path_tainted_names_at(function: _Function, seeds: set[str], before_byt
             if _ruby_flows(fx, right, function.source, names):
                 names.add(name)
             continue
-        if right.type == "call" and is_path_sanitizer("ruby", _ruby_call_name(right, function.source)):
+        if right.type == "call" and _ruby_is_path_sanitizer(right, function.source):
             names.discard(name)
         elif _ruby_flows(fx, right, function.source, names):
             names.add(name)
@@ -437,9 +605,141 @@ def _ruby_is_path_sink(function: _Function, call, tainted: set[str]) -> bool:
     if not args:
         return False
     path = args[0]
-    if path.type == "call" and is_path_sanitizer("ruby", _ruby_call_name(path, function.source)):
+    if path.type == "call" and _ruby_is_path_sanitizer(path, function.source):
         return False
     return _ruby_is_source(path, function.source) or _contains_identifier(path, function.source, tainted)
+
+
+def _ruby_event_stream_writes(function: _Function):
+    """Yield writes inside an open stream or an explicit connection fan-out."""
+    body = function.node.child_by_field_name("body")
+    if body is None:
+        return
+    for node in _walk(body):
+        if node.type != "binary":
+            continue
+        operator = node.child_by_field_name("operator")
+        right = node.child_by_field_name("right")
+        if operator is None or _text(function.source, operator) != "<<" or right is None:
+            continue
+        parent = node.parent
+        while parent is not None and parent != body:
+            if parent.type in {"call", "call_with_block"}:
+                method = _ruby_call_name(parent, function.source).casefold()
+                receiver = _text(function.source, parent.child_by_field_name("receiver")).casefold()
+                arguments = " ".join(_text(function.source, arg) for arg in _ruby_arguments(parent)).casefold()
+                if method == "each" and receiver.endswith("connections"):
+                    yield node
+                    break
+                if method == "stream" and "keep_open" in arguments:
+                    yield node
+                    break
+            parent = parent.parent
+
+
+def _ruby_event_stream_value(function: _Function, node, tainted: set[str], fx) -> bool:
+    value = node.child_by_field_name("right")
+    return value is not None and _ruby_flows(fx, value, function.source, tainted)
+
+
+def _ruby_header_log_sinks(function: _Function):
+    body = function.node.child_by_field_name("body")
+    if body is None:
+        return
+    for node in _walk(body):
+        if node.type == "assignment":
+            left = node.child_by_field_name("left")
+            right = node.child_by_field_name("right")
+            obj = left.child_by_field_name("object") if left is not None and left.type == "element_reference" else None
+            owner = _text(function.source, obj).casefold() if obj is not None else ""
+            if right is not None and re.search(r"(?:^|[.@])headers$", owner):
+                yield node, right
+        elif node.type == "call":
+            method = _ruby_call_name(node, function.source).casefold()
+            receiver = _text(function.source, node.child_by_field_name("receiver")).casefold()
+            args = _ruby_arguments(node)
+            if "logger" in receiver and method in {"error", "warn", "info", "debug", "trace", "fatal", "log"} and args:
+                yield node, args[0]
+
+
+_RUBY_ORIGIN_SOURCE = re.compile(
+    r"\b(?:request|req)\s*\.\s*headers\s*\[\s*['\"]Origin['\"]\s*\]",
+    re.IGNORECASE,
+)
+
+
+def _ruby_is_origin_source(node, source: bytes) -> bool:
+    return bool(_RUBY_ORIGIN_SOURCE.search(_text(source, node)))
+
+
+def _ruby_cors_reflection_sink(function: _Function, assignment, origin_names: set[str], origin_fx=None) -> bool:
+    """Match request Origin aliases and credentials on one header map."""
+    if assignment.type != "assignment":
+        return False
+    target = assignment.child_by_field_name("left")
+    value = assignment.child_by_field_name("right")
+    if target is None or value is None or target.type != "element_reference" or len(target.named_children) < 2:
+        return False
+    receiver = _text(function.source, target.named_children[0]).replace(" ", "").casefold()
+    try:
+        key = python_ast.literal_eval(_text(function.source, target.named_children[1]))
+    except (RecursionError, SyntaxError, ValueError):
+        return False
+    if not isinstance(key, str) or key.casefold() != "access-control-allow-origin":
+        return False
+    if not _ruby_is_origin_source(value, function.source) and not _contains_identifier_base(
+        value, function.source, origin_names,
+    ) and not (origin_fx is not None and origin_fx.flows(value, origin_names)):
+        return False
+    for other in function.assignments:
+        if other == assignment or other.type != "assignment":
+            continue
+        other_target = other.child_by_field_name("left")
+        other_value = other.child_by_field_name("right")
+        if other_target is None or other_value is None or other_target.type != "element_reference" or len(other_target.named_children) < 2:
+            continue
+        if _text(function.source, other_target.named_children[0]).replace(" ", "").casefold() != receiver:
+            continue
+        try:
+            other_key = python_ast.literal_eval(_text(function.source, other_target.named_children[1]))
+        except (RecursionError, SyntaxError, ValueError):
+            continue
+        credential_text = _text(function.source, other_value).strip()
+        try:
+            credential_value = python_ast.literal_eval(credential_text)
+        except (RecursionError, SyntaxError, ValueError):
+            credential_value = None
+        if (
+            isinstance(other_key, str)
+            and other_key.casefold() == "access-control-allow-credentials"
+            and (credential_text.casefold() == "true" or credential_value is True or isinstance(credential_value, str) and credential_value.casefold() == "true")
+        ):
+            return True
+    return False
+
+
+def _ruby_header_log_sanitized(node, source: bytes) -> bool:
+    while node.type in {"parenthesized_statements", "argument_list"} and len(node.named_children) == 1:
+        node = node.named_children[0]
+    if node.type != "call":
+        return False
+    method = _ruby_call_name(node, source).casefold()
+    args = _ruby_arguments(node)
+    if not args:
+        return False
+    controls = _text(source, args[0]).casefold()
+    removes_controls = "\\r" in controls and "\\n" in controls
+    if not is_header_log_sanitizer("ruby", method):
+        return False
+    if method == "delete":
+        return removes_controls
+    if not removes_controls or len(args) < 2:
+        return False
+    replacement_node = args[1]
+    if replacement_node.type != "string" or any(child.type == "interpolation" for child in _walk(replacement_node)):
+        return False
+    replacement = _text(source, replacement_node).strip("'\"").casefold()
+    return "\\r" not in replacement and "\\n" not in replacement and "\r" not in replacement and "\n" not in replacement
 
 
 def _ruby_edge_call(function: _Function, edge: CallEdge):
@@ -692,7 +992,15 @@ _RUBY_ADAPTER = LanguageAdapter(
 
 
 def _ruby_path_clean(node, source: bytes) -> bool:
-    return node.type == "call" and is_path_sanitizer("ruby", _ruby_call_name(node, source))
+    return node.type == "call" and _ruby_is_path_sanitizer(node, source)
+
+
+def _ruby_is_path_sanitizer(call, source: bytes) -> bool:
+    """Trust basename only on Ruby's File constant."""
+    if _ruby_call_name(call, source) != "basename":
+        return False
+    receiver = _text(source, call.child_by_field_name("receiver")).strip()
+    return receiver in {"File", "::File"}
 
 
 def _ruby_models() -> dict[str, ClassModel]:
@@ -700,6 +1008,7 @@ def _ruby_models() -> dict[str, ClassModel]:
         "general": ClassModel("general", _ruby_tainted_names_at, _ruby_is_source, _contains_identifier_base, lambda node, source: False),
         "html": ClassModel("html", _ruby_html_tainted_names_at, _ruby_is_source, _contains_identifier_base, _ruby_is_html_sanitized),
         "path": ClassModel("path", _ruby_path_tainted_names_at, _ruby_is_source, _contains_identifier_base, _ruby_path_clean),
+        "structured": ClassModel("structured", _ruby_structured_names_at, _ruby_structured_source, _contains_identifier_base, lambda node, source: False),
     }
 
 
@@ -717,15 +1026,21 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
     for edge in edges:
         outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
     models = _ruby_models()
+    origin_model = ClassModel(
+        "request_origin", _ruby_tainted_names_at, _ruby_is_origin_source,
+        _contains_identifier_base, lambda _node, _source: False,
+    )
+    models[origin_model.name] = origin_model
     flow = Flow(_RUBY_ADAPTER, unique, outgoing, models)
     attach_inferred(flow, call_graph)
     findings: list[dict] = []
     seen = set()
     states_seen = set()
+    route_endpoints = _route_endpoint_index(endpoints)
     for root in _route_functions(functions, endpoints):
         body = root.node.child_by_field_name("body")
         sources = [node for node in _walk(body) if node.type in {"call", "element_reference", "identifier", "call_with_block"} and _ruby_is_source(node, root.source)] if body is not None else []
-        route_params = _route_parameter_names(root, endpoints)
+        route_params = _route_parameter_names(root, route_endpoints)
         returned_sources = flow.returned_sources(root)
         if not sources and not route_params and not returned_sources:
             continue
@@ -734,17 +1049,206 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
         if not sources and not route_params and returned_sources:
             flow_source_file = returned_sources[0].source_file or root.path
             source_line = returned_sources[0].source_line or root.line
-        pending: list[tuple[_Function, frozenset[str], frozenset[str], tuple[dict, ...]]] = [
-            (root, frozenset(route_params), frozenset(route_params), ())
+        root_origin_names = _ruby_tainted_names_at(
+            root, set(), None, flow.effects(root, origin_model), preserve_conditional=True,
+        )
+        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
+            (root, frozenset(route_params), frozenset(route_params), frozenset(route_params), frozenset(route_params), frozenset(root_origin_names), flow.returned_source_hops(root, flow_source_file))
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
-            current, seed_names, html_seed_names, hops = pending.pop()
+            current, seed_names, html_seed_names, path_seed_names, structured_seed_names, origin_names, hops = pending.pop()
             fx = {name: flow.effects(current, model) for name, model in models.items()}
-            state = (current.key, seed_names, html_seed_names, root.path, source_line)
+            state = (current.key, seed_names, html_seed_names, path_seed_names, structured_seed_names, origin_names, root.path, source_line)
             if state in states_seen:
                 continue
             states_seen.add(state)
-            if current.path != root.path or any(hop["file"] != root.path for hop in hops):
+            structured_names = _ruby_structured_names_at(current, set(structured_seed_names), fx=fx["structured"])
+            for sink in current.calls:
+                if not _ruby_nosql_sink(current, sink, structured_names):
+                    continue
+                line = sink.start_point[0] + 1
+                identity = (current.path, line, root.path, source_line, "ruby-graph-nosql-injection")
+                if identity in seen:
+                    continue
+                seen.add(identity)
+                findings.append({
+                    "tool": "aletheore_graph", "rule_id": "ruby-graph-nosql-injection",
+                    "rule_name": "Structured request input may reach a MongoDB query",
+                    "severity": "info", "type": "vulnerability", "category": "security",
+                    "cwe": ["CWE-943"], "confidence": "LOW", "hint": True,
+                    "evidence_type": "internal_graph_taint_candidate", "request_input_flow": True,
+                    "path": current.path, "line": line, "column": sink.start_point[1] + 1,
+                    "message": "A structured request document may reach a MongoDB query through Aletheore's route call graph; construct filters from an allowlisted schema and bind scalar values.",
+                    "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
+                })
+            if current.key == root.key:
+                for sink in current.calls:
+                    tainted = _ruby_tainted_names_at(current, set(seed_names), sink.start_byte, fx["general"])
+                    with use_fx(fx["general"]):
+                        sql_flow = _ruby_is_sql_sink(current, sink, tainted)
+                        command_flow = _ruby_is_command_sink(current, sink, tainted)
+                        ssrf_flow = _ruby_is_ssrf_sink(current, sink, tainted)
+                        redirect_flow = _ruby_is_open_redirect_sink(current, sink, tainted)
+                        template_flow = _ruby_is_template_sink(current, sink, tainted)
+                        ldap_flow = _ruby_is_ldap_sink(current, sink, tainted)
+                        xpath_flow = _ruby_is_xpath_sink(current, sink, tainted)
+                        xxe_flow = _ruby_is_xxe_sink(current, sink, tainted)
+                        xss_flow = _ruby_is_xss_sink(current, sink, _ruby_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"]))
+                    path_tainted = _ruby_path_tainted_names_at(current, set(path_seed_names), sink.start_byte, fx["path"])
+                    with use_fx(fx["path"]):
+                        path_flow = _ruby_is_path_sink(current, sink, path_tainted)
+                    if not sql_flow and not command_flow and not ssrf_flow and not redirect_flow and not xss_flow and not path_flow and not template_flow and not xxe_flow and not ldap_flow and not xpath_flow:
+                        continue
+                    line = sink.start_point[0] + 1
+                    for flow_kind, active in (
+                        ("sql", sql_flow), ("command", command_flow), ("ssrf", ssrf_flow),
+                        ("redirect", redirect_flow),
+                        ("xss", xss_flow),
+                        ("path", path_flow),
+                        ("template", template_flow),
+                        ("xxe", xxe_flow),
+                        ("ldap", ldap_flow),
+                        ("xpath", xpath_flow),
+                    ):
+                        if not active:
+                            continue
+                        rule_id = {
+                            "sql": "ruby-graph-route-sql-injection",
+                            "command": "ruby-graph-route-command-injection",
+                            "ssrf": "ruby-graph-route-ssrf",
+                            "redirect": "ruby-graph-route-open-redirect",
+                            "xss": "ruby-graph-route-reflected-xss",
+                            "path": "ruby-graph-route-path-traversal",
+                            "template": "ruby-graph-route-template-injection",
+                            "xxe": "ruby-graph-route-xxe",
+                            "ldap": "ruby-graph-route-ldap-injection",
+                            "xpath": "ruby-graph-route-xpath-injection",
+                        }[flow_kind]
+                        identity = (current.path, line, root.path, source_line, rule_id)
+                        if identity in seen:
+                            continue
+                        seen.add(identity)
+                        findings.append({
+                            "tool": "aletheore_graph", "rule_id": rule_id,
+                            "rule_name": (
+                                "Request input may reach dynamic SQL in a route handler"
+                                if flow_kind == "sql" else "Request input may reach shell execution in a route handler"
+                                if flow_kind == "command" else "Request input may reach an outbound URL in a route handler"
+                                if flow_kind == "ssrf" else "Request input may reach a redirect target in a route handler"
+                                if flow_kind == "redirect" else "Request input may reach unsafe HTML output in a route handler"
+                                if flow_kind == "xss" else "Request input may reach a filesystem path in a route handler"
+                                if flow_kind == "path" else "Request input may reach dynamic template compilation in a route handler"
+                                if flow_kind == "template" else "Request input may reach entity-enabled XML parsing in a route handler"
+                                if flow_kind == "xxe" else "Request input may reach an LDAP filter constructor in a route handler"
+                                if flow_kind == "ldap" else "Request input may reach an XPath expression in a route handler"
+                            ),
+                            "severity": "info", "type": "vulnerability", "category": "security",
+                            "cwe": [
+                                "CWE-89" if flow_kind == "sql" else "CWE-78" if flow_kind == "command"
+                                else "CWE-918" if flow_kind == "ssrf" else "CWE-601" if flow_kind == "redirect"
+                                else "CWE-79" if flow_kind == "xss" else "CWE-22" if flow_kind == "path"
+                                else "CWE-1336" if flow_kind == "template" else "CWE-611" if flow_kind == "xxe"
+                                else "CWE-90" if flow_kind == "ldap" else "CWE-643"
+                            ],
+                            "confidence": "LOW", "hint": True,
+                            "evidence_type": "internal_graph_taint_candidate", "request_input_flow": True,
+                            "path": current.path, "line": line, "column": sink.start_point[1] + 1,
+                            "message": (
+                                "Request-derived Ruby input may be concatenated into SQL in this route handler; use a prepared statement with bound parameters."
+                                if flow_kind == "sql" else "Request-derived Ruby input may be concatenated into a shell command in this route handler; pass a fixed executable and validated arguments separately."
+                                if flow_kind == "command" else "Request-derived Ruby input may reach an outbound URL in this route handler; validate its scheme and host against an explicit allowlist."
+                                if flow_kind == "ssrf" else "Request-derived Ruby input may reach a redirect target in this route handler; allow only local paths or explicitly approved origins."
+                                if flow_kind == "redirect" else "Request-derived Ruby input may reach raw or html_safe in this route handler; HTML-escape it before marking it safe."
+                                if flow_kind == "xss" else "Request-derived Ruby input may reach a filesystem operation in this route handler; resolve it and enforce containment beneath an approved base directory."
+                                if flow_kind == "path" else "Request-derived Ruby input may be compiled as a template in this route handler; keep template source static and pass untrusted values as context data."
+                                if flow_kind == "template" else "Request-derived XML reaches Nokogiri with entity substitution enabled; disable NOENT and reject external entity processing."
+                                if flow_kind == "xxe" else "Request-derived Ruby input may reach a constructed LDAP filter; escape assertion values with Net::LDAP::Filter.escape and keep filter structure server-controlled."
+                                if flow_kind == "ldap" else "Request-derived Ruby input may reach a Nokogiri XPath expression; keep the expression fixed and bind values through Nokogiri's XPath variables."
+                            ),
+                            "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
+                        })
+            for stream_sink in _ruby_event_stream_writes(current):
+                event_tainted = _ruby_tainted_names_at(
+                    current, set(seed_names), stream_sink.start_byte, fx["general"]
+                )
+                if not _ruby_event_stream_value(current, stream_sink, event_tainted, fx["general"]):
+                    continue
+                line = stream_sink.start_point[0] + 1
+                value = stream_sink.child_by_field_name("right")
+                direct_sources = [
+                    source for source in _walk(value)
+                    if _ruby_is_source(source, current.source)
+                ] if value is not None else []
+                event_source_line = min(
+                    (source.start_point[0] + 1 for source in direct_sources),
+                    default=source_line,
+                )
+                rule_id = "ruby-graph-event-stream-injection"
+                identity = (current.path, line, root.path, event_source_line, rule_id)
+                if identity in seen:
+                    continue
+                seen.add(identity)
+                findings.append({
+                    "tool": "aletheore_graph", "rule_id": rule_id,
+                    "rule_name": "Request input may reach a server-sent event stream",
+                    "severity": "info", "type": "vulnerability", "category": "security",
+                    "cwe": ["CWE-93"], "confidence": "LOW", "hint": True,
+                    "evidence_type": "internal_graph_taint_candidate", "request_input_flow": True,
+                    "path": current.path, "line": line,
+                    "message": (
+                        "Request-derived Ruby input may add SSE fields or events through an output stream; "
+                        "reject or encode CR and LF before writing event data."
+                    ),
+                    "flow_source": {"file": current.path if direct_sources else flow_source_file, "line": event_source_line},
+                    "flow_hops": list(hops),
+                })
+            for header_log_sink, value in _ruby_header_log_sinks(current):
+                if _ruby_header_log_sanitized(value, current.source):
+                    continue
+                cors_flow = _ruby_cors_reflection_sink(
+                    current, header_log_sink, set(origin_names), fx["request_origin"],
+                )
+                header_log_tainted = _ruby_tainted_names_at(
+                    current, set(seed_names), header_log_sink.start_byte, fx["general"]
+                )
+                if not cors_flow and not _ruby_flows(fx["general"], value, current.source, header_log_tainted):
+                    continue
+                line = header_log_sink.start_point[0] + 1
+                direct_sources = [
+                    source for source in _walk(value)
+                    if _ruby_is_source(source, current.source)
+                ]
+                header_source_line = min(
+                    (source.start_point[0] + 1 for source in direct_sources),
+                    default=source_line,
+                )
+                rule_id = "ruby-graph-cors-origin-reflection" if cors_flow else "ruby-graph-header-log-injection"
+                identity = (current.path, line, root.path, header_source_line, rule_id)
+                if identity in seen:
+                    continue
+                seen.add(identity)
+                findings.append({
+                    "tool": "aletheore_graph", "rule_id": rule_id,
+                    "rule_name": (
+                        "Request Origin may be reflected into Access-Control-Allow-Origin while credentials are enabled"
+                        if cors_flow else "Request input may reach an HTTP header or log sink"
+                    ),
+                    "severity": "info", "type": "vulnerability", "category": "security",
+                    "cwe": ["CWE-942"] if cors_flow else ["CWE-113", "CWE-117"], "confidence": "LOW", "hint": True,
+                    "evidence_type": "internal_graph_taint_candidate", "request_input_flow": True,
+                    "path": current.path, "line": line,
+                    "message": (
+                        "Request-derived Origin is reflected into Access-Control-Allow-Origin while Access-Control-Allow-Credentials is enabled; validate Origin against an explicit allowlist and return only an approved origin."
+                        if cors_flow else "Request-derived Ruby input may reach an HTTP header or logger without a recognized "
+                        "CR/LF removal check; reject control characters and use structured logging."
+                    ),
+                    "flow_source": {
+                        "file": current.path if cors_flow or direct_sources else flow_source_file,
+                        "line": value.start_point[0] + 1 if cors_flow else header_source_line,
+                    },
+                    "flow_hops": list(hops),
+                })
+            if flow_source_file != root.path or current.path != root.path or any(hop["file"] != root.path for hop in hops):
                 for sink in current.calls:
                     tainted = _ruby_tainted_names_at(current, set(seed_names), sink.start_byte, fx["general"])
                     html_tainted = _ruby_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"])
@@ -754,12 +1258,15 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         command_flow = _ruby_is_command_sink(current, sink, tainted)
                         redirect_flow = _ruby_is_open_redirect_sink(current, sink, tainted)
                         template_flow = _ruby_is_template_sink(current, sink, tainted)
-                    path_tainted = _ruby_path_tainted_names_at(current, set(seed_names), sink.start_byte, fx["path"])
+                        ldap_flow = _ruby_is_ldap_sink(current, sink, tainted)
+                        xpath_flow = _ruby_is_xpath_sink(current, sink, tainted)
+                        xxe_flow = _ruby_is_xxe_sink(current, sink, tainted)
+                    path_tainted = _ruby_path_tainted_names_at(current, set(path_seed_names), sink.start_byte, fx["path"])
                     with use_fx(fx["path"]):
                         path_flow = _ruby_is_path_sink(current, sink, path_tainted)
                     with use_fx(fx["html"]):
                         xss_flow = _ruby_is_xss_sink(current, sink, html_tainted)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow:
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow and not ldap_flow and not xpath_flow and not xxe_flow:
                         continue
                     line = sink.start_point[0] + 1
                     rule_id = (
@@ -769,6 +1276,9 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         "ruby-graph-cross-file-reflected-xss" if xss_flow else
                         "ruby-graph-cross-file-open-redirect" if redirect_flow else
                         "ruby-graph-cross-file-template-injection" if template_flow else
+                        "ruby-graph-cross-file-ldap-injection" if ldap_flow else
+                        "ruby-graph-cross-file-xpath-injection" if xpath_flow else
+                        "ruby-graph-cross-file-xxe" if xxe_flow else
                         "ruby-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, line, root.path, source_line, rule_id)
@@ -785,12 +1295,16 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                             if path_flow else "Request input may reach unsafe HTML output through a resolved cross-file call path"
                             if xss_flow else "Request input may reach an HTTP redirect destination through a resolved cross-file call path"
                             if redirect_flow else "Request input may reach dynamic template source through a resolved cross-file call path"
-                            if template_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                            if template_flow else "Request input may reach an LDAP filter constructor through a resolved cross-file call path"
+                            if ldap_flow else "Request input may reach an XPath expression through a resolved cross-file call path"
+                            if xpath_flow else "Request input may reach an XML parser with entity substitution enabled through a resolved cross-file call path"
+                            if xxe_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-89"],
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-90" if ldap_flow else "CWE-643" if xpath_flow else "CWE-611" if xxe_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
+                        "column": sink.start_point[1] + 1,
                         "message": (
                             "Request-derived Ruby input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
                             if ssrf_flow else "Request-derived Ruby input reaches shell execution through Aletheore's resolved cross-file call graph; use Shellwords escaping or pass validated arguments separately."
@@ -798,7 +1312,10 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                             if path_flow else "Request-derived Ruby input reaches html_safe or raw through Aletheore's resolved cross-file call graph; HTML-escape it before marking it safe."
                             if xss_flow else "Request-derived Ruby input reaches an HTTP redirect destination through Aletheore's resolved cross-file call graph; accept only local paths or validate against an explicit origin allowlist."
                             if redirect_flow else "Request-derived Ruby input reaches dynamic template source through Aletheore's resolved cross-file call graph; keep template source static and pass untrusted values as context data."
-                            if template_flow else "Request-derived Ruby input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
+                            if template_flow else "Request-derived Ruby input reaches an LDAP filter constructor through Aletheore's resolved cross-file call graph; escape assertion values with Net::LDAP::Filter.escape and keep filter structure server-controlled."
+                            if ldap_flow else "Request-derived Ruby input reaches an XPath expression through Aletheore's resolved cross-file call graph; keep the expression fixed and bind values through Nokogiri's XPath variables."
+                            if xpath_flow else "Request-derived Ruby XML reaches Nokogiri with entity substitution enabled through Aletheore's resolved cross-file call graph; disable NOENT and reject external entity processing."
+                            if xxe_flow else "Request-derived Ruby input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
                         ),
                         "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
                     })
@@ -812,11 +1329,19 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     continue
                 tainted = _ruby_tainted_names_at(current, set(seed_names), call.start_byte, fx["general"])
                 html_tainted = _ruby_html_tainted_names_at(current, set(html_seed_names), call.start_byte, fx["html"])
+                path_tainted = _ruby_path_tainted_names_at(current, set(path_seed_names), call.start_byte, fx["path"])
                 transferred = flow.transfer(current, call, target, tainted, models["general"])
                 html_transferred = flow.transfer(current, call, target, html_tainted, models["html"])
-                if transferred:
-                    pending.append((target, frozenset(transferred), frozenset(html_transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
+                path_transferred = flow.transfer(current, call, target, path_tainted, models["path"])
+                structured_transferred = flow.transfer(current, call, target, structured_names, models["structured"])
+                origin_tainted = _ruby_tainted_names_at(
+                    current, set(origin_names), call.start_byte, fx["request_origin"], preserve_conditional=True,
+                )
+                origin_transferred = flow.transfer(current, call, target, origin_tainted, origin_model)
+                if transferred or html_transferred or path_transferred or structured_transferred or origin_transferred:
+                    pending.append((target, frozenset(transferred), frozenset(html_transferred), frozenset(path_transferred), frozenset(structured_transferred), frozenset(origin_transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
         if len(states_seen) >= _MAX_FLOW_STATES:
             skipped.append({"reason": f"Ruby graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
             break
     return findings, skipped
+

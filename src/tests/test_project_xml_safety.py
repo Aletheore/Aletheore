@@ -25,11 +25,15 @@ def test_a_project_file_that_declares_a_doctype_or_entity_is_refused(tmp_path, b
         graph._parse_project_xml(path)
 
 
-def test_an_implausibly_large_project_file_is_refused(tmp_path):
+def test_large_project_file_is_parsed_past_former_byte_limit(tmp_path):
     path = tmp_path / "Big.csproj"
-    path.write_text("<Project>" + " " * (graph._PROJECT_XML_MAX_BYTES + 1) + "</Project>")
-    with pytest.raises(ValueError):
-        graph._parse_project_xml(path)
+    path.write_text(
+        "<Project>" + " " * (2 * 1024 * 1024 + 1)
+        + '<ItemGroup><ProjectReference Include="../Late/Late.csproj"/></ItemGroup></Project>'
+    )
+    root = graph._parse_project_xml(path)
+
+    assert [item.attrib["Include"] for item in root.iter("ProjectReference")] == ["../Late/Late.csproj"]
 
 
 def test_a_hostile_project_file_does_not_stop_the_scan(tmp_path):

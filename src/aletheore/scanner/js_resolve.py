@@ -26,7 +26,6 @@ _STD_CONDITIONS = ("import", "default", "node", "require")
 _MAX_EXPORTS_DEPTH = 128
 _MAX_EXPORTS_NODES = 100_000
 _MAX_TSCONFIG_DEPTH = 128
-_MAX_CONFIG_BYTES = 2 * 1024 * 1024
 _EXTS = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts")
 _CACHE: dict[str, "_RepoConfig"] = {}
 logger = logging.getLogger(__name__)
@@ -76,11 +75,7 @@ def _strip_jsonc(text: str) -> str:
 
 def _read_json(path: Path) -> dict:
     try:
-        with path.open("rb") as source_file:
-            raw = source_file.read(_MAX_CONFIG_BYTES + 1)
-        if len(raw) > _MAX_CONFIG_BYTES:
-            logger.warning("Skipped oversized JavaScript/TypeScript config %s", path)
-            return {}
+        raw = path.read_bytes()
         data = json.loads(_strip_jsonc(raw.decode("utf-8", errors="ignore")))
     except (OSError, ValueError, RecursionError):
         return {}

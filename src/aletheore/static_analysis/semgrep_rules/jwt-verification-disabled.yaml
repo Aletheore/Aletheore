@@ -81,4 +81,4 @@ rules:
         - "**/*.test.*"
         - "**/*.spec.*"
     pattern-regex: >-
-      (?i)(?:https?://[^\s"'`]*[?&](?:access[_-]?)?token=|[?&](?:access[_-]?)?token\s*=)
+      (?i)(?:https?://[^\s"'`]*[?&](?:access[_-]?)?token=(?!(?:abc|dummy|example|fake|placeholder|redacted|test|your[_-]?token|token[_-]?here)(?:[&"'`\s]|$))|[?&](?:access[_-]?)?token\s*=\s*(?!(?:abc|dummy|example|fake|placeholder|redacted|test|your[_-]?token|token[_-]?here)(?:[&"'`\s]|$)))

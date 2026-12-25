@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import re
 
-SINK_CLASSES = frozenset({"sql", "command", "path", "html", "ssrf", "redirect", "ldap", "generic"})
+SINK_CLASSES = frozenset({"sql", "command", "path", "html", "ssrf", "redirect", "ldap", "cors_origin", "generic"})
 _KNOWN_SINK_CLASSES = SINK_CLASSES - {"generic"}
 _NON_SSRF_SINK_CLASSES = _KNOWN_SINK_CLASSES - {"ssrf"}
 

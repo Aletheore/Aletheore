@@ -22,8 +22,8 @@ from tests.air_fixtures import minimal_air_evidence
 # stays "compatible" by version check while actually having a different
 # shape - which is exactly the silent drift the version field exists to
 # prevent. See docs/AIR-SCHEMA.md for the migration rules.
-EXPECTED_SCHEMA_FINGERPRINT = "5f8f37212525183d"
-EXPECTED_EVIDENCE_VERSION = "0.25.0"
+EXPECTED_SCHEMA_FINGERPRINT = "a280107120be5010"
+EXPECTED_EVIDENCE_VERSION = "0.27.0"
 
 
 def test_schema_changes_require_an_evidence_version_bump():
@@ -174,6 +174,16 @@ def test_scan_without_static_analysis_keeps_the_schema_shape(tmp_path):
     static_analysis = evidence['security']['static_analysis']
     assert static_analysis['checked'] is False
     assert static_analysis['dataflow_paths'] == []
+
+
+def test_schema_accepts_path_sensitive_guarded_flow_evidence(scanned_repo):
+    _repo, evidence = scanned_repo
+    evidence['security']['static_analysis']['guarded_flows'] = [{
+        'rule_id': 'python-graph-cross-file-path-traversal',
+        'guard': {'status': 'proven', 'checks': []},
+    }]
+
+    assert validate_evidence(evidence, deep=True) == []
 
 
 def test_schema_covers_every_path_consumers_index(scanned_repo):

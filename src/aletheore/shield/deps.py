@@ -41,7 +41,6 @@ _ECOSYSTEM_LABEL = {
     "NuGet": ".NET", "SwiftURL": "Swift",
 }
 _PUBLIC_NPM_HOSTS = ("registry.npmjs.org", "registry.yarnpkg.com")
-_MAX_SOURCE_BYTES = 2_000_000
 # Registry configs often hold credentials, so they are usually git-ignored: they are read from disk wherever they sit
 # in a folder of the working tree, whether git lists them or not, so a private registry is never missed.
 _REGISTRY_CONFIG_NAMES = (".npmrc", ".yarnrc.yml", ".yarnrc.yaml", "pip.conf", "pip.ini")
@@ -114,7 +113,7 @@ def _is_manifest(rel: str) -> bool:
 def _read(repo: Path, rel: str) -> str | None:
     try:
         path = repo / rel
-        if not path.is_file() or path.stat().st_size > _MAX_SOURCE_BYTES:
+        if not path.is_file():
             return None
         return path.read_text(encoding="utf-8", errors="replace")
     except OSError:

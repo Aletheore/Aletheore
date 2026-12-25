@@ -1,15 +1,17 @@
-"""Conservatively recognize Java SQL flows that exclude their tainted inputs.
+"""Conservatively recognize Java sink flows that exclude their tainted inputs.
 
 This supplements Semgrep's taint results with proofs for constant-dead
 assignments and unique same-file helpers whose returned value excludes their
-tainted arguments. Unknown expressions, side effects and ambiguous assignments
-do not change findings.
+tainted arguments. It covers SQL, LDAP, HTML-response, and filesystem sinks.
+Unknown expressions, side effects and ambiguous assignments do not change
+findings.
 """
 
 from __future__ import annotations
 
 import ast
 import operator
+from functools import lru_cache
 from pathlib import Path
 
 import tree_sitter_java
@@ -227,6 +229,51 @@ def _assignment_pairs(root: Node) -> list[tuple[str, Node]]:
     return pairs
 
 
+@lru_cache(maxsize=512)
+def _request_wrapper_names(method: Node, source: bytes) -> set[str]:
+    """Find local objects constructed from an HTTP request, plus direct aliases.
+
+    A few frameworks wrap the servlet request before exposing its values. Treat
+    calls on such wrappers as sources in this conservative post-filter so it
+    cannot discard a finding merely because the wrapper's getter has a custom
+    name.
+    """
+    request_names = set()
+    parameters = method.child_by_field_name("parameters")
+    for parameter in _children(parameters) if parameters is not None else ():
+        name = _identifier(parameter.child_by_field_name("name"))
+        type_text = _text(source, parameter.child_by_field_name("type")).casefold()
+        if name and ("request" in type_text or name.casefold() in {"request", "req", "httprequest"}):
+            request_names.add(name)
+    if not request_names:
+        return set()
+
+    wrappers: set[str] = set()
+    assignments = _assignment_pairs(method)
+    changed = True
+    while changed:
+        changed = False
+        for name, expression in assignments:
+            if name in wrappers:
+                continue
+            if expression.type == "object_creation_expression":
+                arguments = expression.child_by_field_name("arguments")
+                if arguments is not None and _expression_identifiers(arguments) & (request_names | wrappers):
+                    wrappers.add(name)
+                    changed = True
+            elif expression.type == "identifier" and _identifier(expression) in wrappers:
+                wrappers.add(name)
+                changed = True
+    return wrappers
+
+
+def _is_request_wrapper_call(node: Node, wrappers: set[str]) -> bool:
+    return (
+        node.type == "method_invocation"
+        and _identifier(node.child_by_field_name("object")) in wrappers
+    )
+
+
 def _source_variables(
     method: Node,
     source: bytes,
@@ -234,6 +281,7 @@ def _source_variables(
     seeded_names: set[str] | None = None,
 ) -> set[str]:
     assignments = _assignment_pairs(method)
+    request_wrappers = _request_wrapper_names(method, source)
     names: set[str] = set(seeded_names or ())
     changed = True
     while changed:
@@ -246,7 +294,11 @@ def _source_variables(
                 node = stack.pop()
                 if node.type == "method_invocation":
                     method_name = _identifier(node.child_by_field_name("name"))
-                    if method_name in _SOURCE_METHODS or (method_name == "getValue" and cookie_source_present):
+                    if (
+                        method_name in _SOURCE_METHODS
+                        or (method_name == "getValue" and cookie_source_present)
+                        or _is_request_wrapper_call(node, request_wrappers)
+                    ):
                         names.add(name)
                         changed = True
                         break
@@ -272,12 +324,21 @@ def _expression_identifiers(node: Node) -> set[str]:
 def _is_tainted_expression(node: Node, tainted_names: set[str], source: bytes, cookie_source_present: bool) -> bool:
     if _expression_identifiers(node) & tainted_names:
         return True
+    method = next(
+        (ancestor for ancestor in _ancestors(node) if ancestor.type in {"method_declaration", "constructor_declaration"}),
+        None,
+    )
+    request_wrappers = _request_wrapper_names(method, source) if method is not None else set()
     stack = [node]
     while stack:
         current = stack.pop()
         if current.type == "method_invocation":
             method_name = _identifier(current.child_by_field_name("name"))
-            if method_name in _SOURCE_METHODS or (method_name == "getValue" and cookie_source_present):
+            if (
+                method_name in _SOURCE_METHODS
+                or (method_name == "getValue" and cookie_source_present)
+                or _is_request_wrapper_call(current, request_wrappers)
+            ):
                 return True
         stack.extend(_children(current))
     return False
@@ -286,19 +347,61 @@ def _is_tainted_expression(node: Node, tainted_names: set[str], source: bytes, c
 def _sink_variables(method: Node, source: bytes, line: int) -> set[str]:
     variables: set[str] = set()
     for node in _walk(method):
-        if node.type != "method_invocation" or not (node.start_point.row + 1 <= line <= node.end_point.row + 1):
+        if not (node.start_point.row + 1 <= line <= node.end_point.row + 1):
             continue
-        name = _identifier(node.child_by_field_name("name"))
-        if name not in {
-            "execute", "executeQuery", "executeUpdate", "executeBatch", "addBatch",
-            "prepareStatement", "prepareCall", "batchUpdate", "query", "queryForObject",
-            "queryForList", "queryForMap", "queryForRowSet", "queryForLong", "queryForInt",
-            "update", "createNativeQuery", "createQuery", "search",
-        }:
-            continue
-        arguments = node.child_by_field_name("arguments")
-        if arguments is not None:
-            variables.update(_expression_identifiers(arguments))
+        if node.type == "method_invocation":
+            name = _identifier(node.child_by_field_name("name"))
+            if name in {
+                "execute", "executeQuery", "executeUpdate", "executeBatch", "addBatch",
+                "prepareStatement", "prepareCall", "batchUpdate", "query", "queryForObject",
+                "queryForList", "queryForMap", "queryForRowSet", "queryForLong", "queryForInt",
+                "update", "createNativeQuery", "createQuery", "search",
+                # Servlet/JSP output sinks. Include the complete argument list:
+                # printf/format treat the first argument as a format string, and
+                # later arguments can still be rendered into the response.
+                "print", "println", "write", "append", "printf", "format",
+                # Java filesystem sinks and classpath-resource lookups. Their
+                # path arguments can be aliases of request values assigned in
+                # an earlier constant-dead branch.
+                "newInputStream", "newOutputStream", "readString", "getResource", "getResourceAsStream",
+                # Process execution sinks. Runtime.exec and ProcessBuilder's
+                # command setter receive the executable and its arguments;
+                # later input in a local array/list is handled by the
+                # collection proof below.
+                "exec", "command",
+                # File metadata and mutation methods consume their receiver
+                # path rather than a method argument.
+                "exists", "isFile", "isDirectory", "canRead", "canWrite",
+                "delete", "deleteOnExit", "createNewFile", "mkdir", "mkdirs",
+                "length", "list", "listFiles", "renameTo",
+            }:
+                arguments = node.child_by_field_name("arguments")
+                if arguments is not None:
+                    variables.update(_expression_identifiers(arguments))
+                # File metadata and mutation methods consume the path stored
+                # on their receiver (for example, `file.exists()`). Include
+                # that receiver in the dependency walk so constant-returning
+                # helpers used to construct the File can be proven safe too.
+                if name in {
+                    "exists", "isFile", "isDirectory", "canRead", "canWrite",
+                    "delete", "deleteOnExit", "createNewFile", "mkdir", "mkdirs",
+                    "length", "list", "listFiles", "renameTo",
+                }:
+                    receiver = node.child_by_field_name("object")
+                    if receiver is not None:
+                        variables.update(_expression_identifiers(receiver))
+        elif node.type == "object_creation_expression":
+            type_node = node.child_by_field_name("type")
+            arguments = node.child_by_field_name("arguments")
+            if type_node is None or arguments is None:
+                continue
+            type_name = _text(source, type_node).split("<", 1)[0].rsplit(".", 1)[-1]
+            if type_name in {
+                "File", "FileInputStream", "FileOutputStream", "FileReader", "FileWriter",
+                "RandomAccessFile",
+                "ProcessBuilder",
+            }:
+                variables.update(_expression_identifiers(arguments))
     return variables
 
 
@@ -408,6 +511,77 @@ def _dead_assignments(
     return dead
 
 
+@lru_cache(maxsize=16)
+def proven_dead_java_assignment_offsets(source: bytes) -> frozenset[int]:
+    """Assignment offsets that lie in a branch proven unreachable by constants.
+
+    This is the flow-side counterpart of ``_dead_assignments``: it lets a
+    taint walk ignore the dead write itself, so a later live write does not
+    erase taint merely because the syntax tree visits branches in source order.
+    """
+    root = Parser(Language(tree_sitter_java.language())).parse(source).root_node
+    if root.has_error:
+        return frozenset()
+    dead_offsets: set[int] = set()
+    for method in (node for node in _walk(root) if node.type in {"method_declaration", "constructor_declaration"}):
+        for node in _walk(method):
+            if node.type == "if_statement":
+                condition = node.child_by_field_name("condition")
+                consequence = node.child_by_field_name("consequence")
+                alternative = node.child_by_field_name("alternative")
+                if condition is None or consequence is None or alternative is None:
+                    continue
+                value = _eval_constant(condition, source, _constant_environment_before(method, source, node.start_byte))
+                if value is _UNKNOWN:
+                    continue
+                unreachable = alternative if value else consequence
+                stack = [unreachable]
+                while stack:
+                    current = stack.pop()
+                    if current is not unreachable and current.type in {"method_declaration", "constructor_declaration", "lambda_expression"}:
+                        continue
+                    if current.type in {"assignment_expression", "variable_declarator"}:
+                        dead_offsets.add(current.start_byte)
+                    stack.extend(reversed(_children(current)))
+            elif node.type in {"switch_expression", "switch_statement"}:
+                selector = node.child_by_field_name("condition")
+                body = node.child_by_field_name("body")
+                selected = _eval_constant(
+                    selector, source, _constant_environment_before(method, source, node.start_byte),
+                ) if selector is not None else _UNKNOWN
+                if selected is _UNKNOWN or body is None:
+                    continue
+                groups = [child for child in _children(body) if child.type == "switch_block_statement_group"]
+                selected_index: int | None = None
+                default_index: int | None = None
+                for index, group in enumerate(groups):
+                    for label in (child for child in _children(group) if child.type == "switch_label"):
+                        label_values = _children(label)
+                        if not label_values:
+                            default_index = index
+                        elif any(_eval_constant(label_value, source, {}) == selected for label_value in label_values):
+                            selected_index = index
+                if selected_index is None:
+                    selected_index = default_index
+                if selected_index is None:
+                    continue
+                live_groups = []
+                for group in groups[selected_index:]:
+                    live_groups.append(group)
+                    if any(child.type in {"break_statement", "yield_statement", "return_statement", "throw_statement"} for child in _children(group)):
+                        break
+                for index, group in enumerate(groups):
+                    if group in live_groups:
+                        continue
+                    stack = [group]
+                    while stack:
+                        current = stack.pop()
+                        if current.type in {"assignment_expression", "variable_declarator"}:
+                            dead_offsets.add(current.start_byte)
+                        stack.extend(reversed(_children(current)))
+    return frozenset(dead_offsets)
+
+
 def _method_parameters(method: Node) -> list[str] | None:
     parameters = method.child_by_field_name("parameters")
     if parameters is None:
@@ -476,10 +650,14 @@ def _helper_call_is_constant_after_tainted_branch(
         return False
 
     helper, parameters = candidates[0]
+    constants = _constant_environment_before(caller, source, call.start_byte)
     seeded = {
         parameter
         for parameter, argument in zip(parameters, call_args)
-        if _expression_identifiers(argument) & tainted_names
+        if (
+            _expression_identifiers(argument) & tainted_names
+            or _eval_constant(argument, source, constants) is _UNKNOWN
+        )
     }
     if not seeded:
         return False
@@ -573,6 +751,8 @@ def _helper_call_returns_independent_value(
     if len(returns) != 1:
         return False
     helper_text = _text(source, helper)
+    if _helper_returns_html_sanitized_value(helper, source, seeded):
+        return True
     cookie_source_present = "getCookies(" in helper_text and "getValue(" in helper_text
     helper_tainted = _source_variables(helper, source, cookie_source_present, seeded)
     returned_expression = returns[0].named_children[0]
@@ -618,7 +798,12 @@ def _helper_call_returns_independent_value(
     return True
 
 
-def _helper_returns_safe_literal_list_value(helper: Node, source: bytes, seeded_names: set[str]) -> bool:
+def _helper_returns_safe_literal_list_value(
+    helper: Node,
+    source: bytes,
+    seeded_names: set[str],
+    target_name: str | None = None,
+) -> bool:
     """Prove a local ArrayList lookup safe inside one no-else guard.
 
     The only modeled control flow is a single ``if`` with no ``else``. Its
@@ -627,9 +812,9 @@ def _helper_returns_safe_literal_list_value(helper: Node, source: bytes, seeded_
     are rejected.
     """
     returns = [node for node in _walk(helper) if node.type == "return_statement" and node.named_children]
-    if len(returns) != 1:
+    if target_name is None and len(returns) != 1:
         return False
-    returned_name = _identifier(returns[0].named_children[0])
+    returned_name = target_name or _identifier(returns[0].named_children[0])
     if returned_name is None:
         return False
 
@@ -700,7 +885,16 @@ def _helper_returns_safe_literal_list_value(helper: Node, source: bytes, seeded_
             if receiver not in lists or not args:
                 return False
             if method_name == "add":
-                arg = args[0]
+                if len(args) == 1:
+                    insertion_index = len(lists[receiver])
+                    arg = args[0]
+                elif len(args) == 2:
+                    insertion_index = _eval_constant(args[0], source, {})
+                    if not isinstance(insertion_index, int) or not 0 <= insertion_index <= len(lists[receiver]):
+                        return False
+                    arg = args[1]
+                else:
+                    return False
                 tainted_names = {name for name, status in values.items() if status == "tainted"}
                 if _is_tainted_expression(arg, tainted_names, source, False):
                     status = "tainted"
@@ -708,7 +902,7 @@ def _helper_returns_safe_literal_list_value(helper: Node, source: bytes, seeded_
                     status = "safe"
                 else:
                     status = values.get(_identifier(arg) or "", "unknown")
-                lists[receiver].append(status)
+                lists[receiver].insert(insertion_index, status)
             else:
                 index = _eval_constant(args[0], source, {})
                 if not isinstance(index, int) or not 0 <= index < len(lists[receiver]):
@@ -746,21 +940,45 @@ def _helper_returns_safe_literal_list_value(helper: Node, source: bytes, seeded_
         elif _eval_constant(expression, source, {}) is not _UNKNOWN:
             values[name] = "safe"
         else:
-            values[name] = values.get(_identifier(expression) or "", "unknown")
+            identifiers = _expression_identifiers(expression)
+            if identifiers and all(values.get(identifier) == "safe" for identifier in identifiers):
+                values[name] = "safe"
+            else:
+                values[name] = values.get(_identifier(expression) or "", "unknown")
+        if (
+            values.get(name) == "safe"
+            and any(
+                parent.type in {
+                    "if_statement", "switch_expression", "switch_statement", "for_statement",
+                    "enhanced_for_statement", "while_statement", "do_statement", "try_statement",
+                }
+                for parent in _ancestors(node)
+                if parent is not helper
+            )
+            and name in seeded_names
+        ):
+            # A conditional safe overwrite cannot erase the tainted value from
+            # paths where the assignment does not execute.
+            values[name] = "tainted"
 
     return values.get(returned_name) == "safe"
 
 
-def _helper_returns_safe_literal_map_value(helper: Node, source: bytes, seeded_names: set[str]) -> bool:
+def _helper_returns_safe_literal_map_value(
+    helper: Node,
+    source: bytes,
+    seeded_names: set[str],
+    target_name: str | None = None,
+) -> bool:
     """Prove a helper returns a literal-key map value not written from input.
 
     Only straight-line local HashMap operations are accepted. Conditional
     writes, loops, aliases, unknown keys, and non-literal values stay findings.
     """
     returns = [node for node in _walk(helper) if node.type == "return_statement" and node.named_children]
-    if len(returns) != 1:
+    if target_name is None and len(returns) != 1:
         return False
-    returned_name = _identifier(returns[0].named_children[0])
+    returned_name = target_name or _identifier(returns[0].named_children[0])
     if returned_name is None:
         return False
 
@@ -853,8 +1071,25 @@ def _helper_returns_safe_literal_map_value(helper: Node, source: bytes, seeded_n
     return values.get(returned_name) == "safe"
 
 
-def finding_uses_only_proven_dead_java_input(path: Path, line: int) -> bool:
-    """Return true when supported Java SQL/LDAP sinks are independent of their input."""
+def _is_safe_alias(expression: Node, safe_names: set[str]) -> bool:
+    identifiers = _expression_identifiers(expression)
+    calls = [
+        _identifier(node.child_by_field_name("name"))
+        for node in _walk(expression)
+        if node.type == "method_invocation"
+    ]
+    alias_dependencies = identifiers - set(calls)
+    return bool(
+        alias_dependencies
+        and alias_dependencies <= safe_names
+        and all(call in {"toCharArray", "toString", "length"} for call in calls)
+    )
+
+
+def finding_uses_only_proven_dead_java_input(
+    path: Path, line: int, seeded_names: set[str] | None = None,
+) -> bool:
+    """Return true when a supported Java sink only receives proven-dead input."""
     try:
         source = Path(path).read_bytes()
     except OSError:
@@ -875,7 +1110,7 @@ def finding_uses_only_proven_dead_java_input(path: Path, line: int) -> bool:
         return False
     method_text = _text(source, method)
     cookie_source_present = "getCookies(" in method_text and "getValue(" in method_text
-    dead = _dead_assignments(method, source, cookie_source_present)
+    dead = _dead_assignments(method, source, cookie_source_present, seeded_names)
 
     sink_names = _sink_variables(method, source, line)
     if not sink_names:
@@ -896,12 +1131,105 @@ def finding_uses_only_proven_dead_java_input(path: Path, line: int) -> bool:
             _offset, expression = max(assignments, key=lambda item: item[0])
             pending.extend(_expression_identifiers(expression) - dependencies)
 
+    # Semgrep correctly carries taint through collections but conservatively
+    # taints the whole collection after any mutation. Prove direct get() values
+    # from local collection models before dropping such a finding.
+    tainted_names = _source_variables(method, source, cookie_source_present, seeded_names)
+    safe_collection_outputs = {
+        name
+        for name in before_sink
+        if (
+            _helper_returns_safe_literal_list_value(method, source, tainted_names, target_name=name)
+            or _helper_returns_safe_literal_map_value(method, source, tainted_names, target_name=name)
+        )
+    }
+    # Preserve the proof through local aliases such as `Object[] args = {value,
+    # "constant"}` or `String output = value.toString()`. Only propagate from
+    # already-proven-safe locals; unknown expressions remain untouched.
+    changed = True
+    while changed:
+        changed = False
+        for name, assignments in before_sink.items():
+            if name in safe_collection_outputs:
+                continue
+            # Every assignment before the sink must be a safe alias: the last
+            # one may sit in a branch that does not run.
+            if all(_is_safe_alias(expression, safe_collection_outputs) for _offset, expression in assignments):
+                safe_collection_outputs.add(name)
+                changed = True
+    if safe_collection_outputs:
+        list_names = {
+            name
+            for node in _walk(method)
+            if node.type == "variable_declarator"
+            and (value := node.child_by_field_name("value")) is not None
+            and (name := _identifier(node.child_by_field_name("name")))
+            and ("ArrayList" in _text(source, value) or "LinkedList" in _text(source, value))
+        }
+        map_names = {
+            name
+            for node in _walk(method)
+            if node.type == "variable_declarator"
+            and (value := node.child_by_field_name("value")) is not None
+            and (name := _identifier(node.child_by_field_name("name")))
+            and "HashMap" in _text(source, value)
+        }
+        tainted_lists = {
+            _identifier(node.child_by_field_name("object"))
+            for node in _walk(method)
+            if node.type == "method_invocation"
+            and _identifier(node.child_by_field_name("name")) == "add"
+            and _identifier(node.child_by_field_name("object")) in list_names
+            and (arguments := node.child_by_field_name("arguments")) is not None
+            and _children(arguments)
+            # The item is the last argument, also for add(index, item).
+            and _is_tainted_expression(_children(arguments)[-1], tainted_names, source, cookie_source_present)
+        }
+        tainted_maps = {
+            _identifier(node.child_by_field_name("object"))
+            for node in _walk(method)
+            if node.type == "method_invocation"
+            and _identifier(node.child_by_field_name("name")) == "put"
+            and _identifier(node.child_by_field_name("object")) in map_names
+            and (arguments := node.child_by_field_name("arguments")) is not None
+            and len(_children(arguments)) >= 2
+            and _is_tainted_expression(_children(arguments)[-1], tainted_names, source, cookie_source_present)
+        }
+
+        def depends_on_tainted_list_get(name: str, visited: set[str] | None = None) -> bool:
+            visited = set() if visited is None else visited
+            if name in visited:
+                return False
+            visited.add(name)
+            for _offset, expression in before_sink.get(name, []):
+                if any(
+                    call.type == "method_invocation"
+                    and _identifier(call.child_by_field_name("name")) == "get"
+                    and _identifier(call.child_by_field_name("object")) in tainted_lists | tainted_maps
+                    for call in _walk(expression)
+                ):
+                    return True
+                if any(depends_on_tainted_list_get(dep, visited) for dep in _expression_identifiers(expression)):
+                    return True
+            return False
+
+        potentially_tainted_outputs = {
+            name for name in sink_names
+            if name in tainted_names or depends_on_tainted_list_get(name)
+        }
+        graph_tainted_sink_values = set(sink_names) & set(seeded_names or ())
+        if (
+            potentially_tainted_outputs
+            and potentially_tainted_outputs <= safe_collection_outputs
+            and not graph_tainted_sink_values
+        ):
+            return True
+
     if dependencies:
         methods = [
             node for node in _walk(root)
             if node.type == "method_declaration"
         ]
-        tainted_names = _source_variables(method, source, cookie_source_present)
         for assigned_name, assigned_expression in _assignment_pairs(method):
             if assigned_name not in dependencies or assigned_expression.start_byte >= _line_offset(source, line):
                 continue
@@ -938,6 +1266,62 @@ def finding_uses_only_proven_dead_java_input(path: Path, line: int) -> bool:
         if not reassigned:
             return True
     return False
+
+
+_JAVA_HTML_SANITIZERS = {
+    "forHtml",
+    "htmlEscape",
+    "escapeHtml",
+    "escapeHtml4",
+    "encodeForHTML",
+}
+
+
+def _helper_returns_html_sanitized_value(helper: Node, source: bytes, seeded_names: set[str]) -> bool:
+    """Prove a single-return helper encodes its tainted parameter for HTML."""
+    returns = [
+        node for node in _walk(helper)
+        if node.type == "return_statement" and node.named_children
+    ]
+    if len(returns) != 1:
+        return False
+    return_node = returns[0]
+    returned = return_node.named_children[0]
+    if returned.type == "identifier":
+        returned_name = _identifier(returned)
+        assignments = [
+            (name, expression)
+            for name, expression in _assignment_pairs(helper)
+            if name == returned_name and expression.start_byte < return_node.start_byte
+        ]
+        if len(assignments) != 1:
+            return False
+        expression = assignments[0][1]
+        if any(
+            parent.type in {"if_statement", "switch_statement", "switch_expression", "try_statement", "for_statement", "while_statement", "do_statement"}
+            for parent in _ancestors(expression)
+            if parent is not helper
+        ):
+            return False
+    else:
+        expression = returned
+
+    # The whole value must be the sanitizer's result. A sanitizer call that
+    # only forms part of it (concatenation, a ternary, another call's
+    # argument) can still pass raw input through.
+    while expression.type == "parenthesized_expression" and len(_children(expression)) == 1:
+        expression = _children(expression)[0]
+    if (
+        expression.type != "method_invocation"
+        or _identifier(expression.child_by_field_name("name")) not in _JAVA_HTML_SANITIZERS
+    ):
+        return False
+    arguments = expression.child_by_field_name("arguments")
+    sanitizer_args = _children(arguments) if arguments is not None else []
+    return bool(
+        len(sanitizer_args) == 1
+        and _expression_identifiers(sanitizer_args[0]) & seeded_names
+    )
 
 
 def _ancestors(node: Node):

@@ -15,18 +15,17 @@ rules:
       cwe: "CWE-1321"
       category: security
       confidence: MEDIUM
+      taint_source_models:
+        - javascript.web_request_fields
+        - javascript.web_request_objects
       hint: true
       fix: "Reject __proto__, constructor and prototype keys, and use a safe merge or path-setting API for untrusted objects."
       references: ["https://cwe.mitre.org/data/definitions/1321.html", "https://owasp.org/www-community/attacks/Prototype_Pollution"]
     message: External keys may reach a recursive merge or dynamic path setter; reject prototype-related keys and use safe object handling.
     pattern-sources:
-      - pattern-either:
-          - pattern: $REQ.body
-          - pattern: $REQ.query
-          - pattern: JSON.parse($INPUT)
+      - pattern: JSON.parse($INPUT)
     pattern-sinks:
       - pattern-either:
           - pattern: _.merge($TARGET, $DATA)
           - pattern: _.defaultsDeep($TARGET, $DATA)
           - pattern: merge($TARGET, $DATA)
-          - pattern: _.set($TARGET, $PATH, $VALUE)

@@ -1354,6 +1354,17 @@ func load() {
     assert result['coverage']['excluded_calls'] == {'dynamic or unsupported method':1}
 
 
+def test_http_client_call_after_two_megabytes_is_scanned(tmp_path):
+    (tmp_path / 'client.py').write_text(
+        "#" + ("x" * (2 * 1024 * 1024)) + "\nimport requests\nrequests.get('/api/users/42')\n",
+        encoding='utf-8',
+    )
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 10),
+    ]})
+    assert any(call['file'] == 'client.py' and call['path'] == '/api/users/42' for call in result['calls'])
+
+
 def test_partial_interpolation_preserves_fixed_text(tmp_path):
     (tmp_path/'client.js').write_text('fetch(`/files/item-${id}.pdf`); fetch(`/v${version}/users`);')
     routes = {'checked':True, 'endpoints':[ep('GET','/files/item-7.pdf','api.py',1), ep('GET','/files/item-7.png','api.py',2), ep('GET','/v2/users','api.py',3), ep('GET','/other/users','api.py',4)]}
@@ -4181,12 +4192,12 @@ def test_ruby_require_relative_reads_each_target_once_and_stops_at_the_cap(tmp_p
     assert len(calls) <= 1
 
 
-def test_ruby_module_name_never_reads_past_the_size_limit(tmp_path):
-    from aletheore.http_client_calls import _MAX_BYTES, _ruby_module_name
+def test_ruby_module_name_is_found_after_large_prefix(tmp_path):
+    from aletheore.http_client_calls import _ruby_module_name
 
     big = tmp_path / "big.rb"
-    big.write_text("#" * (_MAX_BYTES + 10) + "\nmodule Late\nend\n", encoding="utf-8")
-    assert _ruby_module_name(big) is None
+    big.write_text("#" + ("x" * (2 * 1024 * 1024)) + "\nmodule Late\nend\n", encoding="utf-8")
+    assert _ruby_module_name(big).group(1) == "Late"
 
 
 def test_go_imported_package_constants_declared_in_different_files_both_resolve(tmp_path):

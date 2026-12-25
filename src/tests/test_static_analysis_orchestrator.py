@@ -76,6 +76,41 @@ def test_internal_graph_candidate_merges_with_semgrep_in_either_order():
         assert finding["guard"] == graph["guard"]
 
 
+def test_real_python_graph_path_candidate_merges_at_matching_semgrep_sink(tmp_path):
+    from aletheore.call_edges import build_call_graph
+    from aletheore.static_analysis.graph_taint import find_python_graph_sql_candidates
+
+    (tmp_path / "app.py").write_text(
+        'from db import read_file\ndef handler(request):\n'
+        '    read_file(request.args.get("name"))\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "db.py").write_text(
+        'from flask import request\ndef read_file(value):\n'
+        '    return open(value or request.args.get("other")).read()\n',
+        encoding="utf-8",
+    )
+    graph, skipped = find_python_graph_sql_candidates(
+        tmp_path,
+        build_call_graph(tmp_path, ["python"]),
+        [{"file": "app.py", "handler": "handler", "path": "/files"}],
+    )
+    assert skipped == []
+    graph, = [item for item in graph if item["rule_id"] == "python-graph-cross-file-path-traversal"]
+
+    semgrep = {
+        "tool": "semgrep", "rule_id": "path-traversal-python-hint", "path": "db.py", "line": 3,
+        "category": "security", "cwe": ["CWE-22"], "confidence": "MEDIUM",
+    }
+    finding, = _deduplicate_graph_candidates([semgrep, graph])
+
+    assert finding["rule_id"] == semgrep["rule_id"]
+    assert finding["also_matched_by"] == [graph["rule_id"]]
+    evidence, = finding["corroborating_evidence"]
+    assert evidence["flow_source"] == {"file": "app.py", "line": 3}
+    assert evidence["flow_hops"] == [{"file": "app.py", "line": 3, "callee": "read_file"}]
+
+
 def test_joern_and_internal_graph_candidates_on_one_sink_become_one_finding():
     joern = {
         "tool": "joern", "rule_id": "python-cross-file-sql-injection", "path": "app.py", "line": 18,
@@ -94,13 +129,161 @@ def test_joern_and_internal_graph_candidates_on_one_sink_become_one_finding():
         assert [item["tool"] for item in finding["corroborating_evidence"]] == [second["tool"]]
 
 
-def test_two_candidates_from_one_graph_engine_on_one_sink_stay_separate():
+def test_two_candidates_from_one_graph_engine_on_one_sink_merge_and_retain_both_rule_ids():
     graph = {
         "tool": "aletheore_graph", "rule_id": "python-graph-cross-file-sql-injection", "path": "app.py",
         "line": 18, "category": "security", "cwe": ["CWE-89"], "evidence_type": "internal_graph_taint_candidate",
+        "flow_source": {"file": "route.py", "line": 7},
+        "flow_hops": [{"file": "db.py", "line": 18, "callee": "execute"}],
     }
     other = {**graph, "rule_id": "python-graph-cross-file-sql-injection-2"}
-    assert len(_deduplicate_graph_candidates([graph, other])) == 2
+    other["flow_source"] = {"file": "admin.py", "line": 12}
+    finding, = _deduplicate_graph_candidates([graph, other])
+    assert finding["rule_id"] == graph["rule_id"]
+    assert finding["also_matched_by"] == [other["rule_id"]]
+    assert finding["corroborating_evidence"][0]["rule_id"] == other["rule_id"]
+    assert finding["corroborating_evidence"][0]["tool"] == other["tool"]
+    assert finding["corroborating_evidence"][0]["flow_source"] == other["flow_source"]
+    assert finding["flow_source"] == graph["flow_source"]
+
+
+def test_two_same_line_graph_sinks_with_distinct_columns_stay_separate():
+    first = {
+        "tool": "aletheore_graph", "rule_id": "sql-one", "path": "app.py", "line": 18,
+        "column": 12, "category": "security", "cwe": ["CWE-89"],
+        "evidence_type": "internal_graph_taint_candidate",
+    }
+    second = {
+        **first, "rule_id": "sql-two", "column": 44,
+    }
+
+    findings = _deduplicate_graph_candidates([first, second])
+
+    assert len(findings) == 2
+    assert [item["column"] for item in findings] == [12, 44]
+
+
+def test_duplicate_semgrep_rules_on_same_sink_and_cwe_merge_with_both_rule_ids():
+    first = {
+        "tool": "semgrep", "rule_id": "custom-python-sql", "path": "db.py", "line": 22,
+        "category": "security", "cwe": ["CWE-89"], "message": "SQL input reaches execute",
+    }
+    second = {
+        **first, "rule_id": "registry.python.lang.security.sql-injection",
+        "message": "Potential SQL injection",
+    }
+
+    finding, = _deduplicate_graph_candidates([first, second])
+
+    assert finding["rule_id"] == first["rule_id"]
+    assert finding["also_matched_by"] == [second["rule_id"]]
+    assert finding["corroborating_evidence"][0]["rule_id"] == second["rule_id"]
+
+
+def test_cross_engine_dedup_keeps_distinct_same_line_sink_columns():
+    semgrep = {
+        "tool": "semgrep", "rule_id": "sql-injection-java", "path": "app.java", "line": 18,
+        "column": 12, "category": "security", "cwe": ["CWE-89"],
+    }
+    graph = {
+        "tool": "aletheore_graph", "rule_id": "java-graph-cross-file-sql-injection",
+        "path": "app.java", "line": 18, "column": 48, "category": "security",
+        "cwe": ["CWE-89"], "evidence_type": "internal_graph_taint_candidate",
+    }
+
+    findings = _deduplicate_graph_candidates([semgrep, graph])
+
+    assert len(findings) == 2
+    assert [item["column"] for item in findings] == [12, 48]
+
+
+def test_cross_engine_dedup_merges_matching_sink_columns():
+    semgrep = {
+        "tool": "semgrep", "rule_id": "sql-injection-java", "path": "app.java", "line": 18,
+        "column": 48, "category": "security", "cwe": ["CWE-89"],
+    }
+    graph = {
+        "tool": "aletheore_graph", "rule_id": "java-graph-cross-file-sql-injection",
+        "path": "app.java", "line": 18, "column": 48, "category": "security",
+        "cwe": ["CWE-89"], "evidence_type": "internal_graph_taint_candidate",
+    }
+
+    finding, = _deduplicate_graph_candidates([semgrep, graph])
+
+    assert finding["rule_id"] == semgrep["rule_id"]
+    assert finding["also_matched_by"] == [graph["rule_id"]]
+
+
+def test_check_static_analysis_keeps_proven_safe_flow_out_of_actionable_findings(tmp_path, monkeypatch):
+    proven = {
+        "tool": "aletheore_graph", "rule_id": "python-graph-cross-file-path-traversal",
+        "path": "files.py", "line": 18, "category": "security", "cwe": ["CWE-22"],
+        "evidence_type": "internal_graph_taint_candidate", "confidence": "LOW",
+        "guard": {"status": "proven", "checks": [{"kind": "path-containment"}]},
+    }
+    ordinary = {
+        "tool": "semgrep", "rule_id": "python-sql-injection", "path": "db.py", "line": 9,
+        "category": "security", "cwe": ["CWE-89"], "confidence": "MEDIUM",
+    }
+    def scanner(_repo):
+        return _checked([proven, ordinary])
+
+    monkeypatch.setattr(static_analysis_module, "_SCANNERS", [("static", scanner)])
+    monkeypatch.setattr(static_analysis_module, "_OPTIONAL_SCANNERS", [])
+
+    def run_safely(name, function, *args, **kwargs):
+        if name == "sonarqube":
+            return _skipped("not configured")
+        return function(*args, **kwargs)
+
+    monkeypatch.setattr(static_analysis_module, "_run_scanner_safely", run_safely)
+
+    result = check_static_analysis(tmp_path)
+
+    assert [item["rule_id"] for item in result["findings"]] == ["python-sql-injection"]
+    assert [item["rule_id"] for item in result["guarded_flows"]] == [
+        "python-graph-cross-file-path-traversal"
+    ]
+    assert result["tier_counts"] == {"HIGH": 0, "MEDIUM": 1, "INFO": 0}
+
+
+def test_check_static_analysis_applies_c_sql_proof_filter_before_returning_findings(tmp_path, monkeypatch):
+    safe_path = tmp_path / "safe.c"
+    safe_code = (
+        "int validate_id(const char *id) { for (int i = 0; id[i] != '\\0'; i++) "
+        "{ if (id[i] < '0' || id[i] > '9') return 0; } return 1; }\n"
+        "int main(int argc, char **argv) { const char *id = argv[1]; "
+        "if (!validate_id(id)) return 1; char sql[256]; "
+        'snprintf(sql, sizeof sql, "SELECT %s", id); mysql_query(connection, sql); return 0; }\n'
+    )
+    unsafe_path = tmp_path / "unsafe.c"
+    unsafe_code = "int main(int argc, char **argv) { mysql_query(connection, argv[1]); return 0; }\n"
+    safe_path.write_text(safe_code, encoding="utf-8")
+    unsafe_path.write_text(unsafe_code, encoding="utf-8")
+    safe_line = next(index for index, line in enumerate(safe_code.splitlines(), 1) if "snprintf(" in line)
+    unsafe_line = next(index for index, line in enumerate(unsafe_code.splitlines(), 1) if "mysql_query(" in line)
+
+    semgrep_findings = [
+        {
+            "tool": "semgrep", "rule_id": "sql-injection-c-hint", "path": str(safe_path), "line": safe_line,
+            "category": "security", "cwe": ["CWE-89"], "confidence": "MEDIUM",
+        },
+        {
+            "tool": "semgrep", "rule_id": "sql-injection-c-hint", "path": str(unsafe_path), "line": unsafe_line,
+            "category": "security", "cwe": ["CWE-89"], "confidence": "MEDIUM",
+        },
+    ]
+    monkeypatch.setattr(static_analysis_module, "_SCANNERS", (("semgrep", lambda _repo: _checked(semgrep_findings)),))
+    monkeypatch.setattr(static_analysis_module, "_OPTIONAL_SCANNERS", [])
+
+    def run_safely(name, function, *args, **kwargs):
+        return _skipped("not configured") if name == "sonarqube" else function(*args, **kwargs)
+
+    monkeypatch.setattr(static_analysis_module, "_run_scanner_safely", run_safely)
+
+    result = check_static_analysis(tmp_path)
+
+    assert [(item["path"], item["line"]) for item in result["findings"]] == [(str(unsafe_path), unsafe_line)]
 
 
 def test_cross_engine_dedup_keeps_distinct_locations_and_cwes():
@@ -115,6 +298,297 @@ def test_cross_engine_dedup_keeps_distinct_locations_and_cwes():
     ]
 
     assert len(_deduplicate_graph_candidates(candidates)) == 3
+
+
+def test_native_archive_bomb_and_semgrep_same_sink_merge_with_native_primary():
+    native = {
+        "tool": "aletheore_archive_bombs", "rule_id": "python-unbounded-archive-decompression",
+        "path": "app.py", "line": 12, "category": "security", "cwe": ["CWE-409"],
+    }
+    semgrep = {
+        "tool": "semgrep", "rule_id": "unbounded-archive-extraction",
+        "path": "app.py", "line": 12, "category": "security", "cwe": ["CWE-409"],
+    }
+
+    for candidates in ([semgrep, native], [native, semgrep]):
+        finding, = _deduplicate_graph_candidates(candidates)
+
+        assert finding["tool"] == "aletheore_archive_bombs"
+        assert finding["rule_id"] == "python-unbounded-archive-decompression"
+        assert finding["also_matched_by"] == ["unbounded-archive-extraction"]
+
+
+def test_native_archive_slip_and_semgrep_same_sink_merge_with_native_primary():
+    native = {
+        "tool": "aletheore_archive_slip", "rule_id": "java-archive-member-path-traversal",
+        "path": "Extract.java", "line": 14, "category": "security", "cwe": ["CWE-22"],
+    }
+    semgrep = {
+        "tool": "semgrep", "rule_id": "java-archive-path-traversal",
+        "path": "Extract.java", "line": 14, "category": "security", "cwe": ["CWE-22"],
+    }
+
+    for candidates in ([semgrep, native], [native, semgrep]):
+        finding, = _deduplicate_graph_candidates(candidates)
+
+        assert finding["tool"] == "aletheore_archive_slip"
+        assert finding["also_matched_by"] == ["java-archive-path-traversal"]
+
+
+def test_native_parser_recursion_and_semgrep_same_rule_merge_at_the_try_statement():
+    native = {
+        "tool": "aletheore_parse_recursion", "rule_id": "python-parse-missing-recursionerror",
+        "path": "reader.py", "line": 5, "category": "reliability", "confidence": "MEDIUM",
+    }
+    semgrep = {
+        "tool": "semgrep", "rule_id": "python-parse-missing-recursionerror",
+        "path": "reader.py", "line": 5, "category": "reliability", "confidence": "MEDIUM",
+    }
+
+    for candidates in ([semgrep, native], [native, semgrep]):
+        finding, = _deduplicate_graph_candidates(candidates)
+
+        assert finding["tool"] == "aletheore_parse_recursion"
+        assert finding.get("also_matched_by", []) == []
+        assert finding["corroborating_evidence"][0]["tool"] == "semgrep"
+
+
+def test_native_file_read_and_semgrep_same_rule_merge_with_native_primary():
+    native = {
+        "tool": "aletheore_file_read_in_loop", "rule_id": "python-file-read-in-loop",
+        "path": "worker.py", "line": 9, "category": "performance", "confidence": "LOW",
+    }
+    semgrep = {
+        "tool": "semgrep", "rule_id": "python-file-read-in-loop",
+        "path": "worker.py", "line": 9, "category": "performance", "confidence": "LOW",
+    }
+
+    for candidates in ([semgrep, native], [native, semgrep]):
+        finding, = _deduplicate_graph_candidates(candidates)
+
+        assert finding["tool"] == "aletheore_file_read_in_loop"
+        assert finding["corroborating_evidence"][0]["tool"] == "semgrep"
+
+
+def test_native_file_read_in_loop_scanner_runs_in_main_static_analysis(tmp_path, monkeypatch):
+    from aletheore.static_analysis.file_read_in_loop_scanner import check_file_reads_in_loops
+
+    (tmp_path / "worker.py").write_text(
+        "for item in items:\n    Path(item.path).read_text()\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(static_analysis_module, "_SCANNERS", (("file_reads_in_loops", check_file_reads_in_loops),))
+    monkeypatch.setattr(static_analysis_module, "_OPTIONAL_SCANNERS", ())
+
+    result = static_analysis_module.check_static_analysis(tmp_path)
+
+    finding, = result["findings"]
+    assert "file_reads_in_loops" in result["tools_run"]
+    assert finding["tool"] == "aletheore_file_read_in_loop"
+    assert finding["line"] == 2
+
+
+def test_native_unbounded_read_scanner_runs_in_main_static_analysis(tmp_path, monkeypatch):
+    from aletheore.static_analysis.unbounded_read_scanner import check_unbounded_python_reads
+
+    (tmp_path / "reader.py").write_text("payload = Path(path).read_bytes()\n", encoding="utf-8")
+    monkeypatch.setattr(static_analysis_module, "_SCANNERS", (("unbounded_reads", check_unbounded_python_reads),))
+    monkeypatch.setattr(static_analysis_module, "_OPTIONAL_SCANNERS", ())
+
+    result = static_analysis_module.check_static_analysis(tmp_path)
+
+    finding, = result["findings"]
+    assert "unbounded_reads" in result["tools_run"]
+    assert finding["tool"] == "aletheore_unbounded_read"
+    assert finding["line"] == 1
+
+
+def test_native_relative_path_and_semgrep_same_rule_merge_at_the_path():
+    native = {
+        "tool": "aletheore_relative_path", "rule_id": "python-relative-path-not-normalized",
+        "path": "paths.py", "line": 7, "category": "correctness", "confidence": "MEDIUM",
+    }
+    semgrep = {
+        "tool": "semgrep", "rule_id": "python-relative-path-not-normalized",
+        "path": "paths.py", "line": 7, "category": "correctness", "confidence": "MEDIUM",
+    }
+
+    for candidates in ([semgrep, native], [native, semgrep]):
+        finding, = _deduplicate_graph_candidates(candidates)
+
+        assert finding["tool"] == "aletheore_relative_path"
+        assert finding["corroborating_evidence"][0]["tool"] == "semgrep"
+
+
+def test_native_relative_path_scanner_runs_in_main_static_analysis(tmp_path, monkeypatch):
+    from aletheore.static_analysis.relative_path_scanner import check_relative_path_normalization
+
+    (tmp_path / "paths.py").write_text(
+        "from pathlib import Path\nvalue = (Path(base).parent / ref).as_posix()\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(static_analysis_module, "_SCANNERS", (("relative_paths", check_relative_path_normalization),))
+    monkeypatch.setattr(static_analysis_module, "_OPTIONAL_SCANNERS", ())
+
+    result = static_analysis_module.check_static_analysis(tmp_path)
+
+    finding, = result["findings"]
+    assert "relative_paths" in result["tools_run"]
+    assert finding["tool"] == "aletheore_relative_path"
+    assert finding["line"] == 2
+
+
+def test_native_crlf_regex_and_semgrep_same_rule_merge_at_the_pattern():
+    native = {
+        "tool": "aletheore_crlf_regex", "rule_id": "crlf-sensitive-multiline-regex",
+        "path": "parser.py", "line": 3, "category": "portability", "confidence": "LOW",
+    }
+    semgrep = {
+        "tool": "semgrep", "rule_id": "crlf-sensitive-multiline-regex",
+        "path": "parser.py", "line": 3, "category": "portability", "confidence": "LOW",
+    }
+
+    for candidates in ([semgrep, native], [native, semgrep]):
+        finding, = _deduplicate_graph_candidates(candidates)
+
+        assert finding["tool"] == "aletheore_crlf_regex"
+        assert finding["corroborating_evidence"][0]["tool"] == "semgrep"
+
+
+def test_native_crlf_regex_scanner_runs_in_main_static_analysis(tmp_path, monkeypatch):
+    from aletheore.static_analysis.crlf_regex_scanner import check_crlf_sensitive_regexes
+
+    (tmp_path / "parser.py").write_text(
+        "import re\npattern = re.compile(r'^name=.*$', re.MULTILINE)\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(static_analysis_module, "_SCANNERS", (("crlf_regexes", check_crlf_sensitive_regexes),))
+    monkeypatch.setattr(static_analysis_module, "_OPTIONAL_SCANNERS", ())
+
+    result = static_analysis_module.check_static_analysis(tmp_path)
+
+    finding, = result["findings"]
+    assert "crlf_regexes" in result["tools_run"]
+    assert finding["tool"] == "aletheore_crlf_regex"
+    assert finding["line"] == 2
+
+
+def test_native_subprocess_encoding_and_semgrep_same_rule_merge_at_the_call():
+    native = {
+        "tool": "aletheore_subprocess_encoding", "rule_id": "python-subprocess-text-no-encoding",
+        "path": "worker.py", "line": 5, "category": "portability", "confidence": "HIGH",
+    }
+    semgrep = {
+        "tool": "semgrep", "rule_id": "python-subprocess-text-no-encoding",
+        "path": "worker.py", "line": 5, "category": "portability", "confidence": "HIGH",
+    }
+
+    for candidates in ([semgrep, native], [native, semgrep]):
+        finding, = _deduplicate_graph_candidates(candidates)
+
+        assert finding["tool"] == "aletheore_subprocess_encoding"
+        assert finding["corroborating_evidence"][0]["tool"] == "semgrep"
+
+
+def test_native_subprocess_encoding_scanner_runs_in_main_static_analysis(tmp_path, monkeypatch):
+    from aletheore.static_analysis.subprocess_encoding_scanner import check_subprocess_encoding
+
+    (tmp_path / "worker.py").write_text(
+        "import subprocess\nsubprocess.run(['tool'], text=True)\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(static_analysis_module, "_SCANNERS", (("subprocess_encoding", check_subprocess_encoding),))
+    monkeypatch.setattr(static_analysis_module, "_OPTIONAL_SCANNERS", ())
+
+    result = static_analysis_module.check_static_analysis(tmp_path)
+
+    finding, = result["findings"]
+    assert "subprocess_encoding" in result["tools_run"]
+    assert finding["tool"] == "aletheore_subprocess_encoding"
+    assert finding["line"] == 2
+
+
+def test_native_mutable_default_and_semgrep_same_rule_merge_at_the_definition():
+    native = {
+        "tool": "aletheore_mutable_default", "rule_id": "python-mutable-default",
+        "path": "worker.py", "line": 5, "category": "correctness", "confidence": "MEDIUM",
+    }
+    semgrep = {
+        "tool": "semgrep", "rule_id": "python-mutable-default",
+        "path": "worker.py", "line": 5, "category": "correctness", "confidence": "MEDIUM",
+    }
+
+    for candidates in ([semgrep, native], [native, semgrep]):
+        finding, = _deduplicate_graph_candidates(candidates)
+
+        assert finding["tool"] == "aletheore_mutable_default"
+        assert finding["corroborating_evidence"][0]["tool"] == "semgrep"
+
+
+def test_native_mutable_default_scanner_runs_in_main_static_analysis(tmp_path, monkeypatch):
+    from aletheore.static_analysis.mutable_default_scanner import check_mutable_defaults
+
+    (tmp_path / "worker.py").write_text("def f(values=[]):\n    return values\n", encoding="utf-8")
+    monkeypatch.setattr(static_analysis_module, "_SCANNERS", (("mutable_defaults", check_mutable_defaults),))
+    monkeypatch.setattr(static_analysis_module, "_OPTIONAL_SCANNERS", ())
+
+    result = static_analysis_module.check_static_analysis(tmp_path)
+
+    finding, = result["findings"]
+    assert "mutable_defaults" in result["tools_run"]
+    assert finding["tool"] == "aletheore_mutable_default"
+    assert finding["line"] == 1
+
+
+def test_native_unbounded_read_and_semgrep_same_rule_merge_at_the_call():
+    native = {
+        "tool": "aletheore_unbounded_read",
+        "rule_id": "python-repository-file-read-without-visible-size-cap",
+        "path": "reader.py", "line": 7, "category": "correctness", "confidence": "LOW",
+    }
+    semgrep = {
+        "tool": "semgrep",
+        "rule_id": "python-repository-file-read-without-visible-size-cap",
+        "path": "reader.py", "line": 7, "category": "correctness", "confidence": "LOW",
+    }
+
+    for candidates in ([semgrep, native], [native, semgrep]):
+        finding, = _deduplicate_graph_candidates(candidates)
+
+        assert finding["tool"] == "aletheore_unbounded_read"
+        assert finding["corroborating_evidence"][0]["tool"] == "semgrep"
+
+
+def test_native_parser_recursion_scanner_runs_in_main_static_analysis(tmp_path, monkeypatch):
+    from aletheore.static_analysis.parse_recursion_scanner import check_parse_recursion
+
+    (tmp_path / "reader.py").write_text('''
+import json
+try:
+    data = json.loads(raw)
+except ValueError:
+    data = None
+''', encoding="utf-8")
+    monkeypatch.setattr(static_analysis_module, "_SCANNERS", (("parse_recursion", check_parse_recursion),))
+    monkeypatch.setattr(static_analysis_module, "_OPTIONAL_SCANNERS", ())
+
+    result = static_analysis_module.check_static_analysis(tmp_path)
+
+    finding, = result["findings"]
+    assert "parse_recursion" in result["tools_run"]
+    assert finding["tool"] == "aletheore_parse_recursion"
+    assert finding["line"] == 3
+
+
+def test_native_archive_bomb_finding_reaches_static_analysis_output(tmp_path, monkeypatch):
+    from aletheore.static_analysis.archive_bomb_scanner import check_archive_bombs
+
+    (tmp_path / "unpack.js").write_text("const output = gunzipSync(upload);\n", encoding="utf-8")
+    monkeypatch.setattr(static_analysis_module, "_SCANNERS", (("archive_bombs", check_archive_bombs),))
+    monkeypatch.setattr(static_analysis_module, "_OPTIONAL_SCANNERS", ())
+
+    result = static_analysis_module.check_static_analysis(tmp_path)
+
+    finding, = result["findings"]
+    assert "archive_bombs" in result["tools_run"]
+    assert finding["tool"] == "aletheore_archive_bombs"
+    assert finding["rule_id"] == "javascript-unbounded-archive-decompression"
 
 
 def test_check_static_analysis_merges_same_sink_joern_candidate_into_primary_finding(tmp_path, monkeypatch):
@@ -344,6 +818,31 @@ def test_route_reachable_native_graph_taint_promotes_to_medium(tmp_path):
     assert result["tier_counts"] == {"HIGH": 0, "MEDIUM": 1, "INFO": 0}
 
 
+def test_route_annotation_preserves_proven_guarded_flows_out_of_actionable_findings():
+    proven = {
+        "tool": "aletheore_graph", "path": "src/routes.py", "line": 5,
+        "rule_id": "python-graph-cross-file-path-traversal", "confidence": "LOW",
+        "hint": True, "evidence_type": "internal_graph_taint_candidate",
+        "request_input_flow": True, "category": "security", "cwe": ["CWE-22"],
+        "guard": {"status": "proven", "checks": [{"kind": "path-containment"}]},
+    }
+    result = {"findings": [proven], "tier_counts": {"HIGH": 0, "MEDIUM": 0, "INFO": 1}}
+    modules = [{
+        "path": "src/routes.py", "imports": [],
+        "symbols": {"functions": [{"name": "handler", "start_line": 2, "end_line": 8}]},
+    }]
+    endpoints = [{
+        "file": "src/routes.py", "handler": "handler", "method": "GET",
+        "path": "/files/{name}", "unresolved": False,
+    }]
+
+    annotate_route_reachable_findings(result, modules, endpoints)
+
+    assert result["findings"] == []
+    assert result["guarded_flows"] == [proven]
+    assert result["tier_counts"] == {"HIGH": 0, "MEDIUM": 0, "INFO": 0}
+
+
 def test_route_handler_context_uses_real_endpoint_and_import_graph(tmp_path):
     routes = tmp_path / "routes.js"
     routes.write_text(
@@ -423,6 +922,86 @@ def test_route_reachability_uses_internal_graph_for_typed_receiver_calls(tmp_pat
     assert finding["route_call_context"] is True
     assert finding["routes"][0]["call_path"] == ["handler", "run"]
     assert "route_confirmed_flow" not in finding
+
+
+def test_request_flow_findings_in_test_paths_are_kept_as_hints(tmp_path):
+    result = {"findings": [{
+        "tool": "aletheore_graph", "path": "tests/fixture.cpp", "line": 12,
+        "rule_id": "c-cpp-graph-external-input-path-traversal",
+        "request_input_flow": True, "confidence": "LOW", "hint": True,
+        "category": "security", "cwe": ["CWE-22"],
+    }]}
+
+    annotate_route_reachable_findings(
+        result,
+        [{"path": "tests/fixture.cpp", "imports": [], "symbols": {}}],
+        [],
+    )
+
+    finding = result["findings"][0]
+    assert finding["test_code"] is True
+    assert finding["hint"] is True
+    assert finding["test_code_basis"] == "finding is in a test, fixture, or spec path"
+
+
+def test_non_flow_scanner_findings_in_test_paths_are_kept_as_hints():
+    result = {"findings": [
+        {
+            "tool": "bandit", "rule_id": "B603", "type": "vulnerability",
+            "category": "security", "path": "tests/test_subprocess.py", "line": 12,
+        },
+        {
+            "tool": "bandit", "rule_id": "B603", "type": "vulnerability",
+            "category": "security", "path": "src/cli.py", "line": 12,
+        },
+    ]}
+
+    annotate_route_reachable_findings(result, [], [])
+
+    test_finding, production_finding = result["findings"]
+    assert test_finding["test_code"] is True
+    assert test_finding["hint"] is True
+    assert test_finding["test_code_basis"] == "finding is in a test, fixture, or spec path"
+    assert "hint" not in production_finding
+
+
+def test_request_flow_with_test_only_source_or_helper_is_marked_test_code(tmp_path):
+    result = {"findings": [{
+        "tool": "aletheore_graph", "path": "src/cJSON.c", "line": 566,
+        "rule_id": "c-cpp-graph-untrusted-buffer-operation",
+        "request_input_flow": True, "confidence": "LOW", "hint": True,
+        "flow_source": {"file": "fuzzing/afl.c", "line": 85},
+        "flow_hops": [{"file": "src/cJSON.c", "line": 1338, "callee": "print_value"}],
+        "category": "security", "cwe": ["CWE-120"],
+    }]}
+
+    annotate_route_reachable_findings(
+        result,
+        [{"path": "src/cJSON.c", "imports": [], "symbols": {}}],
+        [],
+    )
+
+    finding = result["findings"][0]
+    assert finding["test_code"] is True
+    assert finding["hint"] is True
+    assert finding["test_code_basis"] == "flow source or call path uses a test, fixture, spec, or fuzzing path"
+
+
+def test_request_flow_test_context_is_marked_without_module_graph():
+    result = {"findings": [{
+        "tool": "aletheore_graph", "path": "src/cJSON.c", "line": 566,
+        "rule_id": "c-cpp-graph-untrusted-buffer-operation",
+        "request_input_flow": True, "confidence": "LOW", "hint": True,
+        "flow_source": {"file": "fuzzing/afl.c", "line": 85},
+        "flow_hops": [{"file": "src/cJSON.c", "line": 1338, "callee": "print_value"}],
+        "category": "security", "cwe": ["CWE-120"],
+    }]}
+
+    annotate_route_reachable_findings(result, [], [])
+
+    finding = result["findings"][0]
+    assert finding["test_code"] is True
+    assert finding["hint"] is True
 
 
 def test_route_call_context_resolves_self_calls_within_class_scope(tmp_path):
@@ -525,7 +1104,7 @@ def test_route_handler_context_reports_import_graph_budget_exhaustion(monkeypatc
 # to be replaced. check_sonarqube is looked up fresh by name on every call
 # instead (see check_static_analysis's own body), which is why that one
 # still works patched individually - see the last test below.
-def _patch_required_scanners(monkeypatch, dependency_lockfiles=None, dependency_lifecycle=None, schema_indexes=None, structured_syntax=None, duplicate_code=None, lock_order=None, semantic_hints=None, test_assertions=None, cli_docs=None, semgrep=None, gosec=None, bandit=None, trivy=None, pmd=None, environment_variables=None, vendored_code=None):
+def _patch_required_scanners(monkeypatch, dependency_lockfiles=None, dependency_lifecycle=None, schema_indexes=None, structured_syntax=None, archive_slip=None, duplicate_code=None, lock_order=None, semantic_hints=None, test_assertions=None, cli_docs=None, semgrep=None, gosec=None, bandit=None, trivy=None, pmd=None, environment_variables=None, vendored_code=None):
     monkeypatch.setattr(
         static_analysis_module,
         "_SCANNERS",
@@ -534,6 +1113,7 @@ def _patch_required_scanners(monkeypatch, dependency_lockfiles=None, dependency_
             ("dependency_lifecycle", dependency_lifecycle or (lambda repo_path: _checked([]))),
             ("schema_indexes", schema_indexes or (lambda repo_path: _checked([]))),
             ("structured_syntax", structured_syntax or (lambda repo_path: _checked([]))),
+            ("archive_slip", archive_slip or (lambda repo_path: _checked([]))),
             ("duplicate_code", duplicate_code or (lambda repo_path: _checked([]))),
             ("lock_order", lock_order or (lambda repo_path: _checked([]))),
             ("semantic_hints", semantic_hints or (lambda repo_path: _checked([]))),
@@ -601,7 +1181,7 @@ def test_check_static_analysis_aggregates_tools_run_and_skipped(tmp_path, monkey
         "security": 1, "correctness": 0, "supply-chain": 0, "performance": 0,
         "portability": 0, "reliability": 0, "other": 3,
     }
-    assert sorted(result["tools_run"]) == ["bandit", "cli_docs", "dependency_lifecycle", "dependency_lockfiles", "duplicate_code", "environment_variables", "gosec", "lock_order", "pmd", "schema_indexes", "semantic_hints", "semgrep", "structured_syntax", "test_assertions", "trivy", "vendored_code"]
+    assert sorted(result["tools_run"]) == ["archive_slip", "bandit", "cli_docs", "dependency_lifecycle", "dependency_lockfiles", "duplicate_code", "environment_variables", "gosec", "lock_order", "pmd", "schema_indexes", "semantic_hints", "semgrep", "structured_syntax", "test_assertions", "trivy", "vendored_code"]
     assert result["tools_skipped"] == [
         {
             "tool": "bearer",
@@ -949,6 +1529,15 @@ def test_typosquat_hint_flows_through_default_dependency_scanner_aggregation(tmp
     assert finding["content_fingerprint"]
 
 
+def test_content_fingerprint_reads_finding_line_past_two_megabytes(tmp_path):
+    from aletheore.static_analysis import _content_fingerprint
+
+    path = tmp_path / "large.py"
+    path.write_text("#" + ("x" * (2 * 1024 * 1024)) + "\n# context\nunsafe_call()\n")
+    fingerprint = _content_fingerprint(tmp_path, "large.py", 3, {})
+    assert fingerprint is not None
+
+
 def test_default_scanners_run_concurrently_but_report_in_fixed_order(tmp_path, monkeypatch):
     # They overlap (stage time ~ the slowest tool) yet tools_run and
     # findings keep _SCANNERS order, so output matches the sequential path.
@@ -956,7 +1545,7 @@ def test_default_scanners_run_concurrently_but_report_in_fixed_order(tmp_path, m
     import time
 
     monkeypatch.delenv("ALETHEORE_DISABLE_PARALLEL_PARSE", raising=False)
-    started = threading.Barrier(16, timeout=5)
+    started = threading.Barrier(17, timeout=5)
 
     def scanner(name, delay):
         def run(repo_path):
@@ -970,6 +1559,7 @@ def test_default_scanners_run_concurrently_but_report_in_fixed_order(tmp_path, m
         dependency_lifecycle=scanner("dependency_lifecycle", 0.03),
         schema_indexes=scanner("schema_indexes", 0.035),
         structured_syntax=scanner("structured_syntax", 0.033),
+        archive_slip=scanner("archive_slip", 0.027),
         duplicate_code=scanner("duplicate_code", 0.028), cli_docs=scanner("cli_docs", 0.045),
         lock_order=scanner("lock_order", 0.019),
         semantic_hints=scanner("semantic_hints", 0.022),
@@ -981,8 +1571,8 @@ def test_default_scanners_run_concurrently_but_report_in_fixed_order(tmp_path, m
     )
     _patch_optional_scanners(monkeypatch)
     result = static_analysis_module.check_static_analysis(tmp_path)
-    assert result["tools_run"] == ["dependency_lockfiles", "dependency_lifecycle", "schema_indexes", "structured_syntax", "duplicate_code", "lock_order", "semantic_hints", "test_assertions", "cli_docs", "semgrep", "gosec", "bandit", "trivy", "pmd", "environment_variables", "vendored_code"]
-    assert [f["tool"] for f in result["findings"]] == ["dependency_lockfiles", "dependency_lifecycle", "schema_indexes", "structured_syntax", "duplicate_code", "lock_order", "semantic_hints", "test_assertions", "cli_docs", "semgrep", "gosec", "bandit", "trivy", "pmd", "environment_variables", "vendored_code"]
+    assert result["tools_run"] == ["dependency_lockfiles", "dependency_lifecycle", "schema_indexes", "structured_syntax", "archive_slip", "duplicate_code", "lock_order", "semantic_hints", "test_assertions", "cli_docs", "semgrep", "gosec", "bandit", "trivy", "pmd", "environment_variables", "vendored_code"]
+    assert [f["tool"] for f in result["findings"]] == ["dependency_lockfiles", "dependency_lifecycle", "schema_indexes", "structured_syntax", "archive_slip", "duplicate_code", "lock_order", "semantic_hints", "test_assertions", "cli_docs", "semgrep", "gosec", "bandit", "trivy", "pmd", "environment_variables", "vendored_code"]
 
 
 def test_default_scanners_stay_sequential_when_parallelism_is_disabled(tmp_path, monkeypatch):
@@ -1002,3 +1592,4 @@ def test_default_scanners_stay_sequential_when_parallelism_is_disabled(tmp_path,
     _patch_optional_scanners(monkeypatch)
     static_analysis_module.check_static_analysis(tmp_path)
     assert max(peak) == 1
+

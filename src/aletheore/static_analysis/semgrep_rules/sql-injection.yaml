@@ -77,6 +77,9 @@ rules:
     severity: WARNING
     paths:
       exclude:
+        # Browser assets cannot execute server-side database queries and may
+        # contain large generated UI code that needlessly stresses taint.
+        - "**/static/**"
         - "**/__tests__/**"
         - "**/tests/**"
         - "**/test/**"
@@ -564,6 +567,7 @@ rules:
           - pattern: $DB->exec($SQL)
           - pattern: mysqli_query($DB, $SQL)
           - pattern: mysqli_multi_query($DB, $SQL)
+          - pattern: mysqli_real_query($DB, $SQL)
           - pattern: $PDO->query($SQL)
   - id: sql-injection-c-hint
     languages: [c]

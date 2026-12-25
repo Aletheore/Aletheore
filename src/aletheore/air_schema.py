@@ -357,6 +357,7 @@ AIR_JSON_SCHEMA: dict = {
                         "handlers": _arr(_HANDLER),
                         "by_error_type": _arr(_ERROR_SUMMARY),
                         "truncated": _BOOL,
+                        "tools_skipped": _arr(_STR),
                     },
                     required=["checked"],
                 ),
@@ -424,9 +425,10 @@ AIR_JSON_SCHEMA: dict = {
                             "other": _INT,
                         }),
                         "findings": _arr(_STATIC_ANALYSIS_FINDING),
+                        "guarded_flows": _ANY_LIST,
                         "dataflow_paths": _ANY_LIST,
                     }
-                ), "tier_counts", "category_counts"),
+                ), "tier_counts", "category_counts", "guarded_flows"),
                 "network_access_audit": _NETWORK_ACCESS_AUDIT,
                 # External Prowler cloud-account evidence is optional and has
                 # no source-code path; imported findings remain explicit hints.

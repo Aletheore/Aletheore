@@ -13,7 +13,6 @@ from aletheore import safe_xml as ElementTree, safe_yaml
 import yaml
 from tree_sitter import Node
 from aletheore.user_paths import user_home
-from aletheore.safe_io import record_unreadable
 from aletheore.network_audit import ContextPropagatingThreadPoolExecutor
 
 OSV_BATCH_URL = "https://api.osv.dev/v1/querybatch"
@@ -38,30 +37,18 @@ VULN_DETAIL_FETCH_WALL_CLOCK_TIMEOUT_SECONDS = 30
 # without letting real staleness accumulate for long.
 DEFAULT_VULNERABILITY_CACHE_PATH = user_home() / ".cache" / "aletheore" / "vulnerability-cache.json"
 _VULNERABILITY_CACHE_TTL_SECONDS = 24 * 60 * 60
-_MAX_PACKAGE_JSON_BYTES = 64 * 1024 * 1024
-_MAX_DEPENDENCY_MANIFEST_BYTES = 2 * 1024 * 1024
 _MAX_NPM_V1_DEPTH = 512
 _MAX_NPM_V1_NODES = 250_000
 _MAX_LOCKFILE_PACKAGES = 250_000
 
 
-class _ManifestTooLargeError(OSError):
-    """A repository-controlled dependency manifest exceeded its read budget."""
+def _read_manifest_bytes(path: Path) -> bytes:
+    """Read the complete dependency manifest without silently losing later declarations."""
+    return path.read_bytes()
 
 
-def _read_manifest_bytes(path: Path, limit: int = _MAX_DEPENDENCY_MANIFEST_BYTES) -> bytes:
-    """Read one dependency manifest within a hard byte limit."""
-    with path.open("rb") as source_file:
-        raw = source_file.read(limit + 1)
-    if len(raw) > limit:
-        reason = f"file exceeds {limit}-byte read limit"
-        record_unreadable(path, reason)
-        raise _ManifestTooLargeError(reason)
-    return raw
-
-
-def _read_manifest_text(path: Path, limit: int = _MAX_DEPENDENCY_MANIFEST_BYTES) -> str:
-    return _read_manifest_bytes(path, limit).decode("utf-8", errors="ignore")
+def _read_manifest_text(path: Path) -> str:
+    return _read_manifest_bytes(path).decode("utf-8", errors="ignore")
 
 
 class _DependencyPins(list):
@@ -73,12 +60,8 @@ class _DependencyPins(list):
 
 
 def _read_package_json(path: Path) -> dict | None:
-    """Read JSON package metadata within a fixed memory/depth budget."""
-    with path.open("rb") as source_file:
-        raw = source_file.read(_MAX_PACKAGE_JSON_BYTES + 1)
-    if len(raw) > _MAX_PACKAGE_JSON_BYTES:
-        return None
-    return json.loads(raw)
+    """Read complete JSON package metadata; parser recursion budgets stay separate."""
+    return json.loads(path.read_bytes())
 
 # Use certifi's CA bundle explicitly rather than the system default SSL context.
 # On macOS, Python installed from python.org commonly has no default CA bundle
@@ -734,6 +717,57 @@ def _parse_bun_lock_pins(lock_path: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
+def _deno_lock_paths(repo_path: Path) -> list[Path]:
+    configs = [repo_path / name for name in ("deno.json", "deno.jsonc") if (repo_path / name).is_file()]
+    lock_paths: list[Path] = []
+    if configs:
+        from aletheore.scanner.js_resolve import _strip_jsonc
+
+        for config in configs:
+            try:
+                data = json.loads(_strip_jsonc(_read_manifest_text(config)))
+            except (ValueError, RecursionError, OSError):
+                continue
+            lock = data.get("lock", True) if isinstance(data, dict) else True
+            if lock is False:
+                continue
+            lock_name = "deno.lock"
+            if isinstance(lock, dict) and isinstance(lock.get("path"), str):
+                configured = Path(lock["path"])
+                if configured.is_absolute() or ".." in configured.parts or not configured.parts:
+                    continue
+                lock_name = configured.as_posix().removeprefix("./")
+            lock_paths.append(repo_path / lock_name)
+    else:
+        lock_paths.append(repo_path / "deno.lock")
+    return list(dict.fromkeys(lock_paths))
+
+
+def _parse_deno_lock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+    """Query the npm-compatible package entries in Deno lockfiles through OSV npm."""
+
+    pins: list[tuple[str, str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for lock_path in _deno_lock_paths(repo_path):
+        if not lock_path.is_file() or lock_path.is_symlink():
+            continue
+        try:
+            data = json.loads(_read_manifest_text(lock_path))
+        except (ValueError, RecursionError, OSError):
+            continue
+        packages = data.get("npm") if isinstance(data, dict) else None
+        if not isinstance(packages, dict):
+            continue
+        for package_spec in packages:
+            if not isinstance(package_spec, str):
+                continue
+            name, version = _split_npm_lock_spec(package_spec)
+            if name and _NPM_LOCK_VERSION_RE.fullmatch(version) and (name, version) not in seen:
+                seen.add((name, version))
+                pins.append((name, version, "npm"))
+    return pins
+
+
 def _walk_npm_v1_dependencies(tree) -> list[tuple[str, str, str]]:
     pins = _DependencyPins()
     if not isinstance(tree, dict):
@@ -948,8 +982,8 @@ def _parse_pubspec_lock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     if not lock_file.exists():
         return []
     try:
-        data = yaml.safe_load(lock_file.read_text(encoding="utf-8", errors="ignore"))
-    except yaml.YAMLError:
+        data = safe_yaml.safe_load_file(lock_file)
+    except (OSError, yaml.YAMLError, RecursionError):
         return []
     packages = data.get("packages") if isinstance(data, dict) else None
     if not isinstance(packages, dict):
@@ -994,8 +1028,8 @@ def _parse_podfile_lock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     if not lock_file.exists():
         return []
     try:
-        data = safe_yaml.safe_load(_read_manifest_text(lock_file))
-    except (yaml.YAMLError, RecursionError):
+        data = safe_yaml.safe_load_file(lock_file)
+    except (OSError, yaml.YAMLError, RecursionError):
         return []
     if not isinstance(data, dict):
         return []
@@ -1348,8 +1382,6 @@ def _parse_gradle_kts_pins(
         return []
     try:
         source = _read_manifest_bytes(build_file)
-    except _ManifestTooLargeError:
-        raise
     except OSError:
         return []
     parser = _TSParser(KOTLIN_LANGUAGE)
@@ -1421,8 +1453,6 @@ def _parse_gradle_groovy_pins(build_file: Path) -> list[tuple[str, str, str]]:
     """
     try:
         text = _read_manifest_text(build_file)
-    except _ManifestTooLargeError:
-        raise
     except OSError:
         return []
     pins = []
@@ -1558,7 +1588,7 @@ def _parse_mix_lock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
 
 def _pin_parsers():
     return (
-        _parse_python_pins, _parse_npm_pins, _parse_go_pins, _parse_cargo_pins, _parse_maven_pins,
+        _parse_python_pins, _parse_npm_pins, _parse_deno_lock_pins, _parse_go_pins, _parse_cargo_pins, _parse_maven_pins,
         _parse_gemfile_lock_pins, _parse_composer_pins, _parse_nuget_pins, _parse_gradle_pins,
         _parse_swift_package_resolved_pins, _parse_mix_lock_pins, _parse_pubspec_lock_pins,
         _parse_podfile_lock_pins,
@@ -1587,9 +1617,7 @@ def _pin_info_fields(info: dict) -> dict:
     if info.get("partial_advisory_coverage"):
         fields["partial_advisory_coverage"] = True
         notes = [fields["note"]] if fields.get("note") else []
-        notes.append(
-            "CocoaPods advisory coverage is partial: only released versions of public GitHub-hosted source-control pods were queried; packages from Specs repositories need a source mapping and were not checked."
-        )
+        notes.extend(info.get("partial_advisory_reasons", []))
         fields["note"] = "; ".join(notes)
     return fields
 
@@ -1635,16 +1663,62 @@ def collect_pins(repo_path: Path) -> tuple[list[tuple[str, str, str]], dict[tupl
                 pins.append(pin)
             if rel_dir not in owners:
                 owners.append(rel_dir)
+    partial_reasons = []
+    if any("Podfile" in files or "Podfile.lock" in files for files in discovery["files"].values()):
+        partial_reasons.append(
+            "CocoaPods advisory coverage is partial: only released versions of public GitHub-hosted source-control pods were queried; packages from Specs repositories need a source mapping and were not checked."
+        )
+    deno_jsr_present = False
+    from aletheore.scanner.js_resolve import _strip_jsonc
+    for rel_dir, filenames in discovery["files"].items():
+        directory = repo_path if rel_dir == "." else repo_path / rel_dir
+        for config_name in ("deno.json", "deno.jsonc"):
+            if config_name not in filenames:
+                continue
+            try:
+                config = json.loads(_strip_jsonc(_read_manifest_text(directory / config_name)))
+            except (ValueError, RecursionError, OSError):
+                continue
+            if not isinstance(config, dict):
+                continue
+            entries = [config.get("imports")]
+            scopes = config.get("scopes")
+            if isinstance(scopes, dict):
+                entries.extend(scopes.values())
+            deno_jsr_present |= any(
+                isinstance(mapping, dict)
+                and any(
+                    isinstance(value, str)
+                    and value.strip().casefold().startswith(("jsr:", "http://", "https://"))
+                    for value in mapping.values()
+                )
+                for mapping in entries
+            )
+        if any(name in filenames for name in ("deno.json", "deno.jsonc", "deno.lock")):
+            for lock_path in _deno_lock_paths(directory):
+                if not lock_path.is_file() or lock_path.is_symlink():
+                    continue
+                try:
+                    lock_data = json.loads(_read_manifest_text(lock_path))
+                except (ValueError, RecursionError, OSError):
+                    continue
+                if isinstance(lock_data, dict) and any(
+                    isinstance(lock_data.get(key), dict) and bool(lock_data[key])
+                    for key in ("jsr", "remote")
+                ):
+                    deno_jsr_present = True
+    if deno_jsr_present:
+        partial_reasons.append(
+            "Deno advisory coverage is partial: npm packages in deno.lock were checked, but JSR and direct HTTP(S) imports do not map to a supported OSV package ecosystem."
+        )
     info = {
         "manifest_dirs": list(discovery["dirs"]),
         "manifest_dirs_total": discovery["total"],
         "manifest_dirs_truncated": discovery["truncated"],
         "unreadable_manifest_dirs": unreadable,
         "dependency_tree_truncation_reasons": sorted(dependency_tree_truncation_reasons),
-        "partial_advisory_coverage": any(
-            "Podfile" in files or "Podfile.lock" in files
-            for files in discovery["files"].values()
-        ),
+        "partial_advisory_coverage": bool(partial_reasons),
+        "partial_advisory_reasons": partial_reasons,
     }
     return pins, manifests_by_pin, info
 

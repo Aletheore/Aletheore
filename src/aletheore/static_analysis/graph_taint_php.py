@@ -19,23 +19,29 @@ from aletheore.static_analysis.graph_taint import (
     _MAX_PYTHON_FILES,
     _SQL_LITERAL,
     _taint_binding_name,
-    _route_parameter_names,
+    _route_parameter_names, _route_endpoint_index,
     _route_functions,
     _text,
     _walk,
 )
 from aletheore.static_analysis.graph_guard_facts import attach_inferred, guard_annotation
 from aletheore.static_analysis.graph_taint_flow import (
-    Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx,
+    Binding, ClassModel, Flow, LanguageAdapter, conditional_write_may_skip, fx_contains, fx_event, fx_steps,
+    make_base_of, make_path_of, use_fx,
 )
-from aletheore.static_analysis.graph_taint_models import is_html_sanitizer, is_path_sanitizer, request_source_text
+from aletheore.static_analysis.graph_taint_models import (
+    is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer, request_source_text,
+)
 
 _PHP_FUNCTIONS = {"function_definition", "method_declaration"}
 _PHP_CALLS = {
     "function_call_expression", "member_call_expression", "nullsafe_member_call_expression", "scoped_call_expression",
     "object_creation_expression",
 }
-_PHP_SQL_SINKS = {"query", "exec", "prepare", "mysqli_query", "pg_query", "sqlite_query", "select"}
+_PHP_SQL_SINKS = {
+    "query", "exec", "prepare", "mysqli_query", "mysqli_multi_query", "mysqli_real_query",
+    "pg_query", "sqlite_query", "select",
+}
 _PHP_HTTP_SINKS = {"file_get_contents", "fopen", "readfile", "curl_init"}
 
 
@@ -94,14 +100,28 @@ def _php_functions(repo_path: Path):
             skipped.append({"path": relative, "reason": "PHP file was unreadable"})
             continue
         tree = parser.parse(source)
-        if tree.root_node.has_error:
-            skipped.append({"path": relative, "reason": "PHP file did not parse cleanly for graph-taint analysis"})
-            continue
         if sum(1 for _ in _walk(tree.root_node)) > _MAX_AST_NODES_PER_FILE:
             skipped.append({"path": relative, "reason": f"PHP AST exceeded its {_MAX_AST_NODES_PER_FILE}-node graph-taint limit"})
             continue
-        for node in _walk(tree.root_node):
+        nodes = tuple(_walk(tree.root_node))
+        function_nodes = tuple(node for node in nodes if node.type in _PHP_FUNCTIONS)
+        if tree.root_node.has_error and any(
+            not any(function.start_byte <= error.start_byte and error.end_byte <= function.end_byte for function in function_nodes)
+            for error in nodes if error.type == "ERROR" or error.is_missing
+        ):
+            skipped.append({
+                "path": relative,
+                "reason": "PHP file has syntax errors outside modeled functions; clean functions are still analyzed",
+            })
+        for node in nodes:
             if node.type not in _PHP_FUNCTIONS:
+                continue
+            if node.has_error:
+                skipped.append({
+                    "path": relative,
+                    "line": node.start_point[0] + 1,
+                    "reason": "PHP function did not parse cleanly for graph-taint analysis",
+                })
                 continue
             body = node.child_by_field_name("body")
             scoped = tuple(_walk(body)) if body is not None else ()
@@ -137,7 +157,10 @@ def _php_flows(fx, node, source: bytes, names: set[str]) -> bool:
     return fx.flows(node, names)
 
 
-def _php_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None, fx=None) -> set[str]:
+def _php_tainted_names_at(
+    function: _Function, seeds: set[str], before_byte: int | None = None, fx=None,
+    preserve_conditional: bool = False,
+) -> set[str]:
     names = set(seeds)
     for assignment in fx_steps(function, fx):
         if before_byte is not None and assignment.start_byte >= before_byte:
@@ -151,7 +174,7 @@ def _php_tainted_names_at(function: _Function, seeds: set[str], before_byte: int
         name = _text(function.source, left).lstrip("$")
         if _php_flows(fx, right, function.source, names):
             names.add(name)
-        else:
+        elif not (preserve_conditional and name in names and conditional_write_may_skip(assignment, function.node)):
             names.discard(name)
     return names
 
@@ -192,7 +215,7 @@ def _php_path_tainted_names_at(function: _Function, seeds: set[str], before_byte
         name = _taint_binding_name(left, function.source) if left is not None else None
         if name is None or right is None:
             continue
-        if right.type in _PHP_CALLS and is_path_sanitizer("php", _php_call_name(right, function.source)):
+        if right.type in _PHP_CALLS and _php_is_path_sanitizer(right, function.source):
             names.discard(name)
         elif _php_flows(fx, right, function.source, names):
             names.add(name)
@@ -213,7 +236,7 @@ def _php_is_path_sink(function: _Function, call, tainted: set[str]) -> bool:
         return False
     paths = args[:2] if name in {"rename", "copy"} else args[:1]
     return any(
-        not (arg.type in _PHP_CALLS and is_path_sanitizer("php", _php_call_name(arg, function.source)))
+        not (arg.type in _PHP_CALLS and _php_is_path_sanitizer(arg, function.source))
         and (_php_is_source(arg, function.source) or _php_contains(arg, function.source, tainted))
         for arg in paths
     )
@@ -232,6 +255,21 @@ def _php_call_name(call, source: bytes) -> str:
         return _text(source, name).lstrip("$")
     function = call.child_by_field_name("function")
     return _text(source, function).lstrip("\\").rsplit("\\", 1)[-1].lstrip("$") if function is not None else ""
+
+
+def _php_is_path_sanitizer(call, source: bytes) -> bool:
+    """Trust basename only when PHP resolves it to the global builtin."""
+    function = call.child_by_field_name("function")
+    if call.type != "function_call_expression" or function is None:
+        return False
+    qualified = _text(source, function).strip()
+    if qualified.casefold() == r"\basename":
+        return True
+    if qualified.casefold() != "basename":
+        return False
+    # In a namespace, an unqualified function call may resolve to a local
+    # basename implementation before PHP falls back to the builtin.
+    return re.search(r"\bnamespace(?:\s+[\\\w]+)?\s*[;{]", source.decode("utf-8", errors="replace")) is None
 
 
 def _php_is_open_redirect_sink(function: _Function, call, tainted: set[str]) -> bool:
@@ -300,15 +338,178 @@ def _php_edge_call(function: _Function, edge: CallEdge):
 
 
 def _php_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
-    if _php_call_name(call, function.source).lower() not in _PHP_SQL_SINKS:
+    name = _php_call_name(call, function.source).lower()
+    if name not in _PHP_SQL_SINKS:
+        return False
+    args = _php_arguments(call)
+    query_index = 1 if name in {"mysqli_query", "mysqli_multi_query", "mysqli_real_query"} else 0
+    if name == "pg_query" and len(args) > 1:
+        query_index = 1
+    if len(args) <= query_index:
+        return False
+    query = args[query_index]
+    if not (_php_is_source(query, function.source) or _php_contains(query, function.source, tainted)):
+        return False
+    return any(node.type in {"string", "encapsed_string", "string_content"} and _SQL_LITERAL.search(_text(function.source, node)) for node in _walk(query))
+
+
+def _php_is_xxe_sink(function: _Function, call, tainted: set[str]) -> bool:
+    """Match request-derived XML passed to PHP XML APIs with entity flags enabled."""
+    name = _php_call_name(call, function.source).casefold()
+    arguments = _php_arguments(call)
+    if not arguments:
+        return False
+    xml_input = arguments[0]
+    if not (_php_is_source(xml_input, function.source) or _php_contains(xml_input, function.source, tainted)):
+        return False
+
+    unsafe_options = arguments[1:]
+    if name == "simplexml_load_string":
+        function_node = call.child_by_field_name("function")
+        qualified = _text(function.source, function_node).strip()
+        source_text = function.source.decode("utf-8", errors="replace")
+        if not qualified.startswith("\\") and re.search(r"\bnamespace\s+[\w\\]+\s*;", source_text):
+            return False
+    elif name == "loadxml" and call.type in {"member_call_expression", "nullsafe_member_call_expression"}:
+        receiver = call.child_by_field_name("object")
+        receiver_text = _text(function.source, receiver).strip() if receiver is not None else ""
+        if receiver is None or not receiver_text.startswith("$"):
+            return False
+        constructed_as_dom = False
+        for assignment in function.assignments:
+            if assignment.start_byte >= call.start_byte:
+                break
+            left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
+            if left is None or right is None or _text(function.source, left).strip() != receiver_text:
+                continue
+            constructed_as_dom = False
+            if right.type == "object_creation_expression":
+                type_node = next((item for item in right.named_children if item.type in {"name", "qualified_name"}), None)
+                type_name = _text(function.source, type_node).strip() if type_node is not None else ""
+                source_text = function.source.decode("utf-8", errors="replace")
+                imported = re.search(
+                    r"\buse\s+\\?DOMDocument(?:\s+as\s+([A-Za-z_]\w*))?\s*;",
+                    source_text,
+                )
+                imported_name = imported.group(1) if imported and imported.group(1) else "DOMDocument"
+                constructed_as_dom = type_name.casefold() == "\\domdocument" or (
+                    type_name.casefold() == imported_name.casefold()
+                    and (bool(imported) or not re.search(r"\bnamespace\s+[\w\\]+\s*;", source_text))
+                )
+        if not constructed_as_dom:
+            return False
+        unsafe_options = arguments[1:]
+    else:
+        return False
+
+    return any(
+        re.search(r"\bLIBXML_(?:NOENT|DTDLOAD)\b", _text(function.source, option))
+        for option in unsafe_options
+    )
+
+
+def _php_header_log_sanitized(node, source: bytes) -> bool:
+    current = node
+    while current.type == "argument" and current.named_children:
+        current = current.named_children[0]
+    if current.type != "function_call_expression" or _php_call_name(current, source).casefold() != "str_replace":
+        return False
+    if not is_header_log_sanitizer("php", "str_replace"):
+        return False
+    args = _php_arguments(current)
+    if len(args) != 3 or _text(source, args[1]).strip() not in {'""', "''"}:
+        return False
+    patterns = args[0]
+    literals = []
+    for item in _walk(patterns):
+        if item.type != "encapsed_string":
+            continue
+        raw = _text(source, item)
+        # PHP single-quoted strings do not interpret CR/LF escapes.
+        if len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"':
+            body = raw[1:-1]
+            if body == r"\r":
+                literals.append("\r")
+            elif body == r"\n":
+                literals.append("\n")
+    return set(literals) == {"\r", "\n"} and len(literals) == 2
+
+
+def _php_header_log_sink(function: _Function, call, tainted: set[str]) -> str | None:
+    name = _php_call_name(call, function.source).casefold()
+    args = _php_arguments(call)
+    if not args:
+        return None
+    if name == "header":
+        value = args[0]
+        if re.search(r"\bLocation\s*:", _text(function.source, value), re.IGNORECASE):
+            return None
+        kind = "header"
+    elif name == "error_log":
+        value, kind = args[0], "log"
+    elif call.type in {"member_call_expression", "nullsafe_member_call_expression"} and name in {
+        "debug", "info", "notice", "warning", "error", "critical", "alert", "emergency", "log",
+    }:
+        receiver = _text(function.source, call.child_by_field_name("object")).casefold()
+        if not re.search(r"(?:^|\$)(?:logger|logging|log)(?:$|->|\.)", receiver):
+            return None
+        # PSR-3 log($level, $message, $context) does not log the level as content.
+        values = args[1:2] if name == "log" and len(args) > 1 else args[:1]
+        if any(
+            not _php_header_log_sanitized(value, function.source)
+            and (_php_is_source(value, function.source) or _php_contains(value, function.source, tainted))
+            for value in values
+        ):
+            return "log"
+        return None
+    else:
+        return None
+    return kind if (
+        not _php_header_log_sanitized(value, function.source)
+        and (_php_is_source(value, function.source) or _php_contains(value, function.source, tainted))
+    ) else None
+
+
+_PHP_ORIGIN_SOURCE = re.compile(r"\$_SERVER\s*\[\s*['\"]HTTP_ORIGIN['\"]\s*\]", re.IGNORECASE)
+
+
+def _php_is_origin_source(node, source: bytes) -> bool:
+    return bool(_PHP_ORIGIN_SOURCE.search(_text(source, node)))
+
+
+def _php_cors_reflection_sink(function: _Function, call, origin_names: set[str], origin_fx=None) -> bool:
+    """Match HTTP_ORIGIN aliases through PHP's global header API."""
+    if _php_call_name(call, function.source).casefold() != "header":
         return False
     args = _php_arguments(call)
     if not args:
         return False
-    query = args[0]
-    if not (_php_is_source(query, function.source) or _php_contains(query, function.source, tainted)):
+    origin_header = _text(function.source, args[0])
+    origin_argument = args[0]
+    if not re.match(
+        r"^\s*['\"]Access-Control-Allow-Origin\s*:\s*['\"]\s*\.\s*",
+        origin_header,
+        re.IGNORECASE,
+    ) or not (
+        _php_is_origin_source(origin_argument, function.source)
+        or _php_contains(origin_argument, function.source, origin_names)
+        or origin_fx is not None and origin_fx.flows(origin_argument, origin_names)
+    ):
         return False
-    return any(node.type in {"string", "encapsed_string", "string_content"} and _SQL_LITERAL.search(_text(function.source, node)) for node in _walk(query))
+    for other in function.calls:
+        if other == call or _php_call_name(other, function.source).casefold() != "header":
+            continue
+        other_args = _php_arguments(other)
+        if not other_args:
+            continue
+        credential_header = _text(function.source, other_args[0])
+        if re.fullmatch(
+            r"\s*['\"]Access-Control-Allow-Credentials\s*:\s*true['\"]\s*",
+            credential_header,
+            re.IGNORECASE,
+        ):
+            return True
+    return False
 
 
 # -- return-value and alias flow adapter ---------------------------------------
@@ -526,7 +727,7 @@ _PHP_ADAPTER = LanguageAdapter(
 
 
 def _php_path_clean(node, source: bytes) -> bool:
-    return node.type in _PHP_CALLS and is_path_sanitizer("php", _php_call_name(node, source))
+    return node.type in _PHP_CALLS and _php_is_path_sanitizer(node, source)
 
 
 def _php_models() -> dict[str, ClassModel]:
@@ -551,56 +752,102 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
     for edge in edges:
         outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
     models = _php_models()
+    origin_model = ClassModel(
+        "request_origin", _php_tainted_names_at, _php_is_origin_source,
+        _php_contains_base, lambda _node, _source: False,
+    )
+    models[origin_model.name] = origin_model
     flow = Flow(_PHP_ADAPTER, unique, outgoing, models)
     attach_inferred(flow, call_graph)
     findings: list[dict] = []
     seen = set()
     states_seen = set()
+    route_endpoints = _route_endpoint_index(endpoints)
     for root in _route_functions(functions, endpoints):
         body = root.node.child_by_field_name("body")
-        sources = [node for node in _walk(body) if node.type in _PHP_CALLS | {"variable_name", "member_access_expression"} and _php_is_source(node, root.source)] if body is not None else []
-        route_params = _route_parameter_names(root, endpoints)
+        sources = [
+            node for node in _walk(body)
+            if node.type in _PHP_CALLS | {"variable_name", "member_access_expression", "subscript_expression"}
+            and (_php_is_source(node, root.source) or _php_is_origin_source(node, root.source))
+        ] if body is not None else []
+        route_params = _route_parameter_names(root, route_endpoints)
+        frameworks = {
+            endpoint["framework"] for endpoint in route_endpoints.get(root.path, [])
+            if isinstance(endpoint, dict) and endpoint.get("file") == root.path
+            and isinstance(endpoint.get("handler"), str)
+            and re.split(r"[.#:\\\\]", endpoint["handler"])[-1]
+            == re.split(r"[.#:\\\\]", root.name)[-1]
+            and isinstance(endpoint.get("framework"), str)
+        }
+        framework_params = set()
+        params = root.node.child_by_field_name("parameters")
+        if params is not None:
+            for parameter in params.named_children:
+                name = parameter.child_by_field_name("name")
+                if name is not None and any(
+                    is_framework_handler_parameter_source("php", _text(root.source, parameter), framework)
+                    for framework in frameworks
+                ):
+                    framework_params.add(_text(root.source, name).lstrip("$"))
+        seeds = route_params | framework_params
         returned_sources = flow.returned_sources(root)
-        if not sources and not route_params and not returned_sources:
+        if not sources and not seeds and not returned_sources:
             continue
         source_line = min((node.start_point[0] + 1 for node in sources), default=root.line)
         flow_source_file = root.path
-        if not sources and not route_params and returned_sources:
+        if not sources and not seeds and returned_sources:
             flow_source_file = returned_sources[0].source_file or root.path
             source_line = returned_sources[0].source_line or root.line
-        pending: list[tuple[_Function, frozenset[str], frozenset[str], tuple[dict, ...]]] = [
-            (root, frozenset(route_params), frozenset(route_params), ())
+        root_origin_names = _php_tainted_names_at(
+            root, set(), None, flow.effects(root, origin_model), preserve_conditional=True,
+        )
+        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
+            (root, frozenset(seeds), frozenset(seeds), frozenset(seeds), frozenset(root_origin_names), flow.returned_source_hops(root, flow_source_file))
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
-            current, seed_names, html_seed_names, hops = pending.pop()
+            current, seed_names, html_seed_names, path_seed_names, origin_names, hops = pending.pop()
             fx = {name: flow.effects(current, model) for name, model in models.items()}
-            state = (current.key, seed_names, html_seed_names, root.path, source_line)
+            state = (current.key, seed_names, html_seed_names, path_seed_names, origin_names, root.path, source_line)
             if state in states_seen:
                 continue
             states_seen.add(state)
-            if current.path != root.path or any(hop["file"] != root.path for hop in hops):
+            cross_file = flow_source_file != root.path or current.path != root.path or any(hop["file"] != root.path for hop in hops)
+            if cross_file or current.key == root.key:
                 for sink in current.calls:
+                    cors_flow = _php_cors_reflection_sink(
+                        current, sink, set(origin_names), fx["request_origin"],
+                    )
                     tainted = _php_tainted_names_at(current, set(seed_names), sink.start_byte, fx["general"])
                     html_tainted = _php_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"])
                     with use_fx(fx["general"]):
-                        sql_flow = _php_is_sql_sink(current, sink, tainted)
-                        ssrf_flow = _php_is_ssrf_sink(current, sink, tainted)
-                        command_flow = _php_is_command_sink(current, sink, tainted)
-                        redirect_flow = _php_is_open_redirect_sink(current, sink, tainted)
-                    path_tainted = _php_path_tainted_names_at(current, set(seed_names), sink.start_byte, fx["path"])
+                        sql_flow = cross_file and _php_is_sql_sink(current, sink, tainted)
+                        ssrf_flow = cross_file and _php_is_ssrf_sink(current, sink, tainted)
+                        command_flow = cross_file and _php_is_command_sink(current, sink, tainted)
+                        redirect_flow = cross_file and _php_is_open_redirect_sink(current, sink, tainted)
+                    path_tainted = _php_path_tainted_names_at(current, set(path_seed_names), sink.start_byte, fx["path"])
                     with use_fx(fx["path"]):
-                        path_flow = _php_is_path_sink(current, sink, path_tainted)
+                        path_flow = (cross_file or current.key == root.key) and _php_is_path_sink(
+                            current, sink, path_tainted,
+                        )
                     with use_fx(fx["html"]):
-                        xss_flow = _php_is_xss_sink(current, sink, html_tainted)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow:
+                        xss_flow = cross_file and _php_is_xss_sink(current, sink, html_tainted)
+                    xxe_flow = cross_file and _php_is_xxe_sink(current, sink, tainted)
+                    header_log_flow = _php_header_log_sink(current, sink, tainted) if cross_file else None
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not xxe_flow and not header_log_flow and not cors_flow:
                         continue
                     line = sink.start_point[0] + 1
+                    cors_value = _php_arguments(sink)[0] if cors_flow else None
+                    candidate_source_file = current.path if cors_flow else flow_source_file
+                    candidate_source_line = cors_value.start_point[0] + 1 if cors_value is not None else source_line
                     rule_id = (
+                        "php-graph-cors-origin-reflection" if cors_flow else
                         "php-graph-cross-file-ssrf" if ssrf_flow else
                         "php-graph-cross-file-command-injection" if command_flow else
-                        "php-graph-cross-file-path-traversal" if path_flow else
+                        ("php-graph-cross-file-path-traversal" if cross_file else "php-graph-route-path-traversal") if path_flow else
                         "php-graph-cross-file-reflected-xss" if xss_flow else
                         "php-graph-cross-file-open-redirect" if redirect_flow else
+                        "php-graph-cross-file-xxe" if xxe_flow else
+                        "php-graph-cross-file-header-log-injection" if header_log_flow else
                         "php-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, line, root.path, source_line, rule_id)
@@ -608,29 +855,44 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
                         continue
                     seen.add(identity)
                     guard = guard_annotation("php", flow, root, hops, current, sink, set(tainted | html_tainted | path_tainted), rule_id)
+                    if cors_flow:
+                        rule_name = "Request Origin may be reflected into Access-Control-Allow-Origin while credentials are enabled"
+                        message = "Request-derived Origin is reflected into Access-Control-Allow-Origin while Access-Control-Allow-Credentials is enabled; validate Origin against an explicit allowlist and return only an approved origin."
+                    elif ssrf_flow:
+                        rule_name = "Request input may reach an outbound URL through a resolved cross-file call path"
+                        message = "Request-derived PHP input reaches an outbound URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
+                    elif command_flow:
+                        rule_name = "Request input may reach shell execution through a resolved cross-file call path"
+                        message = "Request-derived PHP input reaches shell execution through Aletheore's resolved cross-file call graph; use escapeshellarg or avoid shell execution."
+                    elif path_flow:
+                        rule_name = "Request input may reach a filesystem operation through a resolved cross-file call path"
+                        message = "Request-derived PHP input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
+                    elif xss_flow:
+                        rule_name = "Request input may reach unsafe HTML output through a resolved cross-file call path"
+                        message = "Request-derived PHP input reaches raw HTML output through Aletheore's resolved cross-file call graph; escape it with htmlspecialchars or htmlentities."
+                    elif redirect_flow:
+                        rule_name = "Request input may reach an HTTP redirect destination through a resolved cross-file call path"
+                        message = "Request-derived PHP input reaches an HTTP redirect destination through Aletheore's resolved cross-file call graph; accept only local paths or validate against an explicit origin allowlist."
+                    elif xxe_flow:
+                        rule_name = "Request input may reach a PHP XML parser with entity processing enabled through a resolved cross-file call path"
+                        message = "Request-derived PHP XML reaches an XML parser with LIBXML_NOENT or LIBXML_DTDLOAD enabled; remove those options and reject external entity processing."
+                    elif header_log_flow:
+                        rule_name = "Request input may reach an HTTP response header or log message through a resolved cross-file call path"
+                        message = "Request-derived PHP input reaches an HTTP header or log message through Aletheore's resolved cross-file call graph; remove both carriage returns and line feeds before emitting it."
+                    else:
+                        rule_name = "Request input may reach dynamic SQL through a resolved cross-file call path"
+                        message = "Request-derived PHP input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
                     findings.append({
                         "tool": "aletheore_graph", "rule_id": rule_id,
-                        "rule_name": (
-                            "Request input may reach an outbound URL through a resolved cross-file call path"
-                            if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
-                            if command_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
-                            if path_flow else "Request input may reach unsafe HTML output through a resolved cross-file call path"
-                            if xss_flow else "Request input may reach an HTTP redirect destination through a resolved cross-file call path"
-                            if redirect_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
-                        ),
+                        "rule_name": rule_name,
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-89"],
+                        "cwe": ["CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-611" if xxe_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
-                        "message": (
-                            "Request-derived PHP input reaches an outbound URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
-                            if ssrf_flow else "Request-derived PHP input reaches shell execution through Aletheore's resolved cross-file call graph; use escapeshellarg or avoid shell execution."
-                            if command_flow else "Request-derived PHP input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
-                            if path_flow else "Request-derived PHP input reaches raw HTML output through Aletheore's resolved cross-file call graph; escape it with htmlspecialchars or htmlentities."
-                            if xss_flow else "Request-derived PHP input reaches an HTTP redirect destination through Aletheore's resolved cross-file call graph; accept only local paths or validate against an explicit origin allowlist."
-                            if redirect_flow else "Request-derived PHP input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
-                        ),
-                        "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
+                        "column": sink.start_point[1] + 1,
+                        "message": message,
+                        "flow_source": {"file": candidate_source_file, "line": candidate_source_line},
+                        "flow_hops": [] if cors_flow else list(hops),
                     })
                     findings[-1]["guard"] = guard
             for edge in outgoing.get(current.key, ()):
@@ -642,11 +904,18 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
                     continue
                 tainted = _php_tainted_names_at(current, set(seed_names), call.start_byte, fx["general"])
                 html_tainted = _php_html_tainted_names_at(current, set(html_seed_names), call.start_byte, fx["html"])
+                path_tainted = _php_path_tainted_names_at(current, set(path_seed_names), call.start_byte, fx["path"])
+                origin_tainted = _php_tainted_names_at(
+                    current, set(origin_names), call.start_byte, fx["request_origin"], preserve_conditional=True,
+                )
                 transferred = flow.transfer(current, call, target, tainted, models["general"])
                 html_transferred = flow.transfer(current, call, target, html_tainted, models["html"])
-                if transferred:
-                    pending.append((target, frozenset(transferred), frozenset(html_transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
+                path_transferred = flow.transfer(current, call, target, path_tainted, models["path"])
+                origin_transferred = flow.transfer(current, call, target, origin_tainted, origin_model)
+                if transferred or html_transferred or path_transferred or origin_transferred:
+                    pending.append((target, frozenset(transferred), frozenset(html_transferred), frozenset(path_transferred), frozenset(origin_transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
         if len(states_seen) >= _MAX_FLOW_STATES:
             skipped.append({"reason": f"PHP graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
             break
     return findings, skipped
+

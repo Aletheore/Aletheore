@@ -24,6 +24,7 @@ A summary therefore only ever sharpens a decision the engine fully understands.
 from __future__ import annotations
 
 import re
+from collections import deque
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -336,6 +337,11 @@ class Flow:
     ) -> None:
         self.adapter = adapter
         self.by_key = by_key
+        self.by_owner_and_name: dict[tuple[str, str], list[object]] = {}
+        for (_file, qualified), function in by_key.items():
+            parts = re.split(r"\.|::", qualified)
+            if len(parts) >= 2:
+                self.by_owner_and_name.setdefault((parts[-2], parts[-1]), []).append(function)
         self.outgoing = outgoing
         self.models = models
         self._summaries: dict[tuple[tuple[str, str], str], ReturnSummary | None] = {}
@@ -432,6 +438,31 @@ class Flow:
                     found.append(entry.summary)
         return found
 
+    def returned_source_hops(self, function, source_file: str) -> tuple[dict, ...]:
+        """Return a resolved call path to a helper that returns a request source."""
+        pending = deque([(function, ())])
+        seen = {function.key}
+        while pending:
+            current, hops = pending.popleft()
+            for edge in self.outgoing.get(current.key, ()):
+                target = self.by_key.get((edge.callee_file, edge.callee))
+                if target is None or target.line != edge.callee_line or target.key in seen:
+                    continue
+                returns_source = any(
+                    (summary := self.summary(target, model)) is not None
+                    and summary.returns_source
+                    and summary.source_file == source_file
+                    for model in self.models.values()
+                )
+                if not returns_source:
+                    continue
+                next_hops = (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})
+                if target.path == source_file:
+                    return next_hops
+                seen.add(target.key)
+                pending.append((target, next_hops))
+        return ()
+
     def transfer(self, function, call: Node, target, names: set[str], model: ClassModel) -> frozenset[str]:
         """Callee seed names (parameters and carried access paths) for one resolved call."""
         fx = self.effects(function, model)
@@ -449,6 +480,27 @@ class Flow:
     def bind(self, function, call: Node, target) -> dict[str, Node]:
         """Map callee parameter names to the caller's argument nodes for one call."""
         adapter = self.adapter
+        # Native taint adapters predate the shared graph binder. Several flatten
+        # named arguments into a positional list (notably C# and Swift), which can
+        # move taint to the wrong parameter. Use exact graph bindings when every
+        # argument is accounted for. For spreads, variadics, malformed arity, and
+        # other uncertain shapes retain conservative propagation so a possible
+        # security flow is not silently dropped.
+        from aletheore.static_analysis.graph_dataflow_binding import bind_call
+
+        exact = bind_call(adapter.language, function, call, target, adapter.call_parts)
+        if exact.complete and not any(item.element for item in exact.bindings):
+            bound = exact.exact()
+            if exact.receiver is not None:
+                parameter, receiver, _rule = exact.receiver
+                if receiver is not None:
+                    names = {parameter.name} if parameter is not None else adapter.this_names
+                    for name in names:
+                        bound.setdefault(name, receiver)
+            if adapter.bind_extra is not None:
+                adapter.bind_extra(function, call, target, bound)
+            return bound
+
         positional, keywords = adapter.arguments(call, function.source)
         skip = adapter.receiver_parameters(target)
         parameters = [name for name in target.parameters if name not in skip]
@@ -815,10 +867,7 @@ class CallEffects:
             owner = types.get(path or "")
             if not name or owner is None:
                 continue
-            matches = [
-                item for (_file, qualified), item in flow.by_key.items()
-                if re.split(r"\.|::", qualified)[-2:] == [owner, name]
-            ]
+            matches = flow.by_owner_and_name.get((owner, name), [])
             if len(matches) != 1:
                 continue
             summary = flow.summary(matches[0], self.model)
@@ -1118,6 +1167,26 @@ class CallEffects:
 
 def fx_steps(function, fx: CallEffects | None):
     return function.assignments if fx is None else fx.steps()
+
+
+_CONDITIONAL_WRITE_NODES = frozenset({
+    "if_statement", "if_expression", "if", "unless", "elif_clause", "else_clause", "elsif",
+    "else_if_clause", "switch_statement", "switch_expression", "switch_case", "case_clause", "case",
+    "match_statement", "match_expression", "when_expression", "conditional_expression", "ternary_expression",
+    "for_statement", "for_in_statement", "enhanced_for_statement", "foreach_statement", "while_statement",
+    "while_expression", "loop_expression", "try_statement", "catch_clause", "except_clause", "rescue",
+    "rescue_modifier", "finally_clause", "select_statement",
+})
+
+
+def conditional_write_may_skip(node: Node, function_node: Node) -> bool:
+    """Whether a write can be skipped on another path reaching its function sink."""
+    parent = node.parent
+    while parent is not None and parent != function_node:
+        if parent.type in _CONDITIONAL_WRITE_NODES:
+            return True
+        parent = parent.parent
+    return False
 
 
 def fx_event(step, names: set[str], fx: CallEffects | None) -> bool:

@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import ast as python_ast
 import re
 from dataclasses import replace
 from pathlib import Path
 
-from tree_sitter import Parser
+# This grammar includes Go 1.26's new(expr) syntax, which appears in real repos.
+import tree_sitter_golang as go
+from tree_sitter import Language, Parser
 
 from aletheore.call_edges.model import CallEdge, CallGraph
 from aletheore.safe_io import read_bytes_or_none
-from aletheore.scanner.graph import GO_LANGUAGE, _iter_source_files
+from aletheore.scanner.graph import _iter_source_files
 from aletheore.static_analysis.graph_taint import (
     trusted_call_edges,
     _taint_binding_name,
@@ -21,23 +24,33 @@ from aletheore.static_analysis.graph_taint import (
     _MAX_PYTHON_FILES,
     _SQL_LITERAL,
     _contains_identifier_base,
-    _route_parameter_names,
+    _route_parameter_names, _route_endpoint_index,
     _route_functions,
     _text,
     _walk,
 )
 from aletheore.static_analysis.graph_guard_facts import attach_inferred, guard_annotation
 from aletheore.static_analysis.graph_taint_flow import (
-    Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx,
+    Binding, ClassModel, Flow, LanguageAdapter, conditional_write_may_skip, fx_contains, fx_event, fx_steps,
+    make_base_of, make_path_of, use_fx,
 )
 from aletheore.static_analysis.graph_taint_models import (
-    is_html_sanitizer, is_numeric_sanitizer, is_path_sanitizer, request_source_text,
+    is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer, is_numeric_sanitizer,
+    request_source_text,
 )
 
 _contains_identifier = fx_contains(_contains_identifier_base)
 _GO_FUNCTIONS = {"function_declaration", "method_declaration"}
 _GO_SQL_SINKS = {"Query", "QueryContext", "QueryRow", "QueryRowContext", "Exec", "ExecContext", "Prepare", "PrepareContext", "Raw"}
+_GO_NOSQL_QUERY_ARGUMENTS = {
+    "Find": (1,), "FindOne": (1,), "CountDocuments": (1,),
+    "DeleteOne": (1,), "DeleteMany": (1,), "FindOneAndDelete": (1,),
+    "UpdateOne": (1, 2), "UpdateMany": (1, 2), "ReplaceOne": (1, 2),
+    "FindOneAndUpdate": (1, 2), "FindOneAndReplace": (1, 2),
+    "Aggregate": (1,), "Distinct": (2,), "BulkWrite": (1,),
+}
 _GO_HTTP_METHODS = {"Get", "Post", "PostForm"}
+_GO_LOG_METHODS = {"debug", "info", "warn", "warning", "error", "print", "printf", "println", "fatal", "fatalf", "fatalln", "panic", "panicf", "panicln", "log", "logattrs", "infocontext", "warncontext", "errorcontext", "debugcontext"}
 _GO_STANDARD_IMPORT_ROOTS = frozenset({
     "archive", "bufio", "bytes", "cmp", "compress", "container", "context", "crypto", "database", "debug",
     "embed", "encoding", "errors", "expvar", "flag", "fmt", "go", "hash", "html", "image", "index",
@@ -82,7 +95,7 @@ def _go_functions(repo_path: Path):
     skipped: list[dict] = []
     package_scopes: dict[tuple[str, str], set[str]] = {}
     package_for_path: dict[str, tuple[str, str]] = {}
-    parser = Parser(GO_LANGUAGE)
+    parser = Parser(Language(go.language()))
     files_seen = 0
     for path in _iter_source_files(repo_path):
         if path.suffix != ".go":
@@ -97,9 +110,6 @@ def _go_functions(repo_path: Path):
             skipped.append({"path": relative, "reason": "Go file was unreadable"})
             continue
         tree = parser.parse(source)
-        if tree.root_node.has_error:
-            skipped.append({"path": relative, "reason": "Go file did not parse cleanly for graph-taint analysis"})
-            continue
         if sum(1 for _ in _walk(tree.root_node)) > _MAX_AST_NODES_PER_FILE:
             skipped.append({"path": relative, "reason": f"Go AST exceeded its {_MAX_AST_NODES_PER_FILE}-node graph-taint limit"})
             continue
@@ -110,6 +120,8 @@ def _go_functions(repo_path: Path):
         package_names = package_scopes.setdefault(package_key, set())
         for declaration in tree.root_node.named_children:
             if declaration.type == "function_declaration":
+                if declaration.has_error:
+                    continue
                 declared = declaration.child_by_field_name("name")
                 if declared is not None:
                     package_names.add(_text(source, declared))
@@ -136,18 +148,34 @@ def _go_functions(repo_path: Path):
                             # resolves to Go's predeclared builtin.
                             if raw_path.split("/", 1)[0] not in _GO_STANDARD_IMPORT_ROOTS:
                                 package_names.add("panic")
+        function_parse_error = False
+        function_node_found = False
         for node in _walk(tree.root_node):
             if node.type not in _GO_FUNCTIONS:
+                continue
+            function_node_found = True
+            if node.has_error:
+                function_parse_error = True
+                skipped.append({
+                    "path": relative,
+                    "line": node.start_point[0] + 1,
+                    "reason": "Go function did not parse cleanly for graph-taint analysis",
+                })
                 continue
             body = node.child_by_field_name("body")
             scoped = tuple(_walk(body)) if body is not None else ()
             fn = _Function(
                 relative, _go_function_name(node, source), node.start_point[0] + 1,
                 node, source, _go_parameters(node, source),
-                tuple(sorted((item for item in scoped if item.type in {"short_var_declaration", "assignment_statement"}), key=lambda item: item.start_byte)),
+                tuple(sorted((item for item in scoped if item.type in {"short_var_declaration", "assignment_statement", "assignment"}), key=lambda item: item.start_byte)),
                 tuple(sorted((item for item in scoped if item.type == "call_expression"), key=lambda item: item.start_byte)),
             )
             indexed.setdefault(fn.key, []).append(fn)
+        if tree.root_node.has_error and not function_parse_error and not function_node_found:
+            # A malformed sibling can hide a package-level declaration that
+            # shadows Go's predeclared panic, even when the parser cannot
+            # recover a function node for the broken syntax.
+            skipped.append({"path": relative, "reason": "Go file did not parse cleanly for graph-taint analysis"})
     if skipped:
         # An unreadable, malformed, or over-limit sibling may contain a
         # package-scope declaration that shadows the builtin.
@@ -162,6 +190,34 @@ def _go_functions(repo_path: Path):
 
 def _go_is_source(node, source: bytes) -> bool:
     return request_source_text("go", _text(source, node))
+
+
+def _go_framework_parameter_sources(
+    function: _Function, endpoints: list[dict] | dict[str, list[dict]],
+) -> tuple[set[str], list[int]]:
+    parameters = function.node.child_by_field_name("parameters")
+    if parameters is None:
+        return set(), []
+    route_entries = endpoints.get(function.path, []) if isinstance(endpoints, dict) else endpoints
+    names: set[str] = set()
+    lines: list[int] = []
+    for endpoint in route_entries:
+        if not isinstance(endpoint, dict) or endpoint.get("file") != function.path:
+            continue
+        handler, framework = endpoint.get("handler"), endpoint.get("framework")
+        if not isinstance(handler, str) or not isinstance(framework, str):
+            continue
+        if re.split(r"[.#:\\\\]", handler)[-1] != function.name.rsplit(".", 1)[-1]:
+            continue
+        for parameter in parameters.named_children:
+            if parameter.type not in {"parameter_declaration", "variadic_parameter_declaration"}:
+                continue
+            parameter_name = next(iter(parameter.children_by_field_name("name")), None)
+            parameter_text = _text(function.source, parameter)
+            if parameter_name is not None and is_framework_handler_parameter_source("go", parameter_text, framework):
+                names.add(_text(function.source, parameter_name))
+                lines.append(parameter.start_point[0] + 1)
+    return names, lines
 
 
 def _go_is_sanitized(node, source: bytes) -> bool:
@@ -196,9 +252,41 @@ def _go_compound(assignment, source: bytes) -> bool:
 
 def _go_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None, fx=None) -> set[str]:
     names = set(seeds)
-    for assignment in fx_steps(function, fx):
-        if before_byte is not None and assignment.start_byte >= before_byte:
+    events = [(assignment.start_byte, "assignment", assignment) for assignment in fx_steps(function, fx)]
+    events.extend(
+        (call.start_byte, "decode", call)
+        for call in function.calls
+        if _go_call_name(call, function.source) in {"Decode", "Unmarshal"}
+    )
+    for position, kind, item in sorted(events, key=lambda event: event[0]):
+        if before_byte is not None and position >= before_byte:
             break
+        if kind == "decode":
+            call_name = _go_call_name(item, function.source)
+            args = _go_arguments(item)
+            if call_name == "Decode":
+                source_flows = (
+                    "NewDecoder(" in _text(function.source, item)
+                    and _go_is_source(item, function.source)
+                )
+                target = args[0] if args else None
+            else:
+                source_flows = (
+                    "encoding/json" in function.source.decode("utf-8", errors="replace")
+                    and bool(args)
+                    and _go_flows(fx, args[0], function.source, names)
+                )
+                target = args[1] if len(args) > 1 else None
+            if not source_flows or target is None:
+                continue
+            target_name = next(
+                (_text(function.source, node) for node in _walk(target) if node.type == "identifier"),
+                None,
+            )
+            if target_name and target_name != "_":
+                names.add(target_name)
+            continue
+        assignment = item
         if fx_event(assignment, names, fx):
             continue
         left = assignment.child_by_field_name("left")
@@ -301,9 +389,7 @@ def _go_path_tainted_names_at(function: _Function, seeds: set[str], before_byte:
                 if _go_flows(fx, value, function.source, names):
                     names.add(name)
                 continue
-            if value.type == "call_expression" and is_path_sanitizer(
-                "go", _go_call_name(value, function.source),
-            ):
+            if value.type == "call_expression" and _go_is_path_sanitizer(value, function.source):
                 names.discard(name)
             elif _go_flows(fx, value, function.source, names):
                 names.add(name)
@@ -324,7 +410,7 @@ def _go_is_path_sink(function: _Function, call, tainted: set[str]) -> bool:
     if not args:
         return False
     path = args[0]
-    if path.type == "call_expression" and is_path_sanitizer("go", _go_call_name(path, function.source)):
+    if path.type == "call_expression" and _go_is_path_sanitizer(path, function.source):
         return False
     return _go_is_source(path, function.source) or _contains_identifier(path, function.source, tainted)
 
@@ -332,6 +418,30 @@ def _go_is_path_sink(function: _Function, call, tainted: set[str]) -> bool:
 def _go_call_name(call, source: bytes) -> str:
     function = call.child_by_field_name("function")
     return _text(source, function).rsplit(".", 1)[-1]
+
+
+def _go_is_path_sanitizer(call, source: bytes) -> bool:
+    """Trust Base only through an imported standard-library path package."""
+    function = call.child_by_field_name("function")
+    if function is None or function.type != "selector_expression":
+        return False
+    if _go_call_name(call, source) != "Base":
+        return False
+    receiver = function.child_by_field_name("operand") or function.child_by_field_name("object")
+    if receiver is None:
+        return False
+    receiver_name = _text(source, receiver)
+    text = source.decode("utf-8", errors="replace")
+    import_decl = re.compile(r"\bimport\s*(?:\((.*?)\)|([^\n;]+))", re.DOTALL)
+    spec = re.compile(r"(?:(\w+)\s+)?([\"`])(path(?:/filepath)?)\2")
+    for declaration in import_decl.finditer(text):
+        contents = declaration.group(1) if declaration.group(1) is not None else declaration.group(2)
+        for match in spec.finditer(contents):
+            alias, imported = match.group(1), match.group(3)
+            package_name = imported.rsplit("/", 1)[-1] if alias is None else alias
+            if receiver_name == package_name:
+                return True
+    return False
 
 
 def _go_edge_call(function: _Function, edge: CallEdge):
@@ -352,6 +462,144 @@ def _go_arguments(call):
     return list(arguments.named_children) if arguments is not None else []
 
 
+def _go_string_literal(node, source: bytes) -> str | None:
+    value = _text(source, node)
+    try:
+        if value.startswith("`") and value.endswith("`"):
+            return value[1:-1]
+        parsed = python_ast.literal_eval(value)
+    except (RecursionError, SyntaxError, ValueError):
+        return None
+    return parsed if isinstance(parsed, str) else None
+
+
+def _go_header_log_sanitized(node, source: bytes) -> bool:
+    """Prove strings.ReplaceAll removes CR and LF from one complete value."""
+    controls: set[str] = set()
+    current = node
+    while current.type == "call_expression":
+        function = current.child_by_field_name("function")
+        args = _go_arguments(current)
+        if function is None or _text(source, function) != "strings.ReplaceAll" or len(args) != 3:
+            return False
+        if not is_header_log_sanitizer("go", "strings.ReplaceAll"):
+            return False
+        control = _go_string_literal(args[1], source)
+        replacement = _go_string_literal(args[2], source)
+        if control not in {"\\r", "\\n", "\r", "\n"} or replacement is None:
+            return False
+        if any(character in replacement for character in ("\\r", "\\n", "\r", "\n")):
+            return False
+        controls.add(control)
+        current = args[0]
+    return controls in ({"\\r", "\\n"}, {"\r", "\n"})
+
+
+def _go_header_log_sink(function: _Function, call, tainted: set[str]) -> str | None:
+    qualified = _text(function.source, call.child_by_field_name("function"))
+    method = _go_call_name(call, function.source).casefold()
+    args = _go_arguments(call)
+    if not args:
+        return None
+    receiver = qualified.rsplit(".", 1)[0].casefold() if "." in qualified else ""
+    is_logger = (
+        receiver in {"log", "slog"}
+        or bool(re.search(r"(?:^|\.)(?:log|logger|logging)$", receiver))
+    )
+    if method in _GO_LOG_METHODS and is_logger:
+        offset = 2 if method in {"log", "logattrs"} else 1 if method.endswith("context") else 0
+        values = args[offset:]
+        return "log" if any(
+            not _go_header_log_sanitized(value, function.source)
+            and (_go_is_source(value, function.source) or _contains_identifier(value, function.source, tainted))
+            for value in values
+        ) else None
+    if method not in {"set", "add"} or len(args) < 2 or not re.search(r"\.Header(?:\(\))?\.(?:Set|Add)$", qualified):
+        return None
+    value = args[1]
+    return "header" if (
+        not _go_header_log_sanitized(value, function.source)
+        and (_go_is_source(value, function.source) or _contains_identifier(value, function.source, tainted))
+    ) else None
+
+
+_GO_ORIGIN_SOURCE = re.compile(
+    r"\b(?:r|req|request)\s*\.\s*Header\s*(?:\.\s*Get\s*\(\s*['\"]Origin['\"]\s*\)|\[\s*['\"]Origin['\"]\s*\])",
+    re.IGNORECASE,
+)
+
+
+def _go_is_origin_source(node, source: bytes) -> bool:
+    return bool(_GO_ORIGIN_SOURCE.search(_text(source, node)))
+
+
+def _go_origin_names_at(function: _Function, seeds: set[str], before_byte: int | None, fx=None) -> set[str]:
+    names = set(seeds)
+    for assignment in fx_steps(function, fx):
+        if before_byte is not None and assignment.start_byte >= before_byte:
+            break
+        if not hasattr(assignment, "child_by_field_name"):
+            continue
+        left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
+        if left is None or right is None:
+            continue
+        targets = list(left.named_children) if left.type == "expression_list" else [left]
+        values = list(right.named_children) if right.type == "expression_list" else [right]
+        for target, value in zip(targets, values):
+            if target.type != "identifier":
+                continue
+            name = _text(function.source, target)
+            flows = _go_is_origin_source(value, function.source) or (
+                fx.flows(value, names) if fx is not None else _contains_identifier_base(value, function.source, names)
+            )
+            if flows or name in names and conditional_write_may_skip(assignment, function.node):
+                names.add(name)
+            else:
+                names.discard(name)
+    return names
+
+
+def _go_cors_reflection_sink(function: _Function, call, origin_names: set[str], origin_fx=None) -> bool:
+    """Match request Origin aliases and credential flag on one Go writer."""
+    if call.type != "call_expression":
+        return False
+    qualified = _text(function.source, call.child_by_field_name("function"))
+    args = _go_arguments(call)
+    if not re.search(r"\.Header\(\)\.Set$", qualified) or len(args) != 2:
+        return False
+    header_name = _go_string_literal(args[0], function.source)
+    origin_value = _text(function.source, args[1])
+    if header_name is None or header_name.casefold() != "access-control-allow-origin":
+        return False
+    if not re.search(
+        r"\b(?:r|req|request)\s*\.\s*Header\s*(?:\.\s*Get\s*\(\s*['\"]Origin['\"]\s*\)|\[\s*['\"]Origin['\"]\s*\])",
+        origin_value,
+        re.IGNORECASE,
+    ) and not _contains_identifier_base(args[1], function.source, origin_names) and not (
+        origin_fx is not None and origin_fx.flows(args[1], origin_names)
+    ):
+        return False
+    receiver = qualified.rsplit(".Header().Set", 1)[0].casefold()
+    for other in function.calls:
+        if other == call:
+            continue
+        other_function = _text(function.source, other.child_by_field_name("function"))
+        other_args = _go_arguments(other)
+        if (
+            not other_function.casefold().endswith(".header().set")
+            or other_function.rsplit(".Header().Set", 1)[0].casefold() != receiver
+            or len(other_args) != 2
+            or _go_string_literal(other_args[0], function.source) is None
+            or _go_string_literal(other_args[0], function.source).casefold() != "access-control-allow-credentials"
+        ):
+            continue
+        if _text(function.source, other_args[1]).strip().casefold() in {'"true"', '`true`', "true"}:
+            return True
+    return False
+
+
+
+
 def _go_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
     if _go_call_name(call, function.source) not in _GO_SQL_SINKS:
         return False
@@ -366,6 +614,45 @@ def _go_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
     if not (_go_is_source(query, function.source) or _contains_identifier(query, function.source, tainted)):
         return False
     return any(node.type in {"interpreted_string_literal", "raw_string_literal"} and _SQL_LITERAL.search(_text(function.source, node)) for node in _walk(query))
+
+
+def _go_is_nosql_sink(function: _Function, call, tainted: set[str]) -> bool:
+    """Detect tainted map/document values passed as MongoDB filters or updates."""
+    source_text = function.source.decode("utf-8", errors="replace")
+    if "go.mongodb.org/mongo-driver" not in source_text:
+        return False
+    indexes = _GO_NOSQL_QUERY_ARGUMENTS.get(_go_call_name(call, function.source))
+    if indexes is None:
+        return False
+    args = _go_arguments(call)
+    for index in indexes:
+        if index >= len(args):
+            continue
+        query = args[index]
+        if query.type != "identifier":
+            continue
+        name = _text(function.source, query)
+        if name not in tainted:
+            continue
+        for declaration in _walk(function.node):
+            declared_names = declaration.children_by_field_name("name")
+            type_node = declaration.child_by_field_name("type")
+            if declaration.type == "composite_literal":
+                constructed = _go_constructed_variable(declaration, function.source)
+                declared_names = ()
+                if constructed == name:
+                    type_node = declaration.child_by_field_name("type")
+                    declared_names = (query,)
+            if not any(_text(function.source, item) == name for item in declared_names) or type_node is None:
+                continue
+            normalized = re.sub(r"\s+", "", _text(function.source, type_node))
+            if normalized in {
+                "bson.M", "bson.D", "bson.A", "bson.Raw",
+                "map[string]any", "map[string]interface{}",
+                "[]bson.M", "[]bson.D", "[]bson.A", "[]mongo.WriteModel",
+            }:
+                return True
+    return False
 
 
 def _go_is_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
@@ -464,7 +751,10 @@ def _go_return_expressions(function: _Function):
     if body is None:
         return None
     result = function.node.child_by_field_name("result")
-    named_results = result is not None and result.type == "parameter_list" and any(
+    # The Go grammar represents both input and named-result lists as
+    # ``parameters`` nodes. Accepting only ``parameter_list`` silently drops
+    # bare returns such as ``func f(x string) (out string) { out = x; return }``.
+    named_results = result is not None and result.type in {"parameter_list", "parameters"} and any(
         item.child_by_field_name("name") is not None for item in result.named_children
     )
     expressions = []
@@ -508,7 +798,7 @@ def _go_bindings(function: _Function) -> list[Binding]:
             if fields and variable:
                 for field, value in fields.items():
                     found.append(Binding(node.start_byte, (f"{variable}.{field}",), (value,), strong=True))
-        if kind == "assignment_statement":
+        if kind in {"assignment", "assignment_statement"}:
             left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
             if left is None or right is None:
                 continue
@@ -574,7 +864,14 @@ def _go_literal(node):
 
 def _go_object_fields(node, source: bytes):
     literal = _go_literal(node)
-    body = literal.child_by_field_name("body") if literal is not None else None
+    # tree-sitter-go calls the composite literal's value ``value`` (other
+    # supported grammars expose analogous nodes as ``body``). Without this,
+    # constructor summaries fall back to object-wide taint and can mark a
+    # constant sibling field as tainted when one field carries request data.
+    body = (
+        (literal.child_by_field_name("body") or literal.child_by_field_name("value"))
+        if literal is not None else None
+    )
     if body is None:
         return None
     fields = {}
@@ -682,7 +979,7 @@ _GO_ADAPTER = LanguageAdapter(
 
 
 def _go_path_clean(node, source: bytes) -> bool:
-    return node.type == "call_expression" and is_path_sanitizer("go", _go_call_name(node, source))
+    return node.type == "call_expression" and _go_is_path_sanitizer(node, source)
 
 
 def _go_models() -> dict[str, ClassModel]:
@@ -716,56 +1013,82 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
     for edge in edges:
         outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
     models = _go_models()
+    origin_model = ClassModel(
+        "request_origin", _go_origin_names_at, _go_is_origin_source,
+        _contains_identifier_base, lambda _node, _source: False,
+    )
+    models[origin_model.name] = origin_model
     flow = Flow(_GO_ADAPTER, unique, outgoing, models)
     attach_inferred(flow, call_graph)
     findings: list[dict] = []
     seen = set()
     states_seen = set()
+    route_endpoints = _route_endpoint_index(endpoints)
     for root in _route_functions(functions, endpoints):
         body = root.node.child_by_field_name("body")
         sources = [node for node in _walk(body) if node.type in {"call_expression", "selector_expression", "index_expression"} and _go_is_source(node, root.source)] if body is not None else []
-        route_params = _route_parameter_names(root, endpoints)
+        route_params = _route_parameter_names(root, route_endpoints)
+        framework_params, framework_source_lines = _go_framework_parameter_sources(root, route_endpoints)
+        seeds = route_params | framework_params
         returned_sources = flow.returned_sources(root)
-        if not sources and not route_params and not returned_sources:
+        if not sources and not seeds and not returned_sources:
             continue
-        source_line = min((node.start_point[0] + 1 for node in sources), default=root.line)
+        source_line = min(
+            (node.start_point[0] + 1 for node in sources),
+            default=min(framework_source_lines, default=root.line),
+        )
         flow_source_file = root.path
-        if not sources and not route_params and returned_sources:
+        if not sources and not seeds and returned_sources:
             flow_source_file = returned_sources[0].source_file or root.path
             source_line = returned_sources[0].source_line or root.line
-        pending: list[tuple[_Function, frozenset[str], frozenset[str], tuple[dict, ...]]] = [
-            (root, frozenset(route_params), frozenset(route_params), ())
+        root_origin_names = _go_origin_names_at(root, set(), None, flow.effects(root, origin_model))
+        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
+            (root, frozenset(seeds), frozenset(seeds), frozenset(seeds), frozenset(root_origin_names), flow.returned_source_hops(root, flow_source_file))
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
-            current, seed_names, html_seed_names, hops = pending.pop()
+            current, seed_names, html_seed_names, path_seed_names, origin_names, hops = pending.pop()
             fx = {name: flow.effects(current, model) for name, model in models.items()}
-            state = (current.key, seed_names, html_seed_names, root.path, source_line)
+            state = (current.key, seed_names, html_seed_names, path_seed_names, origin_names, root.path, source_line)
             if state in states_seen:
                 continue
             states_seen.add(state)
-            if current.path != root.path or any(hop["file"] != root.path for hop in hops):
+            cross_file = flow_source_file != root.path or current.path != root.path or any(hop["file"] != root.path for hop in hops)
+            if cross_file or current.key == root.key:
                 for sink in current.calls:
+                    cors_flow = _go_cors_reflection_sink(
+                        current, sink, set(origin_names), flow.effects(current, origin_model),
+                    )
                     tainted = _go_tainted_names_at(current, set(seed_names), sink.start_byte, fx["general"])
                     html_tainted = _go_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"])
                     with use_fx(fx["general"]):
-                        sql_flow = _go_is_sql_sink(current, sink, tainted)
-                        ssrf_flow = _go_is_ssrf_sink(current, sink, tainted)
-                        command_flow = _go_is_command_sink(current, sink, tainted)
-                        redirect_flow = _go_is_open_redirect_sink(current, sink, tainted)
-                    path_tainted = _go_path_tainted_names_at(current, set(seed_names), sink.start_byte, fx["path"])
+                        sql_flow = cross_file and _go_is_sql_sink(current, sink, tainted)
+                        nosql_flow = cross_file and _go_is_nosql_sink(current, sink, tainted)
+                        ssrf_flow = cross_file and _go_is_ssrf_sink(current, sink, tainted)
+                        command_flow = cross_file and _go_is_command_sink(current, sink, tainted)
+                        redirect_flow = cross_file and _go_is_open_redirect_sink(current, sink, tainted)
+                    path_tainted = _go_path_tainted_names_at(current, set(path_seed_names), sink.start_byte, fx["path"])
                     with use_fx(fx["path"]):
-                        path_flow = _go_is_path_sink(current, sink, path_tainted)
+                        path_flow = (cross_file or current.key == root.key) and _go_is_path_sink(
+                            current, sink, path_tainted,
+                        )
                     with use_fx(fx["html"]):
-                        xss_flow = _go_is_xss_sink(current, sink, html_tainted)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow:
+                        xss_flow = cross_file and _go_is_xss_sink(current, sink, html_tainted)
+                    header_log_flow = _go_header_log_sink(current, sink, tainted) if cross_file else None
+                    if not sql_flow and not nosql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not header_log_flow and not cors_flow:
                         continue
                     line = sink.start_point[0] + 1
+                    cors_value = _go_arguments(sink)[1] if cors_flow else None
+                    candidate_source_file = current.path if cors_flow else flow_source_file
+                    candidate_source_line = cors_value.start_point[0] + 1 if cors_value is not None else source_line
                     rule_id = (
+                        "go-graph-cors-origin-reflection" if cors_flow else
                         "go-graph-cross-file-ssrf" if ssrf_flow else
                         "go-graph-cross-file-command-injection" if command_flow else
-                        "go-graph-cross-file-path-traversal" if path_flow else
+                        ("go-graph-cross-file-path-traversal" if cross_file else "go-graph-route-path-traversal") if path_flow else
                         "go-graph-cross-file-reflected-xss" if xss_flow else
                         "go-graph-cross-file-open-redirect" if redirect_flow else
+                        "go-graph-cross-file-header-log-injection" if header_log_flow else
+                        "go-graph-cross-file-nosql-injection" if nosql_flow else
                         "go-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, line, root.path, source_line, rule_id)
@@ -776,26 +1099,37 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
                     findings.append({
                         "tool": "aletheore_graph", "rule_id": rule_id,
                         "rule_name": (
+                            "Request Origin may be reflected into Access-Control-Allow-Origin while credentials are enabled"
+                            if cors_flow else
                             "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
                             if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
-                            if command_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
+                            if command_flow else "Request input may reach a filesystem operation through the native Go graph"
                             if path_flow else "Request input may reach Go's raw HTML type through a resolved cross-file call path"
                             if xss_flow else "Request input may reach a redirect destination through a resolved cross-file call path"
-                            if redirect_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                            if redirect_flow else "Request input may reach a response header or logger through a resolved cross-file call path"
+                            if header_log_flow else "Request input may reach a request-controlled MongoDB document operation through a resolved cross-file call path"
+                            if nosql_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-89"],
+                        "cwe": ["CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-943" if nosql_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
+                        "column": sink.start_point[1] + 1,
                         "message": (
+                            "Request-derived Origin is reflected into Access-Control-Allow-Origin while Access-Control-Allow-Credentials is enabled; validate Origin against an explicit allowlist and return only an approved origin."
+                            if cors_flow else
                             "Request-derived Go input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
                             if ssrf_flow else "Request-derived Go input reaches shell execution through Aletheore's resolved cross-file call graph; avoid shell interpreters or pass validated arguments separately."
-                            if command_flow else "Request-derived Go input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
+                            if command_flow else "Request-derived Go input reaches a filesystem operation through Aletheore's native Go call graph; constrain it to an approved base directory."
                             if path_flow else "Request-derived Go input reaches template.HTML through Aletheore's resolved cross-file call graph; keep html/template autoescaping or escape input before marking it as trusted HTML."
                             if xss_flow else "Request-derived Go input reaches a redirect destination through Aletheore's resolved cross-file call graph; accept only local paths or validate against an explicit origin allowlist."
-                            if redirect_flow else "Request-derived Go input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
+                            if redirect_flow else "Request-derived Go input reaches a response header through Aletheore's resolved cross-file call graph; remove CR and LF before writing the header."
+                            if header_log_flow == "header" else "Request-derived Go input reaches a logger through Aletheore's resolved cross-file call graph; remove CR and LF before logging and prefer structured fields."
+                            if header_log_flow else "Request-derived Go input reaches a MongoDB filter or update document through Aletheore's resolved call graph; construct filters with server-owned operators and validated scalar values."
+                            if nosql_flow else "Request-derived Go input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
                         ),
-                        "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
+                        "flow_source": {"file": candidate_source_file, "line": candidate_source_line},
+                        "flow_hops": [] if cors_flow else list(hops),
                     })
                     findings[-1]["guard"] = guard
             for edge in outgoing.get(current.key, ()):
@@ -807,11 +1141,17 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
                     continue
                 tainted = _go_tainted_names_at(current, set(seed_names), call.start_byte, fx["general"])
                 html_tainted = _go_html_tainted_names_at(current, set(html_seed_names), call.start_byte, fx["html"])
+                path_tainted = _go_path_tainted_names_at(current, set(path_seed_names), call.start_byte, fx["path"])
+                origin_fx = flow.effects(current, origin_model)
+                origin_tainted = _go_origin_names_at(current, set(origin_names), call.start_byte, origin_fx)
                 transferred = flow.transfer(current, call, target, tainted, models["general"])
                 html_transferred = flow.transfer(current, call, target, html_tainted, models["html"])
-                if transferred:
-                    pending.append((target, frozenset(transferred), frozenset(html_transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
+                path_transferred = flow.transfer(current, call, target, path_tainted, models["path"])
+                origin_transferred = flow.transfer(current, call, target, origin_tainted, origin_model)
+                if transferred or html_transferred or path_transferred or origin_transferred:
+                    pending.append((target, frozenset(transferred), frozenset(html_transferred), frozenset(path_transferred), frozenset(origin_transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
         if len(states_seen) >= _MAX_FLOW_STATES:
             skipped.append({"reason": f"Go graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
             break
     return findings, skipped
+

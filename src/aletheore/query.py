@@ -9,7 +9,6 @@ from aletheore.evidence_resolution import resolve_code_evidence
 from aletheore.fuzzy import close_matches
 from aletheore.safe_io import read_text_or_none
 
-_MAX_QUERY_SOURCE_BYTES = 2 * 1024 * 1024
 
 
 class ModuleNotFoundInEvidenceError(Exception):
@@ -182,10 +181,9 @@ def find_symbol_source(
         file_path,
         encoding="utf-8",
         errors="ignore",
-        max_bytes=_MAX_QUERY_SOURCE_BYTES,
     )
     if text is None:
-        raise OSError(f"source file could not be read within {_MAX_QUERY_SOURCE_BYTES} bytes: {module_path}")
+        raise OSError(f"source file could not be read: {module_path}")
     lines = text.split("\n")
     source = "\n".join(lines[entry["start_line"] - 1 : entry["end_line"]])
 
@@ -501,7 +499,6 @@ def find_blast_radius(
                 repo_path / candidate,
                 encoding="utf-8",
                 errors="ignore",
-                max_bytes=_MAX_QUERY_SOURCE_BYTES,
             )
             if content is None:
                 continue
@@ -518,7 +515,6 @@ def find_blast_radius(
             repo_path / target,
             encoding="utf-8",
             errors="ignore",
-            max_bytes=_MAX_QUERY_SOURCE_BYTES,
         ) or ""
         for line in target_content.splitlines():
             if def_pattern.match(line):

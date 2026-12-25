@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import ast as python_ast
 import re
 from dataclasses import replace
+from functools import lru_cache
 from pathlib import Path
 
 from tree_sitter import Parser
@@ -21,16 +23,17 @@ from aletheore.static_analysis.graph_taint import (
     _MAX_PYTHON_FILES,
     _SQL_LITERAL,
     _contains_identifier_base,
-    _route_parameter_names,
+    _route_parameter_names, _route_endpoint_index,
     _route_functions,
     _text,
     _walk,
 )
 from aletheore.static_analysis.graph_guard_facts import attach_inferred, guard_annotation
 from aletheore.static_analysis.graph_taint_flow import (
-    Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx,
+    Binding, ClassModel, Flow, LanguageAdapter, conditional_write_may_skip, fx_contains, fx_event, fx_steps,
+    make_base_of, make_path_of, use_fx,
 )
-from aletheore.static_analysis.graph_taint_models import is_html_sanitizer, is_path_sanitizer, request_source_text
+from aletheore.static_analysis.graph_taint_models import is_header_log_sanitizer, is_html_sanitizer, request_source_text
 
 _contains_identifier = fx_contains(_contains_identifier_base)
 _RUST_FUNCTIONS = {"function_item"}
@@ -108,17 +111,146 @@ def _rust_scope_key(repo_path: Path, path: Path) -> str:
         current = current.parent
 
 
+# Extractor types and the modules that export them, per framework crate.
+_RUST_EXTRACTORS = r"(?:Query|Path|Form)"
+_RUST_EXTRACTOR_MODULES = {"axum": ("axum", ("extract",)), "actix": ("actix_web", ("web", "extract"))}
+_RUST_USE = re.compile(rb"\buse\s+(?:::)?([^;]+);")
+_RUST_COMMENT = re.compile(rb"//[^\n]*|/\*.*?\*/", re.DOTALL)
+
+
+def _rust_use_paths(tree: str, prefix: tuple[str, ...] = ()) -> list[tuple[tuple[str, ...], str | None]]:
+    """Flatten a ``use`` tree such as ``axum::{extract::{Path, Query}, Router}``."""
+    paths: list[tuple[tuple[str, ...], str | None]] = []
+    depth = 0
+    start = 0
+    parts: list[str] = []
+    for index, char in enumerate(tree + ","):
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+        elif char == "," and depth == 0:
+            parts.append(tree[start:index])
+            start = index + 1
+    for part in parts:
+        part = part.strip()
+        if not part:
+            continue
+        if "{" in part:
+            head, _, rest = part.partition("{")
+            segments = tuple(item.strip() for item in head.split("::") if item.strip())
+            paths.extend(_rust_use_paths(rest.rsplit("}", 1)[0], prefix + segments))
+            continue
+        pieces = re.split(r"\s+as\s+", part, maxsplit=1)
+        imported = pieces[0]
+        alias = pieces[1] if len(pieces) > 1 else None
+        segments = tuple(item.strip() for item in imported.split("::") if item.strip())
+        if segments and segments[-1] == "self":
+            segments = segments[:-1]
+        if prefix + segments:
+            paths.append((prefix + segments, alias.strip() if alias else None))
+    return paths
+
+
+@lru_cache(maxsize=256)
+def _rust_extractor_imports(
+    source: bytes,
+) -> tuple[
+    tuple[tuple[str, tuple[str, ...]], ...],
+    tuple[tuple[str, tuple[str, ...]], ...],
+    tuple[tuple[str, tuple[tuple[str, str], ...]], ...],
+]:
+    """Return frameworks whose extractors a file imports, and those it reaches only by module.
+
+    An extractor or a glob imported from ``axum::extract`` or ``actix_web::web``
+    counts for every parameter, as does a fully qualified extractor path. A file
+    that imports only the module, as in ``use actix_web::{web, App}``, counts
+    only for a parameter written ``web::Query<...>``.
+    """
+    text = _RUST_COMMENT.sub(b" ", source)
+    paths = [
+        _rust_use_paths(match.group(1).decode("utf-8", errors="replace"))
+        for match in _RUST_USE.finditer(text)
+    ]
+    flat = [item for group in paths for item in group]
+    imported: dict[str, set[str]] = {}
+    qualified: dict[str, set[str]] = {}
+    aliases: dict[str, list[tuple[str, str]]] = {}
+    for framework, (crate, modules) in _RUST_EXTRACTOR_MODULES.items():
+        for path, alias in flat:
+            if len(path) < 2 or path[0] != crate or path[1] not in modules:
+                continue
+            if len(path) == 2:
+                qualified.setdefault(framework, set()).add(alias or path[1])
+            elif path[2] == "*" and alias is None:
+                imported.setdefault(framework, set()).add("*")
+            elif re.fullmatch(_RUST_EXTRACTORS, path[2]):
+                if alias is None:
+                    imported.setdefault(framework, set()).add(path[2])
+                else:
+                    aliases.setdefault(framework, []).append((alias, path[2]))
+    return (
+        tuple((framework, tuple(names)) for framework, names in imported.items()),
+        tuple((framework, tuple(modules)) for framework, modules in qualified.items()),
+        tuple((framework, tuple(names)) for framework, names in aliases.items()),
+    )
+
+
 def _rust_request_parameter_sources(function: _Function) -> tuple[set[str], list[int]]:
     params = function.node.child_by_field_name("parameters")
     if params is None:
         return set(), []
     sources: set[str] = set()
     lines: list[int] = []
+    imported, qualified, aliases = _rust_extractor_imports(function.source)
     for parameter in params.named_children:
         pattern = parameter.child_by_field_name("pattern")
         if parameter.type != "parameter" or pattern is None:
             continue
-        if not request_source_text("rust", _text(function.source, parameter)):
+        parameter_text = _text(function.source, parameter)
+        frameworks = {
+            framework for framework, names in imported
+            if "*" in names or any(
+                re.search(rf"\b{re.escape(name)}\b", parameter_text)
+                for name in names
+            )
+        }
+        frameworks.update(
+            framework for framework, modules in qualified
+            if re.search(rf"\b(?:{'|'.join(modules)})::{_RUST_EXTRACTORS}\b", parameter_text)
+        )
+        frameworks.update(
+            framework
+            for framework, (crate, modules) in _RUST_EXTRACTOR_MODULES.items()
+            if re.search(
+                rf"\b{re.escape(crate)}\s*::\s*(?:{'|'.join(modules)})\s*::\s*{_RUST_EXTRACTORS}\b",
+                parameter_text,
+            )
+        )
+        frameworks.update(
+            framework for framework, names in aliases
+            if any(re.search(rf"\b{re.escape(alias)}\b", parameter_text) for alias, _ in names)
+        )
+        model_text_by_framework = {
+            framework: parameter_text for framework in frameworks
+        }
+        for framework, names in aliases:
+            if framework not in frameworks:
+                continue
+            model_text_by_framework[framework] = parameter_text
+            for alias, extractor in names:
+                model_text_by_framework[framework] = re.sub(
+                    rf"\b{re.escape(alias)}\b", extractor, model_text_by_framework[framework],
+                )
+        framework_extractor_source = any(
+            request_source_text("rust", model_text_by_framework[framework], framework)
+            for framework in sorted(frameworks)
+        )
+        actix_request_object = (
+            b"actix_web" in function.source
+            and bool(re.search(r"\b(?:actix_web::)?HttpRequest\b", parameter_text))
+        )
+        if not framework_extractor_source and not actix_request_object:
             continue
         bindings = set(_rust_pattern_bindings(pattern, function.source))
         if bindings:
@@ -153,14 +285,41 @@ def _rust_functions(repo_path: Path):
             continue
         tree = parser.parse(source)
         if tree.root_node.has_error:
-            skipped.append({"path": relative, "reason": "Rust file did not parse cleanly for graph-taint analysis"})
             macro_uncertain_scopes.add(scope_key)
-            continue
         if sum(1 for _ in _walk(tree.root_node)) > _MAX_AST_NODES_PER_FILE:
             skipped.append({"path": relative, "reason": f"Rust AST exceeded its {_MAX_AST_NODES_PER_FILE}-node graph-taint limit"})
             macro_uncertain_scopes.add(scope_key)
             continue
         nodes = tuple(_walk(tree.root_node))
+        if tree.root_node.has_error:
+            macro_lines = sorted({
+                node.start_point[0] + 1
+                for node in nodes
+                if node.type in {"macro_definition", "macro_invocation"} and node.has_error
+            })
+            skipped.extend({
+                "path": relative,
+                "line": line,
+                "reason": "Rust macro syntax could not be parsed for graph-taint analysis",
+            } for line in macro_lines)
+            unmodeled_syntax_lines = set()
+            for node in nodes:
+                if node.type != "ERROR" and not node.is_missing:
+                    continue
+                parent = node
+                inside_modeled_construct = False
+                while parent is not None and parent is not tree.root_node:
+                    if parent.type in _RUST_FUNCTIONS or parent.type in {"macro_definition", "macro_invocation"}:
+                        inside_modeled_construct = True
+                        break
+                    parent = parent.parent
+                if not inside_modeled_construct:
+                    unmodeled_syntax_lines.add(node.start_point[0] + 1)
+            skipped.extend({
+                "path": relative,
+                "line": line,
+                "reason": "Rust syntax outside functions and macros could not be parsed for graph-taint analysis",
+            } for line in sorted(unmodeled_syntax_lines))
         if re.search(rb"#\s*\[\s*macro_use(?:\s*\([^]]*\))?\s*\]", source) or any(
             (node.type == "macro_definition" and any(
                 _text(source, child) in {"panic", "unreachable"} for child in node.named_children[:1]
@@ -171,13 +330,20 @@ def _rust_functions(repo_path: Path):
         for node in nodes:
             if node.type not in _RUST_FUNCTIONS:
                 continue
+            if node.has_error:
+                skipped.append({
+                    "path": relative,
+                    "line": node.start_point[0] + 1,
+                    "reason": "Rust function did not parse cleanly for graph-taint analysis",
+                })
+                continue
             body = node.child_by_field_name("body")
             scoped = tuple(_walk_rust_scope(body)) if body is not None else ()
             fn = _Function(
                 relative, _rust_function_name(node, source), node.start_point[0] + 1,
                 node, source, _rust_parameters(node, source),
                 tuple(sorted((item for item in scoped if item.type in {"let_declaration", "assignment_expression"}), key=lambda item: item.start_byte)),
-                tuple(sorted((item for item in scoped if item.type == "call_expression"), key=lambda item: item.start_byte)),
+                tuple(sorted((item for item in scoped if item.type in {"call_expression", "macro_invocation"}), key=lambda item: item.start_byte)),
             )
             indexed.setdefault(fn.key, []).append(fn)
     if all_macro_scopes_uncertain or macro_uncertain_scopes:
@@ -204,13 +370,86 @@ def _rust_arguments(call):
     return list(arguments.named_children) if arguments is not None else []
 
 
+def _rust_header_log_sanitized(node, source: bytes) -> bool:
+    current = node
+    controls: set[str] = set()
+    while current.type == "call_expression":
+        function = current.child_by_field_name("function")
+        args = _rust_arguments(current)
+        name = _rust_call_name(current, source)
+        if function is None or name != "replace" or len(args) != 2:
+            return False
+        if not is_header_log_sanitizer("rust", name):
+            return False
+        try:
+            control = python_ast.literal_eval(_text(source, args[0]))
+            replacement = python_ast.literal_eval(_text(source, args[1]))
+        except (RecursionError, SyntaxError, ValueError):
+            return False
+        if control not in {"\r", "\n"} or replacement != "":
+            return False
+        controls.add(control)
+        receiver = function.child_by_field_name("value") or (function.named_children[0] if function.named_children else None)
+        if receiver is None:
+            return False
+        current = receiver
+    return controls == {"\r", "\n"}
+
+
+def _rust_macro_log_sanitized(text: str, names: set[str]) -> bool:
+    if not names:
+        return True
+    for name in names:
+        pattern = re.compile(
+            rf"\b{re.escape(name)}\s*\.\s*replace\s*\(\s*(['\"])\\r\1\s*,\s*\"\"\s*\)"
+            rf"\s*\.\s*replace\s*\(\s*(['\"])\\n\2\s*,\s*\"\"\s*\)"
+        )
+        hits = list(re.finditer(rf"\b{re.escape(name)}\b", text))
+        if not hits or not any(match.start() <= hits[0].start() and match.end() >= hits[-1].end() for match in pattern.finditer(text)):
+            return False
+    return True
+
+
+def _rust_header_log_sink(function: _Function, call, tainted: set[str]) -> str | None:
+    if call.type == "macro_invocation":
+        macro = next((child for child in call.named_children if child.type in {"scoped_identifier", "identifier"}), None)
+        token_tree = next((child for child in call.named_children if child.type == "token_tree"), None)
+        macro_name = _text(function.source, macro).casefold() if macro is not None else ""
+        method = macro_name.rsplit("::", 1)[-1]
+        if token_tree is None or not macro_name.startswith(("log::", "tracing::")) or method not in {
+            "trace", "debug", "info", "warn", "error",
+        }:
+            return None
+        names = {name for name in tainted if re.search(rf"\b{re.escape(name)}\b", _text(function.source, token_tree))}
+        if not names or not _contains_identifier(token_tree, function.source, names):
+            return None
+        return None if _rust_macro_log_sanitized(_text(function.source, token_tree), names) else "log"
+    function_node = call.child_by_field_name("function")
+    qualified = _text(function.source, function_node).casefold()
+    method = _rust_call_name(call, function.source).casefold()
+    receiver = qualified.rsplit(".", 1)[0] if "." in qualified else ""
+    args = _rust_arguments(call)
+    if method in {"trace", "debug", "info", "warn", "error", "log"} and re.search(r"(?:^|\.)(?:logger|logging|log)$", receiver):
+        values, kind = (args[1:2] if method == "log" and len(args) > 1 else args[:1]), "log"
+    else:
+        return None
+    return kind if any(
+        not _rust_header_log_sanitized(value, function.source)
+        and (_rust_is_source(value, function.source) or _contains_identifier(value, function.source, tainted))
+        for value in values
+    ) else None
+
+
 def _rust_flows(fx, node, source: bytes, names: set[str]) -> bool:
     if fx is None:
         return _rust_is_source(node, source) or _contains_identifier_base(node, source, names)
     return fx.flows(node, names)
 
 
-def _rust_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None, fx=None) -> set[str]:
+def _rust_tainted_names_at(
+    function: _Function, seeds: set[str], before_byte: int | None = None, fx=None,
+    preserve_conditional: bool = False,
+) -> set[str]:
     names = set(seeds)
     for assignment in fx_steps(function, fx):
         if before_byte is not None and assignment.start_byte >= before_byte:
@@ -227,7 +466,7 @@ def _rust_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
         name = _text(function.source, left)
         if _rust_flows(fx, right, function.source, names):
             names.add(name)
-        else:
+        elif not (preserve_conditional and name in names and conditional_write_may_skip(assignment, function.node)):
             names.discard(name)
     return names
 
@@ -287,7 +526,7 @@ def _rust_path_tainted_names_at(function: _Function, seeds: set[str], before_byt
         name = _taint_binding_name(left, function.source) if left is not None else None
         if name is None or right is None:
             continue
-        if right.type == "call_expression" and is_path_sanitizer("rust", _rust_call_name(right, function.source)):
+        if right.type == "call_expression" and _rust_is_path_sanitizer(right, function.source):
             names.discard(name)
         elif _rust_flows(fx, right, function.source, names):
             names.add(name)
@@ -310,7 +549,7 @@ def _rust_is_path_sink(function: _Function, call, tainted: set[str]) -> bool:
     if not args:
         return False
     path = args[0]
-    if path.type == "call_expression" and is_path_sanitizer("rust", _rust_call_name(path, function.source)):
+    if path.type == "call_expression" and _rust_is_path_sanitizer(path, function.source):
         return False
     return _rust_is_source(path, function.source) or _contains_identifier(path, function.source, tainted)
 
@@ -364,11 +603,16 @@ def _rust_is_command_sink(function: _Function, call, tainted: set[str]) -> bool:
         statement = statement.parent
     text = _text(function.source, statement or call)
     launches_shell = re.search(
-        r"(?:Command|ProcessCommand)::new\s*\(\s*\"(?:sh|bash|zsh|cmd|powershell)\"\s*\)",
+        r"(?:Command|ProcessCommand)::new\s*\(\s*\"(?:sh|bash|zsh|dash|ksh|fish|cmd|powershell|pwsh)\"\s*\)",
         text,
         re.IGNORECASE,
     )
-    invokes_command_mode = re.search(r"\.arg\s*\(\s*\"(?:-c|/c|-command)\"\s*\)", text, re.IGNORECASE)
+    invokes_command_mode = re.search(
+        r"\.arg\s*\(\s*\"(?:-c|/c|-command)\"\s*\)"
+        r"|\.args\s*\(\s*(?:&\s*)?(?:vec!\s*)?\[\s*\"(?:-c|/c|-command)\"\s*,",
+        text,
+        re.IGNORECASE,
+    )
     return launches_shell is not None and invokes_command_mode is not None
 
 
@@ -589,6 +833,53 @@ def _rust_constructed_variable(call, source: bytes):
     return None
 
 
+_RUST_ORIGIN_SOURCE = re.compile(
+    r"\b(?:request|req)\s*\.\s*headers\s*\(\s*\)\s*\.\s*get\s*\(\s*(['\"])Origin\1\s*\)",
+    re.IGNORECASE,
+)
+
+
+def _rust_is_origin_source(node, source: bytes) -> bool:
+    return bool(_RUST_ORIGIN_SOURCE.search(_text(source, node)))
+
+
+def _rust_cors_reflection_sink(function: _Function, call, origin_names: set[str], origin_fx=None) -> bool:
+    """Match Origin aliases copied to a response header with credentials enabled."""
+    if call.type != "call_expression" or _rust_call_name(call, function.source) != "insert":
+        return False
+    called = _text(function.source, call.child_by_field_name("function"))
+    receiver = called.rsplit(".", 1)[0].replace(" ", "").casefold() if "." in called else ""
+    if not receiver.endswith(".headers_mut()"):
+        return False
+    args = _rust_arguments(call)
+    if len(args) != 2:
+        return False
+    header_text = _text(function.source, args[0])
+    header_match = re.search(r"(?:from_static\s*\(\s*)?(['\"])(.*?)\1", header_text, re.DOTALL)
+    if header_match is None or header_match.group(2).casefold() != "access-control-allow-origin":
+        return False
+    origin_node = args[1]
+    if not _rust_is_origin_source(origin_node, function.source) and not _contains_identifier_base(
+        origin_node, function.source, origin_names,
+    ) and not (origin_fx is not None and origin_fx.flows(origin_node, origin_names)):
+        return False
+    for other in function.calls:
+        if other == call or other.type != "call_expression" or _rust_call_name(other, function.source) != "insert":
+            continue
+        other_called = _text(function.source, other.child_by_field_name("function"))
+        other_receiver = other_called.rsplit(".", 1)[0].replace(" ", "").casefold() if "." in other_called else ""
+        other_args = _rust_arguments(other)
+        if other_receiver != receiver or len(other_args) != 2:
+            continue
+        other_header = re.search(r"(?:from_static\s*\(\s*)?(['\"])(.*?)\1", _text(function.source, other_args[0]), re.DOTALL)
+        if other_header is None or other_header.group(2).casefold() != "access-control-allow-credentials":
+            continue
+        credential_text = _text(function.source, other_args[1])
+        if re.search(r"\bfrom_static\s*\(\s*(['\"])true\1\s*\)", credential_text, re.IGNORECASE):
+            return True
+    return False
+
+
 def _rust_literal_bound(node, source: bytes) -> bool:
     """A struct literal stored straight into a variable: its fields are tracked on that variable."""
     literal = _rust_literal(node)
@@ -621,7 +912,24 @@ _RUST_ADAPTER = LanguageAdapter(
 
 
 def _rust_path_clean(node, source: bytes) -> bool:
-    return node.type == "call_expression" and is_path_sanitizer("rust", _rust_call_name(node, source))
+    return node.type == "call_expression" and _rust_is_path_sanitizer(node, source)
+
+
+def _rust_is_path_sanitizer(call, source: bytes) -> bool:
+    """Trust file_name only on a receiver proven to be std::path::Path."""
+    if _rust_call_name(call, source) != "file_name":
+        return False
+    function = call.child_by_field_name("function")
+    qualified = _text(source, function).replace(" ", "") if function is not None else ""
+    if re.match(r"std::path::Path::new\(.*\)\.file_name$", qualified):
+        return True
+    if re.match(r"Path::new\(.*\)\.file_name$", qualified):
+        text = source.decode("utf-8", errors="replace")
+        return bool(
+            re.search(r"(?m)^\s*use\s+std::path::Path\s*;", text)
+            and not re.search(r"\b(?:struct|enum|type)\s+Path\b", text)
+        )
+    return False
 
 
 def _rust_models() -> dict[str, ClassModel]:
@@ -652,15 +960,21 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
     for edge in edges:
         outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
     models = _rust_models()
+    origin_model = ClassModel(
+        "request_origin", _rust_tainted_names_at, _rust_is_origin_source,
+        _contains_identifier_base, lambda _node, _source: False,
+    )
+    models[origin_model.name] = origin_model
     flow = Flow(_RUST_ADAPTER, unique, outgoing, models)
     attach_inferred(flow, call_graph)
     findings: list[dict] = []
     seen = set()
     states_seen = set()
+    route_endpoints = _route_endpoint_index(endpoints)
     for root in _route_functions(functions, endpoints):
         body = root.node.child_by_field_name("body")
         sources = [node for node in _walk_rust_scope(body) if node.type in {"call_expression", "field_expression", "index_expression"} and _rust_is_source(node, root.source)] if body is not None else []
-        route_params = _route_parameter_names(root, endpoints)
+        route_params = _route_parameter_names(root, route_endpoints)
         framework_params, framework_source_lines = _rust_request_parameter_sources(root)
         seeds = route_params | framework_params
         returned_sources = flow.returned_sources(root)
@@ -674,37 +988,53 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
         if not sources and not seeds and returned_sources:
             flow_source_file = returned_sources[0].source_file or root.path
             source_line = returned_sources[0].source_line or root.line
-        pending: list[tuple[_Function, frozenset[str], frozenset[str], tuple[dict, ...]]] = [
-            (root, frozenset(seeds), frozenset(seeds), ())
+        root_origin_names = _rust_tainted_names_at(
+            root, set(), None, flow.effects(root, origin_model), preserve_conditional=True,
+        )
+        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
+            (root, frozenset(seeds), frozenset(seeds), frozenset(seeds), frozenset(root_origin_names), flow.returned_source_hops(root, flow_source_file))
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
-            current, seed_names, html_seed_names, hops = pending.pop()
+            current, seed_names, html_seed_names, path_seed_names, origin_names, hops = pending.pop()
             fx = {name: flow.effects(current, model) for name, model in models.items()}
-            state = (current.key, seed_names, html_seed_names, root.path, source_line)
+            state = (current.key, seed_names, html_seed_names, path_seed_names, origin_names, root.path, source_line)
             if state in states_seen:
                 continue
             states_seen.add(state)
-            if current.path != root.path or any(hop["file"] != root.path for hop in hops):
+            cross_file = flow_source_file != root.path or current.path != root.path or any(hop["file"] != root.path for hop in hops)
+            if cross_file or current.key == root.key:
                 for sink in current.calls:
+                    cors_flow = _rust_cors_reflection_sink(
+                        current, sink, set(origin_names), fx["request_origin"],
+                    )
                     tainted = _rust_tainted_names_at(current, set(seed_names), sink.start_byte, fx["general"])
                     html_tainted = _rust_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"])
                     with use_fx(fx["general"]):
-                        sql_flow = _rust_is_sql_sink(current, sink, tainted)
-                        ssrf_flow = _rust_is_ssrf_sink(current, sink, tainted)
-                        command_flow = _rust_is_command_sink(current, sink, tainted)
-                    path_tainted = _rust_path_tainted_names_at(current, set(seed_names), sink.start_byte, fx["path"])
+                        sql_flow = cross_file and _rust_is_sql_sink(current, sink, tainted)
+                        ssrf_flow = cross_file and _rust_is_ssrf_sink(current, sink, tainted)
+                        command_flow = cross_file and _rust_is_command_sink(current, sink, tainted)
+                    path_tainted = _rust_path_tainted_names_at(current, set(path_seed_names), sink.start_byte, fx["path"])
                     with use_fx(fx["path"]):
-                        path_flow = _rust_is_path_sink(current, sink, path_tainted)
+                        path_flow = (cross_file or current.key == root.key) and _rust_is_path_sink(
+                            current, sink, path_tainted,
+                        )
                     with use_fx(fx["html"]):
-                        xss_flow = _rust_is_xss_sink(current, sink, html_tainted)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow:
+                        xss_flow = cross_file and _rust_is_xss_sink(current, sink, html_tainted)
+                    header_log_flow = _rust_header_log_sink(current, sink, tainted) if cross_file else None
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not header_log_flow and not cors_flow:
                         continue
                     line = sink.start_point[0] + 1
+                    cors_args = _rust_arguments(sink) if cors_flow else []
+                    cors_value = cors_args[1] if cors_args else None
+                    candidate_source_file = current.path if cors_flow else flow_source_file
+                    candidate_source_line = cors_value.start_point[0] + 1 if cors_value is not None else source_line
                     rule_id = (
+                        "rust-graph-cors-origin-reflection" if cors_flow else
                         "rust-graph-cross-file-ssrf" if ssrf_flow else
                         "rust-graph-cross-file-command-injection" if command_flow else
-                        "rust-graph-cross-file-path-traversal" if path_flow else
+                        ("rust-graph-cross-file-path-traversal" if cross_file else "rust-graph-route-path-traversal") if path_flow else
                         "rust-graph-cross-file-reflected-xss" if xss_flow else
+                        "rust-graph-cross-file-header-log-injection" if header_log_flow else
                         "rust-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, line, root.path, source_line, rule_id)
@@ -715,24 +1045,31 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     findings.append({
                         "tool": "aletheore_graph", "rule_id": rule_id,
                         "rule_name": (
+                            "Request Origin may be reflected into a credentialed Rust CORS response"
+                            if cors_flow else
                             "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
                             if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
                             if command_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
                             if path_flow else "Request input may reach unsafe HTML output through a resolved cross-file call path"
                             if xss_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                            if not header_log_flow else "Request input may reach an HTTP response header or log message through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-89"],
+                        "cwe": ["CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
+                        "column": sink.start_point[1] + 1,
                         "message": (
+                            "Request-derived Rust Origin is copied to Access-Control-Allow-Origin while credentials are enabled; validate the Origin against an explicit allowlist."
+                            if cors_flow else
                             "Request-derived Rust input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
                             if ssrf_flow else "Request-derived Rust input reaches shell execution through Aletheore's resolved cross-file call graph; avoid shell interpreters or pass validated arguments separately."
                             if command_flow else "Request-derived Rust input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
                             if path_flow else "Request-derived Rust input reaches an Html or RawHtml response wrapper through Aletheore's resolved cross-file call graph; escape it or sanitize markup first."
                             if xss_flow else "Request-derived Rust input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values with the database API."
+                            if not header_log_flow else "Request-derived Rust input reaches an HTTP header or log message through Aletheore's resolved cross-file call graph; remove both carriage returns and line feeds before emitting it."
                         ),
-                        "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
+                        "flow_source": {"file": candidate_source_file, "line": candidate_source_line}, "flow_hops": list(hops),
                     })
                     findings[-1]["guard"] = guard
             for edge in outgoing.get(current.key, ()):
@@ -744,10 +1081,16 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     continue
                 tainted = _rust_tainted_names_at(current, set(seed_names), call.start_byte, fx["general"])
                 html_tainted = _rust_html_tainted_names_at(current, set(html_seed_names), call.start_byte, fx["html"])
+                path_tainted = _rust_path_tainted_names_at(current, set(path_seed_names), call.start_byte, fx["path"])
+                origin_tainted = _rust_tainted_names_at(
+                    current, set(origin_names), call.start_byte, fx["request_origin"], preserve_conditional=True,
+                )
                 transferred = flow.transfer(current, call, target, tainted, models["general"])
                 html_transferred = flow.transfer(current, call, target, html_tainted, models["html"])
-                if transferred:
-                    pending.append((target, frozenset(transferred), frozenset(html_transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
+                path_transferred = flow.transfer(current, call, target, path_tainted, models["path"])
+                origin_transferred = flow.transfer(current, call, target, origin_tainted, origin_model)
+                if transferred or html_transferred or path_transferred or origin_transferred:
+                    pending.append((target, frozenset(transferred), frozenset(html_transferred), frozenset(path_transferred), frozenset(origin_transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
         if len(states_seen) >= _MAX_FLOW_STATES:
             skipped.append({"reason": f"Rust graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
             break

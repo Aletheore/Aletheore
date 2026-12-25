@@ -1,6 +1,24 @@
 from aletheore.asyncapi_contracts import extract_asyncapi_contracts
 
 
+def test_asyncapi_document_and_local_reference_are_read_past_former_byte_budgets(tmp_path):
+    (tmp_path / "asyncapi.yaml").write_text(
+        "asyncapi: 2.6.0\n# " + ("x" * (4 * 1024 * 1024))
+        + "\nchannels:\n  orders:\n    $ref: ./parts.yaml#/channels/orders\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "parts.yaml").write_text(
+        "# " + ("y" * (4 * 1024 * 1024))
+        + "\nchannels:\n  orders:\n    publish:\n      operationId: publishOrder\n",
+        encoding="utf-8",
+    )
+
+    result = extract_asyncapi_contracts(tmp_path)
+
+    assert [item["operation_id"] for item in result["operations"]] == ["publishOrder"]
+    assert result["coverage"]["unresolved_references"] == 0
+
+
 def test_asyncapi_v2_resolves_repository_local_references_across_files(tmp_path):
     (tmp_path / 'asyncapi.yaml').write_text('''asyncapi: 2.6.0
 channels:

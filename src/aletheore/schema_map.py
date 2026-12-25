@@ -75,7 +75,6 @@ rest of the file was unreadable.
 from __future__ import annotations
 
 import logging
-import os
 import re
 import threading
 from pathlib import Path
@@ -151,7 +150,6 @@ def _dialect_from_config_file(path: Path, filename: str) -> str | None:
         path,
         encoding="utf-8",
         errors="ignore",
-        max_bytes=_MAX_MIGRATION_BYTES,
     )
 
     if filename == "schema.prisma":
@@ -240,9 +238,6 @@ def _summarize(statement: str) -> str:
     if len(collapsed) <= _SUMMARY_LIMIT:
         return collapsed
     return collapsed[: _SUMMARY_LIMIT - 1] + "…"
-
-
-_MAX_MIGRATION_BYTES = 2 * 1024 * 1024
 
 
 def _iter_migration_files(repo_path: Path, migration_directories: list[str]) -> list[Path]:
@@ -1154,16 +1149,10 @@ def extract_schema(repo_path: Path, migration_directories: list[str]) -> dict:
     for path in _iter_migration_files(repo_path, migration_directories):
         rel_path = path.relative_to(repo_path).as_posix()
         try:
-            if path.stat().st_size > _MAX_MIGRATION_BYTES:
-                unsupported.append(
-                    {"file": rel_path, "line": 1, "statement": "file exceeds 2 MiB, not parsed"}
-                )
-                continue
             text = read_text_lenient(
                 path,
                 encoding="utf-8",
                 errors="replace",
-                max_bytes=_MAX_MIGRATION_BYTES,
             )
         except OSError:
             continue

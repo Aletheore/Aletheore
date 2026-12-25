@@ -183,6 +183,20 @@ def test_match_dependency_markers_matches_pip_and_npm():
     assert names == {"sqlalchemy", "prisma"}
 
 
+def test_npm_manifest_above_old_config_cap_is_still_read(tmp_path):
+    from aletheore.scanner.detect import _npm_dependencies
+
+    manifest = tmp_path / "package.json"
+    manifest.write_text(
+        '{"name":"large-workspace","metadata":"'
+        + "x" * (3 * 1024 * 1024)
+        + '","dependencies":{"express":"5.0.0"}}',
+        encoding="utf-8",
+    )
+
+    assert _npm_dependencies(tmp_path) == {"express": "5.0.0"}
+
+
 def test_detect_build_tools_finds_dockerfile(tmp_path):
     repo = make_repo(tmp_path)
     (repo / "Dockerfile").write_text("FROM python:3.11\n")
@@ -1013,14 +1027,12 @@ def test_detect_environment_variable_reads_in_all_supported_languages(tmp_path):
     assert result["unused"] == []
 
 
-def test_detect_environment_variable_reads_skips_oversized_and_symlinked_files(tmp_path):
-    from aletheore.scanner.detect import _ENV_VAR_SCAN_MAX_BYTES, detect_environment_variables
+def test_detect_environment_variable_reads_large_files_and_skips_symlinks(tmp_path):
+    from aletheore.scanner.detect import detect_environment_variables
 
     repo = tmp_path / "repo"
     repo.mkdir()
-    (repo / "large.py").write_bytes(
-        b'os.getenv("TOO_LARGE")\n' + b" " * _ENV_VAR_SCAN_MAX_BYTES
-    )
+    (repo / "large.py").write_bytes(b"#" + b"x" * (2 * 1024 * 1024) + b'\nos.getenv("FOUND_LATE")\n')
     outside = tmp_path / "outside.py"
     outside.write_text('os.getenv("OUTSIDE_REPO")\n', encoding="utf-8")
     try:
@@ -1030,8 +1042,53 @@ def test_detect_environment_variable_reads_skips_oversized_and_symlinked_files(t
 
     result = detect_environment_variables(repo)
 
-    assert result["used"] == []
-    assert result["undeclared"] == []
+    assert result["used"] == [{"name": "FOUND_LATE", "source": "large.py"}]
+    assert result["undeclared"] == result["used"]
+
+
+def test_environment_variable_scanner_streams_declarations_and_maps_source_reads(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    env_file = repo / ".env.example"
+    env_file.write_text("# " + ("padding " * 100_000) + "\nDECLARED_TOKEN=value\n", encoding="utf-8")
+    source_file = repo / "large.py"
+    source_file.write_text("# " + ("padding " * 100_000) + '\nos.getenv("FOUND_LATE")\n', encoding="utf-8")
+    original_open = Path.open
+
+    class NoUnboundedRead:
+        def __init__(self, stream):
+            self.stream = stream
+
+        def read(self, size=-1):
+            if size < 0:
+                raise AssertionError("scanner must not copy the complete file into memory")
+            return self.stream.read(size)
+
+        def __enter__(self):
+            self.stream.__enter__()
+            return self
+
+        def __exit__(self, *args):
+            return self.stream.__exit__(*args)
+
+        def __iter__(self):
+            return iter(self.stream)
+
+        def __getattr__(self, name):
+            return getattr(self.stream, name)
+
+    def guarded_open(path, *args, **kwargs):
+        stream = original_open(path, *args, **kwargs)
+        if path in {env_file, source_file}:
+            return NoUnboundedRead(stream)
+        return stream
+
+    monkeypatch.setattr(Path, "open", guarded_open)
+
+    result = detect_environment_variables(repo)
+
+    assert result["declared"] == [{"name": "DECLARED_TOKEN", "source": ".env.example"}]
+    assert result["used"] == [{"name": "FOUND_LATE", "source": "large.py"}]
 
 
 def test_detect_environment_variable_declarations_from_deploy_and_docs(tmp_path):

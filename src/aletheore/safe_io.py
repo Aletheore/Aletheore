@@ -9,12 +9,34 @@ evidence can list it (`repository.unreadable_files`) instead of hiding it.
 
 from __future__ import annotations
 
+import mmap
 import os
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from typing import BinaryIO
 
 _lock = threading.Lock()
 _records: dict[str, str] = {}
+
+
+# Files below this size are read into memory instead of mapped. A mapping of a
+# file that another process truncates mid-scan raises SIGBUS on the next read
+# past the new end, which kills the whole scan; a copy cannot fault. Mapping
+# is kept for large files, where it saves holding the whole file in memory.
+MAP_SOURCE_MIN_BYTES = 16 * 1024 * 1024
+
+
+@contextmanager
+def mapped_or_read(source_file: BinaryIO) -> Iterator[bytes | mmap.mmap]:
+    """Expose an open file's bytes: copied when small, mapped when large."""
+    size = os.fstat(source_file.fileno()).st_size
+    if size < MAP_SOURCE_MIN_BYTES:
+        yield source_file.read(size)
+        return
+    with mmap.mmap(source_file.fileno(), 0, access=mmap.ACCESS_READ) as source:
+        yield source
 
 
 def reset_unreadable() -> None:

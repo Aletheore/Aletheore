@@ -37,8 +37,6 @@ from aletheore import flask_blueprints as _fb
 from aletheore import express_mounts as _em
 from aletheore.safe_io import read_bytes_or_none
 
-_MAX_ENDPOINT_SOURCE_BYTES = 2 * 1024 * 1024
-
 _ROUTE_VERB_METHODS = {"get", "post", "put", "delete", "patch"}
 _DJANGO_ROUTE_FUNCS = {"path", "re_path", "url"}  # url() is the pre-2.0 spelling of re_path()
 _EXPRESS_ROUTE_METHODS = {"get", "post", "put", "delete", "del", "patch", "all"}
@@ -3474,7 +3472,7 @@ def _spring_join(prefix: str | None, path: str | None) -> str:
 
 _SPRING_ROUTE_NAMES = tuple(name.encode() for name in (*_SPRING_VERB_ANNOTATIONS, "RequestMapping"))
 # Text each non-Spring Java extractor in map_api_endpoints is gated on; a file without any of it cannot reach them.
-_JAVA_FRAMEWORK_MARKERS = (b"ws.rs", b"io.micronaut", b"io.javalin", b"org.nutz.mvc", b"org.rapidoid")
+_JAVA_FRAMEWORK_MARKERS = (b"ws.rs", b"io.micronaut", b"io.javalin", b"org.nutz.mvc", b"org.rapidoid", b"WebServlet")
 
 
 def _java_may_hold_routes(source: bytes, rel_path: str) -> bool:
@@ -3548,6 +3546,54 @@ def _extract_spring_boot_routes(root: Node, source: bytes, rel_path: str) -> lis
                                 "note": note or ("RequestMapping method is not a RequestMethod constant" if method_unreadable else None),
                             }
                         )
+    return entries
+
+
+_SERVLET_METHODS = {"doGet": "GET", "doPost": "POST", "doPut": "PUT", "doDelete": "DELETE", "doPatch": "PATCH", "doHead": "HEAD", "doOptions": "OPTIONS"}
+
+
+def _extract_servlet_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
+    """Servlet mappings: class-level @WebServlet value/urlPatterns joined to doX handler methods."""
+    entries: list[dict] = []
+    for cls in _walk_tree(root):
+        if cls.type != "class_declaration":
+            continue
+        for ann in _spring_annotations(cls):
+            ann_name = ann.child_by_field_name("name")
+            if ann_name is None or source[ann_name.start_byte:ann_name.end_byte].decode(errors="replace").split(".")[-1] != "WebServlet":
+                continue
+            args = _spring_annotation_args(ann)
+            paths: list[str] | None = None
+            if args is not None:
+                positional = [child for child in args.named_children if child.type != "element_value_pair"]
+                pairs = {source[p.child_by_field_name("key").start_byte:p.child_by_field_name("key").end_byte].decode(errors="replace"):
+                         p.child_by_field_name("value") for p in args.named_children if p.type == "element_value_pair" and p.child_by_field_name("key") is not None}
+                raw_paths = pairs.get("urlPatterns", pairs.get("value"))
+                if raw_paths is not None:
+                    paths = _spring_literal_strings(raw_paths, source)
+                elif positional:
+                    paths = _spring_literal_strings(positional[0], source)
+            unresolved = paths is None or not paths
+            paths = paths or ["/"]
+            class_name_node = cls.child_by_field_name("name")
+            class_name = source[class_name_node.start_byte:class_name_node.end_byte].decode(errors="replace") if class_name_node is not None else ""
+            class_body = next((child for child in cls.named_children if child.type == "class_body"), None)
+            if class_body is None:
+                continue
+            for method_node in class_body.named_children:
+                if method_node.type != "method_declaration":
+                    continue
+                name_node = method_node.child_by_field_name("name")
+                handler = source[name_node.start_byte:name_node.end_byte].decode(errors="replace") if name_node is not None else "unknown"
+                method = _SERVLET_METHODS.get(handler)
+                if method is None:
+                    continue
+                for path in paths:
+                    entries.append({"method": method, "path": path, "framework": "servlet", "file": rel_path,
+                                    "line": ann.start_point[0] + 1, "handler": handler,
+                                    "qualified_handler": f"{class_name}.{handler}" if class_name else handler,
+                                    "unresolved": unresolved,
+                                    "note": "@WebServlet path is empty or not a string literal" if unresolved else None})
     return entries
 
 
@@ -5401,7 +5447,9 @@ def _extract_phoenix_routes(text: str, rel_path: str) -> list[dict]:
             controller, rest = m.group(3), m.group(4)
             only = re.search(r"\bonly:\s*\[([^\]]*)\]", rest)
             exc = re.search(r"\bexcept:\s*\[([^\]]*)\]", rest)
-            listed = lambda grp: set(re.findall(r":(\w+)", grp.group(1)))
+            def listed(grp):
+                return set(re.findall(r":(\w+)", grp.group(1)))
+
             names = {a for a, _, _ in _PHX_ACTIONS}
             actions = listed(only) if only else names - (listed(exc) if exc else set())
             base = path.strip("/")
@@ -5774,10 +5822,13 @@ def _extract_aspnet_attribute_routes(root: Node, source: bytes, rel_path: str) -
         class_node = _aspnet_enclosing_class(n)
         class_template, has_class_route = _aspnet_class_template(class_node, source)
         controller = ""
+        qualified_handler = handler
         if class_node is not None:
             class_name = class_node.child_by_field_name("name")
             if class_name is not None:
-                controller = source[class_name.start_byte : class_name.end_byte].decode(errors="replace").removesuffix("Controller")
+                class_name_text = source[class_name.start_byte : class_name.end_byte].decode(errors="replace")
+                controller = class_name_text.removesuffix("Controller")
+                qualified_handler = f"{class_name_text}.{handler}"
 
         verb_attrs: list[tuple[str, str | None, Node]] = []
         route_template: str | None = None
@@ -5812,6 +5863,7 @@ def _extract_aspnet_attribute_routes(root: Node, source: bytes, rel_path: str) -
                     "file": rel_path,
                     "line": attr.start_point[0] + 1,
                     "handler": handler,
+                    "qualified_handler": qualified_handler,
                     "unresolved": class_unresolved,  # the class route could not be read: the path is partial
                     "note": note,
                 }
@@ -6579,7 +6631,7 @@ def map_api_endpoints(
     for path in source_paths:
         if path.suffix != ".py":
             continue
-        source = read_bytes_or_none(path, max_bytes=_MAX_ENDPOINT_SOURCE_BYTES)
+        source = read_bytes_or_none(path)
         if source is None:
             continue
         # This pass only gathers router mounts, router constructors, settings
@@ -6844,7 +6896,7 @@ def map_api_endpoints(
         suffix = path.suffix
 
         if suffix == ".py":
-            source = read_bytes_or_none(path, max_bytes=_MAX_ENDPOINT_SOURCE_BYTES)
+            source = read_bytes_or_none(path)
             if source is None:
                 continue
             tree = parsers["py"].parse(source)
@@ -6906,7 +6958,7 @@ def map_api_endpoints(
             if b"pyramid" in source:
                 endpoints.extend(_extract_pyramid_routes(tree.root_node, source, rel_path, pyramid_routes))
         elif suffix in (".js", ".jsx"):
-            source = read_bytes_or_none(path, max_bytes=_MAX_ENDPOINT_SOURCE_BYTES)
+            source = read_bytes_or_none(path)
             if source is None:
                 continue
             tree = parsers["js"].parse(source)
@@ -6917,7 +6969,7 @@ def map_api_endpoints(
             endpoints.extend(_extract_nuxt_routes(rel_path, source, repo_path, nuxt_project_cache))
             endpoints.extend(_extract_js_route_objects(tree.root_node, source, rel_path, hapi_repo))
         elif suffix == ".ts":
-            source = read_bytes_or_none(path, max_bytes=_MAX_ENDPOINT_SOURCE_BYTES)
+            source = read_bytes_or_none(path)
             if source is None:
                 continue
             tree = parsers["ts"].parse(source)
@@ -6930,7 +6982,7 @@ def map_api_endpoints(
             if b"@Controller" in source and b"routing-controllers" not in source:  # the routing-controllers rule reads those
                 endpoints.extend(_extract_nestjs_routes(tree.root_node, source, rel_path, nest_global_prefix))
         elif suffix == ".tsx":
-            source = read_bytes_or_none(path, max_bytes=_MAX_ENDPOINT_SOURCE_BYTES)
+            source = read_bytes_or_none(path)
             if source is None:
                 continue
             tree = parsers["tsx"].parse(source)
@@ -6944,7 +6996,7 @@ def map_api_endpoints(
                 continue
             endpoints.extend(_extract_nuxt_routes(rel_path, source, repo_path, nuxt_project_cache))
         elif suffix == ".go":
-            source = read_bytes_or_none(path, max_bytes=_MAX_ENDPOINT_SOURCE_BYTES)
+            source = read_bytes_or_none(path)
             if source is None:
                 continue
             tree = parsers["go"].parse(source)
@@ -6963,7 +7015,7 @@ def map_api_endpoints(
             if b"go-zero/rest" in source:
                 endpoints.extend(_extract_go_zero_routes(tree.root_node, source, rel_path))
         elif suffix == ".rs":
-            source = read_bytes_or_none(path, max_bytes=_MAX_ENDPOINT_SOURCE_BYTES)
+            source = read_bytes_or_none(path)
             if source is None:
                 continue
             tree = parsers["rs"].parse(source)
@@ -6977,7 +7029,7 @@ def map_api_endpoints(
             if b"warp::" in source:
                 endpoints.extend(_extract_warp_routes(source, rel_path))
         elif suffix == ".java":
-            source = read_bytes_or_none(path, max_bytes=_MAX_ENDPOINT_SOURCE_BYTES)
+            source = read_bytes_or_none(path)
             if source is None:
                 continue
             if not _java_may_hold_routes(source, rel_path):
@@ -6985,6 +7037,8 @@ def map_api_endpoints(
             tree = parsers["java"].parse(source)
             endpoints.extend(extract_with_rules(tree.root_node, source, rel_path, "java"))
             endpoints.extend(_extract_spring_boot_routes(tree.root_node, source, rel_path))
+            if b"WebServlet" in source:
+                endpoints.extend(_extract_servlet_routes(tree.root_node, source, rel_path))
             if b"ws.rs" in source:
                 endpoints.extend(
                     _extract_jaxrs_routes(tree.root_node, source, rel_path, jaxrs_application_path, jaxrs_ambiguous_application_path, jaxrs_constants)
@@ -6998,7 +7052,7 @@ def map_api_endpoints(
             if b"org.rapidoid" in source:
                 endpoints.extend(extract_rapidoid_routes(source.decode(errors="replace"), rel_path))
         elif suffix == ".swift":
-            source = read_bytes_or_none(path, max_bytes=_MAX_ENDPOINT_SOURCE_BYTES)
+            source = read_bytes_or_none(path)
             if source is None:
                 continue
             if b"import Alchemy" in source:
@@ -7009,7 +7063,7 @@ def map_api_endpoints(
             endpoints.extend(extract_with_rules(tree.root_node, source, rel_path, "swift"))
             endpoints.extend(_extract_vapor_routes(tree.root_node, source, rel_path))
         elif suffix == ".rb" and path.name == "routes.rb":
-            source = read_bytes_or_none(path, max_bytes=_MAX_ENDPOINT_SOURCE_BYTES)
+            source = read_bytes_or_none(path)
             if source is None:
                 continue
             tree = parsers["rb"].parse(source)
@@ -7030,7 +7084,7 @@ def map_api_endpoints(
             if b"sinatra" in source.lower():
                 endpoints.extend(_extract_sinatra_routes(tree.root_node, source, rel_path))
         elif suffix == ".php" and "routes" in Path(rel_path).parts:
-            source = read_bytes_or_none(path, max_bytes=_MAX_ENDPOINT_SOURCE_BYTES)
+            source = read_bytes_or_none(path)
             if source is None:
                 continue
             tree = parsers["php"].parse(source)
@@ -7067,7 +7121,7 @@ def map_api_endpoints(
             if path.name == "Routes.php" or b"CodeIgniter" in source:
                 endpoints.extend(_extract_codeigniter_routes(source, rel_path))
         elif suffix == ".cs":
-            source = read_bytes_or_none(path, max_bytes=_MAX_ENDPOINT_SOURCE_BYTES)
+            source = read_bytes_or_none(path)
             if source is None:
                 continue
             if b"ZKWeb" in source or b"RestRoute" in source or b"Simplify.Web" in source:
@@ -7185,7 +7239,7 @@ def map_api_endpoints(
             elif b"Plug.Router" in source:
                 endpoints.extend(_extract_plug_routes(source.decode(errors="replace"), rel_path))
         elif suffix == ".kt":
-            source = read_bytes_or_none(path, max_bytes=_MAX_ENDPOINT_SOURCE_BYTES)
+            source = read_bytes_or_none(path)
             if source is None:
                 continue
             tree = parsers["kt"].parse(source)

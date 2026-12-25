@@ -329,6 +329,87 @@ def test_alias_names_do_not_create_false_inversion_when_identity_order_matches(t
     assert find_lock_order_inversions(tmp_path)["findings"] == []
 
 
+def test_conditional_alias_reassignment_is_not_used_as_global_lock_identity(tmp_path):
+    (tmp_path / "conditional_aliases.py").write_text(
+        "def first():\n"
+        "    selected = lock_a\n"
+        "    if condition:\n"
+        "        selected = lock_b\n"
+        "    with selected:\n"
+        "        work()\n"
+        "def second():\n"
+        "    selected = lock_b\n"
+        "    if condition:\n"
+        "        selected = lock_a\n"
+        "    with selected:\n"
+        "        work()\n"
+    )
+
+    # Neither post-branch lock identity is proven: the branch may or may not
+    # overwrite the alias, so the two scopes must not form a fabricated cycle.
+    assert find_lock_order_inversions(tmp_path)["findings"] == []
+
+
+def test_conditional_non_alias_write_invalidates_prior_lock_identity(tmp_path):
+    (tmp_path / "conditional_non_alias.py").write_text(
+        "def first():\n"
+        "    selected = lock_a\n"
+        "    if condition:\n"
+        "        selected = make_lock()\n"
+        "    with selected:\n"
+        "        work()\n"
+        "def second():\n"
+        "    selected = lock_b\n"
+        "    if condition:\n"
+        "        selected = make_lock()\n"
+        "    with selected:\n"
+        "        work()\n"
+    )
+
+    assert find_lock_order_inversions(tmp_path)["findings"] == []
+
+
+def test_short_circuit_alias_assignment_is_not_used_as_global_lock_identity(tmp_path):
+    (tmp_path / "short_circuit_alias.py").write_text(
+        "def first():\n"
+        "    selected = lock_a\n"
+        "    condition and (selected := lock_b)\n"
+        "    with selected:\n"
+        "        work()\n"
+        "def second():\n"
+        "    selected = lock_b\n"
+        "    condition and (selected := lock_a)\n"
+        "    with selected:\n"
+        "        work()\n"
+    )
+
+    assert find_lock_order_inversions(tmp_path)["findings"] == []
+
+
+def test_conditional_alias_reassignment_is_not_instantiated_at_helper_call(tmp_path):
+    (tmp_path / "helpers.py").write_text(
+        "def acquire_pair(first, second):\n"
+        "    with first:\n"
+        "        with second:\n"
+        "            work()\n"
+    )
+    (tmp_path / "callers.py").write_text(
+        "from helpers import acquire_pair\n"
+        "def forward():\n"
+        "    first = lock_a\n"
+        "    second = lock_b\n"
+        "    if condition: first = lock_b\n"
+        "    acquire_pair(first, second)\n"
+        "def reverse():\n"
+        "    first = lock_b\n"
+        "    second = lock_a\n"
+        "    if condition: first = lock_a\n"
+        "    acquire_pair(first, second)\n"
+    )
+
+    assert find_lock_order_inversions(tmp_path)["findings"] == []
+
+
 @pytest.mark.parametrize("extension", sorted(_HELPER_LOCK_ORDER))
 def test_instantiates_same_file_helper_lock_order_at_call_sites(tmp_path, extension):
     (tmp_path / f"helpers{extension}").write_text(_HELPER_LOCK_ORDER[extension])
@@ -605,3 +686,19 @@ def test_unrelated_lock_apis_and_comments_are_not_reported(tmp_path):
     )
 
     assert find_lock_order_inversions(Path(tmp_path))["findings"] == []
+
+
+def test_lock_order_scans_source_larger_than_previous_per_file_limit(tmp_path):
+    source = tmp_path / "locks.py"
+    source.write_text(
+        "# " + ("large source padding " * 120_000) + "\n"
+        "def first():\n    with lock_a:\n        with lock_b:\n            work()\n"
+        "def second():\n    with lock_b:\n        with lock_a:\n            work()\n",
+        encoding="utf-8",
+    )
+    assert source.stat().st_size > 2 * 1024 * 1024
+
+    result = find_lock_order_inversions(tmp_path)
+
+    assert len(result["findings"]) == 1
+    assert result["tools_skipped"] == []

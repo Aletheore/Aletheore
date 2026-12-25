@@ -40,9 +40,9 @@ def run(repo: Path, *args: str):
     subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
 
 
-def test_evidence_version_is_0_25_0():
+def test_evidence_version_is_0_26_0():
     # Optional Prowler cloud-posture evidence added an AIR schema field.
-    assert EVIDENCE_VERSION == "0.25.0"
+    assert EVIDENCE_VERSION == "0.27.0"
 
 
 def test_evidence_from_the_previous_additive_minor_is_still_readable():
@@ -63,10 +63,13 @@ def test_evidence_from_the_previous_additive_minor_is_still_readable():
     assert is_evidence_version_compatible("0.14.0") is True
     assert is_evidence_version_compatible("0.15.0") is True
     assert is_evidence_version_compatible("0.23.0") is True
+    assert is_evidence_version_compatible("0.25.0") is True
+    assert is_evidence_version_compatible("0.26.0") is True
+    assert is_evidence_version_compatible("0.27.0") is True
     # Anything older than the declared readable range, or from a later minor, is refused.
     assert is_evidence_version_compatible("0.7.0") is False
     assert is_evidence_version_compatible("0.22.0") is True
-    assert is_evidence_version_compatible("0.26.0") is False
+    assert is_evidence_version_compatible("0.28.0") is False
 
 
 def test_a_0_8_evidence_file_loads_under_the_current_schema(tmp_path):
@@ -1715,23 +1718,22 @@ def test_load_evidence_file_recovers_from_a_transient_windows_permission_error(t
     assert loaded["aletheore_version"] == EVIDENCE_VERSION
 
 
-def test_rails_association_read_skips_oversized_files_and_respects_total_budget(tmp_path, monkeypatch):
+def test_rails_association_read_has_no_per_file_or_aggregate_byte_budget(tmp_path):
     from unittest.mock import patch
 
     from aletheore import evidence
 
-    (tmp_path / "small.rb").write_text("x" * 10)
-    (tmp_path / "big.rb").write_text("x" * 5000)
-    (tmp_path / "also_small.rb").write_text("x" * 10)
-    graph = {"nodes": ["small.rb", "big.rb", "also_small.rb"], "edges": []}
-
-    monkeypatch.setattr(evidence, "MAX_RAILS_MODEL_FILE_BYTES", 100)
-    monkeypatch.setattr(evidence, "MAX_RAILS_MODEL_TOTAL_BYTES", 15)
+    nodes = []
+    for index in range(51):
+        name = f"model_{index}.rb"
+        size = 1_000_001 if index == 0 else 1_000_000
+        (tmp_path / name).write_bytes(b"x" * size)
+        nodes.append(name)
+    graph = {"nodes": nodes, "edges": []}
     with patch.object(evidence, "rails_model_association_edges", return_value=[]) as mock_edges:
         evidence._rails_model_association_edges(tmp_path, graph)
 
-    # big.rb exceeds the per-file cap; also_small.rb would exceed the total budget.
-    assert set(mock_edges.call_args.args[0]) == {"small.rb"}
+    assert set(mock_edges.call_args.args[0]) == set(nodes)
 
 
 def test_local_scans_default_to_the_hosted_history_caps(monkeypatch):
@@ -1880,6 +1882,39 @@ def test_idor_hints_are_merged_from_mapped_routes(tmp_path, monkeypatch):
     assert "idor_hints" in static["tools_run"]
     assert [finding["rule_id"] for finding in static["findings"]] == [
         "route-parameter-object-lookup-owner-check"
+    ]
+
+
+def test_security_race_hints_are_merged_from_mapped_routes(tmp_path, monkeypatch):
+    from aletheore import evidence
+
+    repo = make_repo(tmp_path)
+    (repo / "main.py").write_text(
+        "def debit(account, amount):\n"
+        "    if account.balance >= amount:\n"
+        "        account.balance -= amount\n"
+    )
+    monkeypatch.setattr(evidence, "map_api_endpoints", lambda *args, **kwargs: {
+        "checked": True,
+        "endpoints": [{
+            "method": "POST", "path": "/accounts/{account_id}/debit",
+            "file": "main.py", "line": 1, "handler": "debit",
+        }],
+    })
+    monkeypatch.setattr(evidence, "run_static_analysis", lambda *args, **kwargs: {
+        "checked": True, "tools_run": [], "tools_skipped": [], "findings": [],
+    })
+
+    result = scan_repository(
+        repo, check_vulnerabilities=False, check_licenses=False,
+        check_static_analysis=True, analyze_architecture=False,
+        check_hotspots=False, map_schema=False,
+    )
+
+    static = result["security"]["static_analysis"]
+    assert "security_race_hints" in static["tools_run"]
+    assert [finding["rule_id"] for finding in static["findings"]] == [
+        "route-sensitive-state-check-then-update"
     ]
 
 

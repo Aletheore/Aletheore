@@ -8,12 +8,10 @@ from pathlib import Path
 from aletheore.safe_io import read_text_or_none
 from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION
 from aletheore.static_analysis.openapi_contract_scanner import (
-    _MAX_HANDLER_BYTES,
     _PATH_PARAMETER,
     _handler_body,
 )
 
-_MAX_SOURCE_BYTES = 512_000
 _MAX_ENDPOINTS = 500
 _FETCH = re.compile(
     r"(?:\.|::)?(?:findById|getById|find_by_id|get_by_id|find_or_404|"
@@ -53,20 +51,195 @@ def _lookup_variables(body: str, parameter: str) -> set[str]:
     }
 
 
-def _fetch_uses_variable(body: str, variable: str) -> re.Match[str] | None:
+def _fetch_uses_variable(body: str, variable: str, language: str = "") -> re.Match[str] | None:
     escaped = re.escape(variable)
     for match in _FETCH.finditer(body):
         if match.group(0).lower().endswith(".get("):
             receiver = body[max(0, match.start() - 48):match.start()]
             if not re.search(r"\b(?:objects|query|repo|repository|db|session|model)\s*$", receiver, re.I):
                 continue
-        end = body.find(")", match.end())
-        if end < 0 or end - match.end() > 512:
-            end = min(len(body), match.end() + 512)
-        arguments = body[match.end():end]
+        # The route value may occur in a later argument, after a nested call
+        # closes. Bound the scan, but balance the complete lookup call instead
+        # of stopping at the first ')' inside an argument.
+        opening = match.end() - 1
+        masked = _mask_lookup_non_code(body[opening:opening + 2049], language)
+        depth = 0
+        end = None
+        for index, char in enumerate(masked):
+            if char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+                if depth == 0:
+                    end = index
+                    break
+        # Keep literal route keys such as ``params["user_id"]`` searchable;
+        # the mask is only for finding the balanced closing parenthesis.
+        argument_end = end if end is not None else len(masked) - 1
+        arguments = body[opening + 1:opening + 1 + argument_end]
         if re.search(rf"\b{escaped}\b", arguments):
             return match
     return None
+
+
+_OWNER_BINDING = re.compile(
+    r"\b(?:owner|user|tenant|account|organization|org|created_by|"
+    r"owner_id|user_id|tenant_id|account_id|organization_id|org_id)"
+    r"\s*(?:=|:)\s*",
+    re.I,
+)
+_PRINCIPAL = re.compile(
+    r"\b(?:current_user|currentUser|principal|authenticated_user|"
+    r"authenticatedUser|request\s*\.\s*user|req\s*\.\s*user|"
+    r"ctx\s*\.\s*user|auth\s*\.\s*user|session\s*\.\s*user|"
+    r"current_tenant|currentTenant|request\s*\.\s*tenant|"
+    r"req\s*\.\s*tenant)\b",
+    re.I,
+)
+
+
+def _owner_scoped_lookup(body: str, match: re.Match[str], language: str = "") -> bool:
+    """Recognize explicit owner/tenant constraints attached to the lookup.
+
+    This deliberately requires both an ownership field and a current-principal
+    expression in the same lookup arguments. Nearby comments or unrelated
+    authorization checks do not make a lookup owner-scoped.
+    """
+    opening = body.find("(", match.start(), match.end() + 2)
+    if opening < 0:
+        return False
+    masked = _mask_lookup_non_code(body[opening:opening + 2049], language)
+    depth = 0
+    for index, char in enumerate(masked):
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return _owner_bound_to_principal(masked[1:index])
+    return False
+
+
+def _owner_bound_to_principal(arguments: str) -> bool:
+    """Return whether an ownership field's own value names the current principal.
+
+    ``fetch(id, owner=request_owner, requested_by=current_user)`` mentions both
+    an ownership field and a principal, but the owner is not bound to that
+    principal, so the lookup is still unscoped.
+    """
+    for binding in _OWNER_BINDING.finditer(arguments):
+        value_end = _binding_value_end(arguments, binding.end())
+        value = arguments[binding.end():value_end]
+        if _PRINCIPAL.search(value):
+            return True
+    return False
+
+
+def _binding_value_end(arguments: str, start: int) -> int:
+    """Find the next argument comma without splitting nested expressions."""
+    depth = 0
+    for index in range(start, len(arguments)):
+        char = arguments[index]
+        if char in "([{":
+            depth += 1
+        elif char in ")]}":
+            if depth == 0:
+                return index
+            depth -= 1
+        elif char == "," and depth == 0:
+            return index
+    return len(arguments)
+
+
+def _mask_lookup_non_code(source: str, language: str) -> str:
+    """Blank quoted literals and comments before recognizing lookup filters."""
+    output = list(source)
+    language = language.casefold()
+    quote: str | None = None
+    escaped = False
+    line_comment = False
+    block_comment = False
+    regex_literal = False
+    regex_class = False
+    index = 0
+
+    def regex_starts_here(offset: int) -> bool:
+        previous = offset - 1
+        while previous >= 0 and source[previous].isspace():
+            previous -= 1
+        if previous < 0 or source[previous] in "([{=,:;!?&|>":
+            return True
+        prefix = source[:previous + 1].rstrip()
+        return re.search(r"\b(?:return|throw|case|yield|await)\s*$", prefix) is not None
+
+    while index < len(source):
+        char = source[index]
+        following = source[index + 1] if index + 1 < len(source) else ""
+        if regex_literal:
+            output[index] = " " if char != "\n" else "\n"
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == "[":
+                regex_class = True
+            elif char == "]":
+                regex_class = False
+            elif char == "/" and not regex_class:
+                regex_literal = False
+            index += 1
+            continue
+        if line_comment:
+            if char == "\n":
+                line_comment = False
+            else:
+                output[index] = " "
+        elif block_comment:
+            if char == "*" and following == "/":
+                output[index] = output[index + 1] = " "
+                index += 1
+                block_comment = False
+            elif char != "\n":
+                output[index] = " "
+        elif quote is not None:
+            if char != "\n":
+                output[index] = " "
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif source.startswith(quote, index):
+                for position in range(index, min(index + len(quote), len(source))):
+                    if source[position] != "\n":
+                        output[position] = " "
+                index += len(quote) - 1
+                quote = None
+        elif char in "'\"`":
+            if language == "python" and source.startswith(char * 3, index):
+                quote = char * 3
+                for position in range(index, min(index + 3, len(source))):
+                    output[position] = " "
+                index += 2
+            else:
+                output[index] = " "
+                quote = char
+        elif char == "/" and language in {"javascript", "typescript"} and regex_starts_here(index):
+            output[index] = " "
+            regex_literal = True
+            regex_class = False
+        elif char == "/" and following == "/" and language not in {"python", "ruby"}:
+            output[index] = output[index + 1] = " "
+            index += 1
+            line_comment = True
+        elif char == "/" and following == "*" and language not in {"python", "ruby"}:
+            output[index] = output[index + 1] = " "
+            index += 1
+            block_comment = True
+        elif char == "#" and language in {"python", "ruby", "php"}:
+            output[index] = " "
+            line_comment = True
+        index += 1
+    return "".join(output)
 
 
 def check_idor_hints(repo_path: Path, endpoints: list[dict]) -> dict:
@@ -102,16 +275,7 @@ def check_idor_hints(repo_path: Path, endpoints: list[dict]) -> dict:
             skipped.append(f"{file_name}: IDOR handler language is not supported")
             continue
         language = language_info[0]
-        try:
-            if source_path.stat().st_size > _MAX_SOURCE_BYTES:
-                skipped.append(f"{file_name}: IDOR source exceeds the {_MAX_SOURCE_BYTES}-byte limit")
-                continue
-        except OSError:
-            skipped.append(f"{file_name}: could not stat IDOR handler source")
-            continue
-        text = read_text_or_none(
-            source_path, encoding="utf-8", errors="strict", max_bytes=_MAX_SOURCE_BYTES
-        )
+        text = read_text_or_none(source_path, encoding="utf-8", errors="strict")
         if text is None:
             skipped.append(f"{file_name}: IDOR handler source could not be read")
             continue
@@ -119,14 +283,11 @@ def check_idor_hints(repo_path: Path, endpoints: list[dict]) -> dict:
         if body is None:
             skipped.append(f"{file_name}: handler body could not be isolated for ownership review")
             continue
-        if len(body) > _MAX_HANDLER_BYTES:
-            skipped.append(f"{file_name}: IDOR handler body exceeds its size limit")
-            continue
         candidate = None
         for parameter in parameters:
             for variable in _lookup_variables(body, parameter):
-                match = _fetch_uses_variable(body, variable)
-                if match is not None:
+                match = _fetch_uses_variable(body, variable, language)
+                if match is not None and not _owner_scoped_lookup(body, match, language):
                     candidate = match
                     break
             if candidate is not None:

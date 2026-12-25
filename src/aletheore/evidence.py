@@ -76,7 +76,7 @@ from aletheore.toon_encoding import ToonEncodingError, to_toon
 from aletheore.vulnerabilities import check_vulnerabilities as check_dependency_vulnerabilities
 from aletheore.network_audit import with_network_audit
 
-EVIDENCE_VERSION = "0.25.0"
+EVIDENCE_VERSION = "0.27.0"
 
 # Earlier (major, minor) versions this build still reads, keyed by its own (major, minor).
 # A minor goes here only when the bump added optional keys and nothing else: 0.10.0 added the optional
@@ -103,6 +103,8 @@ _READABLE_EARLIER_MINORS: dict[tuple[int, int], frozenset[tuple[int, int]]] = {
     (0, 23): frozenset({(0, 22), (0, 21), (0, 20), (0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
     (0, 24): frozenset({(0, 23), (0, 22), (0, 21), (0, 20), (0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
     (0, 25): frozenset({(0, 24), (0, 23), (0, 22), (0, 21), (0, 20), (0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 26): frozenset({(0, 25), (0, 24), (0, 23), (0, 22), (0, 21), (0, 20), (0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 27): frozenset({(0, 26), (0, 25), (0, 24), (0, 23), (0, 22), (0, 21), (0, 20), (0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
 }
 
 
@@ -512,10 +514,6 @@ def _license_progress_reporter(
     return on_progress
 
 
-MAX_RAILS_MODEL_FILE_BYTES = 1_000_000
-MAX_RAILS_MODEL_TOTAL_BYTES = 50_000_000
-
-
 def _rails_model_association_edges(repo_path: Path, dependency_graph: dict) -> list[tuple[str, str]]:
     """Supplementary clustering edges for Rails model files - see
     architecture.build_clusters' own docstring for why these are needed.
@@ -527,18 +525,9 @@ def _rails_model_association_edges(repo_path: Path, dependency_graph: dict) -> l
     if not rb_paths:
         return []
     sources: dict[str, bytes] = {}
-    total_bytes = 0
     for rel_path in rb_paths:
         try:
-            size = (repo_path / rel_path).stat().st_size
-            # Bounded like every other expensive step here: the association
-            # pass needs all candidate bytes up front, and a monorepo of
-            # large generated .rb files must not exhaust a shared container.
-            # Real model files are far below the per-file cap.
-            if size > MAX_RAILS_MODEL_FILE_BYTES or total_bytes + size > MAX_RAILS_MODEL_TOTAL_BYTES:
-                continue
             sources[rel_path] = (repo_path / rel_path).read_bytes()
-            total_bytes += size
         except OSError:
             continue
     return rails_model_association_edges(sources)
@@ -1056,6 +1045,23 @@ def scan_repository(
                 except Exception as exc:  # noqa: BLE001 - route hints cannot abort a scan
                     static_analysis_data.setdefault("tools_skipped", []).append({
                         "tool": "idor_hints",
+                        "reason": f"scanner raised an unexpected error: {type(exc).__name__}: {exc}",
+                    })
+                try:
+                    from aletheore.static_analysis.security_race_scanner import check_security_race_hints
+
+                    race_result = check_security_race_hints(repo_path, api_endpoints_data["endpoints"])
+                    static_analysis_data.setdefault("tools_run", []).append("security_race_hints")
+                    static_analysis_data.setdefault("tools_skipped", []).extend(
+                        {"tool": "security_race_hints", "reason": reason}
+                        for reason in race_result.get("tools_skipped", [])
+                    )
+                    static_analysis_data.setdefault("findings", []).extend(
+                        _add_content_fingerprints(race_result.get("findings", []), repo_path)
+                    )
+                except Exception as exc:  # noqa: BLE001 - route hints cannot abort a scan
+                    static_analysis_data.setdefault("tools_skipped", []).append({
+                        "tool": "security_race_hints",
                         "reason": f"scanner raised an unexpected error: {type(exc).__name__}: {exc}",
                     })
                 try:

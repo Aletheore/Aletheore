@@ -32,7 +32,6 @@ lancedb = lazy_module("lancedb")
 logger = logging.getLogger(__name__)
 
 FALLBACK_CHUNK_MAX_LINES = 200
-_MAX_INDEX_SOURCE_BYTES = 2 * 1024 * 1024
 DEFAULT_EMBEDDING_BASE_URL = "http://localhost:11434/v1"
 # Was nomic-embed-text until a real, measured comparison on this repo's own
 # hardware (Apple M4, Metal-accelerated Ollama): the same model as the
@@ -600,7 +599,6 @@ def build_chunks(evidence: dict, repo_path: Path) -> list[dict]:
             file_path,
             encoding="utf-8",
             errors="ignore",
-            max_bytes=_MAX_INDEX_SOURCE_BYTES,
         )
         if text is None:
             continue

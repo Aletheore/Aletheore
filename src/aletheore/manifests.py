@@ -23,6 +23,7 @@ from aletheore.scanner.detect import IGNORED_DIRS, _nested_git_roots, git_visibl
 MANIFEST_FILENAMES = frozenset(
     {
         "package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock",
+        "deno.json", "deno.jsonc", "deno.lock",
         "requirements.txt", "pyproject.toml", "poetry.lock", "uv.lock", "Pipfile", "Pipfile.lock",
         "go.mod",
         "Cargo.toml", "Cargo.lock",
@@ -45,6 +46,7 @@ MANIFEST_SUFFIXES = (".csproj", ".gemspec")
 _PROJECT_MANIFESTS = frozenset(
     {
         "package.json", "requirements.txt", "pyproject.toml", "Pipfile", "pubspec.yaml",
+        "deno.json", "deno.jsonc",
         "mix.exs", "Podfile", "go.mod", "Cargo.toml", "pom.xml",
         "Gemfile", "composer.json", "build.gradle", "build.gradle.kts",
         "Package.swift",
@@ -53,6 +55,7 @@ _PROJECT_MANIFESTS = frozenset(
 )
 _ECOSYSTEM_BY_MANIFEST = {
     "package.json": "npm", "requirements.txt": "PyPI", "pyproject.toml": "PyPI",
+    "deno.json": "Deno", "deno.jsonc": "Deno",
     "go.mod": "Go", "Cargo.toml": "crates.io", "pom.xml": "Maven", "Gemfile": "RubyGems",
     "composer.json": "Packagist", "build.gradle": "Maven", "build.gradle.kts": "Maven",
     "pubspec.lock": "Pub",

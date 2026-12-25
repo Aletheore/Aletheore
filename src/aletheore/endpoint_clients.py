@@ -16,7 +16,6 @@ from aletheore.safe_io import read_text_or_none
 from aletheore.scope_filter import is_test_path
 
 _MAX_SOURCE_FILES = 4_000
-_MAX_SOURCE_BYTES = 512_000
 _MAX_IMPACTS = 1_000
 _METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "ANY"}
 
@@ -173,14 +172,7 @@ def find_removed_route_clients(repo_path: Path, endpoints: list[dict]) -> dict:
         calls = _COMPILED_CALLS.get(info[0], ())
         if not calls:
             continue
-        try:
-            if path.stat().st_size > _MAX_SOURCE_BYTES:
-                mark_skipped(f"{_rel(repo, path)}: exceeds the cross-service source file size limit")
-                continue
-        except OSError:
-            mark_skipped(f"{_rel(repo, path)}: could not stat source file")
-            continue
-        text = read_text_or_none(path, encoding="utf-8", errors="strict", max_bytes=_MAX_SOURCE_BYTES)
+        text = read_text_or_none(path, encoding="utf-8", errors="strict")
         if text is None:
             mark_skipped(f"{_rel(repo, path)}: could not decode UTF-8 or read source file")
             continue

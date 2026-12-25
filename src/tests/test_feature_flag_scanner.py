@@ -73,3 +73,20 @@ def test_scans_nested_project_directories(tmp_path):
     result = check_feature_flag_drift(tmp_path)
 
     assert result["findings"][0]["path"] == "src/api/flags.py"
+
+
+def test_scans_source_larger_than_previous_feature_flag_file_cap(tmp_path):
+    path = tmp_path / "client.py"
+    path.write_text(
+        "# large source padding\n" * 20_000
+        + 'feature_enabled("large-source-flag")\n',
+        encoding="utf-8",
+    )
+    assert path.stat().st_size > 256_000
+
+    result = check_feature_flag_drift(tmp_path)
+
+    assert [finding["rule_id"] for finding in result["findings"]] == [
+        "feature-flag-used-but-not-defined"
+    ]
+    assert result["tools_skipped"] == []

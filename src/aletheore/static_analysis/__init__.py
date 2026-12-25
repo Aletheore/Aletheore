@@ -6,14 +6,19 @@ from pathlib import Path
 from aletheore.finding_tiers import finding_tier as _finding_tier
 from aletheore.network_audit import ContextPropagatingThreadPoolExecutor
 from aletheore.safe_io import read_text_or_none
+from aletheore.static_analysis.archive_bomb_scanner import check_archive_bombs
+from aletheore.static_analysis.archive_slip_scanner import check_archive_slip
 from aletheore.static_analysis.bandit_scanner import check_bandit
 from aletheore.static_analysis.bearer_scanner import check_bearer
 from aletheore.static_analysis.cli_docs_scanner import check_cli_docs
+from aletheore.static_analysis.crlf_regex_scanner import check_crlf_sensitive_regexes
+from aletheore.static_analysis.csp_policy_scanner import check_csp_policies
 from aletheore.static_analysis.dependency_lockfile_scanner import check_dependency_lockfiles
 from aletheore.static_analysis.dependency_lifecycle_scanner import check_dependency_lifecycle
 from aletheore.static_analysis.duplicate_code_scanner import find_duplicate_code_blocks
 from aletheore.static_analysis.environment_variable_scanner import check_environment_variables
 from aletheore.static_analysis.event_contract_scanner import check_event_contracts
+from aletheore.static_analysis.file_read_in_loop_scanner import check_file_reads_in_loops
 from aletheore.static_analysis.feature_flag_scanner import check_feature_flag_drift
 from aletheore.static_analysis.gosec_scanner import check_gosec
 from aletheore.static_analysis.infrastructure_scanner import check_infrastructure
@@ -21,18 +26,30 @@ from aletheore.static_analysis.internationalization_scanner import check_interna
 from aletheore.static_analysis.joern_scanner import check_joern
 from aletheore.static_analysis.language_tools import check_language_tools
 from aletheore.static_analysis.lock_order_scanner import find_lock_order_inversions
+from aletheore.static_analysis.linear_membership_scanner import check_linear_membership
 from aletheore.static_analysis.migration_safety_scanner import check_migration_safety
+from aletheore.static_analysis.mutate_during_iteration_scanner import check_mutate_during_iteration
+from aletheore.static_analysis.mutable_default_scanner import check_mutable_defaults
+from aletheore.static_analysis.network_timeout_scanner import check_network_timeouts
 from aletheore.static_analysis.parser_cap_hint_scanner import find_sibling_parser_cap_gaps
+from aletheore.static_analysis.parse_recursion_scanner import check_parse_recursion
+from aletheore.static_analysis.relative_path_scanner import check_relative_path_normalization
+from aletheore.static_analysis.regex_compile_loop_scanner import check_regex_compiled_in_loops
 from aletheore.static_analysis.pmd_scanner import check_pmd
 from aletheore.static_analysis.schema_index_scanner import check_schema_indexes
 from aletheore.static_analysis.test_assertion_scanner import check_test_assertions
 from aletheore.static_analysis.semgrep_scanner import check_semgrep
+from aletheore.static_analysis.saml_config_scanner import check_saml_security_settings
 from aletheore.static_analysis.sonarqube_scanner import check_sonarqube
 from aletheore.static_analysis.structured_syntax_scanner import check_structured_syntax
+from aletheore.static_analysis.subprocess_encoding_scanner import check_subprocess_encoding
+from aletheore.static_analysis.swallowed_exception_scanner import check_swallowed_exceptions
 from aletheore.static_analysis.trivy_scanner import check_trivy
+from aletheore.static_analysis.unbounded_read_scanner import check_unbounded_python_reads
+from aletheore.static_analysis.unbounded_cache_scanner import check_unbounded_caches
+from aletheore.static_analysis.xml_entity_scanner import check_xml_entity_settings
 from aletheore.static_analysis.vendored_code_scanner import check_vendored_code
 
-_MAX_FINGERPRINT_SOURCE_BYTES = 2 * 1024 * 1024
 
 # Semgrep/gosec/Bandit/Trivy are stateless CLI subprocess calls with no
 # infra dependency and bounded, predictable runtime - real value
@@ -77,6 +94,24 @@ _SCANNERS = (
     ("dependency_lifecycle", check_dependency_lifecycle),
     ("schema_indexes", check_schema_indexes),
     ("structured_syntax", check_structured_syntax),
+    ("archive_slip", check_archive_slip),
+    ("archive_bombs", check_archive_bombs),
+    ("parse_recursion", check_parse_recursion),
+    ("file_reads_in_loops", check_file_reads_in_loops),
+    ("unbounded_reads", check_unbounded_python_reads),
+    ("unbounded_caches", check_unbounded_caches),
+    ("xml_entity_settings", check_xml_entity_settings),
+    ("saml_security_settings", check_saml_security_settings),
+    ("regex_compile_loops", check_regex_compiled_in_loops),
+    ("linear_membership", check_linear_membership),
+    ("relative_paths", check_relative_path_normalization),
+    ("crlf_regexes", check_crlf_sensitive_regexes),
+    ("subprocess_encoding", check_subprocess_encoding),
+    ("network_timeouts", check_network_timeouts),
+    ("csp_policies", check_csp_policies),
+    ("swallowed_exceptions", check_swallowed_exceptions),
+    ("mutable_defaults", check_mutable_defaults),
+    ("mutate_during_iteration", check_mutate_during_iteration),
     ("duplicate_code", find_duplicate_code_blocks),
     ("lock_order", find_lock_order_inversions),
     ("semantic_hints", find_sibling_parser_cap_gaps),
@@ -120,6 +155,16 @@ _OPTIONAL_SCANNERS = (
         "skipped (opt-in - pass --check-infrastructure to include deeper infrastructure policy checks)",
     ),
 )
+
+
+def _hops_with_bindings(finding: dict) -> list:
+    """The finding's call hops, each with the argument-to-parameter bindings its guard proof recorded for it."""
+    hops = finding.get("flow_hops") or []
+    evidence = ((finding.get("guard") or {}).get("hop_bindings")) or []
+    if len(evidence) != len(hops):
+        return hops
+    return [{**hop, "bindings": item.get("bindings", []), "bindings_complete": bool(item.get("complete"))}
+            if isinstance(hop, dict) else hop for hop, item in zip(hops, evidence)]
 
 
 def _run_scanner_safely(name: str, scanner, *args, **kwargs) -> dict:
@@ -173,7 +218,6 @@ def _content_fingerprint(repo_path: Path, path: str, line: int, file_cache: dict
             repo_path / path,
             encoding="utf-8",
             errors="strict",
-            max_bytes=_MAX_FINGERPRINT_SOURCE_BYTES,
         )
         file_cache[path] = text.splitlines() if text is not None else None
     lines = file_cache[path]
@@ -196,14 +240,17 @@ def _add_content_fingerprints(findings: list[dict], repo_path: Path) -> list[dic
     return findings
 
 
+_NATIVE_SEMGREP_CORROBORATORS = {
+    "aletheore_archive_bombs", "aletheore_archive_slip", "aletheore_csp_policy",
+}
+
+
 def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
     """Merge graph candidates into same-sink, same-CWE scanner findings.
 
-    The exact sink line and a shared CWE are required. Keep the rule-engine
-    finding as the primary row and retain Joern or Aletheore graph paths as
-    corroborating evidence. When only graph engines reach a sink, the first
-    one stays primary and the other engine's path is kept as corroboration;
-    other cross-tool or same-line findings remain independent.
+    The exact sink line and a shared CWE are required. Same-sink Semgrep rules,
+    native archive checks, and graph candidates corroborate one primary row;
+    unrelated engines and graph candidates from the same engine remain independent.
     """
     merged: list[dict] = []
     index_by_sink: dict[tuple[str, int, str], list[int]] = {}
@@ -242,10 +289,39 @@ def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
                 key = (path, line, cwe)
                 for previous_index in index_by_sink.get(key, ()):
                     previous = merged[previous_index]
-                    # A rule finding and a graph candidate on one sink are one finding; so are two graph engines
-                    # (Joern and Aletheore's own graph) reaching the same sink. Two rules stay separate rows.
+                    previous_column = previous.get("column")
+                    finding_column = finding.get("column")
+                    if (
+                        type(previous_column) is int and previous_column > 0
+                        and type(finding_column) is int and finding_column > 0
+                        and previous_column != finding_column
+                    ):
+                        # Multiple sinks can occupy one source line. When both
+                        # producers preserve a sink column, keep those sites
+                        # independent even when their CWE and line are equal.
+                        continue
+                    # Merge duplicate rule IDs only within the same rule engine; retain other cross-engine and
+                    # same-engine graph candidates as separate rows.
                     previous_graph = is_graph_candidate(previous)
-                    if previous_graph != graph_candidate or (
+                    same_semgrep_sink = (
+                        not previous_graph
+                        and not graph_candidate
+                        and previous.get("tool") == "semgrep"
+                        and finding.get("tool") == "semgrep"
+                    )
+                    native_semgrep_sink = (
+                        not previous_graph
+                        and not graph_candidate
+                        and (
+                        previous.get("tool") == "semgrep" and finding.get("tool") in _NATIVE_SEMGREP_CORROBORATORS
+                        or finding.get("tool") == "semgrep" and previous.get("tool") in _NATIVE_SEMGREP_CORROBORATORS
+                        )
+                    )
+                    same_graph_sink = (
+                        graph_candidate and previous_graph
+                        and previous.get("tool") == finding.get("tool")
+                    )
+                    if same_semgrep_sink or native_semgrep_sink or same_graph_sink or previous_graph != graph_candidate or (
                         graph_candidate and previous_graph and previous.get("tool") != finding.get("tool")
                     ):
                         duplicate_index = previous_index
@@ -264,9 +340,29 @@ def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
             continue
 
         existing = merged[duplicate_index]
-        candidate = finding if graph_candidate else existing
-        primary = existing if graph_candidate else finding
-        if not graph_candidate:
+        same_semgrep_sink = (
+            not graph_candidate
+            and not is_graph_candidate(existing)
+            and existing.get("tool") == "semgrep"
+            and finding.get("tool") == "semgrep"
+        )
+        native_semgrep_sink = (
+            not graph_candidate
+            and not is_graph_candidate(existing)
+            and (
+                existing.get("tool") == "semgrep" and finding.get("tool") in _NATIVE_SEMGREP_CORROBORATORS
+                or finding.get("tool") == "semgrep" and existing.get("tool") in _NATIVE_SEMGREP_CORROBORATORS
+            )
+        )
+        if native_semgrep_sink and existing.get("tool") in _NATIVE_SEMGREP_CORROBORATORS:
+            candidate, primary = finding, existing
+        else:
+            candidate = finding if graph_candidate or same_semgrep_sink else existing
+            primary = existing if graph_candidate or same_semgrep_sink else finding
+        if (
+            not graph_candidate and not same_semgrep_sink
+            and (not native_semgrep_sink or existing.get("tool") not in _NATIVE_SEMGREP_CORROBORATORS)
+        ):
             merged[duplicate_index] = primary
         rule_ids = {str(primary.get("rule_id"))} if primary.get("rule_id") else set()
         previous_rule_ids = primary.get("also_matched_by", [])
@@ -300,6 +396,70 @@ def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
                 **({"guard": candidate["guard"]} if isinstance(candidate.get("guard"), dict) else {}),
                 **({"proof": candidate["proof"]} if isinstance(candidate.get("proof"), dict) else {}),
             })
+    return _deduplicate_native_rule_candidates(merged)
+
+
+def _deduplicate_native_rule_candidates(findings: list[dict]) -> list[dict]:
+    """Keep native primary findings when Semgrep reports the identical rule site."""
+    native_tools = {
+        "aletheore_parse_recursion", "aletheore_file_read_in_loop", "aletheore_unbounded_read",
+        "aletheore_relative_path",
+        "aletheore_regex_compile_loop",
+        "aletheore_linear_membership",
+        "aletheore_crlf_regex",
+        "aletheore_subprocess_encoding",
+        "aletheore_mutable_default",
+        "aletheore_mutate_during_iteration",
+        "aletheore_network_timeout",
+        "aletheore_subprocess_timeout",
+        "aletheore_swallowed_exception",
+        "aletheore_unbounded_cache",
+        "aletheore_xml_entity",
+        "aletheore_saml",
+        "aletheore_csp_policy",
+    }
+    merged: list[dict] = []
+    index: dict[tuple[str, int, str, str], int] = {}
+
+    def corroborate(primary: dict, secondary: dict) -> None:
+        evidence = primary.setdefault("corroborating_evidence", [])
+        if isinstance(evidence, list) and not any(
+            isinstance(item, dict)
+            and item.get("tool") == secondary.get("tool")
+            and item.get("rule_id") == secondary.get("rule_id")
+            for item in evidence
+        ):
+            evidence.append({
+                "tool": secondary.get("tool"),
+                "rule_id": secondary.get("rule_id"),
+                "confidence": secondary.get("confidence"),
+            })
+
+    for finding in findings:
+        path, line, rule_id, category = (
+            finding.get("path"), finding.get("line"), finding.get("rule_id"), finding.get("category", "")
+        )
+        if not isinstance(path, str) or not path or type(line) is not int or line < 1 or not isinstance(rule_id, str):
+            merged.append(finding)
+            continue
+        identity = (path, line, rule_id, str(category))
+        previous_index = index.get(identity)
+        if previous_index is None:
+            index[identity] = len(merged)
+            merged.append(finding)
+            continue
+        previous = merged[previous_index]
+        tools = {previous.get("tool"), finding.get("tool")}
+        same_semgrep_rule = tools == {"semgrep"}
+        native_semgrep_rule = "semgrep" in tools and len(tools) == 2 and bool(tools & native_tools)
+        if not (same_semgrep_rule or native_semgrep_rule):
+            merged.append(finding)
+            continue
+        if native_semgrep_rule and finding.get("tool") in native_tools:
+            corroborate(finding, previous)
+            merged[previous_index] = finding
+        else:
+            corroborate(previous, finding)
     return merged
 
 
@@ -337,7 +497,7 @@ def downrank_findings_in_unreachable_modules(static_analysis: dict, dead_code: d
     The module graph cannot prove function-level or route-level reachability.
     This only uses the dead-code pass's stronger file-level result (which also
     accounts for recognized entry points and route handlers), and never drops
-    findings. Test-only paths are handled independently by Semgrep.
+    findings. Route annotation separately marks test-only paths as visible hints.
     """
     findings = static_analysis.get("findings")
     unreachable = dead_code.get("unreachable_modules")
@@ -426,6 +586,12 @@ def annotate_route_reachable_findings(
                         if finding.get("rule_id") == "c-cpp-graph-external-input-path-traversal"
                         else "external-input-to-sql-injection"
                         if finding.get("rule_id") == "c-cpp-graph-cross-file-sql-injection"
+                        else "external-input-to-xxe"
+                        if finding.get("rule_id") == "c-cpp-graph-xxe"
+                        else "external-input-to-log-injection"
+                        if finding.get("rule_id") == "c-cpp-graph-log-injection"
+                        else "request-input-to-header-log-injection"
+                        if finding.get("rule_id") == "c-cpp-graph-header-injection"
                         else "external-input-to-xss"
                         if finding.get("rule_id") == "c-cpp-graph-cross-file-xss"
                         else "external-input-to-format-string"
@@ -436,7 +602,7 @@ def annotate_route_reachable_findings(
                         if finding.get("rule_id") == "c-cpp-graph-constant-write-buffer-overflow"
                         else "request-input-to-buffer"
                     ),
-                    "source": finding["flow_source"], "hops": finding["flow_hops"],
+                    "source": finding["flow_source"], "hops": _hops_with_bindings(finding),
                     "sink": {"file": finding["path"], "line": finding["line"]},
                     "evidence_type": finding["evidence_type"],
                     **({"guard": finding["guard"]} if isinstance(finding.get("guard"), dict) else {}),
@@ -446,7 +612,7 @@ def annotate_route_reachable_findings(
             skipped = static_analysis.setdefault("tools_skipped", [])
             if isinstance(skipped, list):
                 skipped.extend({"tool": "internal_graph_memory", **item} for item in memory_skips)
-    if not isinstance(findings, list) or not modules:
+    if not isinstance(findings, list):
         return
 
     if repo_path is not None and call_graph is not None:
@@ -492,6 +658,7 @@ def annotate_route_reachable_findings(
                             "csharp-graph-cross-file-ssrf",
                             "php-graph-cross-file-ssrf",
                             "ruby-graph-cross-file-ssrf",
+                            "ruby-graph-route-ssrf",
                             "rust-graph-cross-file-ssrf",
                             "kotlin-graph-cross-file-ssrf",
                             "swift-graph-cross-file-ssrf",
@@ -506,6 +673,7 @@ def annotate_route_reachable_findings(
                             "php-graph-cross-file-command-injection",
                             "kotlin-graph-cross-file-command-injection",
                             "ruby-graph-cross-file-command-injection",
+                            "ruby-graph-route-command-injection",
                             "swift-graph-cross-file-command-injection",
                             "rust-graph-cross-file-command-injection",
                         }
@@ -513,20 +681,29 @@ def annotate_route_reachable_findings(
                         if finding.get("rule_id") in {
                             "python-graph-cross-file-path-traversal",
                             "javascript-graph-cross-file-path-traversal",
+                            "javascript-graph-route-path-traversal",
                             "java-graph-cross-file-path-traversal",
                             "go-graph-cross-file-path-traversal",
+                            "go-graph-route-path-traversal",
                             "ruby-graph-cross-file-path-traversal",
+                            "ruby-graph-route-path-traversal",
                             "php-graph-cross-file-path-traversal",
+                            "php-graph-route-path-traversal",
                             "rust-graph-cross-file-path-traversal",
+                            "rust-graph-route-path-traversal",
                             "kotlin-graph-cross-file-path-traversal",
+                            "kotlin-graph-route-path-traversal",
                             "swift-graph-cross-file-path-traversal",
+                            "swift-graph-route-path-traversal",
                             "csharp-graph-cross-file-path-traversal",
+                            "csharp-graph-route-path-traversal",
                         }
                         else "request-input-to-xss"
                         if finding.get("rule_id") in {
                             "python-graph-cross-file-reflected-xss",
                             "php-graph-cross-file-reflected-xss",
                             "ruby-graph-cross-file-reflected-xss",
+                            "ruby-graph-route-reflected-xss",
                             "rust-graph-cross-file-reflected-xss",
                             "kotlin-graph-cross-file-reflected-xss",
                             "swift-graph-cross-file-reflected-xss",
@@ -539,7 +716,11 @@ def annotate_route_reachable_findings(
                         else "request-input-to-xss"
                         if finding.get("rule_id") == "javascript-graph-cross-file-reflected-xss"
                         else "request-input-to-xpath-injection"
-                        if finding.get("rule_id") == "python-graph-cross-file-xpath-injection"
+                        if finding.get("rule_id") in {
+                            "python-graph-cross-file-xpath-injection",
+                            "ruby-graph-route-xpath-injection",
+                            "ruby-graph-cross-file-xpath-injection",
+                        }
                         else "request-input-to-open-redirect"
                         if finding.get("rule_id") in {
                             "python-graph-cross-file-open-redirect",
@@ -548,26 +729,85 @@ def annotate_route_reachable_findings(
                             "php-graph-cross-file-open-redirect",
                             "java-graph-cross-file-open-redirect",
                             "ruby-graph-cross-file-open-redirect",
+                            "ruby-graph-route-open-redirect",
                         }
                         else "request-input-to-template-injection"
                         if finding.get("rule_id") in {
                             "python-graph-cross-file-template-injection",
                             "javascript-graph-cross-file-template-injection",
                             "ruby-graph-cross-file-template-injection",
+                            "ruby-graph-route-template-injection",
                             "java-graph-cross-file-template-injection",
                         }
+                        else "external-input-to-xxe"
+                        if finding.get("rule_id") in {
+                            "python-graph-cross-file-xxe",
+                            "javascript-graph-cross-file-xxe",
+                            "php-graph-cross-file-xxe",
+                            "ruby-graph-route-xxe",
+                            "ruby-graph-cross-file-xxe",
+                            "java-graph-route-xxe",
+                            "java-graph-cross-file-xxe",
+                            "csharp-graph-cross-file-xxe",
+                            "kotlin-graph-cross-file-xxe",
+                            "swift-graph-cross-file-xxe",
+                        }
+                        else "request-input-to-redos"
+                        if finding.get("rule_id") in {
+                            "python-graph-cross-file-redos",
+                            "javascript-graph-cross-file-redos",
+                            "java-graph-cross-file-redos",
+                            "java-graph-route-redos",
+                        }
                         else "request-input-to-ldap-injection"
-                        if finding.get("rule_id") == "python-graph-cross-file-ldap-injection"
+                        if finding.get("rule_id") in {
+                            "python-graph-cross-file-ldap-injection",
+                            "ruby-graph-route-ldap-injection",
+                            "ruby-graph-cross-file-ldap-injection",
+                        }
                         else "request-input-to-nosql-injection"
                         if finding.get("rule_id") == "python-graph-cross-file-nosql-injection"
                         else "request-input-to-nosql-injection"
                         if finding.get("rule_id") == "javascript-graph-cross-file-nosql-injection"
+                        else "request-input-to-nosql-injection"
+                        if finding.get("rule_id") == "java-graph-cross-file-nosql-injection"
+                        else "request-input-to-nosql-injection"
+                        if finding.get("rule_id") == "ruby-graph-nosql-injection"
+                        else "request-input-to-sql"
+                        if finding.get("rule_id") == "ruby-graph-route-sql-injection"
                         else "request-input-to-jndi-injection"
                         if finding.get("rule_id") == "java-graph-cross-file-jndi-injection"
+                        else "request-input-to-cors-origin-reflection"
+                        if finding.get("rule_id") in {
+                            "javascript-graph-cors-origin-reflection",
+                            "python-graph-cors-origin-reflection",
+                            "go-graph-cors-origin-reflection",
+                            "java-graph-route-cors-origin-reflection",
+                            "java-graph-cross-file-cors-origin-reflection",
+                            "kotlin-graph-cors-origin-reflection",
+                            "csharp-graph-cors-origin-reflection",
+                            "swift-graph-cors-origin-reflection",
+                            "php-graph-cors-origin-reflection",
+                            "ruby-graph-cors-origin-reflection",
+                            "rust-graph-cors-origin-reflection",
+                        }
+                        else "request-input-to-header-log-injection"
+                        if finding.get("rule_id") in {
+                            "python-graph-cross-file-header-log-injection",
+                            "javascript-graph-cross-file-header-log-injection",
+                            "go-graph-cross-file-header-log-injection",
+                            "csharp-graph-cross-file-header-log-injection",
+                            "java-graph-cross-file-header-log-injection",
+                            "java-graph-route-header-log-injection",
+                            "php-graph-cross-file-header-log-injection",
+                            "kotlin-graph-cross-file-header-log-injection",
+                            "swift-graph-cross-file-header-log-injection",
+                            "rust-graph-cross-file-header-log-injection",
+                        }
                         else "request-input-to-sql"
                     ),
                     "source": finding["flow_source"],
-                    "hops": finding["flow_hops"],
+                    "hops": _hops_with_bindings(finding),
                     "sink": {"file": finding["path"], "line": finding["line"]},
                     "evidence_type": finding["evidence_type"],
                     **({"guard": finding["guard"]} if isinstance(finding.get("guard"), dict) else {}),
@@ -577,6 +817,41 @@ def annotate_route_reachable_findings(
             skipped = static_analysis.setdefault("tools_skipped", [])
             if isinstance(skipped, list):
                 skipped.extend({"tool": "internal_graph_taint", **item} for item in graph_taint_skips)
+    if findings:
+        from aletheore.scope_filter import is_test_path
+
+        marked_test_code = False
+        for finding in findings:
+            if not isinstance(finding, dict):
+                continue
+            sink_path = finding.get("path")
+            sink_is_test = isinstance(sink_path, str) and is_test_path(sink_path.replace("\\", "/"))
+            flow_paths = []
+            if finding.get("request_input_flow") is True:
+                source = finding.get("flow_source")
+                if isinstance(source, dict) and isinstance(source.get("file"), str):
+                    flow_paths.append(source["file"])
+                hops = finding.get("flow_hops")
+                if isinstance(hops, list):
+                    flow_paths.extend(
+                        hop["file"] for hop in hops
+                        if isinstance(hop, dict) and isinstance(hop.get("file"), str)
+                    )
+            flow_uses_test = any(is_test_path(path.replace("\\", "/")) for path in flow_paths)
+            if sink_is_test or flow_uses_test:
+                finding["test_code"] = True
+                finding["hint"] = True
+                finding["test_code_basis"] = (
+                    "finding is in a test, fixture, or spec path"
+                    if sink_is_test else "flow source or call path uses a test, fixture, spec, or fuzzing path"
+                )
+                marked_test_code = True
+        if marked_test_code:
+            refresh_finding_summary(static_analysis)
+
+    if not modules:
+        return
+
     if not findings:
         return
 
@@ -1064,6 +1339,21 @@ def annotate_route_reachable_findings(
                 "reason": "route call resolution reached its bounded AST-node budget; remaining functions were left unannotated",
             })
 
+    # A path-sensitive proof means this exact tainted value is validated on
+    # every path to the sink. Preserve the proof for audit consumers while
+    # keeping proven-safe flows out of actionable vulnerability findings.
+    from aletheore.static_analysis.graph_guard_facts import split_by_guard
+
+    guarded, candidates = split_by_guard(findings, repo_path)
+    if guarded:
+        existing = static_analysis.get("guarded_flows")
+        static_analysis["guarded_flows"] = [
+            *(existing if isinstance(existing, list) else []),
+            *guarded,
+        ]
+        static_analysis["findings"] = candidates
+        refresh_finding_summary(static_analysis)
+
 
 def check_static_analysis(
     repo_path: Path,
@@ -1164,6 +1454,24 @@ def check_static_analysis(
     else:
         tools_skipped.append({"tool": "sonarqube", "reason": sonarqube_result["reason"]})
 
+    if any(
+        str(item.get("rule_id") or item.get("check_id") or "").rsplit(".", 1)[-1]
+        in {"sql-injection-c-hint", "sql-injection-cpp-hint"}
+        for item in findings if isinstance(item, dict)
+    ):
+        try:
+            from aletheore.static_analysis.graph_taint_c_cpp import filter_proven_c_cpp_sql_findings
+
+            findings = filter_proven_c_cpp_sql_findings(findings, repo_path)
+        except Exception as exc:  # noqa: BLE001 - optional precision proof must not abort the scan
+            tools_skipped.append({
+                "tool": "c_cpp_sql_sanitizer_proof",
+                "reason": f"C/C++ SQL sanitizer proof unavailable: {type(exc).__name__}: {exc}",
+            })
+
+    from aletheore.static_analysis.graph_guard_facts import split_by_guard
+
+    guarded_flows, findings = split_by_guard(_deduplicate_graph_candidates(findings), repo_path)
     return {
         "checked": True,
         "tools_run": tools_run,
@@ -1176,6 +1484,10 @@ def check_static_analysis(
             category: sum(_finding_category(finding) == category for finding in findings)
             for category in _FINDING_CATEGORIES
         },
-        "findings": _add_content_fingerprints(_deduplicate_graph_candidates(findings), repo_path),
+        "findings": _add_content_fingerprints(findings, repo_path),
+        "guarded_flows": guarded_flows,
         "dataflow_paths": dataflow_paths,
     }
+
+
+

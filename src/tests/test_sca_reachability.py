@@ -94,6 +94,35 @@ def test_npm_top_level_package_call_in_declared_bin_is_cli_reachable(tmp_path):
     assert result["findings"][0]["reachability"]["calls"] == [{"path": "bin/cli.js", "line": 2}]
 
 
+@pytest.mark.parametrize(
+    ("specifier", "source_specifier", "package_name"),
+    [
+        ("npm:example-vuln@1.2.3", "npm:example-vuln@1.2.3", "example-vuln"),
+        ("npm:@scope/example-vuln@1.2.3/subpath", "npm:@scope/example-vuln@1.2.3/subpath", "@scope/example-vuln"),
+        ("npm:example-vuln@1.2.3", "parser", "example-vuln"),
+    ],
+)
+def test_deno_npm_specifier_maps_to_npm_package_for_route_reachability(tmp_path, specifier, source_specifier, package_name):
+    (tmp_path / "deno.json").write_text(
+        json.dumps({"imports": {"parser": specifier}}), encoding="utf-8"
+    )
+    (tmp_path / "app.ts").write_text(
+        f'import * as parser from "{source_specifier}";\n'
+        "export function handler(request) { return parser.parse(request.query.value); }\n",
+        encoding="utf-8",
+    )
+    result = {"findings": [{"ecosystem": "npm", "package": package_name, "advisory_id": "GHSA-test"}]}
+
+    annotate_sca_reachability(
+        result,
+        tmp_path,
+        CallGraph(),
+        [{"file": "app.ts", "handler": "handler", "path": "/parse"}],
+    )
+
+    assert result["findings"][0]["reachability"]["status"] == "package_call_reachable"
+
+
 def test_npm_top_level_package_call_outside_a_declared_bin_stays_unresolved(tmp_path):
     (tmp_path / "package.json").write_text('{"name":"tool","bin":"bin/cli.js"}', encoding="utf-8")
     (tmp_path / "lib.js").write_text(

@@ -1,12 +1,12 @@
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from aletheore.scanner.graph import (
-    MAX_SOURCE_FILE_BYTES,
     PY_LANGUAGE,
-    FileTooLargeError,
     _is_public_symbol,
+    _is_nested_in_function,
     _read_and_parse,
     build_module_graph,
 )
@@ -15,26 +15,45 @@ from conftest import symbol_names
 from tests.symlinks import symlink_or_skip
 
 
-def test_build_module_graph_records_oversized_source_without_parsing(tmp_path):
+def test_build_module_graph_parses_source_above_old_size_cap(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
-    (repo / "large.py").write_bytes(b"x = 1\n" + b"#" * MAX_SOURCE_FILE_BYTES)
+    source = b"#" * (2 * 1024 * 1024) + b"\ndef large_file_finding():\n    return 7\n"
+    (repo / "large.py").write_bytes(source)
 
     modules, _graph, unparseable = build_module_graph(repo)
 
-    assert modules == []
-    assert unparseable == [{"path": "large.py", "reason": "file exceeds size limit"}]
+    assert [module["path"] for module in modules] == ["large.py"]
+    assert unparseable == []
+    assert "large_file_finding" in symbol_names(modules[0]["symbols"]["functions"])
 
 
-def test_parser_read_boundary_rejects_a_file_over_limit(tmp_path):
-    # The module graph checks stat() before reading, but an untrusted file can
-    # grow after that check. The actual parser boundary must enforce the same
-    # budget while reading, even when called directly.
-    path = tmp_path / "growing.py"
-    path.write_bytes(b"x" * (MAX_SOURCE_FILE_BYTES + 1))
+def test_parser_reads_a_file_above_old_size_cap(tmp_path):
+    path = tmp_path / "large.py"
+    expected = b"def parsed_large_file():\n    return 1\n" + b"#" * (2 * 1024 * 1024)
+    path.write_bytes(expected)
 
-    with pytest.raises(FileTooLargeError, match="read limit"):
-        _read_and_parse(path, Parser(), PY_LANGUAGE)
+    source, tree = _read_and_parse(path, Parser(), PY_LANGUAGE)
+
+    assert source == expected
+    assert tree.root_node.has_error is False
+
+
+@pytest.mark.parametrize(
+    "extension",
+    [".py", ".js", ".ts", ".java", ".kt", ".cs", ".go", ".php", ".rb", ".rs", ".swift", ".c", ".cpp"],
+)
+def test_every_supported_graph_language_reads_source_above_old_size_cap(tmp_path, extension):
+    from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION
+
+    path = tmp_path / f"large{extension}"
+    expected = b" " * (2 * 1024 * 1024 + 1)
+    path.write_bytes(expected)
+
+    source, tree = _read_and_parse(path, Parser(), LANGUAGE_BY_EXTENSION[extension][1])
+
+    assert len(source) == len(expected)
+    assert tree.root_node.has_error is False
 
 
 def test_build_module_graph_walks_the_repo_tree_only_once(tmp_path, monkeypatch):
@@ -233,6 +252,18 @@ def test_python_method_inside_a_class_is_not_treated_as_nested_in_a_function(tmp
     assert method["is_public"] is True
 
 
+def test_parent_walk_limit_fails_closed_for_an_unusually_deep_chain(monkeypatch):
+    import aletheore.scanner.graph as graph_module
+
+    monkeypatch.setattr(graph_module, "_MAX_ANCESTOR_HOPS", 3)
+    ancestors = [SimpleNamespace(type="block", parent=None) for _ in range(5)]
+    for current, parent in zip(ancestors, ancestors[1:]):
+        current.parent = parent
+    symbol = SimpleNamespace(parent=ancestors[0])
+
+    assert _is_nested_in_function(symbol) is True
+
+
 def test_javascript_named_function_nested_in_an_arrow_function_is_not_public(tmp_path):
     # The gap the original nesting fix missed: _is_nested_in_function only
     # recognized named function/method ancestors. A named function whose
@@ -295,6 +326,18 @@ def test_build_module_graph_records_unparseable_files(tmp_path):
     modules, _, unparseable = build_module_graph(repo)
     assert modules == []
     assert unparseable == [{"path": "helper.scala", "reason": "no grammar registered for .scala"}]
+
+
+def test_build_module_graph_does_not_apply_a_source_size_cap(tmp_path, monkeypatch):
+    import aletheore.source_io as source_io
+
+    monkeypatch.setattr(source_io, "MAX_SOURCE_FILE_BYTES", 12)
+    (tmp_path / "large.py").write_text("def large():\n    pass\n")
+
+    modules, _graph, unparseable = build_module_graph(tmp_path)
+
+    assert [module["path"] for module in modules] == ["large.py"]
+    assert unparseable == []
 
 
 def test_build_module_graph_records_every_ungrammared_language(tmp_path):
@@ -790,6 +833,13 @@ def test_build_module_graph_reuses_unchanged_modules_instead_of_reparsing(tmp_pa
             # e.g. "login" (which routes.py's legitimate, still-parsed
             # content also references), this can't false-positive on a
             # different file that's correctly still being parsed.
+            if callable(source):
+                chunks = []
+                offset = 0
+                while chunk := source(offset, (0, 0)):
+                    chunks.append(chunk)
+                    offset += len(chunk)
+                source = b"".join(chunks)
             if b"AuthError" in source:
                 raise AssertionError("app/auth.py should not be re-parsed - it's in unchanged_modules")
             return self._inner.parse(source)
@@ -1259,8 +1309,6 @@ def test_exact_case_check_falls_back_to_a_live_listing_when_the_cache_key_did_no
     # an add. On a coarse-granularity filesystem it sometimes doesn't within the same tick - simulated
     # here by forcing stat() to keep reporting the pre-add mtime even after a new file lands, so the
     # lru_cache would reuse the stale listing without the live os.listdir fallback this test covers.
-    import os
-
     import aletheore.scanner.graph as graph
 
     repo = tmp_path / "repo"

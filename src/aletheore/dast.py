@@ -70,6 +70,7 @@ _DAST_RULE_CWES = {
     "authorization-boundary-violation": ["CWE-862"],
     "cors-reflected-origin-credentials": ["CWE-942"],
     "external-open-redirect": ["CWE-601"],
+    "weak-base-uri-csp": ["CWE-693"],
 }
 
 
@@ -468,6 +469,119 @@ def _transport_error_label(exc: BaseException) -> str:
     return type(reason).__name__
 
 
+def _weak_script_csp(policies: list[str]) -> list[str]:
+    """Return risky script capabilities allowed by every enforcing CSP header."""
+    if not policies:
+        return ["no effective script directive"]
+
+    allowed_by_policy: list[set[str]] = []
+    has_script_policy = []
+    for policy in policies:
+        directives: dict[str, list[str]] = {}
+        for item in policy.split(";"):
+            parts = item.strip().split()
+            if parts:
+                # CSP ignores duplicate directives after the first occurrence.
+                directives.setdefault(parts[0].lower(), [part.lower() for part in parts[1:]])
+        has_script_policy.append(any(
+            name in directives for name in ("script-src-elem", "script-src", "default-src")
+        ))
+        issues: set[str] = set()
+        script_sources = next(
+            (directives[name] for name in ("script-src-elem", "script-src", "default-src") if name in directives),
+            None,
+        )
+        eval_sources = next(
+            (directives[name] for name in ("script-src", "default-src") if name in directives),
+            None,
+        )
+        attr_sources = next(
+            (directives[name] for name in ("script-src-attr", "script-src", "default-src") if name in directives),
+            None,
+        )
+        if script_sources is None or any(
+            source == "*" or re.fullmatch(r"[a-z][a-z0-9+.-]*:", source)
+            for source in script_sources
+        ):
+            issues.add("wildcard script source")
+        if eval_sources is None or "'unsafe-eval'" in eval_sources:
+            issues.add("unsafe-eval")
+        if attr_sources is None:
+            issues.add("unsafe-inline")
+        if script_sources is not None:
+            nonce_or_hash = any(
+                re.fullmatch(r"'(?:nonce-[^']+|sha(?:256|384|512)-[^']+)'", source)
+                for source in script_sources
+            )
+            if "'unsafe-inline'" in script_sources and not nonce_or_hash:
+                issues.add("unsafe-inline")
+        # A nonce or hash cannot authorize an inline event-handler attribute.
+        if attr_sources is not None and "'unsafe-inline'" in attr_sources:
+            issues.add("unsafe-inline")
+        allowed_by_policy.append(issues)
+
+    risks = set.intersection(*allowed_by_policy)
+    if not any(has_script_policy):
+        risks.add("no effective script directive")
+    order = ("no effective script directive", "unsafe-eval", "unsafe-inline", "wildcard script source")
+    return [issue for issue in order if issue in risks]
+
+
+def _weak_base_uri_csp(policies: list[str]) -> bool:
+    """Return whether every enforcing base-uri directive permits broad bases.
+
+    Policies without ``base-uri`` add no restriction, so only explicit
+    directives participate in the intersection. A single restrictive policy
+    is enough to constrain the effective base URL.
+    """
+    base_sources: list[list[str]] = []
+    for policy in policies:
+        directives: dict[str, list[str]] = {}
+        for item in policy.split(";"):
+            parts = item.strip().split()
+            if parts:
+                directives.setdefault(parts[0].casefold(), [part.casefold() for part in parts[1:]])
+        if "base-uri" in directives:
+            base_sources.append(directives["base-uri"])
+    return bool(base_sources) and all(
+        any(source in {"*", "http:", "https:"} for source in sources)
+        for sources in base_sources
+    )
+
+
+def _has_frame_protection(headers) -> bool:
+    """Return whether a response has an effective clickjacking restriction."""
+    xfo_values = [value.strip().upper() for value in headers.get_all("X-Frame-Options", []) or []]
+    if xfo_values and all(value in {"DENY", "SAMEORIGIN"} for value in xfo_values):
+        return True
+
+    policies = headers.get_all("Content-Security-Policy", []) or []
+    for header_value in policies:
+        # A comma separates independently enforced policies in one header
+        # field. Any restrictive policy narrows the intersection.
+        for policy in header_value.split(","):
+            directives: dict[str, list[str]] = {}
+            for directive in policy.split(";"):
+                parts = directive.strip().split()
+                if parts:
+                    directives.setdefault(parts[0].casefold(), [part.casefold() for part in parts[1:]])
+            sources = directives.get("frame-ancestors")
+            if not sources:
+                continue
+            if any(source in {"*", "http:", "https:"} for source in sources):
+                continue
+            if any(
+                source in {"'none'", "'self'"}
+                or re.fullmatch(
+                    r"(?:[a-z][a-z0-9+.-]*://)?(?:\*\.)?[a-z0-9.-]+(?::(?:\d+|\*))?(?:/[^\s]*)?",
+                    source,
+                )
+                for source in sources
+            ):
+                return True
+    return False
+
+
 def _resolve_openapi_object(document: dict, value, *, max_depth: int = 16):
     """Resolve bounded local JSON pointers only; remote references are ignored."""
     current_value = value
@@ -846,18 +960,63 @@ def _inspect(endpoint: dict, base_url: str, timeout: float, request_headers: dic
     is_html = "text/html" in content_type or "application/xhtml+xml" in content_type
     if parsed.scheme == "https" and "strict-transport-security" not in lower_headers:
         findings.append(_finding("missing-hsts", "minor", "HTTPS response does not set Strict-Transport-Security.", endpoint, "header absent"))
-    if is_html and "content-security-policy" not in lower_headers:
-        findings.append(_finding("missing-csp", "minor", "Response does not set Content-Security-Policy.", endpoint, "header absent"))
+    if is_html:
+        csp_policies = headers.get_all("Content-Security-Policy", []) or []
+        if "content-security-policy" not in lower_headers:
+            findings.append(_finding("missing-csp", "minor", "Response does not set Content-Security-Policy.", endpoint, "header absent"))
+        weak_csp = _weak_script_csp(csp_policies)
+        if weak_csp:
+            findings.append(_finding(
+                "weak-script-csp", "minor",
+                f"Content-Security-Policy permits risky script behavior: {', '.join(weak_csp)}.",
+                endpoint, ", ".join(weak_csp),
+            ))
+        if _weak_base_uri_csp(csp_policies):
+            findings.append(_finding(
+                "weak-base-uri-csp", "minor",
+                "Content-Security-Policy permits arbitrary or scheme-wide base URLs.",
+                endpoint, "base-uri permits wildcard or HTTP(S) scheme sources",
+            ))
     if is_html and "x-content-type-options" not in lower_headers:
         findings.append(_finding("missing-nosniff", "minor", "Response does not set X-Content-Type-Options.", endpoint, "header absent"))
-    if is_html and "x-frame-options" not in lower_headers and "frame-ancestors" not in lower_headers.get("content-security-policy", "").lower():
+    if is_html and not _has_frame_protection(headers):
         findings.append(_finding("missing-frame-protection", "minor", "HTML response has no X-Frame-Options or CSP frame-ancestors directive.", endpoint, "both frame protections absent"))
     for cookie in headers.get_all("Set-Cookie", []) or []:
-        cookie_name = cookie.split("=", 1)[0].strip() or "(unnamed)"
-        attrs = {part.strip().split("=", 1)[0].lower() for part in cookie.split(";")[1:]}
+        parts = [part.strip() for part in cookie.split(";")]
+        cookie_name = parts[0].split("=", 1)[0].strip() or "(unnamed)"
+        attrs = {}
+        for part in parts[1:]:
+            name, separator, value = part.partition("=")
+            attrs[name.strip().casefold()] = value.strip().strip('"') if separator else None
         missing = [name for name in ("secure", "httponly", "samesite") if name not in attrs]
-        if missing:
-            findings.append(_finding("cookie-flags", "minor", f"Cookie {cookie_name!r} is missing recommended flags: {', '.join(missing)}.", endpoint, f"missing {', '.join(missing)}"))
+        attribute_issues = []
+        same_site = attrs.get("samesite")
+        if "samesite" in attrs and (
+            not isinstance(same_site, str) or same_site.casefold() not in {"lax", "strict", "none"}
+        ):
+            attribute_issues.append("SameSite must be Lax, Strict, or None")
+        if cookie_name.startswith("__Host-"):
+            if attrs.get("path") != "/":
+                attribute_issues.append("__Host- cookies require Path=/")
+            if "domain" in attrs:
+                attribute_issues.append("__Host- cookies must not set Domain")
+        if missing or attribute_issues:
+            details = [*(f"missing {name}" for name in missing), *attribute_issues]
+            finding = _finding(
+                "cookie-flags", "minor",
+                f"Cookie {cookie_name!r} violates recommended security attributes: {', '.join(details)}.",
+                endpoint, ", ".join(details),
+            )
+            cookie_cwes = []
+            if "secure" in missing:
+                cookie_cwes.append("CWE-614")
+            if "httponly" in missing:
+                cookie_cwes.append("CWE-1004")
+            if "samesite" in missing or "SameSite must be Lax, Strict, or None" in attribute_issues:
+                cookie_cwes.append("CWE-1275")
+            if cookie_cwes:
+                finding["cwe"] = cookie_cwes
+            findings.append(finding)
 
     cors_findings, cors_requests, cors_preflight_truncated, cors_actual_truncated = _inspect_cors(
         endpoint, request_url, timeout, request_headers, "GET"
@@ -1057,7 +1216,7 @@ def _inspect_request_body(
         return {"endpoint": _public_endpoint(endpoint), "skipped": True, "reason": route_error}
     no_body = body_spec.get("no_body") is True
     if (
-        endpoint.get("method") == "POST"
+        method == "POST"
         and endpoint.get("is_form")
         and not no_body
         and not str(body_spec.get("content_type", "")).lower().startswith("application/x-www-form-urlencoded")
@@ -1068,13 +1227,27 @@ def _inspect_request_body(
         }
     body = body_spec.get("body")
     content_type = body_spec.get("content_type")
-    body_paths = list(_body_probe_paths(body))[:MAX_DAST_BODY_PROBES] if not no_body else []
+    body_paths_unprobed = 0
+    if no_body:
+        body_paths = []
+    else:
+        all_body_paths = list(_body_probe_paths(body))
+        redirect_paths = [
+            path for path in all_body_paths
+            if path and isinstance(path[-1], str) and path[-1].lower() in _REDIRECT_PARAMETER_NAMES
+        ]
+        redirect_path_set = set(redirect_paths)
+        other_paths = [path for path in all_body_paths if path not in redirect_path_set]
+        body_paths = (redirect_paths + other_paths)[:MAX_DAST_BODY_PROBES]
+        body_paths_unprobed = max(0, len(all_body_paths) - len(body_paths))
     result = {
         "endpoint": _public_endpoint(endpoint),
         "url": url,
         "status_code": None,
         "findings": [],
         "body_fields_tested": [_body_path_label(field_path) for field_path in body_paths],
+        "body_fields_unprobed": body_paths_unprobed,
+        "body_probe_limit_reached": body_paths_unprobed > 0,
         "request_body_values_saved": False,
         "write_operation": no_body or bool(body_paths),
         "request_count": 0,
@@ -1161,6 +1334,65 @@ def _inspect_request_body(
         )
         field_label = _body_path_label(field_path)
         response_content_type = response_headers.get("Content-Type", "").lower()
+        if field_path and isinstance(field_path[-1], str) and field_path[-1].lower() in _REDIRECT_PARAMETER_NAMES:
+            redirect_probe = "https://aletheore-redirect.invalid/marker"
+            redirect_body = _replace_body_value(body, field_path, redirect_probe)
+            try:
+                redirect_encoded = _encode_probe_body(redirect_body, content_type)
+            except (TypeError, ValueError):
+                result.setdefault("probes", []).append({
+                    "field": field_label,
+                    "probe_kind": "external_redirect",
+                    "skipped": True,
+                    "reason": "probe request body could not be encoded",
+                })
+                redirect_encoded = None
+            if redirect_encoded is not None and len(redirect_encoded) > MAX_REQUEST_BODY_BYTES:
+                result.setdefault("probes", []).append({
+                    "field": field_label,
+                    "probe_kind": "external_redirect",
+                    "skipped": True,
+                    "reason": "probe request body exceeds the size limit",
+                })
+            elif redirect_encoded:
+                redirect_request = urllib.request.Request(request_url, data=redirect_encoded, headers=headers, method=method)
+                result["request_count"] += 1
+                redirect_started = time.monotonic()
+                try:
+                    redirect_status, redirect_headers, _redirect_body, _redirect_truncated = _open(
+                        redirect_request, timeout
+                    )
+                except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException, ValueError) as exc:
+                    result.setdefault("probes", []).append({
+                        "field": field_label,
+                        "probe_kind": "external_redirect",
+                        "error": _transport_error_label(exc),
+                        "latency_ms": round((time.monotonic() - redirect_started) * 1000, 1),
+                    })
+                else:
+                    result.setdefault("probes", []).append({
+                        "field": field_label,
+                        "probe_kind": "external_redirect",
+                        "status_code": redirect_status,
+                        "response_truncated": _redirect_truncated,
+                        "latency_ms": round((time.monotonic() - redirect_started) * 1000, 1),
+                    })
+                    location = redirect_headers.get("Location", "").strip()
+                    if 300 <= redirect_status < 400 and location:
+                        destination = urllib.parse.urljoin(url, location)
+                        destination_origin = _origin(urllib.parse.urlsplit(destination))
+                        probe_origin = _origin(urllib.parse.urlsplit(redirect_probe))
+                        if destination_origin == probe_origin:
+                            result["findings"].append(
+                                _finding(
+                                    "external-open-redirect",
+                                    "minor",
+                                    f"Request body field {field_label!r} redirected to the supplied external origin; review redirect destination validation.",
+                                    endpoint,
+                                    "redirect response Location reflects the synthetic external probe origin",
+                                    parameter=field_label,
+                                )
+                            )
         if (
             ("text/html" in response_content_type or "application/xhtml+xml" in response_content_type)
             and _contains_html_probe(response_body, marker)
@@ -1440,6 +1672,7 @@ def run_dast(
         "write_methods_enabled": allow_write_methods,
         "write_operations_probed": sum(bool(entry.get("write_operation")) for entry in results),
         "write_request_count": sum(len(entry.get("probes", [])) for entry in results if entry.get("write_operation")),
+        "body_fields_unprobed": sum(entry.get("body_fields_unprobed", 0) for entry in results),
         "requests_attempted": (
             sum(entry.get("request_count", 0) for entry in results)
             + (crawl_result.get("requests_attempted", 0) if crawl_result else 0)

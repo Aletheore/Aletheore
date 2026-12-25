@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast as python_ast
 import re
 from pathlib import Path
 
@@ -19,20 +20,55 @@ from aletheore.static_analysis.graph_taint import (
     _MAX_PYTHON_FILES,
     _SQL_LITERAL,
     _taint_binding_name,
-    _route_parameter_names,
+    _route_parameter_names, _route_endpoint_index,
     _route_functions,
     _text,
     _walk,
 )
 from aletheore.static_analysis.graph_guard_facts import attach_inferred, guard_annotation
 from aletheore.static_analysis.graph_taint_flow import (
-    Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx,
+    Binding, ClassModel, Flow, LanguageAdapter, conditional_write_may_skip, fx_contains, fx_event, fx_steps,
+    make_base_of, make_path_of, use_fx,
 )
-from aletheore.static_analysis.graph_taint_models import is_html_sanitizer, is_path_sanitizer, request_source_text
+from aletheore.static_analysis.graph_taint_models import (
+    is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer, request_source_text,
+)
 
 _SWIFT_FUNCTIONS = {"function_declaration", "init_declaration"}
 _SWIFT_SQL_SINKS = {"execute", "query", "executeQuery", "executeUpdate", "prepare", "executeUpdate"}
 _SWIFT_HTTP_SINKS = {"data", "download", "upload", "bytes"}
+
+
+def _parse_source(parser: Parser, source: bytes):
+    # Swift diagnostic directives are compile-time messages, not executable
+    # statements. Older tree-sitter-swift grammars flag valid #error lines;
+    # blanking each whole directive preserves every later byte offset.
+    masked = re.sub(
+        rb"(?m)^[ \t]*#error\b[^\r\n]*",
+        lambda match: b" " * len(match.group(0)),
+        source,
+    )
+    tree = parser.parse(masked)
+    if not tree.root_node.has_error:
+        return tree
+
+    # tree-sitter-swift currently inserts a missing `!` into valid empty tuple
+    # values such as `.success(())`. Replace only those parser-proven spans
+    # with same-length inert expressions so node offsets remain exact.
+    adjusted = bytearray(masked)
+    changed = False
+    for node in _walk(tree.root_node):
+        if node.type != "tuple_expression":
+            continue
+        missing_bang = any(
+            child.type == "bang" and any(grandchild.is_missing for grandchild in child.children)
+            for child in node.children
+        )
+        start, end = node.start_byte, node.end_byte
+        if missing_bang and adjusted[start:end] == b"()":
+            adjusted[start:end] = b"0 "
+            changed = True
+    return parser.parse(bytes(adjusted)) if changed else tree
 
 
 def _swift_functions(repo_path: Path):
@@ -53,7 +89,7 @@ def _swift_functions(repo_path: Path):
         if source is None:
             skipped.append({"path": relative, "reason": "Swift file was unreadable"})
             continue
-        tree = parser.parse(source)
+        tree = _parse_source(parser, source)
         if tree.root_node.has_error:
             skipped.append({"path": relative, "reason": "Swift file did not parse cleanly for graph-taint analysis"})
             continue
@@ -129,7 +165,136 @@ def _swift_arguments(call):
     return list(values.named_children) if values is not None else []
 
 
-def _swift_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None, fx=None) -> set[str]:
+def _swift_argument_value(node):
+    if node.type != "value_argument":
+        return node
+    children = [child for child in node.named_children if child.type != "value_argument_label"]
+    return children[-1] if children else node
+
+
+def _swift_header_log_sanitized(node, source: bytes) -> bool:
+    current = _swift_argument_value(node)
+    controls: set[str] = set()
+    while current.type == "call_expression":
+        called = _swift_called_expression(current)
+        method = _swift_call_name(current, source)
+        args = _swift_arguments(current)
+        if called is None or method != "replacingOccurrences" or len(args) != 2:
+            return False
+        if not is_header_log_sanitizer("swift", method):
+            return False
+        try:
+            control = python_ast.literal_eval(_text(source, _swift_argument_value(args[0])))
+            replacement = python_ast.literal_eval(_text(source, _swift_argument_value(args[1])))
+        except (RecursionError, SyntaxError, ValueError):
+            return False
+        if control not in {"\r", "\n"} or replacement != "":
+            return False
+        controls.add(control)
+        receiver = called.named_children[0] if called.named_children else None
+        if receiver is None:
+            return False
+        current = receiver
+    return controls == {"\r", "\n"}
+
+
+def _swift_header_log_sink(function: _Function, call, tainted: set[str]) -> str | None:
+    called = _swift_called_expression(call)
+    qualified = _text(function.source, called)
+    method = _swift_call_name(call, function.source).casefold()
+    receiver = qualified.rsplit(".", 1)[0].casefold() if "." in qualified else ""
+    args = _swift_arguments(call)
+    if method in {"trace", "debug", "info", "notice", "warning", "error", "critical", "log"} and re.search(r"(?:^|\.)(?:logger|logging|log)$", receiver):
+        values = args[1:2] if method == "log" and len(args) > 1 else args[:1]
+        kind = "log"
+    elif method in {"add", "replaceOrAdd", "replaceOrAdd(name:value:)".casefold()} and receiver.endswith(".headers") and len(args) >= 2:
+        values, kind = args[-1:], "header"
+    else:
+        return None
+    return kind if any(
+        not _swift_header_log_sanitized(value, function.source)
+        and _swift_flows(None, _swift_argument_value(value), function.source, tainted)
+        for value in values
+    ) else None
+
+
+_SWIFT_ORIGIN_SOURCE = re.compile(
+    r"\b(?:request|req)\s*\.\s*headers\s*\.\s*first\s*\(\s*name\s*:\s*['\"]Origin['\"]\s*\)",
+    re.IGNORECASE,
+)
+
+
+def _swift_is_origin_source(node, source: bytes) -> bool:
+    return bool(_SWIFT_ORIGIN_SOURCE.search(_text(source, node)))
+
+
+def _swift_cors_reflection_sink(function: _Function, call, origin_names: set[str], origin_fx=None) -> bool:
+    """Match Vapor Origin aliases and credentials on one response."""
+    if call.type != "call_expression":
+        return False
+    called = _swift_called_expression(call)
+    qualified = _text(function.source, called)
+    method = _swift_call_name(call, function.source).casefold()
+    receiver = qualified.rsplit(".", 1)[0].replace(" ", "").casefold() if "." in qualified else ""
+    if method not in {"add", "replaceoradd"} or not receiver.endswith(".headers"):
+        return False
+
+    def named_arg(args, label: str):
+        for argument in args:
+            if _text(function.source, argument).lstrip().startswith(label + ":"):
+                return _swift_argument_value(argument)
+        return None
+
+    args = _swift_arguments(call)
+    name_node = named_arg(args, "name")
+    value_node = named_arg(args, "value")
+    if name_node is None or value_node is None:
+        return False
+    try:
+        header_name = python_ast.literal_eval(_text(function.source, name_node))
+    except (RecursionError, SyntaxError, ValueError):
+        return False
+    if not isinstance(header_name, str) or header_name.casefold() != "access-control-allow-origin":
+        return False
+    if not _swift_is_origin_source(value_node, function.source) and not _swift_contains_base(
+        value_node, function.source, origin_names,
+    ) and not (origin_fx is not None and origin_fx.flows(value_node, origin_names)):
+        return False
+    for other in function.calls:
+        if other == call or other.type != "call_expression":
+            continue
+        other_called = _swift_called_expression(other)
+        other_qualified = _text(function.source, other_called)
+        other_receiver = other_qualified.rsplit(".", 1)[0].replace(" ", "").casefold() if "." in other_qualified else ""
+        if other_receiver != receiver or _swift_call_name(other, function.source).casefold() not in {"add", "replaceoradd"}:
+            continue
+        other_args = _swift_arguments(other)
+        other_name_node = named_arg(other_args, "name")
+        other_value_node = named_arg(other_args, "value")
+        if other_name_node is None or other_value_node is None:
+            continue
+        try:
+            other_name = python_ast.literal_eval(_text(function.source, other_name_node))
+        except (RecursionError, SyntaxError, ValueError):
+            continue
+        credential_text = _text(function.source, other_value_node).strip()
+        try:
+            credential_value = python_ast.literal_eval(credential_text)
+        except (RecursionError, SyntaxError, ValueError):
+            credential_value = None
+        if (
+            isinstance(other_name, str)
+            and other_name.casefold() == "access-control-allow-credentials"
+            and (credential_text.casefold() == "true" or credential_value is True or isinstance(credential_value, str) and credential_value.casefold() == "true")
+        ):
+            return True
+    return False
+
+
+def _swift_tainted_names_at(
+    function: _Function, seeds: set[str], before_byte: int | None = None, fx=None,
+    preserve_conditional: bool = False,
+) -> set[str]:
     names = set(seeds)
     for assignment in fx_steps(function, fx):
         if before_byte is not None and assignment.start_byte >= before_byte:
@@ -152,7 +317,7 @@ def _swift_tainted_names_at(function: _Function, seeds: set[str], before_byte: i
         name = _text(function.source, left)
         if _swift_flows(fx, right, function.source, names):
             names.add(name)
-        else:
+        elif not (preserve_conditional and name in names and conditional_write_may_skip(assignment, function.node)):
             names.discard(name)
     return names
 
@@ -222,10 +387,7 @@ def _swift_path_tainted_names_at(function: _Function, seeds: set[str], before_by
         name = _taint_binding_name(left, function.source)
         if name is None:
             continue
-        right_text = _text(function.source, right)
-        if right.type == "call_expression" and is_path_sanitizer("swift", _swift_call_name(right, function.source)):
-            names.discard(name)
-        elif right_text.rstrip().endswith(".lastPathComponent"):
+        if _swift_is_path_sanitizer(right, function.source):
             names.discard(name)
         elif _swift_flows(fx, right, function.source, names):
             names.add(name)
@@ -271,6 +433,61 @@ def _swift_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
     if not _swift_contains(query, function.source, tainted):
         return False
     return any(node.type in {"line_string_literal", "multi_line_string_literal", "string_literal", "interpolated_expression"} and _SQL_LITERAL.search(_text(function.source, node)) for node in _walk(query))
+
+
+def _swift_is_xxe_sink(function: _Function, call, tainted: set[str]) -> bool:
+    """Match request-derived XML parsed with Foundation external entities enabled."""
+    if _swift_call_name(call, function.source) != "XMLParser":
+        return False
+    declaration = call.parent
+    if declaration is None or declaration.type != "property_declaration":
+        return False
+    parser_binding = next((item for item in declaration.named_children if item.type == "pattern"), None)
+    parser_name = _text(function.source, parser_binding).strip() if parser_binding is not None else ""
+    if not re.fullmatch(r"[A-Za-z_]\w*", parser_name):
+        return False
+    arguments = _swift_arguments(call)
+    data = next((item for item in arguments if _text(function.source, item).lstrip().startswith("data:")), None)
+    data = _swift_argument_value(data) if data is not None else None
+    if data is None or not (_swift_is_source(data, function.source) or _swift_contains(data, function.source, tainted)):
+        return False
+
+    source_text = function.source.decode("utf-8", errors="replace")
+    called = _text(function.source, _swift_called_expression(call))
+    if not (
+        called.startswith("Foundation.XMLParser")
+        or called.startswith("FoundationXML.XMLParser")
+        or re.search(r"(?m)^\s*import\s+(?:Foundation|FoundationXML)(?:\s|$)", source_text)
+    ):
+        return False
+    if re.search(r"\b(?:class|struct|enum|actor)\s+XMLParser\b", source_text):
+        return False
+
+    parse_calls = [
+        candidate for candidate in function.calls
+        if candidate.start_byte > call.start_byte
+        and _swift_call_name(candidate, function.source) == "parse"
+        and _text(function.source, _swift_called_expression(candidate)).strip() == f"{parser_name}.parse"
+    ]
+    for parse_call in parse_calls:
+        enabled = False
+        parser_identity_proven = True
+        for assignment in function.assignments:
+            if assignment.start_byte <= call.start_byte or assignment.start_byte >= parse_call.start_byte:
+                continue
+            left = assignment.child_by_field_name("left") or assignment.child_by_field_name("target")
+            right = assignment.child_by_field_name("right") or assignment.child_by_field_name("result")
+            if left is None or right is None:
+                continue
+            left_text = _text(function.source, left).strip()
+            if left_text == parser_name:
+                parser_identity_proven = False
+                enabled = False
+            elif parser_identity_proven and left_text == f"{parser_name}.shouldResolveExternalEntities":
+                enabled = _text(function.source, right).strip().casefold() == "true"
+        if enabled:
+            return True
+    return False
 
 
 def _swift_is_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
@@ -606,9 +823,26 @@ _SWIFT_ADAPTER = LanguageAdapter(
 
 
 def _swift_path_clean(node, source: bytes) -> bool:
-    if node.type == "navigation_expression":
-        return _text(source, node).rstrip().endswith(".lastPathComponent")
-    return node.type == "call_expression" and is_path_sanitizer("swift", _swift_call_name(node, source))
+    return _swift_is_path_sanitizer(node, source)
+
+
+def _swift_is_path_sanitizer(node, source: bytes) -> bool:
+    """Trust lastPathComponent only on Foundation URL(fileURLWithPath:)."""
+    if node.type != "navigation_expression":
+        return False
+    expression = _text(source, node).replace(" ", "")
+    if not expression.endswith(".lastPathComponent"):
+        return False
+    receiver = expression[:-len(".lastPathComponent")]
+    if not re.search(r"(?:Foundation\.)?URL\(fileURLWithPath:", receiver):
+        return False
+    if receiver.startswith("Foundation.URL("):
+        return True
+    text = source.decode("utf-8", errors="replace")
+    return bool(
+        re.search(r"(?m)^\s*import\s+Foundation\s*$", text)
+        and not re.search(r"\b(?:class|struct|enum)\s+URL\b", text)
+    )
 
 
 def _swift_models() -> dict[str, ClassModel]:
@@ -633,19 +867,34 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
     for edge in edges:
         outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
     models = _swift_models()
+    origin_model = ClassModel(
+        "request_origin", _swift_tainted_names_at, _swift_is_origin_source,
+        _swift_contains_base, lambda _node, _source: False,
+    )
+    models[origin_model.name] = origin_model
     flow = Flow(_SWIFT_ADAPTER, unique, outgoing, models)
     attach_inferred(flow, call_graph)
     findings: list[dict] = []
     seen = set()
     states_seen = set()
+    route_endpoints = _route_endpoint_index(endpoints)
     for root in _route_functions(functions, endpoints):
         body = root.node.child_by_field_name("body")
         sources = [node for node in _walk(body) if node.type in {"call_expression", "navigation_expression", "simple_identifier"} and _swift_is_source(node, root.source)] if body is not None else []
-        route_params = _route_parameter_names(root, endpoints)
+        route_params = _route_parameter_names(root, route_endpoints)
         annotated = set()
+        source_text = root.source.decode("utf-8", errors="replace")
+        frameworks = [
+            framework for framework, module in (("vapor", "Vapor"), ("kitura", "Kitura"))
+            if re.search(rf"(?m)^\s*import\s+{module}\b", source_text)
+        ]
         for parameter in (child for child in root.node.children if child.type == "parameter"):
             name = parameter.child_by_field_name("name")
-            if name is not None and request_source_text("swift", _text(root.source, parameter)):
+            if name is not None and any(
+                request_source_text("swift", _text(root.source, parameter), framework)
+                or is_framework_handler_parameter_source("swift", _text(root.source, parameter), framework)
+                for framework in frameworks
+            ):
                 annotated.add(_text(root.source, name))
         seeds = route_params | annotated
         returned_sources = flow.returned_sources(root)
@@ -656,37 +905,54 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
         if not sources and not seeds and returned_sources:
             flow_source_file = returned_sources[0].source_file or root.path
             source_line = returned_sources[0].source_line or root.line
-        pending: list[tuple[_Function, frozenset[str], frozenset[str], tuple[dict, ...]]] = [
-            (root, frozenset(seeds), frozenset(seeds), ())
+        root_origin_names = _swift_tainted_names_at(
+            root, set(), None, flow.effects(root, origin_model), preserve_conditional=True,
+        )
+        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
+            (root, frozenset(seeds), frozenset(seeds), frozenset(seeds), frozenset(root_origin_names), flow.returned_source_hops(root, flow_source_file))
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
-            current, seed_names, html_seed_names, hops = pending.pop()
+            current, seed_names, html_seed_names, path_seed_names, origin_names, hops = pending.pop()
             fx = {name: flow.effects(current, model) for name, model in models.items()}
-            state = (current.key, seed_names, html_seed_names, root.path, source_line)
+            state = (current.key, seed_names, html_seed_names, path_seed_names, origin_names, root.path, source_line)
             if state in states_seen:
                 continue
             states_seen.add(state)
-            if current.path != root.path or any(hop["file"] != root.path for hop in hops):
+            cross_file = flow_source_file != root.path or current.path != root.path or any(hop["file"] != root.path for hop in hops)
+            if cross_file or current.key == root.key:
                 for sink in current.calls:
+                    cors_flow = _swift_cors_reflection_sink(
+                        current, sink, set(origin_names), fx["request_origin"],
+                    )
                     tainted = _swift_tainted_names_at(current, set(seed_names), sink.start_byte, fx["general"])
                     html_tainted = _swift_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"])
                     with use_fx(fx["general"]):
-                        sql_flow = _swift_is_sql_sink(current, sink, tainted)
-                        ssrf_flow = _swift_is_ssrf_sink(current, sink, tainted)
-                        command_flow = _swift_is_command_sink(current, sink, tainted)
-                    path_tainted = _swift_path_tainted_names_at(current, set(seed_names), sink.start_byte, fx["path"])
+                        sql_flow = cross_file and _swift_is_sql_sink(current, sink, tainted)
+                        ssrf_flow = cross_file and _swift_is_ssrf_sink(current, sink, tainted)
+                        command_flow = cross_file and _swift_is_command_sink(current, sink, tainted)
+                    path_tainted = _swift_path_tainted_names_at(current, set(path_seed_names), sink.start_byte, fx["path"])
                     with use_fx(fx["path"]):
-                        path_flow = _swift_is_path_sink(current, sink, path_tainted)
+                        path_flow = (cross_file or current.key == root.key) and _swift_is_path_sink(
+                            current, sink, path_tainted,
+                        )
                     with use_fx(fx["html"]):
-                        xss_flow = _swift_is_xss_sink(current, sink, html_tainted)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow:
+                        xss_flow = cross_file and _swift_is_xss_sink(current, sink, html_tainted)
+                    xxe_flow = cross_file and _swift_is_xxe_sink(current, sink, tainted)
+                    header_log_flow = _swift_header_log_sink(current, sink, tainted) if cross_file else None
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not xxe_flow and not header_log_flow and not cors_flow:
                         continue
                     line = sink.start_point[0] + 1
+                    cors_value = _swift_argument_value(_swift_arguments(sink)[-1]) if cors_flow else None
+                    candidate_source_file = current.path if cors_flow else flow_source_file
+                    candidate_source_line = cors_value.start_point[0] + 1 if cors_value is not None else source_line
                     rule_id = (
+                        "swift-graph-cors-origin-reflection" if cors_flow else
                         "swift-graph-cross-file-ssrf" if ssrf_flow else
                         "swift-graph-cross-file-command-injection" if command_flow else
-                        "swift-graph-cross-file-path-traversal" if path_flow else
+                        ("swift-graph-cross-file-path-traversal" if cross_file else "swift-graph-route-path-traversal") if path_flow else
                         "swift-graph-cross-file-reflected-xss" if xss_flow else
+                        "swift-graph-cross-file-xxe" if xxe_flow else
+                        "swift-graph-cross-file-header-log-injection" if header_log_flow else
                         "swift-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, line, root.path, source_line, rule_id)
@@ -697,24 +963,34 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
                     findings.append({
                         "tool": "aletheore_graph", "rule_id": rule_id,
                         "rule_name": (
+                            "Request Origin may be reflected into Access-Control-Allow-Origin while credentials are enabled"
+                            if cors_flow else
                             "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
                             if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
                             if command_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
                             if path_flow else "Request input may reach a WebKit HTML rendering sink through a resolved cross-file call path"
-                            if xss_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                            if xss_flow else "Request input may reach a Foundation XML parser with external entity resolution enabled"
+                            if xxe_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                            if not header_log_flow else "Request input may reach an HTTP response header or log message through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-89"],
+                        "cwe": ["CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-611" if xxe_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
+                        "column": sink.start_point[1] + 1,
                         "message": (
+                            "Request-derived Origin is reflected into Access-Control-Allow-Origin while Access-Control-Allow-Credentials is enabled; validate Origin against an explicit allowlist and return only an approved origin."
+                            if cors_flow else
                             "Request-derived Swift input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
                             if ssrf_flow else "Request-derived Swift input reaches a shell command through Aletheore's resolved cross-file call graph; avoid system/popen or use fixed command arguments."
                             if command_flow else "Request-derived Swift input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
                             if path_flow else "Request-derived Swift input reaches WKWebView.loadHTMLString through Aletheore's resolved cross-file call graph; escape it or sanitize markup first."
-                            if xss_flow else "Request-derived Swift input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
+                            if xss_flow else "Request-derived Swift XML reaches Foundation XMLParser with shouldResolveExternalEntities enabled; leave it false for untrusted documents."
+                            if xxe_flow else "Request-derived Swift input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
+                            if not header_log_flow else "Request-derived Swift input reaches an HTTP header or log message through Aletheore's resolved cross-file call graph; remove both carriage returns and line feeds before emitting it."
                         ),
-                        "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
+                        "flow_source": {"file": candidate_source_file, "line": candidate_source_line},
+                        "flow_hops": [] if cors_flow else list(hops),
                     })
                     findings[-1]["guard"] = guard
             for edge in outgoing.get(current.key, ()):
@@ -726,10 +1002,19 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
                     continue
                 tainted = _swift_tainted_names_at(current, set(seed_names), call.start_byte, fx["general"])
                 html_tainted = _swift_html_tainted_names_at(current, set(html_seed_names), call.start_byte, fx["html"])
+                path_tainted = _swift_path_tainted_names_at(current, set(path_seed_names), call.start_byte, fx["path"])
+                origin_tainted = _swift_tainted_names_at(
+                    current, set(origin_names), call.start_byte, fx["request_origin"], preserve_conditional=True,
+                )
                 transferred = flow.transfer(current, call, target, tainted, models["general"])
                 html_transferred = flow.transfer(current, call, target, html_tainted, models["html"])
-                if transferred:
-                    pending.append((target, frozenset(transferred), frozenset(html_transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
+                path_transferred = flow.transfer(current, call, target, path_tainted, models["path"])
+                origin_transferred = flow.transfer(current, call, target, origin_tainted, origin_model)
+                if transferred or html_transferred or path_transferred or origin_transferred:
+                    pending.append((
+                        target, frozenset(transferred), frozenset(html_transferred), frozenset(path_transferred), frozenset(origin_transferred),
+                        (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee}),
+                    ))
         if len(states_seen) >= _MAX_FLOW_STATES:
             skipped.append({"reason": f"Swift graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
             break

@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Callable
 
 from tree_sitter import Node
@@ -672,7 +673,11 @@ class GuardAnalysis:
 
     def _if(self, node: Node, state: _State) -> _State | None:
         kind = node.type
-        init = node.child_by_field_name("initializer")
+        # Go's grammar calls the statement before the semicolon in an if
+        # header ``init_statement`` (for example ``if err := check(x); ...``).
+        # Other grammars use ``initializer``. Both must update the same flow
+        # state so error-returning validator summaries can reach the condition.
+        init = node.child_by_field_name("initializer") or node.child_by_field_name("init_statement")
         if init is not None:
             state = self._stmt(init, state)
             if state is None:
@@ -711,8 +716,11 @@ class GuardAnalysis:
 
     def _branches(self, node: Node, cond: Node) -> tuple[list[Node], list[Node]]:
         then = node.child_by_field_name("consequence") or node.child_by_field_name("body")
+        # Go's grammar labels the alternate block ``else``; several other
+        # grammars call the same branch ``alternative``. Preserve both so
+        # checks in an else branch receive the false-condition facts.
         alternatives = [child for index, child in enumerate(node.children)
-                        if node.field_name_for_child(index) == "alternative"]
+                        if node.field_name_for_child(index) in {"alternative", "else"}]
         if then is None:
             rest = [
                 child for child in node.named_children
@@ -2223,7 +2231,7 @@ def analyze_sink(
     summaries: "Callable[[Node], tuple[GuardSummary, dict[str, Node]] | None] | None" = None,
 ) -> GuardFact:
     """Guard fact for ``sink`` (a call node) in ``function``; ``tainted`` are the paths carrying request data."""
-    if sink_class not in {"sql", "command", "path", "html", "ssrf", "redirect", "ldap", "generic"}:
+    if sink_class not in {"sql", "command", "path", "html", "ssrf", "redirect", "ldap", "cors_origin", "generic"}:
         raise ValueError(f"unknown sink class {sink_class!r}")
     analysis = GuardAnalysis(language, adapter, function, sink, tainted, sink_class, call_effect, entry, summaries)
     try:
@@ -2235,7 +2243,8 @@ def analyze_sink(
 
 _RULE_CLASS = (
     ("sql", "sql"), ("nosql", "generic"), ("ssrf", "ssrf"), ("command", "command"), ("path", "path"),
-    ("xss", "html"), ("redirect", "redirect"), ("ldap", "ldap"), ("xpath", "generic"), ("template", "generic"),
+    ("xss", "html"), ("redirect", "redirect"), ("ldap", "ldap"), ("cors-origin-reflection", "cors_origin"),
+    ("xpath", "generic"), ("template", "generic"),
 )
 
 
@@ -2345,7 +2354,7 @@ def summaries_for(language: str, flow, function):
         merged = _merge(found)
         if not all(trusted for _target, trusted in candidates):
             merged = _weaken(merged)
-        return merged, flow.bind(function, call, candidates[0][0])
+        return merged, _exact_bind(language, flow, function, call, candidates[0][0])
 
     method_names = {key[1] for key in flow.by_key if "." in key[1]}
 
@@ -2392,9 +2401,11 @@ def summaries_for(language: str, flow, function):
                         type_node = arguments.named_children[0]
                 while type_node is not None and type_node.type in {"pointer_type", "parenthesized_type"} and type_node.named_children:
                     type_node = type_node.named_children[-1]
-                if type_node is not None and type_node.type == "qualified_type":
-                    type_node = type_node.child_by_field_name("name")
-                if type_node is not None and type_node.type == "type_identifier":
+                if type_node is not None and type_node.type in {
+                    "qualified_type", "qualified_identifier", "selector_expression",
+                }:
+                    type_node = type_node.child_by_field_name("name") or type_node.child_by_field_name("field")
+                if type_node is not None and type_node.type in {"type_identifier", "field_identifier"}:
                     types.add(_text(function.source, type_node))
         return any(f"{type_name}.{name}" in method_names for type_name in types)
 
@@ -2402,6 +2413,18 @@ def summaries_for(language: str, flow, function):
     resolve.has_call_edge = lambda call: bool(table.get((call.start_byte, call.end_byte)))
     resolve.is_local_method = is_local_method
     return resolve
+
+
+def _exact_bind(language: str, flow, caller, call: Node, target) -> dict[str, Node]:
+    """Only the argument-to-parameter bindings the data-flow binder proves exact (see ``graph_dataflow_binding``).
+
+    A spread, keyword splat, variadic element or arity mismatch binds nothing here, so a check never crosses a call
+    through a parameter the argument might not reach.
+    """
+    from aletheore.static_analysis.graph_dataflow_binding import exact_parameter_map
+
+    adapter = flow.adapter
+    return exact_parameter_map(adapter.language, caller, call, target, adapter.call_parts, adapter.this_names)
 
 
 def _unknown(sink: Node, rule_id: str, reason: str) -> dict:
@@ -2421,7 +2444,7 @@ def hop_entry(language: str, flow, caller, call: Node, target, caller_entry: "di
     if state is None:
         return None
     given: dict[str, EntryParam] = {}
-    for parameter, argument in flow.bind(caller, call, target).items():
+    for parameter, argument in _exact_bind(language, flow, caller, call, target).items():
         path = analysis._path(analysis._unwrap(argument) or argument)
         if not path or path not in state.bind:
             continue
@@ -2453,6 +2476,7 @@ def guard_annotation(language: str, flow, root, hops, current, sink: Node, taint
         adapter = flow.adapter
         entry: dict[str, EntryParam] = {}
         function = root
+        hop_evidence: list[dict] = []
         for hop in hops:
             edge = next((item for item in flow.outgoing.get(function.key, ())
                          if item.line == hop.get("line") and item.callee == hop.get("callee")), None)
@@ -2463,6 +2487,7 @@ def guard_annotation(language: str, flow, root, hops, current, sink: Node, taint
             call = adapter.edge_call(function, edge)
             if target is None or call is None:
                 return _unknown(sink, rule_id, "a call on the reported path could not be resolved to its callee")
+            hop_evidence.append(_hop_evidence(flow, function, call, target, edge))
             next_entry = hop_entry(language, flow, function, call, target, entry)
             if next_entry is None:
                 return _unknown(sink, rule_id, f"the call at line {call.start_point[0] + 1} is not reachable in the modelled control flow")
@@ -2473,15 +2498,96 @@ def guard_annotation(language: str, flow, root, hops, current, sink: Node, taint
     except Exception as error:  # the scan must not fail because a guard proof could not be built
         return _unknown(sink, rule_id, f"guard analysis did not complete: {type(error).__name__}")
     block["schema"] = SCHEMA
+    block["hop_bindings"] = hop_evidence
     return block
 
 
-def split_by_guard(findings: list[dict]) -> tuple[list[dict], list[dict]]:
+def _hop_evidence(flow, caller, call: Node, target, edge) -> dict:
+    """Which argument reached which parameter at one hop of the reported path, with its status."""
+    from aletheore.static_analysis.graph_dataflow_edges import hop_bindings
+
+    try:
+        return {"line": call.start_point[0] + 1, **hop_bindings(flow.adapter.language, flow, caller, call, target, edge)}
+    except Exception as error:  # noqa: BLE001 - evidence must not fail the guard proof
+        return {"line": call.start_point[0] + 1, "complete": False, "bindings": [],
+                "reason": f"binding evidence could not be built: {type(error).__name__}"}
+
+
+def _guard_proves_native_sql(item: dict) -> bool:
+    guard = item.get("guard")
+    if (
+        not isinstance(guard, dict) or guard.get("status") != "proven"
+        or guard.get("sink_class") != "sql" or item.get("request_input_flow") is not True
+    ):
+        return False
+    if item.get("tool") == "aletheore_graph" and item.get("evidence_type") == "internal_graph_taint_candidate":
+        return True
+    corroborating = item.get("corroborating_evidence")
+    return isinstance(corroborating, list) and any(
+        isinstance(entry, dict)
+        and entry.get("tool") == "aletheore_graph"
+        and entry.get("evidence_type") == "internal_graph_taint_candidate"
+        for entry in corroborating
+    )
+
+
+def _sql_finding_site(item: dict, repo_path: Path | None) -> tuple[Path | str, int, int] | None:
+    rule_id = str(item.get("rule_id") or item.get("check_id") or "").rsplit(".", 1)[-1].casefold()
+    cwes = item.get("cwe")
+    is_sql_rule = "sql-injection" in rule_id or (
+        isinstance(cwes, list) and any(str(cwe).upper() == "CWE-89" for cwe in cwes)
+    )
+    raw_path = item.get("path")
+    line = item.get("line")
+    if line is None:
+        start = item.get("start")
+        line = start.get("line") if isinstance(start, dict) else None
+    column = item.get("column")
+    if column is None:
+        start = item.get("start")
+        column = start.get("col") if isinstance(start, dict) else None
+    if (
+        not is_sql_rule or not isinstance(raw_path, str)
+        or not isinstance(line, int) or line < 1
+        or not isinstance(column, int) or column < 1
+    ):
+        return None
+    candidate = Path(raw_path)
+    if repo_path is not None:
+        root = repo_path.resolve()
+        if not candidate.is_absolute():
+            candidate = root / candidate
+        try:
+            candidate = candidate.resolve()
+            candidate.relative_to(root)
+        except (OSError, ValueError):
+            return None
+        return candidate, line, column
+    return Path(candidate).as_posix(), line, column
+
+
+def split_by_guard(
+    findings: list[dict], repo_path: Path | None = None,
+) -> tuple[list[dict], list[dict]]:
     """Split annotated findings into (proven guarded, candidates).
 
     Only a ``proven`` guard moves a finding to the first list; ``unguarded``, ``unknown`` and findings with no
-    guard block stay candidates, so uncertainty never silently suppresses a flow.
+    guard block stay candidates, so uncertainty never silently suppresses a flow. A proven native SQL guard
+    also removes a Semgrep SQL alert at the exact same file, line, and column; this lets Aletheore's own path-sensitive
+    analysis reduce a duplicate rule alert without trusting Semgrep to model sanitizer control flow.
     """
     proven = [item for item in findings if (item.get("guard") or {}).get("status") == "proven"]
-    candidates = [item for item in findings if (item.get("guard") or {}).get("status") != "proven"]
+    proven_sql_sites = {
+        site for item in findings if _guard_proves_native_sql(item)
+        if (site := _sql_finding_site(item, repo_path)) is not None
+    }
+    candidates = []
+    for item in findings:
+        if (item.get("guard") or {}).get("status") == "proven":
+            continue
+        site = _sql_finding_site(item, repo_path)
+        is_semgrep = str(item.get("tool") or "").casefold() == "semgrep"
+        if is_semgrep and site is not None and site in proven_sql_sites:
+            continue
+        candidates.append(item)
     return proven, candidates

@@ -10,7 +10,6 @@ import pytest
 from aletheore.static_analysis.go_ssrf_filter import filter_go_ssrf_non_http_get_findings
 from aletheore.static_analysis.semgrep_scanner import (
     _CUSTOM_RULES_DIR,
-    _scaled_timeout,
     _filter_proven_python_path_containment_findings,
     _relative_path,
     check_semgrep,
@@ -25,11 +24,6 @@ def _mock_run(returncode: int, stdout: str = "", stderr: str = "") -> MagicMock:
     return result
 
 
-def test_semgrep_outer_timeout_scales_without_a_fixed_ceiling(tmp_path):
-    with patch("aletheore.static_analysis.semgrep_scanner.count_real_files", return_value=100_000):
-        assert _scaled_timeout(tmp_path) == 10_060
-
-
 def test_check_semgrep_reports_not_installed(tmp_path):
     with patch("aletheore.static_analysis.semgrep_scanner.shutil.which", return_value=None):
         result = check_semgrep(tmp_path)
@@ -42,7 +36,7 @@ def test_java_command_rule_is_loaded_and_normalized(tmp_path):
     payload = {"results": [{
         "check_id": f"src.aletheore.static_analysis.semgrep_rules.{rule_id}",
         "path": str(tmp_path / "Commands.java"),
-        "start": {"line": 7},
+        "start": {"line": 7, "col": 19},
         "extra": {"severity": "WARNING", "message": "Review variable command",
                   "metadata": {"category": "security"}},
     }]}
@@ -54,9 +48,10 @@ def test_java_command_rule_is_loaded_and_normalized(tmp_path):
     assert result["checked"] is True
     assert result["findings"][0] == {
         "tool": "semgrep", "rule_id": rule_id, "severity": "major", "type": "vulnerability",
-        "path": "Commands.java", "line": 7, "message": "Review variable command", "category": "security", "hint": True,
+        "path": "Commands.java", "line": 7, "column": 19, "message": "Review variable command", "category": "security", "hint": True,
     }
     command = run.call_args.args[0]
+    assert run.call_args.kwargs["timeout"] is None
     assert "--config" in command
     jobs_index = command.index("--jobs")
     assert command[jobs_index + 1] == str(min(4, os.cpu_count() or 1))
@@ -281,6 +276,38 @@ def test_check_semgrep_collapses_overlapping_registry_and_custom_sink_hits(tmp_p
     assert len(result["findings"]) == 1
     assert result["findings"][0]["rule_id"] == "registry.c.security.audit.strcpy-overflow"
     assert result["findings"][0]["also_matched_by"] == ["c-buffer-overflow-taint"]
+
+
+def test_check_semgrep_collapses_overlapping_redos_hint_and_taint_finding(tmp_path):
+    line = 'return re.search(r"(a+)+$", request.args.get("value", ""))'
+    payload = {"results": [
+        {
+            "check_id": "local.regex-catastrophic-backtracking",
+            "path": str(tmp_path / "app.py"),
+            "start": {"line": 4, "col": 9, "offset": 8},
+            "end": {"line": 4, "col": 29, "offset": 28},
+            "extra": {"severity": "INFO", "message": "Regex pattern may backtrack.", "lines": line,
+                      "metadata": {"category": "security", "cwe": "CWE-1333", "hint": True}},
+        },
+        {
+            "check_id": "local.python-regex-redos-taint-hint",
+            "path": str(tmp_path / "app.py"),
+            "start": {"line": 4, "col": 18, "offset": 17},
+            "end": {"line": 4, "col": 49, "offset": 48},
+            "extra": {"severity": "WARNING", "message": "Request data reaches a nested-quantifier regex.",
+                      "lines": line,
+                      "metadata": {"category": "security", "cwe": "CWE-1333", "confidence": "MEDIUM"}},
+        },
+    ]}
+    with patch("aletheore.static_analysis.semgrep_scanner.shutil.which", return_value="/usr/bin/semgrep"), \
+         patch("aletheore.static_analysis.semgrep_scanner.subprocess.run",
+               return_value=_mock_run(0, stdout=json.dumps(payload))):
+        result = check_semgrep(tmp_path)
+
+    assert len(result["findings"]) == 1
+    assert {result["findings"][0]["rule_id"], *result["findings"][0].get("also_matched_by", [])} == {
+        "regex-catastrophic-backtracking", "python-regex-redos-taint-hint",
+    }
 
 
 def test_check_semgrep_keeps_distinct_same_line_sinks(tmp_path):
@@ -571,7 +598,11 @@ def test_real_semgrep_recovers_typescript_type_star_export_with_same_line_mappin
 
 
 def test_javascript_html_comment_regex_normalization_preserves_offsets_and_non_code_text():
-    from aletheore.static_analysis.source_normalization import mask_javascript_html_comment_dotall_regexes
+    from aletheore.static_analysis.source_normalization import (
+        mask_javascript_html_comment_dotall_regexes,
+        escape_jsx_url_attribute_ampersands,
+        normalize_javascript_html_comment_regexes,
+    )
 
     source = (
         b'// /<!--[\\s\\S]*?-->/g must stay a comment\n'
@@ -586,6 +617,88 @@ def test_javascript_html_comment_regex_normalization_preserves_offsets_and_non_c
     assert b'const example = "/<!--[\\s\\S]*?-->/g";' in normalized
     assert b'input.replace(/\\x3c!--[^]*?-->/g, " ")' in normalized
 
+    short_source = b'if (/<!--/.test(value)) return false; // literal remains in the original file\n'
+    escaped, insertions = normalize_javascript_html_comment_regexes(short_source)
+    assert escaped == b'if (/\\x3c!--/.test(value)) return false; // literal remains in the original file\n'
+    assert len(escaped) == len(short_source) + 3
+    assert len(insertions) == 1
+    assert short_source[insertions[0]:insertions[0] + 1] == b"<"
+
+    jsx = (
+        b'<a href="https://example.test/?a=1&b=2&amp;c=3">x</a>\n'
+        b"<a href='https://example.test/?x=1&y=2'>y</a>\n"
+        b'const text = "a&b";\n'
+    )
+    encoded, ampersands = escape_jsx_url_attribute_ampersands(jsx)
+    assert encoded == (
+        b'<a href="https://example.test/?a=1&amp;b=2&amp;c=3">x</a>\n'
+        b"<a href='https://example.test/?x=1&amp;y=2'>y</a>\n"
+        b'const text = "a&b";\n'
+    )
+    assert len(ampersands) == 2
+    assert all(jsx[position:position + 1] == b"&" for position in ampersands)
+
+
+def test_typescript_variance_normalization_preserves_offsets_and_parses():
+    from tree_sitter import Parser
+
+    from aletheore.scanner.graph import TS_LANGUAGE
+    from aletheore.static_analysis.source_normalization import mask_typescript_variance_annotations
+
+    source = (
+        b"export interface Box<\n"
+        b"  /** variance annotation */\n"
+        b"  out T extends object,\n"
+        b"  in I = never\n"
+        b"> { value: T; accept(value: I): void }\n"
+    )
+    normalized = mask_typescript_variance_annotations(source)
+
+    assert len(normalized) == len(source)
+    assert normalized.count(b"\n") == source.count(b"\n")
+    assert not Parser(TS_LANGUAGE).parse(normalized).root_node.has_error
+
+
+def test_typescript_variance_normalization_does_not_mask_runtime_out_identifier():
+    from aletheore.static_analysis.source_normalization import mask_typescript_variance_annotations
+
+    source = (
+        b"interface Box<out T> { value: T }\n"
+        b"out in objectValue;\n"
+        b"const text = out as string;\n"
+        b"const matched = f(value, out instanceof Other);\n"
+    )
+
+    normalized = mask_typescript_variance_annotations(source)
+
+    assert len(normalized) == len(source)
+    assert b"interface Box<    T>" in normalized
+    assert b"out in objectValue;" in normalized
+    assert b"const text = out as string;" in normalized
+    assert b"out instanceof Other" in normalized
+
+
+def test_typescript_variance_normalization_finds_inline_and_namespace_declarations():
+    from tree_sitter import Parser
+
+    from aletheore.scanner.graph import TS_LANGUAGE
+    from aletheore.static_analysis.source_normalization import mask_typescript_variance_annotations
+
+    source = (
+        b"interface A<in T> {}; export interface B<out U> {};\n"
+        b"namespace N { export interface Foo<in V> {} }\n"
+        b'const documentation = "interface Ignored<out X>";\n'
+    )
+
+    normalized = mask_typescript_variance_annotations(source)
+
+    assert len(normalized) == len(source)
+    assert b"interface A<   T>" in normalized
+    assert b"interface B<    U>" in normalized
+    assert b"interface Foo<   V>" in normalized
+    assert b'"interface Ignored<out X>"' in normalized
+    assert not Parser(TS_LANGUAGE).parse(normalized).root_node.has_error
+
 
 def test_real_semgrep_recovers_javascript_html_comment_regex_with_same_line_mapping(tmp_path):
     import shutil
@@ -599,7 +712,7 @@ def test_real_semgrep_recovers_javascript_html_comment_regex_with_same_line_mapp
     source_path.parent.mkdir(parents=True)
     source_path.write_text(
         'const cleaned = html.replace(/<!--[\\s\\S]*?-->/g, " ");\n'
-        'console.log("html-comment-regex-marker");\n',
+        'const denied = /<!--/.test(question); console.log("html-comment-regex-marker");\n',
         encoding="utf-8",
     )
     config = tmp_path / "rules.yaml"
@@ -636,6 +749,57 @@ def test_real_semgrep_recovers_javascript_html_comment_regex_with_same_line_mapp
     finding, = recovered["results"]
     assert Path(finding["path"]).resolve() == source_path.resolve()
     assert finding["start"]["line"] == 2
+    original = source_path.read_bytes()
+    marker_offset = original.index(b"console.log")
+    assert finding["start"].get("offset") == marker_offset
+    assert finding["start"].get("col") == len(original[original.rfind(b"\n", 0, marker_offset) + 1:marker_offset]) + 1
+
+
+def test_real_semgrep_recovers_jsx_url_ampersand_with_original_location_mapping(tmp_path):
+    import shutil
+
+    from aletheore.static_analysis import semgrep_scanner
+
+    binary = shutil.which("semgrep")
+    if binary is None:
+        pytest.skip("real Semgrep is not installed")
+    source_path = tmp_path / "site" / "footer.tsx"
+    source_path.parent.mkdir(parents=True)
+    source_path.write_text(
+        'const denied = /<!--/.test("x"); export const Footer = () => <a href="https://example.test/?utm_source=badge&utm_medium=referral">Status</a>; console.log("jsx-url-marker");\n',
+        encoding="utf-8",
+    )
+    config = tmp_path / "rules.yaml"
+    config.write_text(
+        "rules:\n"
+        "  - id: jsx-url-marker\n"
+        "    languages: [typescript]\n"
+        "    severity: WARNING\n"
+        "    message: marker\n"
+        '    pattern: console.log("jsx-url-marker")\n',
+        encoding="utf-8",
+    )
+    payload = {
+        "results": [],
+        "errors": [{"type": ["PartialParsing", []], "path": str(source_path), "message": "raw JSX query separator rejected"}],
+        "paths": {"scanned": []},
+    }
+
+    recovered, retry_error = semgrep_scanner._retry_normalized_javascript_partials(
+        binary, [str(config)], tmp_path, 60, payload,
+    )
+
+    assert retry_error is None
+    assert not any(
+        isinstance(item, dict) and semgrep_scanner._semgrep_error_type(item) == "partialparsing"
+        for item in recovered.get("errors", [])
+    )
+    finding, = recovered["results"]
+    original = source_path.read_bytes()
+    marker_offset = original.index(b"console.log")
+    assert finding["start"]["offset"] == marker_offset
+    assert finding["start"]["line"] == 1
+    assert finding["start"]["col"] == marker_offset + 1
 
 
 def test_findings_in_conventional_test_sources_are_retained_as_collapsed_hints(tmp_path):
@@ -670,6 +834,33 @@ def test_findings_in_conventional_test_sources_are_retained_as_collapsed_hints(t
     assert "hint" not in findings[1]
 
 
+def test_findings_inside_rust_cfg_test_modules_are_collapsed_as_hints(tmp_path):
+    source = tmp_path / "src" / "server.rs"
+    source.parent.mkdir()
+    source.write_text(
+        "pub fn serve() {}\n\n"
+        "#[cfg(test)]\n"
+        "mod checks {\n"
+        "    fn helper() { value.unwrap(); }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    payload = {"results": [{
+        "check_id": "registry.security.example-rule",
+        "path": str(source),
+        "start": {"line": 5},
+        "extra": {"severity": "ERROR", "message": "Potential panic", "metadata": {"category": "security"}},
+    }]}
+
+    with patch("aletheore.static_analysis.semgrep_scanner.shutil.which", return_value="/usr/bin/semgrep"), \
+         patch("aletheore.static_analysis.semgrep_scanner.subprocess.run",
+               return_value=_mock_run(1, stdout=json.dumps(payload))):
+        findings = check_semgrep(tmp_path)["findings"]
+
+    assert findings[0]["test_code"] is True
+    assert findings[0]["hint"] is True
+
+
 @pytest.mark.parametrize("extension", [
     ".c", ".cpp", ".cs", ".go", ".java", ".js", ".kt", ".php",
     ".py", ".rb", ".rs", ".swift", ".ts",
@@ -682,6 +873,34 @@ def test_test_source_path_detection_covers_every_supported_language(extension):
     assert _is_test_source(f"src/specs/account.spec{extension}")
     assert not _is_test_source(f"src/contest/account{extension}")
     assert not _is_test_source(f"src/contest_routes{extension}")
+
+
+@pytest.mark.parametrize(("extension", "source"), [
+    (".c", "void test_example(void) {}\n"),
+    (".cpp", "void test_example() {}\n"),
+    (".cs", "class Checks { [Fact] public void Example() {} }\n"),
+    (".go", "func TestExample(t *testing.T) {}\n"),
+    (".java", "class Checks { @Test void example() {} }\n"),
+    (".js", "test('example', () => { run(); });\n"),
+    (".kt", "class Checks {\n    @Test fun example() { println(\"x\") }\n}\n"),
+    (".php", "<?php class Checks { public function testExample(): void {} }\n"),
+    (".py", "def test_example():\n    pass\n"),
+    (".rb", "describe 'checks' do\n  it 'works' do\n  end\nend\n"),
+    (".rs", "#[test]\nfn test_example() {}\n"),
+    (".swift", "func testExample() {}\n"),
+    (".ts", "it('example', () => { run(); });\n"),
+])
+def test_inline_test_detection_covers_all_supported_languages(tmp_path, extension, source):
+    from aletheore.static_analysis.semgrep_scanner import _inline_test_spans
+
+    relative = f"src/module{extension}"
+    path = tmp_path / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(source, encoding="utf-8")
+
+    spans = _inline_test_spans(tmp_path, relative)
+
+    assert spans, f"inline test marker was not recognized for {extension}"
 
 
 def test_semgrep_scans_h6_in_default_ignored_test_directories(tmp_path):
@@ -780,6 +999,58 @@ def test_fixpoint_timeout_retry_replaces_partial_local_results_and_clears_recove
     )
     assert recovered["results"] == [retry_finding]
     assert recovered["errors"] == [registry_timeout]
+    assert recovered["paths"]["scanned"] == [str(source)]
+
+
+def test_fixpoint_timeout_retry_isolates_the_still_timed_out_rule(tmp_path):
+    import yaml
+
+    from aletheore.static_analysis.semgrep_scanner import _retry_local_fixpoint_timeout_files
+
+    source = tmp_path / "map.js"
+    source.write_text("fetch('/api/map');\n", encoding="utf-8")
+    config = tmp_path / "combined.yaml"
+    config.write_text(
+        "rules:\n"
+        "  - id: ssrf-javascript-hint\n    languages: [javascript]\n    severity: WARNING\n    message: SSRF\n    pattern: fetch(...)\n"
+        "  - id: unrelated-rule\n    languages: [javascript]\n    severity: WARNING\n    message: other\n    pattern: console.log(...)\n",
+        encoding="utf-8",
+    )
+    timed_out = {
+        "type": "Timeout", "rule_id": "ssrf-javascript-hint", "path": str(source),
+        "message": "fixpoint timed out",
+    }
+    broad_finding = {
+        "check_id": "local.unrelated-rule", "path": str(source), "start": {"line": 1},
+        "extra": {"severity": "WARNING", "message": "unrelated finding", "metadata": {}},
+    }
+    isolated_finding = {
+        "check_id": "local.ssrf-javascript-hint", "path": str(source), "start": {"line": 1},
+        "extra": {"severity": "WARNING", "message": "isolated finding", "metadata": {}},
+    }
+    calls = []
+
+    def run_payload(binary, configs, targets, repo_path, timeout):
+        calls.append((configs, targets))
+        if configs == [str(config)]:
+            return {
+                "results": [broad_finding], "errors": [timed_out],
+                "paths": {"scanned": [str(source)]},
+            }, None
+        isolated = yaml.safe_load(Path(configs[0]).read_text(encoding="utf-8"))
+        assert [rule["id"] for rule in isolated["rules"]] == ["ssrf-javascript-hint"]
+        return {"results": [isolated_finding], "errors": [], "paths": {"scanned": [str(source)]}}, None
+
+    with patch("aletheore.static_analysis.semgrep_scanner._run_semgrep_payload", side_effect=run_payload):
+        recovered = _retry_local_fixpoint_timeout_files(
+            "/usr/bin/semgrep", config, tmp_path, 30,
+            {"results": [], "errors": [timed_out], "paths": {"scanned": []}},
+            {"ssrf-javascript-hint", "unrelated-rule"},
+        )
+
+    assert len(calls) == 2
+    assert recovered["results"] == [broad_finding, isolated_finding]
+    assert recovered["errors"] == []
     assert recovered["paths"]["scanned"] == [str(source)]
 
 
@@ -974,7 +1245,7 @@ def test_semgrep_cache_rechecks_a_hit_changed_during_registry_scan(tmp_path):
     calls = []
 
     def run_payload(_binary, configs, targets, _repo_path, _timeout):
-        calls.append((configs, targets))
+        calls.append((configs, targets, _timeout))
         if configs == ["auto"]:
             source.write_text("VALUE = 2\n", encoding="utf-8")
             return {"results": [], "errors": [], "paths": {"scanned": []}}, None
@@ -987,11 +1258,12 @@ def test_semgrep_cache_rechecks_a_hit_changed_during_registry_scan(tmp_path):
         "missing": [],
     }
     with patch("aletheore.static_analysis.semgrep_scanner._run_semgrep_payload", side_effect=run_payload):
-        payload, error = _run_incremental_semgrep("/usr/bin/semgrep", tmp_path, 5, plan)
+        payload, error = _run_incremental_semgrep("/usr/bin/semgrep", tmp_path, None, plan)
 
     assert error is None
     assert payload["results"] == [fresh]
     assert calls[1][1] == [str(source)]
+    assert calls[0][2] is None and calls[1][2] is None
 
 
 def test_relative_path_normalizes_to_forward_slashes_even_on_windows(tmp_path, monkeypatch):
@@ -1265,6 +1537,20 @@ def test_check_semgrep_loads_the_custom_rules_when_the_directory_exists(tmp_path
     assert cmd[cmd.index("--timeout") + 1] == "20"
     assert cmd[cmd.index("--timeout-threshold") + 1] == "3"
     assert cmd[cmd.index("--max-target-bytes") + 1] == "0"
+    assert "--disable-version-check" in cmd
+
+
+def test_semgrep_cache_version_disables_the_unrelated_update_check(tmp_path):
+    from aletheore.static_analysis.semgrep_scanner import _semgrep_cache_version
+
+    with patch(
+        "aletheore.static_analysis.semgrep_scanner.subprocess.run",
+        return_value=_mock_run(0, stdout="1.177.0\n"),
+    ) as run:
+        assert _semgrep_cache_version("/usr/bin/semgrep", tmp_path) is not None
+
+    command = run.call_args.args[0]
+    assert command[:3] == ["/usr/bin/semgrep", "--disable-version-check", "--version"]
 
 
 def test_semgrep_scans_source_larger_than_default_target_limit(tmp_path):
@@ -1282,11 +1568,17 @@ def test_semgrep_scans_source_larger_than_default_target_limit(tmp_path):
         encoding="utf-8",
     )
     target = tmp_path / "large.py"
-    target.write_text('print("large_marker")\n' + ("\n" * 1_100_000), encoding="utf-8")
+    # Keep this above Semgrep's old 1 MB cap without creating a million
+    # physical lines; the scanner should prove byte-size coverage, not spend
+    # minutes building a tree for empty lines.
+    target.write_text('print("large_marker")\n#' + ("x" * 1_100_000), encoding="utf-8")
     assert target.stat().st_size > 1_000_000
 
     result = subprocess.run(
-        [binary, "scan", "--config", str(rules), "--max-target-bytes", "0", "--metrics=off", "--json", str(target)],
+        [
+            binary, "scan", "--config", str(rules), "--disable-version-check",
+            "--max-target-bytes", "0", "--metrics=off", "--json", str(target),
+        ],
         capture_output=True, text=True, encoding="utf-8", errors="replace",
         env={
             **os.environ,
