@@ -41,6 +41,28 @@ models:
           - metavariable-regex:
               metavariable: $METHOD
               regex: "^(?:route|get|post|put|patch|delete|api_route)$"
+      - patterns:
+          - pattern-either:
+              - pattern: $KWARGS[$KEY]
+              - pattern: $KWARGS.get($KEY, ...)
+          - pattern-inside: |
+              @$APP.$METHOD(...)
+              def $HANDLER(..., **$KWARGS):
+                ...
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: "^(?:route|get|post|put|patch|delete|api_route)$"
+      - patterns:
+          - pattern-either:
+              - pattern: $KWARGS[$KEY]
+              - pattern: $KWARGS.get($KEY, ...)
+          - pattern-inside: |
+              @$APP.$METHOD(...)
+              async def $HANDLER(..., **$KWARGS):
+                ...
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: "^(?:route|get|post|put|patch|delete|api_route)$"
   python.django_request:
     source_context: request_input
     pattern-sources:

@@ -13,6 +13,16 @@ async def flask_async_download(name):
     return open(name, "rb").read()  # ruleid: path-traversal-python-hint
 
 
+@app.route("/files-by-kwargs/<path:name>")
+def flask_kwargs_download(**kwargs):
+    return open(kwargs["name"], "rb").read()  # ruleid: path-traversal-python-hint
+
+
+@app.get("/files-by-async-kwargs/<path:name>")
+async def flask_async_kwargs_download(**kwargs):
+    return open(kwargs.get("name", "safe.txt"), "rb").read()  # ruleid: path-traversal-python-hint
+
+
 @app.get("/files/{name}")
 async def fastapi_download(name: str):
     return open(name, "rb").read()  # ruleid: path-traversal-python-hint
