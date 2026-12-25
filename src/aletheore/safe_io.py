@@ -119,6 +119,7 @@ def decode_requirements(data: bytes) -> str:
 
     pip reads these files the same way. It matters on Windows, where `pip freeze > requirements.txt`
     in PowerShell 5.1 writes UTF-16: read as UTF-8, "flask==2.0.0" becomes a package called "f".
-    It takes the bytes, not the path, so the mark and the text come from one read."""
+    It takes the bytes, not the path, so the mark and the text come from one read. Line endings become "\\n",
+    as read_text makes them, so a pattern that looks at line starts also sees lines that end in a lone "\\r"."""
     encoding = next((encoding for mark, encoding in _BYTE_ORDER_MARKS if data.startswith(mark)), "utf-8")
-    return data.decode(encoding, errors="ignore")
+    return data.decode(encoding, errors="ignore").replace("\r\n", "\n").replace("\r", "\n")
