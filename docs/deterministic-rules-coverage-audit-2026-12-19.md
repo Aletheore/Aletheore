@@ -8342,3 +8342,10 @@ The cross-language cookie review hint no longer goes quiet when only one recogni
 - Added a LOW-confidence INFO CWE-327 hint for DES, 3DES/DESede, and RC4 API use, with two positive API examples (DES-family and RC4) plus a modern AEAD safe control in all 13 supported languages. The complete local deterministic marked-line catalog test passed.
 - Pinned OWASP Benchmark Java 1.2 rule-only replay (Semgrep 1.177.0): new rule **130 TP / 0 FP / 0 FN / 116 TN** on 246 scorable CWE-327 cases. Existing AES/ECB hint alone: **0 / 27 / 130 / 89**. Combined: **130 / 27 / 0 / 89** (82.8% precision, 100% recall); all 27 remaining false positives come from the older ECB hint.
 - Scan/label hashes, reproduction command, and scope limitations are recorded in `benchmarks/deterministic-sast-corpora/OWASP_BENCHMARK_JAVA_2026-12-19.md`. This is planted-benchmark rule evidence, not held-out full-catalog precision evidence.
+
+
+### Full-catalog OWASP replay and Java CWE-330 flow (2026-12-26)
+
+- Added two low-confidence INFO CWE-330 checks for weak Java PRNG output reaching sensitive cookies/session attributes, including the Random.nextBytes to Base64 security-value case. Safe SecureRandom and nonsensitive uses remain quiet. The full deterministic marked-line catalog gate passed after both additions.
+- Full live 514-rule Semgrep catalog replay: 2,766 Java files, 86 applicable rules, 3,785 findings, zero scan errors/skips/timeouts. Raw results: **999 TP / 423 FP / 333 FN / 859 TN** (70.3% precision, 75.0% recall). After the production Java dead-branch filter: **999 / 55 / 333 / 1,227** (94.8% precision, 75.0% recall).
+- CWE-330 now scores **218 TP / 0 FP / 0 FN / 275 TN**. CWE-327 remains **130 / 27 / 0 / 89**, with the safe-case alerts from the older ECB hint. Full per-CWE results and checksums are recorded in the benchmark report. This is planted-benchmark development evidence, not held-out promotion evidence.
