@@ -593,8 +593,10 @@ def _filter_proven_dead_java_findings(results: list[dict], repo_path: Path) -> l
             if str(item.get("check_id") or "").rsplit(".", 1)[-1] == "java-xpath-injection"
             else None
         )
+        xss_output_only = str(item.get("check_id") or "").rsplit(".", 1)[-1] == "java-xss-taint"
         if candidate.suffix.lower() != ".java" or not finding_uses_only_proven_dead_java_input(
             candidate, line, sink_method_names=sink_method_names,
+            xss_output_only=xss_output_only,
         ):
             filtered.append(item)
             continue
