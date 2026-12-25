@@ -51,12 +51,57 @@ def _lookup_variables(body: str, parameter: str) -> set[str]:
     }
 
 
+_QUERY_ROOT = re.compile(r"\b(?:objects|query|repo|repository|db|session|model)\b", re.I)
+_QUERY_FILTER = re.compile(r"\.(?:filter|where|filter_by)\s*\(", re.I)
+_QUERY_CHAIN_SUFFIX = re.compile(
+    r"(?:\s*\.\s*(?:order_by|select_related|prefetch_related|distinct|only|defer|using)"
+    r"\s*\([^()]*\))*\s*$",
+    re.I,
+)
+
+
+def _query_chain_filter_arguments(
+    body: str, match: re.Match[str], language: str = "",
+) -> list[str]:
+    """Return filter arguments on a bounded ORM chain directly feeding `.get(...)`."""
+    if not match.group(0).lower().endswith(".get("):
+        return []
+    prefix_start = max(0, match.start() - 1024)
+    prefix = body[prefix_start:match.start()]
+    if not _QUERY_ROOT.search(prefix):
+        return []
+    results: list[str] = []
+    for candidate in _QUERY_FILTER.finditer(prefix):
+        opening = prefix_start + candidate.end() - 1
+        masked = _mask_lookup_non_code(body[opening:match.start()], language)
+        depth = 0
+        closing = None
+        for index, char in enumerate(masked):
+            if char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+                if depth == 0:
+                    closing = index
+                    break
+        if closing is None:
+            continue
+        suffix = body[opening + closing + 1:match.start()]
+        if not _QUERY_CHAIN_SUFFIX.fullmatch(suffix):
+            continue
+        results.append(masked[1:closing])
+    return results
+
+
 def _fetch_uses_variable(body: str, variable: str, language: str = "") -> re.Match[str] | None:
     escaped = re.escape(variable)
     for match in _FETCH.finditer(body):
         if match.group(0).lower().endswith(".get("):
             receiver = body[max(0, match.start() - 48):match.start()]
-            if not re.search(r"\b(?:objects|query|repo|repository|db|session|model)\s*$", receiver, re.I):
+            direct_receiver = re.search(
+                r"\b(?:objects|query|repo|repository|db|session|model)\s*$", receiver, re.I,
+            )
+            if direct_receiver is None and not _query_chain_filter_arguments(body, match, language):
                 continue
         # The route value may occur in a later argument, after a nested call
         # closes. Bound the scan, but balance the complete lookup call instead
@@ -116,8 +161,13 @@ def _owner_scoped_lookup(body: str, match: re.Match[str], language: str = "") ->
         elif char == ")":
             depth -= 1
             if depth == 0:
-                return _owner_bound_to_principal(masked[1:index])
-    return False
+                if _owner_bound_to_principal(masked[1:index]):
+                    return True
+                break
+    return any(
+        _owner_bound_to_principal(arguments)
+        for arguments in _query_chain_filter_arguments(body, match, language)
+    )
 
 
 def _owner_bound_to_principal(arguments: str) -> bool:

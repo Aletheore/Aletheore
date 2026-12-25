@@ -557,6 +557,24 @@ def test_idor_hint_suppresses_explicit_owner_scoped_lookups_only(tmp_path):
     ]
 
 
+def test_idor_hint_checks_ownership_in_chained_orm_filters(tmp_path):
+    (tmp_path / "routes.py").write_text(
+        "def scoped(request):\n"
+        '    return User.objects.filter(owner=request.user).get(pk=request.path_params["user_id"])\n'
+        "def unscoped(request):\n"
+        '    return User.objects.filter(active=True).get(pk=request.path_params["user_id"])\n'
+    )
+
+    result = check_idor_hints(tmp_path, [
+        {"method": "GET", "path": "/users/{user_id}", "file": "routes.py", "line": 1, "handler": "scoped"},
+        {"method": "GET", "path": "/users/{user_id}", "file": "routes.py", "line": 3, "handler": "unscoped"},
+    ])
+
+    assert [(finding["path"], finding["line"]) for finding in result["findings"]] == [
+        ("routes.py", 4),
+    ]
+
+
 def test_idor_hint_requires_owner_field_bound_to_the_principal(tmp_path):
     (tmp_path / "routes.py").write_text(
         "def unpaired(request):\n"

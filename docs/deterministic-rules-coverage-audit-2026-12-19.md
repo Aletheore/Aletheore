@@ -8205,3 +8205,12 @@ stay quiet. Local parameter and assignment shadowing blocks alias rewriting
 to avoid treating a same-named project callable as a security sink. Positive
 and safe alias cases are covered. The full graph-taint suite passed
 (**1,208 tests**); Ruff, `py_compile`, and `git diff --check` passed.
+
+### Follow chained ORM filters in IDOR route hints (2026-12-25)
+
+The native IDOR hint now follows bounded ORM-style `.filter(...).get(...)`
+chains when a mapped route parameter reaches the lookup. An unscoped chained
+fetch remains a review hint, while a filter binding `owner` to the current
+request principal suppresses it. The full IDOR/webhook scanner suite passed
+(**31 tests**), as did the evidence integration check (**1 test**). Ruff,
+`py_compile`, and `git diff --check` passed.
