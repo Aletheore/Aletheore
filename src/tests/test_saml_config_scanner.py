@@ -87,3 +87,20 @@ def test_python_saml_config_alias_tracking_stops_after_overwrite(tmp_path):
     findings, reason = _analyze(source, source.name)
     assert reason is None
     assert [item["line"] for item in findings] == [2]
+
+
+def test_python_saml_config_aliases_do_not_cross_function_scopes(tmp_path):
+    source = tmp_path / "saml.py"
+    source.write_text(
+        "def helper():\n"
+        "    settings = {'strict': False}\n"
+        "    return settings\n"
+        "OneLogin_Saml2_Settings(settings)\n"
+        "def vulnerable():\n"
+        "    settings = {'strict': False}\n"
+        "    OneLogin_Saml2_Settings(settings)\n",
+        encoding="utf-8",
+    )
+    findings, reason = _analyze(source, source.name)
+    assert reason is None
+    assert [item["line"] for item in findings] == [7]

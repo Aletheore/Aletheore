@@ -7170,3 +7170,14 @@ tests**) for the current ecosystem adapters. These results validate existing
 coverage and regressions; they do not establish vulnerable-symbol reachability
 for ecosystems whose advisory data has no affected-symbol model, nor held-out
 precision.
+
+### Keep Python SAML settings aliases within their lexical scope (2026-12-25)
+
+The native Python SAML check now tracks direct settings dictionaries and
+aliases within the same lexical function/class scope, invalidating state on a
+later overwrite. A regression proves a helper-local unsafe dictionary does not
+taint a same-named module lookup, while an unsafe constructor in the owning
+function still reports. The SAML scanner and static-analysis orchestrator
+suites passed (**75 tests**), Ruff passed, and `git diff --check` passed. This
+remains a bounded syntax-level configuration hint rather than control-flow
+proof.

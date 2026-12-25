@@ -70,30 +70,42 @@ def _python_findings(source: str, relative: str) -> tuple[list[dict], str | None
             for key, item in zip(value.keys, value.values)
         )
 
+    scope_by_node: dict[int, tuple[int, ...]] = {}
+
+    def record_scopes(node: ast.AST, scopes: tuple[int, ...] = ()) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+            scopes = (*scopes, id(node))
+        scope_by_node[id(node)] = scopes
+        for child in ast.iter_child_nodes(node):
+            record_scopes(child, scopes)
+
+    record_scopes(tree)
+
     assignments = sorted(
         (node for node in ast.walk(tree) if isinstance(node, (ast.Assign, ast.AnnAssign))),
         key=lambda node: (node.lineno, node.col_offset),
     )
-    variable_states: dict[str, list[tuple[tuple[int, int], bool]]] = {}
+    variable_states: dict[tuple[tuple[int, ...], str], list[tuple[tuple[int, int], bool]]] = {}
     for assignment in assignments:
         value = assignment.value
         if value is None:
             continue
         targets = assignment.targets if isinstance(assignment, ast.Assign) else [assignment.target]
+        scope = scope_by_node.get(id(assignment), ())
         for target in targets:
             if not isinstance(target, ast.Name):
                 continue
             state = disables_strict(value)
             if isinstance(value, ast.Name):
-                prior = [flag for position, flag in variable_states.get(value.id, [])
+                prior = [flag for position, flag in variable_states.get((scope, value.id), [])
                          if position < (assignment.lineno, assignment.col_offset)]
                 state = prior[-1] if prior else False
-            variable_states.setdefault(target.id, []).append(
+            variable_states.setdefault((scope, target.id), []).append(
                 ((assignment.lineno, assignment.col_offset), state)
             )
 
-    def variable_is_unsafe(name: str, before: tuple[int, int]) -> bool:
-        prior = [flag for position, flag in variable_states.get(name, []) if position < before]
+    def variable_is_unsafe(name: str, before: tuple[int, int], scope: tuple[int, ...]) -> bool:
+        prior = [flag for position, flag in variable_states.get((scope, name), []) if position < before]
         return prior[-1] if prior else False
 
     findings = []
@@ -105,7 +117,10 @@ def _python_findings(source: str, relative: str) -> tuple[list[dict], str | None
         if name != "OneLogin_Saml2_Settings" or not node.args:
             continue
         arg = node.args[0]
-        disabled = variable_is_unsafe(arg.id, (node.lineno, node.col_offset)) if isinstance(arg, ast.Name) else disables_strict(arg)
+        disabled = (
+            variable_is_unsafe(arg.id, (node.lineno, node.col_offset), scope_by_node.get(id(node), ()))
+            if isinstance(arg, ast.Name) else disables_strict(arg)
+        )
         if disabled:
             findings.append(_finding(relative, node.lineno, "python-saml-strict-validation-disabled"))
     return findings, None
