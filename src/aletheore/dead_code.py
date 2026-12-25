@@ -1604,9 +1604,11 @@ def external_importers(repo_path: Path, modules: list[dict], package: str) -> li
     return [m["path"] for m in modules if _module_external_import_roots(repo_path, m["path"]) & wanted]
 
 
-def _package_import_names(package: str) -> set[str]:
+def _package_import_names(package: str, *, dotted: bool = False) -> set[str]:
     normalized = package.lower().replace("-", "_")
     names = {normalized}
+    if dotted and "." in normalized:
+        names.add(normalized.split(".", 1)[0])
     names.update(PACKAGE_IMPORT_ALIASES.get(package.lower(), set()))
     return names
 
@@ -1966,7 +1968,7 @@ def find_dead_code(
         for name, _version, ecosystem in declared:
             # Static import-name matching is intentionally conservative. Some packages expose
             # different import roots than their package names; known common aliases live above.
-            if imported_roots.isdisjoint(_package_import_names(name)):
+            if imported_roots.isdisjoint(_package_import_names(name, dotted=ecosystem == "PyPI")):
                 # Types packages are consumed by the compiler, and tools such as
                 # linters, bundlers and test runners are named in config, never imported.
                 if (
