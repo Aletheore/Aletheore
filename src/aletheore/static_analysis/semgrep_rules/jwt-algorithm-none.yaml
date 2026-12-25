@@ -34,5 +34,8 @@ rules:
         - "**/*.cxx"
         - "**/*.cs"
         - "**/*.swift"
-    pattern-regex: >-
-      (?i)(?:\\?["']alg\\?["']\s*:\s*\\?["']none\\?["']|\balg\s*:\s*["']none["'])
+    patterns:
+      - pattern-regex: >-
+          (?i)(?:\\?["']alg\\?["']\s*:\s*\\?["']none\\?["']|\balg\s*:\s*["']none["'])
+      - pattern-not-regex: >-
+          (?ms)(?:/\*.*?\*/|^[ \t]*(?://|#|\*|\*/)[^\r\n]*)
