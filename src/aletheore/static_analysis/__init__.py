@@ -843,6 +843,8 @@ def annotate_route_reachable_findings(
                             "swift-graph-cross-file-header-log-injection",
                             "rust-graph-cross-file-header-log-injection",
                         }
+                        else "request-input-to-sensitive-data-in-logs"
+                        if finding.get("rule_id") == "python-graph-sensitive-data-in-logs"
                         else "request-input-to-sql"
                     ),
                     "source": finding["flow_source"],

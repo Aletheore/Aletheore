@@ -60,6 +60,13 @@ _SQL_LITERAL = re.compile(
 _SQL_SINKS = {"execute", "executemany", "executescript", "query", "raw", "executesql", "exec_driver_sql"}
 _HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "options", "request"}
 _LOG_METHODS = {"debug", "info", "warning", "warn", "error", "exception", "critical", "log"}
+_SENSITIVE_VALUE_NAME = re.compile(
+    r"(?:password|passwd|secret|token|authorization|credential|cookie|session|api[_-]?key)", re.IGNORECASE,
+)
+_SENSITIVE_BODY_SOURCE = re.compile(
+    r"(?:request|req|ctx\.request)\.(?:body|json|data|payload)\b|(?:get_json|get_data)\s*\(",
+    re.IGNORECASE,
+)
 _CALLABLES = {"function_definition", "async_function_definition"}
 _ROUTE_PARAMETER = re.compile(
     r"\{(?:[A-Za-z_]\w*:)?([A-Za-z_]\w*)\}"
@@ -186,6 +193,52 @@ def _functions(repo_path: Path) -> tuple[dict[tuple[str, str], list[_Function]],
 
 def _is_request_source(node: Node, source: bytes) -> bool:
     return request_source_text("python", _text(source, node))
+
+
+def _python_sensitive_request_source(node: Node, source: bytes) -> bool:
+    text = _text(source, node)
+    return _is_request_source(node, source) and bool(
+        _SENSITIVE_VALUE_NAME.search(text) or _SENSITIVE_BODY_SOURCE.search(text)
+    )
+
+
+def _python_sensitive_names_at(
+    function: _Function, seeds: set[str], before_byte: int | None = None, fx=None,
+) -> set[str]:
+    """Track only request fields or request bodies that visibly contain sensitive values."""
+    names = set(seeds)
+    for assignment in fx_steps(function, fx):
+        if before_byte is not None and assignment.start_byte >= before_byte:
+            break
+        if fx_event(assignment, names, fx):
+            continue
+        left = assignment.child_by_field_name("left")
+        right = assignment.child_by_field_name("right")
+        name = _taint_binding_name(left, function.source) if left is not None else None
+        if name is None or right is None:
+            continue
+        if fx_flows(fx, right, function.source, names, _python_sensitive_request_source, _contains_identifier):
+            names.add(name)
+        else:
+            names.discard(name)
+    return names
+
+
+def _python_sensitive_log_sink(function: _Function, call: Node, sensitive_names: set[str]) -> bool:
+    qualified = _text(function.source, call.child_by_field_name("function")).casefold()
+    method = qualified.rsplit(".", 1)[-1]
+    receiver = qualified.rsplit(".", 1)[0] if "." in qualified else ""
+    if method not in _LOG_METHODS or not re.search(r"(?:^|\.)(?:log|logger|logging)$", receiver):
+        return False
+    positional, keywords = _call_arguments(call, function.source)
+    values = positional[1:] if method == "log" else positional
+    if keywords.get("msg") is not None:
+        values = [*values, keywords["msg"]]
+    return any(
+        _python_sensitive_request_source(value, function.source)
+        or _contains_identifier(value, function.source, sensitive_names)
+        for value in values
+    )
 
 
 def _taint_binding_name(node: Node, source: bytes) -> str | None:
@@ -1802,6 +1855,10 @@ def _python_models() -> dict[str, ClassModel]:
             "structured", _structured_json_names_at, _py_structured_source, _contains_identifier_base,
             lambda node, source: False,
         ),
+        "sensitive": ClassModel(
+            "sensitive", _python_sensitive_names_at, _python_sensitive_request_source,
+            _contains_identifier_base, lambda _node, _source: False,
+        ),
     }
 
 
@@ -1848,6 +1905,11 @@ def find_python_graph_sql_candidates(
             node for node in _walk_scope(root_body)
             if node.type in {"call", "attribute", "subscript"} and _is_request_source(node, root.source)
         ] if root_body is not None else []
+        sensitive_sources = [
+            node for node in _walk_scope(root_body)
+            if node.type in {"call", "attribute", "subscript"}
+            and _python_sensitive_request_source(node, root.source)
+        ] if root_body is not None else []
         returned_sources = flow.returned_sources(root)
         if not root_sources and not route_parameters and not returned_sources:
             continue
@@ -1862,12 +1924,18 @@ def find_python_graph_sql_candidates(
         root_origin_names = _python_origin_names_at(
             root, set(), None, flow.effects(root, origin_model),
         )
-        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
-            (root, frozenset(route_parameters), frozenset(route_parameters), frozenset(), frozenset(route_parameters), frozenset(root_origin_names), flow.returned_source_hops(root, flow_source_file))
+        sensitive_parameters = {
+            name for name in route_parameters if _SENSITIVE_VALUE_NAME.search(name)
+        }
+        sensitive_source_line = min(
+            [node.start_point[0] + 1 for node in sensitive_sources], default=root.line,
+        )
+        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
+            (root, frozenset(route_parameters), frozenset(route_parameters), frozenset(), frozenset(route_parameters), frozenset(root_origin_names), frozenset(sensitive_parameters), flow.returned_source_hops(root, flow_source_file))
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
-            current, current_names_frozen, html_names_frozen, structured_names_frozen, path_names_frozen, origin_names_frozen, path = pending.pop()
-            state = (current.key, current_names_frozen, html_names_frozen, structured_names_frozen, path_names_frozen, origin_names_frozen, root.path, source_line)
+            current, current_names_frozen, html_names_frozen, structured_names_frozen, path_names_frozen, origin_names_frozen, sensitive_names_frozen, path = pending.pop()
+            state = (current.key, current_names_frozen, html_names_frozen, structured_names_frozen, path_names_frozen, origin_names_frozen, sensitive_names_frozen, root.path, source_line)
             if state in states_seen:
                 continue
             states_seen.add(state)
@@ -1876,6 +1944,7 @@ def find_python_graph_sql_candidates(
             if cross_file or current.key == root.key or bool(path):
                 for sink in [*_call_nodes(current), *(item for item in current.assignments if item.type == "assignment")]:
                     sink_names = _tainted_names_at(current, set(current_names_frozen), sink.start_byte, fx["general"])
+                    sensitive_log_flow = False
                     if sink.type == "assignment":
                         html_names = set()
                         sql_flow = ssrf_flow = command_flow = xpath_flow = False
@@ -1901,6 +1970,10 @@ def find_python_graph_sql_candidates(
                             template_flow = _template_sink(current, sink, sink_names)
                             xxe_flow = _xxe_sink(current, sink, sink_names)
                             redos_flow = _redos_sink(current, sink, sink_names)
+                        sensitive_names = _python_sensitive_names_at(
+                            current, set(sensitive_names_frozen), sink.start_byte, fx["sensitive"],
+                        )
+                        sensitive_log_flow = _python_sensitive_log_sink(current, sink, sensitive_names)
                         path_names = _path_tainted_names_at(current, set(path_names_frozen), sink.start_byte, fx["path"])
                         with use_fx(fx["path"]):
                             path_flow = _path_traversal_sink(current, sink, path_names) and not _python_path_is_guarded(
@@ -1922,14 +1995,15 @@ def find_python_graph_sql_candidates(
                         sql_flow = ssrf_flow = xss_flow = xpath_flow = False
                         template_flow = xxe_flow = redos_flow = ldap_flow = nosql_flow = False
                         header_log_flow = None
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not xpath_flow and not redirect_flow and not template_flow and not xxe_flow and not redos_flow and not ldap_flow and not nosql_flow and not header_log_flow and not cors_flow:
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not xpath_flow and not redirect_flow and not template_flow and not xxe_flow and not redos_flow and not ldap_flow and not nosql_flow and not header_log_flow and not cors_flow and not sensitive_log_flow:
                         continue
                     sink_line = sink.start_point[0] + 1
                     cors_value = sink.child_by_field_name("right") if cors_flow else None
                     candidate_source_file = current.path if cors_flow else flow_source_file
                     candidate_source_line = cors_value.start_point[0] + 1 if cors_value is not None else source_line
                     rule_id = (
-                        "python-graph-cors-origin-reflection"
+                        "python-graph-sensitive-data-in-logs"
+                        if sensitive_log_flow else "python-graph-cors-origin-reflection"
                         if cors_flow else "python-graph-cross-file-ssrf"
                         if ssrf_flow else ("python-graph-cross-file-command-injection" if cross_file else "python-graph-route-command-injection")
                         if command_flow else ("python-graph-cross-file-path-traversal" if cross_file else "python-graph-route-path-traversal")
@@ -1979,6 +2053,8 @@ def find_python_graph_sql_candidates(
                             if nosql_flow else
                             "Request input may reach a Python response header through a resolved cross-file call path"
                             if header_log_flow == "header" else
+                            "Sensitive request data may reach a Python logger through Aletheore's resolved call graph"
+                            if sensitive_log_flow else
                             "Request input may reach a Python logger through a resolved cross-file call path"
                             if header_log_flow else
                             "Request input may reach dynamic SQL through a resolved cross-file call path"
@@ -1986,7 +2062,7 @@ def find_python_graph_sql_candidates(
                         "severity": "info",
                         "type": "vulnerability",
                         "category": "security",
-                        "cwe": ["CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-643" if xpath_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-611" if xxe_flow else "CWE-1333" if redos_flow else "CWE-90" if ldap_flow else "CWE-943" if nosql_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
+                        "cwe": ["CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-643" if xpath_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-611" if xxe_flow else "CWE-1333" if redos_flow else "CWE-90" if ldap_flow else "CWE-943" if nosql_flow else "CWE-532" if sensitive_log_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW",
                         "hint": True,
                         "evidence_type": "internal_graph_taint_candidate",
@@ -2021,11 +2097,16 @@ def find_python_graph_sql_candidates(
                             if nosql_flow else
                             "Request-derived Python input reaches a response header through Aletheore's resolved cross-file call graph; remove both CR and LF before writing the header."
                             if header_log_flow == "header" else
+                            "Sensitive request data reaches a Python logger through Aletheore's resolved call graph; omit it or redact it before logging."
+                            if sensitive_log_flow else
                             "Request-derived Python input reaches a logger through Aletheore's resolved cross-file call graph; remove CR and LF before logging and prefer structured fields."
                             if header_log_flow else
                             "Request-derived Python input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters."
                         ),
-                        "flow_source": {"file": candidate_source_file, "line": candidate_source_line},
+                        "flow_source": {
+                            "file": root.path if sensitive_log_flow else candidate_source_file,
+                            "line": sensitive_source_line if sensitive_log_flow else candidate_source_line,
+                        },
                         "flow_hops": [] if cors_flow else list(path),
                     })
                     findings[-1]["guard"] = guard
@@ -2053,9 +2134,15 @@ def find_python_graph_sql_candidates(
                 structured_transferred = flow.transfer(current, call, target, structured_names, models["structured"])
                 path_transferred = flow.transfer(current, call, target, path_names, models["path"])
                 origin_transferred = flow.transfer(current, call, target, origin_names, origin_model)
-                if transferred or html_transferred or structured_transferred or path_transferred or origin_transferred:
+                sensitive_names = _python_sensitive_names_at(
+                    current, set(sensitive_names_frozen), call.start_byte, fx["sensitive"],
+                )
+                sensitive_transferred = flow.transfer(
+                    current, call, target, sensitive_names, models["sensitive"],
+                )
+                if transferred or html_transferred or structured_transferred or path_transferred or origin_transferred or sensitive_transferred:
                     next_path = (*path, {"file": current.path, "line": edge.line, "callee": edge.callee})
-                    pending.append((target, frozenset(transferred), frozenset(html_transferred), frozenset(structured_transferred), frozenset(path_transferred), frozenset(origin_transferred), next_path))
+                    pending.append((target, frozenset(transferred), frozenset(html_transferred), frozenset(structured_transferred), frozenset(path_transferred), frozenset(origin_transferred), frozenset(sensitive_transferred), next_path))
         if len(states_seen) >= _MAX_FLOW_STATES:
             skips.append({"reason": f"Python graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
             break
