@@ -107,9 +107,9 @@ def _py_name(node: Node | None) -> str:
     if node is None:
         return "(expression)"
     if node.type == "identifier":
-        return node.text.decode()
+        return node.text.decode(errors="replace")
     if node.type == "attribute":
-        return _last(node.text.decode())
+        return _last(node.text.decode(errors="replace"))
     if node.type == "call":
         return _py_name(node.child_by_field_name("function"))
     return "(expression)"
@@ -119,13 +119,15 @@ def _python(root: Node, rel: str, classes: list, raises: list, handlers: list) -
     for node in _walk(root):
         if node.type == "class_definition":
             name = node.child_by_field_name("name")
+            if name is None:
+                continue
             bases_node = node.child_by_field_name("superclasses")
             bases = []
             if bases_node is not None:
                 for child in bases_node.named_children:
                     if child.type in ("identifier", "attribute"):
-                        bases.append(_last(child.text.decode()))
-            classes.append({"name": name.text.decode(), "file": rel, "line": node.start_point[0] + 1,
+                        bases.append(_last(child.text.decode(errors="replace")))
+            classes.append({"name": name.text.decode(errors="replace"), "file": rel, "line": node.start_point[0] + 1,
                             "bases": bases, "seeds": _PY_ERROR_SEEDS})
         elif node.type == "raise_statement":
             raised = next((c for c in node.named_children), None)
@@ -152,7 +154,7 @@ def _cpp_type_name(node: Node | None) -> str:
     if node is None:
         return "(unknown)"
     if node.type in ("identifier", "type_identifier", "qualified_identifier", "namespace_identifier"):
-        return node.text.decode()
+        return node.text.decode(errors="replace")
     if node.type == "call_expression":
         return _cpp_type_name(node.child_by_field_name("function"))
     if node.type == "new_expression":
@@ -174,8 +176,8 @@ def _cpp(root: Node, rel: str, classes: list, raises: list, handlers: list, text
                 if child.type == "base_class_clause":
                     for part in child.named_children:
                         if part.type in ("type_identifier", "qualified_identifier", "template_type"):
-                            bases.append(part.text.decode())
-            classes.append({"name": name.text.decode(), "file": rel, "line": node.start_point[0] + 1,
+                            bases.append(part.text.decode(errors="replace"))
+            classes.append({"name": name.text.decode(errors="replace"), "file": rel, "line": node.start_point[0] + 1,
                             "bases": bases, "seeds": _CPP_ERROR_SEEDS})
         elif node.type == "throw_statement":
             raised = next((c for c in node.named_children), None)
@@ -184,8 +186,8 @@ def _cpp(root: Node, rel: str, classes: list, raises: list, handlers: list, text
                            "function": _enclosing_function(node)})
         elif node.type == "call_expression":
             callee = node.child_by_field_name("function")
-            if (callee is not None and callee.type == "identifier" and "THROW" in callee.text.decode()
-                    and not _TEST_MACRO.search(callee.text.decode())):
+            callee_text = callee.text.decode(errors="replace") if callee is not None else ""
+            if callee is not None and callee.type == "identifier" and "THROW" in callee_text and not _TEST_MACRO.search(callee_text):
                 # A throw hidden behind a macro (FMT_THROW(format_error(...)), BOOST_THROW_EXCEPTION).
                 args = node.child_by_field_name("arguments")
                 first = args.named_children[0] if args is not None and args.named_children else None
