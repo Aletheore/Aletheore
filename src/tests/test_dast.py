@@ -1657,6 +1657,58 @@ def test_redirect_probe_does_not_flag_an_existing_oauth_redirect(monkeypatch):
     assert not any(item["rule_id"] == "external-open-redirect" for item in result["findings"])
 
 
+def test_body_redirect_probe_detects_reflected_external_location_without_following(monkeypatch):
+    import aletheore.dast as dast
+
+    class BodyRedirectOpener(_FakeOpener):
+        def open(self, request, timeout):
+            self.requests.append(request)
+            if request.get_method() == "OPTIONS":
+                return _Response()
+            payload = json.loads(request.data.decode())
+            target = payload.get("next", "")
+            if target.startswith("https://aletheore-redirect.invalid/"):
+                return _Response({"Location": target}, status=302)
+            return _Response()
+
+    opener = BodyRedirectOpener()
+    monkeypatch.setattr(dast, "_NO_REDIRECT_OPENER", opener)
+    result = run_dast(
+        [{"method": "POST", "path": "/login", "source": "openapi"}],
+        "http://example.test",
+        allow_write_methods=True,
+        request_bodies={"POST /login": {"body": {"next": "/home"}, "content_type": "application/json"}},
+    )
+
+    finding = next(item for item in result["findings"] if item["rule_id"] == "external-open-redirect")
+    assert finding["parameter"] == "next"
+    assert finding["cwe"] == ["CWE-601"]
+    assert "redirect-probe.invalid" not in json.dumps(result)
+    assert len(opener.requests) == 3
+    assert all(urlsplit(request.full_url).netloc == "example.test" for request in opener.requests)
+
+
+def test_body_redirect_probe_does_not_flag_fixed_external_oauth_location(monkeypatch):
+    import aletheore.dast as dast
+
+    class FixedOAuthOpener(_FakeOpener):
+        def open(self, request, timeout):
+            self.requests.append(request)
+            if request.get_method() == "OPTIONS":
+                return _Response()
+            return _Response({"Location": "https://identity.example.test/authorize"}, status=302)
+
+    monkeypatch.setattr(dast, "_NO_REDIRECT_OPENER", FixedOAuthOpener())
+    result = run_dast(
+        [{"method": "POST", "path": "/login", "source": "openapi"}],
+        "http://example.test",
+        allow_write_methods=True,
+        request_bodies={"POST /login": {"body": {"next": "/home"}, "content_type": "application/json"}},
+    )
+
+    assert not any(item["rule_id"] == "external-open-redirect" for item in result["findings"])
+
+
 @pytest.mark.parametrize("escape_input, expected", [(False, True), (True, False)])
 def test_html_probe_detects_parsed_markup_but_not_escaped_text(monkeypatch, escape_input, expected):
     import aletheore.dast as dast

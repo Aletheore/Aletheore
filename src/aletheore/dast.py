@@ -1291,6 +1291,39 @@ def _inspect_request_body(
         )
         field_label = _body_path_label(field_path)
         response_content_type = response_headers.get("Content-Type", "").lower()
+        if field_path and isinstance(field_path[-1], str) and field_path[-1].lower() in _REDIRECT_PARAMETER_NAMES:
+            redirect_probe = "https://aletheore-redirect.invalid/marker"
+            redirect_body = _replace_body_value(body, field_path, redirect_probe)
+            try:
+                redirect_encoded = _encode_probe_body(redirect_body, content_type)
+            except (TypeError, ValueError):
+                redirect_encoded = b""
+            if redirect_encoded and len(redirect_encoded) <= MAX_REQUEST_BODY_BYTES:
+                redirect_request = urllib.request.Request(request_url, data=redirect_encoded, headers=headers, method=method)
+                result["request_count"] += 1
+                try:
+                    redirect_status, redirect_headers, _redirect_body, _redirect_truncated = _open(
+                        redirect_request, timeout
+                    )
+                except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException, ValueError):
+                    pass
+                else:
+                    location = redirect_headers.get("Location", "").strip()
+                    if 300 <= redirect_status < 400 and location:
+                        destination = urllib.parse.urljoin(url, location)
+                        destination_origin = _origin(urllib.parse.urlsplit(destination))
+                        probe_origin = _origin(urllib.parse.urlsplit(redirect_probe))
+                        if destination_origin == probe_origin:
+                            result["findings"].append(
+                                _finding(
+                                    "external-open-redirect",
+                                    "minor",
+                                    f"Request body field {field_label!r} redirected to the supplied external origin; review redirect destination validation.",
+                                    endpoint,
+                                    "redirect response Location reflects the synthetic external probe origin",
+                                    parameter=field_label,
+                                )
+                            )
         if (
             ("text/html" in response_content_type or "application/xhtml+xml" in response_content_type)
             and _contains_html_probe(response_body, marker)

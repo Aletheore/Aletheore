@@ -7461,3 +7461,14 @@ remain unknown. Java and Kotlin positive/safe tests pass alongside all
 existing XML fixture checks (**4 tests**); Ruff and `git diff --check` pass.
 This covers explicit JAXP property values and local aliases only; it does not
 prove the runtime parser uses the configured factory.
+
+### Probe request-body open redirects (2026-12-25)
+
+Opt-in DAST body probes now send a synthetic external destination for primitive
+fields named as redirect parameters (`next`, `return_url`, and the existing
+redirect-name set). A CWE-601 finding requires a 3xx response whose `Location`
+resolves to that exact synthetic origin. A fixed external OAuth destination
+does not match and stays quiet. The check uses the existing maximum of three
+body fields and adds at most one bounded redirect request per matching field;
+the response is not followed and the probe value is not included in results.
+JSON positive and fixed-destination negative tests cover the behavior.
