@@ -2853,8 +2853,8 @@ def test_javascript_route_local_path_flow_keeps_renamed_basename_control_quiet(t
 
 def test_javascript_route_local_copy_keeps_basename_destination_quiet(tmp_path):
     repo = _js_repo(
-        tmp_path, ".js", "const fs = require('fs'); const path = require('path');\\n"
-        'function handler(req) { fs.copyFileSync("/srv/source", path.basename(req.query.name)); }\\n', "",
+        tmp_path, ".js", "const fs = require('fs'); const path = require('path');\n"
+        'function handler(req) { fs.copyFileSync("/srv/source", path.basename(req.query.name)); }\n', "",
     )
 
     findings, skipped = find_javascript_graph_sql_candidates(
