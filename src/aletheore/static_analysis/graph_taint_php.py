@@ -26,7 +26,7 @@ from aletheore.static_analysis.graph_taint import (
 )
 from aletheore.static_analysis.graph_guard_facts import attach_inferred, guard_annotation
 from aletheore.static_analysis.graph_taint_flow import (
-    Binding, ClassModel, Flow, LanguageAdapter, conditional_write_may_skip, fx_contains, fx_event, fx_steps,
+    Binding, ClassModel, Flow, LanguageAdapter, conditional_write_may_skip, fx_contains, fx_event, fx_flows, fx_steps,
     make_base_of, make_path_of, use_fx,
 )
 from aletheore.static_analysis.graph_taint_models import (
@@ -43,6 +43,14 @@ _PHP_SQL_SINKS = {
     "pg_query", "sqlite_query", "select",
 }
 _PHP_HTTP_SINKS = {"file_get_contents", "fopen", "readfile", "curl_init"}
+_PHP_SENSITIVE_VALUE = re.compile(
+    r"\b(?:authorization|password|passwd|secret|token|api[_-]?key|credential|cookie|session)\b",
+    re.IGNORECASE,
+)
+_PHP_SENSITIVE_BODY = re.compile(
+    r"\b(?:getContent|getBody|all)\s*\(|php://input",
+    re.IGNORECASE,
+)
 
 
 def _php_name(node, source: bytes) -> str:
@@ -137,6 +145,63 @@ def _php_functions(repo_path: Path):
 
 def _php_is_source(node, source: bytes) -> bool:
     return request_source_text("php", _text(source, node))
+
+
+def _php_sensitive_request_source(node, source: bytes) -> bool:
+    text = _text(source, node)
+    return _php_is_source(node, source) and bool(
+        _PHP_SENSITIVE_VALUE.search(text) or _PHP_SENSITIVE_BODY.search(text)
+    )
+
+
+def _php_sensitive_names_at(
+    function: _Function, seeds: set[str], before_byte: int | None = None, fx=None,
+) -> set[str]:
+    """Track visibly sensitive request fields and complete request bodies."""
+    names = set(seeds)
+    for assignment in fx_steps(function, fx):
+        if before_byte is not None and assignment.start_byte >= before_byte:
+            break
+        if fx_event(assignment, names, fx):
+            continue
+        left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
+        name = _taint_binding_name(left, function.source) if left is not None else None
+        if name is None or right is None:
+            continue
+        name = _text(function.source, left).lstrip("$")
+        if fx_flows(
+            fx, right, function.source, names,
+            _php_sensitive_request_source, _php_contains_base,
+        ):
+            names.add(name)
+        else:
+            names.discard(name)
+    return names
+
+
+def _php_sensitive_log_sink(function: _Function, call, names: set[str]) -> bool:
+    if call.type not in _PHP_CALLS:
+        return False
+    name = _php_call_name(call, function.source).casefold()
+    args = _php_arguments(call)
+    if not args:
+        return False
+    if name == "error_log":
+        values = args[:1]
+    elif call.type in {"member_call_expression", "nullsafe_member_call_expression"} and name in {
+        "debug", "info", "notice", "warning", "error", "critical", "alert", "emergency", "log",
+    }:
+        receiver = _text(function.source, call.child_by_field_name("object")).casefold()
+        if not re.search(r"(?:^|\$)(?:logger|logging|log)(?:$|->|\.)", receiver):
+            return False
+        values = args[1:2] if name == "log" and len(args) > 1 else args[:1]
+    else:
+        return False
+    return any(
+        _php_sensitive_request_source(value, function.source)
+        or _php_contains(value, function.source, names)
+        for value in values
+    )
 
 
 def _php_contains_base(node, source: bytes, names: set[str]) -> bool:
@@ -733,6 +798,10 @@ def _php_path_clean(node, source: bytes) -> bool:
 def _php_models() -> dict[str, ClassModel]:
     return {
         "general": ClassModel("general", _php_tainted_names_at, _php_is_source, _php_contains_base, lambda node, source: False),
+        "sensitive": ClassModel(
+            "sensitive", _php_sensitive_names_at, _php_sensitive_request_source,
+            _php_contains_base, lambda _node, _source: False,
+        ),
         "html": ClassModel("html", _php_html_tainted_names_at, _php_is_source, _php_contains_base, _php_is_html_sanitized),
         "path": ClassModel("path", _php_path_tainted_names_at, _php_is_source, _php_contains_base, _php_path_clean),
     }
@@ -770,6 +839,11 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
             if node.type in _PHP_CALLS | {"variable_name", "member_access_expression", "subscript_expression"}
             and (_php_is_source(node, root.source) or _php_is_origin_source(node, root.source))
         ] if body is not None else []
+        sensitive_sources = [
+            node for node in _walk(body)
+            if node.type in _PHP_CALLS | {"variable_name", "member_access_expression", "subscript_expression"}
+            and _php_sensitive_request_source(node, root.source)
+        ] if body is not None else []
         route_params = _route_parameter_names(root, route_endpoints)
         frameworks = {
             endpoint["framework"] for endpoint in route_endpoints.get(root.path, [])
@@ -794,6 +868,9 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
         if not sources and not seeds and not returned_sources:
             continue
         source_line = min((node.start_point[0] + 1 for node in sources), default=root.line)
+        sensitive_source_line = min(
+            (node.start_point[0] + 1 for node in sensitive_sources), default=root.line,
+        )
         flow_source_file = root.path
         if not sources and not seeds and returned_sources:
             flow_source_file = returned_sources[0].source_file or root.path
@@ -801,13 +878,13 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
         root_origin_names = _php_tainted_names_at(
             root, set(), None, flow.effects(root, origin_model), preserve_conditional=True,
         )
-        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
-            (root, frozenset(seeds), frozenset(seeds), frozenset(seeds), frozenset(root_origin_names), flow.returned_source_hops(root, flow_source_file))
+        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
+            (root, frozenset(seeds), frozenset(seeds), frozenset(seeds), frozenset(root_origin_names), frozenset(), flow.returned_source_hops(root, flow_source_file))
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
-            current, seed_names, html_seed_names, path_seed_names, origin_names, hops = pending.pop()
+            current, seed_names, html_seed_names, path_seed_names, origin_names, sensitive_seed_names, hops = pending.pop()
             fx = {name: flow.effects(current, model) for name, model in models.items()}
-            state = (current.key, seed_names, html_seed_names, path_seed_names, origin_names, root.path, source_line)
+            state = (current.key, seed_names, html_seed_names, path_seed_names, origin_names, sensitive_seed_names, root.path, source_line)
             if state in states_seen:
                 continue
             states_seen.add(state)
@@ -818,6 +895,9 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
                         current, sink, set(origin_names), fx["request_origin"],
                     )
                     tainted = _php_tainted_names_at(current, set(seed_names), sink.start_byte, fx["general"])
+                    sensitive_names = _php_sensitive_names_at(
+                        current, set(sensitive_seed_names), sink.start_byte, fx["sensitive"],
+                    )
                     html_tainted = _php_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"])
                     with use_fx(fx["general"]):
                         sql_flow = (cross_file or current.key == root.key) and _php_is_sql_sink(current, sink, tainted)
@@ -837,13 +917,19 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
                         xss_flow = cross_file and _php_is_xss_sink(current, sink, html_tainted)
                     xxe_flow = cross_file and _php_is_xxe_sink(current, sink, tainted)
                     header_log_flow = _php_header_log_sink(current, sink, tainted) if cross_file else None
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not xxe_flow and not header_log_flow and not cors_flow:
+                    with use_fx(fx["sensitive"]):
+                        sensitive_log_flow = _php_sensitive_log_sink(current, sink, sensitive_names)
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not xxe_flow and not header_log_flow and not cors_flow and not sensitive_log_flow:
                         continue
                     line = sink.start_point[0] + 1
                     cors_value = _php_arguments(sink)[0] if cors_flow else None
                     candidate_source_file = current.path if cors_flow else flow_source_file
                     candidate_source_line = cors_value.start_point[0] + 1 if cors_value is not None else source_line
+                    if sensitive_log_flow:
+                        candidate_source_file = root.path
+                        candidate_source_line = sensitive_source_line
                     rule_id = (
+                        "php-graph-sensitive-data-in-logs" if sensitive_log_flow else
                         "php-graph-cors-origin-reflection" if cors_flow else
                         "php-graph-cross-file-ssrf" if ssrf_flow else
                         ("php-graph-cross-file-command-injection" if cross_file else "php-graph-route-command-injection") if command_flow else
@@ -858,10 +944,16 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
                     if identity in seen:
                         continue
                     seen.add(identity)
-                    guard = guard_annotation("php", flow, root, hops, current, sink, set(tainted | html_tainted | path_tainted), rule_id)
+                    guard = guard_annotation(
+                        "php", flow, root, hops, current, sink,
+                        set(tainted | sensitive_names | html_tainted | path_tainted), rule_id,
+                    )
                     if cors_flow:
                         rule_name = "Request Origin may be reflected into Access-Control-Allow-Origin while credentials are enabled"
                         message = "Request-derived Origin is reflected into Access-Control-Allow-Origin while Access-Control-Allow-Credentials is enabled; validate Origin against an explicit allowlist and return only an approved origin."
+                    elif sensitive_log_flow:
+                        rule_name = "Sensitive request data may reach a PHP logger through Aletheore's resolved call graph"
+                        message = "Sensitive request data reaches a PHP logger through Aletheore's resolved call graph; redact credentials and avoid logging request bodies."
                     elif ssrf_flow:
                         rule_name = "Request input may reach an outbound URL through a resolved cross-file call path"
                         message = "Request-derived PHP input reaches an outbound URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
@@ -890,7 +982,7 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
                         "tool": "aletheore_graph", "rule_id": rule_id,
                         "rule_name": rule_name,
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-611" if xxe_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
+                        "cwe": ["CWE-532" if sensitive_log_flow else "CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-611" if xxe_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "column": sink.start_point[1] + 1,
@@ -907,17 +999,23 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
                 if call is None:
                     continue
                 tainted = _php_tainted_names_at(current, set(seed_names), call.start_byte, fx["general"])
+                sensitive_names = _php_sensitive_names_at(
+                    current, set(sensitive_seed_names), call.start_byte, fx["sensitive"],
+                )
                 html_tainted = _php_html_tainted_names_at(current, set(html_seed_names), call.start_byte, fx["html"])
                 path_tainted = _php_path_tainted_names_at(current, set(path_seed_names), call.start_byte, fx["path"])
                 origin_tainted = _php_tainted_names_at(
                     current, set(origin_names), call.start_byte, fx["request_origin"], preserve_conditional=True,
                 )
                 transferred = flow.transfer(current, call, target, tainted, models["general"])
+                sensitive_transferred = flow.transfer(
+                    current, call, target, sensitive_names, models["sensitive"],
+                )
                 html_transferred = flow.transfer(current, call, target, html_tainted, models["html"])
                 path_transferred = flow.transfer(current, call, target, path_tainted, models["path"])
                 origin_transferred = flow.transfer(current, call, target, origin_tainted, origin_model)
-                if transferred or html_transferred or path_transferred or origin_transferred:
-                    pending.append((target, frozenset(transferred), frozenset(html_transferred), frozenset(path_transferred), frozenset(origin_transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
+                if transferred or html_transferred or path_transferred or origin_transferred or sensitive_transferred:
+                    pending.append((target, frozenset(transferred), frozenset(html_transferred), frozenset(path_transferred), frozenset(origin_transferred), frozenset(sensitive_transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
         if len(states_seen) >= _MAX_FLOW_STATES:
             skipped.append({"reason": f"PHP graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
             break

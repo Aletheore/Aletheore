@@ -850,6 +850,7 @@ def annotate_route_reachable_findings(
                             "go-graph-sensitive-data-in-logs",
                             "java-graph-sensitive-data-in-logs",
                             "csharp-graph-sensitive-data-in-logs",
+                            "php-graph-sensitive-data-in-logs",
                         }
                         else "request-input-to-sql"
                     ),
