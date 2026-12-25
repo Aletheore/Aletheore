@@ -977,10 +977,30 @@ def _java_html_tainted_names_at(
     fx=None,
 ) -> set[str]:
     tainted = set(seeds)
-    for declaration in fx_steps(function, fx):
-        if before_byte is not None and declaration.start_byte >= before_byte:
+    collection_results: dict[int, tuple[str, bool]] = {}
+    _java_tainted_names_at(function, seeds, before_byte, fx, collection_results)
+    assignments_by_start = {assignment.start_byte: assignment for assignment in function.assignments}
+    for step in fx_steps(function, fx):
+        if before_byte is not None and step.start_byte >= before_byte:
             break
-        if fx_event(declaration, tainted, fx):
+        if fx_event(step, tainted, fx):
+            declaration = assignments_by_start.get(step.start_byte)
+            if declaration is not None:
+                declarators = [declaration] if declaration.type == "assignment_expression" else [
+                    item for item in _walk(declaration) if item.type == "variable_declarator"
+                ]
+                for assignment in declarators:
+                    collection_result = collection_results.get(assignment.start_byte)
+                    if collection_result is None:
+                        continue
+                    name, value_is_tainted = collection_result
+                    if value_is_tainted:
+                        tainted.add(name)
+                    else:
+                        tainted.discard(name)
+            continue
+        declaration = assignments_by_start.get(step.start_byte)
+        if declaration is None:
             continue
         declarators = [declaration] if declaration.type == "assignment_expression" else [
             item for item in _walk(declaration) if item.type == "variable_declarator"
@@ -992,6 +1012,13 @@ def _java_html_tainted_names_at(
             if name is None or right is None:
                 continue
             name = _text(function.source, left)
+            collection_result = collection_results.get(assignment.start_byte)
+            if collection_result is not None and collection_result[0] == name:
+                if collection_result[1]:
+                    tainted.add(name)
+                else:
+                    tainted.discard(name)
+                continue
             if _java_compound(assignment, function.source):
                 if _java_flows(fx, right, function.source, tainted):
                     tainted.add(name)
@@ -1057,13 +1084,20 @@ def _java_path_tainted_names_at(function: _Function, seeds: set[str], before_byt
         if step.start_byte >= before_byte:
             break
         if fx_event(step, tainted, fx):
-            collection_result = collection_results.get(step.start_byte)
-            if collection_result is not None:
-                name, value_is_tainted = collection_result
-                if value_is_tainted:
-                    tainted.add(name)
-                else:
-                    tainted.discard(name)
+            declaration = assignments_by_start.get(step.start_byte)
+            if declaration is not None:
+                declarators = [declaration] if declaration.type == "assignment_expression" else [
+                    item for item in _walk(declaration) if item.type == "variable_declarator"
+                ]
+                for assignment in declarators:
+                    collection_result = collection_results.get(assignment.start_byte)
+                    if collection_result is None:
+                        continue
+                    name, value_is_tainted = collection_result
+                    if value_is_tainted:
+                        tainted.add(name)
+                    else:
+                        tainted.discard(name)
             continue
         declaration = assignments_by_start.get(step.start_byte)
         if declaration is None:
