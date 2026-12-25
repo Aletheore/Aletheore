@@ -626,6 +626,7 @@
     "readv",
     "recvmsg",
     "iovec",
-    "msghdr"
+    "msghdr",
+    "JAXP"
   ]
 }
