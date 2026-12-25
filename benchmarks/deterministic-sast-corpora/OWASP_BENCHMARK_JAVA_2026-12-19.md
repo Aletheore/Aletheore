@@ -824,4 +824,4 @@ python benchmarks/deterministic-sast-corpora/score_owasp_semgrep_json.py \\
   --rules-dir src/aletheore/static_analysis/semgrep_rules
 ```
 
-Scan JSON SHA-256: `7be507740e4150b9ce9389a8acf6dd04f1e73693386a496be2774cd698232068`. Score JSON SHA-256: `d66b2a0b9f44b20d8998efc0e181402414aae0c9748950b903d003d6e6e6e483`. Combined old/new scan SHA-256: `dd575c80419e9ccf5c329469f1ee64dac9f19d179cf1b17030055250c2c22052`; combined score SHA-256: `c172898e0ea4759e85e8675d4ea93fa7010457deea2017b39e65da17fbd0cd03`. All three Semgrep runs completed with zero errors, skipped rules, or fixpoint timeouts.
+Scan JSON SHA-256: `da71706dc7c987b71986007cf5a98e105c5f51856d66a344c53aa1c43698cb56`. Score JSON SHA-256: `d66b2a0b9f44b20d8998efc0e181402414aae0c9748950b903d003d6e6e6e483`. Combined old/new scan SHA-256: `c0bb490889d457782b3027dfdcea261945288fdd07fb9050f58c3a14af3779eb`; combined score SHA-256: `c172898e0ea4759e85e8675d4ea93fa7010457deea2017b39e65da17fbd0cd03`. All three Semgrep runs completed with zero errors, skipped rules, or fixpoint timeouts.
