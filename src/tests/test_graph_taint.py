@@ -1,5 +1,5 @@
-Warning: truncated output (original token count: 162027)
-Total output lines: 15326
+Warning: truncated output (original token count: 162366)
+Total output lines: 15362
 
 from dataclasses import replace
 from pathlib import Path
@@ -2476,7 +2476,7 @@ def test_javascript_graph_taint_keeps_esm_path_sanitizer_controls_quiet(tmp_path
         + f'function runQuery(file) {{ const safe = {basename_call}(file); return fs.readFileSync(safe); }}\n',
     )
 
-    findings, skipped = find_javascript_gra…112027 tokens truncated…"
+    findings, skipped = find_javascript_gra…112366 tokens truncated…"
     assert finding["cwe"] == ["CWE-78"]
     assert finding["path"] == "helper.c"
 

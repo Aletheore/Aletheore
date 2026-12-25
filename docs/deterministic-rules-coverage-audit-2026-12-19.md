@@ -1,5 +1,5 @@
-Warning: truncated output (original token count: 127975)
-Total output lines: 7891
+Warning: truncated output (original token count: 128092)
+Total output lines: 7900
 
 # Deterministic scanner coverage audit — 2026-12-19
 
@@ -1313,15 +1313,7 @@ claim arbitrary variable, helper, or cross-file dataflow.
 
 The complete deterministic Semgrep fixture/catalog suite passed **13 tests**
 on Semgrep 1.177.0, including expected finding-line checks and safe controls.
-The work was pushed in commits `f…77975 tokens truncated…o-ssrf`; ambiguous implementation controls
-stay quiet. The cross-language graph-taint file passed **852 tests**, including
-these interface controls and Ruff.
-
-The Java graph also tracks a staged JDK `HttpRequest.Builder` when it is
-initialized with the recognized `HttpRequest.newBuilder()` factory, carries a
-request-derived value through `builder.uri(...)`, and is later passed to
-`HttpClient.send`. Both staged `var` and explicit builder declarations and
-single-expression fluent builder chains are covered.
+The work was pushed in commits `f…78092 tokens truncated…pression fluent builder chains are covered.
 The builder's `.uri(...)` setter is not reported as the network sink; the
 finding is attached to the later `send`. Literal fixed URLs, resetting the
 builder to a fresh factory, and replacing a tainted URI with a fixed URI stay
@@ -2977,3 +2969,12 @@ CLI dataflow findings; a `path.basename` rename destination remains quiet.
 The dedicated route tests passed (**5 tests**); graph and orchestrator suites
 passed (**1,232 tests**). Other filesystem libraries and cross-function path
 sanitizers remain outside this sink model.
+
+### Check both paths in Go rename and link operations (2026-12-25)
+
+The Go native route graph now checks both arguments to `os.Rename` and
+`os.Link`. This catches request-controlled destinations when the source path
+is fixed, while a `filepath.Base` destination remains quiet. The focused
+regressions passed (**3 tests**); graph and orchestrator suites passed
+(**1,235 tests**). Other multi-path APIs and symlink race behavior remain
+outside this static path model.

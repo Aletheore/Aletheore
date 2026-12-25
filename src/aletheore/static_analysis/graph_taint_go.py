@@ -404,15 +404,18 @@ def _go_is_path_sink(function: _Function, call, tainted: set[str]) -> bool:
         "os.Open", "os.OpenFile", "os.ReadFile", "ioutil.ReadFile", "ioutil.WriteFile",
         "os.Create", "os.Mkdir", "os.MkdirAll", "os.Remove", "os.RemoveAll",
         "os.Stat", "os.Lstat", "os.Chmod", "os.Chown",
+        "os.Rename", "os.Link",
     }:
         return False
     args = _go_arguments(call)
     if not args:
         return False
-    path = args[0]
-    if path.type == "call_expression" and _go_is_path_sanitizer(path, function.source):
-        return False
-    return _go_is_source(path, function.source) or _contains_identifier(path, function.source, tainted)
+    paths = args[:2] if qualified in {"os.Rename", "os.Link"} else args[:1]
+    return any(
+        not (path.type == "call_expression" and _go_is_path_sanitizer(path, function.source))
+        and (_go_is_source(path, function.source) or _contains_identifier(path, function.source, tainted))
+        for path in paths
+    )
 
 
 def _go_call_name(call, source: bytes) -> str:
