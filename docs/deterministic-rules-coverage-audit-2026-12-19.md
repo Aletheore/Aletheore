@@ -8408,3 +8408,42 @@ Validation: Java constant-branch, XPath graph, and deterministic Semgrep
 fixture/catalog tests passed (**70 tests**); the focused Java graph suite
 passed (**161 tests**); the final dedicated XPath graph/CLI suite passed
 (**5 tests**). Ruff, `py_compile`, and `git diff --check` passed.
+
+
+### Java SQL, path-traversal, and XPath graph replay (2026-12-26)
+
+The native Java graph replay mapped 807 servlet `doPost` handlers for OWASP
+Benchmark CWE-89, CWE-22, and CWE-643 and followed their resolved route/call
+flows over 7,837 call edges. It produced 420 native candidates and reported
+zero skips. Results by class were:
+
+| CWE | TP | FP | FN | TN |
+| --- | ---: | ---: | ---: | ---: |
+| SQL injection (89) | 272 | 0 | 0 | 232 |
+| Path traversal (22) | 133 | 0 | 0 | 135 |
+| XPath injection (643) | 15 | 0 | 0 | 20 |
+
+The Java safe-flow proof now recognizes request header-name enumeration and
+propagates taint into enhanced-for bindings. It also proves a unique same-file
+helper safe when its returned value is independent of the request argument.
+These checks removed three remaining path-traversal hint alerts while live
+header-name and enhanced-for inputs remain findings. Across the full 10-CWE
+slice, the 514-rule Semgrep replay plus native Java candidates for these three
+classes scored **1,182 TP / 39 FP / 150 FN / 1,243 TN** (96.8% precision,
+88.7% recall, 97.0% specificity, 92.6% F1). The proof filter removed 29
+proven-dead Java Semgrep results from this replay.
+
+This result covers the specified Java benchmark classes; it is not a claim
+about other languages or a held-out real-repository precision gate. Artifacts
+are saved outside the repository under `/private/tmp`:
+
+- Native graph JSON SHA-256:
+  `74f862f5bcbccc14d25b5b70caab6bd18312855cfeb218c971b17044ac8b9845`.
+- Combined findings JSON SHA-256:
+  `9a8a8ac44d7e89f4813b060c882cf87ed7fa2f0cc84ba6e6c4a542bd3ee2acae`.
+- Score JSON SHA-256:
+  `e63ec5961ddf713f0cda1e489db3fc3ec4b1f8296e1b407bcf060c70d71ad31f`.
+
+Validation: Java branch/constant-flow, XPath graph/CLI, and deterministic
+Semgrep tests passed (**75 tests**); the focused Java graph suite passed
+(**161 tests**). Ruff, `py_compile`, and `git diff --check` passed.
