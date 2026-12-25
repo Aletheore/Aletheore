@@ -197,7 +197,7 @@ QUERY_KIND_GROUPS: dict[str, list[str]] = {
     ],
     "Security": ["secrets", "vulnerabilities", "licenses", "static-analysis"],
     "Runtime": ["endpoints", "http-clients", "observed", "database", "infrastructure", "environment-variables", "error-handling"],
-    "History": ["branch", "ownership", "hotspots", "changes"],
+    "History": ["branch", "ownership", "hotspots", "changes", "decisions"],
     "Evidence": [
         "coverage",
         "evidence-for-symbol",
@@ -1362,6 +1362,19 @@ def _query(
         except Exception:  # noqa: BLE001 - no scan yet: compute on demand
             stored = None
         _print_query_result(find_calls(repo, target, symbol, stored))
+        return 0
+    if kind == "decisions":
+        if target is None:
+            print("error: query type 'decisions' requires a repo-relative file path (aletheore query decisions src/app.py)", file=sys.stderr)
+            return 1
+        from aletheore.decisions import find_decisions
+
+        try:
+            result = find_decisions(repo, target)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        _print_query_result(result)
         return 0
     evidence = _load_evidence_or_exit(repo)
 

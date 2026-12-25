@@ -28,6 +28,7 @@ _PAGING = {
 _TARGET_FILE = {"target": _FILE_PATH}
 
 ARGUMENT_DESCRIPTIONS: dict[str, dict[str, str]] = {
+    "aletheore_decisions": {"target": "A file path relative to the repository root."},
     "aletheore_ask": {
         "question": (
             "The question in plain words, e.g. 'which modules under src/api does nothing import' or "
