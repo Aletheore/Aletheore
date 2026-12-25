@@ -360,7 +360,11 @@ def _is_tainted_expression(node: Node, tainted_names: set[str], source: bytes, c
 
 
 def _sink_variables(
-    method: Node, source: bytes, line: int, sink_method_names: set[str] | None = None,
+    method: Node,
+    source: bytes,
+    line: int,
+    sink_method_names: set[str] | None = None,
+    xss_output_only: bool = False,
 ) -> set[str]:
     variables: set[str] = set()
     default_sink_names = {
@@ -383,7 +387,14 @@ def _sink_variables(
             if name in default_sink_names or name in (sink_method_names or set()):
                 arguments = node.child_by_field_name("arguments")
                 if arguments is not None:
-                    variables.update(_expression_identifiers(arguments))
+                    args = _children(arguments)
+                    if xss_output_only and name in {"write", "print", "println", "append"}:
+                        args = args[:1]
+                    elif xss_output_only and name in {"printf", "format"}:
+                        format_index = 1 if args and "Locale" in _text(source, args[0]) else 0
+                        args = args[format_index:]
+                    for argument in args:
+                        variables.update(_expression_identifiers(argument))
                 # File metadata and mutation methods consume the path stored
                 # on their receiver (for example, `file.exists()`). Include
                 # that receiver in the dependency walk so constant-returning
@@ -1097,6 +1108,8 @@ def finding_uses_only_proven_dead_java_input(
     line: int,
     seeded_names: set[str] | None = None,
     sink_method_names: set[str] | None = None,
+    xss_output_only: bool = False,
+    xss_sink_line_proof: bool = False,
 ) -> bool:
     """Return true when a supported Java sink only receives proven-dead input."""
     try:
@@ -1117,12 +1130,61 @@ def finding_uses_only_proven_dead_java_input(
     )
     if method is None or root.has_error:
         return False
+    if xss_output_only and not xss_sink_line_proof:
+        sink_names = {"write", "print", "println", "append", "printf", "format"}
+        writer_names = {
+            _identifier(node.child_by_field_name("name"))
+            for node in _walk(method)
+            if node.type == "variable_declarator"
+            and (type_node := node.parent.child_by_field_name("type")) is not None
+            and _text(source, type_node).rsplit(".", 1)[-1] in {"Writer", "PrintWriter"}
+            and _identifier(node.child_by_field_name("name"))
+        }
+        sink_lines = sorted({
+            node.start_point.row + 1
+            for node in _walk(method)
+            if node.type == "method_invocation"
+            and _identifier(node.child_by_field_name("name")) in sink_names
+            and (
+                ".getWriter()" in _text(source, node.child_by_field_name("object"))
+                or _identifier(node.child_by_field_name("object")) in writer_names
+            )
+        })
+        if not any(sink_line == line for sink_line in sink_lines):
+            if not sink_lines:
+                return False
+            return all(
+                finding_uses_only_proven_dead_java_input(
+                    path,
+                    sink_line,
+                    seeded_names=seeded_names,
+                    sink_method_names=sink_method_names,
+                    xss_output_only=True,
+                    xss_sink_line_proof=True,
+                )
+                for sink_line in sink_lines
+            )
     method_text = _text(source, method)
     cookie_source_present = "getCookies(" in method_text and "getValue(" in method_text
     dead = _dead_assignments(method, source, cookie_source_present, seeded_names)
 
-    sink_names = _sink_variables(method, source, line, sink_method_names)
+    sink_names = _sink_variables(method, source, line, sink_method_names, xss_output_only)
     if not sink_names:
+        if xss_output_only:
+            output_calls = [
+                node for node in _walk(method)
+                if node.type == "method_invocation"
+                and node.start_point.row + 1 <= line <= node.end_point.row + 1
+                and _identifier(node.child_by_field_name("name"))
+                in {"write", "print", "println", "append", "printf", "format"}
+            ]
+            if output_calls:
+                tainted_names = _source_variables(method, source, cookie_source_present, seeded_names)
+                return all(
+                    not _is_tainted_expression(argument, tainted_names, source, cookie_source_present)
+                    for call in output_calls
+                    for argument in _children(call.child_by_field_name("arguments"))
+                )
         return False
     before_sink: dict[str, list[tuple[int, Node]]] = {}
     for name, expression in _assignment_pairs(method):
@@ -1152,6 +1214,29 @@ def finding_uses_only_proven_dead_java_input(
             or _helper_returns_safe_literal_map_value(method, source, tainted_names, target_name=name)
         )
     }
+    safe_outputs = set(safe_collection_outputs)
+    if xss_output_only:
+        for name, assignments in before_sink.items():
+            if not assignments:
+                continue
+            _offset, expression = max(assignments, key=lambda item: item[0])
+            if any(
+                parent.type in {
+                    "if_statement", "switch_statement", "switch_expression", "try_statement",
+                    "for_statement", "enhanced_for_statement", "while_statement", "do_statement",
+                }
+                for parent in _ancestors(expression)
+                if parent is not method
+            ):
+                continue
+            if any(
+                call.type == "method_invocation"
+                and _identifier(call.child_by_field_name("name")) == "get"
+                for call in _walk(expression)
+            ):
+                continue
+            if not _is_tainted_expression(expression, tainted_names, source, cookie_source_present):
+                safe_outputs.add(name)
     # Preserve the proof through local aliases such as `Object[] args = {value,
     # "constant"}` or `String output = value.toString()`. Only propagate from
     # already-proven-safe locals; unknown expressions remain untouched.
@@ -1159,14 +1244,14 @@ def finding_uses_only_proven_dead_java_input(
     while changed:
         changed = False
         for name, assignments in before_sink.items():
-            if name in safe_collection_outputs:
+            if name in safe_outputs:
                 continue
             # Every assignment before the sink must be a safe alias: the last
             # one may sit in a branch that does not run.
-            if all(_is_safe_alias(expression, safe_collection_outputs) for _offset, expression in assignments):
-                safe_collection_outputs.add(name)
+            if all(_is_safe_alias(expression, safe_outputs) for _offset, expression in assignments):
+                safe_outputs.add(name)
                 changed = True
-    if safe_collection_outputs:
+    if safe_outputs:
         list_names = {
             name
             for node in _walk(method)
@@ -1206,6 +1291,8 @@ def finding_uses_only_proven_dead_java_input(
         }
 
         def depends_on_tainted_list_get(name: str, visited: set[str] | None = None) -> bool:
+            if name in safe_collection_outputs:
+                return False
             visited = set() if visited is None else visited
             if name in visited:
                 return False
@@ -1222,14 +1309,23 @@ def finding_uses_only_proven_dead_java_input(
                     return True
             return False
 
+        # An opaque call can appear locally untainted even though one of its
+        # arguments was derived through a tainted collection read. Keep that
+        # collection uncertainty out of the generic overwrite proof; exact
+        # locally proven safe collection outputs remain eligible.
+        safe_outputs = safe_collection_outputs | {
+            name for name in safe_outputs - safe_collection_outputs
+            if not depends_on_tainted_list_get(name)
+        }
         potentially_tainted_outputs = {
             name for name in sink_names
             if name in tainted_names or depends_on_tainted_list_get(name)
         }
+        proven_safe_sink_outputs = set(sink_names) & safe_outputs
         graph_tainted_sink_values = set(sink_names) & set(seeded_names or ())
         if (
-            potentially_tainted_outputs
-            and potentially_tainted_outputs <= safe_collection_outputs
+            proven_safe_sink_outputs
+            and potentially_tainted_outputs <= safe_outputs
             and not graph_tainted_sink_values
         ):
             return True
