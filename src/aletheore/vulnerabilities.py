@@ -9,6 +9,7 @@ import urllib.request
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from pathlib import Path
 from aletheore import safe_xml as ElementTree, safe_yaml
+from aletheore.safe_io import decode_requirements
 
 import yaml
 from tree_sitter import Node
@@ -214,7 +215,7 @@ def _parse_pip_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     requirements = repo_path / "requirements.txt"
     pins = []
     if requirements.exists():
-        for line in _read_manifest_text(requirements).splitlines():
+        for line in decode_requirements(_read_manifest_bytes(requirements)).splitlines():
             line = line.strip()
             # Real bug this closes: the old hand-rolled parser here required a
             # literal "==" to even consider a line, silently dropping every
