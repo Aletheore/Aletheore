@@ -8292,3 +8292,13 @@ INFO severity, and explicitly marked as a review hint. The separate
 `php-unserialize-user-input` taint rule remains the high-signal request-flow
 check. Added metadata regressions to prevent the syntax hint from being
 reported as a confirmed vulnerability.
+
+
+### Handle npm package-manager manifest read races (2026-12-26)
+
+The SCA parser now treats an `OSError` while reading `package.json` as
+unknown npm-version metadata and continues with its conservative legacy
+lockfile precedence. A regression simulates the file becoming unreadable after
+discovery while confirming an available shrinkwrap remains usable. The
+npm-lock focused suite passed (**6 tests**), Ruff passed, and `git diff --check`
+passed.
