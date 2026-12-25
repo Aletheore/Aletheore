@@ -988,16 +988,20 @@ Semgrep tests passed (**75 tests**); the focused Java graph suite passed
 (**161 tests**). Ruff, `py_compile`, and `git diff --check` passed.
 
 
-### CWE-78 Java command collection and array flow follow-up (2026-12-26)
+### CWE-78 Java command collection and array flow follow-up
 
-Aletheore's native Java graph resolves uniquely declared local command lists and string arrays passed to shell-backed `ProcessBuilder` constructors/setters or `Runtime.exec`. It recognizes literal shell executable/flag pairs, resolves explicit string aliases across compatible branches, and requires a request-derived argument to reach the command vector. For collection and builder-array flows, the actual command argument or builder call line feeds the existing constant-branch proof. Ambiguous mutations, array reassignments, helper escapes, and incompatible control-flow states remain unknown.
+### CWE-78 Java command vector and script environment flow (2026-12-26)
 
-On the pinned OWASP Benchmark Java 1.2 snapshot, all 251 labeled CWE-78 servlet `doPost` endpoints were mapped. The graph analyzed 7,837 call edges, emitted 55 candidates, and reported zero skips. The combined CWE-78 case-level score moved from **46 TP / 3 FP / 80 FN / 122 TN** to **101 TP / 3 FP / 25 FN / 122 TN** (97.1% precision, 80.2% recall, 97.6% specificity). Across the supported ten-CWE cohort, the result moved from **1,182 / 39 / 150 / 1,243** to **1,237 / 39 / 95 / 1,243** (TP / FP / FN / TN; 96.9% precision, 92.9% recall, 97.0% specificity, 94.9% F1). The added graph candidates did not increase safe-case alerts. The 25 remaining CWE-78 misses are environment-array cases; claiming them requires proving that an executed script interprets the supplied environment value. These planted-benchmark results are not held-out precision or promotion evidence.
+Aletheore's native Java graph follows request-derived values through local command lists and string arrays into shell-backed `ProcessBuilder` and `Runtime.exec` calls. It resolves explicit command-string aliases only across compatible branches and applies the Java constant-branch proof at the actual command or builder input. It also models a tainted `Runtime.exec` environment array only when the command array resolves through a unique local helper to a local classpath script and the script contains a direct shell `eval` or batch environment expansion used as a command. Script files are read with a 128 KiB bound from standard resource locations. Ambiguous helper resolution, script paths, mutations, or noninterpreting scripts stay quiet.
+
+On the pinned OWASP Benchmark Java 1.2 snapshot, all 251 labeled CWE-78 servlet `doPost` endpoints were mapped. Aletheore's graph analyzed 7,837 call edges, emitted 80 candidates, and reported zero skips. The combined CWE-78 score is **126 TP / 3 FP / 0 FN / 122 TN** (97.7% precision, 100% recall, 97.6% specificity). The ten-CWE cohort is **1,262 TP / 39 FP / 70 FN / 1,243 TN** (97.0% precision, 94.7% recall, 97.0% specificity, 95.9% F1). The three CWE-78 false positives are existing Semgrep findings; the native graph adds no safe-case alerts in this replay.
+
+A local Temurin JDK 25 check confirmed that a raw environment entry such as `hello` does not set `FOO`, while `FOO=printf safe-eval-proof` reaches a script's `eval "$FOO"` and prints the harmless marker. This validates the assignment mechanism on the local runtime; the benchmark application itself was not built or executed. The graph's static source-to-script proof is separately covered by positive and safe-control tests for shell and batch resources. These are planted-benchmark results, not held-out precision or promotion evidence.
 
 Artifacts are outside the repository under `/private/tmp`:
 
-- Native graph: `aletheore-owasp-cwe78-native-graph-list-followup.json`, SHA-256 `6b593051c234308d56e48b8fe5030e54025b52534c6de9ef39674278ce9901b9`.
-- Combined findings: `aletheore-owasp-514-java-command-sql-path-xpath-list-followup.json`, SHA-256 `c8a47257a6d7414556a4d15de94d5cdd41908fbaad15498210c6c234ae527de4`.
-- Combined score: `aletheore-owasp-514-java-command-sql-path-xpath-list-followup-score.json`, SHA-256 `516beb94981f5ccaa30841a6321f1830fb5f215bd180efb94c4ae91fbe629bda`.
+- Native graph: `aletheore-owasp-cwe78-native-graph-list-followup.json`, SHA-256 `10c53edcb31fe93394cead04384e94b3357b48c9bccebf336300d0fcefc88c85`.
+- Combined findings: `aletheore-owasp-514-java-command-sql-path-xpath-list-followup.json`, SHA-256 `65eeed20b67b069db50d066fdc21d3769524a5e908503ffb740d3899fa20a62a`.
+- Combined score: `aletheore-owasp-514-java-command-sql-path-xpath-list-followup-score.json`, SHA-256 `2485aa93e77c535de5d242b88e5dcd55c3535de7cf9abf89e2eb294c824bfedf`.
 
-Validation: Java graph-taint tests **170 passed**; Ruff and `git diff --check` passed.
+Validation: Java graph-taint tests **174 passed**; Ruff and `git diff --check` passed.
