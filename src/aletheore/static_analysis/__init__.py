@@ -729,7 +729,10 @@ def annotate_route_reachable_findings(
                             "java-graph-cross-file-template-injection",
                         }
                         else "external-input-to-xxe"
-                        if finding.get("rule_id") == "python-graph-cross-file-xxe"
+                        if finding.get("rule_id") in {
+                            "python-graph-cross-file-xxe",
+                            "ruby-graph-route-xxe",
+                        }
                         else "request-input-to-redos"
                         if finding.get("rule_id") in {
                             "python-graph-cross-file-redos",

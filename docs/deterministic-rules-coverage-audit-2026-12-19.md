@@ -7398,3 +7398,14 @@ maps to CLI dataflow as `request-input-to-template-injection`. The graph-taint,
 return-flow, and shared-model suites passed (**1,256 tests**), Ruff passed, and
 `git diff --check` passed. This remains LOW/INFO candidate coverage and does
 not model all template engines or sanitization and context semantics.
+
+### Add Ruby route-local XXE flow (2026-12-25)
+
+The Ruby native graph pass now checks request-derived XML passed to Nokogiri
+when the call explicitly enables `ParseOptions::NOENT`. This produces a
+CWE-611 candidate; default Nokogiri parsing and `NONET` alone stay quiet. The
+candidate maps to CLI dataflow as `external-input-to-xxe`. The graph-taint,
+return-flow, and shared-model suites passed (**1,260 tests**), Ruff passed,
+and `git diff --check` passed. This remains LOW/INFO candidate coverage and
+models only this explicit Nokogiri entity-substitution option, not every XML
+parser or option combination.

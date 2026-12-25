@@ -404,6 +404,25 @@ def _ruby_is_template_sink(function: _Function, call, tainted: set[str]) -> bool
     )
 
 
+def _ruby_is_xxe_sink(function: _Function, call, tainted: set[str]) -> bool:
+    method = _ruby_call_name(call, function.source).casefold()
+    receiver = _text(function.source, call.child_by_field_name("receiver")).casefold()
+    direct_nokogiri_parse = method == "xml" and receiver in {"nokogiri", "nokogiri::xml"}
+    document_parse = method == "parse" and "nokogiri::xml::document" in receiver
+    if not direct_nokogiri_parse and not document_parse:
+        return False
+    args = _ruby_arguments(call)
+    if not args or not (
+        _ruby_is_source(args[0], function.source)
+        or _contains_identifier(args[0], function.source, tainted)
+    ):
+        return False
+    # Nokogiri keeps entity substitution disabled by default. Require explicit
+    # NOENT in the parser options before treating the XML data as entity-enabled.
+    options = " ".join(_text(function.source, arg) for arg in args[1:])
+    return bool(re.search(r"\b(?:Nokogiri::XML::ParseOptions::)?NOENT\b", options, re.IGNORECASE))
+
+
 def _ruby_flows(fx, node, source: bytes, names: set[str]) -> bool:
     if fx is None:
         return _ruby_is_source(node, source) or _contains_identifier_base(node, source, names)
@@ -987,11 +1006,12 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         ssrf_flow = _ruby_is_ssrf_sink(current, sink, tainted)
                         redirect_flow = _ruby_is_open_redirect_sink(current, sink, tainted)
                         template_flow = _ruby_is_template_sink(current, sink, tainted)
+                        xxe_flow = _ruby_is_xxe_sink(current, sink, tainted)
                         xss_flow = _ruby_is_xss_sink(current, sink, _ruby_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"]))
                     path_tainted = _ruby_path_tainted_names_at(current, set(path_seed_names), sink.start_byte, fx["path"])
                     with use_fx(fx["path"]):
                         path_flow = _ruby_is_path_sink(current, sink, path_tainted)
-                    if not sql_flow and not command_flow and not ssrf_flow and not redirect_flow and not xss_flow and not path_flow and not template_flow:
+                    if not sql_flow and not command_flow and not ssrf_flow and not redirect_flow and not xss_flow and not path_flow and not template_flow and not xxe_flow:
                         continue
                     line = sink.start_point[0] + 1
                     for flow_kind, active in (
@@ -1000,6 +1020,7 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         ("xss", xss_flow),
                         ("path", path_flow),
                         ("template", template_flow),
+                        ("xxe", xxe_flow),
                     ):
                         if not active:
                             continue
@@ -1011,6 +1032,7 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                             "xss": "ruby-graph-route-reflected-xss",
                             "path": "ruby-graph-route-path-traversal",
                             "template": "ruby-graph-route-template-injection",
+                            "xxe": "ruby-graph-route-xxe",
                         }[flow_kind]
                         identity = (current.path, line, root.path, source_line, rule_id)
                         if identity in seen:
@@ -1026,12 +1048,14 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                                 if flow_kind == "redirect" else "Request input may reach unsafe HTML output in a route handler"
                                 if flow_kind == "xss" else "Request input may reach a filesystem path in a route handler"
                                 if flow_kind == "path" else "Request input may reach dynamic template compilation in a route handler"
+                                if flow_kind == "template" else "Request input may reach entity-enabled XML parsing in a route handler"
                             ),
                             "severity": "info", "type": "vulnerability", "category": "security",
                             "cwe": [
                                 "CWE-89" if flow_kind == "sql" else "CWE-78" if flow_kind == "command"
                                 else "CWE-918" if flow_kind == "ssrf" else "CWE-601" if flow_kind == "redirect"
-                                else "CWE-79" if flow_kind == "xss" else "CWE-22" if flow_kind == "path" else "CWE-1336"
+                                else "CWE-79" if flow_kind == "xss" else "CWE-22" if flow_kind == "path"
+                                else "CWE-1336" if flow_kind == "template" else "CWE-611"
                             ],
                             "confidence": "LOW", "hint": True,
                             "evidence_type": "internal_graph_taint_candidate", "request_input_flow": True,
@@ -1044,6 +1068,7 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                                 if flow_kind == "redirect" else "Request-derived Ruby input may reach raw or html_safe in this route handler; HTML-escape it before marking it safe."
                                 if flow_kind == "xss" else "Request-derived Ruby input may reach a filesystem operation in this route handler; resolve it and enforce containment beneath an approved base directory."
                                 if flow_kind == "path" else "Request-derived Ruby input may be compiled as a template in this route handler; keep template source static and pass untrusted values as context data."
+                                if flow_kind == "template" else "Request-derived XML reaches Nokogiri with entity substitution enabled; disable NOENT and reject external entity processing."
                             ),
                             "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
                         })
