@@ -28,7 +28,8 @@ from aletheore.static_analysis.graph_taint import (
 )
 from aletheore.static_analysis.graph_guard_facts import attach_inferred, guard_annotation
 from aletheore.static_analysis.graph_taint_flow import (
-    Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx, constructor_suffix, pick_constructor,
+    Binding, ClassModel, Flow, LanguageAdapter, conditional_write_may_skip, fx_contains, fx_event, fx_steps,
+    make_base_of, make_path_of, use_fx, constructor_suffix, pick_constructor,
 )
 from aletheore.static_analysis.graph_taint_models import (
     is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer, is_numeric_sanitizer,
@@ -303,7 +304,10 @@ def _csharp_compound(assignment, source: bytes) -> bool:
     return source[left.end_byte:right.start_byte].decode("utf-8", errors="replace").strip() != "="
 
 
-def _csharp_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None, fx=None) -> set[str]:
+def _csharp_tainted_names_at(
+    function: _Function, seeds: set[str], before_byte: int | None = None, fx=None,
+    preserve_conditional: bool = False,
+) -> set[str]:
     names = set(seeds)
     for item in fx_steps(function, fx):
         if before_byte is not None and item.start_byte >= before_byte:
@@ -326,10 +330,11 @@ def _csharp_tainted_names_at(function: _Function, seeds: set[str], before_byte: 
                     names.add(name)
                 continue
             if _csharp_is_sanitized(right, function.source):
-                names.discard(name)
+                if not (preserve_conditional and name in names and conditional_write_may_skip(assignment, function.node)):
+                    names.discard(name)
             elif _csharp_flows(fx, right, function.source, names):
                 names.add(name)
-            else:
+            elif not (preserve_conditional and name in names and conditional_write_may_skip(assignment, function.node)):
                 names.discard(name)
     return names
 
@@ -1078,7 +1083,7 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
             flow_source_file = returned_sources[0].source_file or root.path
             source_line = returned_sources[0].source_line or root.line
         root_origin_names = _csharp_tainted_names_at(
-            root, set(), None, flow.effects(root, origin_model),
+            root, set(), None, flow.effects(root, origin_model), preserve_conditional=True,
         )
         pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
             (root, frozenset(seeds), frozenset(seeds), frozenset(seeds), frozenset(root_origin_names), flow.returned_source_hops(root, flow_source_file))
@@ -1176,7 +1181,7 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                 html_tainted = _csharp_html_tainted_names_at(current, set(html_seed_names), call.start_byte, fx["html"])
                 path_tainted = _csharp_path_tainted_names_at(current, set(path_seed_names), call.start_byte, fx["path"])
                 origin_tainted = _csharp_tainted_names_at(
-                    current, set(origin_names), call.start_byte, fx["request_origin"],
+                    current, set(origin_names), call.start_byte, fx["request_origin"], preserve_conditional=True,
                 )
                 transferred = flow.transfer(current, call, target, tainted, models["general"])
                 html_transferred = flow.transfer(current, call, target, html_tainted, models["html"])

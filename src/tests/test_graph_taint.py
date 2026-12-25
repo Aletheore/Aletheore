@@ -5836,6 +5836,34 @@ def test_csharp_native_graph_detects_only_credentialed_cors_origin_reflection(
         assert cors[0]["flow_hops"] == []
 
 
+@pytest.mark.parametrize(
+    ("initial", "branch"),
+    [
+        ('Request.Headers["Origin"]', '        origin = "https://trusted.example";\n'),
+        ('"https://trusted.example"', '        origin = Request.Headers["Origin"];\n'),
+    ],
+)
+def test_csharp_cors_reflection_preserves_origin_alias_across_conditional_writes(tmp_path, initial, branch):
+    (tmp_path / "Controller.cs").write_text(
+        "class Controller {\n"
+        "  public void Handler(HttpRequest Request, HttpResponse Response) {\n"
+        f"    string origin = {initial};\n"
+        "    if (condition) {\n"
+        + branch
+        + "    }\n"
+        + '    Response.Headers.Append("Access-Control-Allow-Origin", origin);\n'
+        + '    Response.Headers.Append("Access-Control-Allow-Credentials", "true");\n'
+        + "  }\n}",
+        encoding="utf-8",
+    )
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/cors", "framework": "aspnet"}],
+    )
+    assert skipped == []
+    assert any(item["rule_id"] == "csharp-graph-cors-origin-reflection" for item in findings)
+
+
 def test_csharp_cors_reflection_is_mapped_to_cli_dataflow(tmp_path):
     (tmp_path / "Controller.cs").write_text(
         "class Controller {\n"
@@ -10316,6 +10344,35 @@ def test_kotlin_native_graph_detects_only_credentialed_cors_origin_reflection(
     if expected:
         assert cors[0]["cwe"] == ["CWE-942"]
         assert cors[0]["flow_hops"] == []
+
+
+@pytest.mark.parametrize(
+    ("initial", "branch"),
+    [
+        ('call.request.headers["Origin"]', '        origin = "https://trusted.example"\n'),
+        ('"https://trusted.example"', '        origin = call.request.headers["Origin"]\n'),
+    ],
+)
+def test_kotlin_cors_reflection_preserves_origin_alias_across_conditional_writes(tmp_path, initial, branch):
+    repo = _kotlin_repo(
+        tmp_path,
+        "class Controller {\n"
+        "  fun handler(call: ApplicationCall) {\n"
+        f"    var origin = {initial}\n"
+        "    if (condition) {\n"
+        + branch
+        + "    }\n"
+        + '    call.response.header("Access-Control-Allow-Origin", origin)\n'
+        + '    call.response.header("Access-Control-Allow-Credentials", "true")\n'
+        + "  }\n}",
+        "object Db {}\n",
+    )
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        repo, build_call_graph(repo, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/cors", "framework": "ktor"}],
+    )
+    assert skipped == []
+    assert any(item["rule_id"] == "kotlin-graph-cors-origin-reflection" for item in findings)
 
 
 def test_kotlin_cors_candidate_requires_credentials_on_same_response(tmp_path):
