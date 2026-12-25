@@ -40,7 +40,7 @@ _STORE_SIGNAL = {
     "ruby": re.compile(r"\bFile\.(?:open|write)\s*\(|FileUtils\.(?:mv|cp)\s*\(|\.write\s*\(", re.I),
     "php": re.compile(r"\b(?:move_uploaded_file|file_put_contents|fopen)\s*\(", re.I),
     "c": re.compile(r"\b(?:fopen|fwrite|open|write)\s*\(", re.I),
-    "cpp": re.compile(r"\b(?:ofstream|fopen|fwrite|open|write)\s*\(|\.write\s*\(", re.I),
+    "cpp": re.compile(r"\b(?:ofstream\s+[A-Za-z_]\w*|fopen|fwrite|open|write)\s*\(|\.write\s*\(", re.I),
     "csharp": re.compile(r"\b(?:CopyTo(?:Async)?|SaveAs|WriteAllBytes|Create)\s*\(", re.I),
     "swift": re.compile(r"FileManager\.default\.|FileHandle\b|\.write\s*\(", re.I),
 }
@@ -64,9 +64,20 @@ _VALIDATION_SIGNALS = {
         r"\b(?:file|upload|content)[\w]*_(?:size|length)\b))",
         re.I,
     ),
-    "filename": re.compile(r"secure_filename|basename|filepath\.Base|\.getFileName\b|Path\.GetFileName|(?:Paths|Path)\.get\([^()\n]{0,256}\)\.fileName\b|lastPathComponent|sanitize\w*name|safe_filename|filename.{0,24}(?:valid|safe|clean|sanitize)", re.I),
+    "filename": re.compile(
+        r"\bsecure_filename\s*\(|\bbasename\s*\(|\bfilepath\.Base\s*\(|"
+        r"\.getFileName\b|\bPath\.GetFileName\s*\(|"
+        r"\b(?:Paths|Path)\.get\([^()\n]{0,256}\)\.fileName\b|"
+        r"\blastPathComponent\b|\b(?:sanitize|safe)\w*name\s*\(",
+        re.I,
+    ),
 }
 _UPLOAD_ROUTE = re.compile(r"upload|file|attachment|import", re.I)
+_FILENAME_ASSIGNMENT = re.compile(
+    r"(?:(?:let|var|const|final|auto|val)\s+|[A-Za-z_$][\w.$<>?*]*\s+)?"
+    r"(?P<name>[A-Za-z_$][\w$]*)\s*(?::[^=]+)?\s*(?::=|=(?!=))\s*[^;\n]*$",
+    re.I,
+)
 
 
 def _without_comments(language: str, text: str) -> str:
@@ -144,6 +155,51 @@ def _store_call_end(text: str, start: int, match_end: int) -> int:
     return match_end
 
 
+def _filename_validation_reaches_storage(
+    language: str,
+    body: str,
+    storage_start: int,
+    storage_end: int,
+) -> bool:
+    """Require a recognized filename sanitizer to reach the storage call."""
+    sanitizer = _VALIDATION_SIGNALS["filename"]
+    storage_call = _without_comments(language, body[storage_start:storage_end])
+    if sanitizer.search(storage_call):
+        return True
+
+    prefix = _without_comments(language, body[:storage_start])
+    for match in sanitizer.finditer(prefix):
+        statement_start = max(
+            prefix.rfind("\n", 0, match.start()),
+            prefix.rfind(";", 0, match.start()),
+            prefix.rfind("{", 0, match.start()),
+            prefix.rfind("}", 0, match.start()),
+        ) + 1
+        statement_end = prefix.find("\n", match.end())
+        semicolon_end = prefix.find(";", match.end())
+        ends = [end for end in (statement_end, semicolon_end) if end >= 0]
+        if ends:
+            statement_end = min(ends)
+        else:
+            statement_end = len(prefix)
+        statement = prefix[statement_start:statement_end]
+        assignment = _FILENAME_ASSIGNMENT.search(statement)
+        if assignment is None:
+            continue
+        identifier = assignment.group("name")
+        between = _without_comments(language, body[statement_end:storage_start])
+        if re.search(
+            rf"(?<![\w$]){re.escape(identifier)}(?![\w$])"
+            r"\s*(?::[^=;\n]+)?\s*(?::=|=(?!=))",
+            between,
+        ):
+            continue
+        name = re.escape(identifier)
+        if re.search(rf"(?<![\w$]){name}(?![\w$])", storage_call):
+            return True
+    return False
+
+
 def check_upload_handling(repo_path: Path, endpoints: list[dict]) -> dict:
     """Flag mapped upload handlers for review when common validation is unclear.
 
@@ -202,15 +258,12 @@ def check_upload_handling(repo_path: Path, endpoints: list[dict]) -> dict:
         store_match = store_signal.search(body)
         assert store_match is not None  # checked above
         before_storage = _without_comments(language, declaration_context + body[:store_match.start()])
-        through_storage_call = _without_comments(
-            language,
-            declaration_context + body[:_store_call_end(body, store_match.start(), store_match.end())],
-        )
+        storage_end = _store_call_end(body, store_match.start(), store_match.end())
         missing = [
             name for name in ("type", "size")
             if not _VALIDATION_SIGNALS[name].search(before_storage)
         ]
-        if not _VALIDATION_SIGNALS["filename"].search(through_storage_call):
+        if not _filename_validation_reaches_storage(language, body, store_match.start(), storage_end):
             missing.append("filename")
         if not missing:
             continue
