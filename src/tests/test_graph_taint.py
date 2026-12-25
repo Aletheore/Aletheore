@@ -847,6 +847,68 @@ def test_python_graph_path_flow_does_not_rewrite_shadowed_import_alias(tmp_path)
     assert skipped == []
 
 
+@pytest.mark.parametrize(
+    ("imports", "unsafe_call", "safe_call", "cwe"),
+    [
+        (
+            "from requests import get as fetch\n",
+            "fetch(value)",
+            "fetch('https://service.example/health')",
+            "CWE-918",
+        ),
+        (
+            "import httpx as outbound\n",
+            "outbound.get(value)",
+            "outbound.get('https://service.example/health')",
+            "CWE-918",
+        ),
+        (
+            "from os import system as execute\n",
+            "execute(value)",
+            "execute('echo fixed')",
+            "CWE-78",
+        ),
+        (
+            "from subprocess import run as execute\n",
+            "execute(value, shell=True)",
+            "execute([value], shell=False)",
+            "CWE-78",
+        ),
+    ],
+)
+def test_python_graph_taint_resolves_import_aliases_for_ssrf_and_command_sinks(
+    tmp_path, imports, unsafe_call, safe_call, cwe,
+):
+    (tmp_path / "app.py").write_text(
+        "from client import dispatch\n"
+        "def handler(request):\n"
+        + '    value = request.args.get("value")\n'
+        + "    return dispatch(value)\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "client.py").write_text(
+        imports + "def dispatch(value):\n" + f"    return {unsafe_call}\n",
+        encoding="utf-8",
+    )
+    findings, skipped = find_python_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["python"]),
+        [{"file": "app.py", "handler": "handler", "path": "/run"}],
+    )
+    assert len([item for item in findings if item.get("cwe") == [cwe]]) == 1
+    assert skipped == []
+
+    (tmp_path / "client.py").write_text(
+        imports + "def dispatch(value):\n" + f"    return {safe_call}\n",
+        encoding="utf-8",
+    )
+    safe_findings, safe_skipped = find_python_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["python"]),
+        [{"file": "app.py", "handler": "handler", "path": "/run"}],
+    )
+    assert not [item for item in safe_findings if item.get("cwe") == [cwe]]
+    assert safe_skipped == []
+
+
 def test_python_graph_taint_keeps_relative_to_try_guard_alert_when_exception_is_ignored(tmp_path):
     repo = _repo(
         tmp_path,

@@ -8193,15 +8193,15 @@ request-controlled source or destination produces a CWE-22 candidate; a
 regressions passed (**6 tests**); graph and orchestrator suites passed
 (**1,269 tests**).
 
-### Resolve imported Python filesystem sink aliases (2026-12-25)
+### Resolve imported Python security sink aliases (2026-12-25)
 
 Python route path-taint now resolves module-level standard-library import
 aliases before classifying filesystem sinks. This covers direct imports such
 as `from os import remove as delete_path`, module aliases such as
-`import os as filesystem`, and aliased built-in `open`. Existing path
-containment checks apply to the canonical sink after alias resolution, so a
-guarded aliased `os.remove` remains quiet. Local parameter and assignment
-shadowing blocks alias rewriting to avoid treating a same-named project
-callable as an operating-system sink. The focused alias and path-sink
-selection passed (**12 tests**), and the complete graph-taint suite passed
-(**1,204 tests**). Ruff, `py_compile`, and `git diff --check` passed.
+`import os as filesystem`, and aliased built-in `open`. The same mapping now
+covers imported `requests`/`httpx` clients and `os.system`/`subprocess.run`
+command sinks. Existing path containment, fixed URL, and no-shell controls
+stay quiet. Local parameter and assignment shadowing blocks alias rewriting
+to avoid treating a same-named project callable as a security sink. Positive
+and safe alias cases are covered. The full graph-taint suite passed
+(**1,208 tests**); Ruff, `py_compile`, and `git diff --check` passed.

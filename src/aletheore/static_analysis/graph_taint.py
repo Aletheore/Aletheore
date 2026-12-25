@@ -337,8 +337,7 @@ def _python_qualified_call(node: Node, source: bytes, scope: _Function | None = 
 
 def _ssrf_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
     """Recognize common Python outbound HTTP calls with a tainted URL argument."""
-    function_node = call.child_by_field_name("function")
-    qualified = _text(function.source, function_node).casefold()
+    qualified = _python_qualified_call(call, function.source, function)
     name = qualified.rsplit(".", 1)[-1]
     if name == "urlopen":
         if not any(prefix in qualified for prefix in ("urllib", "urlopen")):
@@ -359,7 +358,7 @@ def _ssrf_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
 
 def _command_injection_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
     """Recognize request-tainted strings passed to Python shell execution APIs."""
-    qualified = _text(function.source, call.child_by_field_name("function")).casefold()
+    qualified = _python_qualified_call(call, function.source, function)
     positional, keywords = _call_arguments(call, function.source)
     if qualified in {"os.system", "os.popen", "popen"}:
         command = positional[0] if positional else keywords.get("cmd")
