@@ -1048,6 +1048,23 @@ def scan_repository(
                         "reason": f"scanner raised an unexpected error: {type(exc).__name__}: {exc}",
                     })
                 try:
+                    from aletheore.static_analysis.security_race_scanner import check_security_race_hints
+
+                    race_result = check_security_race_hints(repo_path, api_endpoints_data["endpoints"])
+                    static_analysis_data.setdefault("tools_run", []).append("security_race_hints")
+                    static_analysis_data.setdefault("tools_skipped", []).extend(
+                        {"tool": "security_race_hints", "reason": reason}
+                        for reason in race_result.get("tools_skipped", [])
+                    )
+                    static_analysis_data.setdefault("findings", []).extend(
+                        _add_content_fingerprints(race_result.get("findings", []), repo_path)
+                    )
+                except Exception as exc:  # noqa: BLE001 - route hints cannot abort a scan
+                    static_analysis_data.setdefault("tools_skipped", []).append({
+                        "tool": "security_race_hints",
+                        "reason": f"scanner raised an unexpected error: {type(exc).__name__}: {exc}",
+                    })
+                try:
                     upload_result = check_upload_handling(repo_path, api_endpoints_data["endpoints"])
                     static_analysis_data.setdefault("tools_run", []).append("upload_hints")
                     static_analysis_data.setdefault("tools_skipped", []).extend(

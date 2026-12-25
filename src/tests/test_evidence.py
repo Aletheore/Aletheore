@@ -1885,6 +1885,39 @@ def test_idor_hints_are_merged_from_mapped_routes(tmp_path, monkeypatch):
     ]
 
 
+def test_security_race_hints_are_merged_from_mapped_routes(tmp_path, monkeypatch):
+    from aletheore import evidence
+
+    repo = make_repo(tmp_path)
+    (repo / "main.py").write_text(
+        "def debit(account, amount):\n"
+        "    if account.balance >= amount:\n"
+        "        account.balance -= amount\n"
+    )
+    monkeypatch.setattr(evidence, "map_api_endpoints", lambda *args, **kwargs: {
+        "checked": True,
+        "endpoints": [{
+            "method": "POST", "path": "/accounts/{account_id}/debit",
+            "file": "main.py", "line": 1, "handler": "debit",
+        }],
+    })
+    monkeypatch.setattr(evidence, "run_static_analysis", lambda *args, **kwargs: {
+        "checked": True, "tools_run": [], "tools_skipped": [], "findings": [],
+    })
+
+    result = scan_repository(
+        repo, check_vulnerabilities=False, check_licenses=False,
+        check_static_analysis=True, analyze_architecture=False,
+        check_hotspots=False, map_schema=False,
+    )
+
+    static = result["security"]["static_analysis"]
+    assert "security_race_hints" in static["tools_run"]
+    assert [finding["rule_id"] for finding in static["findings"]] == [
+        "route-sensitive-state-check-then-update"
+    ]
+
+
 def test_upload_validation_hints_are_merged_from_mapped_routes(tmp_path, monkeypatch):
     from aletheore import evidence
 
