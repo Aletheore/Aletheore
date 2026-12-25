@@ -970,3 +970,111 @@ def test_xpath_filter_drops_constant_return_from_unique_same_file_helper(tmp_pat
 
     assert finding_uses_only_proven_dead_java_input(path, 13, sink_method_names={"evaluate", "compile"})
     assert _filter_proven_dead_java_findings([finding], tmp_path) == []
+
+
+def test_java_path_filter_proves_header_name_source_is_dead_in_constant_branch(tmp_path):
+    path = tmp_path / "HeaderNamePath.java"
+    path.write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "class HeaderNamePath {\n"
+        "  void run(HttpServletRequest request) throws Exception {\n"
+        "    java.util.Enumeration<String> names = request.getHeaderNames();\n"
+        '    String param = "";\n'
+        "    while (names.hasMoreElements()) {\n"
+        "      String name = names.nextElement();\n"
+        "      param = name;\n"
+        "    }\n"
+        "    int count = 106;\n"
+        '    String path = (7 * 18) + count > 200 ? "fixed.txt" : param;\n'
+        "    new java.io.FileOutputStream(path);\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    finding = {
+        "check_id": "local.path-traversal-java-hint",
+        "path": str(path),
+        "start": {"line": 12, "col": 5},
+    }
+
+    assert finding_uses_only_proven_dead_java_input(path, 12)
+    assert _filter_proven_dead_java_findings([finding], tmp_path) == []
+
+
+def test_java_path_filter_proves_same_file_helper_ignores_request_argument(tmp_path):
+    path = tmp_path / "ConstantHelperPath.java"
+    path.write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "class ConstantHelperPath {\n"
+        "  void run(HttpServletRequest request) throws Exception {\n"
+        '    String input = request.getParameter("path");\n'
+        "    String path = new Helper().fixed(input);\n"
+        "    new java.io.FileOutputStream(path);\n"
+        "  }\n"
+        "  class Helper {\n"
+        '    String fixed(String input) { String value = "fixed.txt"; return value; }\n'
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    finding = {
+        "check_id": "local.path-traversal-java-hint",
+        "path": str(path),
+        "start": {"line": 6, "col": 5},
+    }
+
+    assert finding_uses_only_proven_dead_java_input(path, 6)
+    assert _filter_proven_dead_java_findings([finding], tmp_path) == []
+
+
+def test_java_path_filter_keeps_header_name_selected_by_live_constant_branch(tmp_path):
+    path = tmp_path / "LiveHeaderNamePath.java"
+    path.write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "class LiveHeaderNamePath {\n"
+        "  void run(HttpServletRequest request) throws Exception {\n"
+        "    java.util.Enumeration<String> names = request.getHeaderNames();\n"
+        '    String param = "";\n'
+        "    while (names.hasMoreElements()) {\n"
+        "      String name = names.nextElement();\n"
+        "      param = name;\n"
+        "    }\n"
+        "    int count = 106;\n"
+        '    String path = (7 * 18) + count > 200 ? param : "fixed.txt";\n'
+        "    new java.io.FileOutputStream(path);\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    finding = {
+        "check_id": "local.path-traversal-java-hint",
+        "path": str(path),
+        "start": {"line": 12, "col": 5},
+    }
+
+    assert not finding_uses_only_proven_dead_java_input(path, 12)
+    assert _filter_proven_dead_java_findings([finding], tmp_path) == [finding]
+
+
+def test_java_path_filter_keeps_request_values_from_enhanced_for_binding(tmp_path):
+    path = tmp_path / "RequestValuesPath.java"
+    path.write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "class RequestValuesPath {\n"
+        "  void run(HttpServletRequest request) throws Exception {\n"
+        '    String[] values = request.getParameterValues("path");\n'
+        '    String path = "fixed.txt";\n'
+        "    for (String value : values) { path = value; }\n"
+        "    new java.io.FileOutputStream(path);\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    finding = {
+        "check_id": "local.path-traversal-java-hint",
+        "path": str(path),
+        "start": {"line": 7, "col": 5},
+    }
+
+    assert not finding_uses_only_proven_dead_java_input(path, 7)
+    assert _filter_proven_dead_java_findings([finding], tmp_path) == [finding]
