@@ -491,8 +491,13 @@ def _path_traversal_sink(function: _Function, call: Node, tainted: set[str]) -> 
 
 
 def _python_assignment_is_unconditional(function: _Function, assignment: Node) -> bool:
+    return _python_node_is_unconditional(function, assignment)
+
+
+def _python_node_is_unconditional(function: _Function, node: Node) -> bool:
+    """Return whether a node executes on every normal path through its function."""
     body = function.node.child_by_field_name("body")
-    current = assignment.parent
+    current = node.parent
     conditional = {
         "if_statement", "for_statement", "async_for_statement", "while_statement",
         "try_statement", "with_statement", "async_with_statement", "match_statement",
@@ -570,6 +575,56 @@ def _python_path_is_guarded(function: _Function, sink: Node, tainted: set[str]) 
     )
     if not sink_is_canonical:
         return False
+    # ``Path.relative_to`` raises ValueError when the resolved candidate is
+    # outside the trusted root. A preceding unconditional call therefore
+    # prevents the sink from executing for escaping paths, even when the
+    # returned relative path is discarded. Keep the proof tied to the exact
+    # canonical sink value and invalidate it after any later reassignment.
+    for candidate in _walk_scope(function.node.child_by_field_name("body")):
+        if (
+            candidate.type != "call"
+            or candidate.start_byte >= sink.start_byte
+            or _call_function_name(candidate, function.source).rsplit(".", 1)[-1] != "relative_to"
+            or not _python_node_is_unconditional(function, candidate)
+        ):
+            continue
+        call_function = candidate.child_by_field_name("function")
+        receiver = call_function.child_by_field_name("object") if call_function is not None else None
+        arguments, _keywords = _call_arguments(candidate, function.source)
+        if (
+            receiver is None or len(arguments) != 1
+            or not _contains_identifier(receiver, function.source, sink_names)
+            or not _contains_identifier(receiver, function.source, canonical_names)
+        ):
+            continue
+        root = arguments[0]
+        root_is_untrusted = _is_request_source(root, function.source) or _contains_identifier(
+            root, function.source, untrusted_names,
+        )
+        root_is_canonical = (
+            root.type == "call" and _call_function_name(root, function.source) == "resolve"
+        ) or any(
+            item.type == "identifier" and _text(function.source, item) in trusted_canonical_names
+            for item in _walk(root)
+        )
+        if root_is_untrusted or not root_is_canonical:
+            continue
+        overwritten = False
+        for assignment in writes:
+            if not candidate.end_byte < assignment.start_byte < sink.start_byte:
+                continue
+            left = assignment.child_by_field_name("left")
+            if left is None:
+                continue
+            overwritten_names = {
+                _text(function.source, item) for item in _walk(left)
+                if item.type == "identifier"
+            }
+            if overwritten_names.intersection(sink_names):
+                overwritten = True
+                break
+        if not overwritten:
+            return True
     for ancestor in _walk_scope(function.node.child_by_field_name("body")):
         if ancestor.type != "if_statement":
             continue
