@@ -8313,3 +8313,14 @@ to renamed read and write operations produce CWE-22 route findings; local
 declarations or assignments shadowing the imported name and same-named imports
 from project modules stay quiet. Graph and orchestrator suites passed (**1,298
 tests**); Ruff, `py_compile`, and `git diff --check` passed.
+
+
+### Resolve aliased Go filesystem sinks in graph taint (2026-12-26)
+
+The native Go route graph now resolves filesystem sinks through imported
+standard-library package aliases, including `os` and `io/ioutil`, instead
+of trusting a receiver's spelling. It covers the common `os.WriteFile` sink
+and both paths to rename/link calls. A project package imported under the
+name `os` and a local variable shadowing an imported alias stay quiet. Graph
+and orchestrator suites passed (**1,304 tests**); Ruff, `py_compile`, and
+`git diff --check` passed.
