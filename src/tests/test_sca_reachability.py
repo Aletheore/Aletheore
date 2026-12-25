@@ -62,6 +62,27 @@ def test_vcpkg_direct_cpp_package_call_outside_route_stays_unresolved(tmp_path):
     assert result["findings"][0]["advisory_id"] == "GHSA-test"
 
 
+def test_vcpkg_cpp_package_call_follows_native_cross_function_graph(tmp_path):
+    (tmp_path / "app.cpp").write_text(
+        "void format_output();\nvoid handler() { format_output(); }\n", encoding="utf-8"
+    )
+    (tmp_path / "format.cpp").write_text(
+        '#include <fmt/format.h>\nvoid format_output() { fmt::format("{}", 7); }\n',
+        encoding="utf-8",
+    )
+    graph = build_call_graph(tmp_path, ["cpp"])
+    result = {"findings": [{"ecosystem": "vcpkg", "package": "fmt", "advisory_id": "GHSA-test"}]}
+
+    annotate_sca_reachability(
+        result, tmp_path, graph, [{"file": "app.cpp", "handler": "handler", "path": "/run"}]
+    )
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "package_call_reachable", reachability
+    assert reachability["calls"] == [{"path": "format.cpp", "line": 2}]
+    assert result["findings"][0]["advisory_id"] == "GHSA-test"
+
+
 def test_vcpkg_unknown_package_mapping_stays_unknown(tmp_path):
     result = {"findings": [{"ecosystem": "vcpkg", "package": "custom-port", "advisory_id": "GHSA-test"}]}
 
