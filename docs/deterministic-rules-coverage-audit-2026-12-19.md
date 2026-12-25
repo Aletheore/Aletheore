@@ -7613,3 +7613,14 @@ untested and whether the per-route probe limit was reached; the aggregate JSON
 result and CLI summary also report the total untested count. Regression tests
 cover limit reached, all fields tested, and CLI reporting. The full DAST test
 file passed (**138 tests**), Ruff passed, and `git diff --check` passed.
+
+### Enforce form encoding for lowercase POST route methods (2025-12-25)
+
+The DAST request-body checker already normalized the HTTP method for dispatch,
+but its crawled-form content-type guard compared the raw endpoint method to
+`POST`. A lowercase `post` could therefore send JSON to a discovered HTML form
+instead of being skipped or using form encoding. The guard now uses the
+normalized method. A regression test confirms no request is sent for a
+lowercase POST form with a JSON body; the existing form-encoded positive and
+missing-body controls remain in the focused test set. The complete DAST test
+file passed (**139 tests**), Ruff passed, and `git diff --check` passed.

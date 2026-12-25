@@ -803,6 +803,29 @@ def test_crawled_post_form_is_skipped_when_exact_body_map_entry_is_missing(monke
     assert "body missing" in skipped["reason"]
 
 
+def test_lowercase_post_form_still_requires_form_encoded_body(monkeypatch):
+    import aletheore.dast as dast
+
+    opener = _FakeOpener()
+    monkeypatch.setattr(dast, "_NO_REDIRECT_OPENER", opener)
+    result = run_dast(
+        [{"method": "post", "path": "/submit", "source": "crawl", "is_form": True}],
+        "http://example.test",
+        allow_write_methods=True,
+        request_bodies={
+            "POST /submit": {
+                "body": {"name": "sample"},
+                "content_type": "application/json",
+            }
+        },
+    )
+
+    entry = result["results"][0]
+    assert entry["skipped"] is True
+    assert "application/x-www-form-urlencoded" in entry["reason"]
+    assert all(request.get_method() != "POST" for request in opener.requests)
+
+
 def test_mapped_route_cannot_escape_supplied_base_path(monkeypatch):
     import aletheore.dast as dast
 

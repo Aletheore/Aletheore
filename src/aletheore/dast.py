@@ -1187,7 +1187,7 @@ def _inspect_request_body(
         return {"endpoint": _public_endpoint(endpoint), "skipped": True, "reason": route_error}
     no_body = body_spec.get("no_body") is True
     if (
-        endpoint.get("method") == "POST"
+        method == "POST"
         and endpoint.get("is_form")
         and not no_body
         and not str(body_spec.get("content_type", "")).lower().startswith("application/x-www-form-urlencoded")
