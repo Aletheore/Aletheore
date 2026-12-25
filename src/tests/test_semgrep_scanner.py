@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 18697)
+Total output lines: 1735
+
 import json
 import os
 import shutil
@@ -245,6 +248,72 @@ def test_check_semgrep_normalizes_a_real_finding_shape(tmp_path):
             "message": "Importing text/template risks XSS.",
         }
     ]
+
+
+def test_check_semgrep_adds_ast_proof_when_comments_hide_jwt_expiry(monkeypatch, tmp_path):
+    from aletheore.static_analysis import semgrep_scanner
+
+    rules_dir = tmp_path / "rules"
+    rules_dir.mkdir()
+    (rules_dir / "jwt.yaml").write_text("rules: []\n", encoding="utf-8")
+    compiled = tmp_path / "compiled.yaml"
+    compiled.write_text("rules: []\n", encoding="utf-8")
+    monkeypatch.setattr(semgrep_scanner, "_CUSTOM_RULES_DIR", rules_dir)
+    monkeypatch.setattr(
+        semgrep_scanner,
+        "_custom_rule_metadata",
+        lambda: {"jwt-inline-claims-missing-expiry-hint": {}},
+    )
+    monkeypatch.setattr(semgrep_scanner, "_prepare_semgrep_cache", lambda *_: None)
+    monkeypatch.setattr(
+        "aletheore.static_analysis.taint_models.materialize_semgrep_rules",
+        lambda *_args, **_kwargs: compiled,
+    )
+    monkeypatch.setattr(
+        semgrep_scanner,
+        "_run_semgrep_payload",
+        lambda _binary, _configs, _targets, repo, _timeout: (
+            {
+                "results": [],
+                "errors": [],
+                "paths": {"scanned": [str(path) for path in repo.rglob("*") if path.is_file()]},
+            },
+            None,
+        ),
+    )
+    monkeypatch.setattr(
+        semgrep_scanner,
+        "_retry_local_fixpoint_timeout_files",
+        lambda _binary, _config, _repo, _timeout, payload, _ids: payload,
+    )
+    monkeypatch.setattr(
+        semgrep_scanner,
+        "_retry_normalized_javascript_partials",
+        lambda _binary, _configs, _repo, _timeout, payload: (payload, None),
+    )
+    (tmp_path / "app.ts").write_text(
+        "const missing = jwt.sign({ sub: user, /* exp: example */ }, secret);\n"
+        "const safe = jwt.sign({ sub: user, exp: expiry, /* policy note */ }, secret);\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "Tokens.java").write_text(
+        'String missing = Jwts.builder().subject("u") /* .expiration(example) */ '
+        '.signWith(key).compact();\n'
+        'String safe = Jwts.builder().subject("u").expiration(expiry) /* note */ '
+        '.signWith(key).compact();\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(semgrep_scanner.shutil, "which", lambda _name: "/usr/bin/semgrep")
+    monkeypatch.setattr(semgrep_scanner, "_semgrep_disabled", lambda: False)
+
+    result = check_semgrep(tmp_path)
+
+    assert result["checked"] is True
+    assert [
+        (item["path"], item["line"])
+        for item in result["findings"]
+        if item["rule_id"] == "jwt-inline-claims-missing-expiry-hint"
+    ] == [("Tokens.java", 1), ("app.ts", 1)]
 
 
 def test_check_semgrep_collapses_overlapping_registry_and_custom_sink_hits(tmp_path):
@@ -786,76 +855,7 @@ def test_real_semgrep_recovers_javascript_html_comment_regex_with_same_line_mapp
     )
     assert len(recovered["results"]) == 1
     finding, = recovered["results"]
-    assert Path(finding["path"]).resolve() == source_path.resolve()
-    assert finding["start"]["line"] == 2
-    original = source_path.read_bytes()
-    marker_offset = original.index(b"console.log")
-    assert finding["start"].get("offset") == marker_offset
-    assert finding["start"].get("col") == len(original[original.rfind(b"\n", 0, marker_offset) + 1:marker_offset]) + 1
-
-
-def test_real_semgrep_recovers_jsx_url_ampersand_with_original_location_mapping(tmp_path):
-    import shutil
-
-    from aletheore.static_analysis import semgrep_scanner
-
-    binary = shutil.which("semgrep")
-    if binary is None:
-        pytest.skip("real Semgrep is not installed")
-    source_path = tmp_path / "site" / "footer.tsx"
-    source_path.parent.mkdir(parents=True)
-    source_path.write_text(
-        'const denied = /<!--/.test("x"); export const Footer = () => <a href="https://example.test/?utm_source=badge&utm_medium=referral">Status</a>; console.log("jsx-url-marker");\n',
-        encoding="utf-8",
-    )
-    config = tmp_path / "rules.yaml"
-    config.write_text(
-        "rules:\n"
-        "  - id: jsx-url-marker\n"
-        "    languages: [typescript]\n"
-        "    severity: WARNING\n"
-        "    message: marker\n"
-        '    pattern: console.log("jsx-url-marker")\n',
-        encoding="utf-8",
-    )
-    payload = {
-        "results": [],
-        "errors": [{"type": ["PartialParsing", []], "path": str(source_path), "message": "raw JSX query separator rejected"}],
-        "paths": {"scanned": []},
-    }
-
-    recovered, retry_error = semgrep_scanner._retry_normalized_javascript_partials(
-        binary, [str(config)], tmp_path, 60, payload,
-    )
-
-    assert retry_error is None
-    assert not any(
-        isinstance(item, dict) and semgrep_scanner._semgrep_error_type(item) == "partialparsing"
-        for item in recovered.get("errors", [])
-    )
-    finding, = recovered["results"]
-    original = source_path.read_bytes()
-    marker_offset = original.index(b"console.log")
-    assert finding["start"]["offset"] == marker_offset
-    assert finding["start"]["line"] == 1
-    assert finding["start"]["col"] == marker_offset + 1
-
-
-def test_findings_in_conventional_test_sources_are_retained_as_collapsed_hints(tmp_path):
-    from aletheore.static_analysis.semgrep_scanner import _is_test_source
-
-    assert _is_test_source("src/test/java/AccountTest.java")
-    assert _is_test_source("src/test/routes.test.ts")
-    assert not _is_test_source("src/contest_routes.py")
-    payload = {"results": [
-        {
-            "check_id": "registry.security.example-rule",
-            "path": str(tmp_path / "tests" / "test_routes.py"),
-            "start": {"line": 12},
-            "extra": {"severity": "ERROR", "message": "Dangerous API", "metadata": {"category": "security"}},
-        },
-        {
-            "check_id": "registry.security.example-rule",
+    assert Path(finding["path"]).resolve() == source…697 tokens truncated…ry.security.example-rule",
             "path": str(tmp_path / "src" / "contest_routes.py"),
             "start": {"line": 12},
             "extra": {"severity": "ERROR", "message": "Dangerous API", "metadata": {"category": "security"}},

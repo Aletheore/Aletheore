@@ -1,5 +1,5 @@
-Warning: truncated output (original token count: 36036)
-Total output lines: 2424
+Warning: truncated output (original token count: 36232)
+Total output lines: 2445
 
 """Real-Semgrep fixtures for deterministic Python correctness rules."""
 
@@ -400,7 +400,381 @@ CASES = [
     ("javascript-shared-global-mutation", "shared-global/javascript-local.js"),
     ("javascript-shared-global-mutation", "shared-global/typescript-positive.ts"),
     ("javascript-shared-global-mutation", "shared-global/typescript-local.ts"),
-    ("go-shared-global-mutation-in-gorou…24036 tokens truncated…int_languages),
+    ("go-shared-global-mutation-in-goroutine", "shared-global/go-positive.go"),
+    ("go-shared-global-mutation-in-goroutine", "shared-global/go-locked.go"),
+    ("go-shared-global-mutation-in-goroutine", "shared-global/go-unrelated-activity.go"),
+    ("python-database-query-in-loop", "n-plus-one/python-positive.py"),
+    ("python-database-query-in-loop", "n-plus-one/python-control.py"),
+    ("javascript-database-query-in-loop", "n-plus-one/javascript-positive.js"),
+    ("javascript-database-query-in-loop", "n-plus-one/javascript-control.js"),
+    ("javascript-database-query-in-loop", "n-plus-one/typescript-positive.ts"),
+    ("javascript-database-query-in-loop", "n-plus-one/typescript-control.ts"),
+    ("ruby-database-query-in-loop", "n-plus-one/ruby-positive.rb"),
+    ("ruby-database-query-in-loop", "n-plus-one/ruby-control.rb"),
+    ("java-database-query-in-loop", "n-plus-one/java-positive.java"),
+    ("java-database-query-in-loop", "n-plus-one/java-control.java"),
+    ("php-database-query-in-loop", "n-plus-one/php-positive.php"),
+    ("php-database-query-in-loop", "n-plus-one/php-control.php"),
+    ("sql-select-star", "select-star/python-positive.py"),
+    ("sql-select-star", "select-star/python-control.py"),
+    ("sql-select-star", "select-star/javascript-positive.js"),
+    ("sql-select-star", "select-star/javascript-control.js"),
+    ("sql-select-star", "select-star/typescript-positive.ts"),
+    ("sql-select-star", "select-star/typescript-control.ts"),
+    ("sql-select-star", "select-star/go-positive.go"),
+    ("sql-select-star", "select-star/go-control.go"),
+    ("sql-select-star", "select-star/rust-positive.rs"),
+    ("sql-select-star", "select-star/rust-control.rs"),
+    ("sql-select-star", "select-star/java-positive.java"),
+    ("sql-select-star", "select-star/java-control.java"),
+    ("sql-select-star", "select-star/kotlin-positive.kt"),
+    ("sql-select-star", "select-star/kotlin-control.kt"),
+    ("sql-select-star", "select-star/ruby-positive.rb"),
+    ("sql-select-star", "select-star/ruby-control.rb"),
+    ("sql-select-star", "select-star/php-positive.php"),
+    ("sql-select-star", "select-star/php-control.php"),
+    ("sql-select-star", "select-star/c-positive.c"),
+    ("sql-select-star", "select-star/c-control.c"),
+    ("sql-select-star", "select-star/cpp-positive.cpp"),
+    ("sql-select-star", "select-star/cpp-control.cpp"),
+    ("sql-select-star", "select-star/csharp-positive.cs"),
+    ("sql-select-star", "select-star/csharp-control.cs"),
+    ("sql-select-star", "select-star/swift-positive.swift"),
+    ("sql-select-star", "select-star/swift-control.swift"),
+    ("sql-select-star", "select-star/sql-positive.sql"),
+    ("sql-select-star", "select-star/sql-control.sql"),
+    ("sql-select-without-limit", "select-limit/python-positive.py"),
+    ("sql-select-without-limit", "select-limit/python-fetchone-safe.py"),
+    ("sql-select-without-limit", "select-limit/python-control.py"),
+    ("sql-select-without-limit", "select-limit/python-query-property-control.py"),
+    ("sql-select-without-limit", "select-limit/python-prose-control.py"),
+    ("sql-select-without-limit", "select-limit/javascript-positive.js"),
+    ("sql-select-without-limit", "select-limit/javascript-control.js"),
+    ("sql-select-without-limit", "select-limit/typescript-positive.ts"),
+    ("sql-select-without-limit", "select-limit/typescript-control.ts"),
+    ("sql-select-without-limit", "select-limit/go-positive.go"),
+    ("sql-select-without-limit", "select-limit/go-control.go"),
+    ("sql-select-without-limit", "select-limit/rust-positive.rs"),
+    ("sql-select-without-limit", "select-limit/rust-control.rs"),
+    ("sql-select-without-limit", "select-limit/java-positive.java"),
+    ("sql-select-without-limit", "select-limit/java-control.java"),
+    ("sql-select-without-limit", "select-limit/kotlin-positive.kt"),
+    ("sql-select-without-limit", "select-limit/kotlin-control.kt"),
+    ("sql-select-without-limit", "select-limit/ruby-positive.rb"),
+    ("sql-select-without-limit", "select-limit/ruby-control.rb"),
+    ("sql-select-without-limit", "select-limit/php-positive.php"),
+    ("sql-select-without-limit", "select-limit/php-control.php"),
+    ("sql-select-without-limit", "select-limit/c-positive.c"),
+    ("sql-select-without-limit", "select-limit/c-control.c"),
+    ("sql-select-without-limit", "select-limit/cpp-positive.cpp"),
+    ("sql-select-without-limit", "select-limit/cpp-control.cpp"),
+    ("sql-select-without-limit", "select-limit/csharp-positive.cs"),
+    ("sql-select-without-limit", "select-limit/csharp-control.cs"),
+    ("sql-select-without-limit", "select-limit/swift-positive.swift"),
+    ("sql-select-without-limit", "select-limit/swift-control.swift"),
+    ("sql-select-without-limit-sql", "select-limit/sql-positive.sql"),
+    ("sql-select-without-limit-sql", "select-limit/sql-control.sql"),
+    ("python-parse-inside-loop", "parse-inside-loop/python-positive.py"),
+    ("python-parse-inside-loop", "parse-inside-loop/python-control.py"),
+    ("javascript-parse-inside-loop", "parse-inside-loop/javascript-positive.js"),
+    ("javascript-parse-inside-loop", "parse-inside-loop/javascript-control.js"),
+    ("javascript-parse-inside-loop", "parse-inside-loop/typescript-positive.ts"),
+    ("javascript-parse-inside-loop", "parse-inside-loop/typescript-control.ts"),
+    ("large-entity-in-message", "message-payload/python-positive.py"),
+    ("large-entity-in-message", "message-payload/python-control.py"),
+    ("large-entity-in-message", "message-payload/javascript-positive.js"),
+    ("large-entity-in-message", "message-payload/javascript-control.js"),
+    ("large-entity-in-message", "message-payload/typescript-positive.ts"),
+    ("large-entity-in-message", "message-payload/typescript-control.ts"),
+    ("large-entity-in-message", "message-payload/go-positive.go"),
+    ("large-entity-in-message", "message-payload/go-control.go"),
+    ("large-entity-in-message", "message-payload/rust-positive.rs"),
+    ("large-entity-in-message", "message-payload/rust-control.rs"),
+    ("large-entity-in-message", "message-payload/java-positive.java"),
+    ("large-entity-in-message", "message-payload/java-control.java"),
+    ("large-entity-in-message", "message-payload/kotlin-positive.kt"),
+    ("large-entity-in-message", "message-payload/kotlin-control.kt"),
+    ("large-entity-in-message", "message-payload/ruby-positive.rb"),
+    ("large-entity-in-message", "message-payload/ruby-control.rb"),
+    ("large-entity-in-message", "message-payload/php-positive.php"),
+    ("large-entity-in-message", "message-payload/php-control.php"),
+    ("large-entity-in-message", "message-payload/c-positive.c"),
+    ("large-entity-in-message", "message-payload/c-control.c"),
+    ("large-entity-in-message", "message-payload/cpp-positive.cpp"),
+    ("large-entity-in-message", "message-payload/cpp-control.cpp"),
+    ("large-entity-in-message", "message-payload/csharp-positive.cs"),
+    ("large-entity-in-message", "message-payload/csharp-control.cs"),
+    ("large-entity-in-message", "message-payload/swift-positive.swift"),
+    ("large-entity-in-message", "message-payload/swift-control.swift"),
+    ("python-multiple-writes-without-transaction", "multiple-writes/python-positive.py"),
+    ("python-multiple-writes-without-transaction", "multiple-writes/python-control.py"),
+    ("multiple-writes-without-transaction", "multiple-writes/javascript-positive.js"),
+    ("multiple-writes-without-transaction", "multiple-writes/javascript-control.js"),
+    ("multiple-writes-without-transaction", "multiple-writes/typescript-positive.ts"),
+    ("multiple-writes-without-transaction", "multiple-writes/typescript-control.ts"),
+    ("multiple-writes-without-transaction", "multiple-writes/go-positive.go"),
+    ("multiple-writes-without-transaction", "multiple-writes/go-control.go"),
+    ("multiple-writes-without-transaction", "multiple-writes/rust-positive.rs"),
+    ("multiple-writes-without-transaction", "multiple-writes/rust-control.rs"),
+    ("multiple-writes-without-transaction", "multiple-writes/java-positive.java"),
+    ("multiple-writes-without-transaction", "multiple-writes/java-control.java"),
+    ("multiple-writes-without-transaction", "multiple-writes/kotlin-positive.kt"),
+    ("multiple-writes-without-transaction", "multiple-writes/kotlin-control.kt"),
+    ("multiple-writes-without-transaction", "multiple-writes/ruby-positive.rb"),
+    ("multiple-writes-without-transaction", "multiple-writes/ruby-control.rb"),
+    ("multiple-writes-without-transaction", "multiple-writes/php-positive.php"),
+    ("multiple-writes-without-transaction", "multiple-writes/php-control.php"),
+    ("multiple-writes-without-transaction", "multiple-writes/c-positive.c"),
+    ("multiple-writes-without-transaction", "multiple-writes/c-control.c"),
+    ("multiple-writes-without-transaction", "multiple-writes/cpp-positive.cpp"),
+    ("multiple-writes-without-transaction", "multiple-writes/cpp-control.cpp"),
+    ("multiple-writes-without-transaction", "multiple-writes/csharp-positive.cs"),
+    ("multiple-writes-without-transaction", "multiple-writes/csharp-control.cs"),
+    ("multiple-writes-without-transaction", "multiple-writes/swift-positive.swift"),
+    ("multiple-writes-without-transaction", "multiple-writes/swift-control.swift"),
+    ("python-lazy-relation-in-serializer", "lazy-serializer/python-positive.py"),
+    ("python-lazy-relation-in-serializer", "lazy-serializer/python-control.py"),
+    ("javascript-lazy-relation-in-serializer", "lazy-serializer/javascript-positive.js"),
+    ("javascript-lazy-relation-in-serializer", "lazy-serializer/javascript-control.js"),
+    ("javascript-lazy-relation-in-serializer", "lazy-serializer/typescript-positive.ts"),
+    ("javascript-lazy-relation-in-serializer", "lazy-serializer/typescript-control.ts"),
+    ("ruby-lazy-relation-in-serializer", "lazy-serializer/ruby-positive.rb"),
+    ("ruby-lazy-relation-in-serializer", "lazy-serializer/ruby-control.rb"),
+    ("request-handler-direct-sync-external-call", "request-handler-sync/python-positive.py"),
+    ("request-handler-direct-sync-external-call", "request-handler-sync/python-control.py"),
+    ("request-handler-direct-sync-external-call", "request-handler-sync/javascript-positive.js"),
+    ("request-handler-direct-sync-external-call", "request-handler-sync/javascript-control.js"),
+    ("request-handler-direct-sync-external-call", "request-handler-sync/typescript-positive.ts"),
+    ("request-handler-direct-sync-external-call", "request-handler-sync/typescript-control.ts"),
+    ("request-handler-direct-sync-external-call", "request-handler-sync/go-positive.go"),
+    ("request-handler-direct-sync-external-call", "request-handler-sync/go-control.go"),
+    ("request-handler-direct-sync-external-call", "request-handler-sync/rust-positive.rs"),
+    ("request-handler-direct-sync-external-call", "request-handler-sync/rust-control.rs"),
+    ("request-handler-direct-sync-external-call", "request-handler-sync/java-positive.java"),
+    ("request-handler-direct-sync-external-call", "request-handler-sync/java-control.java"),
+    ("request-handler-direct-sync-external-call", "request-handler-sync/kotlin-positive.kt"),
+    ("request-handler-direct-sync-external-call", "request-handler-sync/kotlin-control.kt"),
+    ("request-handler-direct-sync-external-call", "request-handler-sync/ruby-positive.rb"),
+    ("request-handler-direct-sync-external-call", "request-handler-sync/ruby-control.rb"),
+    ("request-handler-direct-sync-external-call", "request-handler-sync/php-positive.php"),
+    ("request-handler-direct-sync-external-call", "request-handler-sync/php-control.php"),
+    ("request-handler-direct-sync-external-call", "request-handler-sync/c-positive.c"),
+    ("request-handler-direct-sync-external-call", "request-handler-sync/c-control.c"),
+    ("request-handler-direct-sync-external-call", "request-handler-sync/cpp-positive.cpp"),
+    ("request-handler-direct-sync-external-call", "request-handler-sync/cpp-control.cpp"),
+    ("request-handler-d…18232 tokens truncated…, "skipped-tests/tests.php"),
+    ("test-skipped-without-reason", "skipped-tests/tests.cpp"),
+    ("test-skipped-without-reason", "skipped-tests/tests.c"),
+    ("test-skipped-without-reason", "skipped-tests/tests.swift"),
+    ("test-skipped-without-reason", "skipped-tests/tests.ts"),
+    ("wall-clock-for-duration-or-naive-time", "wall-clock/python.py"),
+    ("wall-clock-for-duration-or-naive-time", "wall-clock/javascript.js"),
+    ("wall-clock-for-duration-or-naive-time", "wall-clock/typescript.ts"),
+    ("wall-clock-for-duration-or-naive-time", "wall-clock/java.java"),
+    ("locale-dependent-comparison", "locale-dependent/javascript.js"),
+    ("locale-dependent-comparison", "locale-dependent/typescript.ts"),
+    ("locale-dependent-comparison", "locale-dependent/python.py"),
+    ("python-assert-input-validation", "assert-input/input.py"),
+    ("python-exit-in-library-function", "library-exit/python.py"),
+    ("python-exit-in-library-function", "library-exit/python-main-control.py"),
+    ("go-exit-in-library-function", "library-exit/go.go"),
+    ("javascript-exit-in-library-function", "library-exit/javascript.js"),
+    ("javascript-exit-in-library-function", "library-exit/typescript.ts"),
+    ("go-ignored-error-result", "ignored-errors/go.go"),
+    ("rust-ignored-result", "ignored-errors/rust.rs"),
+    ("c-ignored-io-result", "ignored-errors/io.c"),
+    ("c-ignored-io-result", "ignored-errors/io.cpp"),
+    ("blocking-sleep-in-unbounded-loop-python", "unbounded-sleep/example.py"),
+    ("blocking-sleep-in-unbounded-loop-javascript", "unbounded-sleep/example.js"),
+    ("blocking-sleep-in-unbounded-loop-javascript", "unbounded-sleep/example.ts"),
+    ("blocking-sleep-in-unbounded-loop-go", "unbounded-sleep/example.go"),
+    ("blocking-sleep-in-unbounded-loop-rust", "unbounded-sleep/example.rs"),
+    ("blocking-sleep-in-unbounded-loop-java", "unbounded-sleep/example.java"),
+    ("blocking-sleep-in-unbounded-loop-kotlin", "unbounded-sleep/example.kt"),
+    ("blocking-sleep-in-unbounded-loop-ruby", "unbounded-sleep/example.rb"),
+    ("blocking-sleep-in-unbounded-loop-php", "unbounded-sleep/example.php"),
+    ("blocking-sleep-in-unbounded-loop-c", "unbounded-sleep/example.c"),
+    ("blocking-sleep-in-unbounded-loop-cpp", "unbounded-sleep/example.cpp"),
+    ("blocking-sleep-in-unbounded-loop-csharp", "unbounded-sleep/example.cs"),
+    ("blocking-sleep-in-unbounded-loop-swift", "unbounded-sleep/example.swift"),
+    ("test-network-or-clock-dependency", "test-clock-network/test_python.py"),
+    ("test-network-or-clock-dependency", "test-clock-network/test_javascript.js"),
+    ("test-network-or-clock-dependency", "test-clock-network/test_typescript.ts"),
+    ("test-network-or-clock-dependency", "test-clock-network/test_go.go"),
+    ("test-network-or-clock-dependency", "test-clock-network/test_rust.rs"),
+    ("test-network-or-clock-dependency", "test-clock-network/test_java.java"),
+    ("test-network-or-clock-dependency", "test-clock-network/test_kotlin.kt"),
+    ("test-network-or-clock-dependency", "test-clock-network/test_ruby.rb"),
+    ("test-network-or-clock-dependency", "test-clock-network/test_php.php"),
+    ("test-network-or-clock-dependency", "test-clock-network/test_c.c"),
+    ("test-network-or-clock-dependency", "test-clock-network/test_cpp.cpp"),
+    ("test-network-or-clock-dependency", "test-clock-network/test_csharp.cs"),
+    ("test-network-or-clock-dependency", "test-clock-network/test_swift.swift"),
+    ("test-network-or-clock-dependency", "test-clock-network/ClockTest.java"),
+    ("test-network-or-clock-dependency", "test-clock-network/ClockTest.kt"),
+    ("test-network-or-clock-dependency", "test-clock-network/ClockTests.cs"),
+    ("test-network-or-clock-dependency", "test-clock-network/ClockTest.php"),
+    ("test-network-or-clock-dependency", "test-clock-network/ClockTests.swift"),
+    ("csharp-binaryformatter-deserialize", "csharp-binaryformatter-deserialize.cs"),
+    ("csharp-process-start-command-injection", "csharp-process-start-command-injection.cs"),
+    ("go-exec-shell-c-request", "go-exec-shell-c-request.go"),
+    ("go-responsewriter-reflected-xss", "go-responsewriter-reflected-xss.go"),
+    ("go-template-html-request", "go-template-html-request.go"),
+    ("java-object-input-stream-untrusted", "java-object-input-stream-untrusted.java"),
+    ("js-child-process-exec-template", "js-child-process-exec-template.js"),
+    ("js-eval-express-request", "js-eval-express-request.js"),
+    ("js-eval-express-request", "js-eval-express-request/__tests__/eval.test.js"),
+    ("js-open-redirect-express", "js-open-redirect-express.js"),
+    ("kotlin-runtime-exec-concat", "kotlin-runtime-exec-concat.kt"),
+    ("php-include-user-input", "php-include-user-input.php"),
+    ("php-shell-exec-user-input", "php-shell-exec-user-input.php"),
+    ("php-sql-user-input", "php-sql-user-input.php"),
+    ("php-unserialize-user-input", "php-unserialize-user-input.php"),
+    ("ruby-marshal-load-untrusted", "ruby-marshal-load-untrusted.rb"),
+    ("ruby-shell-command-request", "ruby-shell-command-request.rb"),
+    ("ruby-yaml-load-untrusted", "ruby-yaml-unsafe-load-untrusted.rb"),
+    ("ruby-yaml-unsafe-load-untrusted", "ruby-yaml-unsafe-load-untrusted.rb"),
+    ("rust-command-shell-c-nonliteral", "rust-command-shell-c-nonliteral.rs"),
+    ("swift-unarchive-object-insecure", "swift-unarchive-object-insecure.swift"),
+    ("ruby-saml-soft-signature-validation", "saml/unsafe-ruby.rb"),
+    ("ruby-saml-soft-signature-validation", "saml/safe-ruby.rb"),
+]
+MARKER_FREE_EXPECTED_LINES = {
+    ("vcpkg-floating-dependency-version", "floating-dependency-versions/vcpkg.json"): {8},
+}
+STANDALONE_COMMENT_NEXT_LINE_RULES = {
+    "csharp-binaryformatter-deserialize",
+    "csharp-process-start-command-injection",
+    "go-exec-shell-c-request",
+    "go-responsewriter-reflected-xss",
+    "go-template-html-request",
+    "java-object-input-stream-untrusted",
+    "js-child-process-exec-template",
+    "js-eval-express-request",
+    "js-open-redirect-express",
+    "kotlin-runtime-exec-concat",
+    "kotlin-object-input-stream-untrusted",
+    "php-include-user-input",
+    "php-shell-exec-user-input",
+    "php-sql-user-input",
+    "ruby-constantize-request",
+    "php-unserialize-user-input",
+    "ruby-marshal-load-untrusted",
+    "ruby-shell-command-request",
+    "ruby-yaml-load-untrusted",
+    "ruby-yaml-unsafe-load-untrusted",
+    "rust-command-shell-c-nonliteral",
+    "swift-unarchive-object-insecure",
+}
+
+
+def _marker_comment_is_standalone(line):
+    """True when a rule marker occupies a comment-only line before the sink."""
+    comment_positions = [position for token in ("//", "#", "/*")
+                         if (position := line.find(token)) >= 0]
+    if not comment_positions:
+        return False
+    position = min(comment_positions)
+    if line[:position].strip():
+        return False
+    if line.startswith("/*", position):
+        end = line.find("*/", position + 2)
+        return end >= 0 and not line[end + 2:].strip()
+    return True
+
+
+def _fixture_languages(fixture_name):
+    path = Path(fixture_name)
+    if path.name.lower() == ".envrc":
+        return {"generic"}
+    if path.name.lower() == "dockerfile" or path.name.lower().startswith("dockerfile."):
+        return {"dockerfile"}
+    return {
+        ".c": {"c"},
+        ".cc": {"cpp"}, ".cpp": {"cpp"}, ".cxx": {"cpp"},
+        ".h": {"cpp"}, ".hh": {"cpp"}, ".hpp": {"cpp"}, ".hxx": {"cpp"},
+        ".cs": {"csharp"}, ".go": {"go"}, ".java": {"java"},
+        ".js": {"javascript"}, ".jsx": {"javascript"},
+        ".mjs": {"javascript"}, ".cjs": {"javascript"},
+        ".kt": {"kotlin"}, ".php": {"php"}, ".py": {"python"},
+        ".rb": {"ruby"}, ".rs": {"rust"}, ".swift": {"swift"},
+        ".ts": {"typescript"}, ".tsx": {"typescript"},
+        ".mts": {"typescript"}, ".cts": {"typescript"},
+        ".json": {"json"}, ".yaml": {"yaml"}, ".yml": {"yaml"},
+        ".tf": {"generic"},
+        ".sql": {"generic"}, ".html": {"generic"}, ".htm": {"generic"},
+        ".vue": {"generic"}, ".erb": {"generic"},
+    }.get(path.suffix.lower(), set())
+
+
+def test_every_declared_semgrep_language_has_a_positive_fixture():
+    languages_by_rule = {
+        rule["id"]: set(rule["languages"])
+        for rule_file in RULES.glob("*.yaml")
+        for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
+    }
+    covered = {
+        (rule_id, language)
+        for rule_id, fixture_name in CASES
+        for language in _fixture_languages(fixture_name)
+    }
+    required = {
+        (rule_id, language)
+        for rule_id, languages in languages_by_rule.items()
+        for language in languages
+        if language != "generic"
+    }
+    assert required <= covered, f"rules lack positive language fixtures: {sorted(required - covered)}"
+
+    # Keep custom-rule coverage aligned with the parser's authoritative list,
+    # so a newly supported source language cannot silently ship with zero
+    # deterministic-rule fixtures. Headers use C++ in graph.py, matching the
+    # parser's C++-superset policy for ambiguous .h files.
+    supported = {language for language, _grammar in LANGUAGE_BY_EXTENSION.values()}
+    declared = {language for _rule_id, language in required}
+    fixture_languages = {language for _rule_id, language in covered}
+    assert supported <= declared, f"supported source languages have no Semgrep rule: {sorted(supported - declared)}"
+    assert supported <= fixture_languages, (
+        f"supported source languages have no positive Semgrep fixture: {sorted(supported - fixture_languages)}"
+    )
+
+
+def test_high_traffic_taint_classes_cover_every_supported_source_language():
+    rules = {
+        rule["id"]: rule
+        for rule_file in RULES.glob("*.yaml")
+        for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
+    }
+    classes = {
+        "SQL injection": lambda rule_id: rule_id.startswith("sql-injection-")
+        and not rule_id.startswith("sql-injection-dynamic-sql-"),
+        "NoSQL injection": lambda rule_id: rule_id.endswith("-nosql-injection"),
+        "command injection": lambda rule_id: "command-injection" in rule_id,
+        "SSRF": lambda rule_id: rule_id.startswith("ssrf-"),
+        "path traversal": lambda rule_id: rule_id.startswith("path-traversal-")
+        and "archive" not in rule_id,
+    }
+    supported = {language for language, _grammar in LANGUAGE_BY_EXTENSION.values()}
+    missing = {}
+    for class_name, matches_rule in classes.items():
+        taint_languages = {
+            language
+            for rule_id, rule in rules.items()
+            if matches_rule(rule_id) and rule.get("mode") == "taint"
+            for language in rule.get("languages", [])
+        }
+        positive_languages = {
+            language
+            for rule_id, fixture_name in CASES
+            if matches_rule(rule_id)
+            and re.search(
+                rf"ruleid(?:-next-line)?:\s*{re.escape(rule_id)}\b",
+                (FIXTURES / fixture_name).read_text(encoding="utf-8"),
+            )
+            for language in _fixture_languages(fixture_name)
+        }
+        missing[class_name] = {
+            "taint rules": sorted(supported - taint_languages),
             "positive fixtures": sorted(supported - positive_languages),
         }
     missing = {
@@ -869,6 +1243,27 @@ def test_all_deterministic_rules_match_only_their_marked_lines(tmp_path):
     from aletheore.static_analysis.java_graph_taint import java_graph_xss_findings
 
     payload["results"].extend(java_graph_xss_findings(scan_fixtures))
+    from aletheore.static_analysis.jwt_expiry_scanner import check_jwt_expiry_comments
+
+    payload["results"].extend(
+        {
+            "check_id": f"aletheore.{item['rule_id']}",
+            "path": str(scan_fixtures / item["path"]),
+            "start": {"line": item["line"], "col": 1},
+            "end": {"line": item["line"], "col": 2},
+            "extra": {
+                "severity": "INFO",
+                "message": item["message"],
+                "metadata": {
+                    "category": "security",
+                    "cwe": item["cwe"],
+                    "confidence": item["confidence"],
+                    "hint": True,
+                },
+            },
+        }
+        for item in check_jwt_expiry_comments(scan_fixtures).get("findings", [])
+    )
 
     safe_controls = set()
     for rule_id, fixture_name in CASES:
