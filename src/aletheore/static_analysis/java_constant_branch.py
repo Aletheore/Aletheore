@@ -344,37 +344,28 @@ def _is_tainted_expression(node: Node, tainted_names: set[str], source: bytes, c
     return False
 
 
-def _sink_variables(method: Node, source: bytes, line: int) -> set[str]:
+def _sink_variables(
+    method: Node, source: bytes, line: int, sink_method_names: set[str] | None = None,
+) -> set[str]:
     variables: set[str] = set()
+    default_sink_names = {
+        "execute", "executeQuery", "executeUpdate", "executeBatch", "addBatch",
+        "prepareStatement", "prepareCall", "batchUpdate", "query", "queryForObject",
+        "queryForList", "queryForMap", "queryForRowSet", "queryForLong", "queryForInt",
+        "update", "createNativeQuery", "createQuery", "search",
+        "print", "println", "write", "append", "printf", "format",
+        "newInputStream", "newOutputStream", "readString", "getResource", "getResourceAsStream",
+        "exec", "command",
+        "exists", "isFile", "isDirectory", "canRead", "canWrite",
+        "delete", "deleteOnExit", "createNewFile", "mkdir", "mkdirs",
+        "length", "list", "listFiles", "renameTo",
+    }
     for node in _walk(method):
         if not (node.start_point.row + 1 <= line <= node.end_point.row + 1):
             continue
         if node.type == "method_invocation":
             name = _identifier(node.child_by_field_name("name"))
-            if name in {
-                "execute", "executeQuery", "executeUpdate", "executeBatch", "addBatch",
-                "prepareStatement", "prepareCall", "batchUpdate", "query", "queryForObject",
-                "queryForList", "queryForMap", "queryForRowSet", "queryForLong", "queryForInt",
-                "update", "createNativeQuery", "createQuery", "search",
-                # Servlet/JSP output sinks. Include the complete argument list:
-                # printf/format treat the first argument as a format string, and
-                # later arguments can still be rendered into the response.
-                "print", "println", "write", "append", "printf", "format",
-                # Java filesystem sinks and classpath-resource lookups. Their
-                # path arguments can be aliases of request values assigned in
-                # an earlier constant-dead branch.
-                "newInputStream", "newOutputStream", "readString", "getResource", "getResourceAsStream",
-                # Process execution sinks. Runtime.exec and ProcessBuilder's
-                # command setter receive the executable and its arguments;
-                # later input in a local array/list is handled by the
-                # collection proof below.
-                "exec", "command",
-                # File metadata and mutation methods consume their receiver
-                # path rather than a method argument.
-                "exists", "isFile", "isDirectory", "canRead", "canWrite",
-                "delete", "deleteOnExit", "createNewFile", "mkdir", "mkdirs",
-                "length", "list", "listFiles", "renameTo",
-            }:
+            if name in default_sink_names or name in (sink_method_names or set()):
                 arguments = node.child_by_field_name("arguments")
                 if arguments is not None:
                     variables.update(_expression_identifiers(arguments))
@@ -390,7 +381,7 @@ def _sink_variables(method: Node, source: bytes, line: int) -> set[str]:
                     receiver = node.child_by_field_name("object")
                     if receiver is not None:
                         variables.update(_expression_identifiers(receiver))
-        elif node.type == "object_creation_expression":
+        elif sink_method_names is None and node.type == "object_creation_expression":
             type_node = node.child_by_field_name("type")
             arguments = node.child_by_field_name("arguments")
             if type_node is None or arguments is None:
@@ -1087,7 +1078,10 @@ def _is_safe_alias(expression: Node, safe_names: set[str]) -> bool:
 
 
 def finding_uses_only_proven_dead_java_input(
-    path: Path, line: int, seeded_names: set[str] | None = None,
+    path: Path,
+    line: int,
+    seeded_names: set[str] | None = None,
+    sink_method_names: set[str] | None = None,
 ) -> bool:
     """Return true when a supported Java sink only receives proven-dead input."""
     try:
@@ -1112,7 +1106,7 @@ def finding_uses_only_proven_dead_java_input(
     cookie_source_present = "getCookies(" in method_text and "getValue(" in method_text
     dead = _dead_assignments(method, source, cookie_source_present, seeded_names)
 
-    sink_names = _sink_variables(method, source, line)
+    sink_names = _sink_variables(method, source, line, sink_method_names)
     if not sink_names:
         return False
     before_sink: dict[str, list[tuple[int, Node]]] = {}
