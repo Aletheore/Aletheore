@@ -145,8 +145,11 @@ EXIT_CALLS: dict[str, frozenset[str]] = {
 # Anchored pattern bodies made only of these tokens accept a safe alphabet.
 _SAFE_TOKENS = re.compile(r"^(?:\\d|\\w|\[(?:[A-Za-z0-9_\-]|\\d|\\w|[a-z]-[a-z]|[A-Z]-[A-Z]|[0-9]-[0-9])+\]|[0-9]|[A-Za-z0-9_\-])(?:[+*]|\{\d+(?:,\d*)?\})?$")
 _START = ("^", "\\A")
-_END_STRICT = ("\\z", "\\Z")
-_DOLLAR_RELAXED = {"python", "php", "ruby"}  # `$` also matches before a trailing newline
+_STRICT_LOWER_Z = {"csharp", "go", "java", "kotlin", "php", "ruby", "rust", "swift"}
+_STRICT_UPPER_Z = {"python"}
+_DOLLAR_RELAXED = {"csharp", "java", "kotlin", "php", "python", "ruby", "swift"}
+# These engines let `$` match before a final line terminator even without
+# multiline mode. JavaScript and Go keep it as a strict end-of-input anchor.
 
 
 def regex_guarantee(pattern: str, language: str, full_match: bool) -> str | None:
@@ -160,7 +163,9 @@ def regex_guarantee(pattern: str, language: str, full_match: bool) -> str | None
         if not body.startswith(_START):
             return None
         body = body[2:] if body.startswith("\\A") else body[1:]
-        if body.endswith(_END_STRICT):
+        if body.endswith("\\z") and language in _STRICT_LOWER_Z:
+            body = body[:-2]
+        elif body.endswith("\\Z") and language in _STRICT_UPPER_Z:
             body = body[:-2]
         elif body.endswith("$") and language not in _DOLLAR_RELAXED:
             body = body[:-1]
@@ -168,7 +173,10 @@ def regex_guarantee(pattern: str, language: str, full_match: bool) -> str | None
             return None
     else:
         body = body.removeprefix("\\A").removeprefix("^")
-        body = body.removesuffix("\\z").removesuffix("\\Z")
+        if body.endswith("\\z") and language in _STRICT_LOWER_Z:
+            body = body[:-2]
+        elif body.endswith("\\Z") and language in _STRICT_UPPER_Z:
+            body = body[:-2]
         if body.endswith("$") and not body.endswith("\\$"):
             body = body[:-1]
     if not body:
