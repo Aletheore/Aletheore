@@ -791,13 +791,27 @@ def _js_imported_filesystem_binding(
 ) -> bool:
     """Resolve explicitly imported ``fs`` functions without trusting name lookalikes."""
     callee = call.child_by_field_name("function")
-    if callee is None or callee.type != "identifier":
+    if callee is None:
         return False
-    local_name = _text(function.source, callee)
+    member_name = None
+    if callee.type == "identifier":
+        local_name = _text(function.source, callee)
+    elif callee.type == "member_expression":
+        receiver = callee.child_by_field_name("object")
+        property_node = callee.child_by_field_name("property")
+        if receiver is None or receiver.type != "identifier" or property_node is None:
+            return False
+        local_name = _text(function.source, receiver)
+        member_name = _text(function.source, property_node).casefold()
+        if member_name not in filesystem_sinks:
+            return False
+    else:
+        return False
     root = function.node
     while root.parent is not None:
         root = root.parent
-    imports: set[str] = set()
+    named_imports: dict[str, set[str]] = {}
+    namespace_imports: set[str] = set()
     fs_modules = {"fs", "node:fs", "fs/promises", "node:fs/promises"}
 
     for statement in root.named_children:
@@ -807,22 +821,26 @@ def _js_imported_filesystem_binding(
             if source_name not in fs_modules:
                 continue
             for node in _walk(statement):
-                if node.type != "import_specifier":
-                    continue
-                imported = node.child_by_field_name("name")
-                alias = node.child_by_field_name("alias")
-                if imported is not None and (alias is not None and _text(function.source, alias) == local_name
-                                             or alias is None and _text(function.source, imported) == local_name):
-                    imports.add(_text(function.source, imported).casefold())
+                if node.type == "namespace_import":
+                    binding = node.named_children[-1] if node.named_children else None
+                    if binding is not None:
+                        namespace_imports.add(_text(function.source, binding))
+                elif node.type == "import_specifier":
+                    imported = node.child_by_field_name("name")
+                    alias = node.child_by_field_name("alias")
+                    if imported is None:
+                        continue
+                    binding = _text(function.source, alias or imported)
+                    named_imports.setdefault(binding, set()).add(
+                        _text(function.source, imported).casefold()
+                    )
         elif statement.type in {"lexical_declaration", "variable_declaration"}:
             for declarator in statement.named_children:
                 if declarator.type != "variable_declarator":
                     continue
                 pattern = declarator.child_by_field_name("name")
                 initializer = declarator.child_by_field_name("value")
-                if pattern is None or pattern.type != "object_pattern" or initializer is None:
-                    continue
-                if initializer.type != "call_expression":
+                if pattern is None or initializer is None or initializer.type != "call_expression":
                     continue
                 required = initializer.child_by_field_name("function")
                 arguments = initializer.child_by_field_name("arguments")
@@ -830,6 +848,11 @@ def _js_imported_filesystem_binding(
                     continue
                 values = arguments.named_children
                 if len(values) != 1 or _text(function.source, values[0]).strip("\\\"'") not in fs_modules:
+                    continue
+                if pattern.type == "identifier":
+                    namespace_imports.add(_text(function.source, pattern))
+                    continue
+                if pattern.type != "object_pattern":
                     continue
                 for item in pattern.named_children:
                     if item.type == "pair_pattern":
@@ -840,9 +863,15 @@ def _js_imported_filesystem_binding(
                     else:
                         continue
                     if alias is not None and _text(function.source, alias) == local_name:
-                        imports.add(_text(function.source, imported).casefold())
+                        named_imports.setdefault(_text(function.source, alias), set()).add(
+                            _text(function.source, imported).casefold()
+                        )
 
-    if len(imports) != 1 or next(iter(imports)) not in filesystem_sinks:
+    imported_sinks = named_imports.get(local_name, set())
+    if member_name is None:
+        if len(imported_sinks) != 1 or next(iter(imported_sinks)) not in filesystem_sinks:
+            return False
+    elif local_name not in namespace_imports:
         return False
 
     # A parameter, local declaration, or reassignment can shadow/rebind the
