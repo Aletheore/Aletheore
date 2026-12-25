@@ -19,6 +19,17 @@ _SEQ = {"vector", "array", "list", "deque", "set", "unordered_set", "span", "ini
 _SMART = {"unique_ptr", "shared_ptr", "weak_ptr", "optional", "reference_wrapper"}
 
 
+_NAMES_ITS_RESULT = {"make_shared", "make_unique", "static_cast", "dynamic_cast", "reinterpret_cast", "const_cast"}
+
+
+def _unparen(fn: Node) -> Node:
+    """`(name)(x)`, written to stop a macro of that name expanding, calls name."""
+    if fn is not None and fn.type == "parenthesized_expression" and len(fn.named_children) == 1 \
+            and fn.named_children[0].type in ("identifier", "qualified_identifier"):
+        return fn.named_children[0]
+    return fn
+
+
 def _flat_qual(src: bytes, n: Node):
     """`a::B::m` parses as qualified_identifier(a, qualified_identifier(B, m)): -> ("a::B", m node)."""
     parts = []
@@ -154,6 +165,7 @@ class _Ctx:
         self.deferred: list = []
         self.macros: set[str] = set()
         self.macro_bodies: dict[str, tuple[set[str], str]] = {}
+        self.aliases: dict[str, tuple[str, str]] = {}   # alias fqn -> (its namespace, the class name it stands for)
 
     # ---------- indexing ----------
     def index_scope(self, f: _File, container: Node, ns: str, cls: _Cls | None) -> None:
@@ -209,11 +221,25 @@ class _Ctx:
                             c.bases.append((x, f))
             for m in body.children:
                 self.index_member(f, m, c, ns)
+        elif t in ("alias_declaration", "type_definition") and cls is None:
+            self.index_alias(f, n, ns)
         elif t == "function_definition":
             self.index_function(f, n, ns, cls, True)
         elif t == "declaration":
             if cls is None:
                 self.index_function(f, n, ns, cls, False)
+
+    def index_alias(self, f: _File, n: Node, ns: str) -> None:
+        """`using B = A;` and `typedef A B;` at namespace scope: B names the class A."""
+        target = n.child_by_field_name("type")
+        if target is not None and target.type == "type_descriptor":
+            target = target.child_by_field_name("type")
+        name = n.child_by_field_name("name" if n.type == "alias_declaration" else "declarator")
+        if target is None or name is None or name.type != "type_identifier" \
+                or target.type not in ("type_identifier", "qualified_identifier", "template_type"):
+            return
+        alias = _t(f.src, name)
+        self.aliases[f"{ns}::{alias}" if ns else alias] = (ns, _t(f.src, target).replace(" ", "").split("<")[0])
 
     def index_member(self, f: _File, m: Node, c: _Cls, ns: str) -> None:
         src = f.src
@@ -410,7 +436,7 @@ class _Walker:
         inner = first.child_by_field_name("type") if first is not None and first.type == "type_descriptor" else first
         return self.resolve_class(inner, ns, cls)
 
-    def lookup_class(self, name: str, ns: str, cls: _Cls | None) -> str | None:
+    def lookup_class(self, name: str, ns: str, cls: _Cls | None, depth: int = 0) -> str | None:
         c = cls
         while c is not None:
             first = name.split("::")[0]
@@ -430,6 +456,11 @@ class _Walker:
             cand = f"{u}::{name}"
             if cand in self.ctx.classes:
                 return cand
+        if depth < 4:
+            for cand in self.ctx.ns_candidates(ns, name):
+                if cand in self.ctx.aliases:
+                    target_ns, target = self.ctx.aliases[cand]
+                    return self.lookup_class(target, target_ns, None, depth + 1)
         return None
 
     # ---------- walk ----------
@@ -450,6 +481,13 @@ class _Walker:
             qn = next((c for c in n.children if c.type in ("qualified_identifier", "identifier")), None)
             if qn is not None and any(c.type == "namespace" for c in n.children):
                 self.f.usings.setdefault(ns, []).append(_t(src, qn).replace(" ", ""))
+            elif qn is not None and qn.type == "qualified_identifier":
+                full = _t(src, qn).replace(" ", "").lstrip(":")
+                self.f.usings.setdefault("using:" + full.split("::")[-1], []).append(full)
+        elif t == "namespace_alias_definition":
+            names = n.named_children
+            if len(names) >= 2:
+                self.f.usings.setdefault("alias:" + _t(src, names[0]), []).append(_t(src, names[-1]).replace(" ", ""))
         elif t == "namespace_definition":
             nm = n.child_by_field_name("name")
             body = n.child_by_field_name("body")
@@ -523,23 +561,31 @@ class _Walker:
             fn_ns = ns
         env = _Scope(None)
         params = fdecl.child_by_field_name("parameters")
-        for p in (params.named_children if params is not None else []):
-            if p.type in ("parameter_declaration", "optional_parameter_declaration"):
-                pn, _ = _strip_decl(p.child_by_field_name("declarator"))
-                if pn is not None and pn.type == "identifier":
-                    env.vars[_t(src, pn)] = self.resolve_class(p.child_by_field_name("type"), fn_ns, owner)
-                    el = self.elem_class(p.child_by_field_name("type"), fn_ns, owner)
-                    if el:
-                        env.vars["[]" + _t(src, pn)] = el
+        if params is not None:
+            self.bind_parameters(params, env, fn_ns, owner)
         body = n.child_by_field_name("body")
         if body is not None:
             self.visit(body, env, qual, fn_ns, owner)
+
+    def bind_parameters(self, params: Node, env: _Scope, ns: str, cls: _Cls | None) -> None:
+        for p in params.named_children:
+            if p.type in ("parameter_declaration", "optional_parameter_declaration"):
+                pn, _ = _strip_decl(p.child_by_field_name("declarator"))
+                if pn is not None and pn.type == "identifier":
+                    name = _t(self.src, pn)
+                    env.vars[name] = self.resolve_class(p.child_by_field_name("type"), ns, cls)
+                    env.vars["[]" + name] = self.elem_class(p.child_by_field_name("type"), ns, cls)
 
     def visit(self, n: Node, env: _Scope, caller: str, ns: str, cls: _Cls | None) -> None:
         t = n.type
         src = self.src
         if t in ("compound_statement", "for_statement", "for_range_loop", "if_statement", "while_statement", "lambda_expression", "switch_statement", "catch_clause"):
             env = env.child()
+        if t == "lambda_expression":
+            declarator = n.child_by_field_name("declarator")
+            params = declarator.child_by_field_name("parameters") if declarator is not None else None
+            if params is not None:
+                self.bind_parameters(params, env, ns, cls)
         if t == "declaration":
             ty_node = n.child_by_field_name("type")
             is_auto = ty_node is not None and ty_node.type == "placeholder_type_specifier"
@@ -624,7 +670,12 @@ class _Walker:
             if recv is None or fld is None or recv not in self.ctx.classes:
                 return None
             return self.field_type(recv, _t(src, fld))
+        if t == "subscript_expression":
+            return self.range_elem(e.child_by_field_name("argument"), env, ns, cls)
         if t == "call_expression":
+            made = self.named_type_argument(e.child_by_field_name("function"), ns, cls)
+            if made:
+                return made
             tgt = self.callee(e, env, ns, cls, depth + 1)
             if tgt is not None and tgt.ret is not None:
                 ow = self.ctx.classes.get(tgt.owner) if tgt.owner else None
@@ -634,6 +685,17 @@ class _Walker:
                 nm = fn.child_by_field_name("name") if fn.type == "template_function" else fn
                 return self.lookup_class(_t(src, nm).replace(" ", ""), ns, cls) if nm is not None else None  # Foo(...) temporary
         return None
+
+    def named_type_argument(self, fn: Node | None, ns: str, cls: _Cls | None) -> str | None:
+        """The class a call names as its result: `std::make_shared<A>()`, `static_cast<A*>(p)`."""
+        while fn is not None and fn.type == "qualified_identifier":
+            fn = fn.child_by_field_name("name")
+        if fn is None or fn.type != "template_function":
+            return None
+        name, args = fn.child_by_field_name("name"), fn.child_by_field_name("arguments")
+        if name is None or args is None or not args.named_children or _t(self.src, name) not in _NAMES_ITS_RESULT:
+            return None
+        return self.resolve_class(args.named_children[0], ns, cls)
 
     def field_type(self, cfqn: str, name: str, depth: int = 0):
         c = self.ctx.classes.get(cfqn)
@@ -658,6 +720,7 @@ class _Walker:
         nargs = len(args.named_children) if args is not None else 0
         if fn is None:
             return None
+        fn = _unparen(fn)
         if fn.type == "template_function":
             fn = fn.child_by_field_name("name") or fn
         if fn.type == "identifier":
@@ -682,6 +745,10 @@ class _Walker:
                 if cands:
                     break
             if not cands:
+                brought = self.f.usings.get("using:" + name)
+                if brought:
+                    cands = self.ctx.free.get(brought[-1], [])
+            if not cands:
                 for u in self.f.usings.get(ns, []) + self.f.usings.get("", []):
                     cands = self.ctx.free.get(f"{u}::{name}", [])
                     if cands:
@@ -696,6 +763,9 @@ class _Walker:
             name = _t(src, nm)
             if fn.child_by_field_name("scope") is None:
                 scope_txt = ""
+            head, sep, tail = scope_txt.partition("::")
+            if self.f.usings.get("alias:" + head):
+                scope_txt = self.f.usings["alias:" + head][-1] + sep + tail
             cfq = self.lookup_class(scope_txt, ns, cls) if scope_txt else None
             if cfq is not None:
                 return _choose([m for m in self.ctx.method_candidates(cfq, name) if m.static or True], nargs)
@@ -739,7 +809,7 @@ class _Walker:
                     return
             g.unresolved += 1
             return
-        fn = call.child_by_field_name("function")
+        fn = _unparen(call.child_by_field_name("function"))
         if fn.type == "template_function":
             fn = fn.child_by_field_name("name") or fn
         if fn.type == "identifier":
