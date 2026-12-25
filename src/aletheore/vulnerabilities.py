@@ -604,7 +604,7 @@ def _npm_package_manager_major(repo_path: Path) -> int:
         return 0
     try:
         data = _read_package_json(package_json)
-    except (json.JSONDecodeError, RecursionError):
+    except (OSError, json.JSONDecodeError, RecursionError):
         return 0
     if not isinstance(data, dict):
         return 0
