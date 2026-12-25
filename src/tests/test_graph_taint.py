@@ -1,5 +1,5 @@
-Warning: truncated output (original token count: 161205)
-Total output lines: 15233
+Warning: truncated output (original token count: 161658)
+Total output lines: 15286
 
 from dataclasses import replace
 from pathlib import Path
@@ -728,6 +728,59 @@ def test_python_graph_relative_to_exception_proof_respects_dominance_and_overwri
 
     path_findings = [item for item in findings if item.get("cwe") == ["CWE-22"]]
     assert bool(path_findings) is expected
+    assert skipped == []
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [
+        'os.remove(name)',
+        'os.unlink(name)',
+        'os.mkdir(name)',
+        'os.open(name, os.O_RDONLY)',
+        'Path(name).open().read()',
+    ],
+)
+def test_python_graph_reports_request_paths_at_os_and_path_open_sinks(tmp_path, operation):
+    (tmp_path / "app.py").write_text(
+        "import os\n"
+        "from pathlib import Path\n"
+        "def handler(request):\n"
+        '    name = request.args.get("name")\n'
+        f"    return {operation}\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["python"]),
+        [{"file": "app.py", "handler": "handler", "path": "/files/{name}"}],
+    )
+
+    path_findings = [item for item in findings if item.get("cwe") == ["CWE-22"]]
+    assert len(path_findings) == 1
+    assert path_findings[0]["path"] == "app.py"
+    assert skipped == []
+
+
+@pytest.mark.parametrize("operation", ["os.remove(candidate)", "candidate.open().read()"])
+def test_python_graph_path_containment_stays_quiet_for_os_and_path_open(tmp_path, operation):
+    (tmp_path / "app.py").write_text(
+        "import os\n"
+        "from pathlib import Path\n"
+        "def handler(request):\n"
+        '    root = Path("/srv/items").resolve()\n'
+        '    candidate = (root / request.args.get("name")).resolve()\n'
+        "    if candidate.is_relative_to(root):\n"
+        f"        return {operation}\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["python"]),
+        [{"file": "app.py", "handler": "handler", "path": "/files/{name}"}],
+    )
+
+    assert not [item for item in findings if item.get("cwe") == ["CWE-22"]]
     assert skipped == []
 
 
@@ -2423,51 +2476,7 @@ def test_javascript_graph_taint_keeps_esm_path_sanitizer_controls_quiet(tmp_path
         + f'function runQuery(file) {{ const safe = {basename_call}(file); return fs.readFileSync(safe); }}\n',
     )
 
-    findings, skipped = find_javascript_graph_sql_candidates(
-        repo, build_call_graph(repo, ["javascript"]),
-        [{"file": "app.js", "handler": "handler", "path": "/files/:name"}],
-    )
-
-    assert findings == []
-    assert skipped == []
-
-
-def test_javascript_graph_does_not_trust_project_basename_as_path_sanitizer(tmp_path):
-    repo = _js_repo(
-        tmp_path, ".js",
-        'const { runQuery } = require("./db");\nfunction handler(req) { runQuery(req.query.name); }\n',
-        'const fs = require("fs");\nconst path = require("./path");\n'
-        'function runQuery(file) { const safe = path.basename(file); return fs.readFileSync(safe); }\n'
-        'module.exports = { runQuery };\n',
-    )
-    (repo / "path.js").write_text(
-        "exports.basename = value => value;\n", encoding="utf-8",
-    )
-
-    findings, skipped = find_javascript_graph_sql_candidates(
-        repo, build_call_graph(repo, ["javascript"]),
-        [{"file": "app.js", "handler": "handler", "path": "/files/:name"}],
-    )
-
-    assert skipped == []
-    assert [finding["rule_id"] for finding in findings] == [
-        "javascript-graph-cross-file-path-traversal",
-    ]
-
-
-def test_javascript_graph_taint_keeps_cross_file_basename_return_quiet(tmp_path):
-    repo = _js_repo(
-        tmp_path, ".js",
-        'const { normalize, read } = require("./db");\nfunction handler(req) { read(normalize(req.query.name)); }\n',
-        'const fs = require("fs");\nconst path = require("path");\n'
-        'function normalize(name) { return path.basename(name); }\n'
-        'function read(name) { return fs.readFileSync(name); }\n'
-        'module.exports = { normalize, read };\n',
-    )
-
-    findings, skipped = find_javascript_graph_sql_candidates(
-        repo, build_call_graph(repo, ["javascript"]),
-        [{"file": "app.js", "handler": "handler", "path": "/fi…111205 tokens truncated…"
+    findings, skipped = find_javascript_gra…111658 tokens truncated…"
     assert finding["cwe"] == ["CWE-78"]
     assert finding["path"] == "helper.c"
 

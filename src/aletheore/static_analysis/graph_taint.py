@@ -477,8 +477,16 @@ def _path_traversal_sink(function: _Function, call: Node, tainted: set[str]) -> 
     name = qualified.rsplit(".", 1)[-1]
     positional, keywords = _call_arguments(call, function.source)
     path = None
-    if name == "open" and (qualified == "open" or qualified.endswith(".open")):
+    if qualified in {"open", "builtins.open", "io.open"}:
         path = positional[0] if positional else keywords.get("file")
+    elif qualified in {
+        "os.open", "os.remove", "os.unlink", "os.mkdir", "os.makedirs",
+        "os.rmdir", "os.stat", "os.lstat", "os.chmod", "os.chown", "os.truncate",
+    }:
+        path = positional[0] if positional else keywords.get("path")
+    elif qualified.endswith(".open") and name == "open":
+        receiver = call.child_by_field_name("function")
+        path = receiver.child_by_field_name("object") if receiver is not None else None
     elif name in {"read_text", "read_bytes", "write_text", "write_bytes", "unlink", "mkdir", "rmdir"}:
         receiver = call.child_by_field_name("function")
         receiver = receiver.child_by_field_name("object") if receiver is not None else None
@@ -514,8 +522,16 @@ def _python_path_is_guarded(function: _Function, sink: Node, tainted: set[str]) 
     """Suppress path flow only inside a branch proving canonical containment."""
     sink_function = _text(function.source, sink.child_by_field_name("function")).casefold()
     positional, keywords = _call_arguments(sink, function.source)
-    if sink_function == "open" or sink_function.endswith(".open"):
+    if sink_function in {"open", "builtins.open", "io.open"}:
         sink_path = positional[0] if positional else keywords.get("file")
+    elif sink_function in {
+        "os.open", "os.remove", "os.unlink", "os.mkdir", "os.makedirs",
+        "os.rmdir", "os.stat", "os.lstat", "os.chmod", "os.chown", "os.truncate",
+    }:
+        sink_path = positional[0] if positional else keywords.get("path")
+    elif sink_function.endswith(".open"):
+        receiver = sink.child_by_field_name("function")
+        sink_path = receiver.child_by_field_name("object") if receiver is not None else None
     else:
         receiver = sink.child_by_field_name("function")
         sink_path = receiver.child_by_field_name("object") if receiver is not None else None

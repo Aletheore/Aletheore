@@ -1,5 +1,5 @@
-Warning: truncated output (original token count: 127615)
-Total output lines: 7867
+Warning: truncated output (original token count: 127811)
+Total output lines: 7880
 
 # Deterministic scanner coverage audit — 2026-12-19
 
@@ -1313,19 +1313,7 @@ claim arbitrary variable, helper, or cross-file dataflow.
 
 The complete deterministic Semgrep fixture/catalog suite passed **13 tests**
 on Semgrep 1.177.0, including expected finding-line checks and safe controls.
-The work was pushed in commits `f…77615 tokens truncated…ava receiver-type check now follows a bounded superclass chain for
-inherited HTTP client fields and for repository-defined subclasses of known
-HTTP client types. It resolves classes in the same source file and unique
-repository-local superclass declarations across files; private inherited
-fields and ambiguous superclass names do not establish a client receiver.
-Route fixtures confirm that inherited JDK `HttpClient` fields and a local
-subclass retain their SSRF findings, while the existing fake-client shadowing
-cases stay quiet. The Java graph subset passed **225 tests**, and the full
-cross-language graph-taint test file passed **852 tests** with Ruff clean.
-Superclasses outside the scanned repository and the other listed gaps remain
-unresolved.
-
-Apache `var` receiver inference now recognizes `HttpClients.createDefault()`,
+The work was pushed in commits `f…77811 tokens truncated…ence now recognizes `HttpClients.createDefault()`,
 `createSystem()`, and `createMinimal()` for the supported Apache 4 and 5
 factory namespaces. Simple-name calls require the matching import; a fake
 `FakeHttpClients` factory remains quiet.
@@ -2975,3 +2963,16 @@ remain in the graph suite. An unconditional `candidate.relative_to(root)` now
 also proves containment because an escaping path raises before the sink; a
 conditional check or later overwrite keeps the finding. Complex aliasing and
 symlink races still require additional modeling.
+
+### Expand Python graph path sinks to common filesystem APIs (2026-12-25)
+
+The native Python route graph now treats `Path.open()` and the direct `os`
+filesystem operations `open`, `remove`, `unlink`, `mkdir`, `makedirs`,
+`rmdir`, `stat`, `lstat`, `chmod`, `chown`, and `truncate` as path sinks.
+Request-derived paths reach the existing CWE-22 CLI dataflow category, while
+the existing canonical containment proof keeps guarded `os.remove()` and
+`Path.open()` controls quiet. The complete graph-taint and static-analysis
+orchestrator selection passed (**1,228 tests**); focused sink and containment
+regressions passed (**11 tests**). This does not model every filesystem API,
+multiple path arguments such as rename destinations, symlink races, or
+cross-function exception semantics.
