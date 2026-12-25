@@ -8507,3 +8507,17 @@ deterministic Semgrep suite.
 - Security-race scanner suite: **35 passed**. Ruff and `git diff --check`
   passed. This remains a LOW-confidence race hint; a context manager named
   like a lock is not proof of runtime atomicity.
+
+
+### Conditional IDOR owner fallback precision (2026-12-26)
+
+- Python and JavaScript regressions showed the IDOR hint suppressed a lookup
+  when an owner expression mentioned the current principal but could fall
+  back to a request-controlled owner (`if/else` or `||`).
+- Owner-scoped suppression now rejects conditional and logical-fallback
+  expressions, keeping the route lookup as a review hint. Plain principal
+  bindings and the existing nested helper binding remain quiet controls.
+- The new regression failed before the change and passes afterward. IDOR,
+  static-analysis orchestrator, and evidence suites: **206 passed**. Ruff and
+  `git diff --check` passed. This remains a heuristic hint, not a proof of
+  object-level authorization.

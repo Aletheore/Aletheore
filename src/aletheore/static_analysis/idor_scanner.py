@@ -141,6 +141,7 @@ _PRINCIPAL = re.compile(
     r"req\s*\.\s*tenant)\b",
     re.I,
 )
+_OWNER_FALLBACK = re.compile(r"\?(?!\.)|\|\||&&|\?\?|\b(?:if|else|or)\b", re.I)
 
 
 def _owner_scoped_lookup(body: str, match: re.Match[str], language: str = "") -> bool:
@@ -180,7 +181,7 @@ def _owner_bound_to_principal(arguments: str) -> bool:
     for binding in _OWNER_BINDING.finditer(arguments):
         value_end = _binding_value_end(arguments, binding.end())
         value = arguments[binding.end():value_end]
-        if _PRINCIPAL.search(value):
+        if _PRINCIPAL.search(value) and not _OWNER_FALLBACK.search(value):
             return True
     return False
 

@@ -621,6 +621,31 @@ def test_idor_owner_binding_keeps_nested_call_arguments_together(tmp_path):
     assert [(finding["path"], finding["line"]) for finding in result["findings"]] == [("routes.py", 4)]
 
 
+def test_idor_conditional_owner_fallback_does_not_prove_scoped_lookup(tmp_path):
+    (tmp_path / "routes.py").write_text(
+        "def python_detail(request):\n"
+        '    return User.objects.get(pk=request.path_params["user_id"], '
+        'owner=request.user if request.user.is_staff else request.data["owner"])\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "routes.js").write_text(
+        "function javascriptDetail(req) {\n"
+        "  return db.find({ id: req.params.userId, owner: currentUser.id || req.body.owner });\n"
+        "}\n",
+        encoding="utf-8",
+    )
+
+    result = check_idor_hints(tmp_path, [
+        {"method": "GET", "path": "/users/{user_id}", "file": "routes.py", "line": 1, "handler": "python_detail"},
+        {"method": "GET", "path": "/users/{userId}", "file": "routes.js", "line": 1, "handler": "javascriptDetail"},
+    ])
+
+    assert [(finding["path"], finding["line"]) for finding in result["findings"]] == [
+        ("routes.py", 2),
+        ("routes.js", 2),
+    ]
+
+
 def test_idor_owner_filter_masking_handles_language_specific_syntax(tmp_path):
     (tmp_path / "routes.py").write_text(
         "def scoped(request):\n"
