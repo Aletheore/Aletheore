@@ -6032,6 +6032,93 @@ def test_java_graph_taint_follows_explicit_process_builder_command_setters(tmp_p
     assert skipped == []
 
 
+def test_java_graph_taint_follows_local_list_builder_into_shell_command(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(HttpServletRequest request) { Db.run(request.getHeader("cmd")); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static void run(String value) { List<String> args = new ArrayList<>(); '
+        'if (System.getProperty("os.name").contains("Windows")) { args.add("cmd.exe"); args.add("/c"); } '
+        'else { args.add("sh"); args.add("-c"); } args.add("echo " + value); '
+        'ProcessBuilder builder = new ProcessBuilder(); builder.command(args); builder.start(); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/run"}],
+    )
+
+    finding, = [item for item in findings if item["cwe"] == ["CWE-78"]]
+    assert finding["rule_id"] == "java-graph-cross-file-command-injection"
+    assert finding["path"] == "Db.java"
+    assert skipped == []
+
+
+def test_java_graph_taint_follows_local_list_into_process_builder_constructor(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(HttpServletRequest request) { Db.run(request.getHeader("cmd")); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static void run(String value) { List<String> args = new ArrayList<>(); '
+        'args.add("sh"); args.add("-c"); args.add("echo " + value); '
+        'ProcessBuilder builder = new ProcessBuilder(args); builder.start(); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/run"}],
+    )
+
+    finding, = [item for item in findings if item["cwe"] == ["CWE-78"]]
+    assert finding["rule_id"] == "java-graph-cross-file-command-injection"
+    assert skipped == []
+
+
+def test_java_graph_taint_keeps_local_list_non_shell_command_quiet(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(HttpServletRequest request) { Db.run(request.getHeader("cmd")); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static void run(String value) { List<String> args = new ArrayList<>(); '
+        'args.add("safe-tool"); args.add("--input"); args.add(value); '
+        'ProcessBuilder builder = new ProcessBuilder(); builder.command(args); builder.start(); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/run"}],
+    )
+
+    assert not any(item["cwe"] == ["CWE-78"] for item in findings)
+    assert skipped == []
+
+
+def test_java_graph_taint_does_not_join_shell_and_input_from_exclusive_branches(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(HttpServletRequest request) { Db.run(request.getHeader("cmd")); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static void run(String value) { List<String> args = new ArrayList<>(); '
+        'if (value == null) { args.add("sh"); args.add("-c"); } '
+        'else { args.add("echo " + value); } ProcessBuilder builder = new ProcessBuilder(); '
+        'builder.command(args); builder.start(); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/run"}],
+    )
+
+    assert not any(item["cwe"] == ["CWE-78"] for item in findings)
+    assert skipped == []
 def test_java_graph_taint_keeps_safe_or_overwritten_process_builder_quiet(tmp_path):
     (tmp_path / "Controller.java").write_text(
         'class Controller { void handler(HttpServletRequest request) { Db.run(request.getParameter("cmd")); } }\n',
