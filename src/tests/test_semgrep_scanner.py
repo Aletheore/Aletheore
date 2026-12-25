@@ -401,6 +401,10 @@ def test_java_ecb_fallback_filter_requires_unique_safe_properties_override(tmp_p
     duplicate.write_text("cipher=AES/GCM/NoPadding\n", encoding="utf-8")
     assert _filter_proven_java_crypto_config_findings([finding], tmp_path) == [finding]
 
+    duplicate.unlink()
+    config.write_text("cipher=AES/CCM/NoPadding\n" + ("#" + "x" * 1_000_001), encoding="utf-8")
+    assert _filter_proven_java_crypto_config_findings([finding], tmp_path) == [finding]
+
 
 def test_go_ssrf_filter_removes_request_and_response_getters_but_keeps_http_clients(tmp_path):
     source = '''package p
