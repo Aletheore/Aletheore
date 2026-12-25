@@ -7,6 +7,8 @@ import re
 from pathlib import Path
 
 import tree_sitter_c_sharp
+import tree_sitter_c
+import tree_sitter_cpp
 import tree_sitter_java
 import tree_sitter_javascript
 import tree_sitter_kotlin
@@ -29,6 +31,8 @@ _JS = Language(tree_sitter_javascript.language())
 _TS = Language(tree_sitter_typescript.language_typescript())
 _TSX = Language(tree_sitter_typescript.language_tsx())
 _SWIFT = Language(tree_sitter_swift.language())
+_C = Language(tree_sitter_c.language())
+_CPP = Language(tree_sitter_cpp.language())
 _JS_EXTENSIONS = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"}
 _JAVA_FEATURES = (
     "external-general-entities",
@@ -56,6 +60,8 @@ def _finding(relative: str, line: int, language: str) -> dict:
             "javascript": "javascript-xml-external-entities-enabled",
             "typescript": "javascript-xml-external-entities-enabled",
             "swift": "swift-xml-external-entities-enabled",
+            "c": "c-xml-external-entities-enabled",
+            "cpp": "cpp-xml-external-entities-enabled",
         }[language],
         "rule_name": "XML parser enables external entity processing",
         "severity": "warning" if high else "info",
@@ -396,6 +402,40 @@ def _swift_findings(source: bytes, relative: str) -> tuple[list[dict], str | Non
     return findings, None
 
 
+_C_XML_OPTION_CALLS = {
+    "xmlReadMemory", "xmlReadFile", "xmlReadDoc", "xmlCtxtReadMemory",
+    "xmlCtxtReadFile", "xmlCtxtReadDoc", "xmlCtxtSetOptions", "xmlCtxtUseOptions",
+}
+_C_XML_UNSAFE_FLAGS = {"XML_PARSE_NOENT", "XML_PARSE_DTDLOAD", "XML_PARSE_DTDATTR", "XML_PARSE_DTDVALID"}
+_C_XML_GLOBAL_ENABLE_CALLS = {
+    "xmlSubstituteEntitiesDefault", "xmlThrDefSubstituteEntitiesDefaultValue",
+    "xmlThrDefLoadExtDtdDefaultValue",
+}
+
+
+def _c_cpp_findings(source: bytes, relative: str, language: str) -> tuple[list[dict], str | None]:
+    """Find direct libxml2 parser options that enable DTD/entity processing."""
+    parser = Parser(_C if language == "c" else _CPP)
+    tree = parser.parse(source)
+    if tree.root_node.has_error:
+        return [], f"{language.upper()} source did not parse cleanly"
+    findings: list[dict] = []
+    for node in _walk(tree.root_node):
+        if node.type != "call_expression":
+            continue
+        function = node.child_by_field_name("function")
+        arguments = node.child_by_field_name("arguments")
+        name = _text(source, function).rsplit("::", 1)[-1]
+        values = arguments.named_children if arguments is not None else []
+        if name in _C_XML_GLOBAL_ENABLE_CALLS and values and _text(source, values[0]).strip() == "1":
+            findings.append(_finding(relative, node.start_point.row + 1, language))
+        elif name in _C_XML_OPTION_CALLS and values:
+            options = _text(source, values[-1])
+            if "XML_PARSE_NO_XXE" not in options and any(flag in options for flag in _C_XML_UNSAFE_FLAGS):
+                findings.append(_finding(relative, node.start_point.row + 1, language))
+    return findings, None
+
+
 def _analyze(path: Path, relative: str) -> tuple[list[dict], str | None]:
     source = read_bytes_or_none(path)
     if source is None:
@@ -419,13 +459,20 @@ def _analyze(path: Path, relative: str) -> tuple[list[dict], str | None]:
         return _js_findings(source, relative, language, language_parser)
     if suffix == ".swift":
         return _swift_findings(source, relative)
+    if suffix in {".c", ".h"}:
+        return _c_cpp_findings(source, relative, "c")
+    if suffix in {".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx"}:
+        return _c_cpp_findings(source, relative, "cpp")
     return [], None
 
 
 def check_xml_entity_settings(repo_path: Path) -> dict:
     """Find explicit unsafe XML parser settings across supported ecosystems."""
     repo = Path(repo_path).resolve()
-    suffixes = _JS_EXTENSIONS | {".py", ".java", ".kt", ".cs", ".php", ".rb", ".swift"}
+    suffixes = _JS_EXTENSIONS | {
+        ".py", ".java", ".kt", ".cs", ".php", ".rb", ".swift",
+        ".c", ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx",
+    }
     jobs = [(path, path.relative_to(repo).as_posix()) for path in _iter_source_files(repo)
             if path.suffix.lower() in suffixes]
     return cached_findings(

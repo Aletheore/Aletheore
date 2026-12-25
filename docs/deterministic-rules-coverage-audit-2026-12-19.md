@@ -7724,3 +7724,14 @@ passed in the same focused selection (**18 passed**). This only detects
 explicitly broad base-uri sources; it does not claim that a missing
 `base-uri` directive is exploitable or that an application is free of
 base-tag injection.
+
+### Add native C and C++ XML entity setting checks (2026-12-25)
+
+The native XML entity settings scanner now parses C and C++ source for direct
+libxml2 parser flags that enable entity substitution or DTD loading, including
+context-based parser configuration calls and global entity defaults. It
+respects the explicit `XML_PARSE_NO_XXE` mitigation and reports malformed
+source as a scanner skip. The scanner's fixture replay now includes the
+existing positive and safe C/C++ libxml2 cases (**5 XML scanner tests passed**).
+This is syntax-level parser-configuration coverage: it does not resolve
+arbitrary option aliases or prove that parsed data is attacker-controlled.

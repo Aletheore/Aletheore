@@ -36,6 +36,8 @@ def test_native_xml_entity_scanner_matches_all_supported_rule_fixtures():
         "javascript-xml-entity-expansion-enabled.js",
         "javascript-xml-entity-expansion-enabled.ts",
         "xml-xxe/swift.swift",
+        "xml-xxe/libxml2.c",
+        "xml-xxe/libxml2.cpp",
     )
     for name in fixture_names:
         fixture = FIXTURES / name
