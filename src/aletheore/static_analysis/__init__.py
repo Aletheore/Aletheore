@@ -854,6 +854,7 @@ def annotate_route_reachable_findings(
                             "ruby-graph-sensitive-data-in-logs",
                             "kotlin-graph-sensitive-data-in-logs",
                             "swift-graph-sensitive-data-in-logs",
+                            "rust-graph-sensitive-data-in-logs",
                         }
                         else "request-input-to-sql"
                     ),
