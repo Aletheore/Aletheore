@@ -8260,3 +8260,13 @@ do not falsely shadow that imported callable. If Python's compiler rejects
 source accepted by tree-sitter, the existing bounded assignment fallback is
 retained. The graph-taint suite passed (1,214 tests); Ruff, py_compile, and
 git diff --check passed.
+
+
+### Trace both Node copy paths for traversal (2026-12-25)
+
+The JavaScript/TypeScript native route graph now checks both source and
+destination arguments for Node filesystem copy operations: copyFile,
+copyFileSync, cp, and cpSync, including fs.promises forms. Request-controlled
+source and destination cases produce CWE-22 CLI dataflow candidates; a
+path.basename-constrained destination remains quiet. The full graph-taint
+suite passed (1,221 tests), as did Ruff, py_compile, and git diff --check.
