@@ -165,7 +165,7 @@ class _Ctx:
         self.deferred: list = []
         self.macros: set[str] = set()
         self.macro_bodies: dict[str, tuple[set[str], str]] = {}
-        self.aliases: dict[str, tuple[str, str]] = {}   # alias fqn -> (its namespace, the class name it stands for)
+        self.aliases: dict[str, dict[str, tuple[str, str]]] = {}   # alias fqn -> file -> (namespace, class it stands for)
 
     # ---------- indexing ----------
     def index_scope(self, f: _File, container: Node, ns: str, cls: _Cls | None) -> None:
@@ -239,7 +239,8 @@ class _Ctx:
                 or target.type not in ("type_identifier", "qualified_identifier", "template_type"):
             return
         alias = _t(f.src, name)
-        self.aliases[f"{ns}::{alias}" if ns else alias] = (ns, _t(f.src, target).replace(" ", "").split("<")[0])
+        key = f"{ns}::{alias}" if ns else alias
+        self.aliases.setdefault(key, {})[f.rel] = (ns, _t(f.src, target).replace(" ", "").split("<")[0])
 
     def index_member(self, f: _File, m: Node, c: _Cls, ns: str) -> None:
         src = f.src
@@ -459,7 +460,13 @@ class _Walker:
         if depth < 4:
             for cand in self.ctx.ns_candidates(ns, name):
                 if cand in self.ctx.aliases:
-                    target_ns, target = self.ctx.aliases[cand]
+                    by_file = self.ctx.aliases[cand]
+                    found = by_file.get(self.f.rel)
+                    if found is None:
+                        if len(set(by_file.values())) != 1:
+                            return None  # other files disagree about what the name stands for
+                        found = next(iter(by_file.values()))
+                    target_ns, target = found
                     return self.lookup_class(target, target_ns, None, depth + 1)
         return None
 
@@ -482,12 +489,12 @@ class _Walker:
             if qn is not None and any(c.type == "namespace" for c in n.children):
                 self.f.usings.setdefault(ns, []).append(_t(src, qn).replace(" ", ""))
             elif qn is not None and qn.type == "qualified_identifier":
-                full = _t(src, qn).replace(" ", "").lstrip(":")
-                self.f.usings.setdefault("using:" + full.split("::")[-1], []).append(full)
+                full = _t(src, qn).replace(" ", "")
+                self.f.usings.setdefault(f"using:{ns}:{full.split('::')[-1]}", []).append(full)
         elif t == "namespace_alias_definition":
             names = n.named_children
             if len(names) >= 2:
-                self.f.usings.setdefault("alias:" + _t(src, names[0]), []).append(_t(src, names[-1]).replace(" ", ""))
+                self.f.usings.setdefault(f"alias:{ns}:{_t(src, names[0])}", []).append(_t(src, names[-1]).replace(" ", ""))
         elif t == "namespace_definition":
             nm = n.child_by_field_name("name")
             body = n.child_by_field_name("body")
@@ -603,9 +610,7 @@ class _Walker:
                         ty = self.type_of(val, env, ns, cls) if val is not None else None
                     else:
                         ty = self.resolve_class(ty_node, ns, cls)
-                        el = self.elem_class(ty_node, ns, cls)
-                        if el:
-                            env.vars["[]" + _t(src, pn)] = el
+                    env.vars["[]" + _t(src, pn)] = None if is_auto else self.elem_class(ty_node, ns, cls)
                     env.vars[_t(src, pn)] = ty
                     if is_auto and val is not None and val.type == "lambda_expression":
                         env.vars["()" + _t(src, pn)] = (pn.start_point[0] + 1, pn.start_point[1])
@@ -618,6 +623,7 @@ class _Walker:
             pn, _ = _strip_decl(d)
             if pn is not None and pn.type == "identifier":
                 env.vars[_t(src, pn)] = self.range_elem(n.child_by_field_name("right"), env, ns, cls)
+                env.vars["[]" + _t(src, pn)] = None
         if t == "call_expression":
             self.one_call(n, env, caller, ns, cls)
         for c in n.children:
@@ -671,7 +677,10 @@ class _Walker:
                 return None
             return self.field_type(recv, _t(src, fld))
         if t == "subscript_expression":
-            return self.range_elem(e.child_by_field_name("argument"), env, ns, cls)
+            container = e.child_by_field_name("argument")
+            if self.type_of(container, env, ns, cls, depth + 1) is not None:
+                return None  # a class of this repository: its own operator[] decides, not the template argument
+            return self.range_elem(container, env, ns, cls)
         if t == "call_expression":
             made = self.named_type_argument(e.child_by_field_name("function"), ns, cls)
             if made:
@@ -688,14 +697,49 @@ class _Walker:
 
     def named_type_argument(self, fn: Node | None, ns: str, cls: _Cls | None) -> str | None:
         """The class a call names as its result: `std::make_shared<A>()`, `static_cast<A*>(p)`."""
+        scopes: list[str] = []
         while fn is not None and fn.type == "qualified_identifier":
+            scope = fn.child_by_field_name("scope")
+            if scope is not None:
+                scopes.append(_t(self.src, scope))
             fn = fn.child_by_field_name("name")
         if fn is None or fn.type != "template_function":
             return None
         name, args = fn.child_by_field_name("name"), fn.child_by_field_name("arguments")
         if name is None or args is None or not args.named_children or _t(self.src, name) not in _NAMES_ITS_RESULT:
             return None
+        word = _t(self.src, name)
+        if word in ("make_shared", "make_unique") and scopes != ["std"]:
+            if scopes or any(self.ctx.free.get(c) for c in self.ctx.ns_candidates(ns, word)):
+                return None  # the repository's own factory: its declared return type says what it makes
         return self.resolve_class(args.named_children[0], ns, cls)
+
+    def visible(self, kind: str, ns: str, name: str) -> tuple[str, list[str]]:
+        """The innermost enclosing namespace holding a `using` or namespace alias for `name`, and what it lists."""
+        parts = ns.split("::") if ns else []
+        for i in range(len(parts), -1, -1):
+            scope = "::".join(parts[:i])
+            found = self.f.usings.get(f"{kind}:{scope}:{name}")
+            if found:
+                return scope, found
+        return "", []
+
+    def expand_alias(self, scope_txt: str, ns: str) -> str:
+        """`l::x` with `namespace l = lib;` in view is `::lib::x`, `lib` read where the alias was declared."""
+        for _ in range(5):
+            head, sep, tail = scope_txt.partition("::")
+            declared, targets = self.visible("alias", ns, head)
+            if not targets:
+                break
+            target, ns = targets[-1], declared
+            first = target.lstrip(":").partition("::")[0]
+            if target.startswith("::") or not self.visible("alias", ns, first)[1]:
+                known = next((c for c in self.ctx.ns_candidates(ns, target)
+                              if any(k.startswith(c + "::") for k in (*self.ctx.free, *self.ctx.classes))),
+                             target.lstrip(":"))
+                return "::" + known + sep + tail
+            scope_txt = target + sep + tail
+        return scope_txt
 
     def field_type(self, cfqn: str, name: str, depth: int = 0):
         c = self.ctx.classes.get(cfqn)
@@ -720,12 +764,13 @@ class _Walker:
         nargs = len(args.named_children) if args is not None else 0
         if fn is None:
             return None
+        parenthesised = fn.type == "parenthesized_expression"
         fn = _unparen(fn)
         if fn.type == "template_function":
             fn = fn.child_by_field_name("name") or fn
         if fn.type == "identifier":
             name = _t(src, fn)
-            if name in self.ctx.macros:
+            if name in self.ctx.macros and not parenthesised:
                 return None
             found, _ = env.lookup(name)
             if found:
@@ -745,9 +790,12 @@ class _Walker:
                 if cands:
                     break
             if not cands:
-                brought = self.f.usings.get("using:" + name)
+                declared, brought = self.visible("using", ns, name)
                 if brought:
-                    cands = self.ctx.free.get(brought[-1], [])
+                    keys = {next((c for c in self.ctx.ns_candidates(declared, t) if c in self.ctx.free), t) for t in brought}
+                    if len(keys) != 1:
+                        return None  # an overload set from several namespaces: arity alone cannot choose
+                    cands = self.ctx.free.get(keys.pop(), [])
             if not cands:
                 for u in self.f.usings.get(ns, []) + self.f.usings.get("", []):
                     cands = self.ctx.free.get(f"{u}::{name}", [])
@@ -763,9 +811,8 @@ class _Walker:
             name = _t(src, nm)
             if fn.child_by_field_name("scope") is None:
                 scope_txt = ""
-            head, sep, tail = scope_txt.partition("::")
-            if self.f.usings.get("alias:" + head):
-                scope_txt = self.f.usings["alias:" + head][-1] + sep + tail
+            if scope_txt:
+                scope_txt = self.expand_alias(scope_txt, ns)
             cfq = self.lookup_class(scope_txt, ns, cls) if scope_txt else None
             if cfq is not None:
                 return _choose([m for m in self.ctx.method_candidates(cfq, name) if m.static or True], nargs)

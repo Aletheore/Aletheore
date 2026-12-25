@@ -21,7 +21,9 @@ CASES = {
 
 def _callees(tmp_path, source):
     (tmp_path / "a.cpp").write_text(source)
-    return {e.callee for e in build_call_graph(tmp_path, ["cpp"]).edges}
+    graph = build_call_graph(tmp_path, ["cpp"])
+    assert not graph.failed_languages
+    return {e.callee for e in graph.edges}
 
 
 @pytest.mark.parametrize("name", list(CASES))
@@ -33,3 +35,63 @@ def test_the_call_is_linked(tmp_path, name):
 def test_a_lambda_parameter_of_another_type_hides_the_outer_variable(tmp_path):
     source = A + "void f(A a){auto l=[](int a){a.go();};}\n"
     assert _callees(tmp_path, source) == set()
+
+
+TWO = "struct A{void go(){}};\nstruct B{void go(){}};\n"
+
+
+def test_an_alias_in_one_file_does_not_retarget_another_files(tmp_path):
+    (tmp_path / "a.cpp").write_text("struct A{void go(){}};\nusing R=A;\nvoid fa(R r){r.go();}\n")
+    (tmp_path / "b.cpp").write_text("struct B{void go(){}};\nusing R=B;\nvoid fb(R r){r.go();}\n")
+    edges = {(e.caller, e.callee) for e in build_call_graph(tmp_path, ["cpp"]).edges}
+    assert edges == {("fa", "A::go"), ("fb", "B::go")}
+
+
+def _lines(tmp_path, source):
+    (tmp_path / "a.cpp").write_text(source)
+    graph = build_call_graph(tmp_path, ["cpp"])
+    assert not graph.failed_languages
+    return {(e.caller, e.callee, e.callee_line) for e in graph.edges}
+
+
+HELPERS = ("namespace a{int helper(){return 1;}}\n"
+           "namespace outer{namespace a{int helper(){return 2;}}\n")
+
+
+@pytest.mark.parametrize("source,expected", [
+    (HELPERS + "using a::helper;\nint f(){return helper();}}\n", {("f", "helper", 2)}),
+    ("namespace a{int helper(){return 1;}}\nnamespace x{int helper(){return 2;}}\n"
+     "namespace hidden{namespace x=a;}\nint f(){return x::helper();}\n", {("f", "helper", 2)}),
+    ("namespace a{int h(){return 1;}}\nnamespace b{int h(){return 2;}}\nnamespace first{using a::h;}\n"
+     "namespace second{using namespace b;\nint f(){return h();}}\n", {("f", "h", 2)}),
+    ("namespace a{int helper(int x){return 1;}}\nnamespace b{int helper(double x){return 2;}}\n"
+     "using a::helper;\nusing b::helper;\nint f(){return helper(1);}\n", set()),
+    ("namespace lib{int helper(){return 1;}}\nnamespace a=lib;\nnamespace b=a;\nint f(){return b::helper();}\n",
+     {("f", "helper", 1)}),
+    ("namespace lib{int helper(){return 1;}}\nnamespace a=lib;\nnamespace x{namespace lib{int helper(){return 2;}}\n"
+     "int f(){return a::helper();}}\n", {("f", "helper", 1)}),
+], ids=["relative using", "alias stays in its namespace", "using stays in its namespace",
+        "two imported overloads", "chained alias", "alias target resolved where declared"])
+def test_namespace_bindings(tmp_path, source, expected):
+    assert _lines(tmp_path, source) == expected
+
+
+@pytest.mark.parametrize("source", [
+    TWO + "namespace custom{struct vector_base{};template<class T> struct vector{B& operator[](int){static B b;return b;}};}\n"
+          "void f(custom::vector<A>& v){v[0].go();}\n",
+    "#include <vector>\n" + TWO + "struct Buffer{B& operator[](int){static B b;return b;}};\n"
+    "void f(std::vector<A>& v, Buffer& b){{Buffer& v = b; v[0].go();}}\n",
+], ids=["custom vector", "shadowed by a local"])
+def test_a_subscript_does_not_borrow_an_element_class(tmp_path, source):
+    assert "A::go" not in _callees(tmp_path, source)
+
+
+def test_a_repository_make_shared_keeps_its_own_return_type(tmp_path):
+    source = TWO + "namespace app{template<class T> B make_shared(){return B();}}\n" \
+                   "void f(){auto b = app::make_shared<A>(); b.go();}\n"
+    assert "A::go" not in _callees(tmp_path, source)
+
+
+def test_a_parenthesised_name_skips_the_macro_of_that_name(tmp_path):
+    source = "int helper(int x);\n#define helper(x) ((x)+1)\nint helper(int x){return x;}\nint f(){return (helper)(1);}\n"
+    assert "helper" in _callees(tmp_path, source)
