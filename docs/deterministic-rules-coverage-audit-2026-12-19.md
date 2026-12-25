@@ -7546,3 +7546,13 @@ helper returning a query parameter remains quiet. The full graph-taint,
 shared-model, and return-flow suites passed (**1,292 tests**), Ruff passed,
 and `git diff --check` passed. Equivalent helper-return coverage is still
 needed for the other native web-language graph passes.
+
+### Preserve Origin provenance through Go helper returns (2025-12-25)
+
+The Go graph pass now carries a separate Origin taint class through resolved
+call arguments and return summaries. A request handler that receives an Origin
+value from a helper return and writes it to the same response writer that
+allows credentials produces a CWE-942 hint; a query-parameter return stays
+quiet. The full graph-taint, shared-model, and return-flow suites passed
+(**1,292 tests**), Ruff passed, and `git diff --check` passed. The equivalent
+return-flow handling remains to be added to other native web-language passes.
