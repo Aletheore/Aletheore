@@ -47,10 +47,10 @@ PIECES = {
     },
     "csharp": {
         "wrap": lambda body: "using System.Text.RegularExpressions;\nclass A {\n static void f(string x, bool c) {\n" + body + "\n }\n static void run(string v) {}\n}\n",
-        "neg": '!Regex.IsMatch(x, @"^[0-9]+$")', "pos": 'Regex.IsMatch(x, @"^[0-9]+$")', "weak": '!Regex.IsMatch(x, @"[0-9]+")',
+        "neg": '!Regex.IsMatch(x, @"^[0-9]+\\z")', "pos": 'Regex.IsMatch(x, @"^[0-9]+\\z")', "weak": '!Regex.IsMatch(x, @"[0-9]+")',
         "if": lambda cond, body, other=None: f"if ({cond}) {{ {body} }}" + (f" else {{ {other} }}" if other else ""),
         "exit": "return;", "sink": "run(x);", "over": 'x = x + "a";', "alias": lambda y, x: f"var {y} = {x};",
-        "neg_alias": '!Regex.IsMatch(y, @"^[0-9]+$")',
+        "neg_alias": '!Regex.IsMatch(y, @"^[0-9]+\\z")',
         "loop": lambda body: f"for (int i = 0; i < 3; i++) {{ {body} }}",
     },
     "go": {
@@ -99,12 +99,12 @@ PIECES = {
     },
     "swift": {
         "wrap": lambda body: "func f(x: String, c: Bool) {\n    var x = x\n" + body + "\n}\nfunc run(_ v: String) {}\n",
-        "neg": 'x.range(of: "^[0-9]+$", options: .regularExpression) == nil',
-        "pos": 'x.range(of: "^[0-9]+$", options: .regularExpression) != nil',
+        "neg": 'x.range(of: "^[0-9]+\\\\z", options: .regularExpression) == nil',
+        "pos": 'x.range(of: "^[0-9]+\\\\z", options: .regularExpression) != nil',
         "weak": 'x.range(of: "[0-9]+", options: .regularExpression) == nil',
         "if": lambda cond, body, other=None: f"if {cond} {{ {body} }}" + (f" else {{ {other} }}" if other else ""),
         "exit": "return", "sink": "run(x)", "over": 'x = x + "a"', "alias": lambda y, x: f"let {y} = {x}",
-        "neg_alias": 'y.range(of: "^[0-9]+$", options: .regularExpression) == nil',
+        "neg_alias": 'y.range(of: "^[0-9]+\\\\z", options: .regularExpression) == nil',
         "loop": lambda body: f"for i in 0..<3 {{ {body} }}",
     },
     "c_cpp": {
@@ -604,7 +604,7 @@ def test_real_java_system_exit_still_stops_the_current_path():
 
 def test_csharp_environment_exit_with_shadowing_class_does_not_prove_guard():
     code = ('using System.Text.RegularExpressions; class A { static class Environment { public static void Exit(int value) {} } '
-            'static void f(string x) { if (!Regex.IsMatch(x, @"^[0-9]+$")) { Environment.Exit(1); } run(x); } '
+            'static void f(string x) { if (!Regex.IsMatch(x, @"^[0-9]+\\z")) { Environment.Exit(1); } run(x); } '
             'static void run(string value) {} }')
     fact = guard("csharp", code, "f", "run", {"x"})
     assert fact.status == "unguarded", fact.to_dict()
@@ -612,7 +612,7 @@ def test_csharp_environment_exit_with_shadowing_class_does_not_prove_guard():
 
 def test_csharp_environment_exit_with_shadowing_parameter_does_not_prove_guard():
     code = ('using System.Text.RegularExpressions; class A { class FakeEnvironment { public void Exit(int value) {} } '
-            'static void f(string x, FakeEnvironment Environment) { if (!Regex.IsMatch(x, @"^[0-9]+$")) '
+            'static void f(string x, FakeEnvironment Environment) { if (!Regex.IsMatch(x, @"^[0-9]+\\z")) '
             '{ Environment.Exit(1); } run(x); } static void run(string value) {} }')
     fact = guard("csharp", code, "f", "run", {"x"})
     assert fact.status == "unguarded", fact.to_dict()
@@ -627,7 +627,7 @@ def test_csharp_environment_alias_does_not_prove_guard():
 
 
 def test_real_csharp_environment_exit_still_stops_the_current_path():
-    code = ('using System.Text.RegularExpressions; class A { static void f(string x) { if (!Regex.IsMatch(x, @"^[0-9]+$")) '
+    code = ('using System.Text.RegularExpressions; class A { static void f(string x) { if (!Regex.IsMatch(x, @"^[0-9]+\\z")) '
             '{ Environment.Exit(1); } run(x); } static void run(string value) {} }')
     fact = guard("csharp", code, "f", "run", {"x"})
     assert fact.status == "proven", fact.to_dict()
@@ -918,6 +918,48 @@ def test_javascript_regex_literal_preserves_flags_after_slash_in_character_class
     assert _javascript_regex_literal("/[[]/") == ("[[]", "")
     assert _javascript_regex_literal("/[[a]/") == ("[[a]", "")
     assert _javascript_regex_literal(r"/^[0-9]+[\/]?$/gy") == (r"^[0-9]+[\/]?$", "gy")
+
+
+@pytest.mark.parametrize("anchor", [r"\z", r"\Z"])
+def test_javascript_identity_escape_is_not_mistaken_for_an_end_anchor(anchor):
+    code = (f"function f(x) {{ if (!/^[0-9]+{anchor}/.test(x)) {{ return; }} run(x); }}\n"
+            "function run(v) {}\n")
+    fact = guard("javascript", code, "f", "run", {"x"})
+    assert fact.status != "proven", fact.to_dict()
+
+
+@pytest.mark.parametrize("anchor", ["$", r"\Z"])
+def test_csharp_regex_end_anchor_before_final_newline_is_not_a_strong_guard(anchor):
+    code = ("using System.Text.RegularExpressions; class A {\n"
+            f" static void f(string x) {{ if (!Regex.IsMatch(x, @\"^[0-9]+{anchor}\")) return; run(x); }}\n"
+            " static void run(string v) {}\n}\n")
+    fact = guard("csharp", code, "f", "run", {"x"})
+    assert fact.status != "proven", fact.to_dict()
+
+
+def test_csharp_absolute_end_anchor_still_proves_ascii_digits():
+    code = ("using System.Text.RegularExpressions; class A {\n"
+            " static void f(string x) { if (!Regex.IsMatch(x, @\"^[0-9]+\\z\")) return; run(x); }\n"
+            " static void run(string v) {}\n}\n")
+    assert guard("csharp", code, "f", "run", {"x"}).status == "proven"
+
+
+def test_python_absolute_uppercase_z_anchor_remains_strict():
+    code = ("import re\ndef f(x):\n    if not re.match(r'^[0-9]+\\Z', x):\n"
+            "        return\n    run(x)\ndef run(v):\n    pass\n")
+    assert guard("python", code, "f", "run", {"x"}).status == "proven"
+
+
+@pytest.mark.parametrize(
+    ("language", "code"),
+    [
+        ("php", "<?php function f($x) { if (!preg_match('/^[0-9]+\\\\Z/', $x)) return; run($x); } function run($v) {}"),
+        ("ruby", "def f(x)\n return unless /^[0-9]+\\\\Z/.match?(x)\n run(x)\nend\ndef run(v); end\n"),
+    ],
+)
+def test_perl_compatible_uppercase_z_is_not_assumed_strict(language, code):
+    fact = guard(language, code, "f", "run", {"x"})
+    assert fact.status != "proven", fact.to_dict()
 
 
 # ---------------------------------------------------------------------------- unknown states
