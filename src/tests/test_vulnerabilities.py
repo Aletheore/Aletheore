@@ -819,7 +819,8 @@ def test_parse_packages_config_reads_exact_nuget_versions_and_ignores_incomplete
         '  <package id="Serilog" version="4.0.1" />\n'
         '  <package id="No.Version" targetFramework="net472" />\n'
         '  <package version="1.2.3" />\n'
-        '  <package id="Serilog" version="4.0.1" />\n'
+        '  <package id="serilog" version="4.0.1" />\n'
+        '  <metadata><package id="Nested.Decoy" version="9.9.9" /></metadata>\n'
         '</packages>\n',
         encoding="utf-8",
     )
@@ -858,7 +859,8 @@ def test_packages_config_and_packages_lock_are_both_retained(tmp_path):
         encoding="utf-8",
     )
     (tmp_path / "packages.config").write_text(
-        '<packages><package id="Legacy.Package" version="1.0.0" /></packages>',
+        '<packages><package id="modern.package" version="2.0.0" />'
+        '<package id="Legacy.Package" version="1.0.0" /></packages>',
         encoding="utf-8",
     )
 

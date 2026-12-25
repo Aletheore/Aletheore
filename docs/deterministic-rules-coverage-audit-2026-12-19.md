@@ -8232,7 +8232,9 @@ passed.
 
 NuGet SCA now reads exact package versions from legacy `packages.config`
 files, including namespaced XML and nested project directories. It deduplicates
-repeated entries, keeps `packages.config` pins alongside `packages.lock.json`
-pins in mixed directories, ignores incomplete XML entries, and reports the
-package cap as partial advisory coverage. Parser, nested-discovery, mixed
-manifest, and truncation regressions were added.
+repeated entries case-insensitively using NuGet package ID semantics, reads
+only package elements directly under the root, keeps `packages.config` pins
+alongside `packages.lock.json` pins in mixed directories, ignores incomplete
+XML entries, and reports the package cap as partial advisory coverage. Parser,
+nested-discovery, mixed-manifest, false-positive-control, and truncation
+regressions were added.

@@ -1304,19 +1304,20 @@ def _parse_packages_config_pins(repo_path: Path) -> list[tuple[str, str, str]]:
         return _DependencyPins()
 
     pins = _DependencyPins()
-    seen: set[tuple[str, str, str]] = set()
-    for package in _xml_descendants(root, "package"):
+    seen: set[tuple[str, str]] = set()
+    for package in _xml_children(root, "package"):
         name = package.attrib.get("id")
         version = package.attrib.get("version")
         if not name or not version:
             continue
-        pin = (name, version, "NuGet")
-        if pin in seen:
+        key = (name.casefold(), version)
+        if key in seen:
             continue
         if len(pins) >= _MAX_LOCKFILE_PACKAGES:
             pins.truncation_reason = "packages.config package count limit exceeded"
             break
-        seen.add(pin)
+        seen.add(key)
+        pin = (name, version, "NuGet")
         pins.append(pin)
     return pins
 
@@ -1341,7 +1342,12 @@ def _parse_nuget_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     # packages.config is the corresponding exact-version source for older
     # projects. They can coexist in a monorepo directory, so retain both.
     config_pins = _parse_packages_config_pins(repo_path)
-    pins.extend(pin for pin in config_pins if pin not in pins)
+    seen_nuget_pins = {(name.casefold(), version) for name, version, ecosystem in pins if ecosystem == "NuGet"}
+    for pin in config_pins:
+        key = (pin[0].casefold(), pin[1])
+        if key not in seen_nuget_pins:
+            seen_nuget_pins.add(key)
+            pins.append(pin)
     if pins:
         return _DependencyPins(pins, truncation_reason=config_pins.truncation_reason)
 
