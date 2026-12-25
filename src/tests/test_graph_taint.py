@@ -8231,6 +8231,39 @@ def test_ruby_graph_route_local_html_escape_control_stays_quiet(tmp_path):
     assert not any(item["rule_id"] == "ruby-graph-route-reflected-xss" for item in findings)
 
 
+def test_ruby_graph_taint_finds_route_local_path_traversal(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler\n    File.read(params[:path])\n  end\nend\n',
+        "",
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/files"}],
+    )
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "ruby-graph-route-path-traversal"]
+    assert finding["cwe"] == ["CWE-22"]
+
+
+def test_ruby_graph_route_local_basename_control_stays_quiet(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler\n    File.read(File.basename(params[:path]))\n  end\nend\n',
+        "",
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/files"}],
+    )
+
+    assert skipped == []
+    assert not any(item["rule_id"] == "ruby-graph-route-path-traversal" for item in findings)
+
+
 def test_ruby_route_local_sql_flow_is_mapped_to_cli_dataflow(tmp_path):
     repo = _ruby_repo(
         tmp_path,
@@ -8329,6 +8362,26 @@ def test_ruby_route_local_xss_is_mapped_to_cli_dataflow(tmp_path):
     finding, = [item for item in evidence["findings"] if item["rule_id"] == "ruby-graph-route-reflected-xss"]
     assert finding["cwe"] == ["CWE-79"]
     assert evidence["dataflow_paths"][0]["category"] == "request-input-to-xss"
+
+
+def test_ruby_route_local_path_flow_is_mapped_to_cli_dataflow(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler\n    File.read(params[:path])\n  end\nend\n',
+        "",
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules,
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/files"}],
+        repo, build_call_graph(repo, ["ruby"]),
+    )
+
+    finding, = [item for item in evidence["findings"] if item["rule_id"] == "ruby-graph-route-path-traversal"]
+    assert finding["cwe"] == ["CWE-22"]
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-path-traversal"
 
 
 def test_ruby_graph_taint_tracks_instance_field_alias_to_sql(tmp_path):

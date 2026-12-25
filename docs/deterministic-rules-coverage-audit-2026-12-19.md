@@ -7377,3 +7377,14 @@ dataflow as `request-input-to-xss`. The graph-taint, return-flow, and
 shared-model suites passed (**1,250 tests**), Ruff passed, and
 `git diff --check` passed. This remains LOW/INFO candidate coverage and does
 not model every Rails rendering helper or HTML sanitizer.
+
+### Add Ruby route-local path-traversal flow (2026-12-25)
+
+The Ruby native graph pass now checks direct route-handler file operations.
+`File.read(params[:path])` produces a CWE-22 candidate, while a recognized
+`File.basename` control stays quiet. The candidate maps to CLI dataflow as
+`request-input-to-path-traversal`. The graph-taint, return-flow, and
+shared-model suites passed (**1,253 tests**), Ruff passed, and
+`git diff --check` passed. This remains LOW/INFO candidate coverage; basename
+is the only direct sanitizer modeled here, and broader resolved-path
+containment checks remain unmodeled.

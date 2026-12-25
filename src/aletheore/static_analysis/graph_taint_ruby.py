@@ -987,13 +987,17 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         ssrf_flow = _ruby_is_ssrf_sink(current, sink, tainted)
                         redirect_flow = _ruby_is_open_redirect_sink(current, sink, tainted)
                         xss_flow = _ruby_is_xss_sink(current, sink, _ruby_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"]))
-                    if not sql_flow and not command_flow and not ssrf_flow and not redirect_flow and not xss_flow:
+                    path_tainted = _ruby_path_tainted_names_at(current, set(path_seed_names), sink.start_byte, fx["path"])
+                    with use_fx(fx["path"]):
+                        path_flow = _ruby_is_path_sink(current, sink, path_tainted)
+                    if not sql_flow and not command_flow and not ssrf_flow and not redirect_flow and not xss_flow and not path_flow:
                         continue
                     line = sink.start_point[0] + 1
                     for flow_kind, active in (
                         ("sql", sql_flow), ("command", command_flow), ("ssrf", ssrf_flow),
                         ("redirect", redirect_flow),
                         ("xss", xss_flow),
+                        ("path", path_flow),
                     ):
                         if not active:
                             continue
@@ -1003,6 +1007,7 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                             "ssrf": "ruby-graph-route-ssrf",
                             "redirect": "ruby-graph-route-open-redirect",
                             "xss": "ruby-graph-route-reflected-xss",
+                            "path": "ruby-graph-route-path-traversal",
                         }[flow_kind]
                         identity = (current.path, line, root.path, source_line, rule_id)
                         if identity in seen:
@@ -1016,11 +1021,13 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                                 if flow_kind == "command" else "Request input may reach an outbound URL in a route handler"
                                 if flow_kind == "ssrf" else "Request input may reach a redirect target in a route handler"
                                 if flow_kind == "redirect" else "Request input may reach unsafe HTML output in a route handler"
+                                if flow_kind == "xss" else "Request input may reach a filesystem path in a route handler"
                             ),
                             "severity": "info", "type": "vulnerability", "category": "security",
                             "cwe": [
                                 "CWE-89" if flow_kind == "sql" else "CWE-78" if flow_kind == "command"
-                                else "CWE-918" if flow_kind == "ssrf" else "CWE-601" if flow_kind == "redirect" else "CWE-79"
+                                else "CWE-918" if flow_kind == "ssrf" else "CWE-601" if flow_kind == "redirect"
+                                else "CWE-79" if flow_kind == "xss" else "CWE-22"
                             ],
                             "confidence": "LOW", "hint": True,
                             "evidence_type": "internal_graph_taint_candidate", "request_input_flow": True,
@@ -1031,6 +1038,7 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                                 if flow_kind == "command" else "Request-derived Ruby input may reach an outbound URL in this route handler; validate its scheme and host against an explicit allowlist."
                                 if flow_kind == "ssrf" else "Request-derived Ruby input may reach a redirect target in this route handler; allow only local paths or explicitly approved origins."
                                 if flow_kind == "redirect" else "Request-derived Ruby input may reach raw or html_safe in this route handler; HTML-escape it before marking it safe."
+                                if flow_kind == "xss" else "Request-derived Ruby input may reach a filesystem operation in this route handler; resolve it and enforce containment beneath an approved base directory."
                             ),
                             "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
                         })

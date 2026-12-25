@@ -684,6 +684,7 @@ def annotate_route_reachable_findings(
                             "java-graph-cross-file-path-traversal",
                             "go-graph-cross-file-path-traversal",
                             "ruby-graph-cross-file-path-traversal",
+                            "ruby-graph-route-path-traversal",
                             "php-graph-cross-file-path-traversal",
                             "rust-graph-cross-file-path-traversal",
                             "kotlin-graph-cross-file-path-traversal",
