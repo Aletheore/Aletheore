@@ -63,28 +63,49 @@ def _python_findings(source: str, relative: str) -> tuple[list[dict], str | None
         tree = ast.parse(source, filename=relative)
     except (SyntaxError, RecursionError, ValueError) as exc:
         return [], f"Python source could not be parsed ({type(exc).__name__})"
-    settings: dict[str, bool] = {}
-    findings = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Dict):
-            for target in node.targets:
-                if isinstance(target, ast.Name):
-                    for key, value in zip(node.value.keys, node.value.values):
-                        if isinstance(key, ast.Constant) and key.value == "strict" and isinstance(value, ast.Constant) and value.value is False:
-                            settings[target.id] = True
-        if not isinstance(node, ast.Call):
+    def disables_strict(value: ast.AST) -> bool:
+        return isinstance(value, ast.Dict) and any(
+            isinstance(key, ast.Constant) and key.value == "strict"
+            and isinstance(item, ast.Constant) and item.value is False
+            for key, item in zip(value.keys, value.values)
+        )
+
+    assignments = sorted(
+        (node for node in ast.walk(tree) if isinstance(node, (ast.Assign, ast.AnnAssign))),
+        key=lambda node: (node.lineno, node.col_offset),
+    )
+    variable_states: dict[str, list[tuple[tuple[int, int], bool]]] = {}
+    for assignment in assignments:
+        value = assignment.value
+        if value is None:
             continue
+        targets = assignment.targets if isinstance(assignment, ast.Assign) else [assignment.target]
+        for target in targets:
+            if not isinstance(target, ast.Name):
+                continue
+            state = disables_strict(value)
+            if isinstance(value, ast.Name):
+                prior = [flag for position, flag in variable_states.get(value.id, [])
+                         if position < (assignment.lineno, assignment.col_offset)]
+                state = prior[-1] if prior else False
+            variable_states.setdefault(target.id, []).append(
+                ((assignment.lineno, assignment.col_offset), state)
+            )
+
+    def variable_is_unsafe(name: str, before: tuple[int, int]) -> bool:
+        prior = [flag for position, flag in variable_states.get(name, []) if position < before]
+        return prior[-1] if prior else False
+
+    findings = []
+    calls = sorted((node for node in ast.walk(tree) if isinstance(node, ast.Call)),
+                   key=lambda node: (node.lineno, node.col_offset))
+    for node in calls:
         function = node.func
         name = function.id if isinstance(function, ast.Name) else function.attr if isinstance(function, ast.Attribute) else ""
         if name != "OneLogin_Saml2_Settings" or not node.args:
             continue
         arg = node.args[0]
-        disabled = isinstance(arg, ast.Name) and settings.get(arg.id, False)
-        disabled = disabled or isinstance(arg, ast.Dict) and any(
-            isinstance(key, ast.Constant) and key.value == "strict"
-            and isinstance(value, ast.Constant) and value.value is False
-            for key, value in zip(arg.keys, arg.values)
-        )
+        disabled = variable_is_unsafe(arg.id, (node.lineno, node.col_offset)) if isinstance(arg, ast.Name) else disables_strict(arg)
         if disabled:
             findings.append(_finding(relative, node.lineno, "python-saml-strict-validation-disabled"))
     return findings, None

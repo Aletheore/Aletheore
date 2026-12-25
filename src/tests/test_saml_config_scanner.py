@@ -73,3 +73,17 @@ def test_php_saml_alias_tracking_stops_after_configuration_overwrite(tmp_path):
     findings, reason = _analyze(source, source.name)
     assert reason is None
     assert [item["line"] for item in findings] == [2, 6]
+
+
+def test_python_saml_config_alias_tracking_stops_after_overwrite(tmp_path):
+    source = tmp_path / "saml.py"
+    source.write_text(
+        "settings = {'strict': False}\n"
+        "auth = OneLogin_Saml2_Settings(settings)\n"
+        "settings = {'strict': True}\n"
+        "safe = OneLogin_Saml2_Settings(settings)\n",
+        encoding="utf-8",
+    )
+    findings, reason = _analyze(source, source.name)
+    assert reason is None
+    assert [item["line"] for item in findings] == [2]
