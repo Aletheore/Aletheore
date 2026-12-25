@@ -1321,9 +1321,11 @@ def find_javascript_graph_sql_candidates(
                     )
                     html_tainted = _js_html_tainted_names_at(current, set(html_seeds), sink.start_byte, fx["html"])
                     with use_fx(fx["general"]):
-                        sql_flow = cross_file and is_call and _js_sql_sink(current, sink, tainted)
+                        sql_flow = (cross_file or (current.key == root.key and root.key in route_root_keys)) and is_call and _js_sql_sink(current, sink, tainted)
                         ssrf_flow = cross_file and is_call and _js_ssrf_sink(current, sink, tainted)
-                        command_flow = cross_file and is_call and _js_command_injection_sink(current, sink, tainted)
+                        command_flow = (cross_file or current.key == root.key) and is_call and _js_command_injection_sink(
+                            current, sink, tainted,
+                        )
                         redirect_flow = (
                             cross_file or current.key == root.key or bool(path)
                         ) and _js_open_redirect_sink(current, sink, tainted)
@@ -1353,7 +1355,7 @@ def find_javascript_graph_sql_candidates(
                         "javascript-graph-prototype-pollution"
                         if prototype_flow else "javascript-graph-cors-origin-reflection"
                         if cors_flow else "javascript-graph-cross-file-ssrf"
-                        if ssrf_flow else "javascript-graph-cross-file-command-injection"
+                        if ssrf_flow else ("javascript-graph-cross-file-command-injection" if cross_file else "javascript-graph-route-command-injection")
                         if command_flow else
                         ("javascript-graph-cross-file-path-traversal" if cross_file else "javascript-graph-route-path-traversal")
                         if path_flow else "javascript-graph-cross-file-reflected-xss"
@@ -1366,7 +1368,7 @@ def find_javascript_graph_sql_candidates(
                         if redos_flow else "javascript-graph-cross-file-xxe"
                         if xxe_flow else "javascript-graph-cross-file-nosql-injection"
                         if nosql_flow else "javascript-graph-cross-file-header-log-injection"
-                        if header_log_flow else "javascript-graph-cross-file-sql-injection"
+                        if header_log_flow else ("javascript-graph-cross-file-sql-injection" if cross_file else "javascript-graph-route-sql-injection")
                     )
                     identity = (current.path, sink_line, candidate_source_file, candidate_source_line, rule_id)
                     if identity in seen:
@@ -1381,7 +1383,7 @@ def find_javascript_graph_sql_candidates(
                             "Request Origin may be reflected into Access-Control-Allow-Origin while credentials are enabled"
                             if cors_flow else
                             "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
-                            if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
+                            if ssrf_flow else "Request input may reach shell execution through Aletheore's route-reachable call graph"
                             if command_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
                             if path_flow else "Request input may reach an HTML response through a resolved cross-file call path"
                             if xss_flow else "Request input may reach a redirect destination through a resolved cross-file call path"
@@ -1400,7 +1402,7 @@ def find_javascript_graph_sql_candidates(
                             "Request or browser input reaches lodash's dynamic path setter through Aletheore's flow graph; reject prototype-related path components and use a safe setter."
                             if prototype_flow else "Request-derived Origin is reflected into Access-Control-Allow-Origin while Access-Control-Allow-Credentials is enabled; validate Origin against an explicit allowlist and return only an approved origin."
                             if cors_flow else "Request-derived JavaScript/TypeScript input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
-                            if ssrf_flow else "Request-derived JavaScript/TypeScript input reaches shell execution through Aletheore's resolved cross-file call graph; use execFile with an argument array and no shell."
+                            if ssrf_flow else "Request-derived JavaScript/TypeScript input reaches shell execution through Aletheore's route-reachable call graph; use execFile with an argument array and no shell."
                             if command_flow else "Request-derived JavaScript/TypeScript input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
                             if path_flow else "Request-derived JavaScript/TypeScript input reaches an HTML response through Aletheore's resolved cross-file call graph; escape for HTML or sanitize markup with a maintained context-aware sanitizer."
                             if xss_flow else "Request-derived JavaScript/TypeScript input reaches a redirect destination through Aletheore's resolved cross-file call graph; accept only local paths or validate against an explicit origin allowlist."

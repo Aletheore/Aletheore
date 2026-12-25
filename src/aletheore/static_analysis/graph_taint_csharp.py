@@ -44,6 +44,10 @@ _CSHARP_SQL_COMMAND_EXECUTION = {
     "ExecuteReader", "ExecuteReaderAsync", "ExecuteXmlReader", "ExecuteXmlReaderAsync",
 }
 _CSHARP_HTTP_SINKS = {"GetAsync", "GetStringAsync", "GetByteArrayAsync", "GetStreamAsync", "PostAsync", "PutAsync", "PatchAsync", "DeleteAsync"}
+_CSHARP_REDIRECT_SINKS = {
+    "redirect", "redirectpermanent", "redirectpreservemethod",
+    "redirectpermanentpreservemethod",
+}
 _CSHARP_LOG_METHODS = {"logtrace", "logdebug", "loginformation", "logwarning", "logerror", "logcritical", "trace", "debug", "information", "warning", "error", "critical", "log"}
 
 
@@ -439,6 +443,26 @@ def _csharp_is_path_sink(function: _Function, call, tainted: set[str]) -> bool:
         and (_csharp_is_source(path, function.source) or _contains_identifier(path, function.source, tainted))
         for path in paths
     )
+
+
+def _csharp_is_open_redirect_sink(function: _Function, call, tainted: set[str]) -> bool:
+    """Recognize tainted ASP.NET redirect URLs, excluding LocalRedirect.
+
+    ASP.NET's ControllerBase.Redirect family and HttpResponse.Redirect accept
+    absolute external destinations. LocalRedirect performs the framework's
+    local URL validation, so it is deliberately not treated as a sink.
+    RedirectToAction/RedirectToRoute generate application routes and are also
+    excluded because their arguments are action/route data, not destination URLs.
+    """
+    if _csharp_name(call, function.source).casefold() not in _CSHARP_REDIRECT_SINKS:
+        return False
+    args = _csharp_arguments(call)
+    if not args:
+        return False
+    value = args[0]
+    if value.type == "argument" and value.named_children:
+        value = value.named_children[0]
+    return _csharp_is_source(value, function.source) or _contains_identifier(value, function.source, tainted)
 
 
 def _csharp_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
@@ -1326,9 +1350,11 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                     tainted = _csharp_tainted_names_at(current, set(seed_names), sink.start_byte, fx["general"])
                     html_tainted = _csharp_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"])
                     with use_fx(fx["general"]):
-                        sql_flow = cross_file and _csharp_is_sql_sink(current, sink, tainted)
+                        sql_flow = (cross_file or current.key == root.key) and _csharp_is_sql_sink(current, sink, tainted)
                         ssrf_flow = cross_file and _csharp_is_ssrf_sink(current, sink, tainted)
-                        command_flow = cross_file and _csharp_is_command_sink(current, sink, tainted)
+                        command_flow = (cross_file or current.key == root.key) and _csharp_is_command_sink(
+                            current, sink, tainted,
+                        )
                     nosql_flow = (cross_file or current.key == root.key) and _csharp_is_nosql_sink(
                         current, sink, tainted, fx["general"],
                     )
@@ -1339,9 +1365,12 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                         )
                     with use_fx(fx["html"]):
                         xss_flow = cross_file and _csharp_is_xss_sink(current, sink, html_tainted)
+                    redirect_flow = (cross_file or current.key == root.key) and _csharp_is_open_redirect_sink(
+                        current, sink, tainted,
+                    )
                     xxe_flow = cross_file and _csharp_is_xxe_sink(current, sink, tainted)
                     header_log_flow = _csharp_header_log_sink(current, sink, tainted) if cross_file else None
-                    if not sql_flow and not nosql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not xxe_flow and not header_log_flow and not cors_flow:
+                    if not sql_flow and not nosql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not xxe_flow and not header_log_flow and not cors_flow:
                         continue
                     line = sink.start_point[0] + 1
                     cors_args = _csharp_arguments(sink) if cors_flow else []
@@ -1354,18 +1383,24 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                         "csharp-graph-cors-origin-reflection" if cors_flow else
                         "csharp-graph-nosql-injection" if nosql_flow else
                         "csharp-graph-cross-file-ssrf" if ssrf_flow else
-                        "csharp-graph-cross-file-command-injection" if command_flow else
+                        ("csharp-graph-cross-file-command-injection" if cross_file else "csharp-graph-route-command-injection") if command_flow else
                         ("csharp-graph-cross-file-path-traversal" if cross_file else "csharp-graph-route-path-traversal") if path_flow else
                         "csharp-graph-cross-file-reflected-xss" if xss_flow else
+                        ("csharp-graph-cross-file-open-redirect" if cross_file else "csharp-graph-route-open-redirect") if redirect_flow else
                         "csharp-graph-cross-file-xxe" if xxe_flow else
                         "csharp-graph-cross-file-header-log-injection" if header_log_flow else
-                        "csharp-graph-cross-file-sql-injection"
+                        ("csharp-graph-cross-file-sql-injection" if cross_file else "csharp-graph-route-sql-injection")
                     )
                     identity = (current.path, line, root.path, source_line, rule_id)
                     if identity in seen:
                         continue
                     seen.add(identity)
                     guard = guard_annotation("csharp", flow, root, hops, current, sink, set(tainted | html_tainted | path_tainted), rule_id)
+                    if redirect_flow and guard.get("status") == "proven":
+                        # The shared path-sensitive guard model proves this exact
+                        # redirect value local or allow-listed on every path to
+                        # the sink. Preserve hints when that proof is unknown.
+                        continue
                     findings.append({
                         "tool": "aletheore_graph", "rule_id": rule_id,
                         "rule_name": (
@@ -1374,15 +1409,16 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                             "Request-controlled JSON may reach a MongoDB query as a raw BSON filter"
                             if nosql_flow else
                             "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
-                            if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
+                            if ssrf_flow else "Request input may reach shell execution through Aletheore's route-reachable call graph"
                             if command_flow else "Request input may reach a filesystem operation through the native C# graph"
                             if path_flow else "Request input may reach raw HTML output through a resolved cross-file call path"
-                            if xss_flow else "Request input may reach an XML reader with external entities enabled through a resolved cross-file call path"
+                            if xss_flow else "Request input may reach an HTTP redirect destination through the native C# graph"
+                            if redirect_flow else "Request input may reach an XML reader with external entities enabled through a resolved cross-file call path"
                             if xxe_flow else "Request input may reach a response header or logger through a resolved cross-file call path"
-                            if header_log_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                            if header_log_flow else "Request input may reach dynamic SQL through Aletheore's native C# graph"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-942" if cors_flow else "CWE-943" if nosql_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-611" if xxe_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
+                        "cwe": ["CWE-942" if cors_flow else "CWE-943" if nosql_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-611" if xxe_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "column": sink.start_point[1] + 1,
@@ -1392,13 +1428,14 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                             "Request-derived text is parsed as a raw BSON document and reaches a MongoDB collection query; use typed filters and bind values."
                             if nosql_flow else
                             "Request-derived C# input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
-                            if ssrf_flow else "Request-derived C# input reaches shell execution through Aletheore's resolved cross-file call graph; avoid shell interpreters or strictly validate command arguments."
+                            if ssrf_flow else "Request-derived C# input reaches shell execution through Aletheore's route-reachable call graph; avoid shell interpreters or strictly validate command arguments."
                             if command_flow else "Request-derived C# input reaches a filesystem operation through Aletheore's native C# call graph; constrain it to an approved base directory."
                             if path_flow else "Request-derived C# input reaches raw HTML output through Aletheore's resolved cross-file call graph; preserve Razor encoding or encode for HTML before writing."
-                            if xss_flow else "Request-derived C# XML reaches XmlReader with DTD parsing and an external resolver explicitly enabled; prohibit DTD processing or set XmlResolver to null."
+                            if xss_flow else "Request-derived C# input reaches an HTTP redirect destination through Aletheore's graph; use LocalRedirect for local-only destinations or validate external origins against an explicit allowlist."
+                            if redirect_flow else "Request-derived C# XML reaches XmlReader with DTD parsing and an external resolver explicitly enabled; prohibit DTD processing or set XmlResolver to null."
                             if xxe_flow else "Request-derived C# input reaches a response header through Aletheore's resolved cross-file call graph; remove CR and LF before writing the header."
                             if header_log_flow == "header" else "Request-derived C# input reaches a logger through Aletheore's resolved cross-file call graph; remove CR and LF before logging and prefer structured fields."
-                            if header_log_flow else "Request-derived C# input reaches dynamic SQL through Aletheore's resolved cross-file call graph; use query parameters."
+                            if header_log_flow else "Request-derived C# input reaches dynamic SQL through Aletheore's native graph; use query parameters."
                         ),
                         "flow_source": {"file": candidate_source_file, "line": candidate_source_line},
                         "flow_hops": [] if cors_flow else list(hops),

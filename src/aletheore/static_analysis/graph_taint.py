@@ -1919,7 +1919,7 @@ def find_python_graph_sql_candidates(
                             nosql_flow = _nosql_sink(current, sink, structured_names)
                         cors_flow = False
                     if not cross_file and not cors_flow:
-                        sql_flow = ssrf_flow = command_flow = xss_flow = xpath_flow = False
+                        sql_flow = ssrf_flow = xss_flow = xpath_flow = False
                         template_flow = xxe_flow = redos_flow = ldap_flow = nosql_flow = False
                         header_log_flow = None
                     if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not xpath_flow and not redirect_flow and not template_flow and not xxe_flow and not redos_flow and not ldap_flow and not nosql_flow and not header_log_flow and not cors_flow:
@@ -1931,7 +1931,7 @@ def find_python_graph_sql_candidates(
                     rule_id = (
                         "python-graph-cors-origin-reflection"
                         if cors_flow else "python-graph-cross-file-ssrf"
-                        if ssrf_flow else "python-graph-cross-file-command-injection"
+                        if ssrf_flow else ("python-graph-cross-file-command-injection" if cross_file else "python-graph-route-command-injection")
                         if command_flow else ("python-graph-cross-file-path-traversal" if cross_file else "python-graph-route-path-traversal")
                         if path_flow else "python-graph-cross-file-reflected-xss"
                         if xss_flow else "python-graph-cross-file-xpath-injection"
@@ -1957,7 +1957,7 @@ def find_python_graph_sql_candidates(
                             if cors_flow else
                             "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
                             if ssrf_flow else
-                            "Request input may reach shell execution through a resolved cross-file call path"
+                            "Request input may reach shell execution through Aletheore's route-reachable call graph"
                             if command_flow else
                             "Request input may reach a filesystem operation through a resolved cross-file call path"
                             if path_flow else
@@ -1999,7 +1999,7 @@ def find_python_graph_sql_candidates(
                             if cors_flow else
                             "Request-derived Python input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
                             if ssrf_flow else
-                            "Request-derived Python input reaches shell execution through Aletheore's resolved cross-file call graph; pass arguments without a shell or use a strict allowlist."
+                            "Request-derived Python input reaches shell execution through Aletheore's route-reachable call graph; pass arguments without a shell or use a strict allowlist."
                             if command_flow else
                             "Request-derived Python input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
                             if path_flow else

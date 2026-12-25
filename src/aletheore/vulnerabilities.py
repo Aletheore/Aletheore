@@ -2065,6 +2065,8 @@ def check_vulnerabilities(
         }
         if ecosystem.casefold() == "go":
             finding["go_affected_imports"] = _go_affected_imports(detail, name)
+        elif ecosystem.casefold() == "crates.io":
+            finding["cargo_affected_functions"] = _cargo_affected_functions(detail, name)
         findings.append(finding)
 
     return {"checked": True, "reason": None, "findings": findings, **_pin_info_fields(pin_info)}
@@ -2100,6 +2102,39 @@ def _go_affected_imports(detail: dict, package_name: str) -> list[dict]:
                 if isinstance(item.get("goarch", []), list) else [],
             })
     return output
+
+
+def _cargo_affected_functions(detail: dict, package_name: str) -> list[str]:
+    """Return RustSec's canonical affected function paths for this crate only.
+
+    RustSec's OSV export places function paths in
+    ``affected[].ecosystem_specific.affects.functions``. Newer producers may
+    also use ``affected_functions``; accept both without reading database-
+    specific metadata, whose shape is not portable across advisory sources.
+    """
+    output: list[str] = []
+    affected = detail.get("affected", []) if isinstance(detail, dict) else []
+    if not isinstance(affected, list):
+        return output
+    for entry in affected:
+        if not isinstance(entry, dict):
+            continue
+        package = entry.get("package")
+        name = package.get("name") if isinstance(package, dict) else None
+        specific = entry.get("ecosystem_specific")
+        if name != package_name or not isinstance(specific, dict):
+            continue
+        values: list[object] = []
+        direct_functions = specific.get("affected_functions")
+        if isinstance(direct_functions, list):
+            values.extend(direct_functions)
+        affects = specific.get("affects")
+        if isinstance(affects, dict):
+            affected = affects.get("functions")
+            if isinstance(affected, list):
+                values.extend(affected)
+        output.extend(value for value in values if isinstance(value, str) and value.strip())
+    return list(dict.fromkeys(output))
 
 
 # CVSS v3.1 base-score metric weights (NVD/FIRST spec) - see

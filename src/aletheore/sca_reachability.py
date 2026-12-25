@@ -1,11 +1,12 @@
 """Attach conservative package/symbol reachability evidence to SCA findings.
 
-OSV's Go database can name affected package symbols. For those advisories,
-this module matches direct imported calls and uses Aletheore's own call graph
-to check whether the caller is reachable from a Go main or a mapped route.
-For npm, PyPI, Cargo, Maven, NuGet, Packagist, RubyGems, and SwiftPM, it
+OSV's Go database and RustSec advisories can name affected symbols. For those
+advisories, this module matches direct imported calls and uses Aletheore's own
+call graph to check whether the caller is reachable from a Go/Rust CLI entry
+point or a mapped route. For npm, PyPI, Cargo advisories without function
+metadata, Maven, NuGet, Packagist, RubyGems, and SwiftPM, it
 matches direct imported package calls and supported CLI entrypoints against
-Aletheore's route and call graphs. Outside Go's advisory-provided symbol data,
+Aletheore's route and call graphs. Outside Go and Rust advisory-provided symbol data,
 this establishes package-call reachability, not use of a vulnerable symbol.
 Reachability never suppresses the package advisory finding.
 """
@@ -40,6 +41,11 @@ _PHP_SOURCE_EXTENSIONS = {".php"}
 
 def _ecosystem(finding: dict) -> str:
     return str(finding.get("ecosystem") or "").casefold()
+
+
+def _canonical_rust_symbol(value: str) -> str:
+    """Normalize Rust crate spelling while keeping the full symbol path."""
+    return value.replace(" ", "").replace("-", "_").removeprefix("::")
 
 
 def _text(source: bytes, node) -> str:
@@ -675,15 +681,33 @@ def _rust_imported_packages(
             cli_entrypoints.add((relative, "main"))
 
         bindings: dict[str, str] = {}
+        binding_symbols: dict[str, str] = {}
 
-        def bind_use(node: Node, inherited_root: str | None = None) -> None:
+        def canonical_symbol(raw: str, package: str, root: str | None = None) -> str | None:
+            parts = raw.replace(" ", "").split("::")
+            if not parts or not all(parts):
+                return None
+            expected_root = root or parts[0]
+            if parts[0] != expected_root:
+                return None
+            crate = package.replace("-", "_")
+            return "::".join([crate, *parts[1:]])
+
+        def bind_use(
+            node: Node,
+            inherited_root: str | None = None,
+            inherited_prefix: str | None = None,
+        ) -> None:
             if node.type == "scoped_use_list":
                 base = node.child_by_field_name("path")
-                root = _text(source, base).split("::", 1)[0] if base is not None else inherited_root
+                base_text = _text(source, base).replace(" ", "") if base is not None else ""
+                root = base_text.split("::", 1)[0] if base_text else inherited_root
+                package = crate_to_package.get(root or "")
+                prefix = canonical_symbol(base_text, package, root) if package else inherited_prefix
                 listing = node.child_by_field_name("list")
                 if listing is not None:
                     for child in listing.named_children:
-                        bind_use(child, root)
+                        bind_use(child, root, prefix)
                 return
             if node.type == "use_as_clause":
                 alias = node.child_by_field_name("alias")
@@ -694,25 +718,51 @@ def _rust_imported_packages(
                 if alias is not None and root:
                     package = crate_to_package.get(root)
                     if package:
-                        bindings[_text(source, alias)] = package
+                        local = _text(source, alias)
+                        bindings[local] = package
+                        target_text = _text(source, target).replace(" ", "") if target is not None else ""
+                        symbol = (
+                            canonical_symbol(target_text, package, root)
+                            if target_text.split("::", 1)[0] == root
+                            else f"{inherited_prefix}::{target_text}" if inherited_prefix and target_text
+                            else None
+                        )
+                        if symbol:
+                            binding_symbols[local] = symbol
                 return
             if node.type == "use_list":
                 for child in node.named_children:
-                    bind_use(child, inherited_root)
+                    bind_use(child, inherited_root, inherited_prefix)
                 return
             if node.type == "scoped_identifier":
-                root = _text(source, node).split("::", 1)[0]
+                raw = _text(source, node).replace(" ", "")
+                root = inherited_root or raw.split("::", 1)[0]
                 leaf = node.child_by_field_name("name")
                 package = crate_to_package.get(root)
                 if package and leaf is not None:
-                    bindings[_text(source, leaf)] = package
+                    local = _text(source, leaf)
+                    bindings[local] = package
+                    symbol = (
+                        canonical_symbol(raw, package, root)
+                        if raw.split("::", 1)[0] == root
+                        else f"{inherited_prefix}::{raw}" if inherited_prefix
+                        else None
+                    )
+                    if symbol:
+                        binding_symbols[local] = symbol
                 return
             if node.type == "identifier":
-                package = crate_to_package.get(inherited_root or _text(source, node))
+                root = inherited_root or _text(source, node)
+                package = crate_to_package.get(root)
                 if package:
-                    bindings[_text(source, node)] = package
+                    local = _text(source, node)
+                    bindings[local] = package
+                    if inherited_prefix:
+                        binding_symbols[local] = f"{inherited_prefix}::{local}"
+                    else:
+                        binding_symbols[local] = package.replace("-", "_")
             for child in node.named_children:
-                bind_use(child, inherited_root)
+                bind_use(child, inherited_root, inherited_prefix)
 
         for top in tree.root_node.named_children:
             if top.type == "use_declaration":
@@ -768,6 +818,22 @@ def _rust_imported_packages(
                 stack.extend(item.named_children)
             return False
 
+        def is_direct_callee(node: Node) -> bool:
+            current = node
+            while current.parent is not None:
+                parent = current.parent
+                if parent.type == "call_expression":
+                    function = parent.child_by_field_name("function")
+                    return bool(
+                        function is not None
+                        and function.start_byte <= node.start_byte
+                        and node.end_byte <= function.end_byte
+                    )
+                if parent.type in {"function_item", "block", "expression_statement", "let_declaration"}:
+                    return False
+                current = parent
+            return False
+
         stack = [tree.root_node]
         while stack:
             node = stack.pop()
@@ -780,7 +846,17 @@ def _rust_imported_packages(
                     if package:
                         context = enclosing_function(node)
                         if context and not shadowed(root, context[1]):
-                            calls.append({"file": relative, "caller": context[0], "line": node.start_point[0] + 1, "package": package})
+                            suffix = expression[len(root):].removeprefix("::")
+                            imported_base = binding_symbols.get(root)
+                            symbol = (
+                                f"{imported_base}::{suffix}" if imported_base and suffix
+                                else imported_base if imported_base
+                                else canonical_symbol(expression, package, root)
+                            )
+                            calls.append({
+                                "file": relative, "caller": context[0], "line": node.start_point[0] + 1,
+                                "package": package, **({"symbol": symbol} if symbol else {}),
+                            })
             elif node.type == "identifier" and _text(source, node) in bindings:
                 current = node.parent
                 under_use = False
@@ -789,7 +865,7 @@ def _rust_imported_packages(
                         under_use = True
                         break
                     current = current.parent
-                if not under_use:
+                if not under_use and not is_direct_callee(node):
                     uncertain_packages.add(bindings[_text(source, node)])
             elif node.type == "scoped_identifier":
                 current = node.parent
@@ -800,7 +876,7 @@ def _rust_imported_packages(
                         break
                     current = current.parent
                 root = _text(source, node).split("::", 1)[0]
-                if not under_use and root in crate_to_package:
+                if not under_use and not is_direct_callee(node) and root in crate_to_package:
                     uncertain_packages.add(crate_to_package[root])
             stack.extend(reversed(node.named_children))
     return calls, skips, uncertain_packages, cli_entrypoints
@@ -2941,6 +3017,60 @@ def annotate_sca_reachability(
         if _ecosystem(finding) == "crates.io":
             package_name = finding.get("package")
             matches = [call for call in cargo_calls if call.get("package") == package_name]
+            affected_functions = finding.get("cargo_affected_functions")
+            affected_symbols = {
+                _canonical_rust_symbol(value)
+                for value in affected_functions if isinstance(value, str)
+            } if isinstance(affected_functions, list) else set()
+            if affected_symbols:
+                symbol_matches = [
+                    call for call in matches
+                    if isinstance(call.get("symbol"), str)
+                    and _canonical_rust_symbol(call["symbol"]) in affected_symbols
+                ]
+                if symbol_matches and cargo_graph_reason is None:
+                    reached_calls = [
+                        call for call in symbol_matches
+                        if (call["file"], call["caller"]) in cargo_reachable
+                    ]
+                    if reached_calls:
+                        finding["reachability"] = {
+                            "status": "vulnerable_symbol_reachable",
+                            "basis": "a RustSec affected function is directly called on an Aletheore route- or CLI-reachable call path",
+                            "calls": [
+                                {"path": call["file"], "line": call["line"], "symbol": call["symbol"]}
+                                for call in reached_calls[:10]
+                            ],
+                        }
+                    else:
+                        finding["reachability"] = {
+                            "status": "vulnerable_symbol_unresolved",
+                            "basis": "a RustSec affected function call was found, but no route- or CLI-reachable graph path was resolved",
+                            "calls": [
+                                {"path": call["file"], "line": call["line"], "symbol": call["symbol"]}
+                                for call in symbol_matches[:10]
+                            ],
+                        }
+                elif symbol_matches:
+                    finding["reachability"] = {"status": "unknown", "basis": cargo_graph_reason}
+                elif cargo_skips:
+                    finding["reachability"] = {
+                        "status": "unknown",
+                        "basis": "the bounded Rust source or manifest pass skipped files, so absence of a vulnerable function call is inconclusive",
+                    }
+                elif package_name in cargo_uncertain_packages:
+                    finding["reachability"] = {
+                        "status": "unknown",
+                        "basis": "the Cargo crate is used indirectly or through macro/trait dispatch, outside the direct vulnerable-function model",
+                    }
+                elif cargo_graph_reason is not None:
+                    finding["reachability"] = {"status": "unknown", "basis": cargo_graph_reason}
+                else:
+                    finding["reachability"] = {
+                        "status": "no_static_vulnerable_symbol_call",
+                        "basis": "no direct call to a RustSec-listed affected function was found through the matching Cargo crate import",
+                    }
+                continue
             if matches and cargo_graph_reason is None:
                 reached_calls = [call for call in matches if (call["file"], call["caller"]) in cargo_reachable]
                 if reached_calls:

@@ -6878,6 +6878,192 @@ def test_csharp_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
 
 
 @pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ('"SELECT * FROM Items WHERE Name = " + name', True),
+        ('"SELECT * FROM Items WHERE Name = {0}"', False),
+    ],
+)
+def test_csharp_graph_taint_checks_route_local_sql_with_parameter_control(tmp_path, query, expected):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public void Handler([FromQuery] string name) { '
+        f'context.Database.ExecuteSqlRaw({query}'
+        + (", name" if not expected else "")
+        + "); } }\n",
+        encoding="utf-8",
+    )
+    modules, _graph, _warnings = build_module_graph(tmp_path)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules,
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/items"}],
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+    )
+
+    sql = [item for item in evidence["findings"] if item.get("cwe") == ["CWE-89"]]
+    assert bool(sql) is expected
+    if expected:
+        finding, = sql
+        assert finding["rule_id"] == "csharp-graph-route-sql-injection"
+        assert finding["path"] == "Controller.cs"
+
+
+@pytest.mark.parametrize(
+    ("language", "filename", "handler", "source", "expected"),
+    [
+        (
+            "javascript", "app.js", "handler",
+            'function handler(req, db) { db.query("SELECT * FROM items WHERE name = " + req.query.name); }\n',
+            True,
+        ),
+        (
+            "php", "Controller.php", "handler",
+            '<?php function handler() { DB::select("SELECT * FROM items WHERE name = " . $_GET["name"]); }\n',
+            True,
+        ),
+        (
+            "go", "api.go", "Handler",
+            'package app\nimport "net/http"\n'
+            'func Handler(w http.ResponseWriter, r *http.Request) { db.Query("SELECT * FROM items WHERE name = " + r.URL.Query().Get("name")) }\n',
+            True,
+        ),
+        (
+            "kotlin", "Controller.kt", "Controller.handler",
+            'class Controller { fun handler(name: String) { '
+            'jdbc.query("SELECT * FROM items WHERE name = " + name) } }\n',
+            True,
+        ),
+        (
+            "rust", "src/lib.rs", "handler",
+            'pub fn handler(name: String) { conn.query(&format!("SELECT * FROM items WHERE name = {}", name)); }\n',
+            True,
+        ),
+        (
+            "swift", "Controller.swift", "Controller.handler",
+            'struct Controller { func handler(name: String) { '
+            'database.execute(sql: "SELECT * FROM items WHERE name = " + name) } }\n',
+            True,
+        ),
+        (
+            "javascript", "app.js", "handler",
+            'function handler(req, db) { db.query("SELECT * FROM items WHERE name = ?", [req.query.name]); }\n',
+            False,
+        ),
+        (
+            "php", "Controller.php", "handler",
+            '<?php function handler() { DB::select("SELECT * FROM items WHERE name = ?", [$_GET["name"]]); }\n',
+            False,
+        ),
+        (
+            "go", "api.go", "Handler",
+            'package app\nimport "net/http"\n'
+            'func Handler(w http.ResponseWriter, r *http.Request) { db.Query("SELECT * FROM items WHERE name = ?", r.URL.Query().Get("name")) }\n',
+            False,
+        ),
+        (
+            "kotlin", "Controller.kt", "Controller.handler",
+            'class Controller { fun handler(name: String) { '
+            'jdbc.query("SELECT * FROM items WHERE name = ?", name) } }\n',
+            False,
+        ),
+        (
+            "rust", "src/lib.rs", "handler",
+            'pub fn handler(name: String) { conn.query("SELECT * FROM items WHERE name = $1").bind(name); }\n',
+            False,
+        ),
+        (
+            "swift", "Controller.swift", "Controller.handler",
+            'struct Controller { func handler(name: String) { '
+            'database.execute(sql: "SELECT * FROM items WHERE name = ?", parameters: [name]) } }\n',
+            False,
+        ),
+    ],
+)
+def test_native_graph_taint_checks_route_local_sql_across_languages(
+    tmp_path, language, filename, handler, source, expected,
+):
+    source_path = tmp_path / filename
+    source_path.parent.mkdir(parents=True, exist_ok=True)
+    source_path.write_text(source, encoding="utf-8")
+    if language == "go":
+        (tmp_path / "go.mod").write_text("module example.test/app\n\ngo 1.22\n", encoding="utf-8")
+    elif language == "rust":
+        (tmp_path / "Cargo.toml").write_text(
+            '[package]\nname = "sample"\nversion = "0.1.0"\nedition = "2021"\n',
+            encoding="utf-8",
+        )
+    modules, _graph, _warnings = build_module_graph(tmp_path)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, [{"file": filename, "handler": handler, "path": "/items/{name}"}],
+        tmp_path, build_call_graph(tmp_path, [language]),
+    )
+
+    sql = [item for item in evidence["findings"] if item.get("cwe") == ["CWE-89"]]
+    assert bool(sql) is expected
+    if expected:
+        finding, = sql
+        assert finding["rule_id"] == f"{language}-graph-route-sql-injection"
+        path, = [item for item in evidence["dataflow_paths"] if item["category"] == "request-input-to-sql"]
+        assert path["sink"]["file"] == filename
+
+
+@pytest.mark.parametrize(("target", "expected"), [("next", True), ('"/home"', False)])
+def test_kotlin_graph_detects_route_input_to_open_redirect_and_keeps_fixed_path_quiet(
+    tmp_path, target, expected,
+):
+    (tmp_path / "Controller.kt").write_text(
+        'class Controller { fun handler(next: String) { response.sendRedirect(' + target + ') } }\n',
+        encoding="utf-8",
+    )
+    modules, _graph, _warnings = build_module_graph(tmp_path)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules,
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/continue/{next}"}],
+        tmp_path, build_call_graph(tmp_path, ["kotlin"]),
+    )
+
+    redirects = [item for item in evidence["findings"] if item.get("cwe") == ["CWE-601"]]
+    assert bool(redirects) is expected
+    if expected:
+        finding, = redirects
+        assert finding["rule_id"] == "kotlin-graph-route-open-redirect"
+        path, = [item for item in evidence["dataflow_paths"] if item["category"] == "request-input-to-open-redirect"]
+        assert path["sink"]["file"] == "Controller.kt"
+
+
+@pytest.mark.parametrize(("target", "expected"), [("&next", True), ('"/home"', False)])
+def test_rust_graph_detects_route_input_to_redirect_and_keeps_fixed_path_quiet(
+    tmp_path, target, expected,
+):
+    repo = _rust_repo(
+        tmp_path,
+        f'pub fn handler(next: String) {{ let _redirect = axum::response::Redirect::to({target}); }}\n',
+        "",
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules,
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/continue/{next}"}],
+        repo, build_call_graph(repo, ["rust"]),
+    )
+
+    redirects = [item for item in evidence["findings"] if item.get("cwe") == ["CWE-601"]]
+    assert bool(redirects) is expected
+    if expected:
+        finding, = redirects
+        assert finding["rule_id"] == "rust-graph-route-open-redirect"
+        path, = [item for item in evidence["dataflow_paths"] if item["category"] == "request-input-to-open-redirect"]
+        assert path["sink"]["file"] == "src/lib.rs"
+
+
+@pytest.mark.parametrize(
     ("collection_declaration", "collection_receiver", "filter_expression", "expected"),
     [
         (
@@ -7687,6 +7873,97 @@ def test_csharp_graph_taint_follows_route_parameter_to_cross_file_ssrf(tmp_path)
     assert finding["rule_id"] == "csharp-graph-cross-file-ssrf"
     assert finding["cwe"] == ["CWE-918"]
     assert finding["path"] == "Fetcher.cs"
+
+
+def test_csharp_graph_taint_follows_route_parameter_to_cross_file_open_redirect(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { Redirects redirects; public IActionResult Handler([FromQuery] string next) { '
+        'return redirects.Send(next); } }\n', encoding="utf-8"
+    )
+    (tmp_path / "Redirects.cs").write_text(
+        'class Redirects : ControllerBase { public IActionResult Send(string target) { return Redirect(target); } }\n',
+        encoding="utf-8",
+    )
+    modules, _graph, _warnings = build_module_graph(tmp_path)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules,
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/continue"}],
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+    )
+
+    finding, = [item for item in evidence["findings"] if item.get("cwe") == ["CWE-601"]]
+    assert finding["rule_id"] == "csharp-graph-cross-file-open-redirect"
+    assert finding["path"] == "Redirects.cs"
+    path, = [item for item in evidence["dataflow_paths"] if item["category"] == "request-input-to-open-redirect"]
+    assert path["source"]["file"] == "Controller.cs"
+    assert path["sink"]["file"] == "Redirects.cs"
+
+
+def test_csharp_graph_taint_keeps_local_redirect_safe_control_quiet(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller : ControllerBase { public IActionResult Handler([FromQuery] string next) { '
+        'return LocalRedirect(next); } }\n', encoding="utf-8"
+    )
+    modules, _graph, _warnings = build_module_graph(tmp_path)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules,
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/continue"}],
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+    )
+
+    assert not any(item.get("cwe") == ["CWE-601"] for item in evidence["findings"]), [
+        (item.get("rule_id"), item.get("guard")) for item in evidence["findings"]
+    ]
+
+
+def test_csharp_graph_taint_proves_is_local_url_guard_before_redirect(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller : ControllerBase { Redirects redirects; '
+        'public IActionResult Handler([FromQuery] string next) { '
+        'if (!Url.IsLocalUrl(next)) return BadRequest(); return redirects.Send(next); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Redirects.cs").write_text(
+        'class Redirects : ControllerBase { public IActionResult Send(string target) { return Redirect(target); } }\n',
+        encoding="utf-8",
+    )
+    modules, _graph, _warnings = build_module_graph(tmp_path)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules,
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/continue"}],
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+    )
+
+    assert not any(item.get("cwe") == ["CWE-601"] for item in evidence["findings"]), [
+        (item.get("rule_id"), item.get("guard")) for item in evidence["findings"]
+    ]
+
+
+def test_csharp_local_url_proof_does_not_escape_its_true_branch(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller : ControllerBase {\n'
+        ' public IActionResult Handler([FromQuery] string next) {\n'
+        '  if (Url.IsLocalUrl(next)) { return Redirect(next); }\n'
+        '  return Redirect(next);\n'
+        ' }\n}\n', encoding="utf-8"
+    )
+    modules, _graph, _warnings = build_module_graph(tmp_path)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules,
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/continue"}],
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+    )
+
+    finding, = [item for item in evidence["findings"] if item.get("cwe") == ["CWE-601"]]
+    assert finding["line"] == 4
 
 
 def test_csharp_graph_taint_follows_route_parameter_to_cross_file_file_read(tmp_path):
@@ -12057,6 +12334,124 @@ def test_rust_native_graph_command_flow_is_mapped_to_cli_dataflow(tmp_path):
     assert evidence["dataflow_paths"][0]["category"] == "request-input-to-command-injection"
 
 
+def test_rust_graph_reports_route_local_shell_command_and_keeps_fixed_shell_quiet(tmp_path):
+    for case_name, command, expected in (
+        ("unsafe", 'Command::new("sh").arg("-c").arg(command).status();', True),
+        ("fixed", 'Command::new("sh").arg("-c").arg("echo fixed").status();', False),
+    ):
+        repo = tmp_path / case_name
+        repo.mkdir()
+        (repo / "src").mkdir()
+        (repo / "Cargo.toml").write_text('[package]\nname = "app"\nversion = "0.1.0"\n', encoding="utf-8")
+        (repo / "src" / "lib.rs").write_text(
+            'use std::process::Command;\npub fn handler(command: String) { ' + command + ' }\n',
+            encoding="utf-8",
+        )
+        endpoint = {"file": "src/lib.rs", "handler": "handler", "path": "/run/{command}"}
+        modules, _graph, _warnings = build_module_graph(repo)
+        evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+        annotate_route_reachable_findings(
+            evidence, modules, [endpoint], repo, build_call_graph(repo, ["rust"]),
+        )
+
+        matches = [item for item in evidence["findings"] if item.get("cwe") == ["CWE-78"]]
+        assert bool(matches) is expected
+        if expected:
+            assert matches[0]["rule_id"] == "rust-graph-route-command-injection"
+            assert evidence["dataflow_paths"][0]["category"] == "request-input-to-command-injection"
+
+
+def test_kotlin_graph_reports_route_local_shell_command_and_keeps_fixed_shell_quiet(tmp_path):
+    for case_name, command, expected in (
+        ("unsafe", 'ProcessBuilder("sh", "-c", command).start()', True),
+        ("fixed", 'ProcessBuilder("sh", "-c", "echo fixed").start()', False),
+    ):
+        repo = tmp_path / case_name
+        repo.mkdir()
+        (repo / "Controller.kt").write_text(
+            'class Controller { fun handler(command: String) { ' + command + ' } }\n',
+            encoding="utf-8",
+        )
+        endpoint = {"file": "Controller.kt", "handler": "Controller.handler", "path": "/run/{command}"}
+        modules, _graph, _warnings = build_module_graph(repo)
+        evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+        annotate_route_reachable_findings(
+            evidence, modules, [endpoint], repo, build_call_graph(repo, ["kotlin"]),
+        )
+
+        matches = [item for item in evidence["findings"] if item.get("cwe") == ["CWE-78"]]
+        assert bool(matches) is expected
+        if expected:
+            assert matches[0]["rule_id"] == "kotlin-graph-route-command-injection"
+            assert evidence["dataflow_paths"][0]["category"] == "request-input-to-command-injection"
+
+
+@pytest.mark.parametrize(
+    ("language", "file_name", "handler", "unsafe", "fixed"),
+    [
+        (
+            "python", "app.py", "handler",
+            "import os\ndef handler(command):\n    os.system(command)\n",
+            'import os\ndef handler(command):\n    os.system("echo fixed")\n',
+        ),
+        (
+            "javascript", "app.js", "handler",
+            'import child_process from "child_process";\nfunction handler(command) { child_process.exec(command); }\n',
+            'import child_process from "child_process";\nfunction handler(command) { child_process.exec("echo fixed"); }\n',
+        ),
+        (
+            "go", "api.go", "Handler",
+            'package app\nimport "os/exec"\nfunc Handler(command string) { exec.Command("sh", "-c", command).Run() }\n',
+            'package app\nimport "os/exec"\nfunc Handler(command string) { exec.Command("sh", "-c", "echo fixed").Run() }\n',
+        ),
+        (
+            "java", "Controller.java", "Controller.handler",
+            'class Controller { void handler(String command) { new ProcessBuilder("sh", "-c", command).start(); } }\n',
+            'class Controller { void handler(String command) { new ProcessBuilder("sh", "-c", "echo fixed").start(); } }\n',
+        ),
+        (
+            "php", "Controller.php", "handler",
+            '<?php function handler($command) { shell_exec($command); }\n',
+            '<?php function handler($command) { shell_exec("echo fixed"); }\n',
+        ),
+        (
+            "csharp", "Controller.cs", "Controller.handler",
+            'using System.Diagnostics; class Controller { public void handler(string command) { Process.Start("cmd.exe", "/c " + command); } }\n',
+            'using System.Diagnostics; class Controller { public void handler(string command) { Process.Start("cmd.exe", "/c echo fixed"); } }\n',
+        ),
+        (
+            "swift", "Controller.swift", "Controller.handler",
+            'import Vapor\nstruct Controller { func handler(req: Request, command: String) { system(command) } }\n',
+            'import Vapor\nstruct Controller { func handler(req: Request, command: String) { system("echo fixed") } }\n',
+        ),
+    ],
+)
+def test_native_graph_reports_route_local_shell_flows_and_keeps_fixed_commands_quiet(
+    tmp_path, language, file_name, handler, unsafe, fixed,
+):
+    for case_name, source, expected in (("unsafe", unsafe, True), ("fixed", fixed, False)):
+        repo = tmp_path / case_name
+        repo.mkdir()
+        (repo / file_name).write_text(source, encoding="utf-8")
+        if language == "go":
+            (repo / "go.mod").write_text("module example.test/app\n\ngo 1.22\n", encoding="utf-8")
+        endpoint = {"file": file_name, "handler": handler, "path": "/run/{command}"}
+        modules, _graph, _warnings = build_module_graph(repo)
+        evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+        annotate_route_reachable_findings(
+            evidence, modules, [endpoint], repo, build_call_graph(repo, [language]),
+        )
+
+        matches = [item for item in evidence["findings"] if item.get("cwe") == ["CWE-78"]]
+        assert bool(matches) is expected, (language, case_name, matches)
+        if expected:
+            assert matches[0]["rule_id"] == f"{language}-graph-route-command-injection"
+            assert evidence["dataflow_paths"][0]["category"] == "request-input-to-command-injection"
+
+
 def test_rust_graph_taint_resolves_impl_method_as_route_handler(tmp_path):
     repo = _rust_repo(
         tmp_path,
@@ -12921,6 +13316,75 @@ def _swift_repo(tmp_path: Path, handler: str, helper: str) -> Path:
     (tmp_path / "Controller.swift").write_text(handler, encoding="utf-8")
     (tmp_path / "Db.swift").write_text(helper, encoding="utf-8")
     return tmp_path
+
+
+@pytest.mark.parametrize(
+    ("handler", "helper", "expected_rule", "sink_file"),
+    [
+        (
+            'import Vapor\nstruct Controller { func handler(req: Request, destination: String) { req.redirect(to: destination) } }\n',
+            "",
+            "swift-graph-route-open-redirect",
+            "Controller.swift",
+        ),
+        (
+            'import Vapor\nstruct Controller { func handler(req: Request, destination: String) { Redirector.go(req: req, destination: destination) } }\n',
+            'import Vapor\nstruct Redirector { static func go(req: Request, destination: String) { req.redirect(to: destination) } }\n',
+            "swift-graph-cross-file-open-redirect",
+            "Db.swift",
+        ),
+    ],
+)
+def test_swift_graph_reports_vapor_redirect_flow_and_maps_it_to_cli(
+    tmp_path, handler, helper, expected_rule, sink_file,
+):
+    repo = _swift_repo(tmp_path, handler, helper)
+    endpoint = {"file": "Controller.swift", "handler": "Controller.handler", "path": "/next/{destination}"}
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, [endpoint], repo, build_call_graph(repo, ["swift"]),
+    )
+
+    finding, = [item for item in evidence["findings"] if item.get("cwe") == ["CWE-601"]]
+    assert finding["rule_id"] == expected_rule
+    assert finding["path"] == sink_file
+    path, = [item for item in evidence["dataflow_paths"] if item["rule_id"] == expected_rule]
+    assert path["category"] == "request-input-to-open-redirect"
+    assert path["source"]["file"] == "Controller.swift"
+    assert path["sink"]["file"] == sink_file
+
+
+def test_swift_graph_keeps_fixed_vapor_redirect_destination_quiet(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'import Vapor\nstruct Controller { func handler(req: Request, destination: String) { req.redirect(to: "/dashboard") } }\n',
+        "",
+    )
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/next/{destination}"}],
+    )
+
+    assert not [item for item in findings if item.get("cwe") == ["CWE-601"]]
+    assert skipped == []
+
+
+def test_swift_graph_ignores_custom_redirect_method_on_non_vapor_request(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'import Vapor\nstruct FakeRequest { func redirect(to: String) {} }\n'
+        'struct Controller { func handler(req: FakeRequest, destination: String) { req.redirect(to: destination) } }\n',
+        "",
+    )
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/next/{destination}"}],
+    )
+
+    assert not [item for item in findings if item.get("cwe") == ["CWE-601"]]
+    assert skipped == []
 
 
 @pytest.mark.parametrize(

@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 18697)
-Total output lines: 1735
-
 import json
 import os
 import shutil
@@ -317,6 +314,36 @@ def test_check_semgrep_adds_ast_proof_when_comments_hide_jwt_expiry(monkeypatch,
         "/* expires: null */, signingCredentials: credentials);\n",
         encoding="utf-8",
     )
+    (tmp_path / "go.go").write_text(
+        "package tokens\nfunc makeToken() {\n"
+        'token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"sub": userID, /* "exp": example */})\n'
+        'safe := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"sub": userID, "exp": expiry /* note */})\n'
+        "_ = token\n_ = safe\n}\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "rust.rs").write_text(
+        "fn make_token() {\n"
+        "let token = jsonwebtoken::encode(&header, &Claims { sub: user_id, /* exp: example */ }, &key);\n"
+        "let safe = jsonwebtoken::encode(&header, &Claims { sub: user_id, exp: expiry /* note */ }, &key);\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "python.py").write_text(
+        'missing = jwt.encode({"sub": user_id, # "exp": example\n}, key, algorithm="HS256")\n'
+        'safe = jwt.encode({"sub": user_id, # note\n"exp": expiry}, key, algorithm="HS256")\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "ruby.rb").write_text(
+        'missing = JWT.encode({ sub: user_id, # exp: example\n}, key, "HS256")\n'
+        'safe = JWT.encode({ sub: user_id, # note\nexp: expiry }, key, "HS256")\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "php.php").write_text(
+        "<?php\n"
+        '$missing = JWT::encode(["sub" => $userId, /* "exp" => $example */], $key, "HS256");\n'
+        '$safe = JWT::encode(["sub" => $userId, "exp" => $expiry /* note */], $key, "HS256");\n',
+        encoding="utf-8",
+    )
     monkeypatch.setattr(semgrep_scanner.shutil, "which", lambda _name: "/usr/bin/semgrep")
     monkeypatch.setattr(semgrep_scanner, "_semgrep_disabled", lambda: False)
 
@@ -327,7 +354,10 @@ def test_check_semgrep_adds_ast_proof_when_comments_hide_jwt_expiry(monkeypatch,
         (item["path"], item["line"])
         for item in result["findings"]
         if item["rule_id"] == "jwt-inline-claims-missing-expiry-hint"
-    ] == [("Tokens.cs", 1), ("Tokens.java", 1), ("Tokens.kt", 1), ("app.ts", 1)]
+    ] == sorted([
+        ("Tokens.cs", 1), ("Tokens.java", 1), ("Tokens.kt", 1), ("app.ts", 1),
+        ("go.go", 3), ("php.php", 2), ("python.py", 1), ("ruby.rb", 1), ("rust.rs", 2),
+    ])
 
 
 def test_check_semgrep_collapses_overlapping_registry_and_custom_sink_hits(tmp_path):
@@ -869,7 +899,76 @@ def test_real_semgrep_recovers_javascript_html_comment_regex_with_same_line_mapp
     )
     assert len(recovered["results"]) == 1
     finding, = recovered["results"]
-    assert Path(finding["path"]).resolve() == source…697 tokens truncated…ry.security.example-rule",
+    assert Path(finding["path"]).resolve() == source_path.resolve()
+    assert finding["start"]["line"] == 2
+    original = source_path.read_bytes()
+    marker_offset = original.index(b"console.log")
+    assert finding["start"].get("offset") == marker_offset
+    assert finding["start"].get("col") == len(original[original.rfind(b"\n", 0, marker_offset) + 1:marker_offset]) + 1
+
+
+def test_real_semgrep_recovers_jsx_url_ampersand_with_original_location_mapping(tmp_path):
+    import shutil
+
+    from aletheore.static_analysis import semgrep_scanner
+
+    binary = shutil.which("semgrep")
+    if binary is None:
+        pytest.skip("real Semgrep is not installed")
+    source_path = tmp_path / "site" / "footer.tsx"
+    source_path.parent.mkdir(parents=True)
+    source_path.write_text(
+        'const denied = /<!--/.test("x"); export const Footer = () => <a href="https://example.test/?utm_source=badge&utm_medium=referral">Status</a>; console.log("jsx-url-marker");\n',
+        encoding="utf-8",
+    )
+    config = tmp_path / "rules.yaml"
+    config.write_text(
+        "rules:\n"
+        "  - id: jsx-url-marker\n"
+        "    languages: [typescript]\n"
+        "    severity: WARNING\n"
+        "    message: marker\n"
+        '    pattern: console.log("jsx-url-marker")\n',
+        encoding="utf-8",
+    )
+    payload = {
+        "results": [],
+        "errors": [{"type": ["PartialParsing", []], "path": str(source_path), "message": "raw JSX query separator rejected"}],
+        "paths": {"scanned": []},
+    }
+
+    recovered, retry_error = semgrep_scanner._retry_normalized_javascript_partials(
+        binary, [str(config)], tmp_path, 60, payload,
+    )
+
+    assert retry_error is None
+    assert not any(
+        isinstance(item, dict) and semgrep_scanner._semgrep_error_type(item) == "partialparsing"
+        for item in recovered.get("errors", [])
+    )
+    finding, = recovered["results"]
+    original = source_path.read_bytes()
+    marker_offset = original.index(b"console.log")
+    assert finding["start"]["offset"] == marker_offset
+    assert finding["start"]["line"] == 1
+    assert finding["start"]["col"] == marker_offset + 1
+
+
+def test_findings_in_conventional_test_sources_are_retained_as_collapsed_hints(tmp_path):
+    from aletheore.static_analysis.semgrep_scanner import _is_test_source
+
+    assert _is_test_source("src/test/java/AccountTest.java")
+    assert _is_test_source("src/test/routes.test.ts")
+    assert not _is_test_source("src/contest_routes.py")
+    payload = {"results": [
+        {
+            "check_id": "registry.security.example-rule",
+            "path": str(tmp_path / "tests" / "test_routes.py"),
+            "start": {"line": 12},
+            "extra": {"severity": "ERROR", "message": "Dangerous API", "metadata": {"category": "security"}},
+        },
+        {
+            "check_id": "registry.security.example-rule",
             "path": str(tmp_path / "src" / "contest_routes.py"),
             "start": {"line": 12},
             "extra": {"severity": "ERROR", "message": "Dangerous API", "metadata": {"category": "security"}},

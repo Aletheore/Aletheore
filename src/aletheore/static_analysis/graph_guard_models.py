@@ -27,6 +27,7 @@ PROTECTS: dict[str, frozenset[str]] = {
     "numeric": _NON_SSRF_SINK_CLASSES,  # digits are not an SSRF host allowlist
     "charset": _NON_SSRF_SINK_CLASSES,  # safe syntax still includes localhost and numeric hosts
     "allowlist": _KNOWN_SINK_CLASSES,    # one of a fixed set of constants
+    "local-url": frozenset({"redirect"}),  # ASP.NET local URL validation
     "path-containment": frozenset({"path"}),
     "regex": frozenset(),           # protects nothing until it proves a safe charset
 }
@@ -70,6 +71,8 @@ _JAVA = [
 ]
 _CS = [
     ("TryParse", "numeric", "arg0", "strong", {"int", "Int32", "long", "Int64", "decimal", "Decimal", "double", "Double", "uint", "UInt32"}),
+    # ASP.NET's IUrlHelper rejects absolute and protocol-relative redirect URLs.
+    ("IsLocalUrl", "local-url", "arg0", "strong", {"Url", "url"}),
     ("IsMatch", "regex", "arg0", "weak", None),
     ("StartsWith", "path-containment", "recv", "weak", None),
 ]

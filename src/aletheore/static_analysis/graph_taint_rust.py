@@ -583,6 +583,18 @@ def _rust_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
     return any(node.type in {"string_literal", "raw_string_literal", "string_content"} and _SQL_LITERAL.search(_text(function.source, node)) for node in _walk(args[0]))
 
 
+def _rust_is_open_redirect_sink(function: _Function, call, tainted: set[str]) -> bool:
+    function_node = call.child_by_field_name("function")
+    qualified = _text(function.source, function_node) if function_node is not None else ""
+    if not re.search(r"(?:^|::)Redirect::(?:to|temporary|permanent|see_other)$", qualified, re.IGNORECASE):
+        return False
+    args = _rust_arguments(call)
+    return bool(args) and (
+        _rust_is_source(args[0], function.source)
+        or _contains_identifier(args[0], function.source, tainted)
+    )
+
+
 def _rust_is_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
     function_node = call.child_by_field_name("function")
     qualified = _text(function.source, function_node).casefold()
@@ -1013,9 +1025,11 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     tainted = _rust_tainted_names_at(current, set(seed_names), sink.start_byte, fx["general"])
                     html_tainted = _rust_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"])
                     with use_fx(fx["general"]):
-                        sql_flow = cross_file and _rust_is_sql_sink(current, sink, tainted)
+                        sql_flow = (cross_file or current.key == root.key) and _rust_is_sql_sink(current, sink, tainted)
                         ssrf_flow = cross_file and _rust_is_ssrf_sink(current, sink, tainted)
-                        command_flow = cross_file and _rust_is_command_sink(current, sink, tainted)
+                        command_flow = (cross_file or current.key == root.key) and _rust_is_command_sink(
+                            current, sink, tainted,
+                        )
                     path_tainted = _rust_path_tainted_names_at(current, set(path_seed_names), sink.start_byte, fx["path"])
                     with use_fx(fx["path"]):
                         path_flow = (cross_file or current.key == root.key) and _rust_is_path_sink(
@@ -1023,8 +1037,11 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         )
                     with use_fx(fx["html"]):
                         xss_flow = cross_file and _rust_is_xss_sink(current, sink, html_tainted)
+                    redirect_flow = (cross_file or current.key == root.key) and _rust_is_open_redirect_sink(
+                        current, sink, tainted,
+                    )
                     header_log_flow = _rust_header_log_sink(current, sink, tainted) if cross_file else None
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not header_log_flow and not cors_flow:
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not header_log_flow and not cors_flow:
                         continue
                     line = sink.start_point[0] + 1
                     cors_args = _rust_arguments(sink) if cors_flow else []
@@ -1034,11 +1051,12 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     rule_id = (
                         "rust-graph-cors-origin-reflection" if cors_flow else
                         "rust-graph-cross-file-ssrf" if ssrf_flow else
-                        "rust-graph-cross-file-command-injection" if command_flow else
+                        ("rust-graph-cross-file-command-injection" if cross_file else "rust-graph-route-command-injection") if command_flow else
                         ("rust-graph-cross-file-path-traversal" if cross_file else "rust-graph-route-path-traversal") if path_flow else
                         "rust-graph-cross-file-reflected-xss" if xss_flow else
+                        ("rust-graph-cross-file-open-redirect" if cross_file else "rust-graph-route-open-redirect") if redirect_flow else
                         "rust-graph-cross-file-header-log-injection" if header_log_flow else
-                        "rust-graph-cross-file-sql-injection"
+                        ("rust-graph-cross-file-sql-injection" if cross_file else "rust-graph-route-sql-injection")
                     )
                     identity = (current.path, line, root.path, source_line, rule_id)
                     if identity in seen:
@@ -1054,11 +1072,12 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                             if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
                             if command_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
                             if path_flow else "Request input may reach unsafe HTML output through a resolved cross-file call path"
-                            if xss_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                            if xss_flow else "Request input may reach an HTTP redirect destination through the native Rust graph"
+                            if redirect_flow else "Request input may reach dynamic SQL through Aletheore's native Rust graph"
                             if not header_log_flow else "Request input may reach an HTTP response header or log message through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
+                        "cwe": ["CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "column": sink.start_point[1] + 1,
@@ -1069,7 +1088,8 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                             if ssrf_flow else "Request-derived Rust input reaches shell execution through Aletheore's resolved cross-file call graph; avoid shell interpreters or pass validated arguments separately."
                             if command_flow else "Request-derived Rust input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
                             if path_flow else "Request-derived Rust input reaches an Html or RawHtml response wrapper through Aletheore's resolved cross-file call graph; escape it or sanitize markup first."
-                            if xss_flow else "Request-derived Rust input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values with the database API."
+                            if xss_flow else "Request-derived Rust input reaches an HTTP redirect destination through Aletheore's graph; allow only local paths or validate external origins."
+                            if redirect_flow else "Request-derived Rust input reaches dynamic SQL through Aletheore's native graph; bind values with the database API."
                             if not header_log_flow else "Request-derived Rust input reaches an HTTP header or log message through Aletheore's resolved cross-file call graph; remove both carriage returns and line feeds before emitting it."
                         ),
                         "flow_source": {"file": candidate_source_file, "line": candidate_source_line}, "flow_hops": list(hops),

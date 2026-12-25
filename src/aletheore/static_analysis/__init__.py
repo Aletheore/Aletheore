@@ -674,16 +674,25 @@ def annotate_route_reachable_findings(
                         else "request-input-to-command-injection"
                         if finding.get("rule_id") in {
                             "python-graph-cross-file-command-injection",
+                            "python-graph-route-command-injection",
                             "javascript-graph-cross-file-command-injection",
+                            "javascript-graph-route-command-injection",
                             "java-graph-cross-file-command-injection",
+                            "java-graph-route-command-injection",
                             "go-graph-cross-file-command-injection",
+                            "go-graph-route-command-injection",
                             "csharp-graph-cross-file-command-injection",
+                            "csharp-graph-route-command-injection",
                             "php-graph-cross-file-command-injection",
+                            "php-graph-route-command-injection",
                             "kotlin-graph-cross-file-command-injection",
+                            "kotlin-graph-route-command-injection",
                             "ruby-graph-cross-file-command-injection",
                             "ruby-graph-route-command-injection",
                             "swift-graph-cross-file-command-injection",
+                            "swift-graph-route-command-injection",
                             "rust-graph-cross-file-command-injection",
+                            "rust-graph-route-command-injection",
                         }
                         else "request-input-to-path-traversal"
                         if finding.get("rule_id") in {
@@ -746,6 +755,14 @@ def annotate_route_reachable_findings(
                             "java-graph-route-open-redirect",
                             "ruby-graph-cross-file-open-redirect",
                             "ruby-graph-route-open-redirect",
+                            "csharp-graph-cross-file-open-redirect",
+                            "csharp-graph-route-open-redirect",
+                            "kotlin-graph-cross-file-open-redirect",
+                            "kotlin-graph-route-open-redirect",
+                            "rust-graph-cross-file-open-redirect",
+                            "rust-graph-route-open-redirect",
+                            "swift-graph-cross-file-open-redirect",
+                            "swift-graph-route-open-redirect",
                         }
                         else "request-input-to-template-injection"
                         if finding.get("rule_id") in {
@@ -792,7 +809,11 @@ def annotate_route_reachable_findings(
                         else "request-input-to-nosql-injection"
                         if finding.get("rule_id") == "csharp-graph-nosql-injection"
                         else "request-input-to-sql"
-                        if finding.get("rule_id") == "ruby-graph-route-sql-injection"
+                        if finding.get("rule_id") in {
+                            "ruby-graph-route-sql-injection",
+                            "csharp-graph-route-sql-injection",
+                            "csharp-graph-cross-file-sql-injection",
+                        }
                         else "request-input-to-jndi-injection"
                         if finding.get("rule_id") == "java-graph-cross-file-jndi-injection"
                         else "request-input-to-cors-origin-reflection"

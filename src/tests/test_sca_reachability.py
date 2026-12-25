@@ -15,7 +15,7 @@ from aletheore.sca_reachability import (
     _swift_imported_packages,
     annotate_sca_reachability,
 )
-from aletheore.vulnerabilities import _go_affected_imports
+from aletheore.vulnerabilities import _cargo_affected_functions, _go_affected_imports
 
 
 def test_swift_argument_labels_accept_missing_value_arguments():
@@ -1067,6 +1067,117 @@ def test_go_advisory_symbols_are_scoped_to_the_exact_affected_module():
         "goos": [],
         "goarch": [],
     }]
+
+
+def test_rustsec_affected_functions_are_scoped_to_the_exact_crate():
+    detail = {
+        "affected": [
+            {
+                "package": {"ecosystem": "crates.io", "name": "example-vuln"},
+                "ecosystem_specific": {"affects": {"functions": [
+                    "example_vuln::parser::parse", "example_vuln::Parser::parse",
+                ]}},
+            },
+            {
+                "package": {"ecosystem": "crates.io", "name": "other-crate"},
+                "ecosystem_specific": {"affects": {"functions": ["other_crate::parse"]}},
+            },
+        ]
+    }
+
+    assert _cargo_affected_functions(detail, "example-vuln") == [
+        "example_vuln::parser::parse", "example_vuln::Parser::parse",
+    ]
+
+
+def test_rustsec_affected_function_call_is_reachable_through_renamed_import(tmp_path):
+    (tmp_path / "Cargo.toml").write_text(
+        '[package]\nname = "sample"\nversion = "0.1.0"\n'
+        '[dependencies]\nvuln_alias = { package = "example-vuln", version = "1" }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "lib.rs").write_text(
+        'use vuln_alias::parser::parse as parse_input;\n'
+        'pub fn handler() { parse_input(); }\n',
+        encoding="utf-8",
+    )
+    finding = {
+        **_cargo_finding(),
+        "cargo_affected_functions": ["example_vuln::parser::parse"],
+    }
+    result = {"findings": [finding]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/parse"}],
+    )
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "vulnerable_symbol_reachable", reachability
+    assert reachability["calls"] == [{
+        "path": "src/lib.rs", "line": 2, "symbol": "example_vuln::parser::parse",
+    }]
+
+
+@pytest.mark.parametrize(
+    ("use_statement", "call"),
+    [
+        ("use example_vuln::parser::{parse};", "parse();"),
+        ("use example_vuln::parser as parser;", "parser::parse();"),
+        ("use example_vuln::parser::{parse as parse_input};", "parse_input();"),
+    ],
+)
+def test_rustsec_affected_function_call_resolves_grouped_and_module_imports(
+    tmp_path, use_statement, call
+):
+    (tmp_path / "Cargo.toml").write_text(
+        '[package]\nname = "sample"\nversion = "0.1.0"\n'
+        '[dependencies]\nexample-vuln = "1"\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "lib.rs").write_text(
+        f"{use_statement}\npub fn handler() {{ {call} }}\n", encoding="utf-8"
+    )
+    result = {"findings": [{
+        **_cargo_finding(), "cargo_affected_functions": ["example_vuln::parser::parse"],
+    }]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/parse"}],
+    )
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "vulnerable_symbol_reachable", reachability
+    assert reachability["calls"][0]["symbol"] == "example_vuln::parser::parse"
+
+
+def test_rustsec_unlisted_function_call_does_not_count_as_vulnerable_symbol_use(tmp_path):
+    (tmp_path / "Cargo.toml").write_text(
+        '[package]\nname = "sample"\nversion = "0.1.0"\n'
+        '[dependencies]\nexample-vuln = "1"\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "lib.rs").write_text(
+        'use example_vuln::safe_parse;\n'
+        'pub fn handler() { safe_parse(); }\n',
+        encoding="utf-8",
+    )
+    result = {"findings": [{
+        **_cargo_finding(), "cargo_affected_functions": ["example_vuln::parse"],
+    }]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/parse"}],
+    )
+
+    finding = result["findings"][0]
+    assert finding["reachability"]["status"] == "no_static_vulnerable_symbol_call"
+    assert finding["advisory_id"] == "RUSTSEC-2026-1234"
 
 
 def test_go_platform_scoped_symbol_is_conditionally_reachable(tmp_path):

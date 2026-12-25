@@ -39,6 +39,35 @@ _SWIFT_SQL_SINKS = {"execute", "query", "executeQuery", "executeUpdate", "prepar
 _SWIFT_HTTP_SINKS = {"data", "download", "upload", "bytes"}
 
 
+def _swift_is_open_redirect_sink(function: _Function, call, tainted: set[str]) -> bool:
+    """Match request-derived Vapor redirect destinations, excluding fixed paths."""
+    called = _swift_called_expression(call)
+    if called is None:
+        return False
+    qualified = _text(function.source, called).replace(" ", "")
+    source_text = function.source.decode("utf-8", errors="replace")
+    if not re.search(r"(?m)^\s*import\s+Vapor(?:\s|$)", source_text):
+        return False
+    receiver_match = re.search(r"(?:^|\.)(?P<receiver>[A-Za-z_]\w*)\.redirect$", qualified, re.IGNORECASE)
+    if receiver_match is None:
+        return False
+    receiver = receiver_match.group("receiver")
+    receiver_is_vapor_request = any(
+        (name := parameter.child_by_field_name("name")) is not None
+        and _text(function.source, name) == receiver
+        and (type_node := parameter.child_by_field_name("type")) is not None
+        and _text(function.source, type_node).strip() in {"Request", "Vapor.Request"}
+        for parameter in (child for child in function.node.children if child.type == "parameter")
+    )
+    if not receiver_is_vapor_request:
+        return False
+    args = _swift_arguments(call)
+    if not args:
+        return False
+    target = _swift_argument_value(args[0])
+    return _swift_is_source(target, function.source) or _swift_contains(target, function.source, tainted)
+
+
 def _parse_source(parser: Parser, source: bytes):
     # Swift diagnostic directives are compile-time messages, not executable
     # statements. Older tree-sitter-swift grammars flag valid #error lines;
@@ -927,9 +956,14 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
                     tainted = _swift_tainted_names_at(current, set(seed_names), sink.start_byte, fx["general"])
                     html_tainted = _swift_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"])
                     with use_fx(fx["general"]):
-                        sql_flow = cross_file and _swift_is_sql_sink(current, sink, tainted)
+                        sql_flow = (cross_file or current.key == root.key) and _swift_is_sql_sink(current, sink, tainted)
                         ssrf_flow = cross_file and _swift_is_ssrf_sink(current, sink, tainted)
-                        command_flow = cross_file and _swift_is_command_sink(current, sink, tainted)
+                        command_flow = (cross_file or current.key == root.key) and _swift_is_command_sink(
+                            current, sink, tainted,
+                        )
+                        redirect_flow = (cross_file or current.key == root.key) and _swift_is_open_redirect_sink(
+                            current, sink, tainted,
+                        )
                     path_tainted = _swift_path_tainted_names_at(current, set(path_seed_names), sink.start_byte, fx["path"])
                     with use_fx(fx["path"]):
                         path_flow = (cross_file or current.key == root.key) and _swift_is_path_sink(
@@ -939,7 +973,7 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
                         xss_flow = cross_file and _swift_is_xss_sink(current, sink, html_tainted)
                     xxe_flow = cross_file and _swift_is_xxe_sink(current, sink, tainted)
                     header_log_flow = _swift_header_log_sink(current, sink, tainted) if cross_file else None
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not xxe_flow and not header_log_flow and not cors_flow:
+                    if not sql_flow and not ssrf_flow and not command_flow and not redirect_flow and not path_flow and not xss_flow and not xxe_flow and not header_log_flow and not cors_flow:
                         continue
                     line = sink.start_point[0] + 1
                     cors_value = _swift_argument_value(_swift_arguments(sink)[-1]) if cors_flow else None
@@ -948,12 +982,13 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
                     rule_id = (
                         "swift-graph-cors-origin-reflection" if cors_flow else
                         "swift-graph-cross-file-ssrf" if ssrf_flow else
-                        "swift-graph-cross-file-command-injection" if command_flow else
+                        ("swift-graph-cross-file-command-injection" if cross_file else "swift-graph-route-command-injection") if command_flow else
                         ("swift-graph-cross-file-path-traversal" if cross_file else "swift-graph-route-path-traversal") if path_flow else
+                        ("swift-graph-cross-file-open-redirect" if cross_file else "swift-graph-route-open-redirect") if redirect_flow else
                         "swift-graph-cross-file-reflected-xss" if xss_flow else
                         "swift-graph-cross-file-xxe" if xxe_flow else
                         "swift-graph-cross-file-header-log-injection" if header_log_flow else
-                        "swift-graph-cross-file-sql-injection"
+                        ("swift-graph-cross-file-sql-injection" if cross_file else "swift-graph-route-sql-injection")
                     )
                     identity = (current.path, line, root.path, source_line, rule_id)
                     if identity in seen:
@@ -966,15 +1001,16 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
                             "Request Origin may be reflected into Access-Control-Allow-Origin while credentials are enabled"
                             if cors_flow else
                             "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
-                            if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
-                            if command_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
-                            if path_flow else "Request input may reach a WebKit HTML rendering sink through a resolved cross-file call path"
+                            if ssrf_flow else "Request input may reach shell execution through Aletheore's route-reachable call graph"
+                            if command_flow else "Request input may reach a filesystem operation through Aletheore's graph"
+                            if path_flow else "Request input may reach an HTTP redirect destination through Aletheore's native Swift graph"
+                            if redirect_flow else "Request input may reach a WebKit HTML rendering sink through a resolved cross-file call path"
                             if xss_flow else "Request input may reach a Foundation XML parser with external entity resolution enabled"
-                            if xxe_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
-                            if not header_log_flow else "Request input may reach an HTTP response header or log message through a resolved cross-file call path"
+                            if xxe_flow else "Request input may reach an HTTP response header or log message through a resolved cross-file call path"
+                            if header_log_flow else "Request input may reach dynamic SQL through Aletheore's native Swift graph"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-611" if xxe_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
+                        "cwe": ["CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-601" if redirect_flow else "CWE-79" if xss_flow else "CWE-611" if xxe_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "column": sink.start_point[1] + 1,
@@ -982,12 +1018,13 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
                             "Request-derived Origin is reflected into Access-Control-Allow-Origin while Access-Control-Allow-Credentials is enabled; validate Origin against an explicit allowlist and return only an approved origin."
                             if cors_flow else
                             "Request-derived Swift input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
-                            if ssrf_flow else "Request-derived Swift input reaches a shell command through Aletheore's resolved cross-file call graph; avoid system/popen or use fixed command arguments."
-                            if command_flow else "Request-derived Swift input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
-                            if path_flow else "Request-derived Swift input reaches WKWebView.loadHTMLString through Aletheore's resolved cross-file call graph; escape it or sanitize markup first."
+                            if ssrf_flow else "Request-derived Swift input reaches a shell command through Aletheore's route-reachable call graph; avoid system/popen or use fixed command arguments."
+                            if command_flow else "Request-derived Swift input reaches a filesystem operation through Aletheore's graph; constrain it to an approved base directory."
+                            if path_flow else "Request-derived Swift input reaches a Vapor redirect destination through Aletheore's native graph; allow only local paths or validate external origins."
+                            if redirect_flow else "Request-derived Swift input reaches WKWebView.loadHTMLString through Aletheore's resolved cross-file call graph; escape it or sanitize markup first."
                             if xss_flow else "Request-derived Swift XML reaches Foundation XMLParser with shouldResolveExternalEntities enabled; leave it false for untrusted documents."
-                            if xxe_flow else "Request-derived Swift input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
-                            if not header_log_flow else "Request-derived Swift input reaches an HTTP header or log message through Aletheore's resolved cross-file call graph; remove both carriage returns and line feeds before emitting it."
+                            if xxe_flow else "Request-derived Swift input reaches an HTTP header or log message through a resolved cross-file call path; remove both CR and LF before emitting it."
+                            if header_log_flow else "Request-derived Swift input reaches dynamic SQL through Aletheore's native graph; bind values as query parameters."
                         ),
                         "flow_source": {"file": candidate_source_file, "line": candidate_source_line},
                         "flow_hops": [] if cors_flow else list(hops),
