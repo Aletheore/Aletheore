@@ -16,7 +16,9 @@ def test_high_traffic_security_rules_use_shared_source_sanitizer_models():
         "go-nosql-injection": ("go.net_http_request_fields",),
         "jvm-nosql-injection": ("java.servlet_request_fields",),
         "php-nosql-injection": ("php.web_request_fields",),
+        "php-sql-user-input": ("php.web_request_fields", "php.sql_string_sanitizer"),
         "ruby-nosql-injection": ("ruby.rails_request_params",),
+        "ruby-shell-command-request": ("ruby.shell_execution_input", "ruby.shell_string_sanitizer"),
         "rust-nosql-injection": ("rust.cli_and_query_input",),
         "swift-nosql-injection": ("swift.external_input",),
         "javascript-ldap-injection": ("javascript.web_request_fields", "javascript.ldap_filter_escape"),
@@ -155,7 +157,7 @@ def test_high_traffic_security_rules_use_shared_source_sanitizer_models():
                 "numeric_scalar", "shell_argument", "path_containment", "html_sanitizer",
                 "html_output_sanitizer", "template_html_sanitizer", "html_xml_sanitizer",
                     "html_encoder", "html_encode", "html_escape", "ldap_filter_escape",
-                    "mysql_sql_escape",
+                    "mysql_sql_escape", "sql_string_sanitizer", "shell_string_sanitizer",
                 "python_member_basename", "javascript_member_basename", "go_member_basename",
                 "java_member_basename",
             }
