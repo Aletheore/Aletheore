@@ -92,6 +92,21 @@ def test_vcpkg_unknown_package_mapping_stays_unknown(tmp_path):
     assert result["findings"][0]["advisory_id"] == "GHSA-test"
 
 
+def test_vcpkg_indirect_cpp_api_reference_stays_unknown(tmp_path):
+    (tmp_path / "app.cpp").write_text(
+        "#include <fmt/format.h>\nvoid handler() { auto formatter = &fmt::format; }\n",
+        encoding="utf-8",
+    )
+    result = {"findings": [{"ecosystem": "vcpkg", "package": "fmt", "advisory_id": "GHSA-test"}]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(), [{"file": "app.cpp", "handler": "handler", "path": "/run"}]
+    )
+
+    assert result["findings"][0]["reachability"]["status"] == "unknown"
+    assert result["findings"][0]["advisory_id"] == "GHSA-test"
+
+
 def _finding():
     return {
         "ecosystem": "Go",
