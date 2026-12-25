@@ -374,6 +374,7 @@ class _Walker:
         self.src = f.src
         self.chain: list[_Cls] = []
         self.pkg = f.pkg
+        self.fun_tparams: dict[str, str | None] = {}   # type parameter of the enclosing function(s) -> bound's name
 
     # ---------- types ----------
     def type_name(self, node: Node | None) -> str | None:
@@ -394,6 +395,12 @@ class _Walker:
         return self.resolve_name(name, f or self.f, self.chain if chain is None else chain, self.pkg if pkg is None else pkg)
 
     def resolve_name(self, name: str, f: _File, chain, pkg: str, alias_depth: int = 0) -> str | None:
+        seen: set = set()
+        while name in self.fun_tparams and name not in seen:   # a type parameter stands for its bound, or for nothing
+            seen.add(name)
+            name = self.fun_tparams[name] or ""
+        if not name or name in self.fun_tparams:
+            return None
         first, _, rest = name.partition(".")
         for c in reversed(chain):
             if first in c.tparams:
@@ -604,20 +611,14 @@ class _Walker:
         name = _t(src, nm)
         qual = f"{cls.name}.{name}" if cls is not None else name
         env = _Scope(None)
-        bounds = {}
-        tps = next((x for x in n.children if x.type == "type_parameters"), None)
-        for tp in (tps.named_children if tps is not None else []):
-            tn = next((x for x in tp.children if x.type == "identifier"), None)
-            bound = next((x for x in tp.children if x.type in ("user_type", "nullable_type")), None)
-            if tn is not None and bound is not None:
-                bounds[_t(src, tn)] = bound
+        self.fun_tparams = self.type_parameters(n)
         pl = next((x for x in n.children if x.type == "function_value_parameters"), None)
         for p in (pl.children if pl is not None else []):
             if p.type == "parameter":
                 pn = next((x for x in p.children if x.type == "identifier"), None)
                 ty = next((x for x in p.children if x.type in ("user_type", "nullable_type")), None)
                 if pn is not None:
-                    env.vars[_t(src, pn)] = self.resolve_type(bounds.get(self.type_name(ty), ty))
+                    env.vars[_t(src, pn)] = self.resolve_type(ty)
                     el = self.elem_from_node(ty)
                     if el:
                         env.vars["[]" + _t(src, pn)] = el
@@ -631,6 +632,16 @@ class _Walker:
         if body is not None:
             self.visit(body, env, qual)
 
+    def type_parameters(self, fn: Node) -> dict:
+        out: dict[str, str | None] = {}
+        tps = next((x for x in fn.children if x.type == "type_parameters"), None)
+        for tp in (tps.named_children if tps is not None else []):
+            tn = next((x for x in tp.children if x.type == "identifier"), None)
+            bound = next((x for x in tp.children if x.type in ("user_type", "nullable_type")), None)
+            if tn is not None:
+                out[_t(self.src, tn)] = self.type_name(bound)
+        return out
+
     def visit(self, n: Node, env: _Scope, caller: str) -> None:
         t = n.type
         src = self.src
@@ -640,6 +651,8 @@ class _Walker:
             nm = n.child_by_field_name("name")
             if nm is not None:
                 inner = env.child()
+                outer_tparams = self.fun_tparams
+                self.fun_tparams = {**outer_tparams, **self.type_parameters(n)}
                 pl = next((x for x in n.children if x.type == "function_value_parameters"), None)
                 for p in (pl.children if pl is not None else []):
                     if p.type == "parameter":
@@ -652,6 +665,7 @@ class _Walker:
                 body = next((x for x in n.children if x.type == "function_body"), None)
                 if body is not None:
                     self.visit(body, inner, caller)
+                self.fun_tparams = outer_tparams
             return
         if t == "lambda_literal":
             pl = next((x for x in n.children if x.type == "lambda_parameters"), None)
@@ -812,7 +826,7 @@ class _Walker:
     def stdlib_hints(self, call: Node, env: _Scope) -> None:
         """Lambdas given to collection functions and scope functions: their element or receiver is known from the receiver."""
         c0 = call.children[0] if call.children else None
-        if c0 is not None and c0.type == "identifier" and _t(self.src, c0) == "with" and not env.lookup("with")[0]:
+        if c0 is not None and c0.type == "identifier" and _t(self.src, c0) == "with" and not env.lookup("with")[0] and self.callee(call, env) is None:
             self.with_hint(call, env)
             return
         if c0 is None or c0.type != "navigation_expression":
@@ -930,7 +944,14 @@ class _Walker:
         if t == "unary_expression" and any(x.type == "!!" for x in e.children):
             return self.type_of(e.named_children[0] if e.named_children else None, env, depth + 1)
         if t == "index_expression":
-            return self.elem_of(e.named_children[0] if e.named_children else None, env, depth + 1)
+            receiver = e.named_children[0] if e.named_children else None
+            rt = self.type_of(receiver, env, depth + 1)
+            if rt in self.ctx.classes:   # a repository class: its own `get` says what indexing returns
+                get = _fit(self.find_methods(rt, "get") or [], 1)
+                if get is None or get.ret is None:
+                    return None
+                return _Walker(self.ctx, get.file).resolve_type(get.ret, get.file, [], get.file.pkg)
+            return self.elem_of(receiver, env, depth + 1)
         if t == "as_expression":
             ty = next((x for x in e.children if x.type in ("user_type", "nullable_type")), None)
             r = self.resolve_type(ty)
@@ -981,7 +1002,8 @@ class _Walker:
             tgt = self.callee(e, env, depth + 1)
             if tgt is None and callee is not None and callee.type == "navigation_expression":
                 recv, name = self.split_nav(callee)
-                if recv is not None and name in _RETURNS_ELEMENT:
+                if recv is not None and name in _RETURNS_ELEMENT and name not in self.ctx.exts \
+                        and self.type_of(recv, env, depth + 1) not in self.ctx.classes:
                     return self.elem_of(recv, env, depth + 1)
             if tgt is not None and tgt.ret is not None:
                 owner = self.ctx.classes.get(tgt.owner) if tgt.owner else None
@@ -1185,7 +1207,7 @@ class _Walker:
 
     def implicit_ext(self, rt: str, name: str, nargs: int):
         """A bare call `name(...)` whose implicit receiver is of type `rt` and names an extension function on it."""
-        ext = [e for e in self.ctx.exts.get(name, []) if self.ext_applies(e, rt)]
+        ext = self._visible([e for e in self.ctx.exts.get(name, []) if self.ext_applies(e, rt)])
         return _fit(ext, nargs) if ext else None
 
     def ext_applies(self, e: _Fn, rt: str) -> bool:
