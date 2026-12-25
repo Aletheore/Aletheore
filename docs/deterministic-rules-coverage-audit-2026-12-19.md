@@ -7566,3 +7566,17 @@ CWE-942 hint; helper returns of query parameters remain quiet. The full
 graph-taint, shared-model, and return-flow suites passed (**1,298 tests**),
 Ruff passed, and `git diff --check` passed. PHP, Ruby, Rust, and Swift still
 need equivalent helper-return coverage.
+
+### Preserve Origin provenance through PHP, Ruby, Rust, and Swift helper returns (2025-12-25)
+
+PHP, Ruby, Rust, and Swift native graph passes now carry a separate
+request-Origin taint class through resolved calls and return summaries. A
+helper returning the request's `Origin` header into a credentialed CORS
+response produces a CWE-942 hint; helper returns of query input or fixed
+origins remain quiet. The first Swift regression exposed a mismatch between
+Swift's `simple_identifier` tree nodes and the generic `identifier` matcher;
+the sink now uses Swift's native identifier matcher. The full graph-taint,
+shared-model, and return-flow suites passed (**1,306 tests**), Ruff passed,
+and `git diff --check` passed. Helper-return coverage now exists across all
+supported native web-language graph passes. Branch-sensitive Origin alias
+state and path-sensitive sanitizer protection remain separate follow-up work.

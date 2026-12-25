@@ -7394,6 +7394,35 @@ def test_php_native_graph_detects_only_credentialed_cors_origin_reflection(
         assert cors[0]["flow_hops"] == []
 
 
+@pytest.mark.parametrize(
+    "origin_expression,expected",
+    [
+        ('$_SERVER["HTTP_ORIGIN"]', True),
+        ('$_GET["origin"]', False),
+    ],
+)
+def test_php_cors_origin_provenance_flows_through_resolved_helper_return(
+    tmp_path, origin_expression, expected,
+):
+    repo = _php_repo(
+        tmp_path,
+        "class Controller { public function handler() {\n"
+        '  $origin = Origin::get();\n'
+        '  header("Access-Control-Allow-Origin: " . $origin);\n'
+        '  header("Access-Control-Allow-Credentials: true");\n'
+        "} }\n",
+        "class Origin { public static function get() { return " + origin_expression + "; } }\n",
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/cors"}],
+    )
+
+    assert skipped == []
+    assert any(item["rule_id"] == "php-graph-cors-origin-reflection" for item in findings) is expected
+
+
 def test_php_cors_reflection_is_mapped_to_cli_dataflow(tmp_path):
     repo = _php_repo(
         tmp_path,
@@ -7975,6 +8004,35 @@ def test_ruby_native_graph_detects_only_credentialed_cors_origin_reflection(
     if expected:
         assert cors[0]["cwe"] == ["CWE-942"]
         assert cors[0]["flow_hops"] == []
+
+
+@pytest.mark.parametrize(
+    "origin_expression,expected",
+    [
+        ('request.headers["Origin"]', True),
+        ("params[:origin]", False),
+    ],
+)
+def test_ruby_cors_origin_provenance_flows_through_resolved_helper_return(
+    tmp_path, origin_expression, expected,
+):
+    repo = _ruby_repo(
+        tmp_path,
+        "class Controller\n  def handler(request)\n    headers = {}\n"
+        "    origin = Origin.get(request)\n"
+        '    headers["Access-Control-Allow-Origin"] = origin\n'
+        '    headers["Access-Control-Allow-Credentials"] = "true"\n'
+        "    headers\n  end\nend\n",
+        "module Origin\n  def self.get(request)\n    " + origin_expression + "\n  end\nend\n",
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/cors", "framework": "rails"}],
+    )
+
+    assert skipped == []
+    assert any(item["rule_id"] == "ruby-graph-cors-origin-reflection" for item in findings) is expected
 
 
 def test_ruby_cors_candidate_requires_credentials_on_same_header_map(tmp_path):
@@ -9309,6 +9367,40 @@ def test_rust_native_graph_detects_only_credentialed_cors_origin_reflection(
         assert cors[0]["flow_hops"] == []
 
 
+@pytest.mark.parametrize(
+    "returned_expression,expected",
+    [
+        ('req.headers().get("Origin").unwrap().to_str().unwrap().to_string()', True),
+        ('"https://trusted.example".to_string()', False),
+    ],
+)
+def test_rust_cors_origin_provenance_flows_through_resolved_helper_return(
+    tmp_path, returned_expression, expected,
+):
+    handler = (
+        "use axum::http::{HeaderName, HeaderValue};\n"
+        "use crate::db;\n"
+        "pub fn handler(req: Request) -> Response {\n"
+        " let mut response = Response::new();\n"
+        " let origin = db::get_origin(&req);\n"
+        ' response.headers_mut().insert(HeaderName::from_static("Access-Control-Allow-Origin"), HeaderValue::from_str(&origin).unwrap());\n'
+        ' response.headers_mut().insert(HeaderName::from_static("Access-Control-Allow-Credentials"), HeaderValue::from_static("true"));\n'
+        " response\n}\n"
+    )
+    repo = _rust_repo(
+        tmp_path, handler,
+        "pub fn get_origin(req: &Request) -> String { " + returned_expression + " }\n",
+    )
+
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/cors", "framework": "axum"}],
+    )
+
+    assert skipped == []
+    assert any(item["rule_id"] == "rust-graph-cors-origin-reflection" for item in findings) is expected
+
+
 def test_rust_cors_reflection_is_mapped_to_cli_dataflow(tmp_path):
     handler = (
         "use axum::http::{HeaderName, HeaderValue};\n"
@@ -10525,6 +10617,41 @@ def test_swift_native_graph_detects_only_credentialed_cors_origin_reflection(
     if expected:
         assert cors[0]["cwe"] == ["CWE-942"]
         assert cors[0]["flow_hops"] == []
+
+
+@pytest.mark.parametrize(
+    "returned_expression,expected",
+    [
+        ('request.headers.first(name: "Origin") ?? ""', True),
+        ('"https://trusted.example"', False),
+    ],
+)
+def test_swift_cors_origin_provenance_flows_through_resolved_helper_return(
+    tmp_path, returned_expression, expected,
+):
+    repo = _swift_repo(
+        tmp_path,
+        "import Vapor\n"
+        "struct Controller {\n"
+        "  func handler(_ req: Request) -> Response {\n"
+        "    let origin = Origin.get(req)\n"
+        "    let response = Response()\n"
+        '    response.headers.replaceOrAdd(name: "Access-Control-Allow-Origin", value: origin)\n'
+        '    response.headers.replaceOrAdd(name: "Access-Control-Allow-Credentials", value: "true")\n'
+        "    return response\n  }\n}\n",
+        "import Vapor\n"
+        "struct Origin {\n"
+        "  static func get(_ request: Request) -> String { return " + returned_expression + " }\n"
+        "}\n",
+    )
+
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/cors", "framework": "vapor"}],
+    )
+
+    assert skipped == []
+    assert any(item["rule_id"] == "swift-graph-cors-origin-reflection" for item in findings) is expected
 
 
 def test_swift_cors_reflection_is_mapped_to_cli_dataflow(tmp_path):

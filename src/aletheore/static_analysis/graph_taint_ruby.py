@@ -658,8 +658,18 @@ def _ruby_header_log_sinks(function: _Function):
                 yield node, args[0]
 
 
-def _ruby_cors_reflection_sink(function: _Function, assignment) -> bool:
-    """Match direct request Origin reflection and credentials on one header map."""
+_RUBY_ORIGIN_SOURCE = re.compile(
+    r"\b(?:request|req)\s*\.\s*headers\s*\[\s*['\"]Origin['\"]\s*\]",
+    re.IGNORECASE,
+)
+
+
+def _ruby_is_origin_source(node, source: bytes) -> bool:
+    return bool(_RUBY_ORIGIN_SOURCE.search(_text(source, node)))
+
+
+def _ruby_cors_reflection_sink(function: _Function, assignment, origin_names: set[str], origin_fx=None) -> bool:
+    """Match request Origin aliases and credentials on one header map."""
     if assignment.type != "assignment":
         return False
     target = assignment.child_by_field_name("left")
@@ -673,11 +683,9 @@ def _ruby_cors_reflection_sink(function: _Function, assignment) -> bool:
         return False
     if not isinstance(key, str) or key.casefold() != "access-control-allow-origin":
         return False
-    if not re.search(
-        r"\b(?:request|req)\s*\.\s*headers\s*\[\s*['\"]Origin['\"]\s*\]",
-        _text(function.source, value),
-        re.IGNORECASE,
-    ):
+    if not _ruby_is_origin_source(value, function.source) and not _contains_identifier_base(
+        value, function.source, origin_names,
+    ) and not (origin_fx is not None and origin_fx.flows(value, origin_names)):
         return False
     for other in function.assignments:
         if other == assignment or other.type != "assignment":
@@ -1014,6 +1022,11 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
     for edge in edges:
         outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
     models = _ruby_models()
+    origin_model = ClassModel(
+        "request_origin", _ruby_tainted_names_at, _ruby_is_origin_source,
+        _contains_identifier_base, lambda _node, _source: False,
+    )
+    models[origin_model.name] = origin_model
     flow = Flow(_RUBY_ADAPTER, unique, outgoing, models)
     attach_inferred(flow, call_graph)
     findings: list[dict] = []
@@ -1032,13 +1045,16 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
         if not sources and not route_params and returned_sources:
             flow_source_file = returned_sources[0].source_file or root.path
             source_line = returned_sources[0].source_line or root.line
-        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
-            (root, frozenset(route_params), frozenset(route_params), frozenset(route_params), frozenset(route_params), flow.returned_source_hops(root, flow_source_file))
+        root_origin_names = _ruby_tainted_names_at(
+            root, set(), None, flow.effects(root, origin_model),
+        )
+        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
+            (root, frozenset(route_params), frozenset(route_params), frozenset(route_params), frozenset(route_params), frozenset(root_origin_names), flow.returned_source_hops(root, flow_source_file))
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
-            current, seed_names, html_seed_names, path_seed_names, structured_seed_names, hops = pending.pop()
+            current, seed_names, html_seed_names, path_seed_names, structured_seed_names, origin_names, hops = pending.pop()
             fx = {name: flow.effects(current, model) for name, model in models.items()}
-            state = (current.key, seed_names, html_seed_names, path_seed_names, structured_seed_names, root.path, source_line)
+            state = (current.key, seed_names, html_seed_names, path_seed_names, structured_seed_names, origin_names, root.path, source_line)
             if state in states_seen:
                 continue
             states_seen.add(state)
@@ -1185,7 +1201,9 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
             for header_log_sink, value in _ruby_header_log_sinks(current):
                 if _ruby_header_log_sanitized(value, current.source):
                     continue
-                cors_flow = _ruby_cors_reflection_sink(current, header_log_sink)
+                cors_flow = _ruby_cors_reflection_sink(
+                    current, header_log_sink, set(origin_names), fx["request_origin"],
+                )
                 header_log_tainted = _ruby_tainted_names_at(
                     current, set(seed_names), header_log_sink.start_byte, fx["general"]
                 )
@@ -1312,8 +1330,12 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                 html_transferred = flow.transfer(current, call, target, html_tainted, models["html"])
                 path_transferred = flow.transfer(current, call, target, path_tainted, models["path"])
                 structured_transferred = flow.transfer(current, call, target, structured_names, models["structured"])
-                if transferred or html_transferred or path_transferred or structured_transferred:
-                    pending.append((target, frozenset(transferred), frozenset(html_transferred), frozenset(path_transferred), frozenset(structured_transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
+                origin_tainted = _ruby_tainted_names_at(
+                    current, set(origin_names), call.start_byte, fx["request_origin"],
+                )
+                origin_transferred = flow.transfer(current, call, target, origin_tainted, origin_model)
+                if transferred or html_transferred or path_transferred or structured_transferred or origin_transferred:
+                    pending.append((target, frozenset(transferred), frozenset(html_transferred), frozenset(path_transferred), frozenset(structured_transferred), frozenset(origin_transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
         if len(states_seen) >= _MAX_FLOW_STATES:
             skipped.append({"reason": f"Ruby graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
             break

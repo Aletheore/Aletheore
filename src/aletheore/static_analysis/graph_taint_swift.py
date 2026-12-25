@@ -217,8 +217,18 @@ def _swift_header_log_sink(function: _Function, call, tainted: set[str]) -> str 
     ) else None
 
 
-def _swift_cors_reflection_sink(function: _Function, call) -> bool:
-    """Match direct Vapor Origin reflection and credentials on one response."""
+_SWIFT_ORIGIN_SOURCE = re.compile(
+    r"\b(?:request|req)\s*\.\s*headers\s*\.\s*first\s*\(\s*name\s*:\s*['\"]Origin['\"]\s*\)",
+    re.IGNORECASE,
+)
+
+
+def _swift_is_origin_source(node, source: bytes) -> bool:
+    return bool(_SWIFT_ORIGIN_SOURCE.search(_text(source, node)))
+
+
+def _swift_cors_reflection_sink(function: _Function, call, origin_names: set[str], origin_fx=None) -> bool:
+    """Match Vapor Origin aliases and credentials on one response."""
     if call.type != "call_expression":
         return False
     called = _swift_called_expression(call)
@@ -245,11 +255,9 @@ def _swift_cors_reflection_sink(function: _Function, call) -> bool:
         return False
     if not isinstance(header_name, str) or header_name.casefold() != "access-control-allow-origin":
         return False
-    if not re.search(
-        r"\b(?:request|req)\s*\.\s*headers\s*\.\s*first\s*\(\s*name\s*:\s*['\"]Origin['\"]\s*\)",
-        _text(function.source, value_node),
-        re.IGNORECASE,
-    ):
+    if not _swift_is_origin_source(value_node, function.source) and not _swift_contains_base(
+        value_node, function.source, origin_names,
+    ) and not (origin_fx is not None and origin_fx.flows(value_node, origin_names)):
         return False
     for other in function.calls:
         if other == call or other.type != "call_expression":
@@ -800,6 +808,11 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
     for edge in edges:
         outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
     models = _swift_models()
+    origin_model = ClassModel(
+        "request_origin", _swift_tainted_names_at, _swift_is_origin_source,
+        _swift_contains_base, lambda _node, _source: False,
+    )
+    models[origin_model.name] = origin_model
     flow = Flow(_SWIFT_ADAPTER, unique, outgoing, models)
     attach_inferred(flow, call_graph)
     findings: list[dict] = []
@@ -833,20 +846,25 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
         if not sources and not seeds and returned_sources:
             flow_source_file = returned_sources[0].source_file or root.path
             source_line = returned_sources[0].source_line or root.line
-        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
-            (root, frozenset(seeds), frozenset(seeds), frozenset(seeds), flow.returned_source_hops(root, flow_source_file))
+        root_origin_names = _swift_tainted_names_at(
+            root, set(), None, flow.effects(root, origin_model),
+        )
+        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
+            (root, frozenset(seeds), frozenset(seeds), frozenset(seeds), frozenset(root_origin_names), flow.returned_source_hops(root, flow_source_file))
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
-            current, seed_names, html_seed_names, path_seed_names, hops = pending.pop()
+            current, seed_names, html_seed_names, path_seed_names, origin_names, hops = pending.pop()
             fx = {name: flow.effects(current, model) for name, model in models.items()}
-            state = (current.key, seed_names, html_seed_names, path_seed_names, root.path, source_line)
+            state = (current.key, seed_names, html_seed_names, path_seed_names, origin_names, root.path, source_line)
             if state in states_seen:
                 continue
             states_seen.add(state)
             cross_file = flow_source_file != root.path or current.path != root.path or any(hop["file"] != root.path for hop in hops)
             if cross_file or current.key == root.key:
                 for sink in current.calls:
-                    cors_flow = _swift_cors_reflection_sink(current, sink)
+                    cors_flow = _swift_cors_reflection_sink(
+                        current, sink, set(origin_names), fx["request_origin"],
+                    )
                     if not cross_file and not cors_flow:
                         continue
                     tainted = _swift_tainted_names_at(current, set(seed_names), sink.start_byte, fx["general"])
@@ -922,12 +940,16 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
                 tainted = _swift_tainted_names_at(current, set(seed_names), call.start_byte, fx["general"])
                 html_tainted = _swift_html_tainted_names_at(current, set(html_seed_names), call.start_byte, fx["html"])
                 path_tainted = _swift_path_tainted_names_at(current, set(path_seed_names), call.start_byte, fx["path"])
+                origin_tainted = _swift_tainted_names_at(
+                    current, set(origin_names), call.start_byte, fx["request_origin"],
+                )
                 transferred = flow.transfer(current, call, target, tainted, models["general"])
                 html_transferred = flow.transfer(current, call, target, html_tainted, models["html"])
                 path_transferred = flow.transfer(current, call, target, path_tainted, models["path"])
-                if transferred or html_transferred or path_transferred:
+                origin_transferred = flow.transfer(current, call, target, origin_tainted, origin_model)
+                if transferred or html_transferred or path_transferred or origin_transferred:
                     pending.append((
-                        target, frozenset(transferred), frozenset(html_transferred), frozenset(path_transferred),
+                        target, frozenset(transferred), frozenset(html_transferred), frozenset(path_transferred), frozenset(origin_transferred),
                         (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee}),
                     ))
         if len(states_seen) >= _MAX_FLOW_STATES:
