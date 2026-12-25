@@ -875,3 +875,42 @@ Raw score SHA-256: `0005ceb0f26e6fa631b9b0cdcc8a7a98d1a9899eb5f59297d47df3c42039
 Filtered score SHA-256: `b8c3c108bb7b3a4ee4f50101550aac2c506eed64298226d66e49a5a732597106`.
 This is development evidence from the planted benchmark, not held-out
 real-repository precision or rule-promotion evidence.
+
+
+### Native Java configured weak-hash resolution (2026-12-26)
+
+The planted corpus contains `src/main/resources/benchmark.properties` with
+`hashAlg1=MD5` and `hashAlg2=SHA-256`. Forty vulnerable Java cases read the
+first property and pass it through a local variable to
+`MessageDigest.getInstance`; 33 safe cases use the second property. The
+literal-only Semgrep rule could not distinguish those calls.
+
+Added an Aletheore-owned native Java scanner to the default static-analysis
+orchestrator. It parses Java with tree-sitter, resolves a unique literal
+classpath resource to a repository `.properties` file, parses Java property
+syntax, and follows the configured key to a `MessageDigest.getInstance` sink
+within the same method and block. It abstains on ambiguous resource names,
+unknown helper mutation, conditional resource loading, unresolved properties,
+and parse or size failures. A direct same-block safe override stays quiet;
+a conditional safe override cannot erase a possible weak path. Findings retain
+the config-file source path/key/line and digest sink path/line. This is a
+MEDIUM-confidence, WARNING-tier candidate and does not increase the 514-rule
+Semgrep catalog count.
+
+The native scan produced exactly 40 candidates, all for MD5 and all on
+vulnerable cases; it produced no finding on the 33 safe dynamic-property
+cases. Combining those candidates with the production-filtered full-catalog
+Semgrep replay yields CWE-328 **129 TP / 0 FP / 0 FN / 107 TN** (100% precision
+and recall). Across all ten scored CWEs the combined result is **1,100 TP / 55
+FP / 232 FN / 1,227 TN** (95.2% precision, 82.6% recall, 95.7% specificity,
+88.5% F1). This remains development evidence from the pinned planted corpus,
+not held-out precision or rule-promotion evidence.
+
+The focused configured-hash suite passed **7 tests**. Together with the
+orchestrator, file-cache, and deterministic-rule suites, **93 tests passed**.
+Ruff, Python compilation, and `git diff --check` passed.
+
+Combined normalized JSON SHA-256:
+`6dc7eec38a0cc88cce0f079c4e86117b8e0a6a35339df2c9a7e30115241ab0ee`.
+Combined score SHA-256:
+`d0dd1a5f3276904e303f10888e14670f93567e33f0dea7eea6703259bf226fcb`.
