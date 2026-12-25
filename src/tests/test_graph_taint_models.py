@@ -20,6 +20,8 @@ from aletheore.static_analysis.graph_taint_models import (
     [
         ("python", "flask", "request.view_args['id']"),
         ("python", "django", "request.GET['id']"),
+        ("python", "django", "kwargs.get('slug')"),
+        ("python", "django", "kwargs['slug']"),
         ("python", "fastapi", "request.path_params['id']"),
         ("javascript", "express", "req.params.id"),
         ("javascript", "nestjs", "@Query('id') id: string"),

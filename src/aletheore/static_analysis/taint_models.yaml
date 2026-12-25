@@ -1380,7 +1380,7 @@ models:
 runtime_models:
   python:
     common: ['\b(?:request|req)\s*\.\s*(?:args|form|values|json|data|GET|POST|FILES|COOKIES|query|params|body|query_params|path_params|view_args)\b', '\b(?:request|req)\s*\.\s*get_json\s*\(']
-    django: ['\brequest\s*\.\s*(?:GET|POST|FILES|COOKIES|body)\b', '\bkwargs\s*\[']
+    django: ['\brequest\s*\.\s*(?:GET|POST|FILES|COOKIES|body)\b', '\bkwargs\s*(?:\[|\.\s*get\s*\()']
     fastapi: ['\b(?:request|req)\s*\.\s*(?:query_params|path_params|headers|stream|json)\b']
     fastapi-parameters: ['\b(?:Query|Path|Header|Cookie|Body|Form|File)\s*\(']
     flask: ['\brequest\s*\.\s*(?:args|form|values|view_args|files|json)\b']

@@ -972,6 +972,7 @@ def test_internal_graph_taint_transfers_django_request_object_to_helper(tmp_path
         ("from flask import Flask\napp = Flask(__name__)\n@app.get('/items/<path:item>')\ndef handler(item):\n    run_query(item)\n", "/items/<path:item>", "flask"),
         ("from fastapi import FastAPI, Path\napp = FastAPI()\n@app.get('/items/{item}')\ndef handler(item: str = Path(...)):\n    run_query(item)\n", "/items/{item}", "fastapi"),
         ("from django.urls import path\ndef handler(request, **kwargs):\n    run_query(kwargs['item'])\n", "/items/<int:item>", "django"),
+        ("from django.urls import path\ndef handler(request, **kwargs):\n    run_query(kwargs.get('item'))\n", "/items/<int:item>", "django"),
     ],
 )
 def test_python_graph_taint_seeds_framework_route_parameters(tmp_path, source, path, framework):
