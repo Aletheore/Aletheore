@@ -611,6 +611,7 @@ class _Walker:
         name = _t(src, nm)
         qual = f"{cls.name}.{name}" if cls is not None else name
         env = _Scope(None)
+        enclosing_tparams = self.fun_tparams
         self.fun_tparams = self.type_parameters(n)
         pl = next((x for x in n.children if x.type == "function_value_parameters"), None)
         for p in (pl.children if pl is not None else []):
@@ -631,6 +632,7 @@ class _Walker:
         body = next((x for x in n.children if x.type == "function_body"), None)
         if body is not None:
             self.visit(body, env, qual)
+        self.fun_tparams = enclosing_tparams
 
     def type_parameters(self, fn: Node) -> dict:
         out: dict[str, str | None] = {}
@@ -675,7 +677,7 @@ class _Walker:
                     ty = next((x for x in p.children if x.type in ("user_type", "nullable_type")), None) if p.type != "identifier" else None
                     env.vars[_t(src, pn)] = self.resolve_type(ty) if ty is not None else None
             env.vars["it"] = None
-            hint = self.ctx.__dict__.get("lambda_hints", {}).get(n.start_byte)
+            hint = self.ctx.__dict__.get("lambda_hints", {}).get((self.f.rel, n.start_byte))
             if hint is not None:
                 if hint[0]:
                     env.vars["this"] = ("this", hint[0])
@@ -852,12 +854,12 @@ class _Walker:
             el = self.elem_of(recv, env, 0)
             if el:
                 for lam in lams:
-                    hints[lam.start_byte] = (None, el, [None, el]) if name in _INDEXED else (None, el)
+                    hints[self.f.rel, lam.start_byte] = (None, el, [None, el]) if name in _INDEXED else (None, el)
         elif name in _RECEIVER_AS_IT or name in _RECEIVER_AS_THIS:
             rt = self.type_of(recv, env, 0)
             if rt in self.ctx.classes:
                 for lam in lams:
-                    hints[lam.start_byte] = (rt, None) if name in _RECEIVER_AS_THIS else (None, rt)
+                    hints[self.f.rel, lam.start_byte] = (rt, None) if name in _RECEIVER_AS_THIS else (None, rt)
 
     def with_hint(self, call: Node, env: _Scope) -> None:
         """`with(x) { ... }`: inside the lambda, `this` is x."""
@@ -869,7 +871,7 @@ class _Walker:
             return
         rt = self.type_of(first.named_children[-1], env, 0)
         if rt in self.ctx.classes:
-            self.ctx.__dict__.setdefault("lambda_hints", {})[lam.start_byte] = (rt, None)
+            self.ctx.__dict__.setdefault("lambda_hints", {})[self.f.rel, lam.start_byte] = (rt, None)
 
     def infix_call(self, n: Node, env: _Scope, caller: str) -> None:
         """`a join b` calls join on a, when a's class is known and declares it."""
@@ -883,7 +885,7 @@ class _Walker:
         tgt = None
         if rt in self.ctx.classes:
             methods = self.find_methods(rt, name)
-            tgt = _fit(methods, 1) if methods else self.implicit_ext(rt, name, 1)
+            tgt = _fit(methods, 1) if methods else self.imported_ext(rt, name, 1)
         if tgt is None:
             g.unresolved += 1
             return
@@ -923,7 +925,7 @@ class _Walker:
             fp = next((x for x in kids if x.type == "function_type_parameters"), None)
             single = [x for x in (fp.named_children if fp is not None else []) if x.type in ("user_type", "nullable_type")]
             it_ty = w.resolve_type(single[0], tgt.file, chain, tgt.file.pkg) if len(single) == 1 and recv is None else None
-            hints[lam.start_byte] = (recv, it_ty)
+            hints[self.f.rel, lam.start_byte] = (recv, it_ty)
 
     # ---------- typing ----------
     def type_of(self, e: Node | None, env: _Scope, depth: int = 0) -> str | None:
@@ -947,10 +949,12 @@ class _Walker:
             receiver = e.named_children[0] if e.named_children else None
             rt = self.type_of(receiver, env, depth + 1)
             if rt in self.ctx.classes:   # a repository class: its own `get` says what indexing returns
-                get = _fit(self.find_methods(rt, "get") or [], 1)
+                get = _fit(self.find_methods(rt, "get") or [], len(e.named_children) - 1)
                 if get is None or get.ret is None:
                     return None
-                return _Walker(self.ctx, get.file).resolve_type(get.ret, get.file, [], get.file.pkg)
+                owner = self.ctx.classes.get(get.owner) if get.owner else None
+                return _Walker(self.ctx, get.file).resolve_type(
+                    get.ret, get.file, self.chain_for(owner) if owner else [], get.file.pkg)
             return self.elem_of(receiver, env, depth + 1)
         if t == "as_expression":
             ty = next((x for x in e.children if x.type in ("user_type", "nullable_type")), None)
@@ -1079,7 +1083,7 @@ class _Walker:
             c0 = e.children[0] if e.children else None
             if c0 is not None and c0.type == "navigation_expression":
                 recv, name = self.split_nav(c0)
-                if name in _KEEP_ELEMENTS and recv is not None:
+                if name in _KEEP_ELEMENTS and recv is not None and not self.ctx.exts.get(name):
                     return self.elem_of(recv, env, depth + 1)
             tgt = self.callee(e, env, depth + 1)
             if tgt is not None and tgt.ret is not None:
@@ -1178,7 +1182,7 @@ class _Walker:
             m = self.find_methods(rt, name)
             if m:
                 return _fit(m, nargs)
-            ext = [e for e in self.ctx.exts.get(name, []) if self.ext_applies(e, rt)]
+            ext = self._visible([e for e in self.ctx.exts.get(name, []) if self.ext_applies(e, rt)])
             return _fit(ext, nargs) if ext else None
         return None
 
@@ -1208,6 +1212,13 @@ class _Walker:
     def implicit_ext(self, rt: str, name: str, nargs: int):
         """A bare call `name(...)` whose implicit receiver is of type `rt` and names an extension function on it."""
         ext = self._visible([e for e in self.ctx.exts.get(name, []) if self.ext_applies(e, rt)])
+        return _fit(ext, nargs) if ext else None
+
+    def imported_ext(self, rt: str, name: str, nargs: int):
+        """An extension this file can name: from its own package, an import or a wildcard import."""
+        ext = self._visible([e for e in self.ctx.exts.get(name, []) if self.ext_applies(e, rt)
+                             and (e.file.pkg == self.pkg or e.file.pkg in self.f.wildcards
+                                  or self.f.imports.get(name) == ".".join(filter(None, (e.file.pkg, name))))])
         return _fit(ext, nargs) if ext else None
 
     def ext_applies(self, e: _Fn, rt: str) -> bool:
