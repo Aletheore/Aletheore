@@ -8335,3 +8335,10 @@ Guard-proof regex parsing now accepts only end-anchor spellings supported by the
 ### Detect partially configured session cookie flags (2026-12-26)
 
 The cross-language cookie review hint no longer goes quiet when only one recognizable attribute is present. Server cookie writers are flagged when any of Secure, HttpOnly, or SameSite is missing; browser `document.cookie` checks only Secure and SameSite, which JavaScript can set. Added partial-setting positives in Python and JavaScript while retaining fully configured safe controls across the existing supported-language fixtures. The full deterministic marked-line Semgrep replay passed (**1 test**, all catalog fixtures checked); the regex remains a LOW-confidence review hint because framework defaults and cookie purpose are context dependent.
+
+
+### Obsolete cipher coverage (2026-12-26)
+
+- Added a LOW-confidence INFO CWE-327 hint for DES, 3DES/DESede, and RC4 API use, with positive and safe controls in all 13 supported languages. The complete local deterministic marked-line catalog test passed.
+- Pinned OWASP Benchmark Java 1.2 rule-only replay (Semgrep 1.177.0): new rule **130 TP / 0 FP / 0 FN / 116 TN** on 246 scorable CWE-327 cases. Existing AES/ECB hint alone: **0 / 27 / 130 / 89**. Combined: **130 / 27 / 0 / 89** (82.8% precision, 100% recall); all 27 remaining false positives come from the older ECB hint.
+- Scan/label hashes, reproduction command, and scope limitations are recorded in `benchmarks/deterministic-sast-corpora/OWASP_BENCHMARK_JAVA_2026-12-19.md`. This is planted-benchmark rule evidence, not held-out full-catalog precision evidence.
