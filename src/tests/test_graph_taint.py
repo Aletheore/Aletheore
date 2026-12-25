@@ -781,6 +781,53 @@ def test_python_graph_path_containment_stays_quiet_for_os_and_path_open(tmp_path
     assert skipped == []
 
 
+@pytest.mark.parametrize(
+    ("imports", "operation"),
+    [
+        ("from os import remove as delete_path\n", 'delete_path(name)'),
+        ("import os as filesystem\n", 'filesystem.unlink(name)'),
+        ("from builtins import open as file_open\n", 'file_open(name).read()'),
+    ],
+)
+def test_python_graph_path_flow_resolves_standard_library_import_aliases(tmp_path, imports, operation):
+    (tmp_path / "app.py").write_text(
+        imports
+        + "def handler(request):\n"
+        + '    name = request.args.get("name")\n'
+        + f"    return {operation}\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["python"]),
+        [{"file": "app.py", "handler": "handler", "path": "/files/{name}"}],
+    )
+
+    assert len([item for item in findings if item.get("cwe") == ["CWE-22"]]) == 1
+    assert skipped == []
+
+
+def test_python_graph_path_flow_keeps_import_aliased_os_sink_quiet_after_containment(tmp_path):
+    (tmp_path / "app.py").write_text(
+        "import os as filesystem\n"
+        "from pathlib import Path\n"
+        "def handler(request):\n"
+        '    root = Path("/srv/items").resolve()\n'
+        '    candidate = (root / request.args.get("name")).resolve()\n'
+        "    if candidate.is_relative_to(root):\n"
+        "        filesystem.remove(candidate)\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["python"]),
+        [{"file": "app.py", "handler": "handler", "path": "/files/{name}"}],
+    )
+
+    assert not [item for item in findings if item.get("cwe") == ["CWE-22"]]
+    assert skipped == []
+
+
 def test_python_graph_taint_keeps_relative_to_try_guard_alert_when_exception_is_ignored(tmp_path):
     repo = _repo(
         tmp_path,

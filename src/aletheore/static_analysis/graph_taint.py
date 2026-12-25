@@ -278,6 +278,51 @@ def _call_function_name(node: Node, source: bytes) -> str:
     return _text(source, function).rsplit(".", 1)[-1]
 
 
+@lru_cache(maxsize=512)
+def _python_imported_call_aliases(source: bytes) -> dict[str, str]:
+    """Resolve module-level Python import aliases to their qualified targets."""
+    try:
+        module = python_ast.parse(source)
+    except (SyntaxError, ValueError, RecursionError):
+        return {}
+    aliases: dict[str, str] = {}
+    for statement in module.body:
+        if isinstance(statement, python_ast.Import):
+            for imported in statement.names:
+                bound_name = imported.asname or imported.name.split(".", 1)[0]
+                target = imported.name if imported.asname else imported.name.split(".", 1)[0]
+                aliases[bound_name.casefold()] = target.casefold()
+            continue
+        if isinstance(statement, python_ast.ImportFrom) and statement.module:
+            for imported in statement.names:
+                if imported.name == "*":
+                    continue
+                aliases[(imported.asname or imported.name).casefold()] = (
+                    f"{statement.module}.{imported.name}".casefold()
+                )
+            continue
+        names: set[str] = set()
+        if isinstance(statement, (python_ast.FunctionDef, python_ast.AsyncFunctionDef, python_ast.ClassDef)):
+            names.add(statement.name)
+        elif isinstance(statement, (python_ast.Assign, python_ast.AnnAssign, python_ast.AugAssign)):
+            targets = statement.targets if isinstance(statement, python_ast.Assign) else [statement.target]
+            names.update(
+                item.id for target in targets for item in python_ast.walk(target)
+                if isinstance(item, python_ast.Name)
+            )
+        for name in names:
+            aliases.pop(name.casefold(), None)
+    return aliases
+
+
+def _python_qualified_call(node: Node, source: bytes) -> str:
+    """Return the qualified call name, resolving common direct import aliases."""
+    function = _text(source, node.child_by_field_name("function")).casefold()
+    parts = function.split(".")
+    imported = _python_imported_call_aliases(source).get(parts[0])
+    return ".".join([imported, *parts[1:]]) if imported else function
+
+
 def _ssrf_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
     """Recognize common Python outbound HTTP calls with a tainted URL argument."""
     function_node = call.child_by_field_name("function")
@@ -473,7 +518,7 @@ def _path_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
 
 def _path_traversal_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
     """Recognize file operations receiving request-derived paths."""
-    qualified = _text(function.source, call.child_by_field_name("function")).casefold()
+    qualified = _python_qualified_call(call, function.source)
     name = qualified.rsplit(".", 1)[-1]
     positional, keywords = _call_arguments(call, function.source)
     path = None
@@ -520,7 +565,7 @@ def _python_node_is_unconditional(function: _Function, node: Node) -> bool:
 
 def _python_path_is_guarded(function: _Function, sink: Node, tainted: set[str]) -> bool:
     """Suppress path flow only inside a branch proving canonical containment."""
-    sink_function = _text(function.source, sink.child_by_field_name("function")).casefold()
+    sink_function = _python_qualified_call(sink, function.source)
     positional, keywords = _call_arguments(sink, function.source)
     if sink_function in {"open", "builtins.open", "io.open"}:
         sink_path = positional[0] if positional else keywords.get("file")
