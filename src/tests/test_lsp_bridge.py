@@ -404,3 +404,15 @@ def test_text_candidates_stops_at_its_deadline(tmp_path):
     assert cut and cands == []
     cands, _, cut = B.text_candidates(repo, "python", "pkg/defs.py", 1, "target_fn", True, None)
     assert not cut and cands
+
+
+def test_get_session_with_claim_prevents_concurrent_reap_before_references_runs(tmp_path, monkeypatch):
+    monkeypatch.setattr(B.Session, "start_async", lambda self: None)
+    monkeypatch.setattr(B, "MAX_SERVERS", 1)
+    repo = make_repo(tmp_path)
+    claimed, _ = B.get_session(repo, "python", False, claim=True)
+    assert claimed.busy == 1
+    other, _ = B.get_session(repo, "python", True)
+    assert claimed in B._POOL.values() and other in B._POOL.values()
+    assert claimed.err is None
+    B._POOL.clear()
