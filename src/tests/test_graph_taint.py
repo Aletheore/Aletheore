@@ -8682,6 +8682,52 @@ def test_go_graph_taint_detects_route_local_file_read(tmp_path):
     assert finding["flow_hops"] == []
 
 
+@pytest.mark.parametrize(
+    ("imports", "operation"),
+    [
+        ('import filesystem "os"', "filesystem.ReadFile(fileName)"),
+        ('import "os"', 'os.WriteFile(fileName, []byte("x"), 0600)'),
+        ('import legacy "io/ioutil"', 'legacy.WriteFile(fileName, []byte("x"), 0600)'),
+        ('import files "os"', 'files.Rename("/srv/old", fileName)'),
+    ],
+)
+def test_go_graph_path_flow_resolves_import_aliases_and_write_apis(tmp_path, imports, operation):
+    repo = _go_repo(
+        tmp_path,
+        f"{imports}\nfunc Handler(fileName string) {{ {operation} }}\n",
+        "func Unused() {}\n",
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/files/{fileName}"}],
+    )
+
+    path_findings = [item for item in findings if item.get("cwe") == ["CWE-22"]]
+    assert len(path_findings) == 1
+    assert path_findings[0]["rule_id"] == "go-graph-route-path-traversal"
+    assert skipped == []
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'import os "example.test/project/os"\nfunc Handler(path string) { os.ReadFile(path) }\n',
+        'import filesystem "os"\nfunc Handler(path string) { filesystem := fake{}; filesystem.ReadFile(path) }\n',
+    ],
+)
+def test_go_graph_does_not_treat_shadowed_or_project_packages_as_os(tmp_path, source):
+    repo = _go_repo(tmp_path, source, "func Unused() {}\n")
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/files/{path}"}],
+    )
+
+    assert not [item for item in findings if item.get("cwe") == ["CWE-22"]]
+    assert skipped == []
+
+
 @pytest.mark.parametrize("operation", ["os.Rename(\"/srv/old\", fileName)", "os.Link(\"/srv/source\", fileName)"])
 def test_go_graph_path_flow_checks_destination_of_multi_path_filesystem_calls(tmp_path, operation):
     repo = _go_repo(
