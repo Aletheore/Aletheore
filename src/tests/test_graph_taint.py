@@ -7970,7 +7970,7 @@ def test_ruby_graph_taint_keeps_mixed_html_sanitizer_return_tainted(tmp_path):
 def test_ruby_graph_tracks_structured_request_document_into_mongo_query(tmp_path):
     repo = _ruby_repo(
         tmp_path,
-        "class Controller\n  def handler\n    Store.search(params)\n  end\nend\n",
+        "class Controller\n  def handler\n    Store.search(params[:filter])\n  end\nend\n",
         "class Store\n  def self.search(document)\n    @users_collection.find(document)\n  end\nend\n",
     )
 
@@ -7987,10 +7987,11 @@ def test_ruby_graph_tracks_structured_request_document_into_mongo_query(tmp_path
     assert finding["flow_hops"]
 
 
-def test_ruby_graph_does_not_call_scalar_active_record_lookup_nosql_injection(tmp_path):
+@pytest.mark.parametrize("lookup", ["User.find(params[:id])", "@users_collection.find(params[:id])"])
+def test_ruby_graph_does_not_call_scalar_lookup_nosql_injection(tmp_path, lookup):
     repo = _ruby_repo(
         tmp_path,
-        "class Controller\n  def handler\n    User.find(params[:id])\n  end\nend\n",
+        f"class Controller\n  def handler\n    {lookup}\n  end\nend\n",
         "",
     )
 
@@ -8006,7 +8007,7 @@ def test_ruby_graph_does_not_call_scalar_active_record_lookup_nosql_injection(tm
 def test_ruby_nosql_flow_is_mapped_to_cli_dataflow(tmp_path):
     repo = _ruby_repo(
         tmp_path,
-        "class Controller\n  def handler\n    Store.search(params)\n  end\nend\n",
+        "class Controller\n  def handler\n    Store.search(params[:filter])\n  end\nend\n",
         "class Store\n  def self.search(document)\n    @users_collection.find(document)\n  end\nend\n",
     )
     modules, _graph, _warnings = build_module_graph(repo)
