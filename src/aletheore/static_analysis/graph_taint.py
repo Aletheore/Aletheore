@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ast as python_ast
 import re
+import symtable
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -320,8 +321,11 @@ def _python_qualified_call(node: Node, source: bytes, scope: _Function | None = 
     function = _text(source, node.child_by_field_name("function")).casefold()
     parts = function.split(".")
     if scope is not None:
-        if parts[0] in scope.parameters:
+        raw_name = _text(source, node.child_by_field_name("function")).split(".", 1)[0]
+        if raw_name in scope.parameters or _python_scope_binds_name(scope, raw_name):
             return function
+        # Fall back to the parsed assignment list if Python's symbol-table
+        # compiler rejects syntax that tree-sitter accepted.
         for assignment in scope.assignments:
             left = assignment.child_by_field_name("left")
             if left is not None and _python_target_binds_name(left, parts[0], source):
@@ -339,6 +343,36 @@ def _python_target_binds_name(target: Node, name: str, source: bytes) -> bool:
     if target.type == "list_splat_pattern":
         return any(_python_target_binds_name(child, name, source) for child in target.named_children)
     return False
+
+
+@lru_cache(maxsize=512)
+def _python_scope_local_names(source: bytes) -> dict[tuple[int, str], frozenset[str]]:
+    """Index compiler-recognized names bound inside each Python function scope."""
+    try:
+        tables = symtable.symtable(source.decode("utf-8"), "<graph-taint>", "exec")
+    except (SyntaxError, UnicodeDecodeError, ValueError, RecursionError):
+        return {}
+
+    result: dict[tuple[int, str], frozenset[str]] = {}
+
+    def visit(table) -> None:
+        for child in table.get_children():
+            if child.get_type() == "function":
+                result[(child.get_lineno(), child.get_name())] = frozenset(
+                    symbol.get_name()
+                    for symbol in child.get_symbols()
+                    if symbol.is_local() or symbol.is_nonlocal() or symbol.is_declared_global()
+                )
+            visit(child)
+
+    visit(tables)
+    return result
+
+
+def _python_scope_binds_name(scope: _Function, name: str) -> bool:
+    function_name = _text(scope.source, scope.node.child_by_field_name("name"))
+    names = _python_scope_local_names(scope.source).get((scope.line, function_name))
+    return names is not None and name in names
 
 
 def _ssrf_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
