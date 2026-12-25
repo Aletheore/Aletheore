@@ -835,7 +835,8 @@ value is passed to `Cipher.getInstance`, the source loads one named
 repository explicitly sets the same key to a recognized non-ECB mode. ECB
 values, duplicate or missing resources, ambiguous Java syntax, and generic
 ECB strings remain findings. The configuration proof is part of the Semgrep
-cache version inputs.
+cache version inputs. Properties reads are capped at 1 MB; oversized or
+unreadable resources preserve the finding.
 
 Reapplying this filter to the previously saved 514-rule OWASP scan output
 (after the source-line Java XSS filter; **not a fresh Semgrep scan**) removed
@@ -845,8 +846,9 @@ benchmark's `AES/CCM/NoPadding` property. CWE-327 moved from **130 TP / 27 FP /
 post-filter replay moved from **1262 TP / 30 FP / 70 FN / 1252 TN** to
 **1262 / 3 / 70 / 1279** (precision 99.76%, recall 94.74%, specificity
 99.77%, F1 97.19%). The three remaining false positives are outside CWE-327.
-Focused tests cover safe overrides, ECB overrides, and duplicate resource
-ambiguity; these are development-corpus results, not held-out precision.
+Focused tests cover safe overrides, ECB overrides, duplicate resource
+ambiguity, and oversized configuration; these are development-corpus results,
+not held-out precision.
 
 The marked-line catalog gate also exposed an ordering bug: Java graph XSS
 findings with a cross-file source-to-sink proof were passed through a weaker
